@@ -33,6 +33,8 @@ export interface WorkspaceContextMenuTarget {
 
 export interface WorkspaceContextMenuCallbacks {
   rename?: () => void;
+  /** Tooltip for the disabled Rename item when `rename` is absent. */
+  renameDisabledReason?: string;
   markAsUnread: () => void;
   /** Sleep and wake are offered only when the caller wires them (local
    *  workspaces), and only for an active workspace with a worktree. */
@@ -78,6 +80,7 @@ export function buildWorkspaceContextMenuItems(
       icon: <Icon name="edit" size={16} />,
       onSelect: callbacks.rename ?? (() => {}),
       disabled: !callbacks.rename,
+      disabledReason: callbacks.rename ? undefined : callbacks.renameDisabledReason,
     },
     {
       label: labels.markAsUnread,

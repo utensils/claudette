@@ -24,6 +24,8 @@ export type ContextMenuItem =
       icon?: ReactNode;
       shortcut?: string;
       disabled?: boolean;
+      /** Shown as the tooltip while the item is disabled, saying why. */
+      disabledReason?: string;
       variant?: "default" | "danger";
       closeOnSelect?: boolean;
     }
@@ -323,7 +325,7 @@ export function ContextMenu({
           ref={(el) => options.assignRef?.(i, el)}
           type="button"
           role="menuitem"
-          title={item.label}
+          title={item.disabled && item.disabledReason ? item.disabledReason : item.label}
           className={`${styles.item} ${item.variant === "danger" ? styles.danger : ""}`}
           disabled={disabled}
           onMouseEnter={() => options.onItemEnter?.(i, item)}

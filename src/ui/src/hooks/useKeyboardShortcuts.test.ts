@@ -11,6 +11,7 @@ import { useAppStore } from "../stores/useAppStore";
 import type { ScmSummary } from "../types/plugin";
 import type { Workspace } from "../types/workspace";
 import type { Repository } from "../types";
+import { makeFactory, makeTask } from "../components/sidebar/sidebarTreeFixtures";
 
 function Harness() {
   useKeyboardShortcuts();
@@ -243,6 +244,9 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
       lastMessages: {},
       statusGroupCollapsed: {},
       scmSummary: {},
+      factories: [],
+      tasksByFactory: {},
+      factoryExpanded: {},
       selectWorkspace: selectWorkspaceSpy,
       selectRepository: selectRepositorySpy,
     });
@@ -275,6 +279,36 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
     expect(selectWorkspaceSpy).toHaveBeenCalledWith("ws-b");
     expect(selectRepositorySpy).not.toHaveBeenCalled();
   });
+
+  it.each(["repo", "status"] as const)(
+    "%s mode: Cmd+N skips a worker in a collapsed factory and counts it once expanded",
+    async (mode) => {
+      useAppStore.setState({
+        sidebarGroupBy: mode,
+        repositories: [makeRepo("repo-a")],
+        workspaces: [
+          makeWorkspace("worker", { repository_id: "repo-a" }),
+          makeWorkspace("lead", { repository_id: "repo-a" }),
+        ],
+        factories: [makeFactory("f1", "lead")],
+        tasksByFactory: { f1: [makeTask("t1", "f1", "worker")] },
+        factoryExpanded: {},
+      });
+      await renderHarness();
+
+      // Collapsed: the worker is not a visible row, so position 1 is the lead.
+      await pressJumpKey(1);
+      expect(selectWorkspaceSpy).toHaveBeenLastCalledWith("lead");
+
+      // Expanded: the hook must read `factoryExpanded` from the store. In
+      // repo mode the worker is first in store order; in status mode it is
+      // row 2 under its lead.
+      useAppStore.setState({ factoryExpanded: { f1: true } });
+      selectWorkspaceSpy.mockClear();
+      await pressJumpKey(mode === "repo" ? 1 : 2);
+      expect(selectWorkspaceSpy).toHaveBeenLastCalledWith("worker");
+    },
+  );
 
   it("repo mode: Cmd+N opens project-scoped view when the project has no active workspace", async () => {
     useAppStore.setState({
