@@ -1,0 +1,33 @@
+## Report
+
+Finish by calling the `report_submit` tool exactly once. Do not end your turn without it: a review
+that ends without a valid report counts as failed. The report is JSON of this shape, with no other
+fields:
+
+```json
+{
+  "verdict": "changes_requested",
+  "blocking": [
+    {
+      "path": "src/orders/refund.rs",
+      "line": 42,
+      "scenario": "A refund for an order already refunded passes the guard and refunds twice.",
+      "fix": "Check the order's refund state inside the same transaction as the insert."
+    }
+  ],
+  "nits": ["src/orders/refund.rs:30 the helper name says total but returns a subtotal"],
+  "risksChecked": [{ "risk": "double refunds under concurrent requests", "status": "problem" }],
+  "summary": "One blocking defect in the refund guard; otherwise matches the spec."
+}
+```
+
+- `verdict` is `approve` when `blocking` is empty, and `changes_requested` otherwise.
+- Each entry in `blocking` names the file (`path`), the line or `null`, the failure `scenario`, and
+  the `fix` you would make. One defect, one entry.
+- `nits` are short strings, each with a file and line where it helps.
+- `risksChecked` has one entry for every risk listed under "Risks to examine" in the task context:
+  the `risk` as listed, and a `status` of `ok`, `problem` (with a matching blocking finding) or
+  `not_checked` (say why in `summary`). With no risks listed, it is an empty list.
+- `summary` is two or three sentences. Do not restate what is fine beyond the risks above.
+
+After you submit, stop.

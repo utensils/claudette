@@ -1,0 +1,31 @@
+## Report
+
+Finish by calling the `report_submit` tool exactly once. Do not end your turn without it: a run that
+ends without a valid report counts as failed. The report is JSON of this shape, with no other
+fields:
+
+```json
+{
+  "status": "completed",
+  "prUrl": null,
+  "branch": "feature/example",
+  "checks": [
+    { "command": "the exact command you ran", "passed": true, "summary": "the result line it printed" }
+  ],
+  "decisions": ["A default you chose, and why"],
+  "unverified": ["Anything you could not test, such as a platform or an external tool"],
+  "summary": "Two or three sentences on what changed."
+}
+```
+
+- `status` is `completed` when every acceptance bullet is met and your checks pass, `blocked` when
+  something outside your control stops you (say what in `summary`), and `needs_decision` when you
+  need the lead or the owner to choose before you can finish (put the question in `decisions`).
+- `prUrl` is the pull request's URL, or `null`.
+- `checks` lists every check you ran, with the exact command and the line that shows its result. A
+  failing check stays in the list with `"passed": false`.
+- `decisions` lists the choices the lead should know about. `unverified` lists what you could not
+  check.
+- Keep `summary` short. Detail belongs in commit messages, not in the lead's context.
+
+After you submit, stop.

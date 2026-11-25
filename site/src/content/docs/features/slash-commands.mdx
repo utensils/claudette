@@ -78,6 +78,10 @@ A "skill" is a slash command backed by a directory rather than a single file —
 |---|---|
 | `<plugin>/skills/` | Plugin-contributed |
 | `~/.claude/skills/<skill-name>/SKILL.md` | User-contributed |
+| `<repo>/.agents/skills/<skill-name>/SKILL.md` | `project` |
+| `<repo>/.claude/skills/<skill-name>/SKILL.md` | `project` |
+
+Project skills are listed in the picker, but loading one is up to the agent's harness: Claude Code reads `.claude/skills`, and an entry from `.agents/skills` only loads in harnesses that read that directory. A project skill never takes the name of a Claudette built-in command (such as `/plan`, `/review` or `/config`) or one of its aliases; the built-in keeps that name. Rename the skill directory if you want it in the picker.
 
 The skill's directory name is the command name; `SKILL.md` provides the seeded prompt and frontmatter.
 
@@ -93,9 +97,10 @@ When the same command name is contributed by multiple sources, the highest-prior
 
 1. **Built-ins** for `/login`, `/plugin`, and `/marketplace` — reserved; never shadowable.
 2. **Project commands** (`<repo>/.claude/commands/`) — your repo's customizations.
-3. **User commands** (`~/.claude/commands/`).
-4. **Plugin commands**.
-5. **Other built-ins** (`/review`, `/config`, ...) yield to a project- or user-defined command of the same name, so you can override them.
+3. **Project skills**: `<repo>/.claude/skills/`, then `<repo>/.agents/skills/`, except names that belong to a built-in (see above).
+4. **User skills** (`~/.claude/skills/`), then **user commands** (`~/.claude/commands/`).
+5. **Plugin commands** and skills.
+6. **Other built-ins** (`/review`, `/config`, ...) yield to a project command, or a user command or skill, of the same name, so you can override them. Project skills cannot override them.
 
 The picker shows the source label in muted text, so you can spot conflicts at a glance.
 
