@@ -1,0 +1,36 @@
+{
+  "title": "工厂",
+  "stage": {
+    "backlog": "待办",
+    "in_flight": "进行中",
+    "in_review": "审查中",
+    "awaiting_approval": "等待批准",
+    "done": "已完成"
+  },
+  "role_kind": {
+    "lead": "负责人",
+    "implement": "实现",
+    "review": "审查",
+    "merge_review": "合并审查",
+    "fix": "处理审查意见"
+  },
+  "run_status": {
+    "queued": "排队中",
+    "running": "运行中",
+    "needs_attention": "需要关注",
+    "completed": "已完成",
+    "failed": "失败",
+    "stopped": "已停止",
+    "timed_out": "已超时"
+  },
+  "status": {
+    "active": "活跃",
+    "paused": "已暂停",
+    "completed": "已完成",
+    "archived": "已归档"
+  },
+  "risk": {
+    "routine": "常规",
+    "risky": "高风险"
+  }
+}

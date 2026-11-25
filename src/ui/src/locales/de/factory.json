@@ -1,0 +1,36 @@
+{
+  "title": "Fabrik",
+  "stage": {
+    "backlog": "Backlog",
+    "in_flight": "In Arbeit",
+    "in_review": "Im Review",
+    "awaiting_approval": "Wartet auf Freigabe",
+    "done": "Erledigt"
+  },
+  "role_kind": {
+    "lead": "Leitung",
+    "implement": "Umsetzen",
+    "review": "Review",
+    "merge_review": "Reviews zusammenführen",
+    "fix": "Befunde beheben"
+  },
+  "run_status": {
+    "queued": "Wartend",
+    "running": "Läuft",
+    "needs_attention": "Braucht Aufmerksamkeit",
+    "completed": "Abgeschlossen",
+    "failed": "Fehlgeschlagen",
+    "stopped": "Gestoppt",
+    "timed_out": "Zeitüberschreitung"
+  },
+  "status": {
+    "active": "Aktiv",
+    "paused": "Pausiert",
+    "completed": "Abgeschlossen",
+    "archived": "Archiviert"
+  },
+  "risk": {
+    "routine": "Routine",
+    "risky": "Riskant"
+  }
+}

@@ -9,12 +9,14 @@ mod chat_message;
 mod chat_session;
 mod checkpoint;
 pub mod diff;
+pub mod factory;
 mod metrics;
 mod pinned_prompt;
 mod remote_connection;
 mod repository;
 mod repository_input;
 mod terminal_tab;
+pub mod turn_usage;
 mod workspace;
 
 pub use agent_conclusion::AgentConclusion;
@@ -26,6 +28,12 @@ pub use cesp::{
 pub use chat_message::{ChatMessage, ChatRole};
 pub use chat_session::{AttentionKind, ChatSession, SessionStatus, validate_session_name};
 pub use checkpoint::{CheckpointFile, CompletedTurnData, ConversationCheckpoint, TurnToolActivity};
+pub use factory::{
+    BlockingFinding, Factory, FactoryEvent, FactoryEventKind, FactoryLease, FactoryPermissions,
+    FactoryRun, FactoryStatus, FactoryTask, LeaseKind, ParseFactoryEnumError, PromptSource, Recipe,
+    RecipeAgent, RecipeMerge, RecipeRole, ReportCheck, ReviewVerdict, ReviewerReport, RiskChecked,
+    RoleKind, RunStatus, TaskRisk, TaskStage, WorkerReport, WorkerReportStatus,
+};
 pub use metrics::{
     AgentCommit, AgentSession, AnalyticsMetrics, DashboardMetrics, DeletedWorkspaceSummary,
     HeatmapCell, RepoLeaderRow, SessionDot, WorkspaceMetrics,
@@ -38,4 +46,5 @@ pub use repository_input::{
     validate_schema as validate_input_schema,
 };
 pub use terminal_tab::{TerminalTab, TerminalTabKind};
+pub use turn_usage::{CostSource, TurnUsage};
 pub use workspace::{AgentStatus, Workspace, WorkspaceStatus};

@@ -1,0 +1,36 @@
+{
+  "title": "Factory",
+  "stage": {
+    "backlog": "Backlog",
+    "in_flight": "In flight",
+    "in_review": "In review",
+    "awaiting_approval": "Awaiting approval",
+    "done": "Done"
+  },
+  "role_kind": {
+    "lead": "Lead",
+    "implement": "Implement",
+    "review": "Review",
+    "merge_review": "Merge reviews",
+    "fix": "Address findings"
+  },
+  "run_status": {
+    "queued": "Queued",
+    "running": "Running",
+    "needs_attention": "Needs attention",
+    "completed": "Completed",
+    "failed": "Failed",
+    "stopped": "Stopped",
+    "timed_out": "Timed out"
+  },
+  "status": {
+    "active": "Active",
+    "paused": "Paused",
+    "completed": "Completed",
+    "archived": "Archived"
+  },
+  "risk": {
+    "routine": "Routine",
+    "risky": "Risky"
+  }
+}

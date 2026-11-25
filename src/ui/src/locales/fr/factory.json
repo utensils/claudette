@@ -1,0 +1,36 @@
+{
+  "title": "Usine",
+  "stage": {
+    "backlog": "Backlog",
+    "in_flight": "En cours",
+    "in_review": "En revue",
+    "awaiting_approval": "En attente d'approbation",
+    "done": "Terminée"
+  },
+  "role_kind": {
+    "lead": "Responsable",
+    "implement": "Implémenter",
+    "review": "Relire",
+    "merge_review": "Fusionner les revues",
+    "fix": "Traiter les remarques"
+  },
+  "run_status": {
+    "queued": "En file d'attente",
+    "running": "En cours",
+    "needs_attention": "Requiert votre attention",
+    "completed": "Terminée",
+    "failed": "Échouée",
+    "stopped": "Arrêtée",
+    "timed_out": "Délai dépassé"
+  },
+  "status": {
+    "active": "Active",
+    "paused": "En pause",
+    "completed": "Terminée",
+    "archived": "Archivée"
+  },
+  "risk": {
+    "routine": "Courante",
+    "risky": "Risquée"
+  }
+}
