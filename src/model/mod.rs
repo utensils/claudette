@@ -10,6 +10,7 @@ mod chat_session;
 mod checkpoint;
 pub mod diff;
 mod end_reason;
+pub mod factory;
 mod metric_detail;
 mod metrics;
 mod pinned_prompt;
@@ -17,6 +18,7 @@ mod remote_connection;
 mod repository;
 mod repository_input;
 mod terminal_tab;
+pub mod turn_usage;
 mod workspace;
 
 pub use agent_conclusion::AgentConclusion;
@@ -29,10 +31,17 @@ pub use chat_message::{ChatMessage, ChatRole};
 pub use chat_session::{AttentionKind, ChatSession, SessionStatus, validate_session_name};
 pub use checkpoint::{CheckpointFile, CompletedTurnData, ConversationCheckpoint, TurnToolActivity};
 pub use end_reason::EndReason;
+pub use factory::{
+    BlockingFinding, Factory, FactoryEvent, FactoryEventKind, FactoryLease, FactoryPermissions,
+    FactoryRun, FactoryStatus, FactoryTask, LeaseKind, ParseFactoryEnumError, PromptSource, Recipe,
+    RecipeAgent, RecipeMerge, RecipeRole, ReportCheck, ReviewVerdict, ReviewerReport, RiskChecked,
+    RoleKind, RunStatus, TaskRisk, TaskStage, WorkerReport, WorkerReportStatus,
+};
 pub use metric_detail::{
-    ChurnCounts, ChurnDetail, CommitRow, CommitsDetail, CostDetail, CostSource, DailyPoint,
-    EndReasonCount, FailedSessionRow, MetricDetail, MetricKind, MetricSplit, RepoSplit, RowList,
-    SessionRow, SessionsDetail, SuccessCounts, SuccessDetail, TokensDetail, UsageSessionRow,
+    ChurnCounts, ChurnDetail, CommitRow, CommitsDetail, CostDetail, CostSource as MetricCostSource,
+    DailyPoint, EndReasonCount, FailedSessionRow, MetricDetail, MetricKind, MetricSplit, RepoSplit,
+    RowList, SessionRow, SessionsDetail, SuccessCounts, SuccessDetail, TokensDetail,
+    UsageSessionRow,
 };
 pub use metrics::{
     AgentCommit, AgentSession, AnalyticsMetrics, DashboardMetrics, DeletedWorkspaceSummary,
@@ -46,4 +55,5 @@ pub use repository_input::{
     validate_schema as validate_input_schema,
 };
 pub use terminal_tab::{TerminalTab, TerminalTabKind};
+pub use turn_usage::{CostSource, TurnUsage};
 pub use workspace::{AgentStatus, Workspace, WorkspaceStatus};

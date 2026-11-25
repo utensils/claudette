@@ -1,0 +1,36 @@
+{
+  "title": "ファクトリー",
+  "stage": {
+    "backlog": "バックログ",
+    "in_flight": "進行中",
+    "in_review": "レビュー中",
+    "awaiting_approval": "承認待ち",
+    "done": "完了"
+  },
+  "role_kind": {
+    "lead": "リード",
+    "implement": "実装",
+    "review": "レビュー",
+    "merge_review": "レビューの統合",
+    "fix": "指摘への対応"
+  },
+  "run_status": {
+    "queued": "待機中",
+    "running": "実行中",
+    "needs_attention": "要対応",
+    "completed": "完了",
+    "failed": "失敗",
+    "stopped": "停止",
+    "timed_out": "タイムアウト"
+  },
+  "status": {
+    "active": "稼働中",
+    "paused": "一時停止",
+    "completed": "完了",
+    "archived": "アーカイブ済み"
+  },
+  "risk": {
+    "routine": "通常",
+    "risky": "高リスク"
+  }
+}

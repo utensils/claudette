@@ -110,7 +110,9 @@ pub(crate) use checkpoint::sha256_hex;
 pub use checkpoint::{AgentActivityUpdate, WorkflowActivityResolution};
 
 mod chat;
+mod factory;
 mod subagent;
+mod turn_usage;
 
 mod child_run;
 pub use child_run::{ChildRunWrite, NewChildRun};

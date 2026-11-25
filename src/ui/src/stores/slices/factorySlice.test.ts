@@ -1,0 +1,225 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Factory, FactoryRun, FactoryTask } from "../../types/factory";
+
+const mocks = vi.hoisted(() => ({
+  listFactories: vi.fn(),
+  getFactory: vi.fn(),
+  listFactoryTasks: vi.fn(),
+  listFactoryRuns: vi.fn(),
+}));
+
+vi.mock("../../services/tauri", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/tauri")>();
+  return { ...actual, ...mocks };
+});
+
+import { useAppStore } from "../useAppStore";
+
+function makeFactory(id: string, name = "Factory"): Factory {
+  return {
+    id,
+    repository_id: "r1",
+    lead_workspace_id: `lead-${id}`,
+    lead_session_id: null,
+    name,
+    goal: "",
+    recipe: { roles: [], guidance: "" },
+    permissions: {
+      push_branches: false,
+      open_prs: false,
+      mark_ready: false,
+      merge_after_approval: false,
+    },
+    max_workers: 3,
+    budget_usd: null,
+    status: "active",
+    next_decision_seq: 1,
+    created_at: "2026-11-25T00:00:00Z",
+    updated_at: "2026-11-25T00:00:00Z",
+  };
+}
+
+function makeTask(id: string, factoryId: string): FactoryTask {
+  return {
+    id,
+    factory_id: factoryId,
+    title: id,
+    spec: "",
+    acceptance: [],
+    out_of_scope: "",
+    stage: "backlog",
+    blocked_reason: null,
+    risk: "routine",
+    depends_on: [],
+    hot_files: [],
+    workspace_id: null,
+    issue_number: null,
+    issue_url: null,
+    pr_number: null,
+    pr_url: null,
+    sort_order: 0,
+    created_at: "2026-11-25T00:00:00Z",
+    updated_at: "2026-11-25T00:00:00Z",
+  };
+}
+
+function makeRun(id: string, factoryId: string): FactoryRun {
+  return {
+    id,
+    factory_id: factoryId,
+    task_id: null,
+    role: "lead",
+    role_kind: "lead",
+    parent_run_id: null,
+    workspace_id: null,
+    chat_session_id: null,
+    backend_id: null,
+    model: null,
+    effort: null,
+    permission: null,
+    status: "running",
+    choice_reason: null,
+    deadline_at: null,
+    report: null,
+    error: null,
+    started_at: null,
+    finished_at: null,
+    created_at: "2026-11-25T00:00:00Z",
+  };
+}
+
+describe("factorySlice", () => {
+  beforeEach(() => {
+    for (const fn of Object.values(mocks)) fn.mockReset();
+    useAppStore.setState({
+      factories: [],
+      tasksByFactory: {},
+      runsByFactory: {},
+      factoriesError: null,
+      factoryErrors: {},
+    });
+  });
+
+  it("keeps the list and records the error when a load fails, clearing it on success", async () => {
+    mocks.listFactories.mockResolvedValueOnce([makeFactory("f1")]);
+    await useAppStore.getState().loadFactories();
+    expect(useAppStore.getState().factories.map((f) => f.id)).toEqual(["f1"]);
+    expect(useAppStore.getState().factoriesError).toBeNull();
+
+    mocks.listFactories.mockRejectedValueOnce(new Error("db locked"));
+    await useAppStore.getState().loadFactories();
+    expect(useAppStore.getState().factories.map((f) => f.id)).toEqual(["f1"]);
+    expect(useAppStore.getState().factoriesError).toBe("db locked");
+
+    mocks.listFactories.mockResolvedValueOnce([makeFactory("f1"), makeFactory("f2")]);
+    await useAppStore.getState().loadFactories();
+    expect(useAppStore.getState().factories.map((f) => f.id)).toEqual(["f1", "f2"]);
+    expect(useAppStore.getState().factoriesError).toBeNull();
+  });
+
+  it("records a per-factory load error and clears it on the next success", async () => {
+    useAppStore.setState({
+      factories: [makeFactory("f1")],
+      tasksByFactory: { f1: [makeTask("t1", "f1")] },
+    });
+    mocks.getFactory.mockResolvedValue(makeFactory("f1"));
+    mocks.listFactoryRuns.mockResolvedValue([]);
+    mocks.listFactoryTasks.mockRejectedValueOnce("no such table");
+
+    await useAppStore.getState().loadFactory("f1");
+    let s = useAppStore.getState();
+    expect(s.factoryErrors).toEqual({ f1: "no such table" });
+    expect(s.tasksByFactory.f1.map((t) => t.id)).toEqual(["t1"]);
+
+    mocks.listFactoryTasks.mockResolvedValueOnce([makeTask("t2", "f1")]);
+    await useAppStore.getState().loadFactory("f1");
+    s = useAppStore.getState();
+    expect(s.factoryErrors).toEqual({});
+    expect(s.tasksByFactory.f1.map((t) => t.id)).toEqual(["t2"]);
+  });
+
+  it("a list snapshot that lands late cannot resurrect a dropped factory or revert a fresher row", async () => {
+    useAppStore.setState({ factories: [makeFactory("f1"), makeFactory("f2", "old")] });
+    let releaseList: (factories: Factory[]) => void = () => {};
+    mocks.listFactories.mockImplementationOnce(() => new Promise((r) => (releaseList = r)));
+    const list = useAppStore.getState().loadFactories();
+
+    mocks.listFactoryTasks.mockResolvedValue([]);
+    mocks.listFactoryRuns.mockResolvedValue([]);
+    mocks.getFactory.mockResolvedValueOnce(null);
+    await useAppStore.getState().loadFactory("f1");
+    mocks.getFactory.mockResolvedValueOnce(makeFactory("f2", "new"));
+    await useAppStore.getState().loadFactory("f2");
+    mocks.getFactory.mockResolvedValueOnce(makeFactory("f4", "created"));
+    await useAppStore.getState().loadFactory("f4");
+
+    releaseList([makeFactory("f1"), makeFactory("f2", "old"), makeFactory("f3")]);
+    await list;
+
+    expect(useAppStore.getState().factories.map((f) => [f.id, f.name])).toEqual([
+      ["f2", "new"],
+      ["f3", "Factory"],
+      ["f4", "created"],
+    ]);
+  });
+
+  it("loads one factory with its tasks and runs, replacing the cached row", async () => {
+    useAppStore.setState({ factories: [makeFactory("f1", "old"), makeFactory("f2")] });
+    mocks.getFactory.mockResolvedValue(makeFactory("f1", "new"));
+    mocks.listFactoryTasks.mockResolvedValue([makeTask("t1", "f1")]);
+    mocks.listFactoryRuns.mockResolvedValue([makeRun("run1", "f1")]);
+
+    await useAppStore.getState().loadFactory("f1");
+
+    const s = useAppStore.getState();
+    expect(s.factories.map((f) => [f.id, f.name])).toEqual([["f1", "new"], ["f2", "Factory"]]);
+    expect(s.tasksByFactory.f1.map((t) => t.id)).toEqual(["t1"]);
+    expect(s.runsByFactory.f1.map((r) => r.id)).toEqual(["run1"]);
+    expect(mocks.listFactoryTasks).toHaveBeenCalledWith("f1");
+  });
+
+  it("drops a factory that no longer exists", async () => {
+    useAppStore.setState({
+      factories: [makeFactory("f1")],
+      tasksByFactory: { f1: [makeTask("t1", "f1")] },
+      runsByFactory: { f1: [makeRun("run1", "f1")] },
+    });
+    mocks.getFactory.mockResolvedValue(null);
+    mocks.listFactoryTasks.mockResolvedValue([]);
+    mocks.listFactoryRuns.mockResolvedValue([]);
+
+    await useAppStore.getState().loadFactory("f1");
+
+    const s = useAppStore.getState();
+    expect(s.factories).toEqual([]);
+    expect(s.tasksByFactory).toEqual({});
+    expect(s.runsByFactory).toEqual({});
+  });
+
+  it("discards a slow response that a newer load for the same factory overtook", async () => {
+    let releaseOld: (tasks: FactoryTask[]) => void = () => {};
+    mocks.getFactory.mockResolvedValue(makeFactory("f1"));
+    mocks.listFactoryRuns.mockResolvedValue([]);
+    mocks.listFactoryTasks
+      .mockImplementationOnce(() => new Promise((r) => (releaseOld = r)))
+      .mockResolvedValueOnce([makeTask("fresh", "f1")]);
+
+    const old = useAppStore.getState().loadFactory("f1");
+    await useAppStore.getState().loadFactory("f1");
+    releaseOld([makeTask("stale", "f1")]);
+    await old;
+
+    expect(useAppStore.getState().tasksByFactory.f1.map((t) => t.id)).toEqual(["fresh"]);
+  });
+
+  it("reloads the named factory on factory-updated", async () => {
+    mocks.getFactory.mockResolvedValue(makeFactory("f9"));
+    mocks.listFactoryTasks.mockResolvedValue([]);
+    mocks.listFactoryRuns.mockResolvedValue([]);
+
+    await useAppStore.getState().handleFactoryUpdated({ factory_id: "f9" });
+
+    expect(mocks.getFactory).toHaveBeenCalledWith("f9");
+    expect(useAppStore.getState().factories.map((f) => f.id)).toEqual(["f9"]);
+  });
+});

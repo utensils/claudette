@@ -1,0 +1,36 @@
+{
+  "title": "Fábrica",
+  "stage": {
+    "backlog": "Pendientes",
+    "in_flight": "En curso",
+    "in_review": "En revisión",
+    "awaiting_approval": "Esperando aprobación",
+    "done": "Hecho"
+  },
+  "role_kind": {
+    "lead": "Líder",
+    "implement": "Implementar",
+    "review": "Revisar",
+    "merge_review": "Combinar revisiones",
+    "fix": "Atender hallazgos"
+  },
+  "run_status": {
+    "queued": "En cola",
+    "running": "En ejecución",
+    "needs_attention": "Requiere atención",
+    "completed": "Completada",
+    "failed": "Fallida",
+    "stopped": "Detenida",
+    "timed_out": "Tiempo agotado"
+  },
+  "status": {
+    "active": "Activa",
+    "paused": "En pausa",
+    "completed": "Completada",
+    "archived": "Archivada"
+  },
+  "risk": {
+    "routine": "Rutinaria",
+    "risky": "Arriesgada"
+  }
+}

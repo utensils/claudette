@@ -1,0 +1,35 @@
+---
+title: Factories
+description: A lead agent that plans a backlog and runs worker and reviewer agents in their own workspaces, with a board you watch and approve from.
+---
+
+:::caution[In development]
+Factories are being built and are not available in the app yet. This page describes the design and grows as each part lands.
+:::
+
+A **factory** is a workspace whose agent acts as a lead engineer. You give it a goal and a backlog; the lead writes a spec for each task, starts worker agents to implement them, has each change reviewed by agents from a different model family, and brings the finished work to you for approval.
+
+## How it fits together
+
+- **The lead** is an ordinary chat session in the factory's workspace. You talk to it like any other agent.
+- **Workers** are ordinary workspaces, one per task, each with its own git worktree and session. Because they are normal workspaces, you get the transcript, diff, terminal, checkpoints and attention badges for every worker, and you can click into any of them.
+- **Reviewers** run as extra sessions in the worker's workspace, on the same worktree.
+- **The factory core** in Claudette records what each run is for and what it returned: tasks, runs, leases on shared files, and an append-only log of decisions and owner actions. That state lives in Claudette's database, so a factory survives a restart or a fresh lead session.
+
+## Tasks and stages
+
+Each task is a card on the factory's board. The lead moves cards through these stages:
+
+| Stage | Meaning |
+|---|---|
+| Backlog | Written but not started |
+| In flight | A worker is implementing it |
+| In review | Reviewers are checking the change |
+| Awaiting approval | Ready for you to approve |
+| Done | Merged or otherwise finished |
+
+You keep control of backlog order, the worker limit and approvals. By default the lead stops at "Awaiting approval"; merging after your approval is a standing permission you can grant per factory.
+
+## Roles and recipes
+
+A factory carries a **recipe**: a list of roles (lead, implement, review, and so on), each naming which backends and models do that kind of work, how they are briefed, what permission they run with, and a plain-language note telling the lead when to use it. A review role can name several agents to fan out to, plus one that merges their findings into a single list.
