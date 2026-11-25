@@ -102,7 +102,110 @@ impl Database {
             )
             .optional()
     }
+
+    /// `created_at` of a persisted chat message, or `None` when no such
+    /// message exists. A turn's usage row takes its time from its message.
+    pub fn chat_message_created_at(&self, message_id: &str) -> rusqlite::Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT created_at FROM chat_messages WHERE id = ?1",
+                [message_id],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    /// Summed `[input, output, cache_read, cache_creation]` token columns of
+    /// the given chat messages. Each sum is `None` when no message recorded
+    /// that column, like SQL `SUM`.
+    pub fn chat_message_token_totals(
+        &self,
+        message_ids: &[String],
+    ) -> rusqlite::Result<[Option<i64>; 4]> {
+        let mut totals = [None; 4];
+        let mut stmt = self.conn.prepare(
+            "SELECT input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
+               FROM chat_messages WHERE id = ?1",
+        )?;
+        for id in message_ids {
+            let Some(row) = stmt
+                .query_row([id], |r| {
+                    Ok([r.get::<_, Option<i64>>(0)?, r.get(1)?, r.get(2)?, r.get(3)?])
+                })
+                .optional()?
+            else {
+                continue;
+            };
+            for (total, value) in totals.iter_mut().zip(row) {
+                if let Some(v) = value {
+                    *total = Some(total.unwrap_or(0) + v);
+                }
+            }
+        }
+        Ok(totals)
+    }
+
+    /// Sum of `turn_tool_activities.agent_total_tokens` over the turn whose
+    /// checkpoint is anchored at `message_id`. `None` when the turn has no
+    /// activity reporting subagent tokens.
+    pub fn turn_subagent_tokens(&self, message_id: &str) -> rusqlite::Result<Option<i64>> {
+        self.conn.query_row(
+            "SELECT SUM(ta.agent_total_tokens)
+               FROM turn_tool_activities ta
+               JOIN conversation_checkpoints cp ON cp.id = ta.checkpoint_id
+              WHERE cp.message_id = ?1",
+            [message_id],
+            |r| r.get(0),
+        )
+    }
+
+    /// Recompute `subagent_tokens` on the usage row of the turn checkpointed
+    /// as `checkpoint_id`. Tool activities are saved after the turn's usage
+    /// row is written, so this runs when they land. Returns rows updated;
+    /// zero is normal (no usage row for that turn).
+    pub fn refresh_turn_usage_subagent_tokens_for_checkpoint(
+        &self,
+        checkpoint_id: &str,
+    ) -> rusqlite::Result<usize> {
+        self.conn.execute(
+            &format!(
+                "UPDATE turn_usage SET subagent_tokens = ({SUBAGENT_SUM})
+                  WHERE message_id IN (
+                        SELECT message_id FROM conversation_checkpoints WHERE id = ?1)"
+            ),
+            [checkpoint_id],
+        )
+    }
+
+    /// Recompute `subagent_tokens` on the usage row of the turn holding the
+    /// `Agent` activity `tool_use_id` in `chat_session_id`, after a late
+    /// subagent update. Session-scoped for the same reason as
+    /// `update_turn_agent_activity`: forks copy `tool_use_id` verbatim.
+    pub fn refresh_turn_usage_subagent_tokens_for_agent_activity(
+        &self,
+        chat_session_id: &str,
+        tool_use_id: &str,
+    ) -> rusqlite::Result<usize> {
+        self.conn.execute(
+            &format!(
+                "UPDATE turn_usage SET subagent_tokens = ({SUBAGENT_SUM})
+                  WHERE message_id IN (
+                        SELECT cp.message_id
+                          FROM turn_tool_activities ta
+                          JOIN conversation_checkpoints cp ON cp.id = ta.checkpoint_id
+                         WHERE ta.tool_use_id = ?1 AND cp.chat_session_id = ?2)"
+            ),
+            params![tool_use_id, chat_session_id],
+        )
+    }
 }
+
+/// Correlated subquery: the subagent token sum for the `turn_usage` row
+/// being updated.
+const SUBAGENT_SUM: &str = "SELECT SUM(ta.agent_total_tokens)
+       FROM turn_tool_activities ta
+       JOIN conversation_checkpoints cp ON cp.id = ta.checkpoint_id
+      WHERE cp.message_id = turn_usage.message_id";
 
 #[cfg(test)]
 mod tests {

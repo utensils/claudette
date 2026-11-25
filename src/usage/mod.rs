@@ -19,6 +19,7 @@ pub mod codex_account;
 pub mod local_aggregate;
 pub mod openrouter;
 pub mod pricing;
+pub mod turn_attribution;
 
 use serde::{Deserialize, Serialize};
 
