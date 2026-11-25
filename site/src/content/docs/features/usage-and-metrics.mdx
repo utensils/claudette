@@ -116,6 +116,14 @@ The collapsible analytics section exposes:
 
 These are designed to surface your *own* patterns. There's no telemetry; the queries run against your local database and never leave the machine.
 
+### Per-turn usage records
+
+Each completed assistant turn also records which backend, harness, model and effort did the work, with its token counts, cost and duration. The dollar figure is labelled by where it came from:
+
+- **Reported:** Claude Code turns carry the cost the `claude` CLI reports.
+- **Estimated:** Codex and Antigravity turns report no cost. When Claudette knows the model's public list price (OpenAI and Anthropic models, including Claude models served through Antigravity), it estimates one from the turn's tokens and marks it as estimated.
+- **None:** models Claudette has no price for (such as Antigravity's Gemini models), turns that ended without reporting token usage, and local backends such as Ollama record no cost rather than a guess.
+
 ## Deleted-workspace summaries
 
 Archiving a workspace doesn't drop its activity from the metrics. Closed-out work still counts toward leaderboards and 7-day deltas, so the dashboard keeps an honest picture of recent throughput even after cleanup.

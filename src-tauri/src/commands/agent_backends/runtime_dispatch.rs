@@ -290,6 +290,17 @@ pub(super) fn build_claude_code_direct_runtime(
     }
 }
 
+/// The kind of the configured backend `backend_id` (as carried on a resolved
+/// [`AgentBackendRuntime`]), for usage attribution. `None` when it is not
+/// configured or the settings cannot be read.
+pub fn backend_kind_for_id(db: &Database, backend_id: &str) -> Option<AgentBackendKind> {
+    load_backend_configs(db)
+        .ok()?
+        .into_iter()
+        .find(|backend| backend.id == backend_id)
+        .map(|backend| backend.kind)
+}
+
 pub fn resolve_backend_request_defaults(
     db: &Database,
     backend_id: Option<&str>,

@@ -303,6 +303,8 @@ pub async fn save_turn_tool_activities(
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     db.save_turn_tool_activities(&checkpoint_id, message_count, &activities)
         .map_err(|e| e.to_string())?;
+    // Subagent tokens land after the turn's usage row was written.
+    log_usage_refresh(db.refresh_turn_usage_subagent_tokens_for_checkpoint(&checkpoint_id));
     Ok(())
 }
 
@@ -373,7 +375,26 @@ pub async fn update_turn_agent_activity(
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     db.update_turn_agent_activity(&chat_session_id, &tool_use_id, &update)
         .map_err(|e| e.to_string())?;
+    if update.agent_total_tokens.is_some() {
+        log_usage_refresh(
+            db.refresh_turn_usage_subagent_tokens_for_agent_activity(
+                &chat_session_id,
+                &tool_use_id,
+            ),
+        );
+    }
     Ok(())
+}
+
+/// A failed usage refresh must not fail the activity save it follows.
+fn log_usage_refresh<E: std::fmt::Display>(result: Result<usize, E>) {
+    if let Err(e) = result {
+        tracing::warn!(
+            target: "claudette::chat",
+            error = %e,
+            "failed to refresh turn usage subagent tokens"
+        );
+    }
 }
 
 /// Whether a chat session still owns a CLI process that could be running

@@ -44,6 +44,7 @@ use super::{
 mod background_tasks;
 pub(super) mod detached_turns;
 mod team_agents;
+mod turn_usage;
 
 use self::background_tasks::{
     BackgroundTaskInputTracker, append_agent_bash_output, apply_task_notification_status,
@@ -2643,6 +2644,13 @@ pub async fn send_chat_message(
     let wt_path = worktree_path.clone();
     let user_msg_id = user_msg.id.clone();
     let repo_id_for_mcp = ws.repository_id.clone();
+    let mut turn_usage_tracker = turn_usage::TurnUsageTracker::new(
+        &db,
+        &agent_settings,
+        &workspace_id,
+        &chat_session_id,
+        &ws.repository_id,
+    );
     drop(ws_env); // consumed by rename_ws_env; notification path rebuilds from DB
     tokio::spawn(async move {
         if claimed_rename {
@@ -3497,6 +3505,15 @@ pub async fn send_chat_message(
                     let _ = app.emit("checkpoint-created", &payload);
                 }
             }
+
+            turn_usage_tracker.on_event(
+                &db_path,
+                &event,
+                last_assistant_msg_id.as_deref(),
+                |payload| {
+                    let _ = app.emit(turn_usage::METRICS_UPDATED_EVENT, payload);
+                },
+            );
 
             let payload = AgentStreamPayload {
                 workspace_id: ws_id.clone(),
