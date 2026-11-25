@@ -123,9 +123,15 @@ pub fn build_permission_response(
             "updatedInput": original_input,
         })
     } else {
-        let msg = format!(
-            "{tool_name} isn't enabled at the current permission level. Switch to 'full' in the chat toolbar (or run /permissions full) to allow it."
-        );
+        // The session state carries no level, so the reviewer wording keys
+        // on the review tool list. Wording only: the deny is the same.
+        let msg = if crate::permissions::is_review_tools(session_allowed_tools) {
+            format!("{tool_name} is not available to reviewers.")
+        } else {
+            format!(
+                "{tool_name} isn't enabled at the current permission level. Switch to 'full' in the chat toolbar (or run /permissions full) to allow it."
+            )
+        };
         serde_json::json!({
             "behavior": "deny",
             "message": msg,

@@ -146,7 +146,7 @@ claudette chat send <session-id> @./prompt.md \
   --thinking \
   --effort high \
   --chrome \
-  --permission acceptEdits
+  --permission standard
 ```
 
 Boolean flags are tri-state — pass `--plan` to force on, `--no-plan` to force off, or omit both to inherit the GUI default. This lets a script override a workspace-level toggle in either direction without rewriting settings.
@@ -160,7 +160,7 @@ Boolean flags are tri-state — pass `--plan` to force on, `--no-plan` to force 
 | `--effort` | `low`, `medium`, `high`, `xhigh`, `max` | Reasoning effort (`xhigh` requires Opus 4.7+, Fable 5+, or Sonnet 5) |
 | `--chrome` / `--no-chrome` | — | Chrome browser tool |
 | `--disable-1m-context` | — | Suppress Max-plan auto-upgrade to a 1M context window |
-| `--permission` | `default`, `acceptEdits`, `bypassPermissions` | Permission level |
+| `--permission` | `readonly`, `standard`, `full`, `review` | Permission level. `review` is the read-only profile factory reviewers use; an unknown value falls back to `readonly` |
 
 ## Resolving pending controls
 
@@ -243,7 +243,7 @@ workspaces:
   - name: validator
     prompt: "Add input validation tests"
     plan: true
-    permission: acceptEdits
+    permission: standard
 ```
 
 `prompt_file` paths are resolved relative to the manifest's directory. `validate` catches duplicate names, missing prompts, prompt-file paths that don't exist, and invalid workspace names.

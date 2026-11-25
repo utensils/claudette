@@ -28,7 +28,7 @@ use crate::slash_commands::SlashCommand;
 
 /// Permission strings a role may name. `review` is the read-only profile
 /// reviewers run under; the others are the app's ordinary levels.
-pub const ALLOWED_PERMISSIONS: &[&str] = &["readonly", "standard", "full", "review"];
+pub const ALLOWED_PERMISSIONS: &[&str] = crate::permissions::KNOWN_LEVELS;
 
 /// App setting holding the recipe templates, as a JSON `Vec<RecipeTemplate>`.
 pub const RECIPE_TEMPLATES_SETTING_KEY: &str = "factory_recipe_templates";
