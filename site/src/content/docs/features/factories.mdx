@@ -44,3 +44,11 @@ You keep control of backlog order, the worker limit and approvals. By default th
 ## Roles and recipes
 
 A factory carries a **recipe**: a list of roles (lead, implement, review, and so on), each naming which backends and models do that kind of work, how they are briefed, what permission they run with, and a plain-language note telling the lead when to use it. A review role can name several agents to fan out to, plus one that merges their findings into a single list.
+
+### Review permission
+
+Reviewer roles normally run with the `review` permission. It lets an agent read the repository and run read-only commands, but not edit files or run arbitrary commands. It is not in the chat toolbar's permission picker; a recipe role or the `--permission review` CLI flag assigns it. Each backend enforces it differently:
+
+- **Claude Code:** the `readonly` tools, plus `gh pr view`, `gh pr diff`, `gh pr checks`, `gh issue view` and the factory report tool. Claude Code runs plain `git diff`, `git log`, `git show`, `git blame`, `git status`, `ls` and `rg` without asking, because it already treats them as read-only. In the desktop app, Claudette denies everything else, including chained commands, flags that write a file (`git diff --output`) and flags that run a program (`rg --pre`). On a standalone `claudette-server`, such a request is neither denied nor approvable and the turn waits; `readonly` behaves the same way there. Review sessions always start in Claude Code's default permission mode, so a `defaultMode` such as `auto` in your Claude settings does not widen them. Review sessions ignore all extra Claude flags you set under **Settings → Claude flags**, globally or for a repository. Known limit: Claude Code still adds allow rules from your user settings and from the repository's `.claude/settings.json` (for example `Bash(gh:*)`), so a reviewer can run whatever those rules allow.
+- **Codex:** the same read-only sandbox as `readonly`. Read-only commands run, but the sandbox blocks file writes and network access, so `gh` cannot reach GitHub and a Codex reviewer reads the change with git only. Anything that needs more asks you for approval.
+- **Antigravity:** the same mode as `readonly`. Antigravity's own permission flow sends commands and edits to you for approval, and Claudette never passes `--dangerously-skip-permissions`.

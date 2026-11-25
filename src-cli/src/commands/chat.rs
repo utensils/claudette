@@ -169,8 +169,8 @@ pub enum Action {
             hide = true
         )]
         no_disable_1m_context: bool,
-        /// Override the permission level (`default`, `acceptEdits`,
-        /// `bypassPermissions`).
+        /// Override the permission level (`readonly`, `standard`, `full`,
+        /// `review`).
         #[arg(long)]
         permission: Option<String>,
     },

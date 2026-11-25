@@ -27,6 +27,103 @@ const TOOLS_READONLY: &[&str] = &[
     "ExitPlanMode",
 ];
 
+/// The `review` level: the `readonly` set plus read-only GitHub CLI
+/// subcommands and the factory report tool. Factory reviewer sessions run
+/// under it; it is assignable only through recipes and the API, never the
+/// permission picker.
+///
+/// Local read-only commands (`git diff`/`log`/`show`/`blame`/`status`, `ls`,
+/// `rg`) are deliberately NOT listed as `Bash(<prefix>:*)` rules. A prefix
+/// rule matches only the start of the command, so it pre-approves every flag.
+/// Against Claude Code 2.1.332, `Bash(git diff:*)` let `git diff
+/// --output=<any path>` write a file outside the repo, `Bash(git log:*)` let
+/// `git log -p --output=<path>` do the same, and `Bash(rg:*)` let `rg --pre
+/// <program>` run an arbitrary program. Without those rules, Claude Code's
+/// built-in read-only check still runs the plain forms (`git diff HEAD --
+/// f`, `git log -p -1`, `git show HEAD:f`, `rg -n x dir`, `ls -la`) without
+/// a prompt, and sends `--output` and `--pre` to the permission prompt,
+/// which Claudette denies outside bypass mode. Chained, substituted,
+/// redirected and env-prefixed commands also go to the prompt.
+///
+/// The `gh` subcommands below are not on that built-in list, so they need
+/// explicit rules. None of their flags writes a file or runs a program:
+/// `--json`/`--jq`/`--template` only format output, `--patch`/`--name-only`
+/// shape the diff on stdout, `--watch` only polls, and `--web` opens the
+/// pull request URL in the configured browser.
+///
+/// No `Write`, no `Edit`, no bare `Bash`.
+const TOOLS_REVIEW: &[&str] = &[
+    "Read",
+    "Glob",
+    "Grep",
+    "WebSearch",
+    "WebFetch",
+    "AskUserQuestion",
+    "ExitPlanMode",
+    "Bash(gh pr view:*)",
+    "Bash(gh pr diff:*)",
+    "Bash(gh pr checks:*)",
+    "Bash(gh issue view:*)",
+    "mcp__claudette__report_submit",
+];
+
+/// True when `tools` is exactly the `review` list. A secondary signal only:
+/// the argv builders key review protections on `AgentSettings::review_session`
+/// (set from the level by every caller) OR this, so a review session stays
+/// protected even if one signal is missing. Also picks the reviewer wording
+/// of the deny message, where the session state carries no level.
+pub fn is_review_tools(tools: &[String]) -> bool {
+    tools.len() == TOOLS_REVIEW.len() && tools.iter().zip(TOOLS_REVIEW).all(|(a, b)| a == b)
+}
+
+/// The user-supplied extra Claude flags (Settings -> Claude flags, globally
+/// or per repository) to append to a session's argv.
+///
+/// A review session takes none of them: fail closed. A deny-list of flag
+/// names cannot work, because the store keeps `(name, value)` pairs and the
+/// builders push the value as its own argv token, so a blocked flag passed
+/// as the value of a flag with an optional value (`--debug
+/// --dangerously-skip-permissions`) reaches Claude Code as a flag. Dropped
+/// flags are logged by name only, never by value. Other levels get `flags`
+/// unchanged.
+pub fn extra_flags_for_session(
+    review_session: bool,
+    flags: &[(String, Option<String>)],
+) -> &[(String, Option<String>)] {
+    if !review_session {
+        return flags;
+    }
+    if !flags.is_empty() {
+        let names: Vec<&str> = flags
+            .iter()
+            .map(|(name, _)| name.split_once('=').map_or(name.as_str(), |(flag, _)| flag))
+            .collect();
+        tracing::info!(
+            target: "claudette::permissions",
+            flags = %names.join(","),
+            "ignored all extra Claude flags for a review session"
+        );
+    }
+    &[]
+}
+
+/// Test fixture for the skip-permissions flag. Kept out of `agent/args.rs`
+/// and `agent/session.rs` so `claude_help::all_emitted_flags_are_reserved`,
+/// which scans those files for flag literals, does not mistake a fixture for
+/// a flag Claudette emits.
+#[cfg(test)]
+pub(crate) const SKIP_PERMISSIONS_FLAG: &str = "--dangerously-skip-permissions";
+
+/// Every permission level Claudette understands, in display order. The
+/// factory recipe validator uses this list as its allowed permissions.
+pub const KNOWN_LEVELS: &[&str] = &["readonly", "standard", "full", "review"];
+
+/// True when `level` is one of [`KNOWN_LEVELS`]. Call sites log a warning for
+/// any other string; [`tools_for_level`] then treats it as `readonly`.
+pub fn is_known_level(level: &str) -> bool {
+    KNOWN_LEVELS.contains(&level)
+}
+
 /// Map a permission level name to the tools to pre-approve.
 /// "full" returns the wildcard sentinel `["*"]`, which `build_claude_args`
 /// interprets as `--permission-mode bypassPermissions` (skips all permission
@@ -35,6 +132,7 @@ pub fn tools_for_level(level: &str) -> Vec<String> {
     let tools: &[&str] = match level {
         "full" => return vec!["*".to_string()],
         "standard" => TOOLS_STANDARD,
+        "review" => TOOLS_REVIEW,
         _ => TOOLS_READONLY,
     };
     tools.iter().map(|s| (*s).to_string()).collect()
@@ -148,11 +246,163 @@ mod tests {
         assert!(!is_bypass_tools(&["*".to_string(), "Read".to_string()]));
     }
 
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    /// Pins the `readonly` list as it was before `review` existed.
+    #[test]
+    fn readonly_list_is_unchanged() {
+        assert_eq!(
+            tools_for_level("readonly"),
+            strings(&[
+                "Read",
+                "Glob",
+                "Grep",
+                "WebSearch",
+                "WebFetch",
+                "AskUserQuestion",
+                "ExitPlanMode",
+            ])
+        );
+    }
+
+    /// Pins the `standard` list as it was before `review` existed.
+    #[test]
+    fn standard_list_is_unchanged() {
+        assert_eq!(
+            tools_for_level("standard"),
+            strings(&[
+                "Read",
+                "Write",
+                "Edit",
+                "Glob",
+                "Grep",
+                "WebSearch",
+                "WebFetch",
+                "AskUserQuestion",
+                "ExitPlanMode",
+            ])
+        );
+    }
+
+    #[test]
+    fn review_list_is_exactly_the_review_set() {
+        assert_eq!(
+            tools_for_level("review"),
+            strings(&[
+                "Read",
+                "Glob",
+                "Grep",
+                "WebSearch",
+                "WebFetch",
+                "AskUserQuestion",
+                "ExitPlanMode",
+                "Bash(gh pr view:*)",
+                "Bash(gh pr diff:*)",
+                "Bash(gh pr checks:*)",
+                "Bash(gh issue view:*)",
+                "mcp__claudette__report_submit",
+            ])
+        );
+    }
+
+    /// `review` must never pre-approve a tool that writes files or runs an
+    /// arbitrary command. A Bash rule is acceptable only when it names a
+    /// `gh` read subcommand; a bare `Bash`, the bypass wildcard, or a prefix
+    /// rule for a command with a writing or executing flag is not.
+    #[test]
+    fn review_list_has_no_write_or_arbitrary_command_tool() {
+        let tools = tools_for_level("review");
+        assert!(!is_bypass_tools(&tools));
+        for forbidden in ["*", "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"] {
+            assert!(
+                !tools.iter().any(|t| t == forbidden),
+                "review must not allow {forbidden}"
+            );
+        }
+        let read_only_gh = [
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh issue view:*)",
+        ];
+        for tool in tools.iter().filter(|t| t.starts_with("Bash")) {
+            assert!(
+                read_only_gh.contains(&tool.as_str()),
+                "review allows a Bash rule outside the read-only gh set: {tool}"
+            );
+        }
+    }
+
+    /// Local commands are covered by Claude Code's built-in read-only check;
+    /// a prefix rule for them would admit `git diff --output=<path>` (file
+    /// write) and `rg --pre <program>` (arbitrary execution).
+    #[test]
+    fn review_list_has_no_git_rg_or_ls_bash_rule() {
+        for tool in tools_for_level("review") {
+            for prefix in ["Bash(git", "Bash(rg", "Bash(ls"] {
+                assert!(
+                    !tool.starts_with(prefix),
+                    "review must not pre-approve {tool}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn is_review_tools_matches_only_the_review_list() {
+        assert!(is_review_tools(&tools_for_level("review")));
+        for level in ["readonly", "standard", "full", "unknown"] {
+            assert!(!is_review_tools(&tools_for_level(level)), "{level}");
+        }
+        let mut reordered = tools_for_level("review");
+        reordered.reverse();
+        assert!(!is_review_tools(&reordered));
+        assert!(!is_review_tools(&[]));
+    }
+
+    fn flag(name: &str, value: Option<&str>) -> (String, Option<String>) {
+        (name.to_string(), value.map(str::to_string))
+    }
+
+    fn user_flags() -> Vec<(String, Option<String>)> {
+        vec![
+            // A blocked flag smuggled in as the value of an optional-value flag.
+            flag("--debug", Some(SKIP_PERMISSIONS_FLAG)),
+            flag(SKIP_PERMISSIONS_FLAG, None),
+            flag("--permission-mode=acceptEdits", None),
+            flag("--add-dir", Some("/x")),
+        ]
+    }
+
+    #[test]
+    fn review_session_takes_no_extra_flags() {
+        assert!(extra_flags_for_session(true, &user_flags()).is_empty());
+    }
+
+    #[test]
+    fn other_sessions_keep_every_extra_flag() {
+        let flags = user_flags();
+        assert_eq!(extra_flags_for_session(false, &flags), flags.as_slice());
+    }
+
+    #[test]
+    fn known_levels_are_the_four_levels() {
+        assert_eq!(KNOWN_LEVELS, ["readonly", "standard", "full", "review"]);
+        for level in KNOWN_LEVELS {
+            assert!(is_known_level(level), "{level} should be known");
+        }
+        for unknown in ["", "admin", "Review", "default", "bypassPermissions"] {
+            assert!(!is_known_level(unknown), "{unknown:?} should be unknown");
+        }
+    }
+
     #[test]
     fn ask_user_question_is_allowed_at_readonly_and_standard_levels() {
         // `full` returns the wildcard sentinel `["*"]`, so the explicit
         // names only need to be present at the more restricted levels.
-        for level in ["readonly", "standard"] {
+        for level in ["readonly", "standard", "review"] {
             let tools = tools_for_level(level);
             assert!(
                 tools.contains(&"AskUserQuestion".to_string()),

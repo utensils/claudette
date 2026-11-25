@@ -1379,7 +1379,13 @@ pub struct CodexPermissionMapping {
 impl CodexPermissionLevel {
     pub fn from_claudette_level(level: &str) -> Self {
         match level {
-            "readonly" => Self::Readonly,
+            // `review` (factory reviewers) uses the read-only sandbox, like
+            // `readonly`. Codex has no tool allowlist: a review session relies
+            // on Codex's own read-only sandbox, which runs read-only commands
+            // (`git diff`, `rg`, `ls`) but blocks file writes and network
+            // access, so `gh` cannot reach GitHub at this level. Commands that
+            // need more are sent to the user as approval requests.
+            "readonly" | "review" => Self::Readonly,
             "standard" => Self::Standard,
             "full" => Self::Full,
             _ => Self::Readonly,
@@ -3900,6 +3906,21 @@ mod tests {
     fn initialized_notification_omits_empty_params() {
         let value = serde_json::to_value(build_initialized_notification()).unwrap();
         assert_eq!(value, json!({"method": "initialized"}));
+    }
+
+    /// `review` gets exactly the `readonly` sandbox and approval policy, and
+    /// so (through the Codex-to-Antigravity level map in `chat::send`) the
+    /// Antigravity `Readonly` level too.
+    #[test]
+    fn review_level_maps_like_readonly() {
+        assert_eq!(
+            CodexPermissionLevel::from_claudette_level("review"),
+            CodexPermissionLevel::Readonly
+        );
+        assert_eq!(
+            CodexPermissionLevel::from_claudette_level("review").mapping(),
+            CodexPermissionLevel::from_claudette_level("readonly").mapping()
+        );
     }
 
     #[test]
