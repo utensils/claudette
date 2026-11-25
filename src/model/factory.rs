@@ -176,6 +176,7 @@ pub struct FactoryPermissions {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RecipeAgent {
+    #[serde(alias = "backend")]
     pub backend_id: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -554,6 +555,23 @@ mod tests {
         assert_eq!(role.timeout_minutes, Some(20));
         assert!(role.fallback.is_empty());
         assert_eq!(role.use_when, "");
+    }
+
+    #[test]
+    fn recipe_agent_accepts_the_design_spelling_backend() {
+        let agent: RecipeAgent =
+            serde_json::from_str(r#"{"backend": "codex_native", "model": "m"}"#).unwrap();
+        assert_eq!(agent.backend_id.as_deref(), Some("codex_native"));
+        assert_eq!(agent.model.as_deref(), Some("m"));
+        // Serialization keeps the canonical name.
+        assert_eq!(
+            serde_json::to_value(&agent).unwrap()["backend_id"],
+            "codex_native"
+        );
+        // Both spellings at once are ambiguous and rejected, not silently merged.
+        assert!(
+            serde_json::from_str::<RecipeAgent>(r#"{"backend": "a", "backend_id": "b"}"#).is_err()
+        );
     }
 
     #[test]

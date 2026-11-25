@@ -1,2 +1,1735 @@
 //! Recipe resolution and validation: turning a role id into the backend,
 //! model, effort, prompt and permission a run is spawned with.
+//!
+//! - [`default_recipe`] is the recipe a factory gets when neither the
+//!   repository nor the app supplies one; it works on any install.
+//! - [`validate_recipe`] lists everything wrong with a recipe, for the editor
+//!   and for `.claudette.json`.
+//! - [`resolve_role`] applies a role kind's defaults (permission, timeout,
+//!   prompt) and [`render_prompt`] turns the result into the first message a
+//!   run is sent.
+//! - [`recipe_for_new_factory`] picks the recipe a new factory starts from,
+//!   and [`load_recipe_templates`] / [`save_recipe_templates`] keep the
+//!   app-level templates in the settings table.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::ClaudetteConfig;
+use crate::db::Database;
+use crate::factory::briefs::{self, builtin_brief};
+use crate::model::{
+    BlockingFinding, Factory, FactoryPermissions, FactoryTask, PromptSource, Recipe, RecipeAgent,
+    RecipeMerge, RecipeRole, RoleKind,
+};
+use crate::slash_commands::SlashCommand;
+
+/// Permission strings a role may name. `review` is the read-only profile
+/// reviewers run under; the others are the app's ordinary levels.
+pub const ALLOWED_PERMISSIONS: &[&str] = &["readonly", "standard", "full", "review"];
+
+/// App setting holding the recipe templates, as a JSON `Vec<RecipeTemplate>`.
+pub const RECIPE_TEMPLATES_SETTING_KEY: &str = "factory_recipe_templates";
+
+/// Prefix in `PromptSource::append` that names a built-in brief instead of
+/// literal text, as in `builtin:reviewer-brief`.
+pub const APPEND_BUILTIN_PREFIX: &str = "builtin:";
+
+/// Minutes a worker or fixer may run before its deadline, when the role
+/// sets no timeout.
+pub const DEFAULT_WORKER_TIMEOUT_MINUTES: u32 = 45;
+/// Minutes a reviewer or merger may run before its deadline, when the role
+/// sets no timeout.
+pub const DEFAULT_REVIEW_TIMEOUT_MINUTES: u32 = 20;
+
+/// The prompt a `fix` role gets when it names no prompt source. A fix round
+/// continues the implementing session, which already has the worker brief,
+/// so this only carries the findings and the finishing rule.
+pub const DEFAULT_FIX_PROMPT: &str = "Fix round. Reviewers found the blocking problems below in \
+your change. Address every one of them on the same branch, in this one round: fix the defect, \
+add or strengthen the test that proves the fix, and rerun the checks you ran before. Do not take \
+on anything else; mention other problems in your report instead. If you disagree with a finding, \
+say why in your report's `decisions` rather than skipping it.\n\n{{blocking_findings}}\n\nFinish \
+by calling `report_submit` again with a fresh report of the same shape as before.";
+
+/// Why a role could not be resolved or its prompt rendered, or the
+/// templates could not be read or written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecipeError {
+    /// No role in the recipe has this id.
+    UnknownRole(String),
+    /// The role lists no agents, so there is nobody to run it.
+    NoAgents(String),
+    /// A prompt or `append` names a built-in brief that does not exist.
+    UnknownBuiltin(String),
+    /// The prompt names a skill the lookup does not know.
+    UnknownSkill(String),
+    /// The prompt names a slash command the lookup does not know.
+    UnknownCommand(String),
+    /// Reading or writing the templates setting failed.
+    Settings(String),
+}
+
+impl fmt::Display for RecipeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownRole(id) => write!(f, "recipe has no role {id:?}"),
+            Self::NoAgents(id) => write!(f, "role {id:?} has no agents"),
+            Self::UnknownBuiltin(name) => write!(f, "unknown built-in brief {name:?}"),
+            Self::UnknownSkill(name) => write!(f, "unknown skill {name:?}"),
+            Self::UnknownCommand(name) => write!(f, "unknown slash command {name:?}"),
+            Self::Settings(msg) => write!(f, "recipe templates: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for RecipeError {}
+
+/// One problem `validate_recipe` found. Serialized with an `issue` tag so
+/// the recipe editor can show each kind in its own words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "issue", rename_all = "snake_case")]
+pub enum RecipeIssue {
+    /// Two or more roles share this id. Reported once per id.
+    DuplicateRoleId { role: String },
+    /// No role has kind `lead`.
+    NoLeadRole,
+    /// The role lists no agents.
+    NoAgents { role: String },
+    /// Only review roles fan out; any other role must have one agent.
+    MultipleAgentsOnNonReviewRole { role: String, count: usize },
+    /// A review role with several agents needs a `merge` run.
+    MissingMerge { role: String },
+    /// The permission is not one of [`ALLOWED_PERMISSIONS`].
+    UnknownPermission { role: String, permission: String },
+    /// A prompt, append or merge prompt names a built-in brief that does not
+    /// exist.
+    UnknownBuiltin { role: String, name: String },
+    /// `timeout_minutes` is 0.
+    ZeroTimeout { role: String },
+}
+
+impl fmt::Display for RecipeIssue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateRoleId { role } => write!(f, "more than one role has id {role:?}"),
+            Self::NoLeadRole => write!(f, "no role has kind \"lead\""),
+            Self::NoAgents { role } => write!(f, "role {role:?} has no agents"),
+            Self::MultipleAgentsOnNonReviewRole { role, count } => write!(
+                f,
+                "role {role:?} has {count} agents; only review roles may have more than one"
+            ),
+            Self::MissingMerge { role } => write!(
+                f,
+                "review role {role:?} has several agents but no merge run"
+            ),
+            Self::UnknownPermission { role, permission } => write!(
+                f,
+                "role {role:?} has unknown permission {permission:?} (allowed: {})",
+                ALLOWED_PERMISSIONS.join(", ")
+            ),
+            Self::UnknownBuiltin { role, name } => {
+                write!(f, "role {role:?} names unknown built-in brief {name:?}")
+            }
+            Self::ZeroTimeout { role } => write!(f, "role {role:?} has a timeout of 0 minutes"),
+        }
+    }
+}
+
+/// A role with its kind's defaults applied: what a run is spawned with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResolvedRole {
+    pub id: String,
+    pub kind: RoleKind,
+    pub label: String,
+    /// Never empty. `None` fields on an agent mean the app's default.
+    pub agents: Vec<RecipeAgent>,
+    pub merge: Option<RecipeMerge>,
+    /// Always names a source: the role's own, or its kind's default.
+    pub prompt: PromptSource,
+    /// The role's permission, or its kind's default when the role left it
+    /// empty: `review` for review and merge roles, `full` otherwise.
+    pub permission: String,
+    /// The role's timeout, or its kind's default. `None` only for the lead,
+    /// which has no deadline.
+    pub timeout_minutes: Option<u32>,
+    pub fallback: Vec<RecipeAgent>,
+    pub use_when: String,
+}
+
+/// A rendered first message for a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResolvedPrompt {
+    pub text: String,
+    /// `{{names}}` in the template that are not known variables, in order of
+    /// first appearance. They are left in `text` as written.
+    pub unknown_vars: Vec<String>,
+}
+
+/// Values substituted into a prompt template, and shown in the task-context
+/// block appended to every prompt.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PromptVars {
+    pub task_title: String,
+    pub task_spec: String,
+    pub acceptance: Vec<String>,
+    pub out_of_scope: String,
+    pub worktree_path: String,
+    pub branch: String,
+    pub base_branch: String,
+    pub hot_files: Vec<String>,
+    pub factory_name: String,
+    pub blocking_findings: Vec<BlockingFinding>,
+    /// Risks the lead asks a reviewer to examine.
+    pub risks: Vec<String>,
+    /// What the lead has already decided, so reviewers do not re-argue it.
+    pub decided: Vec<String>,
+    /// What the factory allows a run to do with branches and pull requests,
+    /// in plain sentences. Empty means [`DEFAULT_STANDING_PERMISSIONS`].
+    pub standing_permissions: String,
+}
+
+/// Standing permissions shown when the caller supplies none: the safe
+/// default, matching `FactoryPermissions::default()`.
+pub const DEFAULT_STANDING_PERMISSIONS: &str =
+    "Do not push branches or open pull requests. Commit on your branch and stop. Never merge.";
+
+/// The factory's standing permissions as sentences for a prompt.
+pub fn describe_standing_permissions(permissions: &FactoryPermissions) -> String {
+    let mut lines = vec![
+        if permissions.push_branches {
+            "You may push your branch."
+        } else {
+            "Do not push your branch."
+        },
+        if permissions.open_prs {
+            "You may open a draft pull request."
+        } else {
+            "Do not open a pull request."
+        },
+    ];
+    if permissions.open_prs && permissions.mark_ready {
+        lines.push("You may mark a pull request ready for review.");
+    }
+    lines.push(if permissions.merge_after_approval {
+        "Merge only after the owner approves."
+    } else {
+        "Never merge; the owner merges."
+    });
+    lines.join(" ")
+}
+
+impl PromptVars {
+    /// The variables a task and its factory supply. The caller adds the
+    /// worktree, branches and any blocking findings.
+    pub fn for_task(factory: &Factory, task: &FactoryTask) -> Self {
+        Self {
+            task_title: task.title.clone(),
+            task_spec: task.spec.clone(),
+            acceptance: task.acceptance.clone(),
+            out_of_scope: task.out_of_scope.clone(),
+            hot_files: task.hot_files.clone(),
+            factory_name: factory.name.clone(),
+            standing_permissions: describe_standing_permissions(&factory.permissions),
+            ..Self::default()
+        }
+    }
+
+    fn standing_permissions_text(&self) -> &str {
+        match self.standing_permissions.trim() {
+            "" => DEFAULT_STANDING_PERMISSIONS,
+            text => text,
+        }
+    }
+
+    /// The text a known variable expands to, or `None` for an unknown name.
+    fn value(&self, name: &str) -> Option<String> {
+        Some(match name {
+            "task_title" => self.task_title.clone(),
+            "task_spec" => self.task_spec.clone(),
+            "acceptance" => bullet_list(&self.acceptance, |a| format!("- [ ] {a}")),
+            "out_of_scope" => self.out_of_scope.clone(),
+            "worktree_path" => self.worktree_path.clone(),
+            "branch" => self.branch.clone(),
+            "base_branch" => self.base_branch.clone(),
+            "hot_files" => bullet_list(&self.hot_files, |p| format!("- `{p}`")),
+            "factory_name" => self.factory_name.clone(),
+            "blocking_findings" => format_findings(&self.blocking_findings),
+            "risks" => bullet_list(&self.risks, |r| format!("- {r}")),
+            "decided" => bullet_list(&self.decided, |d| format!("- {d}")),
+            "standing_permissions" => self.standing_permissions_text().to_string(),
+            _ => return None,
+        })
+    }
+}
+
+/// Every variable name a template may use.
+pub const PROMPT_VARIABLES: &[&str] = &[
+    "task_title",
+    "task_spec",
+    "acceptance",
+    "out_of_scope",
+    "worktree_path",
+    "branch",
+    "base_branch",
+    "hot_files",
+    "factory_name",
+    "blocking_findings",
+    "risks",
+    "decided",
+    "standing_permissions",
+];
+
+/// Which skills and slash commands exist where a run will start, so a prompt
+/// never tells an agent to use one that is not there.
+pub trait SkillLookup {
+    /// Whether a skill or command with this exact name (no leading `/`) is
+    /// available.
+    fn has_skill(&self, name: &str) -> bool;
+}
+
+/// The result of `crate::slash_commands::discover_slash_commands`, which
+/// lists skills and commands together.
+impl SkillLookup for Vec<SlashCommand> {
+    fn has_skill(&self, name: &str) -> bool {
+        self.iter().any(|c| c.name == name)
+    }
+}
+
+impl SkillLookup for BTreeSet<String> {
+    fn has_skill(&self, name: &str) -> bool {
+        self.contains(name)
+    }
+}
+
+/// An app-level recipe template, stored in [`RECIPE_TEMPLATES_SETTING_KEY`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecipeTemplate {
+    pub name: String,
+    #[serde(default)]
+    pub recipe: Recipe,
+}
+
+fn agent() -> RecipeAgent {
+    RecipeAgent::default()
+}
+
+fn builtin(name: &str) -> PromptSource {
+    PromptSource {
+        builtin: Some(name.to_string()),
+        ..PromptSource::default()
+    }
+}
+
+/// The recipe a factory gets when neither the repository nor the app
+/// supplies one. Every agent uses the app's default backend and model, so it
+/// works on any install; the owner routes roles to models in the editor.
+pub fn default_recipe() -> Recipe {
+    Recipe {
+        roles: vec![
+            RecipeRole {
+                id: "lead".into(),
+                kind: RoleKind::Lead,
+                label: "Lead".into(),
+                agents: vec![agent()],
+                prompt: builtin("lead"),
+                permission: "full".into(),
+                use_when: "Always exactly one: the session that drives the factory.".into(),
+                ..RecipeRole::default()
+            },
+            RecipeRole {
+                id: "implement-routine".into(),
+                kind: RoleKind::Implement,
+                label: "Implement (routine)".into(),
+                agents: vec![agent()],
+                prompt: builtin("worker"),
+                permission: "full".into(),
+                timeout_minutes: Some(DEFAULT_WORKER_TIMEOUT_MINUTES),
+                use_when: "Routine changes: pages, copy, layout, tests, tooling.".into(),
+                ..RecipeRole::default()
+            },
+            RecipeRole {
+                id: "implement-risky".into(),
+                kind: RoleKind::Implement,
+                label: "Implement (risky)".into(),
+                agents: vec![agent()],
+                prompt: PromptSource {
+                    builtin: Some("worker".into()),
+                    append: Some(
+                        "This task is risky. Apply the heavier rules in the brief's \
+                         \"Rigor by risk\" section to the whole change: one test per invariant, \
+                         a concurrency test for each lock or exactly-once action, and break each \
+                         protection once to watch its test fail."
+                            .into(),
+                    ),
+                    ..PromptSource::default()
+                },
+                permission: "full".into(),
+                timeout_minutes: Some(DEFAULT_WORKER_TIMEOUT_MINUTES),
+                use_when: "Risky changes: authentication, migrations, stored data, shared \
+                           infrastructure."
+                    .into(),
+                ..RecipeRole::default()
+            },
+            RecipeRole {
+                id: "review".into(),
+                kind: RoleKind::Review,
+                label: "Review".into(),
+                agents: vec![agent()],
+                merge: Some(RecipeMerge {
+                    agent: agent(),
+                    prompt: builtin("merge-reviews"),
+                }),
+                prompt: builtin("reviewer"),
+                permission: "review".into(),
+                timeout_minutes: Some(DEFAULT_REVIEW_TIMEOUT_MINUTES),
+                use_when: "Every change, once. Prefer a different model family from the \
+                           author's."
+                    .into(),
+                ..RecipeRole::default()
+            },
+            RecipeRole {
+                id: "fix".into(),
+                kind: RoleKind::Fix,
+                label: "Address findings".into(),
+                agents: vec![agent()],
+                prompt: PromptSource {
+                    inline: Some(DEFAULT_FIX_PROMPT.into()),
+                    ..PromptSource::default()
+                },
+                permission: "full".into(),
+                timeout_minutes: Some(DEFAULT_WORKER_TIMEOUT_MINUTES),
+                use_when: "One fix round on the implementing session, with the merged blocking \
+                           findings."
+                    .into(),
+                ..RecipeRole::default()
+            },
+        ],
+        guidance: "Pick the implement role by risk, decided from what the change does. Review \
+                   every change once, then send blocking findings back as one fix round."
+            .into(),
+    }
+}
+
+/// Every problem with a recipe. Empty means the recipe is usable.
+pub fn validate_recipe(recipe: &Recipe) -> Vec<RecipeIssue> {
+    let mut issues = Vec::new();
+
+    let mut seen = BTreeSet::new();
+    let mut reported = BTreeSet::new();
+    for role in &recipe.roles {
+        if !seen.insert(role.id.as_str()) && reported.insert(role.id.as_str()) {
+            issues.push(RecipeIssue::DuplicateRoleId {
+                role: role.id.clone(),
+            });
+        }
+    }
+
+    if !recipe.roles.iter().any(|r| r.kind == RoleKind::Lead) {
+        issues.push(RecipeIssue::NoLeadRole);
+    }
+
+    for role in &recipe.roles {
+        let id = || role.id.clone();
+        if role.agents.is_empty() {
+            issues.push(RecipeIssue::NoAgents { role: id() });
+        }
+        if role.kind != RoleKind::Review && role.agents.len() > 1 {
+            issues.push(RecipeIssue::MultipleAgentsOnNonReviewRole {
+                role: id(),
+                count: role.agents.len(),
+            });
+        }
+        if role.kind == RoleKind::Review && role.agents.len() > 1 && role.merge.is_none() {
+            issues.push(RecipeIssue::MissingMerge { role: id() });
+        }
+        // Empty means "the kind's default", which is always allowed.
+        if !role.permission.trim().is_empty()
+            && !ALLOWED_PERMISSIONS.contains(&role.permission.as_str())
+        {
+            issues.push(RecipeIssue::UnknownPermission {
+                role: id(),
+                permission: role.permission.clone(),
+            });
+        }
+        let merge_prompt = role.merge.as_ref().map(|m| &m.prompt);
+        for prompt in std::iter::once(&role.prompt).chain(merge_prompt) {
+            for name in builtin_names(prompt) {
+                if builtin_brief(name).is_none() {
+                    issues.push(RecipeIssue::UnknownBuiltin {
+                        role: id(),
+                        name: name.to_string(),
+                    });
+                }
+            }
+        }
+        if role.timeout_minutes == Some(0) {
+            issues.push(RecipeIssue::ZeroTimeout { role: id() });
+        }
+    }
+
+    issues
+}
+
+/// The built-in brief names a prompt source refers to, in `builtin` and in a
+/// `builtin:` append.
+fn builtin_names(prompt: &PromptSource) -> impl Iterator<Item = &str> {
+    // A blank `builtin` is "unset", as `resolve_role` treats it. A blank
+    // name after `builtin:` in `append` is reported (as `""`): it is a typo,
+    // and `render_prompt` skips it rather than failing the spawn.
+    let builtin = prompt
+        .builtin
+        .as_deref()
+        .filter(|name| !name.trim().is_empty());
+    let append = prompt
+        .append
+        .as_deref()
+        .and_then(|a| a.trim().strip_prefix(APPEND_BUILTIN_PREFIX))
+        .map(str::trim);
+    builtin.into_iter().chain(append)
+}
+
+fn default_permission(kind: RoleKind) -> &'static str {
+    match kind {
+        RoleKind::Review | RoleKind::MergeReview => "review",
+        RoleKind::Lead | RoleKind::Implement | RoleKind::Fix => "full",
+    }
+}
+
+fn default_timeout(kind: RoleKind) -> Option<u32> {
+    match kind {
+        RoleKind::Lead => None,
+        RoleKind::Implement | RoleKind::Fix => Some(DEFAULT_WORKER_TIMEOUT_MINUTES),
+        RoleKind::Review | RoleKind::MergeReview => Some(DEFAULT_REVIEW_TIMEOUT_MINUTES),
+    }
+}
+
+fn has_main_source(prompt: &PromptSource) -> bool {
+    [
+        &prompt.inline,
+        &prompt.skill,
+        &prompt.command,
+        &prompt.builtin,
+    ]
+    .iter()
+    .any(|s| s.as_deref().is_some_and(|s| !s.trim().is_empty()))
+}
+
+/// The prompt a role kind gets when its role names no source. `append` is
+/// kept.
+fn default_prompt(kind: RoleKind, append: Option<String>) -> PromptSource {
+    let mut prompt = match kind {
+        RoleKind::Lead => builtin("lead"),
+        RoleKind::Implement => builtin("worker"),
+        RoleKind::Review => builtin("reviewer"),
+        RoleKind::MergeReview => builtin("merge-reviews"),
+        RoleKind::Fix => PromptSource {
+            inline: Some(DEFAULT_FIX_PROMPT.into()),
+            ..PromptSource::default()
+        },
+    };
+    prompt.append = append;
+    prompt
+}
+
+/// Find a role by id and apply its kind's defaults.
+pub fn resolve_role(recipe: &Recipe, role_id: &str) -> Result<ResolvedRole, RecipeError> {
+    let role = recipe
+        .roles
+        .iter()
+        .find(|r| r.id == role_id)
+        .ok_or_else(|| RecipeError::UnknownRole(role_id.to_string()))?;
+    if role.agents.is_empty() {
+        return Err(RecipeError::NoAgents(role.id.clone()));
+    }
+    let prompt = if has_main_source(&role.prompt) {
+        role.prompt.clone()
+    } else {
+        default_prompt(role.kind, role.prompt.append.clone())
+    };
+    let permission = if role.permission.trim().is_empty() {
+        default_permission(role.kind).to_string()
+    } else {
+        role.permission.clone()
+    };
+    Ok(ResolvedRole {
+        id: role.id.clone(),
+        kind: role.kind,
+        label: role.label.clone(),
+        agents: role.agents.clone(),
+        merge: role.merge.clone(),
+        prompt,
+        permission,
+        timeout_minutes: role.timeout_minutes.or_else(|| default_timeout(role.kind)),
+        fallback: role.fallback.clone(),
+        use_when: role.use_when.clone(),
+    })
+}
+
+fn non_empty(s: &Option<String>) -> Option<&str> {
+    s.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Render a role's first message.
+///
+/// The body comes from the first source set, in this order: `inline` text,
+/// a `skill` (an instruction to use it, since harnesses load skills
+/// themselves), a slash `command` (`/name` on the first line), a `builtin`
+/// brief. `append` follows after a blank line: `builtin:<name>` appends that
+/// brief, anything else is literal text. Variables are substituted in the
+/// body and the append. A task-context block always ends the prompt.
+pub fn render_prompt(
+    role: &ResolvedRole,
+    vars: &PromptVars,
+    skills: &dyn SkillLookup,
+) -> Result<ResolvedPrompt, RecipeError> {
+    render(role.kind, &role.prompt, vars, skills, None)
+}
+
+/// Render the first message of a review role's merge run. The prompt comes
+/// from the role's `merge` entry, or the `merge-reviews` brief when it names
+/// no source. `reports` are the reviewers' reports (normally their JSON), in
+/// order; each goes under a `reviewer-N` heading in a "Reviewer reports"
+/// section placed before the task-context block.
+pub fn render_merge_prompt(
+    role: &ResolvedRole,
+    vars: &PromptVars,
+    reports: &[String],
+    skills: &dyn SkillLookup,
+) -> Result<ResolvedPrompt, RecipeError> {
+    let configured = role.merge.as_ref().map(|m| &m.prompt);
+    let prompt = match configured {
+        Some(p) if has_main_source(p) => p.clone(),
+        other => default_prompt(RoleKind::MergeReview, other.and_then(|p| p.append.clone())),
+    };
+    let mut section = String::from("## Reviewer reports");
+    if reports.is_empty() {
+        section.push_str("\n\nNo reviewer reports were supplied.");
+    }
+    for (i, report) in reports.iter().enumerate() {
+        section.push_str(&format!(
+            "\n\n### reviewer-{}\n\n````json\n{}\n````",
+            i + 1,
+            report.trim()
+        ));
+    }
+    render(RoleKind::MergeReview, &prompt, vars, skills, Some(section))
+}
+
+fn render(
+    kind: RoleKind,
+    prompt: &PromptSource,
+    vars: &PromptVars,
+    skills: &dyn SkillLookup,
+    before_context: Option<String>,
+) -> Result<ResolvedPrompt, RecipeError> {
+    let mut sub = Substituter::new(vars);
+    let mut parts: Vec<String> = Vec::new();
+
+    if let Some(text) = non_empty(&prompt.inline) {
+        parts.push(sub.apply(text));
+    } else if let Some(name) = non_empty(&prompt.skill) {
+        let name = name.trim_start_matches('/');
+        if !skills.has_skill(name) {
+            return Err(RecipeError::UnknownSkill(name.to_string()));
+        }
+        parts.push(format!(
+            "Use the `{name}` skill (`/{name}`) for this task. Load it the way your harness \
+             loads skills, and follow it."
+        ));
+    } else if let Some(name) = non_empty(&prompt.command) {
+        let name = name.trim_start_matches('/');
+        if !skills.has_skill(name) {
+            return Err(RecipeError::UnknownCommand(name.to_string()));
+        }
+        parts.push(format!("/{name}"));
+    } else if let Some(name) = non_empty(&prompt.builtin) {
+        let text = builtin_brief(name).ok_or_else(|| RecipeError::UnknownBuiltin(name.into()))?;
+        parts.push(sub.apply(text.trim_end()));
+    }
+
+    if let Some(append) = non_empty(&prompt.append) {
+        match append.strip_prefix(APPEND_BUILTIN_PREFIX).map(str::trim) {
+            // `builtin:` with no name: `validate_recipe` reports it; a spawn
+            // with it renders as if there were no append.
+            Some("") => {}
+            Some(name) => {
+                let text =
+                    builtin_brief(name).ok_or_else(|| RecipeError::UnknownBuiltin(name.into()))?;
+                parts.push(sub.apply(text.trim_end()));
+            }
+            None => parts.push(sub.apply(append)),
+        }
+    }
+
+    // Every non-lead run must know how to finish, whatever its prompt says.
+    let finish = match kind {
+        RoleKind::Implement | RoleKind::Fix => Some(briefs::WORKER_REPORT_INSTRUCTIONS),
+        RoleKind::Review | RoleKind::MergeReview => Some(briefs::REVIEWER_REPORT_INSTRUCTIONS),
+        RoleKind::Lead => None,
+    };
+    if let Some(block) = finish
+        && !parts.iter().any(|p| p.contains("report_submit"))
+    {
+        parts.push(block.trim_end().to_string());
+    }
+
+    parts.extend(before_context);
+    let used_findings = sub.used.contains("blocking_findings");
+    parts.push(context_block(vars, !used_findings));
+
+    Ok(ResolvedPrompt {
+        text: parts.join("\n\n"),
+        unknown_vars: sub.unknown,
+    })
+}
+
+/// Single-pass `{{name}}` substitution. Substituted values are never
+/// scanned again, so a spec that itself contains `{{branch}}` stays as
+/// written.
+struct Substituter<'a> {
+    vars: &'a PromptVars,
+    used: BTreeSet<String>,
+    unknown: Vec<String>,
+}
+
+impl<'a> Substituter<'a> {
+    fn new(vars: &'a PromptVars) -> Self {
+        Self {
+            vars,
+            used: BTreeSet::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn apply(&mut self, template: &str) -> String {
+        let mut out = String::with_capacity(template.len());
+        let mut rest = template;
+        while let Some(open) = rest.find("{{") {
+            out.push_str(&rest[..open]);
+            let after = &rest[open + 2..];
+            let Some(close) = after.find("}}") else {
+                out.push_str(&rest[open..]);
+                return out;
+            };
+            let raw = &after[..close];
+            let name = raw.trim();
+            let whole = &rest[open..open + 2 + close + 2];
+            if is_identifier(name) {
+                match self.vars.value(name) {
+                    Some(value) => {
+                        self.used.insert(name.to_string());
+                        out.push_str(&value);
+                    }
+                    None => {
+                        if !self.unknown.iter().any(|u| u == name) {
+                            self.unknown.push(name.to_string());
+                        }
+                        out.push_str(whole);
+                    }
+                }
+                rest = &after[close + 2..];
+            } else {
+                // Not a variable (`{{ a b }}`, `{{{x}}}`): copy one brace and
+                // rescan from the next, so `{{{x}}}` still finds `{{x}}`.
+                out.push('{');
+                rest = &rest[open + 1..];
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
+fn is_identifier(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn bullet_list(items: &[String], line: impl Fn(&str) -> String) -> String {
+    items.iter().map(|i| line(i)).collect::<Vec<_>>().join("\n")
+}
+
+fn format_findings(findings: &[BlockingFinding]) -> String {
+    findings
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let location = match f.line {
+                Some(line) => format!("{}:{line}", f.path),
+                None => f.path.clone(),
+            };
+            format!(
+                "{}. `{location}`: {}\n   Fix: {}",
+                i + 1,
+                f.scenario.trim(),
+                f.fix.trim()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The block appended to every prompt, so a run always sees its task even
+/// when the template uses no variables. Empty fields are left out, except
+/// the standing permissions, which fall back to the safe default.
+fn context_block(vars: &PromptVars, include_findings: bool) -> String {
+    let mut out = String::from("---\n\n## Task context");
+    let mut section = |heading: &str, body: &str| {
+        if !body.trim().is_empty() {
+            out.push_str(&format!("\n\n### {heading}\n\n{}", body.trim_end()));
+        }
+    };
+    section("Factory", &vars.factory_name);
+    section("Task", &vars.task_title);
+    section("Spec", &vars.task_spec);
+    section(
+        "Acceptance",
+        &bullet_list(&vars.acceptance, |a| format!("- [ ] {a}")),
+    );
+    section("Out of scope", &vars.out_of_scope);
+
+    let mut paths = Vec::new();
+    if !vars.worktree_path.is_empty() {
+        paths.push(format!("- Worktree: `{}`", vars.worktree_path));
+    }
+    if !vars.branch.is_empty() {
+        paths.push(format!("- Branch: `{}`", vars.branch));
+    }
+    if !vars.base_branch.is_empty() {
+        paths.push(format!("- Base branch: `{}`", vars.base_branch));
+    }
+    section("Where", &paths.join("\n"));
+    section(
+        "Hot files",
+        &bullet_list(&vars.hot_files, |p| format!("- `{p}`")),
+    );
+    section(
+        "Risks to examine",
+        &bullet_list(&vars.risks, |r| format!("- {r}")),
+    );
+    section(
+        "Already decided",
+        &bullet_list(&vars.decided, |d| format!("- {d}")),
+    );
+    if include_findings {
+        section(
+            "Blocking findings",
+            &format_findings(&vars.blocking_findings),
+        );
+    }
+    // Always present, so briefs can point at it.
+    section("Standing permissions", vars.standing_permissions_text());
+    out
+}
+
+/// The recipe a new factory starts from: the repository's default from
+/// `.claudette.json`, else the first app template, else [`default_recipe`].
+/// A repository recipe that failed validation was already dropped (with a
+/// warning) when the config loaded, so it is never picked here.
+pub fn recipe_for_new_factory(
+    repo_config: Option<&ClaudetteConfig>,
+    app_templates: &[RecipeTemplate],
+) -> Recipe {
+    if let Some(recipe) = repo_config
+        .and_then(|c| c.factory.as_ref())
+        .and_then(|f| f.recipe.as_ref())
+    {
+        return recipe.clone();
+    }
+    if let Some(template) = app_templates.first() {
+        return template.recipe.clone();
+    }
+    default_recipe()
+}
+
+/// The app-level recipe templates. A missing setting is an empty list; a
+/// stored value that is not valid template JSON is an error, so a bad write
+/// is noticed instead of silently replaced.
+pub fn load_recipe_templates(db: &Database) -> Result<Vec<RecipeTemplate>, RecipeError> {
+    let raw = db
+        .get_app_setting(RECIPE_TEMPLATES_SETTING_KEY)
+        .map_err(|e| RecipeError::Settings(e.to_string()))?;
+    match raw {
+        None => Ok(Vec::new()),
+        Some(text) if text.trim().is_empty() => Ok(Vec::new()),
+        Some(text) => serde_json::from_str(&text)
+            .map_err(|e| RecipeError::Settings(format!("stored value is not valid: {e}"))),
+    }
+}
+
+/// Replace the app-level recipe templates.
+pub fn save_recipe_templates(
+    db: &Database,
+    templates: &[RecipeTemplate],
+) -> Result<(), RecipeError> {
+    let json =
+        serde_json::to_string(templates).map_err(|e| RecipeError::Settings(e.to_string()))?;
+    db.set_app_setting(RECIPE_TEMPLATES_SETTING_KEY, &json)
+        .map_err(|e| RecipeError::Settings(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::factory::briefs::BUILTIN_BRIEF_NAMES;
+
+    fn role(id: &str, kind: RoleKind) -> RecipeRole {
+        RecipeRole {
+            id: id.into(),
+            kind,
+            agents: vec![agent()],
+            ..RecipeRole::default()
+        }
+    }
+
+    fn lead_only() -> Recipe {
+        Recipe {
+            roles: vec![role("lead", RoleKind::Lead)],
+            guidance: String::new(),
+        }
+    }
+
+    fn with_role(r: RecipeRole) -> Recipe {
+        let mut recipe = lead_only();
+        recipe.roles.push(r);
+        recipe
+    }
+
+    fn skills(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn vars() -> PromptVars {
+        PromptVars {
+            task_title: "Add refunds".into(),
+            task_spec: "Refund an order once.".into(),
+            acceptance: vec!["refund twice fails".into(), "docs updated".into()],
+            out_of_scope: "Partial refunds.".into(),
+            worktree_path: "/work/refunds".into(),
+            branch: "factory/refunds".into(),
+            base_branch: "main".into(),
+            hot_files: vec!["src/orders.rs".into()],
+            factory_name: "payments".into(),
+            blocking_findings: vec![],
+            risks: vec!["double refunds".into()],
+            decided: vec!["Refunds are full only".into()],
+            standing_permissions: String::new(),
+        }
+    }
+
+    fn render(prompt: PromptSource) -> Result<ResolvedPrompt, RecipeError> {
+        let mut r = role("impl", RoleKind::Implement);
+        r.prompt = prompt;
+        let resolved = resolve_role(&with_role(r), "impl").unwrap();
+        render_prompt(
+            &resolved,
+            &vars(),
+            &skills(&["pr-review", "implement-issue"]),
+        )
+    }
+
+    fn inline(text: &str) -> PromptSource {
+        PromptSource {
+            inline: Some(text.into()),
+            ..PromptSource::default()
+        }
+    }
+
+    // --- default recipe ---
+
+    #[test]
+    fn default_recipe_is_valid_and_has_the_designed_roles() {
+        let recipe = default_recipe();
+        assert_eq!(validate_recipe(&recipe), vec![]);
+        let ids: Vec<_> = recipe.roles.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "lead",
+                "implement-routine",
+                "implement-risky",
+                "review",
+                "fix"
+            ]
+        );
+        for r in &recipe.roles {
+            let expected = if r.kind == RoleKind::Review {
+                "review"
+            } else {
+                "full"
+            };
+            assert_eq!(r.permission, expected, "{}", r.id);
+            assert!(
+                r.agents
+                    .iter()
+                    .all(|a| a.backend_id.is_none() && a.model.is_none()),
+                "{} pins a backend or model",
+                r.id
+            );
+            assert!(!r.use_when.is_empty(), "{} has no guidance", r.id);
+        }
+    }
+
+    #[test]
+    fn every_default_role_resolves_and_renders_with_no_unknown_variables() {
+        let recipe = default_recipe();
+        for r in &recipe.roles {
+            let resolved = resolve_role(&recipe, &r.id).unwrap();
+            let prompt = render_prompt(&resolved, &vars(), &skills(&[])).unwrap();
+            assert_eq!(prompt.unknown_vars, Vec::<String>::new(), "{}", r.id);
+            assert!(prompt.text.contains("## Task context"), "{}", r.id);
+        }
+    }
+
+    #[test]
+    fn every_builtin_brief_renders_with_no_unknown_variables() {
+        for name in BUILTIN_BRIEF_NAMES {
+            let prompt = render(PromptSource {
+                builtin: Some(name.to_string()),
+                ..PromptSource::default()
+            })
+            .unwrap();
+            assert_eq!(prompt.unknown_vars, Vec::<String>::new(), "{name}");
+            assert!(!prompt.text.contains("{{"), "{name} left a placeholder");
+        }
+    }
+
+    // --- validation, one test per rule ---
+
+    #[test]
+    fn validate_flags_duplicate_role_ids_once_per_id() {
+        let mut recipe = with_role(role("impl", RoleKind::Implement));
+        recipe.roles.push(role("impl", RoleKind::Implement));
+        recipe.roles.push(role("impl", RoleKind::Implement));
+        assert_eq!(
+            validate_recipe(&recipe),
+            vec![RecipeIssue::DuplicateRoleId {
+                role: "impl".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn validate_flags_a_recipe_without_a_lead() {
+        let recipe = Recipe {
+            roles: vec![role("impl", RoleKind::Implement)],
+            guidance: String::new(),
+        };
+        assert_eq!(validate_recipe(&recipe), vec![RecipeIssue::NoLeadRole]);
+    }
+
+    #[test]
+    fn validate_flags_a_role_with_no_agents() {
+        let mut r = role("impl", RoleKind::Implement);
+        r.agents.clear();
+        assert_eq!(
+            validate_recipe(&with_role(r)),
+            vec![RecipeIssue::NoAgents {
+                role: "impl".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn validate_flags_several_agents_on_a_non_review_role() {
+        for kind in [
+            RoleKind::Lead,
+            RoleKind::Implement,
+            RoleKind::Fix,
+            RoleKind::MergeReview,
+        ] {
+            let mut r = role("x", kind);
+            r.agents.push(agent());
+            assert!(
+                validate_recipe(&with_role(r)).contains(
+                    &RecipeIssue::MultipleAgentsOnNonReviewRole {
+                        role: "x".into(),
+                        count: 2
+                    }
+                ),
+                "{kind}"
+            );
+        }
+        let mut review = role("review", RoleKind::Review);
+        review.agents.push(agent());
+        review.merge = Some(RecipeMerge::default());
+        assert_eq!(validate_recipe(&with_role(review)), vec![]);
+    }
+
+    #[test]
+    fn validate_flags_a_fanned_out_review_without_merge() {
+        let mut r = role("review", RoleKind::Review);
+        r.agents.push(agent());
+        assert_eq!(
+            validate_recipe(&with_role(r.clone())),
+            vec![RecipeIssue::MissingMerge {
+                role: "review".into()
+            }]
+        );
+        // One reviewer needs no merge.
+        r.agents.pop();
+        assert_eq!(validate_recipe(&with_role(r)), vec![]);
+    }
+
+    #[test]
+    fn validate_flags_unknown_permissions_and_accepts_the_allowed_ones() {
+        let mut r = role("impl", RoleKind::Implement);
+        r.permission = "bypassPermissions".into();
+        assert_eq!(
+            validate_recipe(&with_role(r.clone())),
+            vec![RecipeIssue::UnknownPermission {
+                role: "impl".into(),
+                permission: "bypassPermissions".into()
+            }]
+        );
+        for ok in ALLOWED_PERMISSIONS.iter().chain([&""]) {
+            r.permission = ok.to_string();
+            assert_eq!(validate_recipe(&with_role(r.clone())), vec![], "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn validate_flags_unknown_builtins_in_prompt_append_and_merge() {
+        let mut r = role("review", RoleKind::Review);
+        r.prompt.builtin = Some("nope".into());
+        r.prompt.append = Some("builtin:also-nope".into());
+        r.merge = Some(RecipeMerge {
+            agent: agent(),
+            prompt: PromptSource {
+                builtin: Some("merge-nope".into()),
+                ..PromptSource::default()
+            },
+        });
+        let names: Vec<_> = validate_recipe(&with_role(r))
+            .into_iter()
+            .map(|i| match i {
+                RecipeIssue::UnknownBuiltin { name, .. } => name,
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(names, ["nope", "also-nope", "merge-nope"]);
+
+        // Literal append text and known names (with or without `-brief`) pass.
+        let mut r = role("impl", RoleKind::Implement);
+        r.prompt.builtin = Some("worker".into());
+        r.prompt.append = Some("builtin:reviewer-brief".into());
+        assert_eq!(validate_recipe(&with_role(r.clone())), vec![]);
+        r.prompt.append = Some("Run the linter first.".into());
+        assert_eq!(validate_recipe(&with_role(r.clone())), vec![]);
+
+        // A blank `builtin` and permission mean "unset", as in `resolve_role`.
+        r.prompt.builtin = Some(" ".into());
+        r.prompt.append = None;
+        r.permission = "  ".into();
+        assert_eq!(validate_recipe(&with_role(r.clone())), vec![]);
+        let resolved = resolve_role(&with_role(r.clone()), "impl").unwrap();
+        assert_eq!(resolved.prompt.builtin.as_deref(), Some("worker"));
+        assert_eq!(resolved.permission, "full");
+
+        // `builtin:` with no name is a typo validation reports, and render
+        // skips it, so a recipe that slipped through cannot fail a spawn.
+        r.prompt.append = Some(" builtin: ".into());
+        assert_eq!(
+            validate_recipe(&with_role(r.clone())),
+            vec![RecipeIssue::UnknownBuiltin {
+                role: "impl".into(),
+                name: String::new()
+            }]
+        );
+        let resolved = resolve_role(&with_role(r), "impl").unwrap();
+        let rendered = render_prompt(&resolved, &vars(), &skills(&[])).unwrap();
+        assert_eq!(rendered.text.matches("# Worker brief").count(), 1);
+    }
+
+    #[test]
+    fn validate_flags_a_zero_timeout() {
+        let mut r = role("impl", RoleKind::Implement);
+        r.timeout_minutes = Some(0);
+        assert_eq!(
+            validate_recipe(&with_role(r.clone())),
+            vec![RecipeIssue::ZeroTimeout {
+                role: "impl".into()
+            }]
+        );
+        r.timeout_minutes = Some(1);
+        assert_eq!(validate_recipe(&with_role(r)), vec![]);
+    }
+
+    #[test]
+    fn issues_serialize_with_a_tag() {
+        let json = serde_json::to_value(RecipeIssue::ZeroTimeout { role: "r".into() }).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"issue": "zero_timeout", "role": "r"})
+        );
+        assert_eq!(
+            serde_json::to_value(RecipeIssue::NoLeadRole).unwrap(),
+            serde_json::json!({"issue": "no_lead_role"})
+        );
+    }
+
+    // --- resolution ---
+
+    #[test]
+    fn resolve_reports_unknown_roles_and_roles_without_agents() {
+        assert_eq!(
+            resolve_role(&lead_only(), "ghost"),
+            Err(RecipeError::UnknownRole("ghost".into()))
+        );
+        let mut r = role("impl", RoleKind::Implement);
+        r.agents.clear();
+        assert_eq!(
+            resolve_role(&with_role(r), "impl"),
+            Err(RecipeError::NoAgents("impl".into()))
+        );
+    }
+
+    #[test]
+    fn resolve_applies_kind_defaults_for_empty_fields() {
+        let cases = [
+            (RoleKind::Lead, "full", None, "lead"),
+            (RoleKind::Implement, "full", Some(45), "worker"),
+            (RoleKind::Review, "review", Some(20), "reviewer"),
+            (RoleKind::MergeReview, "review", Some(20), "merge-reviews"),
+        ];
+        for (kind, permission, timeout, brief) in cases {
+            let mut r = role("r", kind);
+            r.prompt.append = Some("extra".into());
+            let resolved = resolve_role(&with_role(r), "r").unwrap();
+            assert_eq!(resolved.permission, permission, "{kind}");
+            assert_eq!(resolved.timeout_minutes, timeout, "{kind}");
+            assert_eq!(resolved.prompt.builtin.as_deref(), Some(brief), "{kind}");
+            assert_eq!(resolved.prompt.append.as_deref(), Some("extra"), "{kind}");
+        }
+        let fix = resolve_role(&with_role(role("f", RoleKind::Fix)), "f").unwrap();
+        assert_eq!(fix.prompt.inline.as_deref(), Some(DEFAULT_FIX_PROMPT));
+        assert_eq!(fix.permission, "full");
+    }
+
+    #[test]
+    fn resolve_keeps_explicit_fields() {
+        let mut r = role("r", RoleKind::Review);
+        r.permission = "readonly".into();
+        r.timeout_minutes = Some(7);
+        r.prompt.skill = Some("pr-review".into());
+        r.agents[0].model = Some("m".into());
+        r.use_when = "always".into();
+        let resolved = resolve_role(&with_role(r), "r").unwrap();
+        assert_eq!(resolved.permission, "readonly");
+        assert_eq!(resolved.timeout_minutes, Some(7));
+        assert_eq!(resolved.prompt.skill.as_deref(), Some("pr-review"));
+        assert_eq!(resolved.prompt.builtin, None);
+        assert_eq!(resolved.agents[0].model.as_deref(), Some("m"));
+        assert_eq!(resolved.use_when, "always");
+    }
+
+    // --- rendering ---
+
+    #[test]
+    fn inline_source_wins_over_every_other_source() {
+        let prompt = render(PromptSource {
+            inline: Some("Do {{task_title}}.".into()),
+            skill: Some("pr-review".into()),
+            command: Some("implement-issue".into()),
+            builtin: Some("worker".into()),
+            append: None,
+        })
+        .unwrap();
+        assert!(prompt.text.starts_with("Do Add refunds.\n\n## Report\n"));
+    }
+
+    #[test]
+    fn skill_source_is_an_instruction_to_use_the_skill() {
+        let prompt = render(PromptSource {
+            skill: Some("/pr-review".into()),
+            command: Some("implement-issue".into()),
+            builtin: Some("worker".into()),
+            ..PromptSource::default()
+        })
+        .unwrap();
+        assert!(
+            prompt
+                .text
+                .starts_with("Use the `pr-review` skill (`/pr-review`) for this task."),
+            "{}",
+            prompt.text
+        );
+        assert!(!prompt.text.contains("# Worker brief"));
+    }
+
+    #[test]
+    fn command_source_is_the_slash_command_on_the_first_line() {
+        let prompt = render(PromptSource {
+            command: Some("implement-issue".into()),
+            builtin: Some("worker".into()),
+            ..PromptSource::default()
+        })
+        .unwrap();
+        assert!(prompt.text.starts_with("/implement-issue\n\n"));
+        assert!(!prompt.text.contains("# Worker brief"));
+    }
+
+    #[test]
+    fn builtin_source_renders_the_brief() {
+        let prompt = render(PromptSource {
+            builtin: Some("worker".into()),
+            ..PromptSource::default()
+        })
+        .unwrap();
+        assert!(
+            prompt
+                .text
+                .starts_with(crate::factory::briefs::WORKER.lines().next().unwrap())
+        );
+        assert!(prompt.text.contains("- Worktree: `/work/refunds`"));
+        // The brief carries its own report block, so it is not appended twice.
+        assert_eq!(prompt.text.matches("## Report").count(), 1);
+    }
+
+    #[test]
+    fn unknown_skill_command_or_builtin_is_an_error() {
+        let err = |p| render(p).unwrap_err();
+        assert_eq!(
+            err(PromptSource {
+                skill: Some("ghost".into()),
+                ..PromptSource::default()
+            }),
+            RecipeError::UnknownSkill("ghost".into())
+        );
+        assert_eq!(
+            err(PromptSource {
+                command: Some("/ghost".into()),
+                ..PromptSource::default()
+            }),
+            RecipeError::UnknownCommand("ghost".into())
+        );
+        assert_eq!(
+            err(PromptSource {
+                builtin: Some("ghost".into()),
+                ..PromptSource::default()
+            }),
+            RecipeError::UnknownBuiltin("ghost".into())
+        );
+        assert_eq!(
+            err(PromptSource {
+                inline: Some("x".into()),
+                append: Some("builtin:ghost".into()),
+                ..PromptSource::default()
+            }),
+            RecipeError::UnknownBuiltin("ghost".into())
+        );
+    }
+
+    #[test]
+    fn append_builtin_adds_the_brief_after_a_blank_line() {
+        let prompt = render(PromptSource {
+            skill: Some("pr-review".into()),
+            append: Some("builtin:reviewer-brief".into()),
+            ..PromptSource::default()
+        })
+        .unwrap();
+        let reviewer = crate::factory::briefs::REVIEWER;
+        let title = reviewer.lines().next().unwrap();
+        assert!(prompt.text.contains(&format!("follow it.\n\n{title}\n")));
+        assert_eq!(prompt.text.matches("## Report").count(), 1);
+    }
+
+    #[test]
+    fn append_literal_text_follows_the_body_after_a_blank_line() {
+        let prompt = render(PromptSource {
+            inline: Some("Body.".into()),
+            append: Some("Then lint {{branch}}.".into()),
+            ..PromptSource::default()
+        })
+        .unwrap();
+        assert!(
+            prompt
+                .text
+                .starts_with("Body.\n\nThen lint factory/refunds.\n\n## Report\n")
+        );
+    }
+
+    #[test]
+    fn every_variable_is_substituted() {
+        let mut v = vars();
+        v.blocking_findings = vec![BlockingFinding {
+            path: "src/a.rs".into(),
+            line: Some(3),
+            scenario: "double refund".into(),
+            fix: "lock".into(),
+        }];
+        let template = PROMPT_VARIABLES
+            .iter()
+            .map(|n| format!("[{n}]={{{{{n}}}}}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let resolved = resolve_role(
+            &with_role(RecipeRole {
+                prompt: inline(&template),
+                ..role("impl", RoleKind::Implement)
+            }),
+            "impl",
+        )
+        .unwrap();
+        let prompt = render_prompt(&resolved, &v, &skills(&[])).unwrap();
+        let expected = "[task_title]=Add refunds\n\
+                        [task_spec]=Refund an order once.\n\
+                        [acceptance]=- [ ] refund twice fails\n- [ ] docs updated\n\
+                        [out_of_scope]=Partial refunds.\n\
+                        [worktree_path]=/work/refunds\n\
+                        [branch]=factory/refunds\n\
+                        [base_branch]=main\n\
+                        [hot_files]=- `src/orders.rs`\n\
+                        [factory_name]=payments\n\
+                        [blocking_findings]=1. `src/a.rs:3`: double refund\n   Fix: lock\n\
+                        [risks]=- double refunds\n\
+                        [decided]=- Refunds are full only\n\
+                        [standing_permissions]=Do not push branches or open pull requests. \
+                        Commit on your branch and stop. Never merge.\n\n";
+        assert!(prompt.text.starts_with(expected), "{}", prompt.text);
+        assert_eq!(prompt.unknown_vars, Vec::<String>::new());
+    }
+
+    #[test]
+    fn unknown_variables_are_left_as_written_and_reported_once() {
+        let prompt = render(inline(
+            "{{ticket}} and {{ticket}}, {{ branch }}, {{owner_name}}",
+        ))
+        .unwrap();
+        assert!(
+            prompt
+                .text
+                .starts_with("{{ticket}} and {{ticket}}, factory/refunds, {{owner_name}}")
+        );
+        assert_eq!(prompt.unknown_vars, ["ticket", "owner_name"]);
+    }
+
+    #[test]
+    fn substituted_values_are_not_rescanned_and_non_variables_are_kept() {
+        let mut v = vars();
+        v.task_spec = "Literal {{branch}} in the spec.".into();
+        let resolved = resolve_role(
+            &with_role(RecipeRole {
+                prompt: inline("{{task_spec}} {{not a var}} {{{branch}}} {{unclosed"),
+                ..role("impl", RoleKind::Implement)
+            }),
+            "impl",
+        )
+        .unwrap();
+        let prompt = render_prompt(&resolved, &v, &skills(&[])).unwrap();
+        assert!(
+            prompt.text.starts_with(
+                "Literal {{branch}} in the spec. {{not a var}} {factory/refunds} {{unclosed"
+            ),
+            "{}",
+            prompt.text
+        );
+        assert_eq!(prompt.unknown_vars, Vec::<String>::new());
+    }
+
+    #[test]
+    fn context_block_is_always_appended() {
+        let prompt = render(inline("No variables here.")).unwrap();
+        let block = prompt.text.split_once("\n\n---\n\n").unwrap().1;
+        for needle in [
+            "## Task context",
+            "### Factory\n\npayments",
+            "### Task\n\nAdd refunds",
+            "### Spec\n\nRefund an order once.",
+            "### Acceptance\n\n- [ ] refund twice fails\n- [ ] docs updated",
+            "### Out of scope\n\nPartial refunds.",
+            "- Worktree: `/work/refunds`",
+            "- Branch: `factory/refunds`",
+            "- Base branch: `main`",
+            "### Hot files\n\n- `src/orders.rs`",
+            "### Risks to examine\n\n- double refunds",
+            "### Already decided\n\n- Refunds are full only",
+            "### Standing permissions\n\nDo not push branches",
+        ] {
+            assert!(block.contains(needle), "missing {needle:?} in {block}");
+        }
+        assert!(!block.contains("Blocking findings"));
+    }
+
+    #[test]
+    fn context_block_with_no_vars_still_renders() {
+        let resolved = resolve_role(&lead_only(), "lead").unwrap();
+        let prompt = render_prompt(&resolved, &PromptVars::default(), &skills(&[])).unwrap();
+        assert!(
+            prompt.text.ends_with(&format!(
+                "---\n\n## Task context\n\n### Standing permissions\n\n{DEFAULT_STANDING_PERMISSIONS}"
+            )),
+            "{}",
+            prompt.text
+        );
+        // The lead brief shows no empty placeholders when nothing is known.
+        assert!(!prompt.text.contains("****"));
+        assert!(!prompt.text.contains("``"));
+    }
+
+    #[test]
+    fn findings_go_in_the_context_block_only_when_the_template_did_not_use_them() {
+        let mut v = vars();
+        v.blocking_findings = vec![BlockingFinding {
+            path: "src/a.rs".into(),
+            line: None,
+            scenario: "s".into(),
+            fix: "f".into(),
+        }];
+        let worker = resolve_role(&with_role(role("impl", RoleKind::Implement)), "impl").unwrap();
+        let text = render_prompt(&worker, &v, &skills(&[])).unwrap().text;
+        assert!(text.contains("### Blocking findings\n\n1. `src/a.rs`: s\n   Fix: f"));
+
+        let fix = resolve_role(&with_role(role("fix", RoleKind::Fix)), "fix").unwrap();
+        let text = render_prompt(&fix, &v, &skills(&[])).unwrap().text;
+        assert_eq!(text.matches("1. `src/a.rs`: s").count(), 1, "{text}");
+        assert!(!text.contains("### Blocking findings"));
+    }
+
+    #[test]
+    fn prompt_vars_for_task_copies_the_task_and_factory_fields() {
+        let task: FactoryTask = serde_json::from_value(serde_json::json!({
+            "id": "t", "factory_id": "f", "title": "T", "spec": "S",
+            "acceptance": ["a"], "out_of_scope": "O", "stage": "backlog",
+            "risk": "routine", "hot_files": ["h"], "created_at": "", "updated_at": ""
+        }))
+        .unwrap();
+        let factory: Factory = serde_json::from_value(serde_json::json!({
+            "id": "f", "repository_id": "r", "lead_workspace_id": "w", "name": "F",
+            "max_workers": 3, "status": "active", "next_decision_seq": 1,
+            "created_at": "", "updated_at": ""
+        }))
+        .unwrap();
+        assert_eq!(
+            PromptVars::for_task(&factory, &task),
+            PromptVars {
+                task_title: "T".into(),
+                task_spec: "S".into(),
+                acceptance: vec!["a".into()],
+                out_of_scope: "O".into(),
+                hot_files: vec!["h".into()],
+                factory_name: "F".into(),
+                standing_permissions: "Do not push your branch. Do not open a pull request. \
+                                       Never merge; the owner merges."
+                    .into(),
+                ..PromptVars::default()
+            }
+        );
+    }
+
+    #[test]
+    fn slash_command_list_is_a_skill_lookup() {
+        let list = vec![SlashCommand {
+            name: "pr-review".into(),
+            description: String::new(),
+            source: "project".into(),
+            aliases: vec![],
+            argument_hint: None,
+            kind: None,
+        }];
+        assert!(list.has_skill("pr-review"));
+        assert!(!list.has_skill("pr"));
+    }
+
+    #[test]
+    fn worker_and_reviewer_prompts_always_say_how_to_finish() {
+        use crate::factory::briefs::{REVIEWER_REPORT_INSTRUCTIONS, WORKER_REPORT_INSTRUCTIONS};
+        let block = |b: &str| b.trim_end().to_string();
+        for (kind, expected) in [
+            (RoleKind::Implement, block(WORKER_REPORT_INSTRUCTIONS)),
+            (RoleKind::Fix, block(WORKER_REPORT_INSTRUCTIONS)),
+            (RoleKind::Review, block(REVIEWER_REPORT_INSTRUCTIONS)),
+            (RoleKind::MergeReview, block(REVIEWER_REPORT_INSTRUCTIONS)),
+        ] {
+            // A prompt that never mentions report_submit gets the block,
+            // right before the task context.
+            let r = RecipeRole {
+                prompt: inline("Just do it."),
+                ..role("r", kind)
+            };
+            let resolved = resolve_role(&with_role(r), "r").unwrap();
+            let text = render_prompt(&resolved, &vars(), &skills(&[]))
+                .unwrap()
+                .text;
+            assert!(
+                text.starts_with(&format!("Just do it.\n\n{expected}\n\n---")),
+                "{kind}: {text}"
+            );
+
+            // One that already mentions it is left alone.
+            let r = RecipeRole {
+                prompt: inline("Finish with report_submit."),
+                ..role("r", kind)
+            };
+            let resolved = resolve_role(&with_role(r), "r").unwrap();
+            let text = render_prompt(&resolved, &vars(), &skills(&[]))
+                .unwrap()
+                .text;
+            assert!(!text.contains("## Report"), "{kind}");
+        }
+        // The lead submits no report.
+        let recipe = Recipe {
+            roles: vec![RecipeRole {
+                prompt: inline("Lead."),
+                ..role("lead", RoleKind::Lead)
+            }],
+            guidance: String::new(),
+        };
+        let resolved = resolve_role(&recipe, "lead").unwrap();
+        let text = render_prompt(&resolved, &vars(), &skills(&[]))
+            .unwrap()
+            .text;
+        assert!(text.starts_with("Lead.\n\n---"));
+        // A skill source cannot carry the instruction itself, so it gets it.
+        let r = RecipeRole {
+            prompt: PromptSource {
+                skill: Some("pr-review".into()),
+                ..PromptSource::default()
+            },
+            ..role("rev", RoleKind::Review)
+        };
+        let resolved = resolve_role(&with_role(r), "rev").unwrap();
+        let text = render_prompt(&resolved, &vars(), &skills(&["pr-review"]))
+            .unwrap()
+            .text;
+        assert!(text.contains(&block(REVIEWER_REPORT_INSTRUCTIONS)));
+    }
+
+    #[test]
+    fn merge_prompt_puts_labelled_reports_before_the_context() {
+        let mut review = role("review", RoleKind::Review);
+        review.agents.push(agent());
+        review.merge = Some(RecipeMerge::default());
+        let resolved = resolve_role(&with_role(review), "review").unwrap();
+        let reports = vec![
+            r#"{"verdict":"approve"}"#.to_string(),
+            "  {\"verdict\":\"changes_requested\"}\n".to_string(),
+        ];
+        let text = render_merge_prompt(&resolved, &vars(), &reports, &skills(&[]))
+            .unwrap()
+            .text;
+        assert!(text.starts_with("# Merge-reviews brief"), "{text}");
+        let section = "## Reviewer reports\n\n\
+                       ### reviewer-1\n\n````json\n{\"verdict\":\"approve\"}\n````\n\n\
+                       ### reviewer-2\n\n````json\n{\"verdict\":\"changes_requested\"}\n````\n\n\
+                       ---\n\n## Task context";
+        assert!(text.contains(section), "{text}");
+        // The brief's report block comes before the reports, exactly once.
+        assert_eq!(text.matches("## Report\n").count(), 1);
+        assert!(text.find("## Report\n").unwrap() < text.find("## Reviewer reports").unwrap());
+
+        // A merge entry with its own prompt uses it; no reports says so.
+        let mut review = role("review", RoleKind::Review);
+        review.merge = Some(RecipeMerge {
+            agent: agent(),
+            prompt: inline("Merge for {{factory_name}}."),
+        });
+        let resolved = resolve_role(&with_role(review), "review").unwrap();
+        let text = render_merge_prompt(&resolved, &vars(), &[], &skills(&[]))
+            .unwrap()
+            .text;
+        assert!(
+            text.starts_with("Merge for payments.\n\n## Report"),
+            "{text}"
+        );
+        assert!(text.contains("## Reviewer reports\n\nNo reviewer reports were supplied.\n\n---"));
+    }
+
+    #[test]
+    fn standing_permissions_describe_the_factory_flags() {
+        assert_eq!(
+            describe_standing_permissions(&FactoryPermissions::default()),
+            "Do not push your branch. Do not open a pull request. Never merge; the owner merges."
+        );
+        let all = FactoryPermissions {
+            push_branches: true,
+            open_prs: true,
+            mark_ready: true,
+            merge_after_approval: true,
+        };
+        assert_eq!(
+            describe_standing_permissions(&all),
+            "You may push your branch. You may open a draft pull request. You may mark a pull \
+             request ready for review. Merge only after the owner approves."
+        );
+    }
+
+    // --- new-factory recipe choice and templates ---
+
+    fn config_with(recipe: Option<Recipe>) -> ClaudetteConfig {
+        ClaudetteConfig {
+            factory: Some(crate::config::FactoryConfig {
+                recipe,
+                max_workers: None,
+            }),
+            ..ClaudetteConfig::default()
+        }
+    }
+
+    fn template(name: &str, guidance: &str) -> RecipeTemplate {
+        RecipeTemplate {
+            name: name.into(),
+            recipe: Recipe {
+                guidance: guidance.into(),
+                ..lead_only()
+            },
+        }
+    }
+
+    #[test]
+    fn new_factory_prefers_repo_then_first_template_then_default() {
+        let repo = Recipe {
+            guidance: "repo".into(),
+            ..lead_only()
+        };
+        let templates = [template("a", "first"), template("b", "second")];
+
+        let picked = recipe_for_new_factory(Some(&config_with(Some(repo.clone()))), &templates);
+        assert_eq!(picked, repo);
+
+        // A factory key without a recipe, or no config at all, falls through.
+        let picked = recipe_for_new_factory(Some(&config_with(None)), &templates);
+        assert_eq!(picked.guidance, "first");
+        let picked = recipe_for_new_factory(None, &templates);
+        assert_eq!(picked.guidance, "first");
+
+        assert_eq!(recipe_for_new_factory(None, &[]), default_recipe());
+        assert_eq!(
+            recipe_for_new_factory(Some(&ClaudetteConfig::default()), &[]),
+            default_recipe()
+        );
+    }
+
+    #[test]
+    fn templates_round_trip_through_the_settings_table() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(load_recipe_templates(&db).unwrap(), vec![]);
+
+        let templates = vec![template("a", "first"), template("b", "second")];
+        save_recipe_templates(&db, &templates).unwrap();
+        assert_eq!(load_recipe_templates(&db).unwrap(), templates);
+        let stored = db
+            .get_app_setting(RECIPE_TEMPLATES_SETTING_KEY)
+            .unwrap()
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&stored).unwrap();
+        assert_eq!(value[0]["name"], "a");
+        assert_eq!(value[1]["recipe"]["guidance"], "second");
+
+        save_recipe_templates(&db, &[]).unwrap();
+        assert_eq!(load_recipe_templates(&db).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn malformed_stored_templates_are_an_error() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_app_setting(RECIPE_TEMPLATES_SETTING_KEY, "{\"not\": \"a list\"}")
+            .unwrap();
+        assert!(matches!(
+            load_recipe_templates(&db),
+            Err(RecipeError::Settings(_))
+        ));
+    }
+}
