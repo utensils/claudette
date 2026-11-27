@@ -2,13 +2,69 @@
 //! worker and reviewer sessions through a backlog of tasks; this module
 //! records what each run is for and what it returned.
 //!
-//! Models live in `crate::model::factory` and raw table access in
-//! `crate::db::factory`. Policy lives in the submodules below, which the
-//! Tauri commands, the CLI IPC handler and the agent MCP tools all call, so
+//! Models live in `crate::model::factory` and `crate::model::factory_status`;
+//! raw and guarded table access in `crate::db::factory`. Every all-or-none
+//! write is one `Database` method with one transaction. The submodules below
+//! validate input and decide policy on top of those methods, and the Tauri
+//! commands, the CLI IPC handler and the agent MCP tools all call them, so
 //! the three entry points stay in step.
+//!
+//! - [`state`]: factory lifecycle, tasks and the stage machine.
+//! - [`runs`]: planning, starting and settling runs, reports, the spawn
+//!   gate, deadlines and reconciliation.
+//! - [`leases`]: which leases a run takes and how hot-file keys are built.
+//! - [`journal`]: decisions, owner actions and lessons.
+//! - [`status`]: the compact snapshot and workspace membership.
+//! - [`routing`]: the role menu a lead picks from.
 
 pub mod briefs;
+mod error;
+pub mod journal;
 pub mod leases;
+pub(crate) mod outcome;
 pub mod recipe;
 pub mod routing;
+pub mod runs;
 pub mod state;
+pub mod status;
+
+pub use error::{FactoryError, FactoryErrorBody, ReportError};
+
+pub type Result<T> = std::result::Result<T, FactoryError>;
+
+/// Parse a timestamp: RFC 3339, or SQLite's `YYYY-MM-DD HH:MM:SS[.f]`
+/// (taken as UTC). Used instead of comparing strings: the DB stamps
+/// microseconds (`...00.000000Z`) while callers may not (`...00Z`), and `.`
+/// sorts before `Z`.
+pub(crate) fn parse_time(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(text)
+        .map(|t| t.with_timezone(&chrono::Utc))
+        .ok()
+        .or_else(|| {
+            chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f")
+                .ok()
+                .map(|t| t.and_utc())
+        })
+}
+
+/// `text` cut to at most `max` characters, on a character boundary.
+pub(crate) fn truncate_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((i, _)) => text[..i].to_string(),
+        None => text.to_string(),
+    }
+}
+
+/// The first line of `text`, at most `max` characters.
+pub(crate) fn one_line(text: &str, max: usize) -> String {
+    let line = text.lines().next().unwrap_or("").trim();
+    if line.chars().count() <= max {
+        return line.to_string();
+    }
+    let mut out: String = line.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod test_support;
