@@ -5,6 +5,12 @@
 // `--permission-prompt-tool stdio` control-request protocol. Listing them
 // here is a correctness policy statement and a guard against future CLI
 // changes that might drop the requiresUserInteraction short-circuit.
+//
+// `mcp__claudette__report_submit` is on every list (D33): a factory worker
+// at any level must be able to hand in its report, or its run is a certain
+// `missing_report`. Pre-approving it grants nothing else: the app decides
+// from the calling session whether there is a run to report for, and
+// ordinary sessions neither see the tool nor get past `no_active_run`.
 const TOOLS_STANDARD: &[&str] = &[
     "Read",
     "Write",
@@ -15,6 +21,7 @@ const TOOLS_STANDARD: &[&str] = &[
     "WebFetch",
     "AskUserQuestion",
     "ExitPlanMode",
+    "mcp__claudette__report_submit",
 ];
 
 const TOOLS_READONLY: &[&str] = &[
@@ -25,6 +32,7 @@ const TOOLS_READONLY: &[&str] = &[
     "WebFetch",
     "AskUserQuestion",
     "ExitPlanMode",
+    "mcp__claudette__report_submit",
 ];
 
 /// The `review` level: the `readonly` set plus read-only GitHub CLI
@@ -250,7 +258,8 @@ mod tests {
         items.iter().map(|s| (*s).to_string()).collect()
     }
 
-    /// Pins the `readonly` list as it was before `review` existed.
+    /// Pins the `readonly` list: as it was before `review` existed, plus
+    /// the factory report tool (D33).
     #[test]
     fn readonly_list_is_unchanged() {
         assert_eq!(
@@ -263,11 +272,13 @@ mod tests {
                 "WebFetch",
                 "AskUserQuestion",
                 "ExitPlanMode",
+                "mcp__claudette__report_submit",
             ])
         );
     }
 
-    /// Pins the `standard` list as it was before `review` existed.
+    /// Pins the `standard` list: as it was before `review` existed, plus
+    /// the factory report tool (D33).
     #[test]
     fn standard_list_is_unchanged() {
         assert_eq!(
@@ -282,8 +293,26 @@ mod tests {
                 "WebFetch",
                 "AskUserQuestion",
                 "ExitPlanMode",
+                "mcp__claudette__report_submit",
             ])
         );
+    }
+
+    /// D33: a factory worker can hand in its report at every level, and the
+    /// report tool is the only `mcp__` tool any list pre-approves.
+    #[test]
+    fn every_level_may_submit_a_factory_report() {
+        use crate::agent_mcp::tools::factory::REPORT_SUBMIT_CLAUDE_TOOL;
+        for level in ["readonly", "standard", "review", "unknown"] {
+            let tools = tools_for_level(level);
+            assert!(
+                tools.iter().any(|t| t == REPORT_SUBMIT_CLAUDE_TOOL),
+                "{level}: {tools:?}"
+            );
+            let mcp: Vec<&String> = tools.iter().filter(|t| t.starts_with("mcp__")).collect();
+            assert_eq!(mcp, vec![REPORT_SUBMIT_CLAUDE_TOOL], "{level}");
+        }
+        assert!(is_bypass_tools(&tools_for_level("full")));
     }
 
     #[test]

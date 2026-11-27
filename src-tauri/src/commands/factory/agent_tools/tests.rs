@@ -1,0 +1,742 @@
+//! The factory tools end to end below the bridge: authorization in core,
+//! then the real factory functions against [`FakeHost`] (a real database,
+//! no agents). Two factories, A and B.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use claudette::agent_mcp::tools::factory::{
+    self as t, LEAD_TOOLS, REPORT_SUBMIT, codes, definitions, reviewer_report_submit_example,
+};
+use claudette::factory::lead::{NewLeadRun, create_factory_with_lead};
+use claudette::factory::recipe::default_recipe;
+use claudette::factory::runs;
+use claudette::factory::state::{self as fstate, NewFactory, NewTask};
+use claudette::model::{
+    AgentStatus, Factory, FactoryEventKind, FactoryRun, FactoryTask, Repository, RunStatus,
+    TaskStage, Workspace, WorkspaceStatus,
+};
+
+use super::*;
+use crate::commands::factory::host::fake::{Call, FakeHost};
+use crate::commands::factory::manage::{CmdResult, CreateStep, CreatedLeadWorkspace};
+
+/// The management host: lead operations use only `db_path` and
+/// `factory_updated`.
+struct Manager {
+    db_path: PathBuf,
+    announced: Mutex<Vec<String>>,
+}
+
+impl ManageHost for Manager {
+    fn db_path(&self) -> &Path {
+        &self.db_path
+    }
+    async fn create_lead_workspace(&self, _: &str, _: &str) -> CmdResult<CreatedLeadWorkspace> {
+        unreachable!()
+    }
+    async fn discard_workspace(&self, _: &str) {
+        unreachable!()
+    }
+    async fn send_prompt(
+        &self,
+        _: &str,
+        _: String,
+        _: &claudette::model::RecipeAgent,
+        _: &str,
+    ) -> Result<(), String> {
+        unreachable!()
+    }
+    async fn archive_workspace(&self, _: &str) -> Result<(), String> {
+        unreachable!()
+    }
+    async fn stop_session(&self, _: &str) -> Result<(), String> {
+        unreachable!()
+    }
+    fn try_begin_create(&self, _: &str) -> bool {
+        unreachable!()
+    }
+    fn end_create(&self, _: &str) {
+        unreachable!()
+    }
+    fn factory_updated(&self, factory_id: &str) {
+        self.announced.lock().unwrap().push(factory_id.to_string());
+    }
+    fn wake_lead(&self, _: &str) {
+        unreachable!()
+    }
+    fn checkpoint(&self, _: CreateStep) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct Fx {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+    fake: Arc<FakeHost>,
+    host: Host,
+    manager: Manager,
+    a: Factory,
+    b: Factory,
+    lead_a: String,
+    lead_b: String,
+}
+
+fn repo(path: &str) -> Repository {
+    Repository {
+        id: "r1".into(),
+        path: path.into(),
+        name: "r1".into(),
+        path_slug: "r1".into(),
+        icon: None,
+        created_at: String::new(),
+        setup_script: None,
+        custom_instructions: None,
+        sort_order: 0,
+        branch_rename_preferences: None,
+        setup_script_auto_run: false,
+        archive_script: None,
+        archive_script_auto_run: false,
+        base_branch: Some("main".into()),
+        default_remote: None,
+        required_inputs: None,
+        path_valid: true,
+    }
+}
+
+fn workspace(id: &str) -> Workspace {
+    Workspace {
+        id: id.into(),
+        repository_id: "r1".into(),
+        name: id.into(),
+        branch_name: format!("claudette/{id}"),
+        worktree_path: Some(format!("/tmp/{id}")),
+        status: WorkspaceStatus::Active,
+        agent_status: AgentStatus::Idle,
+        status_line: String::new(),
+        created_at: String::new(),
+        sort_order: 0,
+        input_values: None,
+    }
+}
+
+/// A factory led by `lead_ws`'s default session, as T6a creates it.
+fn factory(db: &Database, lead_ws: &str, name: &str) -> (Factory, String) {
+    db.insert_workspace(&workspace(lead_ws)).unwrap();
+    let session = db
+        .default_session_id_for_workspace(lead_ws)
+        .unwrap()
+        .unwrap();
+    let (factory, _) = create_factory_with_lead(
+        db,
+        NewFactory {
+            repository_id: "r1".into(),
+            lead_workspace_id: lead_ws.into(),
+            lead_session_id: None,
+            name: name.into(),
+            goal: "Ship".into(),
+            recipe: default_recipe(),
+            permissions: Default::default(),
+            max_workers: 3,
+            budget_usd: None,
+        },
+        vec![
+            NewTask {
+                title: format!("{name} one"),
+                hot_files: vec![format!("src/{name}1.rs")],
+                ..Default::default()
+            },
+            NewTask {
+                title: format!("{name} two"),
+                hot_files: vec![format!("src/{name}2.rs")],
+                ..Default::default()
+            },
+        ],
+        NewLeadRun {
+            role_id: "lead".into(),
+            agent: Default::default(),
+            permission: "full".into(),
+            chat_session_id: session.clone(),
+            choice_reason: None,
+        },
+    )
+    .unwrap();
+    (factory, session)
+}
+
+fn fx() -> Fx {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("claudette.db");
+    let db = Database::open(&path).unwrap();
+    db.insert_repository(&repo(&dir.path().to_string_lossy()))
+        .unwrap();
+    let (a, lead_a) = factory(&db, "lead-a", "Alpha");
+    let (b, lead_b) = factory(&db, "lead-b", "Beta");
+    let fake = FakeHost::new(&path);
+    let host = fake.host();
+    Fx {
+        _dir: dir,
+        manager: Manager {
+            db_path: path.clone(),
+            announced: Mutex::default(),
+        },
+        path,
+        fake,
+        host,
+        a,
+        b,
+        lead_a,
+        lead_b,
+    }
+}
+
+impl Fx {
+    fn db(&self) -> Database {
+        Database::open(&self.path).unwrap()
+    }
+
+    async fn call(&self, session: &str, tool: &str, args: Value) -> Result<Value, ToolError> {
+        dispatch(&self.host, &self.manager, session, tool, args).await
+    }
+
+    fn tasks(&self, f: &Factory) -> Vec<FactoryTask> {
+        fstate::list_tasks(&self.db(), &f.id).unwrap()
+    }
+
+    fn run(&self, id: &str) -> FactoryRun {
+        runs::get_run(&self.db(), id).unwrap()
+    }
+
+    fn events(&self, f: &Factory) -> usize {
+        self.db().list_factory_events(&f.id).unwrap().len()
+    }
+
+    fn runs(&self, f: &Factory) -> Vec<FactoryRun> {
+        self.db().list_factory_runs(&f.id).unwrap()
+    }
+
+    /// A's and B's runs and event counts, to compare before and after.
+    fn snapshot(&self) -> (Vec<FactoryRun>, Vec<FactoryRun>, usize, usize, usize) {
+        (
+            self.runs(&self.a),
+            self.runs(&self.b),
+            self.events(&self.a),
+            self.events(&self.b),
+            self.fake.calls().len(),
+        )
+    }
+}
+
+fn example(name: &str) -> Value {
+    definitions()
+        .into_iter()
+        .find(|d| d.name == name)
+        .unwrap()
+        .example
+}
+
+/// `example` with its id placeholders replaced.
+fn filled(name: &str, task_id: &str, run_id: &str) -> Value {
+    let text = example(name)
+        .to_string()
+        .replace("<task_id>", task_id)
+        .replace("<run_id>", run_id);
+    serde_json::from_str(&text).unwrap()
+}
+
+fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or_else(|| panic!("{key} in {v}"))
+}
+
+// ----- every tool, from its documented example -----
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_lead_tool_runs_its_documented_example_on_the_callers_factory() {
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    let [a1, a2] = [fx.tasks(&fx.a)[0].clone(), fx.tasks(&fx.a)[1].clone()];
+
+    let status = fx
+        .call(lead, t::FACTORY_STATUS, example(t::FACTORY_STATUS))
+        .await
+        .unwrap();
+    assert_eq!(str_of(&status, "factory_id"), fx.a.id);
+
+    let roles = fx.call(lead, t::ROLES, example(t::ROLES)).await.unwrap();
+    let ids: Vec<&str> = roles
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| str_of(r, "id"))
+        .collect();
+    assert!(
+        ids.contains(&"implement-routine") && !ids.contains(&"lead"),
+        "{ids:?}"
+    );
+
+    let created = fx
+        .call(lead, t::TASK_CREATE, example(t::TASK_CREATE))
+        .await
+        .unwrap();
+    let new_task = fstate::get_task(&fx.db(), str_of(&created, "task_id")).unwrap();
+    assert_eq!(new_task.factory_id, fx.a.id);
+    assert_eq!(new_task.title, "Add CSV export");
+
+    let updated = fx
+        .call(lead, t::TASK_UPDATE, filled(t::TASK_UPDATE, &a2.id, ""))
+        .await
+        .unwrap();
+    assert_eq!(str_of(&updated, "task_id"), a2.id);
+    let a2_now = fstate::get_task(&fx.db(), &a2.id).unwrap();
+    assert!(a2_now.blocked_reason.is_some());
+    assert_eq!(
+        a2_now.acceptance,
+        vec!["The file has one row per visible order"]
+    );
+
+    // run_spawn returns at once with the run; the brief went to its session.
+    let spawned = fx
+        .call(lead, t::RUN_SPAWN, filled(t::RUN_SPAWN, &a1.id, ""))
+        .await
+        .unwrap();
+    let run_id = str_of(&spawned, "run_id").to_string();
+    let worker = str_of(&spawned, "chat_session_id").to_string();
+    assert_eq!(fx.run(&run_id).status, RunStatus::Running);
+    assert_eq!(fx.fake.sends().len(), 1);
+    assert_eq!(fx.fake.sends()[0].0, worker);
+
+    let report = fx
+        .call(lead, t::RUN_REPORT, filled(t::RUN_REPORT, "", &run_id))
+        .await
+        .unwrap();
+    assert_eq!(str_of(&report, "run_id"), run_id);
+    assert!(report["report"].is_null());
+
+    let stopped = fx
+        .call(lead, t::RUN_STOP, filled(t::RUN_STOP, "", &run_id))
+        .await
+        .unwrap();
+    assert_eq!(stopped["status"], "stopped");
+    assert!(fx.fake.calls().contains(&Call::Stop {
+        session: worker.clone()
+    }));
+
+    let resumed = fx
+        .call(lead, t::RUN_RESUME, filled(t::RUN_RESUME, "", &run_id))
+        .await
+        .unwrap();
+    let fix = fx.run(str_of(&resumed, "run_id"));
+    assert_eq!(fix.parent_run_id.as_deref(), Some(run_id.as_str()));
+    assert_eq!(fix.status, RunStatus::Running);
+
+    // The fix round reports; then the task can be reviewed.
+    let fix_session = str_of(&resumed, "chat_session_id").to_string();
+    fx.call(&fix_session, REPORT_SUBMIT, example(REPORT_SUBMIT))
+        .await
+        .unwrap();
+    let review = fx
+        .call(lead, t::REVIEW_SPAWN, filled(t::REVIEW_SPAWN, &a1.id, ""))
+        .await
+        .unwrap();
+    let reviewers = review["runs"].as_array().unwrap();
+    assert_eq!(reviewers.len(), 1);
+    let reviewer_run = fx.run(str_of(&reviewers[0], "run_id"));
+    assert_eq!(reviewer_run.permission.as_deref(), Some("review"));
+
+    let decision = fx
+        .call(lead, t::DECISION_RECORD, example(t::DECISION_RECORD))
+        .await
+        .unwrap();
+    assert_eq!(decision["decision"], "D1");
+    let action = fx
+        .call(
+            lead,
+            t::OWNER_ACTION_ADD,
+            filled(t::OWNER_ACTION_ADD, &a2.id, ""),
+        )
+        .await
+        .unwrap();
+    let lesson = fx
+        .call(lead, t::LESSON_RECORD, example(t::LESSON_RECORD))
+        .await
+        .unwrap();
+    let kinds: Vec<(i64, FactoryEventKind)> = fx
+        .db()
+        .list_factory_events(&fx.a.id)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.id, e.kind))
+        .collect();
+    assert!(kinds.contains(&(
+        action["action_id"].as_i64().unwrap(),
+        FactoryEventKind::OwnerAction
+    )));
+    assert!(kinds.contains(&(
+        lesson["event_id"].as_i64().unwrap(),
+        FactoryEventKind::Lesson
+    )));
+
+    // Nothing of B was touched.
+    assert_eq!(fx.runs(&fx.b).len(), 1, "only B's lead run");
+    assert!(
+        fx.manager
+            .announced
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|f| f == &fx.a.id)
+    );
+}
+
+// ----- report_submit -----
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn report_submit_settles_the_callers_run_once_and_keeps_it_open_on_an_invalid_report() {
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    let a1 = fx.tasks(&fx.a)[0].clone();
+    let spawned = fx
+        .call(lead, t::RUN_SPAWN, filled(t::RUN_SPAWN, &a1.id, ""))
+        .await
+        .unwrap();
+    let run_id = str_of(&spawned, "run_id").to_string();
+    let worker = str_of(&spawned, "chat_session_id").to_string();
+
+    // A reviewer-shaped report from a worker: refused, run stays open.
+    let err = fx
+        .call(&worker, REPORT_SUBMIT, reviewer_report_submit_example())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_report", "{err}");
+    assert_eq!(fx.run(&run_id).status, RunStatus::Running);
+
+    // Corrected: settles, once.
+    let ok = fx
+        .call(&worker, REPORT_SUBMIT, example(REPORT_SUBMIT))
+        .await
+        .unwrap();
+    assert_eq!(ok["status"], "completed");
+    assert_eq!(ok["newly_settled"], true);
+    assert_eq!(fx.run(&run_id).status, RunStatus::Completed);
+    let err = fx
+        .call(&worker, REPORT_SUBMIT, example(REPORT_SUBMIT))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::NO_ACTIVE_RUN);
+    let settles = fx
+        .db()
+        .list_factory_events(&fx.a.id)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == FactoryEventKind::RunSettled && e.run_id.as_deref() == Some(&run_id))
+        .count();
+    assert_eq!(settles, 1);
+
+    // A reviewer cannot submit a worker report.
+    let review = fx
+        .call(lead, t::REVIEW_SPAWN, filled(t::REVIEW_SPAWN, &a1.id, ""))
+        .await
+        .unwrap();
+    let reviewer = str_of(&review["runs"][0], "chat_session_id").to_string();
+    let reviewer_run = str_of(&review["runs"][0], "run_id").to_string();
+    let err = fx
+        .call(&reviewer, REPORT_SUBMIT, example(REPORT_SUBMIT))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_report", "{err}");
+    assert_eq!(fx.run(&reviewer_run).status, RunStatus::Running);
+    fx.call(&reviewer, REPORT_SUBMIT, reviewer_report_submit_example())
+        .await
+        .unwrap();
+    assert_eq!(fx.run(&reviewer_run).status, RunStatus::Completed);
+    // The worker's settled run was not touched by the reviewer's report.
+    assert!(fx.run(&run_id).report.unwrap().get("status").is_some());
+}
+
+// ----- refusals reach nothing -----
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_calls_reach_no_function_and_change_nothing() {
+    let fx = fx();
+    let a1 = fx.tasks(&fx.a)[0].clone();
+    let spawned = fx
+        .call(&fx.lead_a, t::RUN_SPAWN, filled(t::RUN_SPAWN, &a1.id, ""))
+        .await
+        .unwrap();
+    let a_run = str_of(&spawned, "run_id").to_string();
+    let worker = str_of(&spawned, "chat_session_id").to_string();
+    let before = fx.snapshot();
+
+    // B's lead names A's run, task or lead run: not found.
+    let a_lead_run = runs::run_for_session(&fx.db(), &fx.lead_a)
+        .unwrap()
+        .unwrap();
+    for (tool, args) in [
+        (t::RUN_STOP, json!({ "run_id": a_run })),
+        (t::RUN_STOP, json!({ "run_id": a_lead_run.id })),
+        (t::RUN_RESUME, json!({ "run_id": a_run })),
+        (t::RUN_REPORT, json!({ "run_id": a_run })),
+        (
+            t::RUN_SPAWN,
+            json!({ "task_id": a1.id, "role_id": "implement-routine" }),
+        ),
+        (t::REVIEW_SPAWN, json!({ "task_id": a1.id })),
+        (
+            t::TASK_UPDATE,
+            json!({ "task_id": a1.id, "stage": "backlog" }),
+        ),
+    ] {
+        let err = fx.call(&fx.lead_b, tool, args.clone()).await.unwrap_err();
+        assert_eq!(err.code, "not_found", "{tool} {args}: {err}");
+    }
+    // A worker, or an ordinary session, is not a lead.
+    for session in [worker.as_str(), "ordinary-session"] {
+        for tool in LEAD_TOOLS {
+            let err = fx
+                .call(session, tool, json!({ "run_id": a_run }))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, codes::NOT_A_FACTORY_LEAD, "{tool} as {session}");
+        }
+    }
+    // A lead has no run to report for.
+    let err = fx
+        .call(&fx.lead_a, REPORT_SUBMIT, example(REPORT_SUBMIT))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::NO_ACTIVE_RUN);
+    assert_eq!(fx.snapshot(), before);
+    assert_eq!(fx.run(&a_run).status, RunStatus::Running);
+    assert_eq!(
+        fstate::get_task(&fx.db(), &a1.id).unwrap().stage,
+        TaskStage::InFlight
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_partial_task_update_says_what_was_applied() {
+    let fx = fx();
+    let a2 = fx.tasks(&fx.a)[1].clone();
+    // The spec applies; the move from backlog to in_review is illegal.
+    let err = fx
+        .call(
+            &fx.lead_a,
+            t::TASK_UPDATE,
+            json!({ "task_id": a2.id, "spec": "new spec", "stage": "in_review" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "illegal_stage_move", "{err}");
+    assert!(
+        err.message.ends_with("(already applied: definition)"),
+        "{err}"
+    );
+    assert_eq!(fstate::get_task(&fx.db(), &a2.id).unwrap().spec, "new spec");
+}
+
+// ----- D32: the owner approves done -----
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_moves_a_task_to_done_only_after_the_owner_approves_it() {
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    let [a1, a2] = [fx.tasks(&fx.a)[0].clone(), fx.tasks(&fx.a)[1].clone()];
+    let to = |task: &FactoryTask, stage: &str| json!({ "task_id": task.id, "stage": stage });
+    // Other moves are not gated.
+    for stage in ["in_flight", "in_review", "awaiting_approval"] {
+        fx.call(lead, t::TASK_UPDATE, to(&a1, stage)).await.unwrap();
+    }
+    let stage_of = |id: &str| fstate::get_task(&fx.db(), id).unwrap().stage;
+    let refused = |r: Result<Value, ToolError>| {
+        let err = r.unwrap_err();
+        assert_eq!(err.code, codes::APPROVAL_REQUIRED, "{err}");
+        err
+    };
+
+    // No approval asked: refused, and nothing else in the call applies.
+    let err = refused(
+        fx.call(
+            lead,
+            t::TASK_UPDATE,
+            json!({ "task_id": a1.id, "spec": "changed", "stage": "done" }),
+        )
+        .await,
+    );
+    assert!(err.message.contains("owner_action_add"), "{err}");
+    assert_eq!(stage_of(&a1.id), TaskStage::AwaitingApproval);
+    assert_ne!(fstate::get_task(&fx.db(), &a1.id).unwrap().spec, "changed");
+
+    // An approval completed for a different task does not count.
+    let other = fx
+        .call(
+            lead,
+            t::OWNER_ACTION_ADD,
+            json!({ "text": "approve a2", "task_id": a2.id }),
+        )
+        .await
+        .unwrap();
+    manage::complete_factory_owner_action_with(
+        &fx.manager,
+        &fx.a.id,
+        other["action_id"].as_i64().unwrap(),
+        None,
+    )
+    .unwrap();
+    refused(fx.call(lead, t::TASK_UPDATE, to(&a1, "done")).await);
+
+    // Asked and still open: refused.
+    let ask = fx
+        .call(
+            lead,
+            t::OWNER_ACTION_ADD,
+            json!({ "text": "approve a1", "task_id": a1.id }),
+        )
+        .await
+        .unwrap();
+    let err = refused(fx.call(lead, t::TASK_UPDATE, to(&a1, "done")).await);
+    let open = format!("owner action {} is still open", ask["action_id"]);
+    assert!(err.message.contains(&open), "{err}");
+    assert_eq!(stage_of(&a1.id), TaskStage::AwaitingApproval);
+
+    // The owner completes it: done is allowed.
+    manage::complete_factory_owner_action_with(
+        &fx.manager,
+        &fx.a.id,
+        ask["action_id"].as_i64().unwrap(),
+        Some("approved"),
+    )
+    .unwrap();
+    fx.call(lead, t::TASK_UPDATE, to(&a1, "done"))
+        .await
+        .unwrap();
+    assert_eq!(stage_of(&a1.id), TaskStage::Done);
+
+    // The owner's own surface is not gated (same core move the UI/CLI use).
+    let b1 = fx.tasks(&fx.b)[0].clone();
+    for stage in [
+        TaskStage::InFlight,
+        TaskStage::InReview,
+        TaskStage::AwaitingApproval,
+        TaskStage::Done,
+    ] {
+        fstate::move_task(&fx.db(), &b1.id, stage, None).unwrap();
+    }
+}
+
+// ----- a paused factory -----
+
+/// Paused: the lead keeps its tools. Reads, task edits, stops, decisions
+/// and owner actions work; starting a run is refused by the core.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_factory_lets_its_lead_read_and_edit_but_not_start_runs() {
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    let [a1, a2] = [fx.tasks(&fx.a)[0].clone(), fx.tasks(&fx.a)[1].clone()];
+    let spawned = fx
+        .call(lead, t::RUN_SPAWN, filled(t::RUN_SPAWN, &a1.id, ""))
+        .await
+        .unwrap();
+    let run_id = str_of(&spawned, "run_id").to_string();
+    fstate::pause_factory(&fx.db(), &fx.a.id).unwrap();
+
+    let mut outcomes = Vec::new();
+    for (tool, args) in [
+        (t::FACTORY_STATUS, example(t::FACTORY_STATUS)),
+        (t::ROLES, example(t::ROLES)),
+        (t::TASK_CREATE, example(t::TASK_CREATE)),
+        (t::TASK_UPDATE, filled(t::TASK_UPDATE, &a2.id, "")),
+        (t::RUN_REPORT, filled(t::RUN_REPORT, "", &run_id)),
+        (t::DECISION_RECORD, example(t::DECISION_RECORD)),
+        (t::OWNER_ACTION_ADD, filled(t::OWNER_ACTION_ADD, &a2.id, "")),
+        (t::LESSON_RECORD, example(t::LESSON_RECORD)),
+        (t::RUN_SPAWN, filled(t::RUN_SPAWN, &a2.id, "")),
+        (t::RUN_STOP, filled(t::RUN_STOP, "", &run_id)),
+        (t::RUN_RESUME, filled(t::RUN_RESUME, "", &run_id)),
+        (t::REVIEW_SPAWN, filled(t::REVIEW_SPAWN, &a1.id, "")),
+    ] {
+        let got = match fx.call(lead, tool, args).await {
+            Ok(_) => "ok".to_string(),
+            Err(e) => e.code,
+        };
+        outcomes.push((tool, got));
+    }
+    let want = [
+        (t::FACTORY_STATUS, "ok"),
+        (t::ROLES, "ok"),
+        (t::TASK_CREATE, "ok"),
+        (t::TASK_UPDATE, "ok"),
+        (t::RUN_REPORT, "ok"),
+        (t::DECISION_RECORD, "ok"),
+        (t::OWNER_ACTION_ADD, "ok"),
+        (t::LESSON_RECORD, "ok"),
+        (t::RUN_SPAWN, "spawn_refused"),
+        (t::RUN_STOP, "ok"),
+        (t::RUN_RESUME, "spawn_refused"),
+        (t::REVIEW_SPAWN, "spawn_refused"),
+    ];
+    let got: Vec<(&str, &str)> = outcomes.iter().map(|(t, c)| (*t, c.as_str())).collect();
+    assert_eq!(got, want);
+    // Nothing new started while paused: only the run spawned before the
+    // pause (now stopped) and the lead's.
+    assert_eq!(fx.runs(&fx.a).len(), 2);
+}
+
+// ----- listing -----
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_that_had_a_run_keeps_report_submit_listed() {
+    let fx = fx();
+    let a1 = fx.tasks(&fx.a)[0].clone();
+    let spawned = fx
+        .call(&fx.lead_a, t::RUN_SPAWN, filled(t::RUN_SPAWN, &a1.id, ""))
+        .await
+        .unwrap();
+    let worker = str_of(&spawned, "chat_session_id").to_string();
+    fx.call(&worker, REPORT_SUBMIT, example(REPORT_SUBMIT))
+        .await
+        .unwrap();
+    // Settled: still listed (a fix round may reuse this process), but a
+    // call has nothing to settle.
+    let listed = list(&fx.path, &worker).data.unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["name"], REPORT_SUBMIT);
+    let err = fx
+        .call(&worker, REPORT_SUBMIT, example(REPORT_SUBMIT))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::NO_ACTIVE_RUN);
+}
+
+#[test]
+fn listing_follows_the_session() {
+    let fx = fx();
+    let names = |session: &str| -> Vec<String> {
+        let resp = list(&fx.path, session);
+        assert!(resp.ok, "{resp:?}");
+        resp.data
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(names(&fx.lead_a), LEAD_TOOLS);
+    assert_eq!(names(&fx.lead_b), LEAD_TOOLS);
+    assert!(names("ordinary-session").is_empty());
+}
+
+/// The sink hands this module the bridge's own session: the caller can
+/// never come from the agent.
+#[test]
+fn the_sink_passes_its_bridge_session_as_the_caller() {
+    let sink = include_str!("../../../agent_mcp_sink.rs");
+    assert!(
+        sink.contains("crate::commands::factory::agent_tools::list(&db_path, &chat_session_id)")
+    );
+    assert!(sink.contains(
+        "crate::commands::factory::agent_tools::call(&app, &chat_session_id, &name, arguments)"
+    ));
+    // `chat_session_id` there is the sink's own field, bound once per bridge.
+    assert!(sink.contains("let chat_session_id = self.chat_session_id.clone();"));
+}

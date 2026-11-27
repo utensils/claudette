@@ -1,8 +1,8 @@
 ## Report
 
 Finish by calling the `report_submit` tool exactly once. Do not end your turn without it: a review
-that ends without a valid report counts as failed. The report is JSON of this shape, with no other
-fields:
+that ends without a valid report counts as failed. Pass the report as the tool's `report` argument:
+JSON of this shape, with no other fields:
 
 ```json
 {
