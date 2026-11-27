@@ -38,6 +38,8 @@ pub const WAKE_SUMMARY_CHARS: usize = 200;
 pub const WAKE_BATCH_LIMIT: u32 = 20;
 /// The longest outcome (error or stop reason) a wake line carries.
 pub const WAKE_OUTCOME_CHARS: usize = 200;
+/// The longest reason a review-group line carries (ids are never cut).
+pub const WAKE_REASON_CHARS: usize = 120;
 /// The longest task title a wake line carries.
 pub const WAKE_TITLE_CHARS: usize = 80;
 /// `data.event` of the owner action opened when the lead's session is gone.
@@ -322,6 +324,9 @@ pub struct WakeItem {
     pub task_title: String,
     pub outcome: String,
     pub summary: Option<String>,
+    /// For a review group: each reviewer's stored tally, one bounded line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// What the lead has not been told yet.
@@ -342,16 +347,22 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
     let events = db.list_factory_wake_events(
         factory_id,
         cursor,
-        &[RUN_NEEDS_ATTENTION, RUN_ATTENTION_CLEARED],
+        &[
+            RUN_NEEDS_ATTENTION,
+            RUN_ATTENTION_CLEARED,
+            super::review_merge::REVIEW_GROUP_RESOLVED,
+        ],
         WAKE_BATCH_LIMIT,
     )?;
     let Some(last) = events.last() else {
         return Ok(None);
     };
     let through_event_id = last.id;
+    // Two reads for every group of the factory, not per event.
+    let groups = super::review_merge::GroupIndex::load(db, factory_id)?;
     let mut items = Vec::new();
     for event in &events {
-        if let Some(item) = wake_item(db, event)? {
+        if let Some(item) = wake_item(db, &groups, event)? {
             items.push(item);
         }
     }
@@ -362,7 +373,14 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
     }))
 }
 
-fn wake_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
+fn wake_item(
+    db: &Database,
+    groups: &super::review_merge::GroupIndex,
+    event: &FactoryEvent,
+) -> Result<Option<WakeItem>> {
+    if note_key(event) == Some(super::review_merge::REVIEW_GROUP_RESOLVED) {
+        return group_item(db, event);
+    }
     let Some(run_id) = event.run_id.as_deref() else {
         return Ok(None);
     };
@@ -370,6 +388,14 @@ fn wake_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
         return Ok(None);
     };
     if run.role_kind == RoleKind::Lead {
+        return Ok(None);
+    }
+    // A reviewer in a group is reported once, with its group: through the
+    // merge run's settle or the group's resolution note.
+    if event.kind == FactoryEventKind::RunSettled
+        && run.role_kind == RoleKind::Review
+        && groups.group_of_member(&run.id).is_some()
+    {
         return Ok(None);
     }
     let task_title = match run.task_id.as_deref() {
@@ -391,13 +417,113 @@ fn wake_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
         FactoryEventKind::RunSettled => report_summary(&run),
         _ => None,
     };
+    let mut role = run.role.clone();
+    let mut detail = None;
+    if run.role_kind == RoleKind::MergeReview
+        && let Some(note) = groups.merging_of_run(&run.id)
+    {
+        let members: Vec<&str> = note
+            .get("members")
+            .and_then(|m| m.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        role = if run.status == RunStatus::Completed {
+            format!(
+                "{role} (merged review of {} reviewers; read its report)",
+                members.len()
+            )
+        } else {
+            // Never point at a report that does not exist.
+            format!(
+                "{role} (merge of {} reviewers did not complete; read the reviewers' reports: {})",
+                members.len(),
+                members.join(", ")
+            )
+        };
+        detail = Some(super::review_merge::tallies_of_note(note));
+    }
     Ok(Some(WakeItem {
         event_id: event.id,
         run_id: run.id,
-        role: run.role,
+        role,
         task_title,
         outcome,
         summary,
+        detail,
+    }))
+}
+
+/// The one line for a group that resolved without a merge run.
+fn group_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
+    let Some(data) = event.data.as_ref() else {
+        return Ok(None);
+    };
+    let text = |key: &str| data.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+    let list = |key: &str| {
+        data.get(key)
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+    };
+    let members = data
+        .get("members")
+        .and_then(|m| m.as_array())
+        .map_or(0, Vec::len);
+    let task_title = match event.task_id.as_deref() {
+        Some(id) => db
+            .get_factory_task(id)?
+            .and_then(|t| one_line_cut(&t.title, WAKE_TITLE_CHARS))
+            .unwrap_or_else(|| id.to_string()),
+        None => String::new(),
+    };
+    let (run_id, outcome, summary) = match text("outcome") {
+        "single" => {
+            let result = text("result_run_id").to_string();
+            let run = db.get_factory_run(&result)?;
+            let verdict = run.as_ref().map(settled_outcome).unwrap_or_default();
+            (
+                result,
+                format!(
+                    "1 of {members} reviewers reported (failed: {}); {verdict}",
+                    list("failed")
+                ),
+                run.as_ref().and_then(report_summary),
+            )
+        }
+        "failed" => (
+            text("group_id").to_string(),
+            format!(
+                "review produced no result: none of {members} reviewers reported (runs: {})",
+                list("failed")
+            ),
+            None,
+        ),
+        // Silent: the round never started, and the caller got the error.
+        "abandoned" => return Ok(None),
+        // The ids come first and are never cut; only the reason is bounded.
+        _ => (
+            text("group_id").to_string(),
+            format!(
+                "reviews not merged; read the reviewers' reports: {} (reason: {})",
+                list("valid"),
+                one_line_cut(text("reason"), WAKE_REASON_CHARS).unwrap_or_default()
+            ),
+            None,
+        ),
+    };
+    Ok(Some(WakeItem {
+        event_id: event.id,
+        run_id,
+        role: format!("{} (review group)", text("role_id")),
+        task_title,
+        outcome,
+        summary,
+        detail: Some(super::review_merge::tallies_of_note(data)),
     }))
 }
 
@@ -416,7 +542,15 @@ fn settled_outcome(run: &FactoryRun) -> String {
     match run.status {
         RunStatus::Completed => match (field("status"), field("verdict")) {
             (Some(status), _) => format!("completed ({status})"),
-            (None, Some(verdict)) => format!("completed ({verdict})"),
+            (None, Some(verdict)) => {
+                let blocking = run
+                    .report
+                    .as_ref()
+                    .and_then(|r| r.get("blocking"))
+                    .and_then(|b| b.as_array())
+                    .map_or(0, Vec::len);
+                format!("completed ({verdict}, {blocking} blocking)")
+            }
             _ => "completed".to_string(),
         },
         RunStatus::Failed => format!(
@@ -455,6 +589,9 @@ pub fn format_wake_message(batch: &WakeBatch) -> String {
         out.push_str(&format!(" · {}", item.outcome));
         if let Some(summary) = &item.summary {
             out.push_str(&format!(" · {summary}"));
+        }
+        if let Some(detail) = &item.detail {
+            out.push_str(&format!(" · {detail}"));
         }
         out.push('\n');
     }
@@ -508,12 +645,21 @@ pub fn ensure_reviewable(db: &Database, task_id: &str) -> Result<()> {
 /// the task's worker run to settle. (Lead runs are created with their
 /// factory by `lead::create_factory_with_lead`, never planned here.)
 pub fn plan_run_guarded(db: &Database, req: runs::PlanRun) -> Result<FactoryRun> {
+    plan_run_guarded_as(db, req, uuid::Uuid::new_v4().to_string())
+}
+
+/// [`plan_run_guarded`] with a caller-chosen run id.
+pub fn plan_run_guarded_as(
+    db: &Database,
+    req: runs::PlanRun,
+    run_id: String,
+) -> Result<FactoryRun> {
     if req.role_kind == RoleKind::Review
         && let Some(task_id) = req.task_id.as_deref()
     {
         ensure_reviewable(db, task_id)?;
     }
-    runs::plan_run(db, req)
+    runs::plan_run_as(db, req, run_id)
 }
 
 /// The pull request number in a GitHub-style PR URL (`.../pull/123`).
@@ -565,17 +711,46 @@ pub fn submit_report(
         && matches!(run.role_kind, RoleKind::Implement | RoleKind::Fix)
         && let (Some(task_id), Some(url)) = (run.task_id.as_deref(), pr_url.as_deref())
         && !url.trim().is_empty()
-        && let Err(e) = super::state::link_pr(db, task_id, pr_number_from_url(url), Some(url))
     {
-        // The run is settled either way; a failed link must not hide that.
-        tracing::warn!(
-            target: "claudette::factory",
-            run_id = %run.id,
-            error = %e,
-            "could not link the reported pull request to the task"
-        );
+        // The run is settled either way; a refused or failed link must not
+        // hide that. The report keeps the URL as the agent wrote it.
+        if !is_acceptable_pr_url(url) {
+            let _ = db.insert_factory_event(
+                &run.factory_id,
+                Some(task_id),
+                Some(&run.id),
+                FactoryEventKind::Note,
+                "Reported pull request URL not linked: not an https URL of at most 2048 characters",
+                Some(&serde_json::json!({ "event": PR_URL_REJECTED, "run_id": run.id })),
+            );
+        } else if let Err(e) =
+            super::state::link_pr(db, task_id, pr_number_from_url(url), Some(url))
+        {
+            tracing::warn!(
+                target: "claudette::factory",
+                run_id = %run.id,
+                error = %e,
+                "could not link the reported pull request to the task"
+            );
+        }
     }
     Ok(result)
+}
+
+/// `data.event` of the note written when a report's `prUrl` is not linked.
+pub const PR_URL_REJECTED: &str = "pr_url_rejected";
+/// The longest `prUrl` linked to a task.
+pub const MAX_PR_URL_CHARS: usize = 2048;
+
+/// Whether a worker-reported `prUrl` may become the task's PR link: an
+/// `https://` URL with a host, of bounded length, with no whitespace or
+/// control characters.
+pub fn is_acceptable_pr_url(url: &str) -> bool {
+    url.len() <= MAX_PR_URL_CHARS
+        && url
+            .strip_prefix("https://")
+            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 #[cfg(test)]

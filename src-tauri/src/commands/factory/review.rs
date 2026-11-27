@@ -1,28 +1,52 @@
 //! Review runs. Each reviewer is a FRESH session tab in the worker's
 //! workspace, created for the review and sent its first prompt at the
-//! role's level (the default recipe's is `review`). Never reuse a session:
-//! a review turn sent to a process spawned `full` keeps full access.
+//! role's level, never above `review` (D30). Never reuse a session: a
+//! review turn sent to a process spawned `full` keeps full access.
 //!
-//! T6b spawns one reviewer, the role's first agent. Fan-out and the merged
-//! review are T11: [`spawn_review_with`] loops over [`reviewers`], so T11
-//! widens that list and adds the merge run after the loop.
+//! A review role with several agents fans out: one reviewer per agent. The
+//! round's gates (no worker run on the task, stage, factory status, budget)
+//! are checked first; then the members are named and the review group is
+//! sealed (`claudette::factory::review_merge`) BEFORE any is planned, so
+//! the group always has its full size. A member that cannot be planned is
+//! recorded and counts as failed; if none can, the group is abandoned
+//! silently. A reviewer that fails to spawn is settled failed and the
+//! others carry on. When every member has settled,
+//! [`resolve_groups_with`] resolves the group once: a merge run when two or
+//! more reports are valid, otherwise the one valid report or a failed
+//! group. It runs from every lead-wake trigger (each settle enqueues one)
+//! and from the supervisor, so a restart between the last settle and the
+//! merge spawn is picked up on the next start or tick.
+//!
+//! An agent whose backend definitely cannot run (unknown, disabled, no API
+//! key, unknown model) is replaced by the role's first usable `fallback`
+//! not already reviewing, recorded as a `fallback_used` note; with none,
+//! its run settles failed with `backend_unavailable`. A failed send is
+//! retried once on such a fallback in a fresh tab; the abandoned tab is
+//! archived and stays capped at `review` (D31).
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use serde::Deserialize;
 use tauri::AppHandle;
 
-use claudette::factory::recipe::{PromptVars, ResolvedRole};
+use claudette::factory::recipe::{self, PromptVars, ResolvedRole};
+use claudette::factory::review_merge::{
+    self as groups, GroupOutcome, GroupState, MergeStart, ReviewGroup,
+};
 use claudette::factory::runs::PlanRun;
-use claudette::factory::{FactoryError, state as fstate};
-use claudette::model::{Factory, FactoryTask, RecipeAgent, RoleKind};
+use claudette::factory::{FactoryError, orchestration, state as fstate};
+use claudette::model::{Factory, FactoryRun, FactoryTask, RecipeAgent, RoleKind, Workspace};
 
+use super::host::BackendCheck;
 use super::host::{Host, TauriHost};
 use super::orchestrator::{
-    OrchResult, OrchestratorError, SpawnedRun, base_branch, case_insensitive_paths, codes, db_ok,
-    deadline, fail_spawn, open, permission_for, plan_spawning, render, repository_not_found,
-    resolve, reusable_workspace, send_spec, start_and_send, task_of,
+    OrchResult, OrchestratorError, SpawnedRun, SpawningGuard, base_branch, case_insensitive_paths,
+    codes, db_ok, deadline, fail_spawn, open, permission_for, plan_spawning_by, render,
+    repository_not_found, resolve, reusable_workspace, send_checked, send_spec, start_and_send,
+    task_of,
 };
+use super::wake;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -35,9 +59,127 @@ pub(crate) struct SpawnReviewInput {
     pub decided: Vec<String>,
 }
 
-/// The agents that review in this round. T11 returns every agent here.
+/// The agents that review in this round: every agent of the role.
 fn reviewers(role: &ResolvedRole) -> Vec<RecipeAgent> {
-    role.agents.iter().take(1).cloned().collect()
+    role.agents.clone()
+}
+
+/// The agent a run will use, after checking its backend.
+#[derive(Debug, Clone)]
+struct AgentChoice {
+    agent: RecipeAgent,
+    /// The recipe's agent this one stands in for, and why.
+    fallback_from: Option<(RecipeAgent, String)>,
+    /// No usable agent: the run settles failed with this error.
+    fail: Option<OrchestratorError>,
+    /// Its only usable fallback already reviews: no run, recorded skipped.
+    skip: Option<String>,
+}
+
+/// `agent` if its backend can run; on a definite cause (D36) the role's
+/// first usable fallback not in `taken`; on a transient error, fail that
+/// member with its error rather than switch model silently.
+async fn choose_agent(
+    host: &Host,
+    role: &ResolvedRole,
+    agent: &RecipeAgent,
+    taken: &HashSet<String>,
+) -> AgentChoice {
+    let reason = match host.check_backend(agent).await {
+        BackendCheck::Usable => {
+            return AgentChoice {
+                agent: agent.clone(),
+                fallback_from: None,
+                fail: None,
+                skip: None,
+            };
+        }
+        BackendCheck::Error(e) => {
+            return AgentChoice {
+                agent: agent.clone(),
+                fallback_from: None,
+                fail: Some(OrchestratorError::new(
+                    codes::SEND_FAILED,
+                    format!("could not check {}: {e}", groups::agent_label(agent)),
+                )),
+                skip: None,
+            };
+        }
+        BackendCheck::Unavailable(reason) => reason,
+    };
+    match usable_fallback(host, role, &[agent], taken).await {
+        Fallback::Found(fallback) => AgentChoice {
+            agent: fallback,
+            fallback_from: Some((agent.clone(), reason)),
+            fail: None,
+            skip: None,
+        },
+        Fallback::Taken(label) => AgentChoice {
+            agent: agent.clone(),
+            fallback_from: None,
+            fail: None,
+            skip: Some(format!("skipped: fallback already used by {label}")),
+        },
+        Fallback::None => AgentChoice {
+            agent: agent.clone(),
+            fallback_from: None,
+            fail: Some(OrchestratorError::new(codes::BACKEND_UNAVAILABLE, reason)),
+            skip: None,
+        },
+    }
+}
+
+enum Fallback {
+    Found(RecipeAgent),
+    /// The only usable fallbacks already review (this label).
+    Taken(String),
+    None,
+}
+
+/// The role's first fallback whose backend can run, that is none of
+/// `excluding` and not already reviewing (`taken`, by label).
+async fn usable_fallback(
+    host: &Host,
+    role: &ResolvedRole,
+    excluding: &[&RecipeAgent],
+    taken: &HashSet<String>,
+) -> Fallback {
+    let mut taken_label = None;
+    for fallback in &role.fallback {
+        if excluding.contains(&fallback) {
+            continue;
+        }
+        if host.check_backend(fallback).await != BackendCheck::Usable {
+            continue;
+        }
+        let label = groups::agent_label(fallback);
+        if taken.contains(&label) {
+            taken_label.get_or_insert(label);
+            continue;
+        }
+        return Fallback::Found(fallback.clone());
+    }
+    taken_label.map_or(Fallback::None, Fallback::Taken)
+}
+
+fn note_fallback(
+    host: &Host,
+    run: &FactoryRun,
+    from: &RecipeAgent,
+    reason: &str,
+    abandoned_session: Option<&str>,
+) {
+    if let Err(e) = open(host).and_then(|db| {
+        Ok(groups::record_fallback(
+            &db,
+            run,
+            from,
+            reason,
+            abandoned_session,
+        )?)
+    }) {
+        tracing::warn!(target: "claudette::factory", run_id = %run.id, error = %e, "could not record the fallback");
+    }
 }
 
 /// The tab name of a review session.
@@ -102,12 +244,146 @@ pub(crate) async fn spawn_review_with(
         prompt.push_str(&pr);
     }
 
-    let mut spawned = Vec::new();
-    for agent in reviewers(&role) {
-        spawned
-            .push(spawn_one(host, &factory, &task, &role, &agent, &workspace.id, &prompt).await?);
+    let agents = reviewers(&role);
+    let grouped = agents.len() > 1;
+    // D35: one open review group per task.
+    if open(host).and_then(|db| Ok(groups::has_open_group(&db, &factory.id, &task.id)?))? {
+        return Err(OrchestratorError::new(
+            codes::REVIEW_IN_PROGRESS,
+            format!("task {} already has a review in progress", task.id),
+        ));
     }
-    Ok(spawned)
+
+    // Choose each member's agent. Two members never review on one model: a
+    // fallback already in use is skipped.
+    let mut taken: HashSet<String> = agents.iter().map(groups::agent_label).collect();
+    let mut choices = Vec::new();
+    for agent in &agents {
+        let choice = choose_agent(host, &role, agent, &taken).await;
+        if choice.fallback_from.is_some() {
+            taken.insert(groups::agent_label(&choice.agent));
+        }
+        choices.push(choice);
+    }
+
+    // Name the members and seal the group BEFORE planning any, so the group
+    // always has its full size and a refused plan cannot shorten it.
+    let member_ids: Vec<String> = agents
+        .iter()
+        .map(|_| uuid::Uuid::new_v4().to_string())
+        .collect();
+    let group = grouped.then(|| ReviewGroup {
+        group_id: groups::new_group_id(),
+        factory_id: factory.id.clone(),
+        task_id: Some(task.id.clone()),
+        role_id: role.id.clone(),
+        members: member_ids.clone(),
+        sealed_at: String::new(),
+    });
+    // The gates a plan would apply, BEFORE sealing: a round that cannot
+    // start leaves no group behind.
+    open(host).and_then(|db| Ok(groups::ensure_review_can_start(&db, &task)?))?;
+    if let Some(group) = &group {
+        let sealed = open(host).and_then(|db| Ok(groups::seal_group(&db, group)?))?;
+        if sealed == groups::SealOutcome::ReviewInProgress {
+            return Err(OrchestratorError::new(
+                codes::REVIEW_IN_PROGRESS,
+                format!("task {} already has a review in progress", task.id),
+            ));
+        }
+    }
+
+    let mut planned: Vec<(FactoryRun, SpawningGuard<'_>, AgentChoice)> = Vec::new();
+    let mut first_error = None;
+    for (id, choice) in member_ids.into_iter().zip(choices) {
+        if let Some(reason) = &choice.skip {
+            if let Some(group) = &group {
+                record_unplanned(host, group, &id, &choice.agent, reason);
+            }
+            first_error.get_or_insert_with(|| {
+                OrchestratorError::new(codes::BACKEND_UNAVAILABLE, reason.clone())
+            });
+            continue;
+        }
+        match plan_member(host, &factory, &task, &role, &choice.agent, id.clone()) {
+            Ok((run, guard)) => planned.push((run, guard, choice)),
+            Err(e) => {
+                if let Some(group) = &group {
+                    record_unplanned(
+                        host,
+                        group,
+                        &id,
+                        &choice.agent,
+                        &format!("not started: {e}"),
+                    );
+                }
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    if planned.is_empty() {
+        let err = first_error.expect("a role has at least one agent");
+        if let Some(group) = &group {
+            // Nothing started: close the group silently, so the lead gets
+            // the error now, no wake line later, and the task stays free.
+            let abandoned = groups::GroupOutcome::Abandoned {
+                reason: err.to_string(),
+            };
+            if let Err(e) =
+                open(host).and_then(|db| Ok(groups::record_outcome(&db, group, &abandoned)?))
+            {
+                tracing::warn!(target: "claudette::factory", error = %e, "could not abandon a review group");
+            }
+        }
+        return Err(err);
+    }
+
+    let mut spawned = Vec::new();
+    let mut last_error = None;
+    for (run, guard, choice) in &planned {
+        if let Some((from, reason)) = &choice.fallback_from {
+            note_fallback(host, run, from, reason, None);
+        }
+        if let Some(err) = &choice.fail {
+            last_error = Some(fail_spawn(host, run, err.clone(), None));
+            continue;
+        }
+        match spawn_member(
+            host,
+            guard,
+            run,
+            &role,
+            &choice.agent,
+            &workspace.id,
+            &prompt,
+            &mut taken,
+        )
+        .await
+        {
+            Ok(s) => spawned.push(s),
+            Err(e) => last_error = Some(e),
+        }
+    }
+    match (spawned.is_empty(), last_error.or(first_error)) {
+        (true, Some(e)) => Err(e),
+        _ => Ok(spawned),
+    }
+}
+
+fn record_unplanned(
+    host: &Host,
+    group: &ReviewGroup,
+    member_id: &str,
+    agent: &RecipeAgent,
+    reason: &str,
+) {
+    if let Err(e) = open(host).and_then(|db| {
+        Ok(groups::record_member_unplanned(
+            &db, group, member_id, agent, reason,
+        )?)
+    }) {
+        tracing::warn!(target: "claudette::factory", error = %e, "could not record an unplanned reviewer");
+    }
 }
 
 fn review_role_id(factory: &Factory, role_id: Option<&str>) -> OrchResult<String> {
@@ -135,57 +411,293 @@ fn pr_line(task: &FactoryTask) -> Option<String> {
     Some(format!("\n\n## Pull request\n\n{url}"))
 }
 
-async fn spawn_one(
-    host: &Host,
+fn plan_member<'a>(
+    host: &'a Host,
     factory: &Factory,
     task: &FactoryTask,
     role: &ResolvedRole,
     agent: &RecipeAgent,
+    run_id: String,
+) -> OrchResult<(FactoryRun, SpawningGuard<'a>)> {
+    let db = open(host)?;
+    let req = PlanRun {
+        factory_id: factory.id.clone(),
+        task_id: Some(task.id.clone()),
+        role_kind: RoleKind::Review,
+        role_id: role.id.clone(),
+        agent: agent.clone(),
+        permission: Some(permission_for(role)),
+        deadline_at: deadline(role.timeout_minutes),
+        choice_reason: None,
+        parent_run_id: None,
+        case_insensitive_paths: case_insensitive_paths(),
+    };
+    let planned = plan_spawning_by(host, || {
+        Ok(Some(orchestration::plan_run_guarded_as(&db, req, run_id)?))
+    })?;
+    Ok(planned.expect("a planned member"))
+}
+
+/// Create a fresh session for a planned review or merge run and send it
+/// its prompt at the role's (capped) level. A failure settles the run.
+#[allow(clippy::too_many_arguments)]
+async fn spawn_member(
+    host: &Host,
+    guard: &SpawningGuard<'_>,
+    run: &FactoryRun,
+    role: &ResolvedRole,
+    agent: &RecipeAgent,
     workspace_id: &str,
     prompt: &str,
+    taken: &mut HashSet<String>,
 ) -> OrchResult<SpawnedRun> {
-    let permission = permission_for(role);
-    let (run, guard) = {
-        let db = open(host)?;
-        plan_spawning(
-            host,
-            &db,
-            PlanRun {
-                factory_id: factory.id.clone(),
-                task_id: Some(task.id.clone()),
-                role_kind: RoleKind::Review,
-                role_id: role.id.clone(),
-                agent: agent.clone(),
-                permission: Some(permission.clone()),
-                deadline_at: deadline(role.timeout_minutes),
-                choice_reason: None,
-                parent_run_id: None,
-                case_insensitive_paths: case_insensitive_paths(),
-            },
-        )?
+    let name = if run.role_kind == RoleKind::MergeReview {
+        format!(
+            "{} (merge)",
+            review_session_name(role, &RecipeAgent::default())
+        )
+    } else {
+        review_session_name(role, agent)
     };
     let mut left_behind = None;
     let result = async {
         let session = host
-            .create_session(workspace_id, &review_session_name(role, agent))
+            .create_session(workspace_id, &name)
             .await
             .map_err(|e| OrchestratorError::new(codes::SESSION_CREATE_FAILED, e))?;
         left_behind = Some(format!("session {session}"));
-        let spec = send_spec(agent, permission.clone());
-        let started =
-            start_and_send(host, &guard, &run, workspace_id, &session, prompt, &spec).await?;
-        Ok(SpawnedRun {
-            run: started,
-            workspace_id: workspace_id.to_string(),
-            chat_session_id: session,
-        })
+        let spec = send_spec(agent, permission_for(role));
+        match start_and_send(host, guard, run, workspace_id, &session, prompt, &spec).await {
+            Ok(started) => Ok(SpawnedRun {
+                run: started,
+                workspace_id: workspace_id.to_string(),
+                chat_session_id: session,
+            }),
+            // D36: a send that fails (sign-in, quota) is retried once on the
+            // role's first usable fallback, in a fresh session at `review`.
+            Err(e) if e.code == codes::SEND_FAILED => {
+                let Fallback::Found(fallback) = usable_fallback(host, role, &[agent], taken).await
+                else {
+                    return Err(e);
+                };
+                // No other member may now fall back to it as well.
+                taken.insert(groups::agent_label(&fallback));
+                let retry_name = if run.role_kind == RoleKind::MergeReview {
+                    format!("{name} · {}", groups::agent_label(&fallback))
+                } else {
+                    review_session_name(role, &fallback)
+                };
+                let retry = host
+                    .create_session(workspace_id, &retry_name)
+                    .await
+                    .map_err(|e| OrchestratorError::new(codes::SESSION_CREATE_FAILED, e))?;
+                left_behind = Some(format!("sessions {session} and {retry}"));
+                let rebound = open(host)
+                    .and_then(|db| Ok(groups::rebind_run(&db, &run.id, &retry, &fallback)?))?;
+                // The abandoned tab was sent the review prompt: it stays
+                // capped through the note, and is archived.
+                note_fallback(host, &rebound, agent, &e.message, Some(&session));
+                if let Err(err) = host.archive_session(&session).await {
+                    tracing::warn!(target: "claudette::factory", error = %err, "could not archive the abandoned review tab");
+                }
+                let spec = send_spec(&fallback, permission_for(role));
+                send_checked(host, &rebound, &retry, prompt, &spec).await?;
+                Ok(SpawnedRun {
+                    run: rebound,
+                    workspace_id: workspace_id.to_string(),
+                    chat_session_id: retry,
+                })
+            }
+            Err(e) => Err(e),
+        }
     }
     .await;
     match result {
         Ok(spawned) => {
-            host.emit_factory_updated(&factory.id);
+            host.emit_factory_updated(&run.factory_id);
             Ok(spawned)
         }
-        Err(e) => Err(fail_spawn(host, &run, e, left_behind.as_deref())),
+        Err(e) => Err(fail_spawn(host, run, e, left_behind.as_deref())),
     }
+}
+
+// ----- resolving groups -----
+
+/// Resolve every review group of every factory that is still open: the
+/// supervisor's catch-up at startup and on each tick.
+/// `include_ended`: also completed and archived factories (once, at
+/// launch: a group left open when its factory ended resolves without a
+/// merge). The tick looks at active and paused factories only.
+pub(crate) async fn resolve_all_groups(host: &Host, include_ended: bool) {
+    let factories = match open(host).and_then(|db| db_ok(db.list_factories())) {
+        Ok(all) => all,
+        Err(e) => {
+            tracing::warn!(target: "claudette::factory", error = %e, "could not list factories to resolve review groups");
+            return;
+        }
+    };
+    for factory in factories {
+        if include_ended
+            || matches!(
+                factory.status,
+                claudette::model::FactoryStatus::Active | claudette::model::FactoryStatus::Paused
+            )
+        {
+            resolve_groups_with(host, &factory.id).await;
+        }
+    }
+}
+
+/// Resolve the factory's unresolved review groups whose members have all
+/// settled. Never fails; errors are logged and retried on the next trigger.
+pub(crate) async fn resolve_groups_with(host: &Host, factory_id: &str) {
+    let unresolved = match open(host).and_then(|db| Ok(groups::unresolved_groups(&db, factory_id)?))
+    {
+        Ok(g) => g,
+        Err(e) => {
+            tracing::warn!(target: "claudette::factory", factory_id = %factory_id, error = %e, "could not read review groups");
+            return;
+        }
+    };
+    for group in unresolved {
+        if let Err(e) = resolve_group(host, &group).await {
+            tracing::warn!(
+                target: "claudette::factory",
+                group_id = %group.group_id,
+                error = %e,
+                "could not resolve a review group; retrying on the next trigger"
+            );
+        }
+    }
+}
+
+async fn resolve_group(host: &Host, group: &ReviewGroup) -> OrchResult<()> {
+    let state = groups::group_state(&open(host)?, group, chrono::Utc::now())?;
+    let (role, valid) = match state {
+        GroupState::Resolved | GroupState::Pending => return Ok(()),
+        GroupState::Outcome(outcome) => {
+            record(host, group, &outcome)?;
+            return Ok(());
+        }
+        GroupState::Merge { role, valid } => (role, valid),
+    };
+    let none_taken = HashSet::new();
+    let choice = choose_agent(host, &role, &groups::merge_agent(&role), &none_taken).await;
+    let mut refused = None;
+    let planned = plan_spawning_by(host, || {
+        let db = open(host)?;
+        match groups::start_group_merge(
+            &db,
+            group,
+            &role,
+            choice.agent.clone(),
+            deadline(role.timeout_minutes),
+        )? {
+            MergeStart::Started(run) => Ok(Some(*run)),
+            MergeStart::Refused(decision) if groups::refusal_is_final(&decision) => {
+                refused = Some("budget reached".to_string());
+                Ok(None)
+            }
+            // Paused: wait for resume. Resolved or not ready: nothing to do.
+            _ => Ok(None),
+        }
+    })?;
+    if let Some(reason) = refused {
+        let outcome = GroupOutcome::MergeRefused {
+            valid: valid.iter().map(|r| r.id.clone()).collect(),
+            reason,
+        };
+        record(host, group, &outcome)?;
+        return Ok(());
+    }
+    let Some((run, guard)) = planned else {
+        return Ok(());
+    };
+    if let Some((from, reason)) = &choice.fallback_from {
+        note_fallback(host, &run, from, reason, None);
+    }
+    if let Some(err) = choice.fail.clone().or_else(|| {
+        choice
+            .skip
+            .clone()
+            .map(|r| OrchestratorError::new(codes::BACKEND_UNAVAILABLE, r))
+    }) {
+        fail_spawn(host, &run, err, None);
+        return Ok(());
+    }
+    let result = merge_prompt(host, group, &role, &valid).await;
+    match result {
+        Ok((workspace, prompt)) => {
+            // A failure settles the merge run; its settle tells the lead.
+            let _ = spawn_member(
+                host,
+                &guard,
+                &run,
+                &role,
+                &choice.agent,
+                &workspace.id,
+                &prompt,
+                &mut HashSet::new(),
+            )
+            .await;
+        }
+        Err(e) => {
+            fail_spawn(host, &run, e, None);
+        }
+    }
+    Ok(())
+}
+
+fn record(host: &Host, group: &ReviewGroup, outcome: &GroupOutcome) -> OrchResult<()> {
+    if groups::record_outcome(&open(host)?, group, outcome)? {
+        host.emit_factory_updated(&group.factory_id);
+        wake::enqueue_with(host, &group.factory_id);
+    }
+    Ok(())
+}
+
+/// The merge run's workspace and prompt: the brief, then the members'
+/// validated reports (never transcripts) within
+/// `review_merge::MERGE_INPUT_MAX_BYTES`, naming any left out.
+async fn merge_prompt(
+    host: &Host,
+    group: &ReviewGroup,
+    role: &ResolvedRole,
+    valid: &[FactoryRun],
+) -> OrchResult<(Workspace, String)> {
+    let (factory, task, workspace, repo) = {
+        let db = open(host)?;
+        let factory = fstate::get_factory(&db, &group.factory_id)?;
+        let task = task_of(&db, &factory, group.task_id.as_deref().unwrap_or_default())?;
+        let workspace = reusable_workspace(&db, &task)?.ok_or_else(|| {
+            OrchestratorError::new(
+                codes::NO_WORKSPACE,
+                format!("task {} has no usable workspace", task.id),
+            )
+        })?;
+        let repo = db_ok(db.get_repository(&factory.repository_id))?
+            .ok_or_else(|| repository_not_found(&factory.repository_id))?;
+        (factory, task, workspace, repo)
+    };
+    let mut vars = PromptVars::for_task(&factory, &task);
+    vars.worktree_path = workspace.worktree_path.clone().unwrap_or_default();
+    vars.branch = workspace.branch_name.clone();
+    vars.base_branch = base_branch(&repo).await;
+    let skills = host.skills(Path::new(&repo.path));
+    let inputs = groups::merge_inputs(valid);
+    let rendered = recipe::render_merge_prompt(role, &vars, &inputs.reports, &skills)
+        .map_err(|e| OrchestratorError::new(codes::PROMPT_INVALID, e.to_string()))?
+        .text;
+    // "Raised by:" names a backend/model, not `reviewer-N` (D36).
+    let mut prompt = groups::label_merge_prompt(&rendered, &inputs.labels);
+    if !inputs.omitted.is_empty() {
+        prompt.push_str(&format!(
+            "\n\n## Reports left out\n\nThese valid reports did not fit the merge input limit; say so in `summary`: {}",
+            inputs.omitted.join(", ")
+        ));
+    }
+    if let Some(pr) = pr_line(&task) {
+        prompt.push_str(&pr);
+    }
+    Ok((workspace, prompt))
 }

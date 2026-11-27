@@ -740,3 +740,43 @@ fn the_sink_passes_its_bridge_session_as_the_caller() {
     // `chat_session_id` there is the sink's own field, bound once per bridge.
     assert!(sink.contains("let chat_session_id = self.chat_session_id.clone();"));
 }
+
+// ----- review rounds (T11) -----
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_review_round_surfaces_review_in_progress_to_the_lead() {
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    // Two reviewers on A's review role.
+    let mut factory = fstate::get_factory(&fx.db(), &fx.a.id).unwrap();
+    for role in &mut factory.recipe.roles {
+        if role.kind == claudette::model::RoleKind::Review {
+            let agent = |b: &str| claudette::model::RecipeAgent {
+                backend_id: Some(b.into()),
+                model: Some(format!("{b}-model")),
+                effort: None,
+            };
+            role.agents = vec![agent("codex"), agent("antigravity")];
+        }
+    }
+    fx.db().update_factory(&factory).unwrap();
+    let a1 = fx.tasks(&fx.a)[0].clone();
+    let spawned = fx
+        .call(lead, t::RUN_SPAWN, filled(t::RUN_SPAWN, &a1.id, ""))
+        .await
+        .unwrap();
+    let worker = str_of(&spawned, "chat_session_id").to_string();
+    fx.call(&worker, REPORT_SUBMIT, example(REPORT_SUBMIT))
+        .await
+        .unwrap();
+    let review = fx
+        .call(lead, t::REVIEW_SPAWN, filled(t::REVIEW_SPAWN, &a1.id, ""))
+        .await
+        .unwrap();
+    assert_eq!(review["runs"].as_array().unwrap().len(), 2);
+    let err = fx
+        .call(lead, t::REVIEW_SPAWN, filled(t::REVIEW_SPAWN, &a1.id, ""))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "review_in_progress", "{}", err.message);
+}

@@ -1709,6 +1709,11 @@ async fn reviews_and_fix_rounds_survive_a_reconcile_before_their_session_is_live
     )
     .unwrap();
     f.fake.set_idle(&worker.chat_session_id);
+    // Let the lead's wake go out first: the hook below reconciles on every
+    // send, and a reconcile an hour ahead racing a plan from another task
+    // would expire a run it never saw queued (real reconciles use now).
+    wait_until("the worker's wake", || f.pending_items() == 0).await;
+    f.fake.set_idle(&f.lead_session);
     // Every send from here on first reconciles an hour later.
     *f.fake.on_send.lock().unwrap() = Some(Arc::new(|host: Host| {
         Box::pin(async move {
@@ -1730,6 +1735,7 @@ async fn reviews_and_fix_rounds_survive_a_reconcile_before_their_session_is_live
     assert_eq!(f.run(&review.run.id).status, RunStatus::Running);
     *f.fake.on_send.lock().unwrap() = None;
     submit_report_with(&f.host, &review.chat_session_id, changes_requested()).unwrap();
+    wait_until("the review's wake", || f.pending_items() == 0).await;
     *f.fake.on_send.lock().unwrap() = Some(Arc::new(|host: Host| {
         Box::pin(async move {
             let later = chrono::Utc::now() + chrono::Duration::hours(1);
@@ -1995,4 +2001,845 @@ fn only_a_workspace_that_is_gone_is_released() {
         "db",
         "disk I/O error"
     )));
+}
+
+// ----- review groups (T11) -----
+
+/// Give the review role these agents (backend ids), a merge agent and
+/// fallbacks, at `permission`.
+fn set_reviewers(
+    f: &Fx,
+    agents: &[&str],
+    merge: Option<&str>,
+    fallback: &[&str],
+    permission: &str,
+) {
+    let agent = |b: &str| claudette::model::RecipeAgent {
+        backend_id: Some(b.into()),
+        model: Some(format!("{b}-model")),
+        effort: None,
+    };
+    let mut factory = fstate::get_factory(&f.db(), &f.factory.id).unwrap();
+    for role in &mut factory.recipe.roles {
+        if role.kind == RoleKind::Review {
+            role.agents = agents.iter().map(|b| agent(b)).collect();
+            role.merge = merge.map(|b| claudette::model::RecipeMerge {
+                agent: agent(b),
+                prompt: Default::default(),
+            });
+            role.fallback = fallback.iter().map(|b| agent(b)).collect();
+            role.permission = permission.into();
+        }
+    }
+    f.db().update_factory(&factory).unwrap();
+}
+
+fn reviewer_report(verdict: &str, summary: &str) -> serde_json::Value {
+    let blocking = if verdict == "approve" {
+        serde_json::json!([])
+    } else {
+        serde_json::json!([{"path": "src/login.rs", "line": 3, "scenario": "s", "fix": "f"}])
+    };
+    serde_json::json!({
+        "verdict": verdict, "blocking": blocking, "nits": [], "risksChecked": [], "summary": summary,
+    })
+}
+
+/// A task whose worker reported, ready for review; the lead is idle and
+/// any wake from the worker's settle is already delivered.
+async fn ready_for_review(f: &Fx) -> (FactoryTask, SpawnedRun) {
+    let (task, worker) = f.spawned("Add login").await;
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    wait_until("the worker's wake", || f.lead_sends().len() == 1).await;
+    // The cursor is written after the send returned, so the fake has marked
+    // the lead busy by then; its turn then ends.
+    wait_until("the cursor", || f.pending_items() == 0).await;
+    f.fake.set_idle(&f.lead_session);
+    (task, worker)
+}
+
+async fn review(f: &Fx, task: &FactoryTask) -> OrchResult<Vec<SpawnedRun>> {
+    spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+fn runs_of(f: &Fx, kind: RoleKind) -> Vec<FactoryRun> {
+    runs::list_runs(&f.db(), &f.factory.id)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.role_kind == kind)
+        .collect()
+}
+
+#[tokio::test]
+async fn two_reviewers_fan_out_then_one_merge_run_and_one_wake() {
+    let f = fx();
+    set_reviewers(&f, &["codex", "antigravity"], Some("claude"), &[], "full");
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(reviews.len(), 2);
+    assert_ne!(reviews[0].chat_session_id, reviews[1].chat_session_id);
+    for (r, backend) in reviews.iter().zip(["codex", "antigravity"]) {
+        let (_, spec) = f.sends_to(&r.chat_session_id).remove(0);
+        assert_eq!(
+            spec.permission, "review",
+            "D30: a `full` recipe still reviews at review"
+        );
+        assert_eq!(spec.backend_id.as_deref(), Some(backend));
+    }
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateSession { name, .. } if name.starts_with("Review · Review ("))),
+        2
+    );
+    let groups = claudette::factory::review_merge::groups(&f.db(), &f.factory.id).unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].members.len(), 2);
+
+    submit_report_with(
+        &f.host,
+        &reviews[0].chat_session_id,
+        reviewer_report("approve", "A ok"),
+    )
+    .unwrap();
+    settle_wakes().await;
+    assert!(
+        runs_of(&f, RoleKind::MergeReview).is_empty(),
+        "waits for every member"
+    );
+    submit_report_with(
+        &f.host,
+        &reviews[1].chat_session_id,
+        reviewer_report("changes_requested", "B found one"),
+    )
+    .unwrap();
+    wait_until("the merge run", || {
+        runs_of(&f, RoleKind::MergeReview).len() == 1
+    })
+    .await;
+    let merge = runs_of(&f, RoleKind::MergeReview).remove(0);
+    wait_until("the merge session", || {
+        f.run(&merge.id).status == RunStatus::Running
+    })
+    .await;
+    let merge = f.run(&merge.id);
+    assert_eq!(merge.permission.as_deref(), Some("review"));
+    assert_eq!(merge.backend_id.as_deref(), Some("claude"));
+    let session = merge.chat_session_id.clone().unwrap();
+    wait_until("the merge prompt", || !f.sends_to(&session).is_empty()).await;
+    let (prompt, spec) = f.sends_to(&session).remove(0);
+    assert_eq!(spec.permission, "review");
+    // D36: reviewers are named by backend/model, so "Raised by:" names a model.
+    assert!(
+        prompt.contains("### codex/codex-model\n")
+            && prompt.contains("### antigravity/antigravity-model\n"),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("### reviewer-1"));
+    assert!(prompt.contains("A ok") && prompt.contains("B found one"));
+    // Neither reviewer's prompt (their transcript's first message) is in it.
+    assert!(!prompt.contains(&f.sends_to(&reviews[0].chat_session_id)[0].0));
+    // The members' settles did not wake the lead.
+    settle_wakes().await;
+    assert_eq!(f.lead_sends().len(), 1, "only the worker's wake so far");
+
+    submit_report_with(
+        &f.host,
+        &session,
+        reviewer_report("changes_requested", "merged"),
+    )
+    .unwrap();
+    wait_until("the group's wake", || f.lead_sends().len() == 2).await;
+    let line = f.lead_sends().pop().unwrap();
+    assert!(line.contains(&format!("run {}", merge.id)), "{line}");
+    assert!(
+        line.contains("merged review of 2 reviewers") && line.contains("1 blocking"),
+        "{line}"
+    );
+    assert!(!line.contains(&reviews[0].run.id), "{line}");
+    settle_wakes().await;
+    assert_eq!(runs_of(&f, RoleKind::MergeReview).len(), 1);
+}
+
+#[tokio::test]
+async fn one_valid_report_resolves_the_group_without_a_merge() {
+    let f = fx();
+    set_reviewers(&f, &["codex", "antigravity"], Some("claude"), &[], "review");
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    stop_run_with(&f.host, &reviews[1].run.id, Some("quota".into()))
+        .await
+        .unwrap();
+    submit_report_with(
+        &f.host,
+        &reviews[0].chat_session_id,
+        reviewer_report("approve", "fine"),
+    )
+    .unwrap();
+    wait_until("the group's wake", || f.lead_sends().len() == 2).await;
+    settle_wakes().await;
+    assert!(runs_of(&f, RoleKind::MergeReview).is_empty());
+    let line = f.lead_sends().pop().unwrap();
+    assert!(line.contains("1 of 2 reviewers reported"), "{line}");
+    assert!(
+        line.contains(&reviews[1].run.id) && line.contains(&format!("run {}", reviews[0].run.id)),
+        "{line}"
+    );
+    assert_eq!(f.lead_sends().len(), 2, "one message for the group");
+}
+
+#[tokio::test]
+async fn no_valid_report_fails_the_group_once() {
+    let f = fx();
+    set_reviewers(&f, &["codex", "antigravity"], None, &[], "review");
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    for r in &reviews {
+        stop_run_with(&f.host, &r.run.id, None).await.unwrap();
+    }
+    wait_until("the group's wake", || f.lead_sends().len() == 2).await;
+    settle_wakes().await;
+    assert_eq!(f.lead_sends().len(), 2);
+    assert!(f.lead_sends()[1].contains("review produced no result: none of 2 reviewers reported"));
+    assert!(runs_of(&f, RoleKind::MergeReview).is_empty());
+}
+
+#[tokio::test]
+async fn an_unusable_backend_falls_back_or_fails_its_member_only() {
+    let f = fx();
+    f.fake.unavailable.lock().unwrap().insert("codex".into());
+    set_reviewers(
+        &f,
+        &["codex", "antigravity"],
+        Some("claude"),
+        &["claude"],
+        "full",
+    );
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(reviews.len(), 2);
+    let first = f.run(&reviews[0].run.id);
+    assert_eq!(first.backend_id.as_deref(), Some("claude"), "the fallback");
+    // D30 holds for a fallback too: the recipe says `full`.
+    assert_eq!(
+        f.sends_to(&reviews[0].chat_session_id)[0].1.permission,
+        "review"
+    );
+    let notes = f.db().list_factory_events(&f.factory.id).unwrap();
+    let fallback = notes
+        .iter()
+        .find(|e| {
+            e.run_id.as_deref() == Some(first.id.as_str())
+                && e.data
+                    .as_ref()
+                    .and_then(|d| d.get("event"))
+                    .and_then(|v| v.as_str())
+                    == Some("fallback_used")
+        })
+        .expect("fallback_used recorded");
+    assert_eq!(
+        fallback.data.as_ref().unwrap()["from"]["backend_id"],
+        "codex"
+    );
+
+    // No fallback: that member fails with a code the lead can act on; the
+    // other runs.
+    let f = fx();
+    f.fake.unavailable.lock().unwrap().insert("codex".into());
+    set_reviewers(&f, &["codex", "antigravity"], Some("claude"), &[], "review");
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(reviews.len(), 1, "only the usable reviewer started");
+    let failed = runs_of(&f, RoleKind::Review)
+        .into_iter()
+        .find(|r| r.status == RunStatus::Failed)
+        .unwrap();
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .unwrap()
+            .contains(codes::BACKEND_UNAVAILABLE),
+        "{:?}",
+        failed.error
+    );
+}
+
+#[tokio::test]
+async fn a_restart_between_the_last_settle_and_the_merge_starts_it_exactly_once() {
+    let f = fx();
+    set_reviewers(&f, &["codex", "antigravity"], Some("claude"), &[], "review");
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    // Both settle straight in the database: the app dies before any wake.
+    for (r, v) in reviews.iter().zip(["approve", "changes_requested"]) {
+        runs::settle_run(
+            &f.db(),
+            &r.run.id,
+            RunOutcome::Completed {
+                report: Some(reviewer_report(v, v)),
+            },
+        )
+        .unwrap();
+    }
+    assert!(runs_of(&f, RoleKind::MergeReview).is_empty());
+    let restarted = FakeHost::new(&f.path);
+    restarted.set_idle(&f.lead_session);
+    let host = restarted.host();
+    supervisor::startup(&host, chrono::Utc::now()).await;
+    assert_eq!(
+        runs_of(&f, RoleKind::MergeReview).len(),
+        1,
+        "started at launch"
+    );
+    // Later passes, even two at once, start nothing more.
+    tokio::join!(
+        supervisor::tick(&host, chrono::Utc::now()),
+        supervisor::tick(&host, chrono::Utc::now())
+    );
+    let merges = runs_of(&f, RoleKind::MergeReview);
+    assert_eq!(merges.len(), 1);
+    assert_eq!(f.run(&merges[0].id).status, RunStatus::Running);
+}
+
+#[tokio::test]
+async fn a_reviewer_that_times_out_counts_as_failed_so_the_group_resolves() {
+    let f = fx();
+    set_reviewers(&f, &["codex", "antigravity"], Some("claude"), &[], "review");
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    submit_report_with(
+        &f.host,
+        &reviews[0].chat_session_id,
+        reviewer_report("approve", "ok"),
+    )
+    .unwrap();
+    // The other never reports: its deadline passes.
+    supervisor::tick(&f.host, chrono::Utc::now() + chrono::Duration::hours(2)).await;
+    assert_eq!(f.run(&reviews[1].run.id).status, RunStatus::TimedOut);
+    wait_until("the group's wake", || {
+        f.lead_sends()
+            .last()
+            .is_some_and(|l| l.contains("1 of 2 reviewers reported"))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_merge_run_that_fails_to_start_tells_the_lead() {
+    let f = fx();
+    set_reviewers(&f, &["codex", "antigravity"], Some("claude"), &[], "review");
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    f.fake.fail.lock().unwrap().insert("create_session");
+    for (r, v) in reviews.iter().zip(["approve", "approve"]) {
+        submit_report_with(&f.host, &r.chat_session_id, reviewer_report(v, v)).unwrap();
+    }
+    wait_until("the merge run", || {
+        runs_of(&f, RoleKind::MergeReview)
+            .first()
+            .is_some_and(|m| m.status == RunStatus::Failed)
+    })
+    .await;
+    wait_until("the lead hears", || {
+        f.lead_sends().last().is_some_and(|l| {
+            l.contains("did not complete; read the reviewers' reports") && l.contains("failed")
+        })
+    })
+    .await;
+    // With the merge failed, the members speak for the group again.
+    let summary = claudette::factory::status::factory_status(&f.db(), &f.factory.id)
+        .unwrap()
+        .stages
+        .into_iter()
+        .flat_map(|c| c.tasks.into_iter())
+        .find(|t| t.id == task.id)
+        .unwrap();
+    assert_eq!(
+        summary.latest_review_verdict,
+        Some(claudette::model::ReviewVerdict::Approve)
+    );
+}
+
+#[tokio::test]
+async fn a_single_agent_review_makes_no_group() {
+    let f = fx();
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(reviews.len(), 1);
+    assert!(
+        claudette::factory::review_merge::groups(&f.db(), &f.factory.id)
+            .unwrap()
+            .is_empty()
+    );
+    submit_report_with(
+        &f.host,
+        &reviews[0].chat_session_id,
+        reviewer_report("approve", "ok"),
+    )
+    .unwrap();
+    wait_until("the reviewer's own wake", || f.lead_sends().len() == 2).await;
+    assert!(f.lead_sends()[1].contains(&format!("run {}", reviews[0].run.id)));
+    settle_wakes().await;
+    assert!(runs_of(&f, RoleKind::MergeReview).is_empty());
+}
+
+#[tokio::test]
+async fn a_reviewer_that_fails_to_spawn_does_not_stop_the_others() {
+    let f = fx();
+    set_reviewers(&f, &["codex", "antigravity"], Some("claude"), &[], "review");
+    *f.fake.fail_session_named.lock().unwrap() = Some("(codex-model)".into());
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(
+        f.run(&reviews[0].run.id).backend_id.as_deref(),
+        Some("antigravity")
+    );
+    let failed = runs_of(&f, RoleKind::Review)
+        .into_iter()
+        .find(|r| r.status == RunStatus::Failed)
+        .unwrap();
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .unwrap()
+            .contains(codes::SESSION_CREATE_FAILED)
+    );
+    // The group still resolves, on the one report.
+    submit_report_with(
+        &f.host,
+        &reviews[0].chat_session_id,
+        reviewer_report("approve", "ok"),
+    )
+    .unwrap();
+    wait_until("the group's wake", || {
+        f.lead_sends()
+            .last()
+            .is_some_and(|l| l.contains("1 of 2 reviewers reported"))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_tick_resolves_a_group_no_wake_will_retrigger() {
+    let f = fx();
+    set_reviewers(&f, &["codex", "antigravity"], Some("claude"), &[], "review");
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    for r in &reviews {
+        runs::settle_run(
+            &f.db(),
+            &r.run.id,
+            RunOutcome::Completed {
+                report: Some(reviewer_report("approve", "ok")),
+            },
+        )
+        .unwrap();
+    }
+    // The wake already went past these settles (its batch had no lines).
+    assert_eq!(
+        wake::deliver_with(&f.host, &f.factory.id).await.unwrap(),
+        Delivery::Nothing
+    );
+    assert!(runs_of(&f, RoleKind::MergeReview).is_empty());
+    supervisor::tick(&f.host, chrono::Utc::now()).await;
+    assert_eq!(runs_of(&f, RoleKind::MergeReview).len(), 1);
+}
+
+// ----- T11 fix round -----
+
+async fn review_ready(
+    f: &Fx,
+    agents: &[&str],
+    merge: Option<&str>,
+    fallback: &[&str],
+) -> FactoryTask {
+    set_reviewers(f, agents, merge, fallback, "full");
+    ready_for_review(f).await.0
+}
+
+#[tokio::test]
+async fn the_group_is_sealed_at_full_size_before_any_member_spawns() {
+    let f = fx();
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &[]).await;
+    // Check the seal when the first member session is created.
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let (record, factory_id) = (seen.clone(), f.factory.id.clone());
+    *f.fake.on_send.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let (record, factory_id) = (record.clone(), factory_id.clone());
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            let groups = claudette::factory::review_merge::groups(&db, &factory_id).unwrap();
+            let sealed = groups.first().map_or(0, |g| g.members.len());
+            record.lock().unwrap().get_or_insert(sealed);
+        })
+    }));
+    review(&f, &task).await.unwrap();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        Some(2),
+        "sealed with both members before the first send"
+    );
+}
+
+#[tokio::test]
+async fn a_second_review_while_one_is_open_is_refused() {
+    let f = fx();
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &[]).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(
+        review(&f, &task).await.unwrap_err().code,
+        codes::REVIEW_IN_PROGRESS
+    );
+    // Still open while the merge runs.
+    for r in &reviews {
+        submit_report_with(
+            &f.host,
+            &r.chat_session_id,
+            reviewer_report("approve", "ok"),
+        )
+        .unwrap();
+    }
+    wait_until("the merge run", || {
+        runs_of(&f, RoleKind::MergeReview).len() == 1
+    })
+    .await;
+    assert_eq!(
+        review(&f, &task).await.unwrap_err().code,
+        codes::REVIEW_IN_PROGRESS
+    );
+    let merge = runs_of(&f, RoleKind::MergeReview).remove(0);
+    wait_until("the merge started", || {
+        f.run(&merge.id).status == RunStatus::Running
+    })
+    .await;
+    submit_report_with(
+        &f.host,
+        f.run(&merge.id).chat_session_id.as_deref().unwrap(),
+        reviewer_report("approve", "merged"),
+    )
+    .unwrap();
+    // Resolved and merged: a new round may start.
+    assert_eq!(review(&f, &task).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_transient_backend_error_fails_the_member_and_never_switches_model() {
+    let f = fx();
+    f.fake.backend_errors.lock().unwrap().insert("codex".into());
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &["claude"]).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(
+        f.run(&reviews[0].run.id).backend_id.as_deref(),
+        Some("antigravity")
+    );
+    let failed = runs_of(&f, RoleKind::Review)
+        .into_iter()
+        .find(|r| r.status == RunStatus::Failed)
+        .unwrap();
+    assert_eq!(failed.backend_id.as_deref(), Some("codex"), "not switched");
+    assert!(
+        failed.error.as_deref().unwrap().contains("timed out"),
+        "{:?}",
+        failed.error
+    );
+}
+
+#[tokio::test]
+async fn two_members_never_fall_back_to_the_same_model() {
+    let f = fx();
+    for b in ["codex", "antigravity"] {
+        f.fake.unavailable.lock().unwrap().insert(b.into());
+    }
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &["claude"]).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(
+        f.run(&reviews[0].run.id).backend_id.as_deref(),
+        Some("claude")
+    );
+    assert_eq!(
+        runs_of(&f, RoleKind::Review).len(),
+        1,
+        "the other was skipped, not run"
+    );
+    // The group keeps its size; the skipped member counts as failed.
+    submit_report_with(
+        &f.host,
+        &reviews[0].chat_session_id,
+        reviewer_report("approve", "ok"),
+    )
+    .unwrap();
+    wait_until("the group's wake", || {
+        f.lead_sends()
+            .last()
+            .is_some_and(|l| l.contains("1 of 2 reviewers reported"))
+    })
+    .await;
+    let line = f.lead_sends().pop().unwrap();
+    assert!(
+        line.contains("(fallback for codex/codex-model)") && line.contains("antigravity/antigravity-model skipped: fallback already used by claude/claude-model"),
+        "{line}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_send_retries_once_on_the_fallback_in_a_fresh_session() {
+    let f = fx();
+    f.fake.send_fails_for.lock().unwrap().insert("codex".into());
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &["claude"]).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(reviews.len(), 2);
+    let retried = f.run(&reviews[0].run.id);
+    assert_eq!(retried.backend_id.as_deref(), Some("claude"));
+    assert_eq!(
+        retried.chat_session_id.as_deref(),
+        Some(reviews[0].chat_session_id.as_str())
+    );
+    let sends = f.sends_to(&reviews[0].chat_session_id);
+    assert_eq!(sends.len(), 1);
+    assert_eq!(sends[0].1.permission, "review");
+    assert_eq!(sends[0].1.backend_id.as_deref(), Some("claude"));
+    let fallback = f
+        .db()
+        .list_factory_events(&f.factory.id)
+        .unwrap()
+        .into_iter()
+        .any(|e| {
+            e.run_id.as_deref() == Some(retried.id.as_str())
+                && e.data
+                    .as_ref()
+                    .and_then(|d| d.get("event"))
+                    .and_then(|v| v.as_str())
+                    == Some("fallback_used")
+        });
+    assert!(fallback);
+
+    // The first tab, sent the review prompt before its send failed, is
+    // archived and stays capped at `review` for any later sender (D31).
+    let abandoned = f
+        .fake
+        .calls()
+        .into_iter()
+        .find_map(|c| match c {
+            Call::Archive { session } => Some(session),
+            _ => None,
+        })
+        .expect("the abandoned tab is archived");
+    assert_ne!(abandoned, reviews[0].chat_session_id);
+    let info = factory_session(&f.db(), &abandoned).unwrap();
+    assert!(info.reviewer);
+    assert_eq!(effective_level(&info, Some("full")), "review");
+    assert_eq!(effective_level(&info, None), "review");
+
+    // Both members' sends fail and there is one fallback: only one member
+    // takes it; the other fails (no two reviewers on one model).
+    let f = fx();
+    for b in ["codex", "antigravity"] {
+        f.fake.send_fails_for.lock().unwrap().insert(b.into());
+    }
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &["claude"]).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(reviews.len(), 1);
+    let on_claude = runs_of(&f, RoleKind::Review)
+        .into_iter()
+        .filter(|r| r.backend_id.as_deref() == Some("claude"))
+        .count();
+    assert_eq!(on_claude, 1);
+    assert!(
+        runs_of(&f, RoleKind::Review)
+            .iter()
+            .any(|r| r.status == RunStatus::Failed)
+    );
+
+    // With no fallback the member settles failed.
+    let f = fx();
+    f.fake.send_fails_for.lock().unwrap().insert("codex".into());
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &[]).await;
+    assert_eq!(review(&f, &task).await.unwrap().len(), 1);
+    assert!(
+        runs_of(&f, RoleKind::Review)
+            .iter()
+            .any(|r| r.status == RunStatus::Failed)
+    );
+}
+
+#[tokio::test]
+async fn an_unusable_merge_agent_falls_back_or_fails_the_merge() {
+    let f = fx();
+    f.fake.unavailable.lock().unwrap().insert("claude".into());
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &["gemini"]).await;
+    let reviews = review(&f, &task).await.unwrap();
+    for r in &reviews {
+        submit_report_with(
+            &f.host,
+            &r.chat_session_id,
+            reviewer_report("approve", "ok"),
+        )
+        .unwrap();
+    }
+    wait_until("the merge run", || {
+        runs_of(&f, RoleKind::MergeReview).len() == 1
+    })
+    .await;
+    let merge = runs_of(&f, RoleKind::MergeReview).remove(0);
+    assert_eq!(merge.backend_id.as_deref(), Some("gemini"));
+    assert_eq!(merge.permission.as_deref(), Some("review"));
+
+    let f = fx();
+    f.fake.unavailable.lock().unwrap().insert("claude".into());
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &[]).await;
+    let reviews = review(&f, &task).await.unwrap();
+    for r in &reviews {
+        submit_report_with(
+            &f.host,
+            &r.chat_session_id,
+            reviewer_report("approve", "ok"),
+        )
+        .unwrap();
+    }
+    wait_until("the failed merge", || {
+        runs_of(&f, RoleKind::MergeReview)
+            .first()
+            .is_some_and(|m| m.status == RunStatus::Failed)
+    })
+    .await;
+    let merge = runs_of(&f, RoleKind::MergeReview).remove(0);
+    assert!(
+        merge
+            .error
+            .as_deref()
+            .unwrap()
+            .contains(codes::BACKEND_UNAVAILABLE)
+    );
+}
+
+#[tokio::test]
+async fn a_group_left_open_when_its_factory_completed_resolves_at_launch_without_a_merge() {
+    let f = fx();
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &[]).await;
+    let reviews = review(&f, &task).await.unwrap();
+    for (r, v) in reviews.iter().zip(["changes_requested", "approve"]) {
+        runs::settle_run(
+            &f.db(),
+            &r.run.id,
+            RunOutcome::Completed {
+                report: Some(reviewer_report(v, v)),
+            },
+        )
+        .unwrap();
+    }
+    claudette::factory::lead::complete_factory_with_lead(&f.db(), &f.factory.id).unwrap();
+    let restarted = FakeHost::new(&f.path);
+    supervisor::startup(&restarted.host(), chrono::Utc::now()).await;
+    assert!(runs_of(&f, RoleKind::MergeReview).is_empty());
+    let resolved = f
+        .db()
+        .list_factory_events(&f.factory.id)
+        .unwrap()
+        .into_iter()
+        .filter(|e| {
+            e.data
+                .as_ref()
+                .and_then(|d| d.get("event"))
+                .and_then(|v| v.as_str())
+                == Some("review_group_resolved")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(
+        resolved[0].data.as_ref().unwrap()["outcome"],
+        "merge_refused"
+    );
+    // Rule 1: the worst member verdict is the task's.
+    let summary = claudette::factory::status::factory_status(&f.db(), &f.factory.id)
+        .unwrap()
+        .stages
+        .into_iter()
+        .flat_map(|c| c.tasks.into_iter())
+        .find(|t| t.id == task.id)
+        .unwrap();
+    assert_eq!(
+        summary.latest_review_verdict,
+        Some(claudette::model::ReviewVerdict::ChangesRequested)
+    );
+}
+
+#[tokio::test]
+async fn a_round_refused_by_its_gates_leaves_no_group_behind() {
+    // An implement run still active on the task.
+    let f = fx();
+    set_reviewers(&f, &["codex", "antigravity"], Some("claude"), &[], "review");
+    let (task, worker) = f.spawned("t").await;
+    let err = review(&f, &task).await.unwrap_err();
+    assert_eq!(err.code, "task_has_active_run");
+    assert!(
+        claudette::factory::review_merge::groups(&f.db(), &f.factory.id)
+            .unwrap()
+            .is_empty()
+    );
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    assert_eq!(
+        review(&f, &task).await.unwrap().len(),
+        2,
+        "a later review works"
+    );
+
+    // Paused, then over budget.
+    for gate in ["paused", "budget"] {
+        let f = fx();
+        set_reviewers(&f, &["codex", "antigravity"], Some("claude"), &[], "review");
+        let (task, _worker) = ready_for_review(&f).await;
+        let mut factory = fstate::get_factory(&f.db(), &f.factory.id).unwrap();
+        if gate == "paused" {
+            fstate::pause_factory(&f.db(), &f.factory.id).unwrap();
+        } else {
+            factory.budget_usd = Some(0.0);
+            f.db().update_factory(&factory).unwrap();
+        }
+        let err = review(&f, &task).await.unwrap_err();
+        assert_eq!(err.code, "spawn_refused", "{gate}");
+        assert!(
+            claudette::factory::review_merge::groups(&f.db(), &f.factory.id)
+                .unwrap()
+                .is_empty(),
+            "{gate}"
+        );
+        settle_wakes().await;
+        assert_eq!(
+            f.lead_sends().len(),
+            1,
+            "{gate}: no line about a review that never started"
+        );
+        if gate == "paused" {
+            fstate::resume_factory(&f.db(), &f.factory.id).unwrap();
+        } else {
+            factory.budget_usd = None;
+            f.db().update_factory(&factory).unwrap();
+        }
+        assert_eq!(
+            review(&f, &task).await.unwrap().len(),
+            2,
+            "{gate}: a later review works"
+        );
+    }
 }

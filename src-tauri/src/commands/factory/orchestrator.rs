@@ -54,6 +54,11 @@ pub(crate) mod codes {
     pub const NO_WORKSPACE: &str = "no_workspace";
     /// The run to resume is not settled yet.
     pub const PARENT_NOT_SETTLED: &str = "parent_not_settled";
+    /// The agent's backend is not usable (not configured, disabled) and the
+    /// role names no usable fallback.
+    pub const BACKEND_UNAVAILABLE: &str = "backend_unavailable";
+    /// The task already has an open review group (D35).
+    pub const REVIEW_IN_PROGRESS: &str = "review_in_progress";
 
     /// Every code above, for callers that document or match them (T9, T10).
     #[allow(dead_code)]
@@ -66,6 +71,8 @@ pub(crate) mod codes {
         NO_ACTIVE_RUN,
         NO_WORKSPACE,
         PARENT_NOT_SETTLED,
+        BACKEND_UNAVAILABLE,
+        REVIEW_IN_PROGRESS,
     ];
 }
 
@@ -262,16 +269,29 @@ pub(super) fn plan_spawning<'a>(
     db: &Database,
     req: PlanRun,
 ) -> OrchResult<(FactoryRun, SpawningGuard<'a>)> {
+    let planned = plan_spawning_by(host, || Ok(Some(orch::plan_run_guarded(db, req)?)))?;
+    Ok(planned.expect("plan_run_guarded always plans or fails"))
+}
+
+/// [`plan_spawning`] for a run planned some other way (a group's merge
+/// run): `plan` runs under the spawning-set lock, and the run it returns,
+/// if any, enters the set before the lock is released.
+pub(super) fn plan_spawning_by<'a>(
+    host: &'a Host,
+    plan: impl FnOnce() -> OrchResult<Option<FactoryRun>>,
+) -> OrchResult<Option<(FactoryRun, SpawningGuard<'a>)>> {
     let runtime = host.runtime();
     let mut set = runtime.spawning.lock().unwrap_or_else(|e| e.into_inner());
-    let run = orch::plan_run_guarded(db, req)?;
+    let Some(run) = plan()? else {
+        return Ok(None);
+    };
     set.insert(run.id.clone());
     drop(set);
     let guard = SpawningGuard {
         runtime,
         run_id: run.id.clone(),
     };
-    Ok((run, guard))
+    Ok(Some((run, guard)))
 }
 
 /// Settle a run whose spawn failed after `plan_run`, release its leases,
@@ -329,7 +349,7 @@ pub(super) async fn start_and_send(
 }
 
 /// Send into a run's session if the run is still unsettled.
-async fn send_checked(
+pub(super) async fn send_checked(
     host: &Host,
     run: &FactoryRun,
     chat_session_id: &str,

@@ -136,12 +136,17 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
     ) -> Result<(), String>;
     /// Stop the session's agent through the ordinary Stop path.
     async fn stop_agent(&self, chat_session_id: &str) -> Result<(), String>;
+    /// Archive a session tab (reversible), without opening a replacement.
+    async fn archive_session(&self, chat_session_id: &str) -> Result<(), String>;
     /// Every session with a live agent entry.
     async fn live_sessions(&self) -> HashMap<String, SessionLiveness>;
     /// The skills and commands a prompt may name, for the repository.
     fn skills(&self, repo_path: &Path) -> Vec<SlashCommand>;
     /// Emit `factory-updated { factory_id }`.
     fn emit_factory_updated(&self, factory_id: &str);
+    /// Whether `agent`'s backend can run a turn. Sign-in and quota are only
+    /// found out by sending.
+    async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck;
 
     /// One session's live state, or `None` when it has no agent entry.
     async fn session(&self, chat_session_id: &str) -> Option<SessionLiveness> {
@@ -150,6 +155,34 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
 }
 
 pub(crate) type Host = Arc<dyn FactoryHost>;
+
+/// What [`FactoryHost::check_backend`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BackendCheck {
+    Usable,
+    /// A definite cause (D36): not configured, disabled, unknown model, no
+    /// API key. A fallback may stand in.
+    Unavailable(String),
+    /// Anything else (model discovery, the database): the member fails with
+    /// this error and the reviewing model is never switched silently.
+    Error(String),
+}
+
+/// Sort a backend-resolution error into a definite cause or a transient
+/// one, by the messages `agent_backends` produces for definite causes.
+pub(crate) fn classify_backend_error(message: &str) -> BackendCheck {
+    const DEFINITE: &[&str] = &[
+        "Unknown backend",
+        "is disabled",
+        "requires an API key",
+        "was not reported by the",
+    ];
+    if DEFINITE.iter().any(|d| message.contains(d)) {
+        BackendCheck::Unavailable(message.to_string())
+    } else {
+        BackendCheck::Error(message.to_string())
+    }
+}
 
 /// How long the wake waits for more items before messaging the lead.
 pub(crate) const WAKE_DEBOUNCE: Duration = Duration::from_secs(3);
@@ -294,6 +327,17 @@ impl FactoryHost for TauriHost {
         .await
     }
 
+    async fn archive_session(&self, chat_session_id: &str) -> Result<(), String> {
+        crate::commands::chat::session::archive_chat_session(
+            self.app.clone(),
+            chat_session_id.to_string(),
+            Some(false),
+            self.app.state::<AppState>(),
+        )
+        .await
+        .map(|_| ())
+    }
+
     async fn live_sessions(&self) -> HashMap<String, SessionLiveness> {
         let state = self.app.state::<AppState>();
         let agents = state.agents.read().await;
@@ -320,6 +364,35 @@ impl FactoryHost for TauriHost {
     fn emit_factory_updated(&self, factory_id: &str) {
         // The same emit path as T6a's management commands.
         super::manage::emit_updated(&self.app, factory_id);
+    }
+
+    async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck {
+        // The same resolution `send_chat_message` does first, without a send.
+        let db = match Database::open(&self.db_path) {
+            Ok(db) => db,
+            Err(e) => return BackendCheck::Error(e.to_string()),
+        };
+        let resolved = crate::commands::agent_backends::resolve_backend_request_defaults(
+            &db,
+            agent.backend_id.as_deref(),
+            agent.model.as_deref(),
+        );
+        drop(db);
+        let (backend_id, model) = match resolved {
+            Ok(v) => v,
+            Err(e) => return classify_backend_error(&e),
+        };
+        let state = self.app.state::<AppState>();
+        match crate::commands::agent_backends::resolve_backend_runtime(
+            &state,
+            backend_id.as_deref(),
+            model.as_deref(),
+        )
+        .await
+        {
+            Ok(_) => BackendCheck::Usable,
+            Err(e) => classify_backend_error(&e),
+        }
     }
 }
 
@@ -450,6 +523,31 @@ mod tests {
             "flags.",
         );
         assert_eq!(got, ["skip_setup", "preserve_supplied_name"]);
+    }
+
+    #[test]
+    fn only_definite_backend_errors_allow_a_fallback() {
+        for definite in [
+            "Unknown backend `x`",
+            "Backend `Codex` is disabled",
+            "Codex is disabled. Enable Settings → Models → Codex to use native Codex.",
+            "OpenAI API backend requires an API key in Settings → Models",
+            "Selected model `m` was not reported by the X backend. Refresh models.",
+        ] {
+            assert!(
+                matches!(
+                    classify_backend_error(definite),
+                    BackendCheck::Unavailable(_)
+                ),
+                "{definite}"
+            );
+        }
+        for transient in ["database is locked", "model discovery failed: timeout", ""] {
+            assert!(
+                matches!(classify_backend_error(transient), BackendCheck::Error(_)),
+                "{transient}"
+            );
+        }
     }
 
     #[test]

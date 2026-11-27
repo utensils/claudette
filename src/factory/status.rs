@@ -46,7 +46,12 @@ struct RunFacts {
     verdict: Option<ReviewVerdict>,
 }
 
-fn run_facts(runs: &[FactoryRun]) -> HashMap<&str, RunFacts> {
+/// `overrides`: the verdict each review-group run contributes (the group's
+/// result on its newest run, nothing on the others).
+fn run_facts<'a>(
+    runs: &'a [FactoryRun],
+    overrides: &HashMap<String, super::review_merge::VerdictEffect>,
+) -> HashMap<&'a str, RunFacts> {
     let mut facts: HashMap<&str, RunFacts> = HashMap::new();
     // `runs` is oldest first, so a later verdict overwrites an earlier one.
     for run in runs {
@@ -60,7 +65,13 @@ fn run_facts(runs: &[FactoryRun]) -> HashMap<&str, RunFacts> {
         if is_unsettled(run) {
             f.active = true;
         }
-        if matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview)
+        if let Some(effect) = overrides.get(&run.id) {
+            match effect {
+                super::review_merge::VerdictEffect::Set(v) => f.verdict = Some(*v),
+                super::review_merge::VerdictEffect::Clear => f.verdict = None,
+                super::review_merge::VerdictEffect::Keep => {}
+            }
+        } else if matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview)
             && run.status == RunStatus::Completed
             && let Some(verdict) = run
                 .report
@@ -97,7 +108,9 @@ pub fn factory_status_at(
         .ok_or_else(|| FactoryError::not_found("factory", factory_id))?;
     let tasks = db.list_factory_tasks(factory_id)?;
     let runs = db.list_factory_runs(factory_id)?;
-    let facts = run_facts(&runs);
+    let groups = super::review_merge::GroupIndex::load(db, factory_id)?;
+    let overrides = super::review_merge::verdict_overrides(&groups, &runs);
+    let facts = run_facts(&runs, &overrides);
     let none = RunFacts::default();
     let stage_of: HashMap<&str, TaskStage> =
         tasks.iter().map(|t| (t.id.as_str(), t.stage)).collect();
