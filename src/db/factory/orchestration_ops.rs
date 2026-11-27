@@ -158,7 +158,8 @@ impl Database {
     }
 
     /// Events after `after_id` that a wake reports: every `run_settled`
-    /// event, and `note` events whose `data.event` is one of `note_keys`.
+    /// event, every `owner_action_done` on a task (D37), and `note` events
+    /// whose `data.event` is one of `note_keys`.
     /// Oldest first, at most `limit`.
     pub(crate) fn list_factory_wake_events(
         &self,
@@ -172,6 +173,7 @@ impl Database {
             "SELECT {EVENT_COLUMNS} FROM factory_events
               WHERE factory_id = ?1 AND id > ?2
                 AND (kind = 'run_settled'
+                     OR (kind = 'owner_action_done' AND task_id IS NOT NULL)
                      OR (kind = 'note' AND json_extract(data_json, '$.event')
                            IN (SELECT value FROM json_each(?3))))
               ORDER BY id LIMIT ?4"

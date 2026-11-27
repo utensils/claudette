@@ -214,6 +214,7 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
                 setOpenTaskId(task.id);
               }}
               onSelectRun={selectRun}
+              factoryId={factoryId}
             />
           ))}
         </ul>

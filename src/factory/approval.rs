@@ -1,14 +1,21 @@
-//! D32: an agent may not finish a task without the owner. The agent tool
-//! path moves a task to `done` only when the owner has completed at least
-//! one owner action linked to that task and none linked to it is still
-//! open. The CLI and the UI are the owner's own surfaces and do not ask.
+//! D32 and D38: an agent may not finish a task without the owner. The
+//! agent tool path moves a task to `done` only when the owner approved the
+//! task's current round in `awaiting_approval`: at least one owner action
+//! linked to the task was completed, none is open, and the owner has not
+//! asked for changes since the last completion. The CLI and the UI are the
+//! owner's own surfaces and do not ask.
+
+use std::collections::HashMap;
 
 use crate::db::Database;
 use crate::model::{FactoryEventKind, TaskStage};
 
 use super::Result;
+use super::owner_review::{CHANGES_REQUESTED_REASON, OWNER_CHANGES_REQUESTED};
 
-/// Events read per page.
+/// The old page size of the event read; the tests still write more events
+/// than one page to show nothing falls off.
+#[cfg(test)]
 const PAGE: u32 = 500;
 
 /// The code an agent gets when it moves a task to `done` without approval.
@@ -18,81 +25,128 @@ pub const APPROVAL_REQUIRED: &str = "approval_required";
 /// `awaiting_approval`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskApproval {
-    /// At least one owner action linked to the task since it last entered
-    /// `awaiting_approval`, all of them completed.
+    /// At least one owner action of the round completed, none open, and no
+    /// change request after the last completion.
     Approved,
     /// These owner actions (event ids) of the current round are still open.
     Pending(Vec<i64>),
+    /// The owner asked for changes (this note event) after the round's
+    /// last completion, and nothing is open (D38).
+    ChangesRequested { event_id: i64 },
     /// No owner action linked to the task since it last entered
     /// `awaiting_approval` (or it never did).
     NotRequested,
 }
 
-/// The owner's approval of `task_id`. Only owner actions linked to the task
-/// and created after its latest move into `awaiting_approval` count, so an
-/// approval never outlives the round it approved: a task moved back and
-/// brought to `awaiting_approval` again needs a new one, and an action
-/// opened before the move does not pre-approve it. An action with no task,
-/// or linked to another task, never counts.
-pub fn task_approval(db: &Database, factory_id: &str, task_id: &str) -> Result<TaskApproval> {
-    // Owner actions of the current round, in order; `None` until the task
-    // first enters `awaiting_approval`.
-    let mut round: Option<Vec<i64>> = None;
-    let mut done = std::collections::HashSet::new();
-    // Every page from the first: an old open action must never fall off.
-    // (Without `after_id` the page call returns the newest events.)
-    let mut after = Some(0);
-    loop {
-        let page = db.list_factory_events_page(factory_id, after, PAGE)?;
-        for e in &page {
-            let this_task = e.task_id.as_deref() == Some(task_id);
-            match e.kind {
-                FactoryEventKind::StageChanged
-                    if this_task
-                        && e.data
-                            .as_ref()
-                            .and_then(|d| d.get("to"))
-                            .and_then(|v| v.as_str())
-                            == Some(TaskStage::AwaitingApproval.as_str()) =>
-                {
-                    round = Some(Vec::new());
-                }
-                FactoryEventKind::OwnerAction if this_task => {
-                    if let Some(round) = round.as_mut() {
-                        round.push(e.id);
-                    }
-                }
-                FactoryEventKind::OwnerActionDone => {
-                    if let Some(id) = e
-                        .data
-                        .as_ref()
-                        .and_then(|d| d.get("action_id"))
-                        .and_then(serde_json::Value::as_i64)
-                    {
-                        done.insert(id);
-                    }
-                }
-                _ => {}
-            }
+/// A task's current round in `awaiting_approval`, from one pass over the
+/// event log.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoundState {
+    /// Owner actions linked to the task since its latest move into
+    /// `awaiting_approval`, oldest first.
+    pub actions: Vec<i64>,
+    /// Those still open, oldest first.
+    pub open: Vec<i64>,
+    /// The round's newest change request: its event id and full note.
+    pub change_request: Option<(i64, String)>,
+    /// The newest approving `owner_action_done` event id among the round's
+    /// actions; a completion written by a change request never counts.
+    pub last_completion: Option<i64>,
+}
+
+impl RoundState {
+    pub fn approval(&self) -> TaskApproval {
+        if !self.open.is_empty() {
+            return TaskApproval::Pending(self.open.clone());
         }
-        match page.last() {
-            Some(last) if page.len() as u32 == PAGE => after = Some(last.id),
-            _ => break,
+        match (self.last_completion, &self.change_request) {
+            (Some(done), Some((cr, _))) if *cr > done => {
+                TaskApproval::ChangesRequested { event_id: *cr }
+            }
+            (Some(_), _) => TaskApproval::Approved,
+            (None, Some((cr, _))) => TaskApproval::ChangesRequested { event_id: *cr },
+            (None, None) => TaskApproval::NotRequested,
         }
     }
-    let round = round.unwrap_or_default();
-    let open: Vec<i64> = round
-        .iter()
-        .copied()
-        .filter(|id| !done.contains(id))
-        .collect();
-    Ok(if round.is_empty() {
-        TaskApproval::NotRequested
-    } else if open.is_empty() {
-        TaskApproval::Approved
-    } else {
-        TaskApproval::Pending(open)
-    })
+}
+
+/// The current round of every task of `factory_id` that ever entered
+/// `awaiting_approval`, in one pass over the factory's kind-filtered events
+/// (unlimited, so an old open action never falls off). Only owner actions and change requests
+/// linked to the task and created after its latest move into
+/// `awaiting_approval` count, so an approval never outlives the round it
+/// approved. An action with no task, or linked to another task, never
+/// counts.
+pub fn round_states(db: &Database, factory_id: &str) -> Result<HashMap<String, RoundState>> {
+    let mut rounds: HashMap<String, RoundState> = HashMap::new();
+    // action id -> (its `owner_action_done` event id, whether that
+    // completion approves: one written by a change request does not).
+    let mut done: HashMap<i64, (i64, bool)> = HashMap::new();
+    // One kind-filtered, unlimited read: stage changes, owner actions and
+    // their completions, and change-request notes.
+    for e in &db.list_factory_timeline_events(factory_id, &[OWNER_CHANGES_REQUESTED])? {
+        let task = e.task_id.as_deref();
+        let data = e.data.as_ref();
+        match e.kind {
+            FactoryEventKind::StageChanged
+                if data.and_then(|d| d.get("to")).and_then(|v| v.as_str())
+                    == Some(TaskStage::AwaitingApproval.as_str()) =>
+            {
+                if let Some(task) = task {
+                    rounds.insert(task.to_string(), RoundState::default());
+                }
+            }
+            FactoryEventKind::OwnerAction => {
+                if let Some(round) = task.and_then(|t| rounds.get_mut(t)) {
+                    round.actions.push(e.id);
+                }
+            }
+            FactoryEventKind::OwnerActionDone => {
+                if let Some(id) = data
+                    .and_then(|d| d.get("action_id"))
+                    .and_then(serde_json::Value::as_i64)
+                {
+                    let closed_by_request =
+                        data.and_then(|d| d.get("reason")).and_then(|v| v.as_str())
+                            == Some(CHANGES_REQUESTED_REASON);
+                    done.insert(id, (e.id, !closed_by_request));
+                }
+            }
+            FactoryEventKind::Note => {
+                if let Some(round) = task.and_then(|t| rounds.get_mut(t)) {
+                    let note = data
+                        .and_then(|d| d.get("note"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&e.body);
+                    round.change_request = Some((e.id, note.to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+    for round in rounds.values_mut() {
+        round.open = round
+            .actions
+            .iter()
+            .copied()
+            .filter(|id| !done.contains_key(id))
+            .collect();
+        round.last_completion = round
+            .actions
+            .iter()
+            .filter_map(|id| done.get(id))
+            .filter(|(_, approving)| *approving)
+            .map(|(done_id, _)| *done_id)
+            .max();
+    }
+    Ok(rounds)
+}
+
+/// The owner's approval of `task_id`'s current round; see [`round_states`].
+pub fn task_approval(db: &Database, factory_id: &str, task_id: &str) -> Result<TaskApproval> {
+    Ok(round_states(db, factory_id)?
+        .remove(task_id)
+        .map_or(TaskApproval::NotRequested, |r| r.approval()))
 }
 
 #[cfg(test)]

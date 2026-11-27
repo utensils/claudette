@@ -534,6 +534,17 @@ fn done_is_refused_until_the_owner_approves_the_current_round() {
     complete_owner_action(&fx.db, &fx.a.id, ask.id, "ok").unwrap();
     assert!(authorize(&fx.db, LEAD_A, TASK_UPDATE, done_args(&t)).is_ok());
 
+    // D38: the owner then asks for changes, which withdraws the approval.
+    crate::factory::owner_review::request_task_changes(&fx.db, &fx.a.id, &t.id, "add tests")
+        .unwrap();
+    let err = refusal(&fx);
+    assert_eq!(err.code, codes::APPROVAL_REQUIRED);
+    assert!(err.message.contains("requested changes"), "{err}");
+    // A new ask, completed: approved again.
+    let again = add_owner_action(&fx.db, &fx.a.id, Some(&t.id), "approve t again").unwrap();
+    complete_owner_action(&fx.db, &fx.a.id, again.id, "ok").unwrap();
+    assert!(authorize(&fx.db, LEAD_A, TASK_UPDATE, done_args(&t)).is_ok());
+
     // Reopened and brought back: the old approval no longer counts.
     for stage in ["in_flight", "in_review", "awaiting_approval"] {
         let call = authorize(

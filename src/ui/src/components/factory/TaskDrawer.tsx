@@ -13,6 +13,7 @@ import {
   type TaskPatch,
   type TaskRisk,
 } from "../../types/factory";
+import { ApprovalControls } from "./ApprovalControls";
 import { agentLabel, formatAge, parseLines, reportSummary } from "./factoryModel";
 import styles from "./FactoryView.module.css";
 
@@ -45,6 +46,12 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
   const runs = useAppStore((s) => s.runsByFactory[factoryId]) ?? NO_RUNS;
   const tasks = useAppStore((s) => s.tasksByFactory[factoryId]) ?? NO_TASKS;
   const backends = useAppStore((s) => s.agentBackends);
+  const approval = useAppStore((s) =>
+    s.statusByFactory[factoryId]?.stages
+      .find((c) => c.stage === "awaiting_approval")
+      ?.tasks.find((x) => x.id === task.id),
+  );
+  const approvalActionId = approval?.pending_approval_action_id ?? null;
   const closeRef = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
   const [events, setEvents] = useState<FactoryEvent[] | null>(null);
@@ -132,6 +139,16 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
             </button>
           )}
         </div>
+
+        {(approvalActionId != null || !!approval?.changes_requested) && (
+          <ApprovalControls
+            factoryId={factoryId}
+            taskId={task.id}
+            taskTitle={task.title}
+            actionId={approvalActionId}
+            changesRequested={approval?.changes_requested}
+          />
+        )}
 
         {editing && task.stage === "backlog" ? (
           <TaskEditForm

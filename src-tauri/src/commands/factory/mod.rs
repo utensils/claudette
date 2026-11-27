@@ -4,6 +4,7 @@
 
 pub(crate) mod agent_tools;
 mod host;
+pub mod insights;
 pub mod ipc;
 pub mod lead_ops;
 pub mod manage;

@@ -21,6 +21,7 @@ use crate::model::{
     RunStatus,
 };
 
+use super::owner_review::{CHANGES_REQUESTED_REASON, OWNER_CHANGES_REQUESTED};
 use super::runs::{self, RunOutcome, SettleResult};
 use super::{FactoryError, Result, truncate_chars};
 
@@ -339,8 +340,9 @@ pub struct WakeBatch {
     pub items: Vec<WakeItem>,
 }
 
-/// The items since the factory's wake cursor: settled runs and attention
-/// changes, oldest first, lead runs left out. `None` when there are none.
+/// The items since the factory's wake cursor: settled runs, attention
+/// changes, review-group results and the owner's answers on tasks (D37),
+/// oldest first, lead runs left out. `None` when there are none.
 /// Events about lead runs still move the cursor.
 pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>> {
     let cursor = db.factory_wake_cursor(factory_id, LEAD_WOKEN)?;
@@ -350,6 +352,7 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
         &[
             RUN_NEEDS_ATTENTION,
             RUN_ATTENTION_CLEARED,
+            OWNER_CHANGES_REQUESTED,
             super::review_merge::REVIEW_GROUP_RESOLVED,
         ],
         WAKE_BATCH_LIMIT,
@@ -378,6 +381,9 @@ fn wake_item(
     groups: &super::review_merge::GroupIndex,
     event: &FactoryEvent,
 ) -> Result<Option<WakeItem>> {
+    if let Some(item) = owner_wake_item(db, event)? {
+        return Ok(Some(item));
+    }
     if note_key(event) == Some(super::review_merge::REVIEW_GROUP_RESOLVED) {
         return group_item(db, event);
     }
@@ -527,6 +533,81 @@ fn group_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
     }))
 }
 
+/// The owner's answer on a task (D37): an approval (an owner action on
+/// the task completed) or a change request. An owner item has an empty
+/// `run_id` and the role `owner`; `summary` is the owner's note.
+fn owner_wake_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
+    let is_change_request =
+        event.kind == FactoryEventKind::Note && note_key(event) == Some(OWNER_CHANGES_REQUESTED);
+    if event.kind != FactoryEventKind::OwnerActionDone && !is_change_request {
+        return Ok(None);
+    }
+    // An action with no task stays silent, as before.
+    let Some(task_id) = event.task_id.as_deref() else {
+        return Ok(None);
+    };
+    let data = event.data.as_ref();
+    let field = |key: &str| data.and_then(|d| d.get(key));
+    // A change request closes the round's open actions; its own line says it.
+    if field("reason").and_then(|v| v.as_str()) == Some(CHANGES_REQUESTED_REASON) {
+        return Ok(None);
+    }
+    let task = db.get_factory_task(task_id)?;
+    let task_title = task
+        .as_ref()
+        .and_then(|t: &FactoryTask| one_line_cut(&t.title, WAKE_TITLE_CHARS))
+        .unwrap_or_else(|| task_id.to_string());
+    let (outcome, note) = if is_change_request {
+        let note = field("note")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&event.body);
+        ("requested changes on".to_string(), note)
+    } else {
+        // "Approved" only for an action of the task's current round in
+        // awaiting_approval, and only if that round now stands approved.
+        let action_id = field("action_id").and_then(|v| v.as_i64());
+        let approved = task
+            .as_ref()
+            .is_some_and(|t| t.stage == crate::model::TaskStage::AwaitingApproval)
+            && action_id.is_some_and(|id| {
+                // A read error fails closed ("completed", never "approved").
+                super::approval::round_states(db, &event.factory_id)
+                    .inspect_err(|e| {
+                        tracing::warn!(
+                            target: "claudette::factory",
+                            factory_id = %event.factory_id,
+                            error = %e,
+                            "could not read the approval round for a wake line"
+                        );
+                    })
+                    .ok()
+                    .and_then(|mut r| r.remove(task_id))
+                    .is_some_and(|r| {
+                        r.actions.contains(&id)
+                            && r.approval() == super::approval::TaskApproval::Approved
+                    })
+            });
+        let outcome = if approved {
+            "approved".to_string()
+        } else {
+            match action_id {
+                Some(id) => format!("completed action {id} on"),
+                None => "completed an action on".to_string(),
+            }
+        };
+        (outcome, event.body.as_str())
+    };
+    Ok(Some(WakeItem {
+        event_id: event.id,
+        run_id: String::new(),
+        role: "owner".to_string(),
+        task_title,
+        outcome,
+        summary: one_line_cut(note, WAKE_SUMMARY_CHARS),
+        detail: None,
+    }))
+}
+
 fn note_key(event: &FactoryEvent) -> Option<&str> {
     event.data.as_ref()?.get("event")?.as_str()
 }
@@ -582,6 +663,15 @@ fn report_summary(run: &FactoryRun) -> Option<String> {
 pub fn format_wake_message(batch: &WakeBatch) -> String {
     let mut out = String::from("Factory update:\n");
     for item in &batch.items {
+        if item.run_id.is_empty() {
+            // An owner item (D37): "Owner approved <task>: <note>".
+            out.push_str(&format!("- Owner {} {}", item.outcome, item.task_title));
+            if let Some(note) = &item.summary {
+                out.push_str(&format!(": {note}"));
+            }
+            out.push('\n');
+            continue;
+        }
         out.push_str(&format!("- run {} · {}", item.run_id, item.role));
         if !item.task_title.is_empty() {
             out.push_str(&format!(" · {}", item.task_title));

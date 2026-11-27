@@ -936,6 +936,10 @@ pub(crate) fn complete_factory_owner_action_with<H: FactoryHost>(
         note.unwrap_or(""),
     )?;
     host.factory_updated(factory_id);
+    // An action on a task is the owner's approval: tell the lead (D37).
+    if event.task_id.is_some() {
+        host.wake_lead(factory_id);
+    }
     Ok(event)
 }
 

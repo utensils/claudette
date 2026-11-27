@@ -3,7 +3,9 @@ import type {
   CreateFactoryInput,
   Factory,
   FactoryEvent,
+  FactoryInsights,
   FactoryMembership,
+  FactoryOverviewRow,
   FactorySettingsPatch,
   FactoryStatusSnapshot,
   FactoryRun,
@@ -124,6 +126,28 @@ export function listFactoryEventsPage(
 
 export function getFactoryUsage(factoryId: string): Promise<FactoryUsage> {
   return invoke("get_factory_usage", { factoryId });
+}
+
+// ---------------------------------------------------------------------------
+// Insights (T13). Reject with `{ code, message }` like the commands above.
+// ---------------------------------------------------------------------------
+
+export function getFactoryInsights(factoryId: string): Promise<FactoryInsights> {
+  return invoke("get_factory_insights", { factoryId });
+}
+
+/** Active and paused factories; `since` (RFC 3339, the local midnight) bounds "today". */
+export function getFactoriesOverview(since: string): Promise<FactoryOverviewRow[]> {
+  return invoke("get_factories_overview", { since });
+}
+
+/** The owner asks for changes to a task awaiting approval; completes nothing. */
+export function requestFactoryTaskChanges(
+  factoryId: string,
+  taskId: string,
+  note: string,
+): Promise<FactoryEvent> {
+  return invoke("request_factory_task_changes", { factoryId, taskId, note });
 }
 
 // ---------------------------------------------------------------------------

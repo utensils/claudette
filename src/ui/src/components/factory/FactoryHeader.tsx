@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore, type AppState } from "../../stores/useAppStore";
-import type { FactoryViewTab } from "../../stores/slices/factorySlice";
+import { FACTORY_VIEW_TABS, type FactoryViewTab } from "../../stores/slices/factorySlice";
 import { pauseFactory, resumeFactory } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
 import type { Factory } from "../../types/factory";
@@ -17,8 +17,17 @@ import { RecipeDrawerButton } from "./recipe/RecipeDrawerButton";
 import styles from "./FactoryView.module.css";
 
 export const BOARD_PANEL_ID = "factory-board-panel";
+export const TRACKS_PANEL_ID = "factory-tracks-panel";
+export const DASHBOARD_PANEL_ID = "factory-dashboard-panel";
 
-const TABS: readonly FactoryViewTab[] = ["board", "chat"];
+const TABS: readonly FactoryViewTab[] = FACTORY_VIEW_TABS;
+
+/** The tab panel each tab controls; the lead chat has no panel id of its own. */
+const PANEL_IDS: Partial<Record<FactoryViewTab, string>> = {
+  board: BOARD_PANEL_ID,
+  tracks: TRACKS_PANEL_ID,
+  dashboard: DASHBOARD_PANEL_ID,
+};
 
 interface FactoryHeaderProps {
   factory: Factory;
@@ -29,7 +38,7 @@ interface FactoryHeaderProps {
 /**
  * Header of a factory's lead workspace: name, status, the numbers an owner
  * checks (agents, tasks, spend, capacity), pause and resume, and the Board /
- * Lead chat tabs.
+ * Tracks / Dashboard / Lead chat tabs.
  */
 export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
   const { t, i18n } = useTranslation("factory");
@@ -57,7 +66,8 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
   const onTabKey = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     e.preventDefault();
-    const next = TABS[(TABS.indexOf(tab) + 1) % TABS.length];
+    const step = e.key === "ArrowRight" ? 1 : -1;
+    const next = TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length];
     onTab(next);
     const tablist = e.currentTarget.parentElement;
     queueMicrotask(() =>
@@ -135,7 +145,7 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
             data-tab={id}
             id={`factory-tab-${id}`}
             aria-selected={tab === id}
-            aria-controls={id === "board" ? BOARD_PANEL_ID : undefined}
+            aria-controls={PANEL_IDS[id]}
             tabIndex={tab === id ? 0 : -1}
             className={styles.tab}
             onClick={() => onTab(id)}

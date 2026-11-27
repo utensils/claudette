@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { completeFactoryOwnerAction } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
-import type { EventLine } from "../../types/factory";
+import type { EventLine, FactoryTask } from "../../types/factory";
 import styles from "./FactoryView.module.css";
 
 interface OwnerActionsProps {
@@ -12,12 +12,27 @@ interface OwnerActionsProps {
   total: number;
 }
 
-/** Things only the owner can do, pinned above the columns. Renders nothing when there are none. */
+const NO_TASKS: FactoryTask[] = [];
+
+/**
+ * Things only the owner can do, pinned above the columns. Renders nothing
+ * when there are none. An action on a task names the task; a task's open
+ * approval ask says that completing it approves that task (D32).
+ */
 export function OwnerActions({ factoryId, actions, total }: OwnerActionsProps) {
   const { t } = useTranslation("factory");
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState<number | null>(null);
   const [errors, setErrors] = useState<Record<number, string>>({});
+  const tasks = useAppStore((s) => s.tasksByFactory[factoryId]) ?? NO_TASKS;
+  const snapshot = useAppStore((s) => s.statusByFactory[factoryId]);
+  const titles = new Map(tasks.map((x) => [x.id, x.title]));
+  const approvalFor = new Map<number, string>();
+  for (const column of snapshot?.stages ?? []) {
+    for (const task of column.tasks) {
+      if (task.pending_approval_action_id != null) approvalFor.set(task.pending_approval_action_id, task.title);
+    }
+  }
 
   if (actions.length === 0) return null;
 
@@ -41,7 +56,20 @@ export function OwnerActions({ factoryId, actions, total }: OwnerActionsProps) {
       <ul className={styles.ownerList}>
         {actions.map((action) => (
           <li key={action.event_id} className={styles.ownerItem}>
-            <span className={styles.ownerText}>{action.summary}</span>
+            <span className={styles.ownerText}>
+              {action.summary}
+              {approvalFor.has(action.event_id) ? (
+                <span className={styles.ownerTask} data-approves="">
+                  {t("owner.approves", { title: approvalFor.get(action.event_id) })}
+                </span>
+              ) : (
+                action.task_id && (
+                  <span className={styles.ownerTask}>
+                    {t("owner.task", { title: titles.get(action.task_id) ?? action.task_id })}
+                  </span>
+                )
+              )}
+            </span>
             <input
               className={styles.noteInput}
               value={notes[action.event_id] ?? ""}

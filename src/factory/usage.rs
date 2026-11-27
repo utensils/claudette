@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
-use crate::model::{CostSource, FactoryRun, RoleKind};
+use crate::model::{CostSource, Factory, FactoryRun, RoleKind, TurnUsage};
 
 use super::state::get_factory;
 use super::{Result, parse_time};
@@ -37,6 +37,9 @@ pub struct RoleUsage {
 pub struct TaskUsage {
     pub task_id: String,
     pub cost: f64,
+    /// The part of `cost` whose `cost_source` is `estimated`.
+    #[serde(default)]
+    pub estimated_cost: f64,
     /// Input plus output tokens.
     pub tokens: i64,
     /// Runs of any kind on the task, settled or not.
@@ -77,13 +80,24 @@ fn owner<'a>(runs: &[&'a FactoryRun], at: &str) -> Option<&'a FactoryRun> {
         .copied()
 }
 
-/// Spend and tokens of `factory_id`, by role and by task.
-pub fn factory_usage(db: &Database, factory_id: &str) -> Result<FactoryUsage> {
-    let factory = get_factory(db, factory_id)?;
-    let runs = db.list_factory_runs(factory_id)?;
+/// One turn in a factory's scope and the run it belongs to; `run` is
+/// `None` for a lead-session turn with no run.
+pub(super) struct AttributedTurn<'a> {
+    pub turn: TurnUsage,
+    pub run: Option<&'a FactoryRun>,
+}
 
+/// Every turn in `factory`'s spend scope (see the module docs), oldest
+/// first, each once, with its owning run from `runs` (the factory's runs,
+/// oldest first). [`factory_usage`], the insights and the overview all
+/// attribute turns through this one walk.
+pub(super) fn attributed_turns<'a>(
+    db: &Database,
+    factory: &Factory,
+    runs: &'a [FactoryRun],
+) -> Result<Vec<AttributedTurn<'a>>> {
     let mut by_session: HashMap<&str, Vec<&FactoryRun>> = HashMap::new();
-    for run in &runs {
+    for run in runs {
         if let Some(s) = run.chat_session_id.as_deref() {
             by_session.entry(s).or_default().push(run);
         }
@@ -95,8 +109,30 @@ pub fn factory_usage(db: &Database, factory_id: &str) -> Result<FactoryUsage> {
         sessions.push(lead.clone());
     }
 
-    let turns = db.list_turn_usage_for_sessions(&sessions)?;
     let created = parse_time(&factory.created_at);
+    Ok(db
+        .list_turn_usage_for_sessions(&sessions)?
+        .into_iter()
+        .filter(|turn| {
+            !matches!(
+                (created, parse_time(&turn.created_at)),
+                (Some(c), Some(t)) if t < c
+            )
+        })
+        .map(|turn| {
+            let run = by_session
+                .get(turn.chat_session_id.as_str())
+                .and_then(|rs| owner(rs, &turn.created_at));
+            AttributedTurn { turn, run }
+        })
+        .collect())
+}
+
+/// Spend and tokens of `factory_id`, by role and by task.
+pub fn factory_usage(db: &Database, factory_id: &str) -> Result<FactoryUsage> {
+    let factory = get_factory(db, factory_id)?;
+    let runs = db.list_factory_runs(factory_id)?;
+    let turns = attributed_turns(db, &factory, &runs)?;
 
     let mut usage = FactoryUsage::default();
     let mut roles: HashMap<(RoleKind, Option<String>, Option<String>), RoleUsage> = HashMap::new();
@@ -106,6 +142,7 @@ pub fn factory_usage(db: &Database, factory_id: &str) -> Result<FactoryUsage> {
             let t = tasks.entry(task_id.clone()).or_insert_with(|| TaskUsage {
                 task_id: task_id.clone(),
                 cost: 0.0,
+                estimated_cost: 0.0,
                 tokens: 0,
                 runs: 0,
                 fix_rounds: 0,
@@ -117,12 +154,7 @@ pub fn factory_usage(db: &Database, factory_id: &str) -> Result<FactoryUsage> {
         }
     }
 
-    for turn in turns {
-        if let (Some(c), Some(t)) = (created, parse_time(&turn.created_at))
-            && t < c
-        {
-            continue;
-        }
+    for AttributedTurn { turn, run } in turns {
         let cost = turn.cost_usd.unwrap_or(0.0);
         let estimated = if turn.cost_source == Some(CostSource::Estimated) {
             cost
@@ -140,9 +172,6 @@ pub fn factory_usage(db: &Database, factory_id: &str) -> Result<FactoryUsage> {
         usage.output_tokens += output;
         usage.cache_read_tokens += turn.cache_read_tokens.unwrap_or(0);
 
-        let run = by_session
-            .get(turn.chat_session_id.as_str())
-            .and_then(|rs| owner(rs, &turn.created_at));
         // Only the lead session has turns and no run.
         let kind = run.map_or(RoleKind::Lead, |r| r.role_kind);
         let role = roles
@@ -166,6 +195,7 @@ pub fn factory_usage(db: &Database, factory_id: &str) -> Result<FactoryUsage> {
             .and_then(|id| tasks.get_mut(id))
         {
             t.cost += cost;
+            t.estimated_cost += estimated;
             t.tokens += tokens;
         }
     }
@@ -319,6 +349,16 @@ mod tests {
 
         let task = |id: &str| u.by_task.iter().find(|t| t.task_id == id).unwrap().clone();
         assert_eq!((task(&a.id).cost, task(&a.id).tokens), (0.5, 22));
+        assert_eq!(
+            task(&a.id).estimated_cost,
+            0.5,
+            "run a's turn was estimated"
+        );
+        assert_eq!(
+            task(&b.id).estimated_cost,
+            0.0,
+            "run b's were reported or unpriced"
+        );
         assert_eq!((task(&b.id).cost, task(&b.id).tokens), (0.25, 14));
     }
 

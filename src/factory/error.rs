@@ -106,6 +106,11 @@ pub enum FactoryError {
         stage: TaskStage,
         role_kind: RoleKind,
     },
+    /// Only a task in `awaiting_approval` can have changes requested (D38).
+    NotAwaitingApproval {
+        task_id: String,
+        stage: TaskStage,
+    },
     /// The task has an unsettled run.
     TaskHasActiveRun {
         task_id: String,
@@ -171,6 +176,7 @@ impl FactoryError {
             Self::WorkspaceMismatch { .. } => "workspace_mismatch",
             Self::FactoryHasActiveRuns { .. } => "factory_has_active_runs",
             Self::LeadWorkspaceInUse { .. } => "lead_workspace_in_use",
+            Self::NotAwaitingApproval { .. } => "not_awaiting_approval",
         }
     }
 
@@ -200,6 +206,7 @@ impl FactoryError {
         "workspace_mismatch",
         "factory_has_active_runs",
         "lead_workspace_in_use",
+        "not_awaiting_approval",
     ];
 
     pub fn to_body(&self) -> FactoryErrorBody {
@@ -318,6 +325,10 @@ impl std::fmt::Display for FactoryError {
                 f,
                 "cannot plan a {role_kind} run while task {task_id} is {stage}"
             ),
+            Self::NotAwaitingApproval { task_id, stage } => write!(
+                f,
+                "task {task_id} is {stage}, not awaiting approval: changes can only be requested on a task awaiting your approval"
+            ),
             Self::TaskHasActiveRun { task_id, run_id } => {
                 write!(f, "task {task_id} has an unsettled run {run_id}")
             }
@@ -424,6 +435,7 @@ mod tests {
                 "workspace_mismatch",
                 "factory_has_active_runs",
                 "lead_workspace_in_use",
+                "not_awaiting_approval",
             ]
         );
         let mut codes = FactoryError::CODES.to_vec();
