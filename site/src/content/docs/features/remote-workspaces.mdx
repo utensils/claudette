@@ -78,6 +78,9 @@ Click **+ Add remote** in the sidebar footer and paste the full connection strin
 | Terminals (the shell runs on the remote machine) | Mid-turn steering (falls back to the queue) |
 | Diff file list, per-file diffs, and commit diffs | Checkpoints, rollback, and forking |
 | Create, archive, and restore workspaces | `!` shell commands and repository settings |
+| | [Factory](/claudette/features/factories/) boards and controls |
+
+A machine shared with **Share this machine** also serves its factory methods to paired clients, with the same `{code, message}` errors the CLI gets (in the error's `data`), and sends them the `factory-updated` signal. The desktop app does not show another machine's factories.
 
 Terminals opened on a remote workspace get IDs of their own on your machine, so they never collide with local terminals or with terminals from another server.
 

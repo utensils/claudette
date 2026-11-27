@@ -322,6 +322,9 @@ export interface FactoryStatusSnapshot {
   open_owner_actions_total: number;
   recent_decisions: EventLine[];
   spend: SpawnDecision;
+  /** The owner stopped the lead; wakes wait until the owner messages the
+   *  lead or resumes the factory. Absent from older backends. */
+  lead_wakes_held?: boolean;
 }
 
 /** A problem `validate_factory_recipe` found; tagged by `issue`, no message. */

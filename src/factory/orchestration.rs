@@ -21,7 +21,7 @@ use crate::model::{
     RunStatus,
 };
 
-use super::owner_review::{CHANGES_REQUESTED_REASON, OWNER_CHANGES_REQUESTED};
+use super::owner_review::OWNER_CHANGES_REQUESTED;
 use super::runs::{self, RunOutcome, SettleResult};
 use super::{FactoryError, Result, truncate_chars};
 
@@ -71,6 +71,25 @@ impl SessionFactoryInfo {
     pub fn level_cap(&self, requested: Option<&str>) -> Option<&'static str> {
         self.reviewer.then(|| reviewer_level(requested))
     }
+
+    /// The level a send into this session runs at: the requested one
+    /// (`full` when none), or the reviewer level in a session that has had
+    /// a review run, whatever was requested (D31).
+    pub fn effective_level<'a>(&self, requested: Option<&'a str>) -> &'a str {
+        match self.level_cap(requested) {
+            Some(capped) => capped,
+            None => requested.unwrap_or("full"),
+        }
+    }
+}
+
+/// [`SessionFactoryInfo::effective_level`] from one read, for a send path
+/// that has no other use for the session's factory info (a standalone
+/// server sharing the app's database). An error must fail the send.
+pub fn send_level(db: &Database, chat_session_id: &str, requested: Option<&str>) -> Result<String> {
+    Ok(session_info(db, chat_session_id)?
+        .effective_level(requested)
+        .to_string())
 }
 
 /// Read [`SessionFactoryInfo`] for a session.
@@ -89,6 +108,20 @@ pub fn session_info(db: &Database, chat_session_id: &str) -> Result<SessionFacto
         active_run,
         reviewer,
     })
+}
+
+/// Why a scheduling tool (`ScheduleWakeup`, `CronCreate`, `CronList`,
+/// `CronDelete`) is refused in a reviewer's session.
+pub const SCHEDULING_REFUSED: &str = "scheduling tools are not available in a factory review \
+     session: finish the review and call report_submit";
+
+/// The refusal for a scheduling tool in this session, or `None` to allow
+/// it. A session that has ever had a review-kind run (the same read as the
+/// D31 cap) may not schedule wakeups or routines: a reviewer reports once.
+pub fn scheduling_refusal(db: &Database, chat_session_id: &str) -> Result<Option<&'static str>> {
+    Ok(db
+        .factory_session_had_review_run(chat_session_id)?
+        .then_some(SCHEDULING_REFUSED))
 }
 
 /// A reviewer's level: `readonly` if that was asked for, else `review`.
@@ -548,8 +581,9 @@ fn owner_wake_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeIte
     };
     let data = event.data.as_ref();
     let field = |key: &str| data.and_then(|d| d.get(key));
-    // A change request closes the round's open actions; its own line says it.
-    if field("reason").and_then(|v| v.as_str()) == Some(CHANGES_REQUESTED_REASON) {
+    // A change request closes the round's open actions (its own line says
+    // it), and so does a move out of awaiting_approval: neither is the owner.
+    if super::owner_review::is_system_closure(field("reason").and_then(|v| v.as_str())) {
         return Ok(None);
     }
     let task = db.get_factory_task(task_id)?;

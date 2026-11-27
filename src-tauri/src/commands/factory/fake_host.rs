@@ -68,6 +68,10 @@ pub(crate) struct FakeHost {
     /// Runs when the orchestrator stops an agent, after the call is logged:
     /// stands in for the turn end the stop causes.
     pub on_stop: Mutex<Option<Hook>>,
+    /// Runs at the start of every `live_sessions` read.
+    pub on_live_sessions: Mutex<Option<Hook>>,
+    /// Sends made while `orchestrator::by_the_owner()` was true.
+    pub owner_sends: Mutex<usize>,
     pub skills: Mutex<Vec<SlashCommand>>,
     /// Backend ids that are not usable (a definite cause).
     pub unavailable: Mutex<HashSet<String>>,
@@ -97,6 +101,8 @@ impl FakeHost {
             on_create_workspace: Mutex::default(),
             on_send: Mutex::default(),
             on_stop: Mutex::default(),
+            on_live_sessions: Mutex::default(),
+            owner_sends: Mutex::default(),
             skills: Mutex::default(),
             unavailable: Mutex::default(),
             backend_errors: Mutex::default(),
@@ -271,6 +277,9 @@ impl FactoryHost for FakeHost {
         prompt: &str,
         spec: &SendSpec,
     ) -> Result<(), String> {
+        if super::super::orchestrator::by_the_owner() {
+            *self.owner_sends.lock().unwrap() += 1;
+        }
         self.calls.lock().unwrap().push(Call::Send {
             session: chat_session_id.into(),
             prompt: prompt.into(),
@@ -322,6 +331,10 @@ impl FactoryHost for FakeHost {
     }
 
     async fn live_sessions(&self) -> HashMap<String, SessionLiveness> {
+        let hook = self.on_live_sessions.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(self.me()).await;
+        }
         self.live.lock().unwrap().clone()
     }
 

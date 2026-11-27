@@ -159,6 +159,9 @@ fn move_stage_in(
         reason.unwrap_or(""),
         Some(&serde_json::json!({ "from": from.as_str(), "to": to.as_str() })),
     )?;
+    if from == TaskStage::AwaitingApproval && to != TaskStage::AwaitingApproval {
+        super::insights_ops::close_round_on_leave_in(conn, &moved.factory_id, task_id)?;
+    }
     Ok(Some(moved))
 }
 

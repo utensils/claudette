@@ -246,12 +246,9 @@ pub(crate) async fn spawn_review_with(
 
     let agents = reviewers(&role);
     let grouped = agents.len() > 1;
-    // D35: one open review group per task.
-    if open(host).and_then(|db| Ok(groups::has_open_group(&db, &factory.id, &task.id)?))? {
-        return Err(OrchestratorError::new(
-            codes::REVIEW_IN_PROGRESS,
-            format!("task {} already has a review in progress", task.id),
-        ));
+    // D35: one review round per task, a group or a single reviewer.
+    if open(host).and_then(|db| Ok(groups::review_in_progress(&db, &factory.id, &task.id)?))? {
+        return Err(review_in_progress(&task.id));
     }
 
     // Choose each member's agent. Two members never review on one model: a
@@ -305,7 +302,15 @@ pub(crate) async fn spawn_review_with(
             });
             continue;
         }
-        match plan_member(host, &factory, &task, &role, &choice.agent, id.clone()) {
+        match plan_member(
+            host,
+            &factory,
+            &task,
+            &role,
+            &choice.agent,
+            id.clone(),
+            !grouped,
+        ) {
             Ok((run, guard)) => planned.push((run, guard, choice)),
             Err(e) => {
                 if let Some(group) = &group {
@@ -370,6 +375,13 @@ pub(crate) async fn spawn_review_with(
     }
 }
 
+fn review_in_progress(task_id: &str) -> OrchestratorError {
+    OrchestratorError::new(
+        codes::REVIEW_IN_PROGRESS,
+        format!("task {task_id} already has a review in progress"),
+    )
+}
+
 fn record_unplanned(
     host: &Host,
     group: &ReviewGroup,
@@ -418,6 +430,7 @@ fn plan_member<'a>(
     role: &ResolvedRole,
     agent: &RecipeAgent,
     run_id: String,
+    single: bool,
 ) -> OrchResult<(FactoryRun, SpawningGuard<'a>)> {
     let db = open(host)?;
     let req = PlanRun {
@@ -433,6 +446,12 @@ fn plan_member<'a>(
         case_insensitive_paths: case_insensitive_paths(),
     };
     let planned = plan_spawning_by(host, || {
+        // Re-checked under the spawning lock, so two single-agent rounds
+        // racing past the first check plan one run (a group's seal does
+        // this for groups).
+        if single && groups::has_unsettled_review(&db, &task.id)? {
+            return Err(review_in_progress(&task.id));
+        }
         Ok(Some(orchestration::plan_run_guarded_as(&db, req, run_id)?))
     })?;
     Ok(planned.expect("a planned member"))

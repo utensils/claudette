@@ -451,6 +451,443 @@ async fn a_run_stopped_during_setup_is_never_sent_its_prompt() {
     assert_eq!(run.status, RunStatus::Stopped, "the stop stands");
 }
 
+/// A stop that lands while the first send is starting the agent waits for
+/// it and then stops the agent, instead of finding nothing to stop and
+/// leaving an agent running for a settled run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_during_the_first_send_waits_for_it_and_stops_the_agent() {
+    let f = fx();
+    *f.fake.send_delay.lock().unwrap() = Duration::from_millis(200);
+    let task = f.task("t");
+    let task_id = task.id.clone();
+    let stopper: Arc<std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>> = Arc::default();
+    let slot = stopper.clone();
+    *f.fake.on_send.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let (task_id, slot) = (task_id.clone(), slot.clone());
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            let Some(run) = runs::list_runs_for_task(&db, &task_id).unwrap().pop() else {
+                return;
+            };
+            drop(db);
+            let mut slot = slot.lock().unwrap();
+            if slot.is_none() {
+                // From elsewhere: the send holds its lock until it returns.
+                *slot = Some(tokio::spawn(async move {
+                    stop_run_with(&host, &run.id, None).await.unwrap();
+                }));
+            }
+        })
+    }));
+    let worker = spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
+    let stop = stopper.lock().unwrap().take().expect("stopped mid-send");
+    stop.await.unwrap();
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Stopped);
+    let live = f.fake.live.lock().unwrap()[&worker.chat_session_id];
+    assert!(!live.busy, "the agent the send started was stopped");
+}
+
+/// A send that does not return in time does not hold the stop up for
+/// longer than the limit: the run settles and the stop goes ahead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stuck_send_holds_a_stop_up_only_until_the_limit() {
+    let f = fx();
+    *f.host.runtime().send_wait_limit.lock().unwrap() = Duration::from_millis(100);
+    *f.fake.send_delay.lock().unwrap() = Duration::from_secs(3);
+    let task = f.task("t");
+    let task_id = task.id.clone();
+    let stopped: Arc<std::sync::Mutex<Option<std::time::Duration>>> = Arc::default();
+    let slot = stopped.clone();
+    let once = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    *f.fake.on_send.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let (task_id, slot, once) = (task_id.clone(), slot.clone(), once.clone());
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            let Some(run) = runs::list_runs_for_task(&db, &task_id).unwrap().pop() else {
+                return;
+            };
+            drop(db);
+            if once.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            tokio::spawn(async move {
+                let start = std::time::Instant::now();
+                stop_run_with(&host, &run.id, None).await.unwrap();
+                *slot.lock().unwrap() = Some(start.elapsed());
+            });
+        })
+    }));
+    let spawn = {
+        let (host, input) = (f.host.clone(), f.spawn_input(&task));
+        tokio::spawn(async move { spawn_run_with(&host, input).await })
+    };
+    wait_until("the stop", || stopped.lock().unwrap().is_some()).await;
+    let took = stopped.lock().unwrap().unwrap();
+    assert!(
+        took < Duration::from_secs(2),
+        "waited {took:?}, not the whole send"
+    );
+    assert!(!spawn.is_finished(), "the send is still going");
+    let run = runs::list_runs_for_task(&f.db(), &task.id)
+        .unwrap()
+        .remove(0);
+    assert_eq!(run.status, RunStatus::Stopped);
+    spawn.await.unwrap().unwrap();
+}
+
+/// A reviewer's scheduling tool calls get a tool error; its report and a
+/// worker's scheduling calls do not.
+#[tokio::test]
+async fn a_reviewer_cannot_schedule_wakeups_or_routines() {
+    use claudette::agent_mcp::protocol::BridgePayload as P;
+    let f = fx();
+    let (task, worker) = ready_for_review(&f).await;
+    let reviewer = review(&f, &task).await.unwrap().remove(0);
+    let scheduling = [
+        P::ScheduleWakeup {
+            delay_seconds: Some(60),
+            fire_at: None,
+            prompt: "check again".into(),
+            reason: None,
+        },
+        P::CronCreate {
+            name: None,
+            cron_expr: "* * * * *".into(),
+            prompt: "poll".into(),
+            recurring: true,
+        },
+        P::CronList,
+        P::CronDelete { id: "x".into() },
+    ];
+    for payload in &scheduling {
+        let refusal = scheduling_refusal(payload, &f.path, &reviewer.chat_session_id);
+        assert_eq!(
+            refusal.as_deref(),
+            Some(orch::SCHEDULING_REFUSED),
+            "{payload:?}"
+        );
+        assert_eq!(
+            scheduling_refusal(payload, &f.path, &worker.chat_session_id),
+            None
+        );
+    }
+    let other = P::Monitor {
+        task_id: "t".into(),
+        until: None,
+    };
+    assert_eq!(
+        scheduling_refusal(&other, &f.path, &reviewer.chat_session_id),
+        None
+    );
+    // An unreadable database refuses.
+    let bad = f.path.join("no-such-dir").join("claudette.db");
+    assert!(scheduling_refusal(&scheduling[2], &bad, &worker.chat_session_id).is_some());
+}
+
+#[test]
+fn the_bridge_refuses_scheduling_before_handling_any_payload() {
+    let sink = include_str!("../../agent_mcp_sink.rs");
+    let body = between(
+        sink,
+        "async fn handle_payload(",
+        "BridgePayload::SendAttachment {",
+    );
+    let call: String = between(body, "if let Some(refusal) =", "{")
+        .split_whitespace()
+        .collect::<String>()
+        .replace(",)", ")");
+    assert_eq!(
+        call,
+        "if let Some(refusal) = crate::commands::factory::orchestrator::scheduling_refusal(\
+         &payload, &db_path, &chat_session_id)"
+            .split_whitespace()
+            .collect::<String>()
+    );
+    assert!(body.contains("return BridgeResponse::err(refusal);"));
+}
+
+// ----- owner Stop in the lead tab -----
+
+/// An owner Stop in the lead's session holds wakes: pending items do not
+/// re-wake the lead, through the debounce, the tick or a restart, until the
+/// owner messages the lead. One note records the hold.
+#[tokio::test]
+async fn an_owner_stop_in_the_lead_tab_holds_wakes_until_the_owner_writes() {
+    use claudette::factory::lead_hold;
+    let f = fx();
+    f.fake.set_idle(&f.lead_session);
+    on_user_stop_with(&f.host, &f.lead_session).await;
+    assert_eq!(f.run(&f.lead_run.id).status, RunStatus::Running, "D23");
+    let held = f
+        .db()
+        .list_factory_events(&f.factory.id)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.body == lead_hold::HELD_BODY)
+        .count();
+    assert_eq!(held, 1);
+    assert!(f.fake.updated.lock().unwrap().contains(&f.factory.id));
+
+    // A worker settles: an item is pending, but the lead is not woken.
+    let (_task, worker) = f.spawned("t").await;
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    settle_wakes().await;
+    assert!(f.lead_sends().is_empty());
+    assert_eq!(
+        wake::deliver_with(&f.host, &f.factory.id).await.unwrap(),
+        Delivery::Held
+    );
+    supervisor::tick(&f.host, chrono::Utc::now()).await;
+    let restarted = FakeHost::new(&f.path);
+    restarted.set_idle(&f.lead_session);
+    supervisor::startup(&restarted.host(), chrono::Utc::now()).await;
+    settle_wakes().await;
+    assert!(f.lead_sends().is_empty());
+    assert!(restarted.sends().is_empty());
+    assert!(f.pending_items() > 0, "the items stay pending");
+
+    // A scheduled prompt in the lead tab, or a message in another tab, does
+    // not release; the owner's message in the lead tab does.
+    let db = f.db();
+    let lead_info = orch::session_info(&db, &f.lead_session).unwrap();
+    let worker_info = orch::session_info(&db, &worker.chat_session_id).unwrap();
+    assert_eq!(release_on_owner_send(&db, &lead_info, true).unwrap(), None);
+    assert_eq!(
+        release_on_owner_send(&db, &worker_info, false).unwrap(),
+        None
+    );
+    assert!(lead_hold::wakes_held(&db, &f.factory.id).unwrap());
+    assert_eq!(
+        release_on_owner_send(&db, &lead_info, false).unwrap(),
+        Some(f.factory.id.clone())
+    );
+    assert_eq!(
+        wake::deliver_with(&f.host, &f.factory.id).await.unwrap(),
+        Delivery::Sent
+    );
+}
+
+/// Sends and stops that are not the owner's neither start nor release
+/// the hold: an app-originated send (scheduler, Monitor, the factory's own
+/// sends), an agent-shell IPC call (the caller hint), and the
+/// orchestrator's stop. The owner's composer send (no scope) releases.
+#[tokio::test]
+async fn only_the_owners_own_send_or_stop_touches_the_hold() {
+    use claudette::factory::lead_hold::wakes_held;
+    let f = fx();
+    let held = || wakes_held(&f.db(), &f.factory.id).unwrap();
+    // Stops that are not the owner's hold nothing.
+    not_the_owner(on_user_stop_with(&f.host, &f.lead_session)).await;
+    as_ipc_caller(
+        &serde_json::json!({ "caller_session_id": "agent-session" }),
+        on_user_stop_with(&f.host, &f.lead_session),
+    )
+    .await;
+    assert!(!held());
+    // The owner's Stop (from the app, or their own terminal) holds.
+    as_ipc_caller(
+        &serde_json::json!({}),
+        on_user_stop_with(&f.host, &f.lead_session),
+    )
+    .await;
+    assert!(held());
+
+    let info = orch::session_info(&f.db(), &f.lead_session).unwrap();
+    let send = |db: Database| {
+        let info = info.clone();
+        async move { release_on_owner_send(&db, &info, false).unwrap() }
+    };
+    assert_eq!(not_the_owner(send(f.db())).await, None, "app-originated");
+    assert_eq!(
+        as_ipc_caller(
+            &serde_json::json!({ "caller_session_id": "agent-session" }),
+            send(f.db())
+        )
+        .await,
+        None,
+        "agent shell"
+    );
+    assert!(held());
+    assert_eq!(
+        send(f.db()).await,
+        Some(f.factory.id.clone()),
+        "the composer"
+    );
+    assert!(!held());
+}
+
+/// The factory's own sends (spawn, wake) are never the owner's.
+#[tokio::test]
+async fn the_factorys_own_sends_are_not_the_owners() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    wait_until("the wake", || !f.lead_sends().is_empty()).await;
+    assert!(f.fake.sends().len() >= 2, "a spawn and a wake");
+    assert_eq!(*f.fake.owner_sends.lock().unwrap(), 0);
+}
+
+/// A wake that passed its first check when the owner's Stop wrote the
+/// hold is dropped back to pending, not sent.
+#[tokio::test]
+async fn a_wake_racing_an_owner_stop_stays_pending() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    // The item lands while the lead is busy; its own delivery stands down.
+    f.fake.set_live(
+        &f.lead_session,
+        SessionLiveness {
+            busy: true,
+            ..Default::default()
+        },
+    );
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    settle_wakes().await;
+    f.fake.set_idle(&f.lead_session);
+    // The owner's Stop lands between the first check and the send.
+    let fid = f.factory.id.clone();
+    *f.fake.on_live_sessions.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let fid = fid.clone();
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            let factory = fstate::get_factory(&db, &fid).unwrap();
+            claudette::factory::lead_hold::hold_wakes(&db, &factory).unwrap();
+        })
+    }));
+    assert!(!claudette::factory::lead_hold::wakes_held(&f.db(), &f.factory.id).unwrap());
+    let d = wake::deliver_with(&f.host, &f.factory.id).await.unwrap();
+    assert_eq!(d, Delivery::Held);
+    assert!(f.lead_sends().is_empty());
+    assert!(f.pending_items() > 0);
+}
+
+/// While held, a lead session that is gone still raises the usual owner
+/// action once.
+#[tokio::test]
+async fn a_missing_lead_is_reported_even_while_held() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    on_user_stop_with(&f.host, &f.lead_session).await;
+    f.db().archive_chat_session(&f.lead_session).unwrap();
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    assert_eq!(
+        wake::deliver_with(&f.host, &f.factory.id).await.unwrap(),
+        Delivery::LeadMissing
+    );
+}
+
+/// `settle_and_stop` waits once: the Stop command it calls does not wait
+/// for the same stuck send a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_waits_for_a_stuck_send_once() {
+    let f = fx();
+    let limit = Duration::from_millis(400);
+    *f.host.runtime().send_wait_limit.lock().unwrap() = limit;
+    *f.fake.send_delay.lock().unwrap() = Duration::from_secs(5);
+    let task = f.task("t");
+    let spawn = {
+        let (host, input) = (f.host.clone(), f.spawn_input(&task));
+        tokio::spawn(async move { spawn_run_with(&host, input).await })
+    };
+    wait_until("the send", || !f.fake.sends().is_empty()).await;
+    let run = runs::list_runs_for_task(&f.db(), &task.id)
+        .unwrap()
+        .remove(0);
+    let session = run.chat_session_id.clone().expect("running");
+    // The fake's stop does what the real Stop command does first.
+    *f.fake.on_stop.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let session = session.clone();
+        Box::pin(async move { wait_for_send_with(&host, &session).await })
+    }));
+    let start = std::time::Instant::now();
+    stop_run_with(&f.host, &run.id, None).await.unwrap();
+    let took = start.elapsed();
+    assert!(took >= limit, "it waited for the send: {took:?}");
+    assert!(took < limit * 2, "waited {took:?}: twice the limit");
+    spawn.abort();
+}
+
+/// A Stop in a worker's tab holds nothing.
+#[tokio::test]
+async fn a_stop_in_a_worker_tab_does_not_hold_the_leads_wakes() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    on_user_stop_with(&f.host, &worker.chat_session_id).await;
+    assert!(!claudette::factory::lead_hold::wakes_held(&f.db(), &f.factory.id).unwrap());
+}
+
+#[test]
+fn owner_sends_and_resume_release_held_wakes() {
+    let send = include_str!("../chat/send.rs");
+    let body = between(
+        send,
+        "pub async fn send_chat_message(",
+        "let allowed_tools = tools_for_level(level);",
+    );
+    let read = body
+        .find("crate::commands::factory::orchestrator::factory_session(&db, &chat_session_id)?")
+        .unwrap();
+    let release = body
+        .find("crate::commands::factory::orchestrator::on_owner_send(")
+        .expect("send_chat_message tells the factory");
+    assert!(read < release);
+    assert!(
+        release
+            < body
+                .find("persist_user_send(&db, &prepared_user_send)?")
+                .unwrap()
+    );
+    assert!(
+        between(&body[release..], "on_owner_send(", ");")
+            .contains("prepared_user_send.user_msg.scheduled_task_id.is_some()")
+    );
+
+    let manage = include_str!("manage.rs");
+    let resume = between(manage, "pub(crate) fn resume_factory_with<", "\n}\n");
+    let released = resume
+        .find("claudette::factory::lead_hold::release_wakes(&db, &factory, \"resume\")")
+        .expect("resume releases held wakes");
+    assert!(released < resume.find("host.wake_lead(factory_id);").unwrap());
+}
+
+/// The Stop command waits for an orchestrator send before it reads what to
+/// stop (its snapshot would otherwise miss the agent being started).
+#[test]
+fn the_stop_command_waits_for_a_starting_send_before_its_snapshot() {
+    let lifecycle = include_str!("../chat/lifecycle.rs");
+    let stop = between(
+        lifecycle,
+        "pub async fn stop_agent(",
+        "pub async fn reset_agent_session(",
+    );
+    let wait = stop
+        .find(
+            "crate::commands::factory::orchestrator::wait_for_send(&app, &chat_session_id).await;",
+        )
+        .expect("stop_agent waits for a factory send");
+    assert!(wait < stop.find("take_stop_snapshot(session)").unwrap());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_concurrent_spawns_for_one_task_create_one_run_and_one_workspace() {
     let f = fx();
@@ -1017,11 +1454,21 @@ async fn the_leads_turn_end_never_settles_its_run_and_delivers_the_wake() {
     settle_wakes().await;
     assert!(f.lead_sends().is_empty(), "the lead was mid-turn");
 
-    f.fake.set_idle(&f.lead_session);
+    // The lead stays busy until after the Stop, so no delivery the turn
+    // ends enqueue can beat it.
     for end in [OK, TurnEnd::default()] {
         on_turn_end_with(&f.host, &f.lead_session, end).await;
     }
+    // A Stop in the lead tab never settles its run; since T14a item 5 it
+    // holds the wake until the owner writes to the lead.
     on_user_stop_with(&f.host, &f.lead_session).await;
+    f.fake.set_idle(&f.lead_session);
+    wake::enqueue_with(&f.host, &f.factory.id);
+    settle_wakes().await;
+    assert!(f.lead_sends().is_empty(), "held after the owner's Stop");
+    let info = orch::session_info(&f.db(), &f.lead_session).unwrap();
+    release_on_owner_send(&f.db(), &info, false).unwrap();
+    wake::enqueue_with(&f.host, &f.factory.id);
     wait_until("the wake", || !f.lead_sends().is_empty()).await;
     settle_wakes().await;
     assert_eq!(f.lead_sends().len(), 1);
@@ -1420,6 +1867,107 @@ fn the_background_wake_turn_reports_its_end_after_clearing_the_wake_flags() {
         .find("factory_turn.finish(&app, &chat_session_id);")
         .unwrap();
     assert!(cleared < finish);
+}
+
+#[test]
+fn remote_control_turns_report_their_end_to_the_factory() {
+    let rc = include_str!("../chat/remote_control.rs");
+    let monitor = between(
+        rc,
+        "async fn ensure_remote_control_monitor(",
+        "enum RemoteMonitorTurnGate",
+    );
+    // One observer per remote turn, made when the remote turn starts, so a
+    // local turn on the same process (reported by `send.rs`) is never
+    // reported twice.
+    let started = monitor.find("remote_turn_active = true;").unwrap();
+    let made = monitor
+        .find("factory_turn = Some(TurnObserver::default());")
+        .unwrap();
+    assert!(started < made);
+    // Every event of the turn is observed before it is forwarded.
+    let observe = monitor.find("turn.observe(&event);").unwrap();
+    let forward = monitor
+        .find("emit_agent_stream(&app, &workspace_id, &chat_session_id, event);\n\n")
+        .unwrap();
+    assert!(observe < forward);
+    // Each block takes the observer AND reports through it.
+    let finish = "if let Some(turn) = factory_turn.take() {\n";
+    let call = "turn.finish(&app, &chat_session_id);";
+    assert_eq!(
+        monitor.matches(finish).count(),
+        3,
+        "on Result, on exit, and when the stream closes"
+    );
+    let mut rest = monitor;
+    while let Some(at) = rest.find(finish) {
+        let block = &between(&rest[at..], finish, "}")[finish.len()..];
+        assert_eq!(block.trim(), call, "the block finishes the turn: {block:?}");
+        rest = &rest[at + finish.len()..];
+    }
+    let closed = between(monitor, "// The stream closed mid remote turn", "});");
+    assert!(closed.contains(finish));
+    // On Result: after `active_pid` is cleared, so the session reads idle.
+    let done = between(monitor, "if is_done {", "remote_turn_active = false;");
+    let cleared = done.find("session.active_pid = None;").unwrap();
+    assert!(cleared < done.find(finish).expect("finished at the turn's end"));
+    // A process that dies mid-turn ends the turn too.
+    let exited = between(
+        monitor,
+        "if let AgentEvent::ProcessExited(_) = &event {",
+        "break;",
+    );
+    assert!(exited.contains(finish));
+    assert!(
+        exited.find("clear_monitor_on_exit").unwrap() < exited.find(finish).unwrap(),
+        "after the exit clears the session's pid"
+    );
+}
+
+/// Sends and stops that are not the owner's run in the not-the-owner scope
+/// at every entry: the dispatch path (scheduler, Monitor, factory sends),
+/// agent-shell IPC sends and stops (caller hint), and the orchestrator's
+/// own stops.
+#[test]
+fn every_non_owner_entry_is_scoped() {
+    let flat = |s: &str| s.split_whitespace().collect::<String>();
+    let sched = flat(include_str!("../scheduling.rs"));
+    assert!(sched.contains(&flat(
+        "let result = crate::commands::factory::orchestrator::not_the_owner(
+            crate::commands::chat::send::send_chat_message("
+    )));
+    let ipc = flat(include_str!("../../ipc.rs"));
+    assert!(ipc.contains(&flat(
+        "crate::commands::factory::orchestrator::as_ipc_caller(
+            params,
+            crate::commands::chat::send::send_chat_message("
+    )));
+    assert!(ipc.contains(&flat(
+        "crate::commands::factory::orchestrator::as_ipc_caller(
+            params,
+            crate::commands::chat::lifecycle::stop_agent(chat_session_id, app.clone(), state),"
+    )));
+    let host = flat(include_str!("host.rs"));
+    assert!(host.contains(&flat(
+        "super::orchestrator::not_the_owner(crate::commands::chat::lifecycle::stop_agent("
+    )));
+}
+
+/// A standalone `claudette-server` runs its own agents, outside this app:
+/// a factory run whose turns run there has no live agent here, so the
+/// supervisor settles it `session_gone` on its next tick (documented).
+#[tokio::test]
+async fn a_run_whose_agent_is_not_live_in_the_app_is_settled_by_the_tick() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    f.fake.live.lock().unwrap().remove(&worker.chat_session_id);
+    supervisor::tick(&f.host, chrono::Utc::now() + chrono::Duration::seconds(1)).await;
+    let run = f.run(&worker.run.id);
+    assert_eq!(
+        (run.status, run.error.as_deref()),
+        (RunStatus::Failed, Some(runs::SESSION_GONE))
+    );
+    assert_eq!(f.leases(), 0);
 }
 
 #[test]
@@ -2493,6 +3041,63 @@ async fn the_group_is_sealed_at_full_size_before_any_member_spawns() {
         Some(2),
         "sealed with both members before the first send"
     );
+}
+
+/// D35 for a single-agent review role: a second round while the first
+/// reviewer's run is unsettled is refused; once it settles, allowed.
+#[tokio::test]
+async fn a_second_single_agent_review_while_one_runs_is_refused() {
+    let f = fx();
+    let (task, _worker) = ready_for_review(&f).await;
+    let first = review(&f, &task).await.unwrap();
+    assert_eq!(first.len(), 1, "the default recipe reviews with one agent");
+    assert_eq!(
+        review(&f, &task).await.unwrap_err().code,
+        codes::REVIEW_IN_PROGRESS
+    );
+    assert_eq!(runs_of(&f, RoleKind::Review).len(), 1, "nothing planned");
+    submit_report_with(&f.host, &first[0].chat_session_id, changes_requested()).unwrap();
+    // A fix round would follow; a new review after the first settled is not
+    // refused for being in progress.
+    let again = review(&f, &task).await;
+    assert!(
+        again
+            .as_ref()
+            .err()
+            .is_none_or(|e| e.code != codes::REVIEW_IN_PROGRESS),
+        "{again:?}"
+    );
+}
+
+/// Two single-agent rounds racing past the first check plan one run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn racing_single_agent_reviews_start_one_round() {
+    let f = fx();
+    let (task, _worker) = ready_for_review(&f).await;
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let (host, barrier) = (f.host.clone(), barrier.clone());
+            let input = SpawnReviewInput {
+                factory_id: f.factory.id.clone(),
+                task_id: task.id.clone(),
+                ..Default::default()
+            };
+            tokio::spawn(async move {
+                barrier.wait().await;
+                spawn_review_with(&host, input).await
+            })
+        })
+        .collect();
+    let mut ok = 0;
+    for h in handles {
+        match h.await.unwrap() {
+            Ok(_) => ok += 1,
+            Err(e) => assert_eq!(e.code, codes::REVIEW_IN_PROGRESS),
+        }
+    }
+    assert_eq!(ok, 1);
+    assert_eq!(runs_of(&f, RoleKind::Review).len(), 1);
 }
 
 #[tokio::test]

@@ -26,6 +26,7 @@ use claudette::model::TaskStage;
 use claudette::rpc::RpcResponse;
 
 use super::host::{Host, TauriHost as RunHost};
+use super::insights;
 use super::lead_ops::{self, LinkInput};
 use super::manage::{
     self, CmdResult, CommandError, CreateFactoryInput, FactoryHost as ManageHost,
@@ -66,6 +67,9 @@ pub(crate) const METHODS: &[&str] = &[
     "factory_lesson_record",
     "factory_events",
     "factory_usage",
+    "factory_task_request_changes",
+    "factory_insights",
+    "factory_overview",
 ];
 
 /// One parsed factory method call.
@@ -166,6 +170,19 @@ pub(crate) enum Call {
     Usage {
         factory_id: String,
     },
+    /// The owner asks for changes to a task awaiting approval (D38).
+    TaskRequestChanges {
+        factory_id: String,
+        task_id: String,
+        note: String,
+    },
+    Insights {
+        factory_id: String,
+    },
+    /// `since`: RFC 3339; `None` is the app's local midnight today.
+    Overview {
+        since: Option<String>,
+    },
 }
 
 impl Call {
@@ -201,6 +218,9 @@ impl Call {
             Self::LessonRecord { .. } => "factory_lesson_record",
             Self::Events { .. } => "factory_events",
             Self::Usage { .. } => "factory_usage",
+            Self::TaskRequestChanges { .. } => "factory_task_request_changes",
+            Self::Insights { .. } => "factory_insights",
+            Self::Overview { .. } => "factory_overview",
         }
     }
 }
@@ -254,11 +274,15 @@ pub(crate) const OWNER_ONLY_MESSAGE: &str =
     "this action is the owner's; ask them in the factory's owner actions";
 
 /// Whether this call is the owner's to make (D34): marking an owner action
-/// done, moving a task to `done`, completing or archiving the factory, and
-/// changing its budget, worker limit, permissions or recipe.
+/// done, asking for changes to a task awaiting approval, moving a task to
+/// `done`, completing or archiving the factory, and changing its budget,
+/// worker limit, permissions or recipe.
 pub(crate) fn owner_only(method: &str, p: &Value) -> bool {
     match method {
-        "factory_owner_action_complete" | "factory_complete" | "factory_archive" => true,
+        "factory_owner_action_complete"
+        | "factory_task_request_changes"
+        | "factory_complete"
+        | "factory_archive" => true,
         "factory_task_move" => p.get("to").and_then(Value::as_str) == Some("done"),
         "factory_update_settings" => ["budget_usd", "max_workers", "permissions", "recipe"]
             .iter()
@@ -374,6 +398,17 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
             },
             "factory_usage" => Call::Usage {
                 factory_id: id("factory_id")?,
+            },
+            "factory_task_request_changes" => Call::TaskRequestChanges {
+                factory_id: id("factory_id")?,
+                task_id: id("task_id")?,
+                note: id("note")?,
+            },
+            "factory_insights" => Call::Insights {
+                factory_id: id("factory_id")?,
+            },
+            "factory_overview" => Call::Overview {
+                since: opt(p, "since")?,
             },
             _ => unreachable!("checked against METHODS"),
         })
@@ -532,7 +567,34 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
         Call::Usage { factory_id } => {
             to_json(manage::get_factory_usage_in(&open(mh)?, &factory_id))
         }
+        Call::TaskRequestChanges {
+            factory_id,
+            task_id,
+            note,
+        } => to_json(insights::request_factory_task_changes_with(
+            mh,
+            &factory_id,
+            &task_id,
+            &note,
+        )),
+        Call::Insights { factory_id } => {
+            to_json(insights::get_factory_insights_in(&open(mh)?, &factory_id))
+        }
+        Call::Overview { since } => {
+            let since = since.unwrap_or_else(local_midnight);
+            to_json(insights::get_factories_overview_in(&open(mh)?, &since))
+        }
     }
+}
+
+/// Today's local midnight, RFC 3339: the app dashboard tile's "today".
+fn local_midnight() -> String {
+    let now = chrono::Local::now();
+    now.date_naive()
+        .and_hms_opt(0, 0, 0)
+        .and_then(|t| t.and_local_timezone(chrono::Local).earliest())
+        .unwrap_or(now)
+        .to_rfc3339()
 }
 
 /// Parse and run a factory method against `mh` and `oh`. `None` when
@@ -557,6 +619,16 @@ pub(crate) fn rpc_response(id: Value, result: CmdResult<Value>) -> RpcResponse {
     match result {
         Ok(value) => RpcResponse::ok(id, value),
         Err(e) => RpcResponse::err_with_data(id, e.message.clone(), json!(e)),
+    }
+}
+
+/// The same error for a paired remote client: `{code, message}` in `data`,
+/// the message in `message`.
+pub(crate) fn rpc_error(e: CommandError) -> claudette::rpc::RpcError {
+    claudette::rpc::RpcError {
+        code: -1,
+        message: e.message.clone(),
+        data: Some(json!(e)),
     }
 }
 

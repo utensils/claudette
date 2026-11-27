@@ -348,6 +348,54 @@ impl Database {
             .optional()
     }
 
+    /// The `data.event` key of a factory's newest `note` tagged with any of
+    /// `event_keys`, or `None` when there is none.
+    pub(crate) fn latest_factory_note_key(
+        &self,
+        factory_id: &str,
+        event_keys: &[&str],
+    ) -> rusqlite::Result<Option<String>> {
+        latest_note_key(&self.conn, factory_id, event_keys)
+    }
+
+    /// Write a `note` tagged `event_key` against `run_id`, unless the
+    /// factory's newest note among `event_keys` is already `event_key`, or
+    /// (with `only_after`) is not `only_after`. Read and write are one
+    /// transaction, so racing writers record one note. Returns the new
+    /// event, or `None`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_factory_toggle_note(
+        &self,
+        factory_id: &str,
+        run_id: &str,
+        event_keys: &[&str],
+        event_key: &str,
+        only_after: Option<&str>,
+        body: &str,
+        data: &serde_json::Value,
+    ) -> rusqlite::Result<Option<FactoryEvent>> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let latest = latest_note_key(&tx, factory_id, event_keys)?;
+            if latest.as_deref() == Some(event_key)
+                || only_after.is_some_and(|k| latest.as_deref() != Some(k))
+            {
+                return Ok(None);
+            }
+            let event = insert_event_in(
+                &tx,
+                factory_id,
+                None,
+                Some(run_id),
+                FactoryEventKind::Note,
+                body,
+                Some(&with_event(data, event_key, run_id)),
+            )?;
+            tx.commit()?;
+            Ok(Some(event))
+        })
+    }
+
     /// A factory's `note` events tagged `event_key`, oldest first.
     pub(crate) fn list_factory_notes(
         &self,
@@ -365,6 +413,23 @@ impl Database {
             stmt.query_map(params![factory_id, event_key], read_event)?,
         )
     }
+}
+
+fn latest_note_key(
+    conn: &rusqlite::Connection,
+    factory_id: &str,
+    event_keys: &[&str],
+) -> rusqlite::Result<Option<String>> {
+    let keys = serde_json::Value::from(event_keys.to_vec()).to_string();
+    conn.query_row(
+        "SELECT json_extract(data_json, '$.event') FROM factory_events
+          WHERE factory_id = ?1 AND kind = 'note'
+            AND json_extract(data_json, '$.event') IN (SELECT value FROM json_each(?2))
+          ORDER BY id DESC LIMIT 1",
+        params![factory_id, keys],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 /// `data` (an object, or nothing) with `event` and `run_id` set.

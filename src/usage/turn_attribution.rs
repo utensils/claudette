@@ -238,6 +238,30 @@ impl TurnUsageRecorder {
         }
     }
 
+    /// One stream event, in a loop that persists assistant messages: note
+    /// the event and the loop's last persisted message, and on `Result`
+    /// open the database and write the turn's row. Call at the end of each
+    /// event's handling, after the loop's own message and cost writes.
+    pub fn record_event(
+        &mut self,
+        db_path: &std::path::Path,
+        event: &AgentEvent,
+        last_assistant_message_id: Option<&str>,
+    ) -> Result<Option<TurnUsage>, String> {
+        self.observe_event(event);
+        self.observe(last_assistant_message_id);
+        if !matches!(event, AgentEvent::Stream(StreamEvent::Result { .. })) {
+            return Ok(None);
+        }
+        match Database::open(db_path) {
+            Ok(db) => self.finish_turn(&db, event).map_err(|e| e.to_string()),
+            Err(e) => {
+                self.discard_turn();
+                Err(e.to_string())
+            }
+        }
+    }
+
     /// Forget the current turn without writing (the database was not
     /// reachable). The next turn starts clean.
     pub fn discard_turn(&mut self) {
@@ -364,6 +388,46 @@ mod tests {
             duration_ms: Some(900),
             usage,
         })
+    }
+
+    #[test]
+    fn record_event_writes_the_row_on_result_only_and_survives_a_missing_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claudette.db");
+        insert_message(&Database::open(&path).unwrap(), "m1", None);
+        let mut c = ctx(Some(AgentBackendKind::Anthropic), None);
+        c.harness = AgentBackendRuntimeHarness::ClaudeCode;
+        let mut rec = TurnUsageRecorder::new(c);
+        let stderr = AgentEvent::Stderr("x".into());
+        assert_eq!(rec.record_event(&path, &stderr, Some("m1")), Ok(None));
+        let row = rec
+            .record_event(&path, &result(Some(0.5), Some(usage(10, 5))), Some("m1"))
+            .unwrap()
+            .expect("written on Result");
+        assert_eq!((row.message_id.as_str(), row.cost_usd), ("m1", Some(0.5)));
+        assert!(
+            Database::open(&path)
+                .unwrap()
+                .get_turn_usage("m1")
+                .unwrap()
+                .is_some()
+        );
+
+        // An unreachable database is an error and forgets the turn: the
+        // next Result does not write it late.
+        insert_message(&Database::open(&path).unwrap(), "m2", None);
+        let not_a_dir = dir.path().join("plain-file");
+        std::fs::write(&not_a_dir, b"x").unwrap();
+        let bad = not_a_dir.join("claudette.db");
+        rec.record_event(&bad, &stderr, Some("m2")).unwrap();
+        assert!(
+            rec.record_event(&bad, &result(None, None), Some("m2"))
+                .is_err()
+        );
+        assert_eq!(
+            rec.record_event(&path, &result(None, None), Some("m2")),
+            Ok(None)
+        );
     }
 
     fn db_with_message(id: &str) -> Database {

@@ -165,4 +165,8 @@ pub struct FactoryStatusSnapshot {
     /// The most recent decisions, oldest first.
     pub recent_decisions: Vec<EventLine>,
     pub spend: SpawnDecision,
+    /// The owner stopped the lead; wakes wait until the owner messages the
+    /// lead or resumes the factory ("Lead stopped by you; wakes held").
+    #[serde(default)]
+    pub lead_wakes_held: bool,
 }

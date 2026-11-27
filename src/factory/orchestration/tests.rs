@@ -466,6 +466,55 @@ fn a_reviewer_session_is_capped_at_review_for_every_send() {
     );
 }
 
+/// The one decision every send path uses, the standalone server included.
+#[test]
+fn every_send_path_gets_the_capped_level_from_one_read() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let worker = running(&db, &f, &t, RoleKind::Implement);
+    settle_run(&db, &worker.id, RunOutcome::TimedOut).unwrap();
+    let review = plan_run(&db, plan(&f, Some(&t), RoleKind::Review)).unwrap();
+    mark_running(&db, &review.id, "w1", "review-session").unwrap();
+
+    for requested in [None, Some("full"), Some("standard")] {
+        assert_eq!(
+            send_level(&db, "review-session", requested).unwrap(),
+            "review"
+        );
+    }
+    assert_eq!(
+        send_level(&db, "review-session", Some("readonly")).unwrap(),
+        "readonly"
+    );
+    assert_eq!(send_level(&db, "plain", None).unwrap(), "full");
+    assert_eq!(
+        send_level(&db, "plain", Some("standard")).unwrap(),
+        "standard"
+    );
+}
+
+#[test]
+fn a_reviewer_session_may_not_schedule_and_others_may() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let worker = running(&db, &f, &t, RoleKind::Implement);
+    settle_run(&db, &worker.id, RunOutcome::TimedOut).unwrap();
+    let review = plan_run(&db, plan(&f, Some(&t), RoleKind::Review)).unwrap();
+    mark_running(&db, &review.id, "w1", "review-session").unwrap();
+    assert_eq!(
+        scheduling_refusal(&db, "review-session").unwrap(),
+        Some(SCHEDULING_REFUSED)
+    );
+    // Still refused after the review settles, like the level cap.
+    settle_run(&db, &review.id, RunOutcome::TimedOut).unwrap();
+    assert!(scheduling_refusal(&db, "review-session").unwrap().is_some());
+    assert_eq!(
+        scheduling_refusal(&db, &format!("s-{}", worker.id)).unwrap(),
+        None
+    );
+    assert_eq!(scheduling_refusal(&db, "plain").unwrap(), None);
+}
+
 #[test]
 fn review_roles_never_run_above_review() {
     for kind in [RoleKind::Review, RoleKind::MergeReview] {

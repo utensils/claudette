@@ -348,7 +348,9 @@ pub(super) async fn start_and_send(
     Ok(started)
 }
 
-/// Send into a run's session if the run is still unsettled.
+/// Send into a run's session if the run is still unsettled. The session's
+/// send lock is held from the check until the send returns, so a stop that
+/// settles the run meanwhile waits for the agent to start, then stops it.
 pub(super) async fn send_checked(
     host: &Host,
     run: &FactoryRun,
@@ -356,6 +358,8 @@ pub(super) async fn send_checked(
     prompt: &str,
     spec: &SendSpec,
 ) -> OrchResult<()> {
+    let lock = host.runtime().send_lock(chat_session_id);
+    let _sending = lock.lock().await;
     let current = runs::get_run(&open(host)?, &run.id)?;
     if !matches!(
         current.status,
@@ -368,7 +372,7 @@ pub(super) async fn send_checked(
         }
         .into());
     }
-    host.send_prompt(chat_session_id, prompt, spec)
+    not_the_owner(host.send_prompt(chat_session_id, prompt, spec))
         .await
         .map_err(|e| OrchestratorError::new(codes::SEND_FAILED, e))
 }
@@ -840,8 +844,14 @@ pub(super) async fn settle_and_stop(
         runs::settle_run(&db, run_id, outcome)?
     };
     if result.newly_settled {
+        // A send that passed its check before the settle may be starting
+        // the agent: wait for it, or the stop finds nothing to stop. Not
+        // held across the stop, which re-enters through the Stop command.
+        if let Some(session) = result.run.chat_session_id.as_deref() {
+            host.runtime().wait_for_send(session).await;
+        }
         if let Some(session) = result.run.chat_session_id.as_deref()
-            && let Err(e) = host.stop_agent(session).await
+            && let Err(e) = SEND_WAITED.scope((), host.stop_agent(session)).await
         {
             tracing::warn!(
                 target: "claudette::factory",
@@ -1015,6 +1025,27 @@ pub(crate) async fn on_attention_with(host: &Host, chat_session_id: &str) {
     }
 }
 
+/// Called from the Stop command before it reads what to stop: an
+/// orchestrator send that is starting the session's agent finishes first,
+/// so the Stop sees the agent and stops it.
+pub(crate) async fn wait_for_send(app: &AppHandle, chat_session_id: &str) {
+    wait_for_send_with(&TauriHost::for_app(app), chat_session_id).await;
+}
+
+tokio::task_local! {
+    /// Set while [`settle_and_stop`] stops an agent it already waited for,
+    /// so the Stop command does not wait a second time.
+    static SEND_WAITED: ();
+}
+
+/// [`wait_for_send`] on a host: at most one bounded wait per stop.
+pub(crate) async fn wait_for_send_with(host: &Host, chat_session_id: &str) {
+    if SEND_WAITED.try_with(|_| ()).is_ok() {
+        return;
+    }
+    host.runtime().wait_for_send(chat_session_id).await;
+}
+
 /// Called from the Stop command before it interrupts the agent, so the
 /// run settles `stopped` before the turn end the stop causes arrives.
 pub(crate) async fn on_user_stop(app: &AppHandle, chat_session_id: &str) {
@@ -1022,11 +1053,137 @@ pub(crate) async fn on_user_stop(app: &AppHandle, chat_session_id: &str) {
 }
 
 pub(crate) async fn on_user_stop_with(host: &Host, chat_session_id: &str) {
+    hold_lead_wakes(host, chat_session_id);
     let stopped = TurnEnd {
         stopped_by_user: true,
         ..Default::default()
     };
     on_turn_end_with(host, chat_session_id, stopped).await;
+}
+
+tokio::task_local! {
+    /// Set while a send or stop that is not the owner's own runs: one the
+    /// app makes (scheduler, Monitor, the factory's wake and reminders),
+    /// or one from an agent's shell (the D34 caller hint).
+    static NOT_THE_OWNER: ();
+}
+
+/// Run `fut` (a send or a stop) as not the owner's: it neither releases
+/// nor starts a hold on the lead's wakes. Every `dispatch_prompt_with`
+/// send and the orchestrator's own stops run inside it.
+pub(crate) async fn not_the_owner<F: std::future::Future>(fut: F) -> F::Output {
+    NOT_THE_OWNER.scope((), fut).await
+}
+
+/// [`not_the_owner`] for an IPC call that carries the D34 caller hint
+/// (`caller_session_id`, set by the CLI in an agent's shell); without it,
+/// the call is the owner's (their terminal or paired device).
+pub(crate) async fn as_ipc_caller<F: std::future::Future>(
+    params: &serde_json::Value,
+    fut: F,
+) -> F::Output {
+    let from_an_agent = params
+        .get(super::ipc::CALLER_PARAM)
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    if from_an_agent {
+        not_the_owner(fut).await
+    } else {
+        fut.await
+    }
+}
+
+/// Whether the send or stop running now is the owner's own.
+pub(crate) fn by_the_owner() -> bool {
+    NOT_THE_OWNER.try_with(|_| ()).is_err()
+}
+
+/// A Stop in a lead's session holds the factory's wakes until the owner
+/// next messages the lead or resumes the factory (`lead_hold`). Other
+/// sessions, and a factory that has ended, are left alone. Errors are
+/// logged: a Stop never fails for this.
+fn hold_lead_wakes(host: &Host, chat_session_id: &str) {
+    if !by_the_owner() {
+        return;
+    }
+    let held = open(host).and_then(|db| {
+        let Some(factory) = lead_factory(&db, chat_session_id)? else {
+            return Ok(None);
+        };
+        Ok(claudette::factory::lead_hold::hold_wakes(&db, &factory)?.then_some(factory.id))
+    });
+    match held {
+        Ok(Some(factory_id)) => host.emit_factory_updated(&factory_id),
+        Ok(None) => {}
+        Err(e) => tracing::warn!(
+            target: "claudette::factory",
+            chat_session_id = %chat_session_id,
+            error = %e,
+            "could not hold the lead's wakes after a stop"
+        ),
+    }
+}
+
+/// The active or paused factory whose lead runs in `chat_session_id`.
+fn lead_factory(db: &Database, chat_session_id: &str) -> OrchResult<Option<Factory>> {
+    let info = db_ok(orch::session_info(db, chat_session_id))?;
+    lead_factory_of(db, &info)
+}
+
+fn lead_factory_of(db: &Database, info: &orch::SessionFactoryInfo) -> OrchResult<Option<Factory>> {
+    let Some(run) = info
+        .active_run
+        .as_ref()
+        .filter(|r| r.role_kind == RoleKind::Lead)
+    else {
+        return Ok(None);
+    };
+    let factory = fstate::get_factory(db, &run.factory_id)?;
+    Ok(matches!(
+        factory.status,
+        claudette::model::FactoryStatus::Active | claudette::model::FactoryStatus::Paused
+    )
+    .then_some(factory))
+}
+
+/// The owner sent a message in a session: if it is a lead whose wakes are
+/// held, release them. A scheduled prompt (one the lead set itself) is not
+/// the owner. Uses the factory read `send_chat_message` already made, so an
+/// ordinary session costs nothing more. Never fails the send.
+pub(crate) fn on_owner_send(
+    app: &AppHandle,
+    db: &Database,
+    info: &orch::SessionFactoryInfo,
+    scheduled: bool,
+) {
+    match release_on_owner_send(db, info, scheduled) {
+        Ok(Some(factory_id)) => TauriHost::for_app(app).emit_factory_updated(&factory_id),
+        Ok(None) => {}
+        Err(e) => tracing::warn!(
+            target: "claudette::factory",
+            error = %e,
+            "could not release the lead's held wakes"
+        ),
+    }
+}
+
+/// [`on_owner_send`]'s decision: the factory whose held wakes were
+/// released, if any.
+pub(crate) fn release_on_owner_send(
+    db: &Database,
+    info: &orch::SessionFactoryInfo,
+    scheduled: bool,
+) -> OrchResult<Option<String>> {
+    if scheduled || !by_the_owner() {
+        return Ok(None);
+    }
+    let Some(factory) = lead_factory_of(db, info)? else {
+        return Ok(None);
+    };
+    Ok(
+        claudette::factory::lead_hold::release_wakes(db, &factory, "message")?
+            .then_some(factory.id),
+    )
 }
 
 /// Watches one chat turn's events and calls [`on_turn_end`] once when the
@@ -1096,10 +1253,7 @@ pub(crate) fn effective_level<'a>(
     info: &orch::SessionFactoryInfo,
     requested: Option<&'a str>,
 ) -> &'a str {
-    match info.level_cap(requested) {
-        Some(capped) => capped,
-        None => requested.unwrap_or("full"),
-    }
+    info.effective_level(requested)
 }
 
 /// [`effective_level`] for a send that does not go through
@@ -1113,6 +1267,32 @@ pub(crate) fn session_level(
     let db = Database::open(db_path).map_err(|e| e.to_string())?;
     let info = factory_session(&db, chat_session_id)?;
     Ok(effective_level(&info, requested).to_string())
+}
+
+/// The error for an agent's scheduling tool call (`ScheduleWakeup`,
+/// `Cron*`) in a reviewer's session, or `None` to handle it. Any other
+/// payload is `None`. A failed read refuses (fail closed, like the cap).
+pub(crate) fn scheduling_refusal(
+    payload: &claudette::agent_mcp::protocol::BridgePayload,
+    db_path: &Path,
+    chat_session_id: &str,
+) -> Option<String> {
+    use claudette::agent_mcp::protocol::BridgePayload as P;
+    if !matches!(
+        payload,
+        P::ScheduleWakeup { .. } | P::CronCreate { .. } | P::CronList | P::CronDelete { .. }
+    ) {
+        return None;
+    }
+    match Database::open(db_path)
+        .map_err(FactoryError::from)
+        .and_then(|db| orch::scheduling_refusal(&db, chat_session_id))
+    {
+        Ok(refusal) => refusal.map(String::from),
+        Err(e) => Some(format!(
+            "could not check whether this session may schedule: {e}"
+        )),
+    }
 }
 
 /// The per-session `CLAUDETTE_*` variables for an agent spawned in

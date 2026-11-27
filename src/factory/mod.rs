@@ -20,6 +20,7 @@
 //!   the lead's wake batch, for the desktop run orchestrator.
 //! - [`usage`]: spend and tokens by role and by task.
 //! - [`lead`]: ending a factory together with its lead run.
+//! - [`lead_hold`]: holding the lead's wakes after the owner stops it.
 //! - [`review_merge`]: review groups (several reviewers) and their merge run.
 //! - [`approval`]: whether the owner approved a task (D32).
 //! - [`owner_review`]: the owner's "request changes" note on a task
@@ -33,6 +34,7 @@ mod error;
 pub mod insights;
 pub mod journal;
 pub mod lead;
+pub mod lead_hold;
 pub mod leases;
 pub mod orchestration;
 pub(crate) mod outcome;

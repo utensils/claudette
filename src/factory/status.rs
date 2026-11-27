@@ -270,7 +270,13 @@ pub fn factory_status_at(
     let spend = db
         .factory_spawn_decision(factory_id)?
         .ok_or_else(|| FactoryError::not_found("factory", factory_id))?;
+    // An ended factory sends no wakes, so none is held.
+    let lead_wakes_held = matches!(
+        factory.status,
+        crate::model::FactoryStatus::Active | crate::model::FactoryStatus::Paused
+    ) && super::lead_hold::wakes_held(db, &factory.id)?;
     Ok(FactoryStatusSnapshot {
+        lead_wakes_held,
         factory_id: factory.id,
         name: factory.name,
         status: factory.status,

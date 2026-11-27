@@ -168,21 +168,14 @@ pub(crate) enum BackendCheck {
     Error(String),
 }
 
-/// Sort a backend-resolution error into a definite cause or a transient
-/// one, by the messages `agent_backends` produces for definite causes.
-pub(crate) fn classify_backend_error(message: &str) -> BackendCheck {
-    const DEFINITE: &[&str] = &[
-        "Unknown backend",
-        "is disabled",
-        "requires an API key",
-        "was not reported by the",
-    ];
-    if DEFINITE.iter().any(|d| message.contains(d)) {
-        BackendCheck::Unavailable(message.to_string())
-    } else {
-        BackendCheck::Error(message.to_string())
-    }
-}
+#[path = "backend_check.rs"]
+mod backend_check;
+pub(crate) use backend_check::classify_backend_error;
+
+/// How long a stop waits for a send that is starting the agent. A send
+/// returns once the turn starts; environment setup (direnv, nix) can take a
+/// while, but not this long.
+pub(crate) const SEND_WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// How long the wake waits for more items before messaging the lead.
 pub(crate) const WAKE_DEBOUNCE: Duration = Duration::from_secs(3);
@@ -196,6 +189,12 @@ pub(crate) struct FactoryRuntime {
     /// One lock per session with a factory run, held while a turn end is
     /// acted on, so two stream loops ending on one result act in turn.
     turn_ends: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// One lock per session the orchestrator sends into, held from the
+    /// run's status check until the send returns, so a stop can wait out
+    /// a send that is starting the agent.
+    sends: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// How long a stop waits for a send before it goes ahead anyway.
+    pub send_wait_limit: Mutex<Duration>,
 }
 
 impl FactoryRuntime {
@@ -205,6 +204,43 @@ impl FactoryRuntime {
             wake: Default::default(),
             wake_debounce,
             turn_ends: Mutex::default(),
+            sends: Mutex::default(),
+            send_wait_limit: Mutex::new(SEND_WAIT_LIMIT),
+        }
+    }
+
+    /// The send lock of a session, made on first use.
+    pub fn send_lock(&self, chat_session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.sends
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(chat_session_id.to_string())
+            .or_default()
+            .clone()
+    }
+
+    /// Return once no orchestrator send into the session is in flight, or
+    /// after [`Self::send_wait_limit`] (a stuck send must not hold up the
+    /// supervisor or a Stop for long; the stop then goes ahead as before).
+    /// A session never sent into has no lock and does not wait.
+    pub async fn wait_for_send(&self, chat_session_id: &str) {
+        let lock = self
+            .sends
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(chat_session_id)
+            .cloned();
+        let Some(lock) = lock else { return };
+        let limit = *self
+            .send_wait_limit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if tokio::time::timeout(limit, lock.lock()).await.is_err() {
+            tracing::warn!(
+                target: "claudette::factory",
+                chat_session_id = %chat_session_id,
+                "a send into this session is still starting; stopping without waiting"
+            );
         }
     }
 
@@ -319,11 +355,12 @@ impl FactoryHost for TauriHost {
     }
 
     async fn stop_agent(&self, chat_session_id: &str) -> Result<(), String> {
-        crate::commands::chat::lifecycle::stop_agent(
+        // The orchestrator's own stop: never the owner's Stop.
+        super::orchestrator::not_the_owner(crate::commands::chat::lifecycle::stop_agent(
             chat_session_id.to_string(),
             self.app.clone(),
             self.app.state::<AppState>(),
-        )
+        ))
         .await
     }
 
@@ -377,11 +414,15 @@ impl FactoryHost for TauriHost {
             agent.backend_id.as_deref(),
             agent.model.as_deref(),
         );
-        drop(db);
         let (backend_id, model) = match resolved {
             Ok(v) => v,
             Err(e) => return classify_backend_error(&e),
         };
+        let named_kind = agent
+            .backend_id
+            .as_deref()
+            .and_then(|id| crate::commands::agent_backends::backend_kind_for_id(&db, id));
+        drop(db);
         let state = self.app.state::<AppState>();
         match crate::commands::agent_backends::resolve_backend_runtime(
             &state,
@@ -390,7 +431,9 @@ impl FactoryHost for TauriHost {
         )
         .await
         {
-            Ok(_) => BackendCheck::Usable,
+            Ok(runtime) => {
+                backend_check::check_resolved(agent.backend_id.as_deref(), named_kind, &runtime)
+            }
             Err(e) => classify_backend_error(&e),
         }
     }
@@ -523,31 +566,6 @@ mod tests {
             "flags.",
         );
         assert_eq!(got, ["skip_setup", "preserve_supplied_name"]);
-    }
-
-    #[test]
-    fn only_definite_backend_errors_allow_a_fallback() {
-        for definite in [
-            "Unknown backend `x`",
-            "Backend `Codex` is disabled",
-            "Codex is disabled. Enable Settings → Models → Codex to use native Codex.",
-            "OpenAI API backend requires an API key in Settings → Models",
-            "Selected model `m` was not reported by the X backend. Refresh models.",
-        ] {
-            assert!(
-                matches!(
-                    classify_backend_error(definite),
-                    BackendCheck::Unavailable(_)
-                ),
-                "{definite}"
-            );
-        }
-        for transient in ["database is locked", "model discovery failed: timeout", ""] {
-            assert!(
-                matches!(classify_backend_error(transient), BackendCheck::Error(_)),
-                "{transient}"
-            );
-        }
     }
 
     #[test]
