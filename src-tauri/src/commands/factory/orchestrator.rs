@@ -1,2 +1,1119 @@
-//! Factory orchestration commands: creating factories and tasks, spawning
-//! and resuming runs, and emitting `factory-updated`. Added by later tasks.
+//! Run orchestration: spawning worker runs, fix rounds, reports, stops, and
+//! what a chat turn end means for a factory run. Reviews are in `review.rs`,
+//! waking the lead in `wake.rs`, the periodic checks in `supervisor.rs`.
+//!
+//! Every public operation has an `&AppHandle` form (for the MCP tools and
+//! the IPC/CLI) and a `*_with(&Host, ..)` form the tests drive with a fake
+//! host. Policy lives in `claudette::factory`; this module sequences the
+//! core calls around workspace, session and send side effects.
+//!
+//! A spawn, in order: validate and render the prompt (nothing created yet),
+//! `plan_run` (leases, gate, stage move), create the workspace or session,
+//! `mark_running`, send. From `plan_run` until the send returns the run id
+//! is in the runtime's spawning set, which `reconcile` leaves alone. Any
+//! failure after `plan_run` settles the run `failed` (which releases its
+//! leases) and leaves whatever was created for inspection.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+
+use claudette::agent::{AgentEvent, StreamEvent};
+use claudette::db::Database;
+use claudette::factory::orchestration::{self as orch, TurnEnd, TurnEndAction};
+use claudette::factory::recipe::{self, PromptVars, ResolvedRole};
+use claudette::factory::runs::{self, PlanRun, RunOutcome, SettleResult};
+use claudette::factory::{FactoryError, state as fstate};
+use claudette::model::{
+    BlockingFinding, Factory, FactoryRun, FactoryTask, PromptSource, RecipeAgent, RoleKind,
+    RunStatus, SessionStatus,
+};
+
+use super::host::{FactoryRuntime, Host, SendSpec, TauriHost};
+use super::wake;
+
+// ----- errors -----
+
+/// Error codes the orchestrator adds to [`FactoryError`]'s. Every error a
+/// caller sees is `{code, message}` with a code from one of the two lists.
+pub(crate) mod codes {
+    /// The role's prompt names an unknown skill, command or builtin (D15).
+    pub const PROMPT_INVALID: &str = "prompt_invalid";
+    /// The role is not of the kind the operation spawns.
+    pub const WRONG_ROLE_KIND: &str = "wrong_role_kind";
+    /// Creating the worker workspace failed.
+    pub const WORKSPACE_CREATE_FAILED: &str = "workspace_create_failed";
+    /// Creating a chat session failed.
+    pub const SESSION_CREATE_FAILED: &str = "session_create_failed";
+    /// Sending the prompt into the session failed.
+    pub const SEND_FAILED: &str = "send_failed";
+    /// The session has no unsettled factory run.
+    pub const NO_ACTIVE_RUN: &str = "no_active_run";
+    /// The task has no usable workspace (none, archived, or no worktree).
+    pub const NO_WORKSPACE: &str = "no_workspace";
+    /// The run to resume is not settled yet.
+    pub const PARENT_NOT_SETTLED: &str = "parent_not_settled";
+
+    /// Every code above, for callers that document or match them (T9, T10).
+    #[allow(dead_code)]
+    pub const ALL: &[&str] = &[
+        PROMPT_INVALID,
+        WRONG_ROLE_KIND,
+        WORKSPACE_CREATE_FAILED,
+        SESSION_CREATE_FAILED,
+        SEND_FAILED,
+        NO_ACTIVE_RUN,
+        NO_WORKSPACE,
+        PARENT_NOT_SETTLED,
+    ];
+}
+
+/// An orchestration error: a stable code (from [`FactoryError::CODES`] or
+/// [`codes::ALL`]) and a message for people.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct OrchestratorError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl OrchestratorError {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for OrchestratorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
+impl From<FactoryError> for OrchestratorError {
+    fn from(e: FactoryError) -> Self {
+        let body = e.to_body();
+        Self {
+            code: body.code,
+            message: body.message,
+        }
+    }
+}
+
+pub(crate) type OrchResult<T> = Result<T, OrchestratorError>;
+
+/// Lift a raw `Database` result (a `rusqlite` error) into an orchestrator
+/// error with the core's `db` code.
+pub(super) fn db_ok<T, E: Into<FactoryError>>(result: Result<T, E>) -> OrchResult<T> {
+    result.map_err(|e| e.into().into())
+}
+
+pub(super) fn repository_not_found(id: &str) -> OrchestratorError {
+    FactoryError::NotFound {
+        what: "repository",
+        id: id.to_string(),
+    }
+    .into()
+}
+
+// ----- inputs and outputs -----
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct SpawnRunInput {
+    pub factory_id: String,
+    pub task_id: String,
+    pub role_id: String,
+    pub choice_reason: Option<String>,
+    pub risks: Vec<String>,
+    pub decided: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct ResumeRunInput {
+    pub run_id: String,
+    pub blocking_findings: Vec<BlockingFinding>,
+    pub note: Option<String>,
+}
+
+/// A run that was started: its row after `mark_running`, and where it runs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct SpawnedRun {
+    pub run: FactoryRun,
+    pub workspace_id: String,
+    pub chat_session_id: String,
+}
+
+// ----- shared helpers -----
+
+pub(super) fn open(host: &Host) -> OrchResult<Database> {
+    db_ok(Database::open(host.db_path()))
+}
+
+/// The level a role's runs are sent at: the recipe's, except that review
+/// and merge-review roles never get more than `review` (D30), whatever a
+/// repository's `.claudette.json` says.
+pub(super) fn permission_for(role: &ResolvedRole) -> String {
+    orch::clamp_role_level(role.kind, &role.permission)
+}
+
+/// The send settings stored on a run row, with the same ceiling.
+pub(super) fn send_spec_for_run(run: &FactoryRun) -> SendSpec {
+    SendSpec {
+        permission: orch::clamp_role_level(
+            run.role_kind,
+            run.permission.as_deref().unwrap_or_default(),
+        ),
+        backend_id: run.backend_id.clone(),
+        model: run.model.clone(),
+        effort: run.effort.clone(),
+    }
+}
+
+pub(super) fn send_spec(agent: &RecipeAgent, permission: String) -> SendSpec {
+    SendSpec {
+        permission,
+        backend_id: agent.backend_id.clone(),
+        model: agent.model.clone(),
+        effort: agent.effort.clone(),
+    }
+}
+
+/// `now + minutes`, RFC 3339, for `PlanRun.deadline_at`.
+pub(super) fn deadline(timeout_minutes: Option<u32>) -> Option<String> {
+    timeout_minutes
+        .map(|m| (chrono::Utc::now() + chrono::Duration::minutes(i64::from(m))).to_rfc3339())
+}
+
+/// Hot-file keys fold case on the platforms whose default filesystems do.
+pub(super) fn case_insensitive_paths() -> bool {
+    cfg!(any(target_os = "macos", windows))
+}
+
+pub(super) fn render(
+    role: &ResolvedRole,
+    vars: &PromptVars,
+    skills: &dyn recipe::SkillLookup,
+) -> OrchResult<String> {
+    recipe::render_prompt(role, vars, skills)
+        .map(|p| p.text)
+        .map_err(|e| OrchestratorError::new(codes::PROMPT_INVALID, e.to_string()))
+}
+
+pub(super) fn resolve(
+    factory: &Factory,
+    role_id: &str,
+    kind: RoleKind,
+) -> OrchResult<ResolvedRole> {
+    let role = recipe::resolve_role(&factory.recipe, role_id).map_err(|e| match e {
+        recipe::RecipeError::UnknownRole(_) => {
+            let unknown: OrchestratorError = FactoryError::UnknownRole {
+                role_id: role_id.to_string(),
+                role_kind: kind,
+            }
+            .into();
+            unknown
+        }
+        other => OrchestratorError::new(codes::PROMPT_INVALID, other.to_string()),
+    })?;
+    if role.kind != kind {
+        return Err(OrchestratorError::new(
+            codes::WRONG_ROLE_KIND,
+            format!("role {role_id} is a {} role, not {kind}", role.kind),
+        ));
+    }
+    Ok(role)
+}
+
+/// The repository's base branch: its setting, else what git reports.
+pub(super) async fn base_branch(repo: &claudette::model::Repository) -> String {
+    match repo.base_branch.as_deref() {
+        Some(b) if !b.trim().is_empty() => b.to_string(),
+        _ => claudette::git::default_branch(&repo.path, repo.default_remote.as_deref())
+            .await
+            .unwrap_or_else(|_| "main".to_string()),
+    }
+}
+
+/// Removes a run id from the spawning set when dropped.
+pub(super) struct SpawningGuard<'a> {
+    runtime: &'a FactoryRuntime,
+    run_id: String,
+}
+
+impl Drop for SpawningGuard<'_> {
+    fn drop(&mut self) {
+        self.runtime
+            .spawning
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.run_id);
+    }
+}
+
+/// Plan a run behind the orchestrator's guards and put it in the spawning
+/// set before anyone else can see the lock released: reconcile reads the
+/// set under the same lock, so it never sees the new run outside it.
+pub(super) fn plan_spawning<'a>(
+    host: &'a Host,
+    db: &Database,
+    req: PlanRun,
+) -> OrchResult<(FactoryRun, SpawningGuard<'a>)> {
+    let runtime = host.runtime();
+    let mut set = runtime.spawning.lock().unwrap_or_else(|e| e.into_inner());
+    let run = orch::plan_run_guarded(db, req)?;
+    set.insert(run.id.clone());
+    drop(set);
+    let guard = SpawningGuard {
+        runtime,
+        run_id: run.id.clone(),
+    };
+    Ok((run, guard))
+}
+
+/// Settle a run whose spawn failed after `plan_run`, release its leases,
+/// tell the board and the lead, and hand the error back. Call it before the
+/// run's [`SpawningGuard`] drops.
+pub(super) fn fail_spawn(
+    host: &Host,
+    run: &FactoryRun,
+    err: OrchestratorError,
+    left_behind: Option<&str>,
+) -> OrchestratorError {
+    let mut error = format!("spawn failed: {err}");
+    if let Some(what) = left_behind {
+        error.push_str(&format!(" ({what} left for inspection)"));
+    }
+    match open(host).and_then(|db| {
+        Ok(runs::settle_run(
+            &db,
+            &run.id,
+            RunOutcome::Failed { error },
+        )?)
+    }) {
+        Ok(_) => {}
+        Err(e) => tracing::warn!(
+            target: "claudette::factory",
+            run_id = %run.id,
+            error = %e,
+            "could not settle a run whose spawn failed; reconcile will"
+        ),
+    }
+    host.emit_factory_updated(&run.factory_id);
+    wake::enqueue_with(host, &run.factory_id);
+    err
+}
+
+/// `mark_running`, then send, refusing to send if the run was settled in
+/// the meantime (a stop or timeout during a slow setup). Takes the run's
+/// [`SpawningGuard`] so it cannot be dropped before the session is live.
+pub(super) async fn start_and_send(
+    host: &Host,
+    guard: &SpawningGuard<'_>,
+    run: &FactoryRun,
+    workspace_id: &str,
+    chat_session_id: &str,
+    prompt: &str,
+    spec: &SendSpec,
+) -> OrchResult<FactoryRun> {
+    debug_assert_eq!(guard.run_id, run.id, "the guard belongs to this run");
+    let started = {
+        let db = open(host)?;
+        runs::mark_running(&db, &run.id, workspace_id, chat_session_id)?
+    };
+    send_checked(host, &started, chat_session_id, prompt, spec).await?;
+    Ok(started)
+}
+
+/// Send into a run's session if the run is still unsettled.
+async fn send_checked(
+    host: &Host,
+    run: &FactoryRun,
+    chat_session_id: &str,
+    prompt: &str,
+    spec: &SendSpec,
+) -> OrchResult<()> {
+    let current = runs::get_run(&open(host)?, &run.id)?;
+    if !matches!(
+        current.status,
+        RunStatus::Running | RunStatus::NeedsAttention
+    ) {
+        return Err(FactoryError::IllegalRunStatus {
+            run_id: run.id.clone(),
+            status: current.status,
+            action: "send to",
+        }
+        .into());
+    }
+    host.send_prompt(chat_session_id, prompt, spec)
+        .await
+        .map_err(|e| OrchestratorError::new(codes::SEND_FAILED, e))
+}
+
+/// A workspace that can take a session: active, with a worktree.
+pub(super) fn usable_workspace(
+    db: &Database,
+    workspace_id: &str,
+) -> OrchResult<claudette::model::Workspace> {
+    db_ok(db.list_workspaces())?
+        .into_iter()
+        .find(|w| w.id == workspace_id)
+        .filter(|w| {
+            w.status == claudette::model::WorkspaceStatus::Active && w.worktree_path.is_some()
+        })
+        .ok_or_else(|| {
+            OrchestratorError::new(
+                codes::NO_WORKSPACE,
+                format!("workspace {workspace_id} is missing, archived or has no worktree"),
+            )
+        })
+}
+
+/// The task's workspace if it can still be used. One that was archived or
+/// deleted is released (when nothing runs on the task) so the task can get
+/// a fresh workspace; `None` means "create one".
+pub(super) fn reusable_workspace(
+    db: &Database,
+    task: &FactoryTask,
+) -> OrchResult<Option<claudette::model::Workspace>> {
+    let Some(ws_id) = task.workspace_id.as_deref() else {
+        return Ok(None);
+    };
+    match usable_workspace(db, ws_id) {
+        Ok(ws) => Ok(Some(ws)),
+        // Only a workspace that is really gone is released; a failed read
+        // (`db`) must not detach a live one.
+        Err(e) if !releases_workspace(&e) => Err(e),
+        Err(_) => {
+            orch::release_unusable_workspace(db, &task.id)?;
+            tracing::info!(
+                target: "claudette::factory",
+                task_id = %task.id,
+                workspace_id = %ws_id,
+                "released a task's unusable workspace"
+            );
+            Ok(None)
+        }
+    }
+}
+
+/// Whether `usable_workspace`'s error means the workspace is gone.
+pub(super) fn releases_workspace(err: &OrchestratorError) -> bool {
+    err.code == codes::NO_WORKSPACE
+}
+
+fn slug(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+        if out.len() >= max {
+            break;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// `<factory-slug>-<task-slug>`. The workspace name validator allows only
+/// ASCII letters, digits and inner hyphens, so the design's `/` form is
+/// not possible.
+pub(crate) fn worker_workspace_name(factory_name: &str, task_title: &str) -> String {
+    let factory = slug(factory_name, 24);
+    let task = slug(task_title, 32);
+    match (factory.is_empty(), task.is_empty()) {
+        (false, false) => format!("{factory}-{task}"),
+        (false, true) => format!("{factory}-task"),
+        (true, false) => format!("factory-{task}"),
+        (true, true) => "factory-task".to_string(),
+    }
+}
+
+// ----- spawn_run -----
+
+/// Spawn an implement run for a task. See the module docs for the order.
+// Entry point for the MCP tools (T10), IPC/CLI (T9) and resume_factory (T6a).
+#[allow(dead_code)]
+pub(crate) async fn spawn_run(app: &AppHandle, input: SpawnRunInput) -> OrchResult<SpawnedRun> {
+    spawn_run_with(&TauriHost::for_app(app), input).await
+}
+
+pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchResult<SpawnedRun> {
+    let (factory, task, role, repo) = {
+        let db = open(host)?;
+        let factory = fstate::get_factory(&db, &input.factory_id)?;
+        let task = task_of(&db, &factory, &input.task_id)?;
+        let role = resolve(&factory, &input.role_id, RoleKind::Implement)?;
+        let repo = db_ok(db.get_repository(&factory.repository_id))?
+            .ok_or_else(|| repository_not_found(&factory.repository_id))?;
+        (factory, task, role, repo)
+    };
+    let mut vars = PromptVars::for_task(&factory, &task);
+    vars.risks = input.risks.clone();
+    vars.decided = input.decided.clone();
+    vars.base_branch = base_branch(&repo).await;
+    let skills = host.skills(Path::new(&repo.path));
+    // Render before anything exists, so a bad prompt creates nothing.
+    render(&role, &vars, &skills)?;
+
+    // A task keeps its workspace across retries: reuse it with a fresh
+    // session rather than creating a second one.
+    let existing = reusable_workspace(&open(host)?, &task)?;
+    let agent = role.agents.first().cloned().unwrap_or_default();
+    let (run, guard) = {
+        let db = open(host)?;
+        plan_spawning(
+            host,
+            &db,
+            PlanRun {
+                factory_id: factory.id.clone(),
+                task_id: Some(task.id.clone()),
+                role_kind: RoleKind::Implement,
+                role_id: role.id.clone(),
+                agent: agent.clone(),
+                permission: Some(permission_for(&role)),
+                deadline_at: deadline(role.timeout_minutes),
+                choice_reason: input.choice_reason.clone(),
+                parent_run_id: None,
+                case_insensitive_paths: case_insensitive_paths(),
+            },
+        )?
+    };
+
+    let mut left_behind = None;
+    let result = async {
+        let (workspace_id, session_id, worktree, branch) = match &existing {
+            Some(ws) => {
+                let session = host
+                    .create_session(&ws.id, &format!("Implement · {}", task.title))
+                    .await
+                    .map_err(|e| OrchestratorError::new(codes::SESSION_CREATE_FAILED, e))?;
+                left_behind = Some(format!("session {session}"));
+                (
+                    ws.id.clone(),
+                    session,
+                    ws.worktree_path.clone().unwrap_or_default(),
+                    ws.branch_name.clone(),
+                )
+            }
+            None => {
+                let name = worker_workspace_name(&factory.name, &task.title);
+                let ws = host
+                    .create_workspace(&factory.repository_id, &name)
+                    .await
+                    .map_err(|e| OrchestratorError::new(codes::WORKSPACE_CREATE_FAILED, e))?;
+                left_behind = Some(format!("workspace {}", ws.workspace_id));
+                (
+                    ws.workspace_id,
+                    ws.default_session_id,
+                    ws.worktree_path,
+                    ws.branch_name,
+                )
+            }
+        };
+        vars.worktree_path = worktree;
+        vars.branch = branch;
+        let prompt = render(&role, &vars, &skills)?;
+        let spec = send_spec(&agent, permission_for(&role));
+        let started = start_and_send(
+            host,
+            &guard,
+            &run,
+            &workspace_id,
+            &session_id,
+            &prompt,
+            &spec,
+        )
+        .await?;
+        Ok(SpawnedRun {
+            run: started,
+            workspace_id,
+            chat_session_id: session_id,
+        })
+    }
+    .await;
+    match result {
+        Ok(spawned) => {
+            host.emit_factory_updated(&factory.id);
+            Ok(spawned)
+        }
+        Err(e) => Err(fail_spawn(host, &run, e, left_behind.as_deref())),
+    }
+}
+
+pub(super) fn task_of(db: &Database, factory: &Factory, task_id: &str) -> OrchResult<FactoryTask> {
+    let task = fstate::get_task(db, task_id)?;
+    if task.factory_id != factory.id {
+        return Err(
+            FactoryError::Invalid(format!("task {task_id} belongs to another factory")).into(),
+        );
+    }
+    Ok(task)
+}
+
+// ----- resume_run (fix round) -----
+
+/// Start a fix round on a settled implement or fix run. The fix prompt goes
+/// into the parent's session when it is still open and idle; otherwise into
+/// a fresh session in the same workspace with the resume brief.
+// Entry point for the MCP tools (T10), IPC/CLI (T9) and resume_factory (T6a).
+#[allow(dead_code)]
+pub(crate) async fn resume_run(app: &AppHandle, input: ResumeRunInput) -> OrchResult<SpawnedRun> {
+    resume_run_with(&TauriHost::for_app(app), input).await
+}
+
+pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchResult<SpawnedRun> {
+    let (parent, factory, task, workspace, fix_role, repo, parent_session_open) = {
+        let db = open(host)?;
+        let parent = runs::get_run(&db, &input.run_id)?;
+        if !matches!(parent.role_kind, RoleKind::Implement | RoleKind::Fix) {
+            return Err(OrchestratorError::new(
+                codes::WRONG_ROLE_KIND,
+                format!(
+                    "run {} is a {} run; only implement and fix runs resume",
+                    parent.id, parent.role_kind
+                ),
+            ));
+        }
+        if matches!(
+            parent.status,
+            RunStatus::Queued | RunStatus::Running | RunStatus::NeedsAttention
+        ) {
+            return Err(OrchestratorError::new(
+                codes::PARENT_NOT_SETTLED,
+                format!("run {} is still {}", parent.id, parent.status),
+            ));
+        }
+        let factory = fstate::get_factory(&db, &parent.factory_id)?;
+        let task_id = parent.task_id.clone().unwrap_or_default();
+        let task = task_of(&db, &factory, &task_id)?;
+        // A workspace that was archived or deleted is replaced by a fresh
+        // one, which gets the resume brief.
+        let workspace = reusable_workspace(&db, &task)?;
+        let fix_id = factory
+            .recipe
+            .roles
+            .iter()
+            .find(|r| r.kind == RoleKind::Fix)
+            .map(|r| r.id.clone())
+            .ok_or_else(|| FactoryError::UnknownRole {
+                role_id: "fix".into(),
+                role_kind: RoleKind::Fix,
+            })?;
+        let fix_role = resolve(&factory, &fix_id, RoleKind::Fix)?;
+        let repo = db_ok(db.get_repository(&factory.repository_id))?
+            .ok_or_else(|| repository_not_found(&factory.repository_id))?;
+        let parent_session_open = parent
+            .chat_session_id
+            .as_deref()
+            .map(|s| db_ok(db.get_chat_session(s)))
+            .transpose()?
+            .flatten()
+            .filter(|s| {
+                s.status == SessionStatus::Active
+                    && workspace.as_ref().is_some_and(|w| w.id == s.workspace_id)
+            })
+            .map(|s| s.id);
+        (
+            parent,
+            factory,
+            task,
+            workspace,
+            fix_role,
+            repo,
+            parent_session_open,
+        )
+    };
+    let reuse = match parent_session_open {
+        Some(session) => match host.session(&session).await {
+            // No live agent entry (say, after a restart) is idle too.
+            None => Some(session),
+            Some(live) if live.idle() => Some(session),
+            Some(_) => None,
+        },
+        None => None,
+    };
+
+    let mut vars = PromptVars::for_task(&factory, &task);
+    vars.blocking_findings = input.blocking_findings.clone();
+    if let Some(ws) = &workspace {
+        vars.worktree_path = ws.worktree_path.clone().unwrap_or_default();
+        vars.branch = ws.branch_name.clone();
+    }
+    vars.base_branch = base_branch(&repo).await;
+    let skills = host.skills(Path::new(&repo.path));
+    let prompt_role = if reuse.is_some() {
+        fix_role.clone()
+    } else {
+        ResolvedRole {
+            prompt: PromptSource {
+                builtin: Some("resume".into()),
+                ..Default::default()
+            },
+            ..fix_role.clone()
+        }
+    };
+    let note = input
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(|note| format!("\n\n## Note from the lead\n\n{note}"))
+        .unwrap_or_default();
+    // Rendered now to refuse a bad prompt before anything exists.
+    render(&prompt_role, &vars, &skills)?;
+
+    // The fix round continues the parent's work in its session, so it keeps
+    // the parent's backend and model; the level is the fix role's.
+    let agent = RecipeAgent {
+        backend_id: parent.backend_id.clone(),
+        model: parent.model.clone(),
+        effort: parent.effort.clone(),
+    };
+    let (run, guard) = {
+        let db = open(host)?;
+        plan_spawning(
+            host,
+            &db,
+            PlanRun {
+                factory_id: factory.id.clone(),
+                task_id: Some(task.id.clone()),
+                role_kind: RoleKind::Fix,
+                role_id: fix_role.id.clone(),
+                agent: agent.clone(),
+                permission: Some(permission_for(&fix_role)),
+                deadline_at: deadline(fix_role.timeout_minutes),
+                choice_reason: Some(format!("fix round for run {}", parent.id)),
+                parent_run_id: Some(parent.id.clone()),
+                case_insensitive_paths: case_insensitive_paths(),
+            },
+        )?
+    };
+
+    let mut left_behind = None;
+    let result = async {
+        let (workspace_id, session) = match (&workspace, reuse) {
+            (Some(ws), Some(session)) => (ws.id.clone(), session),
+            (Some(ws), None) => {
+                let session = host
+                    .create_session(&ws.id, &format!("Fix · {}", task.title))
+                    .await
+                    .map_err(|e| OrchestratorError::new(codes::SESSION_CREATE_FAILED, e))?;
+                left_behind = Some(format!("session {session}"));
+                (ws.id.clone(), session)
+            }
+            (None, _) => {
+                let name = worker_workspace_name(&factory.name, &task.title);
+                let ws = host
+                    .create_workspace(&factory.repository_id, &name)
+                    .await
+                    .map_err(|e| OrchestratorError::new(codes::WORKSPACE_CREATE_FAILED, e))?;
+                left_behind = Some(format!("workspace {}", ws.workspace_id));
+                vars.worktree_path = ws.worktree_path;
+                vars.branch = ws.branch_name;
+                (ws.workspace_id, ws.default_session_id)
+            }
+        };
+        let prompt = render(&prompt_role, &vars, &skills)? + &note;
+        let spec = send_spec(&agent, permission_for(&fix_role));
+        let started =
+            start_and_send(host, &guard, &run, &workspace_id, &session, &prompt, &spec).await?;
+        Ok(SpawnedRun {
+            run: started,
+            workspace_id,
+            chat_session_id: session,
+        })
+    }
+    .await;
+    match result {
+        Ok(spawned) => {
+            host.emit_factory_updated(&factory.id);
+            Ok(spawned)
+        }
+        Err(e) => Err(fail_spawn(host, &run, e, left_behind.as_deref())),
+    }
+}
+
+// ----- submit_report -----
+
+/// Settle the session's newest unsettled run with `report`. An invalid or
+/// oversized report is refused WITHOUT settling (`invalid_report` /
+/// `invalid`), so the agent can correct it and call again; a run that ends
+/// its turn without a valid report gets one reminder, then settles
+/// `missing_report` (see [`on_turn_end`]).
+// Entry point for the MCP tools (T10), IPC/CLI (T9) and resume_factory (T6a).
+#[allow(dead_code)]
+pub(crate) async fn submit_report(
+    app: &AppHandle,
+    chat_session_id: &str,
+    report: serde_json::Value,
+) -> OrchResult<SettleResult> {
+    submit_report_with(&TauriHost::for_app(app), chat_session_id, report)
+}
+
+pub(crate) fn submit_report_with(
+    host: &Host,
+    chat_session_id: &str,
+    report: serde_json::Value,
+) -> OrchResult<SettleResult> {
+    let db = open(host)?;
+    let run = runs::run_for_session(&db, chat_session_id)?.ok_or_else(|| {
+        OrchestratorError::new(
+            codes::NO_ACTIVE_RUN,
+            format!("session {chat_session_id} has no unsettled factory run"),
+        )
+    })?;
+    let result = orch::submit_report(&db, &run, report)?;
+    drop(db);
+    if result.newly_settled {
+        host.emit_factory_updated(&run.factory_id);
+        wake::enqueue_with(host, &run.factory_id);
+    }
+    Ok(result)
+}
+
+// ----- stop_run -----
+
+/// Stop a run: settle it `stopped` first (so the turn end the stop causes
+/// finds it settled and does nothing), then stop the session's agent.
+/// A lead run ends only with its factory (D22) and is refused.
+// Entry point for the MCP tools (T10), IPC/CLI (T9) and resume_factory (T6a).
+#[allow(dead_code)]
+pub(crate) async fn stop_run(
+    app: &AppHandle,
+    run_id: &str,
+    reason: Option<String>,
+) -> OrchResult<SettleResult> {
+    stop_run_with(&TauriHost::for_app(app), run_id, reason).await
+}
+
+pub(crate) async fn stop_run_with(
+    host: &Host,
+    run_id: &str,
+    reason: Option<String>,
+) -> OrchResult<SettleResult> {
+    settle_and_stop(host, run_id, RunOutcome::Stopped { reason }).await
+}
+
+/// Settle `run_id` with `outcome`, then stop its agent if this call settled
+/// it. Used by [`stop_run`] and the supervisor's deadlines.
+pub(super) async fn settle_and_stop(
+    host: &Host,
+    run_id: &str,
+    outcome: RunOutcome,
+) -> OrchResult<SettleResult> {
+    let result = {
+        let db = open(host)?;
+        let run = runs::get_run(&db, run_id)?;
+        if run.role_kind == RoleKind::Lead {
+            return Err(FactoryError::Invalid(
+                "the lead's run ends with its factory; pause, complete or archive the factory"
+                    .into(),
+            )
+            .into());
+        }
+        runs::settle_run(&db, run_id, outcome)?
+    };
+    if result.newly_settled {
+        if let Some(session) = result.run.chat_session_id.as_deref()
+            && let Err(e) = host.stop_agent(session).await
+        {
+            tracing::warn!(
+                target: "claudette::factory",
+                run_id = %run_id,
+                error = %e,
+                "could not stop the agent of a settled run"
+            );
+        }
+        host.emit_factory_updated(&result.run.factory_id);
+        wake::enqueue_with(host, &result.run.factory_id);
+    }
+    Ok(result)
+}
+
+// ----- turn ends and attention -----
+
+/// The hook the chat stream calls once per turn. Spawned by
+/// [`TurnObserver::finish`]; never fails the turn, errors are logged.
+// The stream loops report through `TurnObserver`; this is the named entry
+// for other callers.
+#[allow(dead_code)]
+pub(crate) async fn on_turn_end(app: &AppHandle, chat_session_id: &str, end: TurnEnd) {
+    on_turn_end_with(&TauriHost::for_app(app), chat_session_id, end).await;
+}
+
+/// For a session with no unsettled factory run this is one indexed read and
+/// nothing else.
+pub(crate) async fn on_turn_end_with(host: &Host, chat_session_id: &str, end: TurnEnd) {
+    if let Err(e) = handle_turn_end(host, chat_session_id, end).await {
+        tracing::warn!(
+            target: "claudette::factory",
+            chat_session_id = %chat_session_id,
+            error = %e,
+            "factory turn-end handling failed"
+        );
+    }
+}
+
+async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> OrchResult<()> {
+    // The cheap check first: an ordinary session stops here.
+    if runs::run_for_session(&open(host)?, chat_session_id)?.is_none() {
+        return Ok(());
+    }
+    // Two stream loops can end on one result. Act on one turn end at a time
+    // per session, and decide only once the lock is held, so the second sees
+    // what the first did (its reminder sent, the session busy).
+    let lock = host.runtime().turn_end_lock(chat_session_id);
+    let _turn_end = lock.lock().await;
+    let (run, plan) = {
+        let db = open(host)?;
+        let run = runs::run_for_session(&db, chat_session_id)?;
+        let plan = orch::decide_turn_end(run.as_ref(), end);
+        (run, plan)
+    };
+    let Some(run) = run else {
+        return Ok(());
+    };
+    match plan.action {
+        TurnEndAction::Ignore => Ok(()),
+        TurnEndAction::WakeLead => {
+            wake::enqueue_with(host, &run.factory_id);
+            Ok(())
+        }
+        TurnEndAction::MarkAttention => {
+            if orch::set_attention(&open(host)?, &run.id, true)?.is_some() {
+                host.emit_factory_updated(&run.factory_id);
+                wake::enqueue_with(host, &run.factory_id);
+            }
+            Ok(())
+        }
+        action => {
+            if plan.clear_attention {
+                orch::set_attention(&open(host)?, &run.id, false)?;
+            }
+            if action == TurnEndAction::RemindOrSettle
+                && remind(host, &run, chat_session_id).await?
+            {
+                return Ok(());
+            }
+            // Two stream loops can end on one shared result (a second send
+            // into a mid-turn session). If a turn is running now, its own
+            // end decides; never settle a run that is still working.
+            if action != TurnEndAction::SettleStopped && session_busy(host, chat_session_id).await {
+                return Ok(());
+            }
+            let outcome = orch::turn_end_outcome(action).unwrap_or(RunOutcome::Failed {
+                error: orch::TURN_ERROR.into(),
+            });
+            let settled = runs::settle_run(&open(host)?, &run.id, outcome)?;
+            if settled.newly_settled || plan.clear_attention {
+                host.emit_factory_updated(&run.factory_id);
+                wake::enqueue_with(host, &run.factory_id);
+            }
+            Ok(())
+        }
+    }
+}
+
+/// A turn is in flight in the session right now.
+async fn session_busy(host: &Host, chat_session_id: &str) -> bool {
+    host.session(chat_session_id).await.is_some_and(|s| s.busy)
+}
+
+/// Send the one report reminder. Returns `true` when the run should stay
+/// open (the reminder went out, or another turn already started), `false`
+/// when it should settle now.
+async fn remind(host: &Host, run: &FactoryRun, chat_session_id: &str) -> OrchResult<bool> {
+    if host
+        .session(chat_session_id)
+        .await
+        .is_some_and(|s| !s.idle())
+    {
+        // A newer turn is already running; its end decides.
+        return Ok(true);
+    }
+    if !orch::claim_reminder(&open(host)?, run)? {
+        return Ok(false);
+    }
+    let prompt = orch::reminder_prompt(run.role_kind);
+    match send_checked(host, run, chat_session_id, &prompt, &send_spec_for_run(run)).await {
+        Ok(()) => {
+            host.emit_factory_updated(&run.factory_id);
+            Ok(true)
+        }
+        Err(e) => {
+            tracing::warn!(
+                target: "claudette::factory",
+                run_id = %run.id,
+                error = %e,
+                "report reminder could not be sent; settling the run"
+            );
+            Ok(false)
+        }
+    }
+}
+
+/// The chat stream saw a question, plan or approval prompt in a session.
+/// Spawned; never blocks the stream.
+pub(crate) fn on_attention(app: &AppHandle, chat_session_id: &str) {
+    let host = TauriHost::for_app(app);
+    let session = chat_session_id.to_string();
+    tauri::async_runtime::spawn(async move {
+        on_attention_with(&host, &session).await;
+    });
+}
+
+pub(crate) async fn on_attention_with(host: &Host, chat_session_id: &str) {
+    let result: OrchResult<()> = async {
+        let db = open(host)?;
+        let Some(run) = runs::run_for_session(&db, chat_session_id)? else {
+            return Ok(());
+        };
+        if run.role_kind == RoleKind::Lead || run.status != RunStatus::Running {
+            return Ok(());
+        }
+        if orch::set_attention(&db, &run.id, true)?.is_some() {
+            drop(db);
+            host.emit_factory_updated(&run.factory_id);
+            wake::enqueue_with(host, &run.factory_id);
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(
+            target: "claudette::factory",
+            chat_session_id = %chat_session_id,
+            error = %e,
+            "factory attention handling failed"
+        );
+    }
+}
+
+/// Called from the Stop command before it interrupts the agent, so the
+/// run settles `stopped` before the turn end the stop causes arrives.
+pub(crate) async fn on_user_stop(app: &AppHandle, chat_session_id: &str) {
+    on_user_stop_with(&TauriHost::for_app(app), chat_session_id).await;
+}
+
+pub(crate) async fn on_user_stop_with(host: &Host, chat_session_id: &str) {
+    let stopped = TurnEnd {
+        stopped_by_user: true,
+        ..Default::default()
+    };
+    on_turn_end_with(host, chat_session_id, stopped).await;
+}
+
+/// Watches one chat turn's events and calls [`on_turn_end`] once when the
+/// turn's event stream closes: a turn can emit a `Result` and then exit,
+/// and two calls would look like two turn ends.
+#[derive(Debug, Default)]
+pub(crate) struct TurnObserver {
+    result_ok: Option<bool>,
+}
+
+impl TurnObserver {
+    pub(crate) fn observe(&mut self, event: &AgentEvent) {
+        if let AgentEvent::Stream(StreamEvent::Result { subtype, .. }) = event
+            && self.result_ok.is_none()
+        {
+            self.result_ok = Some(subtype == "success");
+        }
+    }
+
+    /// The turn end this observer saw. A stream that closed without a
+    /// `Result` (the process exited mid-turn) ended in an error.
+    pub(crate) fn turn_end(&self, needs_attention: bool) -> TurnEnd {
+        TurnEnd {
+            completed_ok: self.result_ok.unwrap_or(false),
+            stopped_by_user: false,
+            needs_attention,
+        }
+    }
+
+    /// Report the turn end in the background; never blocks the stream.
+    pub(crate) fn finish(self, app: &AppHandle, chat_session_id: &str) {
+        let host = TauriHost::for_app(app);
+        let session = chat_session_id.to_string();
+        tauri::async_runtime::spawn(async move {
+            self.finish_with(&host, &session).await;
+        });
+    }
+
+    /// Report the turn end, reading whether the session waits on a person.
+    pub(crate) async fn finish_with(self, host: &Host, chat_session_id: &str) {
+        let needs_attention = host
+            .session(chat_session_id)
+            .await
+            .is_some_and(|s| s.needs_attention);
+        on_turn_end_with(host, chat_session_id, self.turn_end(needs_attention)).await;
+    }
+}
+
+// ----- environment -----
+
+/// What `send_chat_message` needs to know about the session it sends into,
+/// from one indexed read: the level ceiling (D31: a session that has had a
+/// review run is capped at `review` for every send, from anyone) and the
+/// run for the environment. A failed read fails the send rather than risk
+/// an uncapped reviewer.
+pub(crate) fn factory_session(
+    db: &Database,
+    chat_session_id: &str,
+) -> Result<orch::SessionFactoryInfo, String> {
+    orch::session_info(db, chat_session_id).map_err(|e| e.to_string())
+}
+
+/// The level a send into the session runs at: the requested one (`full`
+/// when none), except in a session that has had a review run, where it is
+/// `review` (or `readonly` if asked) whatever was requested (D31).
+pub(crate) fn effective_level<'a>(
+    info: &orch::SessionFactoryInfo,
+    requested: Option<&'a str>,
+) -> &'a str {
+    match info.level_cap(requested) {
+        Some(capped) => capped,
+        None => requested.unwrap_or("full"),
+    }
+}
+
+/// [`effective_level`] for a send that does not go through
+/// `send_chat_message` (Claude Remote Control's own launch): one indexed
+/// read, failing closed.
+pub(crate) fn session_level(
+    db_path: &Path,
+    chat_session_id: &str,
+    requested: Option<&str>,
+) -> Result<String, String> {
+    let db = Database::open(db_path).map_err(|e| e.to_string())?;
+    let info = factory_session(&db, chat_session_id)?;
+    Ok(effective_level(&info, requested).to_string())
+}
+
+/// The per-session `CLAUDETTE_*` variables for an agent spawned in
+/// `chat_session_id`: `CLAUDETTE_SESSION_ID` always, and for a session with
+/// an unsettled factory run `CLAUDETTE_FACTORY_ID`, `CLAUDETTE_FACTORY_RUN_ID`
+/// and `CLAUDETTE_FACTORY_ROLE` (the recipe role id). They are fixed when
+/// the agent process starts: a fix round sent into a running process keeps
+/// the parent run's values, so tools key on the session id.
+pub(crate) fn session_env_vars(
+    info: &orch::SessionFactoryInfo,
+    chat_session_id: &str,
+) -> Vec<(&'static str, String)> {
+    let mut vars = vec![("CLAUDETTE_SESSION_ID", chat_session_id.to_string())];
+    if let Some(run) = &info.active_run {
+        vars.push(("CLAUDETTE_FACTORY_ID", run.factory_id.clone()));
+        vars.push(("CLAUDETTE_FACTORY_RUN_ID", run.id.clone()));
+        vars.push(("CLAUDETTE_FACTORY_ROLE", run.role.clone()));
+    }
+    vars
+}
+
+#[cfg(test)]
+#[path = "orchestrator_tests.rs"]
+mod tests;

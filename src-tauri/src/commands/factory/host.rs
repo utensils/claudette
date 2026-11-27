@@ -1,0 +1,487 @@
+//! The seams the run orchestrator drives the app through: create a
+//! workspace, create a session, send a prompt, stop an agent, see which
+//! sessions are live, and announce a change. [`TauriHost`] is the real app;
+//! tests use the fake in `fake_host.rs`, so orchestration runs without
+//! agents or worktrees.
+//!
+//! [`FactoryRuntime`] is the orchestrator's in-memory state: the runs being
+//! spawned (which reconcile must leave alone) and the per-factory wake
+//! slots. It is process-global and not persisted; everything that must
+//! survive a restart lives in the factory event log.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+use tauri::{AppHandle, Emitter, Manager};
+
+use claudette::db::Database;
+use claudette::slash_commands::SlashCommand;
+
+use crate::commands::scheduling::DispatchOptions;
+use crate::state::AppState;
+
+/// A worker workspace the host created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CreatedWorkspace {
+    pub workspace_id: String,
+    pub default_session_id: String,
+    pub worktree_path: String,
+    pub branch_name: String,
+}
+
+/// How a prompt is sent into a factory session. `permission` is not
+/// optional: `send_chat_message` treats a missing level as `full`, so every
+/// factory send names its level, a reviewer's above all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SendSpec {
+    pub permission: String,
+    pub backend_id: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// What the host knows about a session with a live agent entry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SessionLiveness {
+    /// A turn is in flight.
+    pub busy: bool,
+    /// The session waits on a question, plan or approval.
+    pub needs_attention: bool,
+    /// Background tasks the agent started are still running, or their
+    /// completion turn is about to be injected: the agent is not done.
+    pub background: bool,
+}
+
+impl SessionLiveness {
+    /// Whether a new prompt may be sent now. A session waiting on a person
+    /// is not idle (a new send would deny the pending prompt), and neither
+    /// is one with background tasks (their completion turn is still to come).
+    pub fn idle(self) -> bool {
+        !self.busy && !self.needs_attention && !self.background
+    }
+
+    /// Whether the lead may be woken now. Background tasks do not hold the
+    /// wake back: a lead's watcher may never end.
+    pub fn accepts_wake(self) -> bool {
+        !self.busy && !self.needs_attention
+    }
+
+    /// The liveness of one agent entry in `AppState.agents`.
+    pub fn of(agent: LivenessInput) -> Self {
+        Self {
+            busy: agent.active_pid.is_some(),
+            needs_attention: agent.needs_attention,
+            background: agent.running_background_tasks > 0 || agent.background_wake_active,
+        }
+    }
+}
+
+/// The fields of an `AgentSessionState` that decide [`SessionLiveness`],
+/// named so the mapping is checked by name, not position.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct LivenessInput {
+    pub active_pid: Option<u32>,
+    pub needs_attention: bool,
+    pub running_background_tasks: usize,
+    pub background_wake_active: bool,
+}
+
+/// The scheduler dispatch options for a factory prompt (D21): the level,
+/// backend, model and effort from `spec`, and nothing else.
+pub(crate) fn dispatch_options(spec: &SendSpec) -> DispatchOptions {
+    DispatchOptions {
+        backend_id: spec.backend_id.clone(),
+        model: spec.model.clone(),
+        effort: spec.effort.clone(),
+        permission_level: Some(spec.permission.clone()),
+        scheduled_task_id: None,
+        announce_session: None,
+    }
+}
+
+/// How factory worker workspaces are created: setup runs, and the supplied
+/// name is preserved (no branch auto-rename). Field names equal
+/// `create_workspace_inner`'s parameters; a test checks the call's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WorkspaceCreateFlags {
+    pub skip_setup: bool,
+    pub preserve_supplied_name: bool,
+}
+
+pub(crate) const WORKER_WORKSPACE: WorkspaceCreateFlags = WorkspaceCreateFlags {
+    skip_setup: false,
+    preserve_supplied_name: true,
+};
+
+// `async_trait` marks the boxed futures `#[must_use]` again.
+#[allow(clippy::double_must_use)]
+#[async_trait::async_trait]
+pub(crate) trait FactoryHost: Send + Sync + 'static {
+    fn db_path(&self) -> &Path;
+    fn runtime(&self) -> &FactoryRuntime;
+    /// Create a workspace with a preserved name and run the repository's
+    /// setup script, returning once it is ready.
+    async fn create_workspace(&self, repo_id: &str, name: &str)
+    -> Result<CreatedWorkspace, String>;
+    /// Create a fresh chat session tab named `name`.
+    async fn create_session(&self, workspace_id: &str, name: &str) -> Result<String, String>;
+    /// Send `prompt` as a user turn. Returns once the turn has started.
+    async fn send_prompt(
+        &self,
+        chat_session_id: &str,
+        prompt: &str,
+        spec: &SendSpec,
+    ) -> Result<(), String>;
+    /// Stop the session's agent through the ordinary Stop path.
+    async fn stop_agent(&self, chat_session_id: &str) -> Result<(), String>;
+    /// Every session with a live agent entry.
+    async fn live_sessions(&self) -> HashMap<String, SessionLiveness>;
+    /// The skills and commands a prompt may name, for the repository.
+    fn skills(&self, repo_path: &Path) -> Vec<SlashCommand>;
+    /// Emit `factory-updated { factory_id }`.
+    fn emit_factory_updated(&self, factory_id: &str);
+
+    /// One session's live state, or `None` when it has no agent entry.
+    async fn session(&self, chat_session_id: &str) -> Option<SessionLiveness> {
+        self.live_sessions().await.get(chat_session_id).copied()
+    }
+}
+
+pub(crate) type Host = Arc<dyn FactoryHost>;
+
+/// How long the wake waits for more items before messaging the lead.
+pub(crate) const WAKE_DEBOUNCE: Duration = Duration::from_secs(3);
+
+/// The orchestrator's in-memory state. See the module docs.
+pub(crate) struct FactoryRuntime {
+    /// Run ids between `plan_run` and their session going live.
+    pub spawning: Mutex<HashSet<String>>,
+    pub wake: super::wake::WakeSlots,
+    pub wake_debounce: Duration,
+    /// One lock per session with a factory run, held while a turn end is
+    /// acted on, so two stream loops ending on one result act in turn.
+    turn_ends: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl FactoryRuntime {
+    pub fn new(wake_debounce: Duration) -> Self {
+        Self {
+            spawning: Mutex::new(HashSet::new()),
+            wake: Default::default(),
+            wake_debounce,
+            turn_ends: Mutex::default(),
+        }
+    }
+
+    /// The turn-end lock of a session.
+    pub fn turn_end_lock(&self, chat_session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.turn_ends
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(chat_session_id.to_string())
+            .or_default()
+            .clone()
+    }
+
+    /// The runs being spawned right now.
+    pub fn spawning_snapshot(&self) -> HashSet<String> {
+        self.spawning
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
+static RUNTIME: LazyLock<FactoryRuntime> = LazyLock::new(|| FactoryRuntime::new(WAKE_DEBOUNCE));
+
+/// The app as a [`FactoryHost`].
+pub(crate) struct TauriHost {
+    app: AppHandle,
+    db_path: PathBuf,
+}
+
+impl TauriHost {
+    pub fn for_app(app: &AppHandle) -> Host {
+        Arc::new(Self {
+            app: app.clone(),
+            db_path: app.state::<AppState>().db_path.clone(),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl FactoryHost for TauriHost {
+    fn db_path(&self) -> &Path {
+        &self.db_path
+    }
+
+    fn runtime(&self) -> &FactoryRuntime {
+        &RUNTIME
+    }
+
+    async fn create_workspace(
+        &self,
+        repo_id: &str,
+        name: &str,
+    ) -> Result<CreatedWorkspace, String> {
+        let state = self.app.state::<AppState>();
+        let flags = WORKER_WORKSPACE;
+        let out = crate::commands::workspace::create_workspace_inner(
+            repo_id,
+            name,
+            flags.skip_setup,
+            flags.preserve_supplied_name,
+            None,
+            &self.app,
+            &state,
+        )
+        .await?;
+        if let Some(setup) = out.setup_result.as_ref()
+            && !setup.success
+        {
+            tracing::warn!(
+                target: "claudette::factory",
+                workspace_id = %out.workspace.id,
+                "setup script failed for a factory worker workspace; continuing"
+            );
+        }
+        Ok(CreatedWorkspace {
+            workspace_id: out.workspace.id.clone(),
+            default_session_id: out.default_session_id,
+            worktree_path: out.workspace.worktree_path.clone().unwrap_or_default(),
+            branch_name: out.workspace.branch_name.clone(),
+        })
+    }
+
+    async fn create_session(&self, workspace_id: &str, name: &str) -> Result<String, String> {
+        let db = Database::open(&self.db_path).map_err(|e| e.to_string())?;
+        let session = db
+            .create_chat_session(workspace_id)
+            .map_err(|e| e.to_string())?;
+        db.rename_chat_session(&session.id, name)
+            .map_err(|e| e.to_string())?;
+        if let Ok(Some(session)) = db.get_chat_session(&session.id) {
+            let _ = self.app.emit("chat-session-created", &session);
+        }
+        Ok(session.id)
+    }
+
+    // D21: the scheduler's dispatch path, which persists the user row and
+    // mirrors it into the live store.
+    async fn send_prompt(
+        &self,
+        chat_session_id: &str,
+        prompt: &str,
+        spec: &SendSpec,
+    ) -> Result<(), String> {
+        crate::commands::scheduling::dispatch_prompt_with(
+            self.app.clone(),
+            chat_session_id.to_string(),
+            prompt.to_string(),
+            dispatch_options(spec),
+        )
+        .await
+    }
+
+    async fn stop_agent(&self, chat_session_id: &str) -> Result<(), String> {
+        crate::commands::chat::lifecycle::stop_agent(
+            chat_session_id.to_string(),
+            self.app.clone(),
+            self.app.state::<AppState>(),
+        )
+        .await
+    }
+
+    async fn live_sessions(&self) -> HashMap<String, SessionLiveness> {
+        let state = self.app.state::<AppState>();
+        let agents = state.agents.read().await;
+        agents
+            .iter()
+            .map(|(id, s)| {
+                (
+                    id.clone(),
+                    SessionLiveness::of(LivenessInput {
+                        active_pid: s.active_pid,
+                        needs_attention: s.needs_attention,
+                        running_background_tasks: s.running_background_tasks.len(),
+                        background_wake_active: s.background_wake_active,
+                    }),
+                )
+            })
+            .collect()
+    }
+
+    fn skills(&self, repo_path: &Path) -> Vec<SlashCommand> {
+        claudette::slash_commands::discover_slash_commands(Some(repo_path))
+    }
+
+    fn emit_factory_updated(&self, factory_id: &str) {
+        // The same emit path as T6a's management commands.
+        super::manage::emit_updated(&self.app, factory_id);
+    }
+}
+
+#[cfg(test)]
+#[path = "fake_host.rs"]
+pub(crate) mod fake;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The parameter names of `fn_name` in `source`, in order.
+    fn params(source: &str, fn_name: &str) -> Vec<String> {
+        let start = source.find(fn_name).unwrap_or_else(|| panic!("{fn_name}"));
+        let open = start + source[start..].find('(').unwrap();
+        let close = open + source[open..].find(") ->").unwrap();
+        // Split on commas outside `<...>` and `(...)`.
+        let mut parts = Vec::new();
+        let (mut depth, mut current) = (0i32, String::new());
+        let code: String = source[open + 1..close]
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for c in code.chars() {
+            match c {
+                '<' | '(' => depth += 1,
+                '>' | ')' => depth -= 1,
+                ',' if depth == 0 => {
+                    parts.push(std::mem::take(&mut current));
+                    continue;
+                }
+                _ => {}
+            }
+            current.push(c);
+        }
+        parts.push(current);
+        parts
+            .iter()
+            .filter_map(|p| {
+                // Drop comment lines; the name is before the first `:`.
+                let code: String = p
+                    .lines()
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let name = code
+                    .split(':')
+                    .next()?
+                    .trim()
+                    .trim_start_matches("mut ")
+                    .trim();
+                (!name.is_empty()).then(|| name.to_string())
+            })
+            .collect()
+    }
+
+    /// The `a.<field>` / `flags.<field>` names a call passes, in order.
+    fn passed(source: &str, call: &str, prefix: &str) -> Vec<String> {
+        let start = source.find(call).unwrap_or_else(|| panic!("{call}"));
+        let body = &source[start..start + source[start..].find(".await").unwrap()];
+        body.split(prefix)
+            .skip(1)
+            .map(|s| {
+                s.chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn dispatch_options_carry_the_level_backend_model_and_effort_and_nothing_else() {
+        let spec = SendSpec {
+            permission: "review".into(),
+            backend_id: Some("codex".into()),
+            model: Some("m".into()),
+            effort: Some("high".into()),
+        };
+        let o = dispatch_options(&spec);
+        assert_eq!(o.permission_level.as_deref(), Some("review"));
+        assert_eq!(o.backend_id.as_deref(), Some("codex"));
+        assert_eq!(o.model.as_deref(), Some("m"));
+        assert_eq!(o.effort.as_deref(), Some("high"));
+        assert!(o.scheduled_task_id.is_none() && o.announce_session.is_none());
+    }
+
+    #[test]
+    fn the_dispatch_path_passes_each_option_to_the_parameter_of_its_name() {
+        // `dispatch_prompt_with` (T6a's) destructures the options into locals
+        // named like `send_chat_message`'s parameters; check its call puts
+        // each where the signature expects it.
+        let send = include_str!("../chat/send.rs");
+        let want = params(send, "pub async fn send_chat_message(");
+        let scheduling = include_str!("../scheduling.rs");
+        let body = &scheduling[scheduling
+            .find("pub(crate) async fn dispatch_prompt_with(")
+            .unwrap()..];
+        let call = &body[body.find("send_chat_message(").unwrap() + "send_chat_message(".len()..];
+        let call = &call[..call.find(".await").unwrap()];
+        let args: Vec<String> = call
+            .split(',')
+            .map(|a| a.trim().trim_end_matches(')').trim().to_string())
+            .filter(|a| !a.is_empty())
+            .collect();
+        for name in ["permission_level", "model", "effort", "backend_id"] {
+            let at = want.iter().position(|p| p == name).unwrap();
+            assert_eq!(args[at], name, "argument {at}");
+        }
+    }
+
+    #[test]
+    fn worker_workspaces_run_setup_and_keep_their_name() {
+        assert_eq!(
+            WORKER_WORKSPACE,
+            WorkspaceCreateFlags {
+                skip_setup: false,
+                preserve_supplied_name: true,
+            }
+        );
+        let ws = include_str!("../workspace.rs");
+        let want = params(ws, "pub(crate) async fn create_workspace_inner(");
+        assert_eq!(&want[2..4], ["skip_setup", "preserve_supplied_name"]);
+        let host = include_str!("host.rs");
+        let got = passed(
+            host,
+            "crate::commands::workspace::create_workspace_inner(",
+            "flags.",
+        );
+        assert_eq!(got, ["skip_setup", "preserve_supplied_name"]);
+    }
+
+    #[test]
+    fn liveness_maps_each_agent_field() {
+        let idle = SessionLiveness::of(LivenessInput::default());
+        assert_eq!(idle, SessionLiveness::default());
+        assert!(idle.idle() && idle.accepts_wake());
+        let busy = SessionLiveness::of(LivenessInput {
+            active_pid: Some(7),
+            ..Default::default()
+        });
+        assert!(busy.busy && !busy.needs_attention && !busy.background);
+        let asking = SessionLiveness::of(LivenessInput {
+            needs_attention: true,
+            ..Default::default()
+        });
+        assert!(asking.needs_attention && !asking.busy && !asking.background);
+        for input in [
+            LivenessInput {
+                running_background_tasks: 1,
+                ..Default::default()
+            },
+            LivenessInput {
+                background_wake_active: true,
+                ..Default::default()
+            },
+        ] {
+            let bg = SessionLiveness::of(input);
+            assert!(bg.background && !bg.busy && !bg.needs_attention);
+            assert!(!bg.idle(), "no reminder while background work runs");
+            assert!(bg.accepts_wake(), "the lead is still woken");
+        }
+        assert!(!busy.accepts_wake() && !asking.accepts_wake());
+    }
+}

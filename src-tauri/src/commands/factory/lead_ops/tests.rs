@@ -59,6 +59,9 @@ impl FactoryHost for Host {
     fn factory_updated(&self, factory_id: &str) {
         self.announced.lock().unwrap().push(factory_id.to_string());
     }
+    fn wake_lead(&self, _: &str) {
+        unreachable!()
+    }
     fn checkpoint(&self, _: CreateStep) -> Result<(), String> {
         Ok(())
     }

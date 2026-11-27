@@ -492,6 +492,7 @@ pub fn notify_attention(app: &AppHandle, workspace_id: &str, kind: AttentionKind
                 root_path: String::new(),
                 default_branch: "main".into(),
                 branch_name: String::new(),
+                session_vars: Vec::new(),
             }
         };
         if let Some(mut command) =

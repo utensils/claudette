@@ -116,3 +116,59 @@ Reviewer roles normally run with the `review` permission. It lets an agent read 
 - **Claude Code:** the `readonly` tools, plus `gh pr view`, `gh pr diff`, `gh pr checks`, `gh issue view` and the factory report tool. Claude Code runs plain `git diff`, `git log`, `git show`, `git blame`, `git status`, `ls` and `rg` without asking, because it already treats them as read-only. In the desktop app, Claudette denies everything else, including chained commands, flags that write a file (`git diff --output`) and flags that run a program (`rg --pre`). On a standalone `claudette-server`, such a request is neither denied nor approvable and the turn waits; `readonly` behaves the same way there. Review sessions always start in Claude Code's default permission mode, so a `defaultMode` such as `auto` in your Claude settings does not widen them. Review sessions ignore all extra Claude flags you set under **Settings → Claude flags**, globally or for a repository. Known limit: Claude Code still adds allow rules from your user settings and from the repository's `.claude/settings.json` (for example `Bash(gh:*)`), so a reviewer can run whatever those rules allow.
 - **Codex:** the same read-only sandbox as `readonly`. Read-only commands run, but the sandbox blocks file writes and network access, so `gh` cannot reach GitHub and a Codex reviewer reads the change with git only. Anything that needs more asks you for approval.
 - **Antigravity:** the same mode as `readonly`. Antigravity's own permission flow sends commands and edits to you for approval, and Claudette never passes `--dangerously-skip-permissions`.
+
+## How runs work
+
+The lead starts and steers runs through factory tools. Each run is one agent doing one job on one task: implementing it, reviewing it, or fixing review findings.
+
+### Starting a worker
+
+When the lead starts a worker on a task, Claudette:
+
+1. Renders the role's brief first. A brief that names a skill or command the repository does not have is refused, and nothing is created.
+2. Claims the task and its hot files, so no other worker can take them, and moves the card from Backlog to In flight.
+3. Creates a workspace named `<factory>-<task>`, for example `login-factory-add-login`, and runs the repository's setup script. Workspace names allow only letters, digits and hyphens. A repository that requires [inputs](/claudette/features/required-inputs/) cannot get worker workspaces yet.
+4. Sends the brief as the first message, with the role's backend, model, effort and permission.
+
+If a step fails, the run is recorded as failed with the reason, its claims are released, and the lead is told. Anything already created (a workspace or a session) is left for you to inspect. If an earlier run already created the task's workspace, a retry reuses it with a new session instead of creating another. If that workspace was archived or deleted, and nothing is running on the task, the task gets a fresh workspace.
+
+### Reviews
+
+A reviewer always gets a **new** session tab in the worker's workspace, named after its role (for example `Review · Review`), and runs with the `review` permission. A recipe cannot give a reviewer more: a review role set to `full` or `standard` still runs at `review` (`readonly` is allowed). The cap is on the session, so a message you type in a review tab, a CLI send or a scheduled wakeup in that session also runs at `review`. A reviewer never reuses the worker's session, because an agent process started with full permissions keeps them. A review starts only after the worker's run has finished. The card moves to In review, and the task's pull request link is included in the reviewer's brief. Each review round currently uses one reviewer: the first agent of the review role.
+
+Unattended reviewers have limits on some backends. An Antigravity reviewer sends every command and edit to you for approval, and a Codex reviewer has no network access, so it reads the change with git only. A reviewer that waits on you shows as needing attention, and the lead is told.
+
+### Fix rounds
+
+When a review requests changes, the lead starts a fix round on the worker's run with the blocking findings. If the worker's session is still open and idle, the findings go into that session. Otherwise a new `Fix · <task>` session in the same workspace gets the resume brief with the findings. If the workspace was archived or deleted, the fix round starts in a fresh workspace with the resume brief. The fix round keeps the worker's backend and model, and the card moves back to In flight.
+
+### Reports and the reminder
+
+Every worker and reviewer finishes by calling the `report_submit` tool with a structured report. A report that does not match the expected shape is refused with the reason, and the run stays open so the agent can correct it and call again. A worker's pull request URL is linked to the task.
+
+If an agent's turn ends without a report, Claudette sends it one reminder in the same session, at the same permission. If the next turn also ends without a report, the run is recorded as failed (missing report). The reminder is recorded in the factory's log, so a restart never sends it twice.
+
+### Stops, errors and questions
+
+- **Stop.** Pressing Stop in a worker's or reviewer's session records its run as stopped. Stopping the lead's session does not end the lead's run.
+- **Errors.** A turn that ends in an error records the run as failed.
+- **Questions and approvals.** A run whose agent is waiting on a question, plan or approval is marked as needing attention, and the lead is told. Answering it puts the run back to running.
+- **Deadlines.** Each role has a time limit: 45 minutes for implement and fix runs and 20 minutes for reviews in the default recipe, and none for the lead. Claudette checks every 30 seconds. An overdue run is recorded as timed out and its agent is stopped.
+
+### Waking the lead
+
+The lead does not poll. Whenever a run finishes or starts or stops needing attention, the lead gets **one** short message the next time it is idle. Each line names the run, its role, the task, the outcome and the start of the report's summary, and the message ends by pointing the lead at `factory_status`. Everything that happened since the last message goes into one message.
+
+- The message never interrupts the lead mid-turn or while it waits on you; it goes out when that turn ends. Background tasks the lead left running do not hold it back.
+- Each line is a single line, with long errors and titles cut short, and one message lists at most 20 items; the rest follow in the next message.
+- If the lead's session no longer exists, Claudette opens one owner action saying so and keeps the messages pending.
+- A paused, completed or archived factory holds its messages. They go out after you resume it.
+- Pending messages survive a restart and are delivered when Claudette starts.
+
+### Restarts
+
+Agent processes do not survive Claudette quitting. When Claudette starts, every worker and reviewer run that was in progress is recorded as failed (session gone), its claims are released, and the lead is told, so it can start the task again. The lead's own run is kept. A run that was still being set up when the app quit is cleaned up five minutes after it started.
+
+### Environment
+
+Agent sessions get `CLAUDETTE_SESSION_ID`, and factory runs also get `CLAUDETTE_FACTORY_ID`, `CLAUDETTE_FACTORY_RUN_ID` and `CLAUDETTE_FACTORY_ROLE`. See [Environment variables](/claudette/features/settings/#environment-variables).

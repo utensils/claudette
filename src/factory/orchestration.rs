@@ -1,0 +1,582 @@
+//! Bookkeeping for the run orchestrator in the desktop app: what a turn end
+//! means for a run, the one-time report reminder, attention notes, and the
+//! lead's wake batch. Pure decisions and small event-log reads and writes;
+//! the orchestrator owns sessions, processes and sends.
+//!
+//! Everything here is derived from the event log rather than memory, so a
+//! restart neither repeats a reminder nor loses a pending wake:
+//! - a reminder is a `note` with `data.event = "report_reminder"` and the
+//!   run id, written at most once per run;
+//! - an attention change is a `note` with `data.event` of
+//!   `"run_needs_attention"` or `"run_attention_cleared"`;
+//! - the wake cursor is a `note` with `data.event = "lead_woken"` and
+//!   `data.through_event_id`; pending items are the `run_settled` events and
+//!   attention notes after it.
+
+use serde::Serialize;
+
+use crate::db::Database;
+use crate::model::{
+    Factory, FactoryEvent, FactoryEventKind, FactoryRun, FactoryStatus, FactoryTask, RoleKind,
+    RunStatus,
+};
+
+use super::runs::{self, RunOutcome, SettleResult};
+use super::{FactoryError, Result, truncate_chars};
+
+/// `data.event` of the note recording that the report reminder was sent.
+pub const REPORT_REMINDER: &str = "report_reminder";
+/// `data.event` of the note recording that the lead was woken.
+pub const LEAD_WOKEN: &str = "lead_woken";
+/// `data.event` of the note written when a run starts needing attention.
+pub const RUN_NEEDS_ATTENTION: &str = "run_needs_attention";
+/// `data.event` of the note written when a run stops needing attention.
+pub const RUN_ATTENTION_CLEARED: &str = "run_attention_cleared";
+/// The longest report summary a wake line carries, in characters.
+pub const WAKE_SUMMARY_CHARS: usize = 200;
+/// The most items one wake message lists; the rest go in the next one.
+pub const WAKE_BATCH_LIMIT: u32 = 20;
+/// The longest outcome (error or stop reason) a wake line carries.
+pub const WAKE_OUTCOME_CHARS: usize = 200;
+/// The longest task title a wake line carries.
+pub const WAKE_TITLE_CHARS: usize = 80;
+/// `data.event` of the owner action opened when the lead's session is gone.
+pub const LEAD_SESSION_MISSING: &str = "lead_session_missing";
+/// The line every wake message ends with.
+pub const WAKE_FOOTER: &str = "Call factory_status for the full picture.";
+
+/// The error a run settles with when its turn ended in an error.
+pub const TURN_ERROR: &str = "turn_error";
+/// The stop reason when a person pressed Stop in the session.
+pub const STOPPED_BY_USER: &str = "stopped by user";
+
+// ----- sessions -----
+
+/// What a chat session is to the factory, from one indexed read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SessionFactoryInfo {
+    /// The session's newest unsettled run.
+    pub active_run: Option<FactoryRun>,
+    /// The session has (or had) a review or merge-review run. Every send
+    /// into it, from anyone, is capped at the `review` level (D31).
+    pub reviewer: bool,
+}
+
+impl SessionFactoryInfo {
+    /// The level a send into this session must use instead of the requested
+    /// one, or `None` to leave the request alone.
+    pub fn level_cap(&self, requested: Option<&str>) -> Option<&'static str> {
+        self.reviewer.then(|| reviewer_level(requested))
+    }
+}
+
+/// Read [`SessionFactoryInfo`] for a session.
+pub fn session_info(db: &Database, chat_session_id: &str) -> Result<SessionFactoryInfo> {
+    let runs = db.list_factory_runs_for_session(chat_session_id)?;
+    // Not from `runs`: a list read skips rows it cannot parse, and such a
+    // row must not lift the cap.
+    let reviewer = db.factory_session_had_review_run(chat_session_id)?;
+    let active_run = runs.into_iter().find(|r| {
+        matches!(
+            r.status,
+            RunStatus::Queued | RunStatus::Running | RunStatus::NeedsAttention
+        )
+    });
+    Ok(SessionFactoryInfo {
+        active_run,
+        reviewer,
+    })
+}
+
+/// A reviewer's level: `readonly` if that was asked for, else `review`.
+/// Nothing wider is ever granted (D30).
+pub fn reviewer_level(requested: Option<&str>) -> &'static str {
+    match requested.map(str::trim) {
+        Some("readonly") => "readonly",
+        _ => "review",
+    }
+}
+
+/// The level a run of `kind` is sent at, given its recipe's `level`:
+/// review and merge-review runs are capped at `review` (D30).
+pub fn clamp_role_level(kind: RoleKind, level: &str) -> String {
+    match kind {
+        RoleKind::Review | RoleKind::MergeReview => reviewer_level(Some(level)).to_string(),
+        _ if level.trim().is_empty() => "full".to_string(),
+        _ => level.to_string(),
+    }
+}
+
+/// `text` on one line (whitespace collapsed) and cut to `max` characters,
+/// with `…` when cut. `None` when nothing is left.
+pub fn one_line_cut(text: &str, max: usize) -> Option<String> {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.is_empty() {
+        return None;
+    }
+    let cut = truncate_chars(&flat, max);
+    Some(if cut.len() < flat.len() {
+        format!("{cut}…")
+    } else {
+        cut
+    })
+}
+
+/// Release a task's workspace that can no longer be used (archived or
+/// deleted), so the task can get a fresh one. Refused while the task has an
+/// unsettled run (D24).
+pub fn release_unusable_workspace(db: &Database, task_id: &str) -> Result<FactoryTask> {
+    if let Some(run) = runs::list_runs_for_task(db, task_id)?
+        .into_iter()
+        .find(|r| {
+            matches!(
+                r.status,
+                RunStatus::Queued | RunStatus::Running | RunStatus::NeedsAttention
+            )
+        })
+    {
+        return Err(FactoryError::TaskHasActiveRun {
+            task_id: task_id.to_string(),
+            run_id: run.id,
+        });
+    }
+    super::state::detach_workspace(db, task_id)
+}
+
+/// Open one owner action saying the lead's session is gone, unless one is
+/// already open. Returns whether this call opened it.
+pub fn report_lead_session_missing(db: &Database, factory: &Factory) -> Result<bool> {
+    let body = "The lead's chat session no longer exists, so the lead cannot be told about \
+                finished runs. Restore the session or archive the factory.";
+    Ok(db
+        .add_owner_action_once(&factory.id, LEAD_SESSION_MISSING, body)?
+        .is_some())
+}
+
+// ----- turn ends -----
+
+/// How a chat turn ended, as the stream loop saw it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct TurnEnd {
+    /// The turn ended with a successful result.
+    pub completed_ok: bool,
+    /// A person stopped the turn.
+    pub stopped_by_user: bool,
+    /// The session is waiting on a question, plan or approval.
+    pub needs_attention: bool,
+}
+
+/// What the orchestrator does about a turn end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnEndAction {
+    /// Nothing: no unsettled run, or a run still being spawned.
+    Ignore,
+    /// The lead's own turn ended: deliver any pending wake.
+    WakeLead,
+    /// Flag the run for attention and wake the lead.
+    MarkAttention,
+    /// Settle `stopped` and wake the lead.
+    SettleStopped,
+    /// Settle `failed` with [`TURN_ERROR`] and wake the lead.
+    SettleFailed,
+    /// The turn ended normally with no report: send the reminder if
+    /// [`claim_reminder`] wins, otherwise settle with no report (which the
+    /// core records as failed `missing_report`) and wake the lead.
+    RemindOrSettle,
+}
+
+/// [`decide_turn_end`]'s answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnEndPlan {
+    /// The run is `needs_attention` and the turn ended without a pending
+    /// prompt: clear the flag before acting.
+    pub clear_attention: bool,
+    pub action: TurnEndAction,
+}
+
+/// Decide what a turn end means for `run`, the session's newest unsettled
+/// run. A lead run is never settled here (D23): its turn end only triggers
+/// wake delivery.
+pub fn decide_turn_end(run: Option<&FactoryRun>, end: TurnEnd) -> TurnEndPlan {
+    let plan = |action| TurnEndPlan {
+        clear_attention: false,
+        action,
+    };
+    let Some(run) = run else {
+        return plan(TurnEndAction::Ignore);
+    };
+    if run.role_kind == RoleKind::Lead {
+        return plan(TurnEndAction::WakeLead);
+    }
+    if !matches!(run.status, RunStatus::Running | RunStatus::NeedsAttention) {
+        return plan(TurnEndAction::Ignore);
+    }
+    if end.stopped_by_user {
+        return plan(TurnEndAction::SettleStopped);
+    }
+    if end.needs_attention {
+        return plan(if run.status == RunStatus::Running {
+            TurnEndAction::MarkAttention
+        } else {
+            TurnEndAction::Ignore
+        });
+    }
+    TurnEndPlan {
+        clear_attention: run.status == RunStatus::NeedsAttention,
+        action: if end.completed_ok {
+            TurnEndAction::RemindOrSettle
+        } else {
+            TurnEndAction::SettleFailed
+        },
+    }
+}
+
+/// The outcome a settling [`TurnEndAction`] stores.
+pub fn turn_end_outcome(action: TurnEndAction) -> Option<RunOutcome> {
+    match action {
+        TurnEndAction::SettleStopped => Some(RunOutcome::Stopped {
+            reason: Some(STOPPED_BY_USER.into()),
+        }),
+        TurnEndAction::SettleFailed => Some(RunOutcome::Failed {
+            error: TURN_ERROR.into(),
+        }),
+        TurnEndAction::RemindOrSettle => Some(RunOutcome::Completed { report: None }),
+        _ => None,
+    }
+}
+
+/// Whether the report reminder was already sent for `run_id`.
+pub fn reminder_sent(db: &Database, run_id: &str) -> Result<bool> {
+    Ok(db.factory_run_note_exists(run_id, REPORT_REMINDER)?)
+}
+
+/// Record that the report reminder is being sent for `run`. Exactly one
+/// caller per run gets `true`, across restarts; every later caller gets
+/// `false` and should settle the run instead.
+pub fn claim_reminder(db: &Database, run: &FactoryRun) -> Result<bool> {
+    Ok(db
+        .insert_factory_run_note_once(
+            &run.factory_id,
+            run.task_id.as_deref(),
+            &run.id,
+            REPORT_REMINDER,
+            "Report reminder sent",
+        )?
+        .is_some())
+}
+
+/// The reminder text for a run of `kind`.
+pub fn reminder_prompt(kind: RoleKind) -> String {
+    let instructions = match kind {
+        RoleKind::Review | RoleKind::MergeReview => super::briefs::REVIEWER_REPORT_INSTRUCTIONS,
+        _ => super::briefs::WORKER_REPORT_INSTRUCTIONS,
+    };
+    format!(
+        "Your turn ended without a report. Finish by calling `report_submit` now; \
+         this is the only reminder, and the run is recorded as failed (missing report) \
+         if the next turn also ends without one.\n\n{instructions}"
+    )
+}
+
+// ----- attention -----
+
+/// Flag `run_id` for attention and write a `run_needs_attention` note, or
+/// clear the flag and write `run_attention_cleared`. Only the caller whose
+/// transition happened writes the note, so racing callers write one.
+/// Returns the run if this call changed it.
+pub fn set_attention(db: &Database, run_id: &str, needs: bool) -> Result<Option<FactoryRun>> {
+    let changed = if needs {
+        runs::mark_needs_attention(db, run_id)
+    } else {
+        runs::clear_needs_attention(db, run_id)
+    };
+    let run = match changed {
+        Ok(run) => run,
+        Err(FactoryError::IllegalRunStatus { .. }) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let (key, body) = if needs {
+        (RUN_NEEDS_ATTENTION, "Run needs attention")
+    } else {
+        (RUN_ATTENTION_CLEARED, "Run no longer needs attention")
+    };
+    db.insert_factory_event(
+        &run.factory_id,
+        run.task_id.as_deref(),
+        Some(&run.id),
+        FactoryEventKind::Note,
+        body,
+        Some(&serde_json::json!({ "event": key, "run_id": run.id })),
+    )?;
+    Ok(Some(run))
+}
+
+// ----- the lead's wake -----
+
+/// One line of a wake message.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WakeItem {
+    pub event_id: i64,
+    pub run_id: String,
+    pub role: String,
+    pub task_title: String,
+    pub outcome: String,
+    pub summary: Option<String>,
+}
+
+/// What the lead has not been told yet.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WakeBatch {
+    pub factory_id: String,
+    /// The newest event this batch covers: the cursor to write once the
+    /// message is sent.
+    pub through_event_id: i64,
+    pub items: Vec<WakeItem>,
+}
+
+/// The items since the factory's wake cursor: settled runs and attention
+/// changes, oldest first, lead runs left out. `None` when there are none.
+/// Events about lead runs still move the cursor.
+pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>> {
+    let cursor = db.factory_wake_cursor(factory_id, LEAD_WOKEN)?;
+    let events = db.list_factory_wake_events(
+        factory_id,
+        cursor,
+        &[RUN_NEEDS_ATTENTION, RUN_ATTENTION_CLEARED],
+        WAKE_BATCH_LIMIT,
+    )?;
+    let Some(last) = events.last() else {
+        return Ok(None);
+    };
+    let through_event_id = last.id;
+    let mut items = Vec::new();
+    for event in &events {
+        if let Some(item) = wake_item(db, event)? {
+            items.push(item);
+        }
+    }
+    Ok(Some(WakeBatch {
+        factory_id: factory_id.to_string(),
+        through_event_id,
+        items,
+    }))
+}
+
+fn wake_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
+    let Some(run_id) = event.run_id.as_deref() else {
+        return Ok(None);
+    };
+    let Some(run) = db.get_factory_run(run_id)? else {
+        return Ok(None);
+    };
+    if run.role_kind == RoleKind::Lead {
+        return Ok(None);
+    }
+    let task_title = match run.task_id.as_deref() {
+        Some(id) => db
+            .get_factory_task(id)?
+            .and_then(|t: FactoryTask| one_line_cut(&t.title, WAKE_TITLE_CHARS))
+            .unwrap_or_else(|| id.to_string()),
+        None => String::new(),
+    };
+    let outcome = match event.kind {
+        FactoryEventKind::RunSettled => settled_outcome(&run),
+        _ => match note_key(event) {
+            Some(RUN_NEEDS_ATTENTION) => "needs attention".to_string(),
+            Some(RUN_ATTENTION_CLEARED) => "running again".to_string(),
+            _ => return Ok(None),
+        },
+    };
+    let summary = match event.kind {
+        FactoryEventKind::RunSettled => report_summary(&run),
+        _ => None,
+    };
+    Ok(Some(WakeItem {
+        event_id: event.id,
+        run_id: run.id,
+        role: run.role,
+        task_title,
+        outcome,
+        summary,
+    }))
+}
+
+fn note_key(event: &FactoryEvent) -> Option<&str> {
+    event.data.as_ref()?.get("event")?.as_str()
+}
+
+fn settled_outcome(run: &FactoryRun) -> String {
+    let field = |key: &str| {
+        run.report
+            .as_ref()
+            .and_then(|r| r.get(key))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    };
+    match run.status {
+        RunStatus::Completed => match (field("status"), field("verdict")) {
+            (Some(status), _) => format!("completed ({status})"),
+            (None, Some(verdict)) => format!("completed ({verdict})"),
+            _ => "completed".to_string(),
+        },
+        RunStatus::Failed => format!(
+            "failed: {}",
+            run.error
+                .as_deref()
+                .and_then(|e| one_line_cut(e, WAKE_OUTCOME_CHARS))
+                .unwrap_or_else(|| "no error recorded".into())
+        ),
+        RunStatus::Stopped => match run
+            .error
+            .as_deref()
+            .and_then(|e| one_line_cut(e, WAKE_OUTCOME_CHARS))
+        {
+            Some(reason) => format!("stopped: {reason}"),
+            None => "stopped".to_string(),
+        },
+        RunStatus::TimedOut => "timed out".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn report_summary(run: &FactoryRun) -> Option<String> {
+    let summary = run.report.as_ref()?.get("summary")?.as_str()?;
+    one_line_cut(summary, WAKE_SUMMARY_CHARS)
+}
+
+/// The wake message: one line per item, then [`WAKE_FOOTER`].
+pub fn format_wake_message(batch: &WakeBatch) -> String {
+    let mut out = String::from("Factory update:\n");
+    for item in &batch.items {
+        out.push_str(&format!("- run {} · {}", item.run_id, item.role));
+        if !item.task_title.is_empty() {
+            out.push_str(&format!(" · {}", item.task_title));
+        }
+        out.push_str(&format!(" · {}", item.outcome));
+        if let Some(summary) = &item.summary {
+            out.push_str(&format!(" · {summary}"));
+        }
+        out.push('\n');
+    }
+    out.push_str(WAKE_FOOTER);
+    out
+}
+
+/// Move the wake cursor once `batch` was delivered (or had nothing worth a
+/// message). Returns whether this call moved it.
+pub fn advance_wake(db: &Database, batch: &WakeBatch) -> Result<bool> {
+    let body = format!("Lead told about {} item(s)", batch.items.len());
+    Ok(db
+        .advance_factory_wake_cursor(&batch.factory_id, LEAD_WOKEN, batch.through_event_id, &body)?
+        .is_some())
+}
+
+/// Whether a wake may be delivered to this factory's lead now. A paused,
+/// completed or archived factory keeps its items pending.
+pub fn wake_allowed(factory: &Factory) -> bool {
+    factory.status == FactoryStatus::Active && factory.lead_session_id.is_some()
+}
+
+// ----- guards the core leaves to the orchestrator -----
+
+/// The task's unsettled implement or fix run, if any.
+pub fn active_worker_run(db: &Database, task_id: &str) -> Result<Option<FactoryRun>> {
+    Ok(runs::list_runs_for_task(db, task_id)?
+        .into_iter()
+        .find(|r| {
+            matches!(r.role_kind, RoleKind::Implement | RoleKind::Fix)
+                && matches!(
+                    r.status,
+                    RunStatus::Queued | RunStatus::Running | RunStatus::NeedsAttention
+                )
+        }))
+}
+
+/// Refuse a review while the task's implement or fix run is unsettled: the
+/// reviewer would read work in progress.
+pub fn ensure_reviewable(db: &Database, task_id: &str) -> Result<()> {
+    match active_worker_run(db, task_id)? {
+        Some(run) => Err(FactoryError::TaskHasActiveRun {
+            task_id: task_id.to_string(),
+            run_id: run.id,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// [`runs::plan_run`] behind the orchestrator's guard: a review waits for
+/// the task's worker run to settle. (Lead runs are created with their
+/// factory by `lead::create_factory_with_lead`, never planned here.)
+pub fn plan_run_guarded(db: &Database, req: runs::PlanRun) -> Result<FactoryRun> {
+    if req.role_kind == RoleKind::Review
+        && let Some(task_id) = req.task_id.as_deref()
+    {
+        ensure_reviewable(db, task_id)?;
+    }
+    runs::plan_run(db, req)
+}
+
+/// The pull request number in a GitHub-style PR URL (`.../pull/123`).
+pub fn pr_number_from_url(url: &str) -> Option<i64> {
+    let mut parts = url.trim_end_matches('/').rsplit('/');
+    let number = parts.next()?.split(['?', '#']).next()?;
+    match parts.next()? {
+        "pull" | "pulls" | "merge_requests" => number.parse().ok(),
+        _ => None,
+    }
+}
+
+/// Settle a run that submitted `report`: validate first and refuse an
+/// invalid or oversized report WITHOUT settling, so the agent can correct
+/// it and call again; otherwise settle `completed` and, for a worker report
+/// with a `prUrl`, link the PR on the task. Returns the settle result (with
+/// `newly_settled: false` when a racing call won).
+pub fn submit_report(
+    db: &Database,
+    run: &FactoryRun,
+    report: serde_json::Value,
+) -> Result<SettleResult> {
+    if run.role_kind == RoleKind::Lead {
+        return Err(FactoryError::Invalid(
+            "the lead's run takes no report".to_string(),
+        ));
+    }
+    let size = report.to_string().len();
+    if size > runs::MAX_REPORT_BYTES {
+        return Err(FactoryError::Invalid(format!(
+            "report is {size} bytes; the limit is {} bytes. Shorten it and call report_submit again.",
+            runs::MAX_REPORT_BYTES
+        )));
+    }
+    runs::validate_report(run.role_kind, &report).map_err(FactoryError::Report)?;
+    let pr_url = report
+        .get("prUrl")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let result = runs::settle_run(
+        db,
+        &run.id,
+        RunOutcome::Completed {
+            report: Some(report),
+        },
+    )?;
+    if result.newly_settled
+        && result.run.status == RunStatus::Completed
+        && matches!(run.role_kind, RoleKind::Implement | RoleKind::Fix)
+        && let (Some(task_id), Some(url)) = (run.task_id.as_deref(), pr_url.as_deref())
+        && !url.trim().is_empty()
+        && let Err(e) = super::state::link_pr(db, task_id, pr_number_from_url(url), Some(url))
+    {
+        // The run is settled either way; a failed link must not hide that.
+        tracing::warn!(
+            target: "claudette::factory",
+            run_id = %run.id,
+            error = %e,
+            "could not link the reported pull request to the task"
+        );
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests;

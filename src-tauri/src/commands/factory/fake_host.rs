@@ -1,0 +1,298 @@
+//! A [`FactoryHost`] for tests: a real SQLite file, fake workspaces and
+//! sessions written straight to it, and a call log instead of agents.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
+
+use futures::future::BoxFuture;
+
+use claudette::db::Database;
+use claudette::model::{AgentStatus, Workspace, WorkspaceStatus};
+use claudette::slash_commands::SlashCommand;
+
+use super::{CreatedWorkspace, FactoryHost, FactoryRuntime, Host, SendSpec, SessionLiveness};
+
+/// One thing the orchestrator asked the host to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Call {
+    CreateWorkspace {
+        repo_id: String,
+        name: String,
+    },
+    CreateSession {
+        workspace_id: String,
+        name: String,
+    },
+    Send {
+        session: String,
+        prompt: String,
+        spec: SendSpec,
+    },
+    Stop {
+        session: String,
+    },
+}
+
+/// A step a test injects into a host operation (it runs before the
+/// operation's own work).
+pub(crate) type Hook = Arc<dyn Fn(Host) -> BoxFuture<'static, ()> + Send + Sync>;
+
+pub(crate) struct FakeHost {
+    db_path: PathBuf,
+    /// A path no database can be opened at.
+    bad_db_path: PathBuf,
+    db_opens: std::sync::atomic::AtomicUsize,
+    /// The `db_path` call (by count) that gets the bad path (one failure).
+    fail_db_open_at: Mutex<Option<usize>>,
+    runtime: FactoryRuntime,
+    me: OnceLock<Weak<FakeHost>>,
+    pub calls: Mutex<Vec<Call>>,
+    pub updated: Mutex<Vec<String>>,
+    /// Sessions with a live agent entry.
+    pub live: Mutex<HashMap<String, SessionLiveness>>,
+    /// Operations that fail: "create_workspace", "create_session", "send".
+    pub fail: Mutex<HashSet<&'static str>>,
+    pub create_workspace_delay: Mutex<Duration>,
+    /// How long a send takes, to widen race windows.
+    pub send_delay: Mutex<Duration>,
+    pub on_create_workspace: Mutex<Option<Hook>>,
+    /// Runs at the start of every send, before the session goes live.
+    pub on_send: Mutex<Option<Hook>>,
+    /// Runs when the orchestrator stops an agent, after the call is logged:
+    /// stands in for the turn end the stop causes.
+    pub on_stop: Mutex<Option<Hook>>,
+    pub skills: Mutex<Vec<SlashCommand>>,
+}
+
+impl FakeHost {
+    pub fn new(db_path: &Path) -> Arc<Self> {
+        let host = Arc::new(Self {
+            db_path: db_path.to_path_buf(),
+            bad_db_path: db_path.join("no-such-dir").join("claudette.db"),
+            db_opens: Default::default(),
+            fail_db_open_at: Mutex::default(),
+            runtime: FactoryRuntime::new(Duration::from_millis(20)),
+            me: OnceLock::new(),
+            calls: Mutex::default(),
+            updated: Mutex::default(),
+            live: Mutex::default(),
+            fail: Mutex::default(),
+            create_workspace_delay: Mutex::new(Duration::ZERO),
+            send_delay: Mutex::new(Duration::ZERO),
+            on_create_workspace: Mutex::default(),
+            on_send: Mutex::default(),
+            on_stop: Mutex::default(),
+            skills: Mutex::default(),
+        });
+        let _ = host.me.set(Arc::downgrade(&host));
+        host
+    }
+
+    pub fn host(self: &Arc<Self>) -> Host {
+        self.clone()
+    }
+
+    fn me(&self) -> Host {
+        self.me.get().and_then(Weak::upgrade).expect("host alive")
+    }
+
+    /// Make the `k`-th database open from now (1-based) fail, once.
+    pub fn fail_db_open_in(&self, k: usize) {
+        let now = self.db_opens.load(std::sync::atomic::Ordering::SeqCst);
+        *self.fail_db_open_at.lock().unwrap() = Some(now + k);
+    }
+
+    pub fn calls(&self) -> Vec<Call> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    pub fn sends(&self) -> Vec<(String, String, SendSpec)> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::Send {
+                    session,
+                    prompt,
+                    spec,
+                } => Some((session, prompt, spec)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn count(&self, pred: impl Fn(&Call) -> bool) -> usize {
+        self.calls().iter().filter(|c| pred(c)).count()
+    }
+
+    /// The session's turn ended: it stays live and is idle.
+    pub fn set_idle(&self, session: &str) {
+        self.live
+            .lock()
+            .unwrap()
+            .insert(session.to_string(), SessionLiveness::default());
+    }
+
+    pub fn set_live(&self, session: &str, live: SessionLiveness) {
+        self.live.lock().unwrap().insert(session.to_string(), live);
+    }
+
+    fn fails(&self, op: &str) -> bool {
+        self.fail.lock().unwrap().contains(op)
+    }
+}
+
+#[async_trait::async_trait]
+impl FactoryHost for FakeHost {
+    fn db_path(&self) -> &Path {
+        let n = self
+            .db_opens
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        if *self.fail_db_open_at.lock().unwrap() == Some(n) {
+            return &self.bad_db_path;
+        }
+        &self.db_path
+    }
+
+    fn runtime(&self) -> &FactoryRuntime {
+        &self.runtime
+    }
+
+    async fn create_workspace(
+        &self,
+        repo_id: &str,
+        name: &str,
+    ) -> Result<CreatedWorkspace, String> {
+        self.calls.lock().unwrap().push(Call::CreateWorkspace {
+            repo_id: repo_id.into(),
+            name: name.into(),
+        });
+        let hook = self.on_create_workspace.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(self.me()).await;
+        }
+        let delay = *self.create_workspace_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        if self.fails("create_workspace") {
+            return Err("setup exploded".into());
+        }
+        let db = Database::open(&self.db_path).map_err(|e| e.to_string())?;
+        let id = uuid::Uuid::new_v4().to_string();
+        // The real allocator suffixes a taken name; so does the fake.
+        let taken: HashSet<String> = db
+            .list_workspaces()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|w| w.name)
+            .collect();
+        let name = (1..)
+            .map(|i| {
+                if i == 1 {
+                    name.to_string()
+                } else {
+                    format!("{name}-{i}")
+                }
+            })
+            .find(|n| !taken.contains(n))
+            .unwrap();
+        let name = name.as_str();
+        let ws = Workspace {
+            id: id.clone(),
+            repository_id: repo_id.into(),
+            name: name.into(),
+            branch_name: format!("factory/{name}"),
+            worktree_path: Some(format!("/tmp/wt/{id}")),
+            status: WorkspaceStatus::Active,
+            agent_status: AgentStatus::Idle,
+            status_line: String::new(),
+            created_at: String::new(),
+            sort_order: 0,
+            input_values: None,
+        };
+        db.insert_workspace(&ws).map_err(|e| e.to_string())?;
+        let session = db
+            .default_session_id_for_workspace(&id)
+            .map_err(|e| e.to_string())?
+            .ok_or("no default session")?;
+        Ok(CreatedWorkspace {
+            workspace_id: id,
+            default_session_id: session,
+            worktree_path: ws.worktree_path.unwrap(),
+            branch_name: ws.branch_name,
+        })
+    }
+
+    async fn create_session(&self, workspace_id: &str, name: &str) -> Result<String, String> {
+        self.calls.lock().unwrap().push(Call::CreateSession {
+            workspace_id: workspace_id.into(),
+            name: name.into(),
+        });
+        if self.fails("create_session") {
+            return Err("no sessions today".into());
+        }
+        let db = Database::open(&self.db_path).map_err(|e| e.to_string())?;
+        let session = db
+            .create_chat_session(workspace_id)
+            .map_err(|e| e.to_string())?;
+        db.rename_chat_session(&session.id, name)
+            .map_err(|e| e.to_string())?;
+        Ok(session.id)
+    }
+
+    async fn send_prompt(
+        &self,
+        chat_session_id: &str,
+        prompt: &str,
+        spec: &SendSpec,
+    ) -> Result<(), String> {
+        self.calls.lock().unwrap().push(Call::Send {
+            session: chat_session_id.into(),
+            prompt: prompt.into(),
+            spec: spec.clone(),
+        });
+        let hook = self.on_send.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(self.me()).await;
+        }
+        let delay = *self.send_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        if self.fails("send") {
+            return Err("backend unreachable".into());
+        }
+        // The turn is running now.
+        self.set_live(
+            chat_session_id,
+            SessionLiveness {
+                busy: true,
+                ..Default::default()
+            },
+        );
+        Ok(())
+    }
+
+    async fn stop_agent(&self, chat_session_id: &str) -> Result<(), String> {
+        self.calls.lock().unwrap().push(Call::Stop {
+            session: chat_session_id.into(),
+        });
+        let hook = self.on_stop.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(self.me()).await;
+        }
+        self.set_idle(chat_session_id);
+        Ok(())
+    }
+
+    async fn live_sessions(&self) -> HashMap<String, SessionLiveness> {
+        self.live.lock().unwrap().clone()
+    }
+
+    fn skills(&self, _repo_path: &Path) -> Vec<SlashCommand> {
+        self.skills.lock().unwrap().clone()
+    }
+
+    fn emit_factory_updated(&self, factory_id: &str) {
+        self.updated.lock().unwrap().push(factory_id.to_string());
+    }
+}
