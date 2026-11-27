@@ -1,0 +1,243 @@
+// @vitest-environment happy-dom
+
+import { act, useEffect } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  chatMounts: 0,
+  chatUnmounts: 0,
+  getFactoryStatus: vi.fn(),
+  getFactoryUsage: vi.fn(),
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
+}));
+vi.mock("../../services/tauri", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/tauri")>();
+  return {
+    ...actual,
+    getFactoryStatus: mocks.getFactoryStatus,
+    getFactoryUsage: mocks.getFactoryUsage,
+  };
+});
+vi.mock("../sidebar/Sidebar", () => ({ Sidebar: () => <div /> }));
+vi.mock("../chat/ChatPanel", () => ({
+  ChatPanel: () => {
+    useEffect(() => {
+      mocks.chatMounts += 1;
+      return () => {
+        mocks.chatUnmounts += 1;
+      };
+    }, []);
+    return <div data-testid="chat-panel" />;
+  },
+}));
+vi.mock("../diff/DiffViewer", () => ({ DiffViewer: () => <div /> }));
+vi.mock("../file-viewer/FileViewer", () => ({ FileViewer: () => <div /> }));
+vi.mock("../terminal/TerminalPanel", () => ({ TerminalPanel: () => <div /> }));
+vi.mock("../right-sidebar/RightSidebar", () => ({ RightSidebar: () => <div /> }));
+vi.mock("../fuzzy-finder/FuzzyFinder", () => ({ FuzzyFinder: () => <div /> }));
+vi.mock("../command-palette/CommandPalette", () => ({ CommandPalette: () => <div /> }));
+vi.mock("./Dashboard", () => ({ Dashboard: () => <div /> }));
+vi.mock("../modals/ModalRouter", () => ({ ModalRouter: () => <div /> }));
+vi.mock("../settings/SettingsPage", () => ({ SettingsPage: () => <div /> }));
+vi.mock("../scheduler/SchedulerPage", () => ({ SchedulerPage: () => <div /> }));
+vi.mock("./ResizeHandle", () => ({ ResizeHandle: () => <div /> }));
+vi.mock("./Toast", () => ({ ToastContainer: () => <div /> }));
+vi.mock("../shared/AppTooltip", () => ({ AppTooltip: () => <div /> }));
+vi.mock("../../hooks/useSubagentRunSync", () => ({ useSubagentRunSync: () => {} }));
+vi.mock("../../hooks/useFactorySync", () => ({ useFactorySync: () => {} }));
+vi.mock("../../hooks/useAgentStream", () => ({ useAgentStream: vi.fn() }));
+vi.mock("../../hooks/useWorkflowActivityStatus", () => ({ useWorkflowActivityStatus: vi.fn() }));
+vi.mock("../../hooks/useKeyboardShortcuts", () => ({ useKeyboardShortcuts: vi.fn() }));
+vi.mock("../../hooks/useBranchRefresh", () => ({ useBranchRefresh: vi.fn() }));
+vi.mock("../../hooks/useAutoUpdater", () => ({ useAutoUpdater: vi.fn() }));
+vi.mock("../../hooks/useWorkspaceFileWatcher", () => ({ useWorkspaceFileWatcher: vi.fn() }));
+vi.mock("../../hooks/useWorkspaceEnvironmentPreparation", () => ({
+  useWorkspaceEnvironmentPreparation: vi.fn(),
+}));
+vi.mock("../../hooks/useQueuedMessageAutoDispatch", () => ({
+  useQueuedMessageAutoDispatch: vi.fn(),
+}));
+
+import { useAppStore } from "../../stores/useAppStore";
+import { makeFactory, makeSnapshot, makeSummary, makeTask, makeWorkspace } from "../factory/testFixtures";
+import { AppLayout } from "./AppLayout";
+
+const roots: Root[] = [];
+const containers: HTMLElement[] = [];
+
+async function render() {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  roots.push(root);
+  containers.push(container);
+  await act(async () => {
+    root.render(<AppLayout />);
+  });
+  return container;
+}
+
+async function select(id: string | null) {
+  await act(async () => {
+    useAppStore.getState().selectWorkspace(id);
+  });
+}
+
+const slot = (c: HTMLElement) => c.querySelector("[data-factory-chat-slot]");
+const layer = (c: HTMLElement) => c.querySelector("[data-factory-board-layer]");
+
+describe("AppLayout factory view", () => {
+  beforeEach(() => {
+    mocks.chatMounts = 0;
+    mocks.chatUnmounts = 0;
+    mocks.getFactoryStatus.mockReset();
+    mocks.getFactoryUsage.mockReset();
+    mocks.getFactoryStatus.mockResolvedValue(
+      makeSnapshot({ backlog: [makeSummary("t1", { title: "Write the board" })] }),
+    );
+    mocks.getFactoryUsage.mockResolvedValue({
+      spent_usd: 0,
+      estimated_usd: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      by_role: [],
+      by_task: [],
+    });
+    useAppStore.setState({
+      selectedWorkspaceId: null,
+      workspaces: [
+        makeWorkspace("plain"),
+        makeWorkspace("lead-f1"),
+        makeWorkspace("worker-1"),
+      ],
+      factories: [makeFactory("f1")],
+      tasksByFactory: {
+        f1: [makeTask("t1", "f1", { stage: "in_flight", workspace_id: "worker-1", title: "Sidebar grouping" })],
+      },
+      runsByFactory: {},
+      statusByFactory: {},
+      usageByFactory: {},
+      statusErrors: {},
+      factoryErrors: {},
+      factoryViewTab: {},
+    });
+  });
+
+  afterEach(() => {
+    for (const root of roots.splice(0)) act(() => root.unmount());
+    for (const c of containers.splice(0)) c.remove();
+  });
+
+  it("renders an ordinary workspace as before: the chat, no factory header, no breadcrumb", async () => {
+    const c = await render();
+    await select("plain");
+
+    expect(c.querySelector('[data-testid="chat-panel"]')).not.toBeNull();
+    expect(slot(c)?.getAttribute("data-factory-chat-slot")).toBe("visible");
+    expect(c.querySelector("header")).toBeNull();
+    expect(c.querySelector("nav")).toBeNull();
+    expect(c.querySelector('[role="tabpanel"]')).toBeNull();
+    expect(getFactoryStatusCalls()).toBe(0);
+  });
+
+  it("shows a lead workspace's board by default and switches to chat without unmounting it", async () => {
+    const c = await render();
+    await select("lead-f1");
+
+    expect(c.querySelector("header h2")?.textContent).toBe("Build factories");
+    const boardTab = c.querySelector<HTMLButtonElement>('[role="tab"][data-tab="board"]')!;
+    expect(boardTab.getAttribute("aria-selected")).toBe("true");
+    expect(c.querySelector('[role="tabpanel"]')).not.toBeNull();
+    expect(c.textContent).toContain("Write the board");
+    // The chat is mounted but hidden behind the board.
+    expect(c.querySelector('[data-testid="chat-panel"]')).not.toBeNull();
+    expect(slot(c)?.getAttribute("data-factory-chat-slot")).toBe("hidden");
+    // Hidden as the other panels are (laid out, invisible, inert), never display:none.
+    expect(slot(c)?.getAttribute("aria-hidden")).toBe("true");
+    expect(slot(c)?.className).toContain("chatSlotHidden");
+    expect(mocks.chatMounts).toBe(1);
+
+    await act(async () => {
+      c.querySelector<HTMLButtonElement>('[role="tab"][data-tab="chat"]')!.click();
+    });
+
+    expect(layer(c)?.getAttribute("data-factory-board-layer")).toBe("hidden");
+    expect(layer(c)?.getAttribute("aria-hidden")).toBe("true");
+    expect(slot(c)?.getAttribute("data-factory-chat-slot")).toBe("visible");
+    expect(slot(c)?.hasAttribute("aria-hidden")).toBe(false);
+    expect(useAppStore.getState().factoryViewTab).toEqual({ f1: "chat" });
+    // One mount and no unmount across the switch: the same chat instance.
+    expect(mocks.chatMounts).toBe(1);
+    expect(mocks.chatUnmounts).toBe(0);
+  });
+
+  it("keeps the hidden chat laid out: its hidden style hides with visibility, not display", () => {
+    const css = readFileSync(join(__dirname, "../factory/FactoryView.module.css"), "utf8");
+    const rule = (name: string) => css.match(new RegExp(`\\.${name}\\s*\\{([^}]*)\\}`))![1];
+    expect(rule("chatSlotHidden")).toMatch(/visibility:\s*hidden/);
+    expect(rule("chatSlotHidden")).not.toMatch(/display:\s*none/);
+    expect(rule("boardLayerHidden")).toMatch(/visibility:\s*hidden/);
+  });
+
+  it("keeps the board mounted on the chat tab so an open drawer survives a tab switch", async () => {
+    const c = await render();
+    await select("lead-f1");
+    await act(async () => {
+      c.querySelector<HTMLButtonElement>('li[data-task-id="t1"] button')!.click();
+    });
+    expect(c.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await act(async () => {
+      c.querySelector<HTMLButtonElement>('[role="tab"][data-tab="chat"]')!.click();
+    });
+    await act(async () => {
+      c.querySelector<HTMLButtonElement>('[role="tab"][data-tab="board"]')!.click();
+    });
+
+    expect(c.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(mocks.getFactoryStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps one chat instance when moving between ordinary, lead and worker workspaces", async () => {
+    const c = await render();
+    await select("plain");
+    await select("lead-f1");
+    await select("worker-1");
+    await select("plain");
+
+    expect(c.querySelector('[data-testid="chat-panel"]')).not.toBeNull();
+    expect(mocks.chatMounts).toBe(1);
+    expect(mocks.chatUnmounts).toBe(0);
+  });
+
+  it("shows a one-line breadcrumb above a worker's chat, and the factory name opens the board", async () => {
+    const c = await render();
+    await select("worker-1");
+
+    const nav = c.querySelector("nav")!;
+    expect(nav.textContent).toContain("Build factories");
+    expect(nav.textContent).toContain("Sidebar grouping");
+    expect(c.querySelector("header")).toBeNull();
+    expect(slot(c)?.getAttribute("data-factory-chat-slot")).toBe("visible");
+
+    useAppStore.getState().setFactoryViewTab("f1", "chat");
+    await act(async () => {
+      nav.querySelector<HTMLButtonElement>("button")!.click();
+    });
+
+    expect(useAppStore.getState().selectedWorkspaceId).toBe("lead-f1");
+    expect(useAppStore.getState().factoryViewTab.f1).toBe("board");
+    expect(c.querySelector('[role="tabpanel"]')).not.toBeNull();
+  });
+});
+
+function getFactoryStatusCalls() {
+  return mocks.getFactoryStatus.mock.calls.length;
+}

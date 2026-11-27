@@ -32,5 +32,159 @@
   "risk": {
     "routine": "Courante",
     "risky": "Risquée"
+  },
+  "loading": "Chargement…",
+  "common": {
+    "cancel": "Annuler"
+  },
+  "header": {
+    "pause": "Mettre en pause",
+    "resume": "Reprendre",
+    "stats_aria": "Résumé de la fabrique",
+    "agents_running_one": "agent en cours",
+    "agents_running_other": "agents en cours",
+    "tasks_done": "terminées",
+    "spend": "dépensé",
+    "spend_none": "—",
+    "spend_estimated": "{{amount}} est.",
+    "capacity": "workers"
+  },
+  "blocked": {
+    "not_active": "Le nouveau travail ne démarre pas : la fabrique est {{status}}.",
+    "at_capacity": "Le nouveau travail attend : tous les emplacements de workers sont occupés.",
+    "over_budget": "Le nouveau travail ne démarre pas : le budget est atteint."
+  },
+  "tabs": {
+    "aria": "Vues de la fabrique",
+    "board": "Tableau",
+    "chat": "Chat du lead"
+  },
+  "breadcrumb": {
+    "aria": "Fabrique",
+    "open_board": "Ouvrir le tableau de {{name}}"
+  },
+  "owner": {
+    "aria": "Actions pour vous",
+    "title_one": "{{count}} point a besoin de vous",
+    "title_other": "{{count}} points ont besoin de vous",
+    "note_placeholder": "Note (facultatif)",
+    "note_aria": "Note pour : {{action}}",
+    "done": "Terminé",
+    "showing": "{{shown}} affichés sur {{total}}"
+  },
+  "board": {
+    "load_error": "Le tableau n'a pas pu être chargé : {{message}}",
+    "retry": "Réessayer",
+    "new_task": "Nouvelle tâche",
+    "count_aria_one": "{{count}} tâche",
+    "count_aria_other": "{{count}} tâches",
+    "empty": "Aucune tâche pour l'instant. Le lead en ajoutera en planifiant, ou vous pouvez en ajouter une vous-même au backlog.",
+    "showing": "Les {{shown}} plus récentes sur {{total}} sont affichées"
+  },
+  "new_task": {
+    "aria": "Nouvelle tâche",
+    "title": "Titre",
+    "spec": "Spécification",
+    "acceptance": "Critères d'acceptation",
+    "acceptance_hint": "Un par ligne",
+    "risk": "Risque",
+    "add": "Ajouter au backlog"
+  },
+  "card": {
+    "blocked": "Bloquée",
+    "stalled": "À l'arrêt",
+    "fix_rounds_one": "{{count}} tour de correction",
+    "fix_rounds_other": "{{count}} tours de correction",
+    "default_agent": "agent par défaut",
+    "open_run": "Ouvrir cette session {{role}}",
+    "pr": "PR #{{number}}",
+    "age": "{{age}}",
+    "move_up": "Monter {{title}}",
+    "move_down": "Descendre {{title}}"
+  },
+  "verdict": {
+    "approve": "Approuvé",
+    "changes_requested": "Modifications demandées"
+  },
+  "run_chip": {
+    "queued": "en file",
+    "running": "en cours",
+    "needs_attention": "a besoin de vous",
+    "completed": "terminé",
+    "failed": "échoué",
+    "stopped": "arrêté",
+    "timed_out": "délai dépassé"
+  },
+  "report_status": {
+    "completed": "Terminé",
+    "blocked": "Bloqué",
+    "needs_decision": "Une décision est nécessaire"
+  },
+  "drawer": {
+    "aria": "Tâche : {{title}}",
+    "close": "Fermer",
+    "edit": "Modifier la tâche",
+    "edit_aria": "Modifier la tâche",
+    "save": "Enregistrer",
+    "spec": "Spécification",
+    "acceptance": "Critères d'acceptation",
+    "out_of_scope": "Hors périmètre",
+    "depends_on": "Dépend de",
+    "hot_files": "Fichiers sensibles",
+    "hot_files_hint": "Un chemin par ligne",
+    "none": "Aucun",
+    "history": "Historique des exécutions",
+    "no_runs": "Aucune exécution pour l'instant.",
+    "decisions": "Décisions",
+    "no_decisions": "Aucune décision ne concerne cette tâche."
+  },
+  "create": {
+    "menu": "Nouvelle fabrique",
+    "title": "Nouvelle fabrique",
+    "project": "Projet",
+    "name": "Nom",
+    "name_hint": "Affiché dans la barre latérale et utilisé pour nommer l'espace de travail du lead.",
+    "goal": "Objectif",
+    "goal_hint": "Ce que la fabrique doit livrer. Le lead le lit en premier.",
+    "tasks": "Tâches initiales (facultatif)",
+    "tasks_hint": "Un titre de tâche par ligne",
+    "workers": "Limite de workers",
+    "workers_hint": "Nombre maximal de workers actifs en même temps.",
+    "budget": "Budget en USD (facultatif)",
+    "budget_hint": "Le nouveau travail cesse de démarrer quand les dépenses l'atteignent.",
+    "permissions": "Autorisations permanentes",
+    "permissions_hint": "Toutes désactivées par défaut. Pour tout ce que vous laissez désactivé, le lead vous demande d'abord.",
+    "perm_push_branches": "Pousser les branches",
+    "perm_push_branches_hint": "Pousser les branches des workers vers le dépôt distant.",
+    "perm_open_prs": "Ouvrir des pull requests",
+    "perm_open_prs_hint": "Ouvrir une pull request pour le travail terminé.",
+    "perm_mark_ready": "Marquer les pull requests comme prêtes",
+    "perm_mark_ready_hint": "Sortir les pull requests de l'état de brouillon.",
+    "perm_merge_after_approval": "Fusionner après approbation",
+    "perm_merge_after_approval_hint": "Fusionner une pull request une fois que vous l'avez approuvée.",
+    "recipe": "Recette",
+    "recipe_loading": "Chargement de la recette…",
+    "recipe_error": "La recette n'a pas pu être chargée : {{message}}",
+    "recipe_source_repo": "Depuis le .claudette.json de ce projet",
+    "recipe_source_template": "Depuis vos modèles de recette",
+    "recipe_source_default": "Valeur par défaut intégrée",
+    "recipe_role": "{{role}} : {{agents}} · autorisation {{permission}}",
+    "recipe_permission_default": "par défaut",
+    "issues": "Corrigez ces points avant de créer la fabrique :",
+    "issue_duplicate_role_id": "Plusieurs rôles portent le nom {{role}}.",
+    "issue_no_lead_role": "La recette n'a pas de rôle lead.",
+    "issue_no_agents": "Le rôle {{role}} n'a aucun agent.",
+    "issue_multiple_agents_on_non_review_role": "Le rôle {{role}} a {{count}} agents ; seuls les rôles de revue peuvent en avoir plusieurs.",
+    "issue_missing_merge": "Le rôle de revue {{role}} a plusieurs agents mais aucune étape de fusion.",
+    "issue_unknown_permission": "Le rôle {{role}} a une autorisation inconnue : {{permission}}.",
+    "issue_unknown_builtin": "Le rôle {{role}} cite une consigne intégrée inconnue : {{name}}.",
+    "issue_zero_timeout": "Le rôle {{role}} a un délai de 0 minute.",
+    "issue_unknown": "La recette a un problème ({{issue}}).",
+    "error_name": "Donnez un nom à la fabrique.",
+    "error_workers": "La limite de workers doit être un entier supérieur ou égal à 1.",
+    "error_budget": "Le budget doit être un nombre supérieur à 0.",
+    "error_no_project": "Choisissez un projet.",
+    "submit": "Créer la fabrique",
+    "creating": "Création…"
   }
 }

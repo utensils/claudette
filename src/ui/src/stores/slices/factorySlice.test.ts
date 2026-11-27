@@ -1,11 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Factory, FactoryRun, FactoryTask } from "../../types/factory";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  Factory,
+  FactoryRun,
+  FactoryStatusSnapshot,
+  FactoryTask,
+} from "../../types/factory";
 
 const mocks = vi.hoisted(() => ({
   listFactories: vi.fn(),
   getFactory: vi.fn(),
   listFactoryTasks: vi.fn(),
   listFactoryRuns: vi.fn(),
+  getFactoryStatus: vi.fn(),
+  getFactoryUsage: vi.fn(),
 }));
 
 vi.mock("../../services/tauri", async (importOriginal) => {
@@ -97,7 +104,15 @@ describe("factorySlice", () => {
       runsByFactory: {},
       factoriesError: null,
       factoryErrors: {},
+      statusByFactory: {},
+      usageByFactory: {},
+      statusErrors: {},
+      factoryViewTab: {},
     });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("keeps the list and records the error when a load fails, clearing it on success", async () => {
@@ -221,5 +236,97 @@ describe("factorySlice", () => {
 
     expect(mocks.getFactory).toHaveBeenCalledWith("f9");
     expect(useAppStore.getState().factories.map((f) => f.id)).toEqual(["f9"]);
+  });
+  function makeSnapshot(id: string, name = "Factory"): FactoryStatusSnapshot {
+    return {
+      factory_id: id,
+      name,
+      status: "active",
+      lead_workspace_id: `lead-${id}`,
+      lead_session_id: null,
+      stages: [],
+      active_runs: [],
+      open_owner_actions: [],
+      open_owner_actions_total: 0,
+      recent_decisions: [],
+      spend: {
+        allowed: true,
+        blocked_by: null,
+        status: "active",
+        active_workers: 0,
+        max_workers: 3,
+        capacity_left: 3,
+        spent_usd: 0,
+        budget_usd: null,
+      },
+    };
+  }
+
+  function stubReads() {
+    mocks.getFactory.mockImplementation(async (id: string) => makeFactory(id));
+    mocks.listFactoryTasks.mockResolvedValue([]);
+    mocks.listFactoryRuns.mockResolvedValue([]);
+    mocks.getFactoryStatus.mockImplementation(async (id: string) => makeSnapshot(id));
+    mocks.getFactoryUsage.mockResolvedValue({});
+  }
+
+  it("debounces a burst of factory-updated events into one refresh per factory", async () => {
+    vi.useFakeTimers();
+    stubReads();
+    const { scheduleFactoryRefresh } = useAppStore.getState();
+
+    scheduleFactoryRefresh({ factory_id: "f1" });
+    await vi.advanceTimersByTimeAsync(200);
+    scheduleFactoryRefresh({ factory_id: "f1" });
+    scheduleFactoryRefresh({ factory_id: "f2" });
+    await vi.advanceTimersByTimeAsync(299);
+    expect(mocks.getFactory).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    // One load per factory: f1's two events coalesced, and f2 was not
+    // swallowed by f1's pending timer.
+    expect(mocks.getFactory.mock.calls.map((c) => c[0]).sort()).toEqual(["f1", "f2"]);
+  });
+
+  it("refreshes the snapshot and usage only for a factory whose board was opened", async () => {
+    stubReads();
+    await useAppStore.getState().handleFactoryUpdated({ factory_id: "f1" });
+    expect(mocks.getFactoryStatus).not.toHaveBeenCalled();
+
+    await useAppStore.getState().loadFactoryStatus("f1");
+    mocks.getFactoryStatus.mockClear();
+    await useAppStore.getState().handleFactoryUpdated({ factory_id: "f1" });
+    expect(mocks.getFactoryStatus).toHaveBeenCalledWith("f1");
+    expect(mocks.getFactoryUsage).toHaveBeenCalledWith("f1");
+  });
+
+  it("ignores a snapshot response that a newer request overtook", async () => {
+    let releaseOld: (s: FactoryStatusSnapshot) => void = () => {};
+    mocks.getFactoryStatus
+      .mockImplementationOnce(() => new Promise((r) => (releaseOld = r)))
+      .mockResolvedValueOnce(makeSnapshot("f1", "fresh"));
+
+    const old = useAppStore.getState().loadFactoryStatus("f1");
+    await useAppStore.getState().loadFactoryStatus("f1");
+    releaseOld(makeSnapshot("f1", "stale"));
+    await old;
+
+    expect(useAppStore.getState().statusByFactory.f1.name).toBe("fresh");
+  });
+
+  it("shows a {code, message} command failure as its message and keeps the old snapshot", async () => {
+    mocks.getFactoryStatus.mockResolvedValueOnce(makeSnapshot("f1", "ok"));
+    await useAppStore.getState().loadFactoryStatus("f1");
+    mocks.getFactoryStatus.mockRejectedValueOnce({ code: "not_found", message: "no such factory" });
+    await useAppStore.getState().loadFactoryStatus("f1");
+
+    const s = useAppStore.getState();
+    expect(s.statusErrors.f1).toBe("no such factory");
+    expect(s.statusByFactory.f1.name).toBe("ok");
+  });
+
+  it("keeps the view tab per factory", () => {
+    useAppStore.getState().setFactoryViewTab("f1", "chat");
+    expect(useAppStore.getState().factoryViewTab).toEqual({ f1: "chat" });
   });
 });

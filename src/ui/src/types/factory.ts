@@ -224,3 +224,194 @@ export const FACTORY_UPDATED_EVENT = "factory-updated";
 export interface FactoryUpdatedPayload {
   factory_id: string;
 }
+
+// ---------------------------------------------------------------------------
+// Snapshot and command types. Mirror `src/model/factory_status.rs` and the
+// T6a command contract (`create_factory`, `get_factory_status`, ...).
+// ---------------------------------------------------------------------------
+
+export type MembershipRole = "lead" | "worker";
+
+export interface FactoryMembership {
+  factory_id: string;
+  status: FactoryStatus;
+  role: MembershipRole;
+  /** `null` for the lead. */
+  task_id: string | null;
+}
+
+export type SpawnBlock = "not_active" | "at_capacity" | "over_budget";
+
+export interface SpawnDecision {
+  allowed: boolean;
+  blocked_by: SpawnBlock | null;
+  status: FactoryStatus;
+  active_workers: number;
+  max_workers: number;
+  capacity_left: number;
+  spent_usd: number;
+  budget_usd: number | null;
+}
+
+export type ReviewVerdict = "approve" | "changes_requested";
+
+export interface TaskSummary {
+  id: string;
+  title: string;
+  risk: TaskRisk;
+  blocked: boolean;
+  blocked_reason: string | null;
+  workspace_id: string | null;
+  issue_number: number | null;
+  issue_url: string | null;
+  pr_number: number | null;
+  pr_url: string | null;
+  waiting_on: string[];
+  fix_rounds: number;
+  latest_review_verdict: ReviewVerdict | null;
+  stalled: boolean;
+}
+
+export interface StageColumn {
+  stage: TaskStage;
+  tasks: TaskSummary[];
+  /** Tasks in the stage, including any left out of `tasks` (the done column
+   *  lists only the newest 50). */
+  total: number;
+}
+
+export interface RunSummary {
+  id: string;
+  task_id: string | null;
+  role: string;
+  role_kind: RoleKind;
+  backend_id: string | null;
+  model: string | null;
+  status: RunStatus;
+  workspace_id: string | null;
+  chat_session_id: string | null;
+  age_seconds: number;
+  deadline_at: string | null;
+  overdue: boolean;
+}
+
+export interface EventLine {
+  event_id: number;
+  /** Decision number; `null` for owner actions. */
+  seq: number | null;
+  task_id: string | null;
+  summary: string;
+  created_at: string;
+}
+
+export interface FactoryStatusSnapshot {
+  factory_id: string;
+  name: string;
+  status: FactoryStatus;
+  lead_workspace_id: string;
+  lead_session_id: string | null;
+  stages: StageColumn[];
+  active_runs: RunSummary[];
+  open_owner_actions: EventLine[];
+  open_owner_actions_total: number;
+  recent_decisions: EventLine[];
+  spend: SpawnDecision;
+}
+
+/** A problem `validate_factory_recipe` found; tagged by `issue`, no message. */
+export type RecipeIssue =
+  | { issue: "duplicate_role_id"; role: string }
+  | { issue: "no_lead_role" }
+  | { issue: "no_agents"; role: string }
+  | { issue: "multiple_agents_on_non_review_role"; role: string; count: number }
+  | { issue: "missing_merge"; role: string }
+  | { issue: "unknown_permission"; role: string; permission: string }
+  | { issue: "unknown_builtin"; role: string; name: string }
+  | { issue: "zero_timeout"; role: string };
+
+export type RecipeSource = "repo" | "template" | "default";
+
+export interface NewFactoryRecipe {
+  recipe: Recipe;
+  source: RecipeSource;
+  issues: RecipeIssue[];
+  /** The repository's worker limit, when the backend reports one. */
+  max_workers?: number | null;
+}
+
+export interface NewTaskInput {
+  factory_id: string;
+  title: string;
+  spec: string;
+  acceptance: string[];
+  out_of_scope: string;
+  risk: TaskRisk | null;
+  depends_on: string[];
+  hot_files: string[];
+}
+
+/** Only the fields present are changed. */
+export interface TaskPatch {
+  title?: string;
+  spec?: string;
+  acceptance?: string[];
+  out_of_scope?: string;
+  risk?: TaskRisk;
+  depends_on?: string[];
+  hot_files?: string[];
+}
+
+export interface CreateFactoryInput {
+  repository_id: string;
+  name: string;
+  goal: string;
+  recipe: Recipe | null;
+  max_workers: number | null;
+  budget_usd: number | null;
+  permissions: FactoryPermissions | null;
+  tasks: NewTaskInput[];
+}
+
+export interface FactorySettingsPatch {
+  name?: string;
+  goal?: string;
+  max_workers?: number;
+  /** Omitted: unchanged. `null`: clear the budget. */
+  budget_usd?: number | null;
+  permissions?: FactoryPermissions;
+  recipe?: Recipe;
+}
+
+export interface FactoryUsageByRole {
+  role_kind: RoleKind;
+  model: string | null;
+  harness: string | null;
+  turns: number;
+  cost: number;
+  estimated_cost: number;
+  tokens: number;
+}
+
+export interface FactoryUsageByTask {
+  task_id: string;
+  cost: number;
+  tokens: number;
+  runs: number;
+  fix_rounds: number;
+}
+
+export interface FactoryUsage {
+  spent_usd: number;
+  estimated_usd: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  by_role: FactoryUsageByRole[];
+  by_task: FactoryUsageByTask[];
+}
+
+/** A command failure: `code` is stable, `message` is for people. */
+export interface FactoryCommandError {
+  code: string;
+  message: string;
+}

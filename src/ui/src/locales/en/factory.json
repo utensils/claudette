@@ -32,5 +32,159 @@
   "risk": {
     "routine": "Routine",
     "risky": "Risky"
+  },
+  "loading": "Loading…",
+  "common": {
+    "cancel": "Cancel"
+  },
+  "header": {
+    "pause": "Pause",
+    "resume": "Resume",
+    "stats_aria": "Factory summary",
+    "agents_running_one": "agent running",
+    "agents_running_other": "agents running",
+    "tasks_done": "done",
+    "spend": "spent",
+    "spend_none": "—",
+    "spend_estimated": "{{amount}} est.",
+    "capacity": "workers"
+  },
+  "blocked": {
+    "not_active": "New work is not starting: the factory is {{status}}.",
+    "at_capacity": "New work is waiting: every worker slot is in use.",
+    "over_budget": "New work is not starting: the budget has been reached."
+  },
+  "tabs": {
+    "aria": "Factory views",
+    "board": "Board",
+    "chat": "Lead chat"
+  },
+  "breadcrumb": {
+    "aria": "Factory",
+    "open_board": "Open the board of {{name}}"
+  },
+  "owner": {
+    "aria": "Owner actions",
+    "title_one": "{{count}} thing needs you",
+    "title_other": "{{count}} things need you",
+    "note_placeholder": "Note (optional)",
+    "note_aria": "Note for: {{action}}",
+    "done": "Done",
+    "showing": "Showing {{shown}} of {{total}}"
+  },
+  "board": {
+    "load_error": "The board could not be loaded: {{message}}",
+    "retry": "Retry",
+    "new_task": "New task",
+    "count_aria_one": "{{count}} task",
+    "count_aria_other": "{{count}} tasks",
+    "empty": "No tasks yet. The lead will add tasks as it plans, or you can add one to the backlog yourself.",
+    "showing": "Showing the newest {{shown}} of {{total}}"
+  },
+  "new_task": {
+    "aria": "New task",
+    "title": "Title",
+    "spec": "Spec",
+    "acceptance": "Acceptance criteria",
+    "acceptance_hint": "One per line",
+    "risk": "Risk",
+    "add": "Add to backlog"
+  },
+  "card": {
+    "blocked": "Blocked",
+    "stalled": "Stalled",
+    "fix_rounds_one": "{{count}} fix round",
+    "fix_rounds_other": "{{count}} fix rounds",
+    "default_agent": "default agent",
+    "open_run": "Open this {{role}} session",
+    "pr": "PR #{{number}}",
+    "age": "{{age}}",
+    "move_up": "Move {{title}} up",
+    "move_down": "Move {{title}} down"
+  },
+  "verdict": {
+    "approve": "Approved",
+    "changes_requested": "Changes requested"
+  },
+  "run_chip": {
+    "queued": "queued",
+    "running": "running",
+    "needs_attention": "needs you",
+    "completed": "done",
+    "failed": "failed",
+    "stopped": "stopped",
+    "timed_out": "timed out"
+  },
+  "report_status": {
+    "completed": "Completed",
+    "blocked": "Blocked",
+    "needs_decision": "Needs a decision"
+  },
+  "drawer": {
+    "aria": "Task: {{title}}",
+    "close": "Close",
+    "edit": "Edit task",
+    "edit_aria": "Edit task",
+    "save": "Save",
+    "spec": "Spec",
+    "acceptance": "Acceptance criteria",
+    "out_of_scope": "Out of scope",
+    "depends_on": "Depends on",
+    "hot_files": "Hot files",
+    "hot_files_hint": "One path per line",
+    "none": "None",
+    "history": "Run history",
+    "no_runs": "No runs yet.",
+    "decisions": "Decisions",
+    "no_decisions": "No decisions touch this task."
+  },
+  "create": {
+    "menu": "New factory",
+    "title": "New factory",
+    "project": "Project",
+    "name": "Name",
+    "name_hint": "Shown in the sidebar and used to name the lead workspace.",
+    "goal": "Goal",
+    "goal_hint": "What the factory should deliver. The lead reads this first.",
+    "tasks": "Initial tasks (optional)",
+    "tasks_hint": "One task title per line",
+    "workers": "Worker limit",
+    "workers_hint": "Most workers that run at the same time.",
+    "budget": "Budget in USD (optional)",
+    "budget_hint": "New work stops starting when spend reaches it.",
+    "permissions": "Standing permissions",
+    "permissions_hint": "All off by default. For anything you leave off, the lead asks you first.",
+    "perm_push_branches": "Push branches",
+    "perm_push_branches_hint": "Push worker branches to the remote.",
+    "perm_open_prs": "Open pull requests",
+    "perm_open_prs_hint": "Open a pull request for finished work.",
+    "perm_mark_ready": "Mark pull requests ready",
+    "perm_mark_ready_hint": "Take pull requests out of draft.",
+    "perm_merge_after_approval": "Merge after approval",
+    "perm_merge_after_approval_hint": "Merge a pull request once you have approved it.",
+    "recipe": "Recipe",
+    "recipe_loading": "Loading the recipe…",
+    "recipe_error": "The recipe could not be loaded: {{message}}",
+    "recipe_source_repo": "From this project's .claudette.json",
+    "recipe_source_template": "From your recipe templates",
+    "recipe_source_default": "Built-in default",
+    "recipe_role": "{{role}}: {{agents}} · permission {{permission}}",
+    "recipe_permission_default": "default",
+    "issues": "Fix these before creating the factory:",
+    "issue_duplicate_role_id": "More than one role is named {{role}}.",
+    "issue_no_lead_role": "The recipe has no lead role.",
+    "issue_no_agents": "Role {{role}} has no agents.",
+    "issue_multiple_agents_on_non_review_role": "Role {{role}} has {{count}} agents; only review roles may have more than one.",
+    "issue_missing_merge": "Review role {{role}} has several agents but no merge step.",
+    "issue_unknown_permission": "Role {{role}} has an unknown permission: {{permission}}.",
+    "issue_unknown_builtin": "Role {{role}} names an unknown built-in brief: {{name}}.",
+    "issue_zero_timeout": "Role {{role}} has a timeout of 0 minutes.",
+    "issue_unknown": "The recipe has a problem ({{issue}}).",
+    "error_name": "Give the factory a name.",
+    "error_workers": "The worker limit must be a whole number of 1 or more.",
+    "error_budget": "The budget must be a number above 0.",
+    "error_no_project": "Pick a project.",
+    "submit": "Create factory",
+    "creating": "Creating…"
   }
 }

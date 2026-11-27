@@ -1,0 +1,166 @@
+// @vitest-environment happy-dom
+
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  pauseFactory: vi.fn(),
+  resumeFactory: vi.fn(),
+  getFactory: vi.fn(),
+  listFactoryTasks: vi.fn(),
+  listFactoryRuns: vi.fn(),
+  getFactoryStatus: vi.fn(),
+  getFactoryUsage: vi.fn(),
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) =>
+      opts ? `${key}${JSON.stringify(opts)}` : key,
+    i18n: { language: "en" },
+  }),
+}));
+vi.mock("../../services/tauri", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/tauri")>();
+  return { ...actual, ...mocks };
+});
+
+import { useAppStore } from "../../stores/useAppStore";
+import type { FactoryStatusSnapshot, FactoryUsage } from "../../types/factory";
+import { FactoryHeader } from "./FactoryHeader";
+import { makeFactory, makeRunSummary, makeSnapshot, makeSummary } from "./testFixtures";
+
+let root: Root;
+let container: HTMLElement;
+
+function usage(over: Partial<FactoryUsage>): FactoryUsage {
+  return {
+    spent_usd: 0,
+    estimated_usd: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_tokens: 0,
+    by_role: [],
+    by_task: [],
+    ...over,
+  };
+}
+
+async function render(snapshot?: FactoryStatusSnapshot, u?: FactoryUsage, tab: "board" | "chat" = "board") {
+  useAppStore.setState({
+    statusByFactory: snapshot ? { f1: snapshot } : {},
+    usageByFactory: u ? { f1: u } : {},
+  });
+  const onTab = vi.fn();
+  await act(async () => {
+    root.render(<FactoryHeader factory={makeFactory("f1")} tab={tab} onTab={onTab} />);
+  });
+  return onTab;
+}
+
+const stats = () => container.querySelector("ul")?.textContent ?? "";
+
+describe("FactoryHeader", () => {
+  beforeEach(() => {
+    for (const fn of Object.values(mocks)) fn.mockReset();
+    mocks.getFactory.mockResolvedValue(makeFactory("f1"));
+    mocks.listFactoryTasks.mockResolvedValue([]);
+    mocks.listFactoryRuns.mockResolvedValue([]);
+    useAppStore.setState({ factories: [makeFactory("f1")], factoryErrors: {}, statusErrors: {} });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("shows agents running, tasks done of total, capacity and a dash while nothing is priced", async () => {
+    const snap = makeSnapshot(
+      { backlog: [makeSummary("a")], in_flight: [makeSummary("b")], done: [makeSummary("c"), makeSummary("d")] },
+      { active_runs: [makeRunSummary("r", "b"), makeRunSummary("lead", null, { role_kind: "lead" })] },
+    );
+    snap.spend.active_workers = 1;
+    snap.spend.max_workers = 4;
+    await render(snap);
+
+    const text = stats();
+    expect(text).toContain("2");
+    expect(text).toContain("2 / 4");
+    expect(text).toContain("1 / 4");
+    expect(text).toContain("header.spend_none");
+  });
+
+  it("marks spend estimated when any part of it is, and plain when none is", async () => {
+    await render(makeSnapshot(), usage({ spent_usd: 12.5, estimated_usd: 2 }));
+    expect(stats()).toContain("header.spend_estimated");
+    expect(stats()).toContain("$12.50");
+
+    await render(makeSnapshot(), usage({ spent_usd: 12.5, estimated_usd: 0 }));
+    expect(stats()).not.toContain("header.spend_estimated");
+    expect(stats()).toContain("$12.50");
+  });
+
+  it("says in words why new work is not starting", async () => {
+    for (const blocked_by of ["not_active", "at_capacity", "over_budget"] as const) {
+      const snap = makeSnapshot();
+      snap.spend.allowed = false;
+      snap.spend.blocked_by = blocked_by;
+      await render(snap);
+      expect(container.querySelector('[role="status"]')?.textContent).toContain(`blocked.${blocked_by}`);
+    }
+    await render(makeSnapshot());
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("pauses an active factory and resumes a paused one, then refreshes", async () => {
+    mocks.pauseFactory.mockResolvedValue(makeFactory("f1"));
+    mocks.resumeFactory.mockResolvedValue(makeFactory("f1"));
+    await render(makeSnapshot());
+    const action = () => container.querySelector<HTMLButtonElement>(".headerActions button, header button")!;
+
+    expect(action().textContent).toBe("header.pause");
+    await act(async () => {
+      action().click();
+    });
+    expect(mocks.pauseFactory).toHaveBeenCalledWith("f1");
+    expect(mocks.getFactory).toHaveBeenCalledWith("f1");
+
+    await render(makeSnapshot({}, { status: "paused" }));
+    expect(action().textContent).toBe("header.resume");
+    await act(async () => {
+      action().click();
+    });
+    expect(mocks.resumeFactory).toHaveBeenCalledWith("f1");
+  });
+
+  it("offers neither Pause nor Resume once the factory is completed", async () => {
+    await render(makeSnapshot({}, { status: "completed" }));
+    expect(container.textContent).not.toContain("header.pause");
+    expect(container.textContent).not.toContain("header.resume");
+  });
+
+  it("shows a failed pause as the command's message", async () => {
+    mocks.pauseFactory.mockRejectedValue({ code: "illegal_factory_status", message: "already paused" });
+    await render(makeSnapshot());
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("header button")!.click();
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("already paused");
+  });
+
+  it("moves between the Board and Lead chat tabs with the arrow keys and exposes selection", async () => {
+    const onTab = await render(makeSnapshot(), undefined, "board");
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+    expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1]);
+
+    await act(async () => {
+      tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    expect(onTab).toHaveBeenCalledWith("chat");
+  });
+});

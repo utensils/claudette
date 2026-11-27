@@ -6,6 +6,7 @@ import {
 import { selectTerminalViewActive } from "../../stores/slices/terminalSlice";
 import { Sidebar } from "../sidebar/Sidebar";
 import { ChatPanel } from "../chat/ChatPanel";
+import { FactoryWorkspaceFrame } from "../factory/FactoryWorkspaceFrame";
 import { DiffViewer } from "../diff/DiffViewer";
 import { FileViewer } from "../file-viewer/FileViewer";
 import { TerminalView } from "../terminal/TerminalView";
@@ -21,6 +22,7 @@ import { ResizeHandle } from "./ResizeHandle";
 import { ToastContainer } from "./Toast";
 import { AppTooltip } from "../shared/AppTooltip";
 import { useSubagentRunSync } from "../../hooks/useSubagentRunSync";
+import { useFactorySync } from "../../hooks/useFactorySync";
 import { useAgentStream } from "../../hooks/useAgentStream";
 import { useWorkflowActivityStatus } from "../../hooks/useWorkflowActivityStatus";
 import { useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
@@ -52,6 +54,7 @@ export function AppLayout() {
 
   useAgentStream();
   useSubagentRunSync();
+  useFactorySync();
   useWorkflowActivityStatus();
   useKeyboardShortcuts();
   useBranchRefresh();
@@ -172,7 +175,9 @@ export function AppLayout() {
                     }`}
                     aria-hidden={showFileViewer || showDiff || showTerminal}
                   >
-                    <ChatPanel />
+                    <FactoryWorkspaceFrame>
+                      <ChatPanel />
+                    </FactoryWorkspaceFrame>
                   </div>
                 </>
               ) : (

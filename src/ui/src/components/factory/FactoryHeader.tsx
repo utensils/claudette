@@ -1,0 +1,148 @@
+import { useState, type KeyboardEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { useAppStore, type AppState } from "../../stores/useAppStore";
+import type { FactoryViewTab } from "../../stores/slices/factorySlice";
+import { pauseFactory, resumeFactory } from "../../services/tauri";
+import { factoryErrorMessage } from "../../utils/factoryError";
+import type { Factory } from "../../types/factory";
+import {
+  SPAWN_BLOCK_KEYS,
+  doneTasks,
+  formatUsd,
+  runningAgents,
+  spendFigure,
+  totalTasks,
+} from "./factoryModel";
+import styles from "./FactoryView.module.css";
+
+export const BOARD_PANEL_ID = "factory-board-panel";
+
+const TABS: readonly FactoryViewTab[] = ["board", "chat"];
+
+interface FactoryHeaderProps {
+  factory: Factory;
+  tab: FactoryViewTab;
+  onTab: (tab: FactoryViewTab) => void;
+}
+
+/**
+ * Header of a factory's lead workspace: name, status, the numbers an owner
+ * checks (agents, tasks, spend, capacity), pause and resume, and the Board /
+ * Lead chat tabs.
+ */
+export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
+  const { t, i18n } = useTranslation("factory");
+  const snapshot = useAppStore((s: AppState) => s.statusByFactory[factory.id]);
+  const usage = useAppStore((s: AppState) => s.usageByFactory[factory.id]);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const status = snapshot?.status ?? factory.status;
+  const spend = snapshot?.spend;
+
+  const toggle = async () => {
+    setPending(true);
+    setError(null);
+    try {
+      await (status === "paused" ? resumeFactory : pauseFactory)(factory.id);
+      await useAppStore.getState().handleFactoryUpdated({ factory_id: factory.id });
+    } catch (err) {
+      setError(factoryErrorMessage(err));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const onTabKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const next = TABS[(TABS.indexOf(tab) + 1) % TABS.length];
+    onTab(next);
+    const tablist = e.currentTarget.parentElement;
+    queueMicrotask(() =>
+      tablist?.querySelector<HTMLButtonElement>(`[data-tab="${next}"]`)?.focus(),
+    );
+  };
+
+  let spendText: string | null = null;
+  if (snapshot) {
+    const figure = spendFigure(snapshot, usage);
+    spendText =
+      figure.kind === "none"
+        ? t("header.spend_none")
+        : figure.estimated
+          ? t("header.spend_estimated", { amount: formatUsd(figure.usd, i18n.language) })
+          : formatUsd(figure.usd, i18n.language);
+  }
+
+  return (
+    <header className={styles.header}>
+      <div className={styles.headerTop}>
+        <h2 className={styles.factoryName} title={factory.name}>
+          {factory.name}
+        </h2>
+        <span className={`${styles.statusPill} ${styles[`statusPill_${status}`] ?? ""}`}>
+          {t(`status.${status}`)}
+        </span>
+        <div className={styles.headerActions}>
+          {(status === "active" || status === "paused") && (
+            <button type="button" className={styles.btn} onClick={toggle} disabled={pending}>
+              {status === "paused" ? t("header.resume") : t("header.pause")}
+            </button>
+          )}
+        </div>
+      </div>
+      {snapshot && spend && (
+        <ul className={styles.stats} aria-label={t("header.stats_aria")}>
+          <li className={styles.stat}>
+            <strong>{runningAgents(snapshot)}</strong> {t("header.agents_running", { count: runningAgents(snapshot) })}
+          </li>
+          <li className={styles.stat}>
+            <strong>
+              {doneTasks(snapshot)} / {totalTasks(snapshot)}
+            </strong>{" "}
+            {t("header.tasks_done")}
+          </li>
+          <li className={styles.stat}>
+            <strong>{spendText}</strong> {t("header.spend")}
+          </li>
+          <li className={styles.stat}>
+            <strong>
+              {spend.active_workers} / {spend.max_workers}
+            </strong>{" "}
+            {t("header.capacity")}
+          </li>
+        </ul>
+      )}
+      {spend?.blocked_by && (
+        <p className={styles.blockedNote} role="status">
+          {t(`blocked.${SPAWN_BLOCK_KEYS[spend.blocked_by]}`, { status: t(`status.${spend.status}`) })}
+        </p>
+      )}
+      {error && (
+        <p className={styles.inlineError} role="alert">
+          {error}
+        </p>
+      )}
+      <div className={styles.tabs} role="tablist" aria-label={t("tabs.aria")}>
+        {TABS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            data-tab={id}
+            id={`factory-tab-${id}`}
+            aria-selected={tab === id}
+            aria-controls={id === "board" ? BOARD_PANEL_ID : undefined}
+            tabIndex={tab === id ? 0 : -1}
+            className={styles.tab}
+            onClick={() => onTab(id)}
+            onKeyDown={onTabKey}
+          >
+            {t(`tabs.${id}`)}
+          </button>
+        ))}
+      </div>
+    </header>
+  );
+}
