@@ -10,6 +10,7 @@ mod chat_session;
 mod checkpoint;
 pub mod diff;
 pub mod factory;
+pub mod factory_status;
 mod metrics;
 mod pinned_prompt;
 mod remote_connection;
@@ -34,6 +35,11 @@ pub use factory::{
     FactoryRun, FactoryStatus, FactoryTask, LeaseKind, ParseFactoryEnumError, PromptSource, Recipe,
     RecipeAgent, RecipeMerge, RecipeRole, ReportCheck, ReviewVerdict, ReviewerReport, RiskChecked,
     RoleKind, RunStatus, TaskRisk, TaskStage, WorkerReport, WorkerReportStatus,
+};
+pub use factory_status::{
+    DONE_COLUMN_LIMIT, EventLine, FactoryMembership, FactoryStatusSnapshot, LeaseConflict,
+    MembershipRole, OWNER_ACTION_LIMIT, RunSummary, SpawnBlock, SpawnDecision, StageColumn,
+    TaskSummary,
 };
 pub use metrics::{
     AgentCommit, AgentSession, AnalyticsMetrics, DashboardMetrics, DeletedWorkspaceSummary,

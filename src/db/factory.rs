@@ -4,15 +4,23 @@
 use std::str::FromStr;
 
 use rusqlite::types::Type;
-use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryLease, FactoryRun, FactoryTask, LeaseKind,
+    ParseFactoryEnumError,
 };
 
 use super::Database;
+
+// The guarded, all-or-none operations the `crate::factory` service layer is
+// built on, kept in a child module so this file stays raw CRUD.
+mod ops;
+
+/// How many events `list_factory_events` returns: the most recent ones.
+pub const DEFAULT_FACTORY_EVENT_LIMIT: u32 = 500;
 
 pub(super) fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
@@ -45,6 +53,45 @@ fn opt_json_col<T: DeserializeOwned>(row: &Row<'_>, idx: usize) -> rusqlite::Res
     let text: Option<String> = row.get(idx)?;
     text.map(|t| serde_json::from_str(&t).map_err(|e| conversion_error(idx, e)))
         .transpose()
+}
+
+/// Whether a column conversion failed because a newer build wrote a value
+/// this one does not know: an unknown enum string in a TEXT column, or a
+/// JSON column that parses but does not fit this build's types (a serde
+/// *data* error, such as a recipe role `"kind": "qa"`). Syntactically
+/// malformed JSON is not that: it is corruption, and still an error.
+fn newer_value(err: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    err.downcast_ref::<ParseFactoryEnumError>().is_some()
+        || err
+            .downcast_ref::<serde_json::Error>()
+            .is_some_and(|e| e.classify() == serde_json::error::Category::Data)
+}
+
+/// Collect a list query, skipping (and logging) rows holding a value this
+/// build does not know (see [`newer_value`]), so one row written by a newer
+/// build cannot hide the rest. Every other error still fails the whole
+/// list. Single-row gets do not use this: there such a value is an error.
+fn collect_known<T>(
+    table: &str,
+    rows: impl Iterator<Item = rusqlite::Result<T>>,
+) -> rusqlite::Result<Vec<T>> {
+    let mut out = Vec::new();
+    for row in rows {
+        match row {
+            Ok(v) => out.push(v),
+            Err(rusqlite::Error::FromSqlConversionFailure(idx, _, err)) if newer_value(&*err) => {
+                tracing::warn!(
+                    target: "claudette::db",
+                    table,
+                    column = idx,
+                    error = %err,
+                    "skipping factory row with an unknown enum value"
+                );
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
 }
 
 fn to_json<T: Serialize + ?Sized>(value: &T) -> rusqlite::Result<String> {
@@ -164,6 +211,49 @@ fn read_event(row: &Row<'_>) -> rusqlite::Result<FactoryEvent> {
     })
 }
 
+/// Append an event on `conn`, which must already be inside a write
+/// transaction (the decision number is allocated with a read-modify-write).
+/// Shared by [`Database::insert_factory_event`] and the multi-row operations
+/// in `factory_ops.rs`.
+fn insert_event_in(
+    conn: &Connection,
+    factory_id: &str,
+    task_id: Option<&str>,
+    run_id: Option<&str>,
+    kind: FactoryEventKind,
+    body: &str,
+    data: Option<&serde_json::Value>,
+) -> rusqlite::Result<FactoryEvent> {
+    let seq: Option<i64> = if kind == FactoryEventKind::Decision {
+        Some(conn.query_row(
+            "UPDATE factories SET next_decision_seq = next_decision_seq + 1
+             WHERE id = ?1 RETURNING next_decision_seq - 1",
+            [factory_id],
+            |r| r.get(0),
+        )?)
+    } else {
+        None
+    };
+    conn.query_row(
+        &format!(
+            "INSERT INTO factory_events (factory_id, task_id, run_id, kind, seq, body,
+                data_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING {EVENT_COLUMNS}"
+        ),
+        params![
+            factory_id,
+            task_id,
+            run_id,
+            kind.as_str(),
+            seq,
+            body,
+            opt_to_json(data)?,
+            now(),
+        ],
+        read_event,
+    )
+}
+
 impl Database {
     // ----- factories -----
 
@@ -226,7 +316,7 @@ impl Database {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {FACTORY_COLUMNS} FROM factories ORDER BY created_at, id"
         ))?;
-        stmt.query_map([], read_factory)?.collect()
+        collect_known("factories", stmt.query_map([], read_factory)?)
     }
 
     /// Overwrite a factory's mutable fields and stamp `updated_at`. Ids,
@@ -312,7 +402,7 @@ impl Database {
             "SELECT {TASK_COLUMNS} FROM factory_tasks WHERE factory_id = ?1
              ORDER BY sort_order, created_at, id"
         ))?;
-        stmt.query_map([factory_id], read_task)?.collect()
+        collect_known("factory_tasks", stmt.query_map([factory_id], read_task)?)
     }
 
     /// Overwrite a task's mutable fields and stamp `updated_at`.
@@ -405,7 +495,7 @@ impl Database {
             "SELECT {RUN_COLUMNS} FROM factory_runs WHERE factory_id = ?1
              ORDER BY created_at, rowid"
         ))?;
-        stmt.query_map([factory_id], read_run)?.collect()
+        collect_known("factory_runs", stmt.query_map([factory_id], read_run)?)
     }
 
     /// The run bound to a chat session, if any.
@@ -476,44 +566,43 @@ impl Database {
         data: Option<&serde_json::Value>,
     ) -> rusqlite::Result<FactoryEvent> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let seq: Option<i64> = if kind == FactoryEventKind::Decision {
-            Some(tx.query_row(
-                "UPDATE factories SET next_decision_seq = next_decision_seq + 1
-                 WHERE id = ?1 RETURNING next_decision_seq - 1",
-                [factory_id],
-                |r| r.get(0),
-            )?)
-        } else {
-            None
-        };
-        let event = tx.query_row(
-            &format!(
-                "INSERT INTO factory_events (factory_id, task_id, run_id, kind, seq, body,
-                    data_json, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING {EVENT_COLUMNS}"
-            ),
-            params![
-                factory_id,
-                task_id,
-                run_id,
-                kind.as_str(),
-                seq,
-                body,
-                opt_to_json(data)?,
-                now(),
-            ],
-            read_event,
-        )?;
+        let event = insert_event_in(&tx, factory_id, task_id, run_id, kind, body, data)?;
         tx.commit()?;
         Ok(event)
     }
 
-    /// A factory's events in append order.
+    /// A factory's most recent [`DEFAULT_FACTORY_EVENT_LIMIT`] events, in
+    /// append order.
     pub fn list_factory_events(&self, factory_id: &str) -> rusqlite::Result<Vec<FactoryEvent>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {EVENT_COLUMNS} FROM factory_events WHERE factory_id = ?1 ORDER BY id"
-        ))?;
-        stmt.query_map([factory_id], read_event)?.collect()
+        self.list_factory_events_page(factory_id, None, DEFAULT_FACTORY_EVENT_LIMIT)
+    }
+
+    /// One page of a factory's events, in append order (ascending id).
+    /// With `after_id`, the first `limit` events whose id is greater (to
+    /// follow the log); without it, the last `limit` events.
+    pub fn list_factory_events_page(
+        &self,
+        factory_id: &str,
+        after_id: Option<i64>,
+        limit: u32,
+    ) -> rusqlite::Result<Vec<FactoryEvent>> {
+        let sql = match after_id {
+            Some(_) => format!(
+                "SELECT {EVENT_COLUMNS} FROM factory_events
+                 WHERE factory_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3"
+            ),
+            None => format!(
+                "SELECT {EVENT_COLUMNS} FROM (
+                    SELECT {EVENT_COLUMNS} FROM factory_events
+                    WHERE factory_id = ?1 AND ?2 IS NULL ORDER BY id DESC LIMIT ?3
+                 ) ORDER BY id"
+            ),
+        };
+        let mut stmt = self.conn.prepare(&sql)?;
+        collect_known(
+            "factory_events",
+            stmt.query_map(params![factory_id, after_id, limit], read_event)?,
+        )
     }
 
     // ----- leases (raw; policy lives in crate::factory::leases) -----
@@ -557,7 +646,7 @@ impl Database {
             "SELECT {LEASE_COLUMNS} FROM factory_leases WHERE factory_id = ?1
              ORDER BY acquired_at, kind, resource"
         ))?;
-        stmt.query_map([factory_id], read_lease)?.collect()
+        collect_known("factory_leases", stmt.query_map([factory_id], read_lease)?)
     }
 }
 
@@ -1428,5 +1517,138 @@ mod tests {
             db.get_factory("f1").unwrap().unwrap().next_decision_seq,
             THREADS * EACH + 1
         );
+    }
+
+    #[test]
+    fn list_reads_skip_rows_a_newer_build_wrote_but_gets_still_fail() {
+        let db = seeded();
+        db.insert_factory_task(&task("t2", "f1", None)).unwrap();
+        db.insert_factory_run(&run("run2", "f1", Some("t2"), None))
+            .unwrap();
+        db.insert_factory_lease(&lease(LeaseKind::Task, "t1", "run1"))
+            .unwrap();
+        db.insert_factory_lease(&lease(LeaseKind::Task, "t2", "run2"))
+            .unwrap();
+        let e1 = db
+            .insert_factory_event("f1", None, None, FactoryEventKind::Note, "a", None)
+            .unwrap();
+        let e2 = db
+            .insert_factory_event("f1", None, None, FactoryEventKind::Note, "b", None)
+            .unwrap();
+        db.insert_workspace(&make_workspace("w3", "r1", "lead-2"))
+            .unwrap();
+        db.insert_factory(&factory("f2", "w3")).unwrap();
+        db.insert_workspace(&make_workspace("w4", "r1", "lead-3"))
+            .unwrap();
+        db.insert_factory(&factory("f3", "w4")).unwrap();
+        db.insert_factory_task(&task("t3", "f1", None)).unwrap();
+        // Rows a newer build wrote, with values this build does not know:
+        // unknown enum strings in columns, and well-formed JSON that does
+        // not fit this build's types (a recipe role kind, a typed list).
+        for sql in [
+            "UPDATE factories SET status = 'hibernating' WHERE id = 'f2'",
+            r#"UPDATE factories SET recipe_json = '{"roles":[{"id":"q","kind":"qa"}]}' WHERE id = 'f3'"#,
+            r#"UPDATE factory_tasks SET acceptance_json = '[{"text":"a"}]' WHERE id = 't3'"#,
+            "UPDATE factory_tasks SET stage = 'limbo' WHERE id = 't2'",
+            "UPDATE factory_runs SET role_kind = 'oracle' WHERE id = 'run2'",
+            "UPDATE factory_leases SET kind = 'branch' WHERE resource = 't2'",
+        ] {
+            db.conn.execute(sql, []).unwrap();
+        }
+        db.conn
+            .execute(
+                "UPDATE factory_events SET kind = 'poll' WHERE id = ?1",
+                [e2.id],
+            )
+            .unwrap();
+
+        let ids = |v: Vec<String>| v;
+        assert_eq!(
+            ids(db
+                .list_factories()
+                .unwrap()
+                .into_iter()
+                .map(|f| f.id)
+                .collect()),
+            ["f1"]
+        );
+        assert_eq!(
+            ids(db
+                .list_factory_tasks("f1")
+                .unwrap()
+                .into_iter()
+                .map(|t| t.id)
+                .collect()),
+            ["t1"]
+        );
+        assert_eq!(
+            ids(db
+                .list_factory_runs("f1")
+                .unwrap()
+                .into_iter()
+                .map(|r| r.id)
+                .collect()),
+            ["run1"]
+        );
+        assert_eq!(db.list_factory_leases("f1").unwrap().len(), 1);
+        let events: Vec<i64> = db
+            .list_factory_events("f1")
+            .unwrap()
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(events, [e1.id]);
+        assert!(db.get_factory("f2").is_err());
+        assert!(db.get_factory("f3").is_err());
+        assert!(db.get_factory_task("t2").is_err());
+        assert!(db.get_factory_task("t3").is_err());
+        assert!(db.get_factory_run("run2").is_err());
+        // Malformed JSON is corruption, not version skew: it still fails the
+        // whole list.
+        db.conn
+            .execute(
+                "UPDATE factory_tasks SET acceptance_json = 'oops' WHERE id = 't1'",
+                [],
+            )
+            .unwrap();
+        assert!(db.list_factory_tasks("f1").is_err());
+    }
+
+    #[test]
+    fn events_page_by_cursor_and_default_to_the_most_recent() {
+        let db = seeded();
+        let ids: Vec<i64> = (0..7)
+            .map(|i| {
+                db.insert_factory_event(
+                    "f1",
+                    None,
+                    None,
+                    FactoryEventKind::Note,
+                    &i.to_string(),
+                    None,
+                )
+                .unwrap()
+                .id
+            })
+            .collect();
+        let page = |after: Option<i64>, limit: u32| -> Vec<i64> {
+            db.list_factory_events_page("f1", after, limit)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.id)
+                .collect()
+        };
+        assert_eq!(page(None, 3), ids[4..]);
+        assert_eq!(page(Some(ids[1]), 3), ids[2..5]);
+        assert_eq!(page(Some(ids[6]), 3), Vec::<i64>::new());
+        assert_eq!(page(None, 100), ids);
+        for _ in 0..DEFAULT_FACTORY_EVENT_LIMIT {
+            db.insert_factory_event("f1", None, None, FactoryEventKind::Note, "", None)
+                .unwrap();
+        }
+        let all = db.list_factory_events("f1").unwrap();
+        assert_eq!(all.len(), DEFAULT_FACTORY_EVENT_LIMIT as usize);
+        assert!(all.windows(2).all(|w| w[0].id < w[1].id));
+        assert!(all.iter().all(|e| e.id > ids[6]));
     }
 }

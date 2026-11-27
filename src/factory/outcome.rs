@@ -1,0 +1,125 @@
+//! Results of the guarded `Database` factory operations
+//! (`crate::db::factory::ops`): plumbing between the DB layer and the
+//! service layer, mapped onto [`super::FactoryError`] there. Crate-private.
+//! They live here rather than in `crate::db::factory` because that module is
+//! private to `crate::db` and re-exporting from it would mean editing
+//! `db/mod.rs`, a hot file.
+
+use crate::model::{
+    Factory, FactoryEvent, FactoryRun, FactoryStatus, FactoryTask, LeaseConflict, LeaseKind,
+    SpawnDecision, TaskStage,
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum CreateFactoryOutcome {
+    Created(Box<Factory>),
+    WorkspaceMissing,
+    WrongRepository { workspace_repository_id: String },
+    AlreadyLead { factory_id: String },
+    AlreadyWorker { factory_id: String, task_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FactoryStatusOutcome {
+    Changed(Factory),
+    /// The stored status was not one of the expected ones; nothing written.
+    Unchanged(Factory),
+    /// Refused: this many runs are unsettled; nothing written.
+    ActiveRuns(i64),
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum StageMoveOutcome {
+    Moved(FactoryTask),
+    /// The stored stage was not the expected `from`; nothing written.
+    StageChanged(FactoryTask),
+    DependenciesUnmet(Vec<String>),
+    /// Refused: this run on the task is unsettled; nothing written.
+    ActiveRun(String),
+    NotFound,
+}
+
+/// Why a workspace cannot be attached to a task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WorkspaceProblem {
+    Missing,
+    WrongRepository {
+        factory_repository_id: String,
+        actual: String,
+    },
+    IsLead {
+        factory_id: String,
+    },
+    IsWorker {
+        factory_id: String,
+        task_id: String,
+    },
+    TaskHas {
+        workspace_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum AttachOutcome {
+    Attached(Box<FactoryTask>),
+    Refused(WorkspaceProblem),
+    NotFound,
+}
+
+/// What the service layer decides a run needs, given the factory and task
+/// as read inside the plan transaction.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RunPlan {
+    pub run: FactoryRun,
+    pub leases: Vec<(LeaseKind, String)>,
+    /// Check the spawn gate (status, budget).
+    pub gate: bool,
+    /// Also count `max_workers`.
+    pub count_capacity: bool,
+    /// Move the task between these stages, with a `stage_changed` event.
+    pub stage_move: Option<(TaskStage, TaskStage)>,
+    /// Every dependency must be `done` (implement from backlog).
+    pub require_deps_done: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PlanRunOutcome {
+    Planned(Box<FactoryRun>),
+    LeaseHeld(LeaseConflict),
+    Refused(SpawnDecision),
+    DependenciesUnmet(Vec<String>),
+    FactoryNotFound,
+    TaskNotFound,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum StartRunOutcome {
+    Started(Box<FactoryRun>),
+    WrongStatus(Box<FactoryRun>),
+    LeaseHeld(LeaseConflict),
+    FactoryNotActive(FactoryStatus),
+    /// The task has no workspace and this one cannot be attached.
+    Workspace(WorkspaceProblem),
+    /// The task already has a different workspace.
+    WorkspaceMismatch {
+        task_workspace: String,
+    },
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum RunTransitionOutcome {
+    Changed(FactoryRun),
+    /// The status was not one of the expected ones (for a settle: another
+    /// writer settled first); nothing written.
+    Unchanged(FactoryRun),
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum OwnerActionOutcome {
+    Completed(FactoryEvent),
+    AlreadyDone,
+    NotFound,
+}

@@ -1,0 +1,1153 @@
+//! Guarded and all-or-none factory operations. Each method is one IMMEDIATE
+//! transaction (or one conditional statement), so a concurrent writer can
+//! neither interleave with it nor have its own write overwritten by it.
+//!
+//! Unlike the raw `update_*` methods in `factory.rs`, which overwrite every
+//! mutable column from a caller-held struct, these write only the columns
+//! they own and check the state they expect first. Validation and policy
+//! (which moves are legal, which leases a role needs, what a report must look
+//! like) live in `crate::factory`; this file only makes the writes atomic.
+//! Methods are crate-private: callers outside the crate use the service
+//! layer.
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::{
+    EVENT_COLUMNS, FACTORY_COLUMNS, RUN_COLUMNS, TASK_COLUMNS, collect_known, insert_event_in, now,
+    read_event, read_factory, read_run, read_task, to_json,
+};
+use crate::db::{Database, retry_on_busy};
+use crate::factory::outcome::{
+    AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, OwnerActionOutcome, PlanRunOutcome,
+    RunPlan, RunTransitionOutcome, StageMoveOutcome, StartRunOutcome, WorkspaceProblem,
+};
+use crate::factory::parse_time;
+use crate::model::{
+    Factory, FactoryEvent, FactoryEventKind, FactoryMembership, FactoryRun, FactoryStatus,
+    FactoryTask, LeaseConflict, LeaseKind, MembershipRole, RunStatus, SpawnBlock, SpawnDecision,
+    TaskStage,
+};
+
+/// Run statuses that still occupy a slot (and may hold leases), as SQL.
+const ACTIVE_SQL: &str = "('queued', 'running', 'needs_attention')";
+
+/// A JSON array of the statuses' strings, for `IN (SELECT value FROM json_each(?))`.
+fn status_list<T: Copy>(statuses: &[T], as_str: fn(&T) -> &'static str) -> String {
+    serde_json::Value::from(statuses.iter().map(as_str).collect::<Vec<_>>()).to_string()
+}
+
+fn run_statuses(statuses: &[RunStatus]) -> String {
+    status_list(statuses, RunStatus::as_str)
+}
+
+/// Who holds `(kind, resource)`, if anyone.
+fn lease_holder(
+    conn: &Connection,
+    kind: LeaseKind,
+    resource: &str,
+) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT run_id FROM factory_leases WHERE kind = ?1 AND resource = ?2",
+        params![kind.as_str(), resource],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+fn insert_lease(
+    conn: &Connection,
+    kind: LeaseKind,
+    resource: &str,
+    factory_id: &str,
+    run_id: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO factory_leases (kind, resource, factory_id, run_id, acquired_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![kind.as_str(), resource, factory_id, run_id, now()],
+    )?;
+    Ok(())
+}
+
+fn get_factory_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<Factory>> {
+    conn.query_row(
+        &format!("SELECT {FACTORY_COLUMNS} FROM factories WHERE id = ?1"),
+        [id],
+        read_factory,
+    )
+    .optional()
+}
+
+fn get_task_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<FactoryTask>> {
+    conn.query_row(
+        &format!("SELECT {TASK_COLUMNS} FROM factory_tasks WHERE id = ?1"),
+        [id],
+        read_task,
+    )
+    .optional()
+}
+
+fn get_run_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<FactoryRun>> {
+    conn.query_row(
+        &format!("SELECT {RUN_COLUMNS} FROM factory_runs WHERE id = ?1"),
+        [id],
+        read_run,
+    )
+    .optional()
+}
+
+/// The oldest unsettled run on a task, if any.
+fn active_run_on_task(conn: &Connection, task_id: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        &format!(
+            "SELECT id FROM factory_runs WHERE task_id = ?1 AND status IN {ACTIVE_SQL}
+             ORDER BY created_at, rowid LIMIT 1"
+        ),
+        [task_id],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+/// Dependencies of `task` not `done` (missing ones count as unmet).
+fn unmet_dependencies(conn: &Connection, task: &FactoryTask) -> rusqlite::Result<Vec<String>> {
+    let mut unmet = Vec::new();
+    for dep in &task.depends_on {
+        let stage: Option<String> = conn
+            .query_row(
+                "SELECT stage FROM factory_tasks WHERE id = ?1 AND factory_id = ?2",
+                params![dep, task.factory_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if stage.as_deref() != Some(TaskStage::Done.as_str()) {
+            unmet.push(dep.clone());
+        }
+    }
+    Ok(unmet)
+}
+
+fn move_stage_in(
+    conn: &Connection,
+    task_id: &str,
+    from: TaskStage,
+    to: TaskStage,
+    run_id: Option<&str>,
+    reason: Option<&str>,
+) -> rusqlite::Result<Option<FactoryTask>> {
+    let Some(moved) = conn
+        .query_row(
+            &format!(
+                "UPDATE factory_tasks SET stage = ?3, updated_at = ?4
+                 WHERE id = ?1 AND stage = ?2 RETURNING {TASK_COLUMNS}"
+            ),
+            params![task_id, from.as_str(), to.as_str(), now()],
+            read_task,
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    insert_event_in(
+        conn,
+        &moved.factory_id,
+        Some(task_id),
+        run_id,
+        FactoryEventKind::StageChanged,
+        reason.unwrap_or(""),
+        Some(&serde_json::json!({ "from": from.as_str(), "to": to.as_str() })),
+    )?;
+    Ok(Some(moved))
+}
+
+/// Why `workspace_id` cannot be attached to `task` (no workspace yet), or
+/// `None` if it can.
+fn attach_problem(
+    conn: &Connection,
+    task: &FactoryTask,
+    workspace_id: &str,
+) -> rusqlite::Result<Option<WorkspaceProblem>> {
+    if let Some(current) = task.workspace_id.as_deref().filter(|w| *w != workspace_id) {
+        return Ok(Some(WorkspaceProblem::TaskHas {
+            workspace_id: current.to_string(),
+        }));
+    }
+    let repo: Option<String> = conn
+        .query_row(
+            "SELECT repository_id FROM workspaces WHERE id = ?1",
+            [workspace_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(repo) = repo else {
+        return Ok(Some(WorkspaceProblem::Missing));
+    };
+    let factory_repo: String = conn.query_row(
+        "SELECT repository_id FROM factories WHERE id = ?1",
+        [&task.factory_id],
+        |r| r.get(0),
+    )?;
+    if repo != factory_repo {
+        return Ok(Some(WorkspaceProblem::WrongRepository {
+            factory_repository_id: factory_repo,
+            actual: repo,
+        }));
+    }
+    if let Some(factory_id) = conn
+        .query_row(
+            "SELECT id FROM factories WHERE lead_workspace_id = ?1",
+            [workspace_id],
+            |r| r.get(0),
+        )
+        .optional()?
+    {
+        return Ok(Some(WorkspaceProblem::IsLead { factory_id }));
+    }
+    if let Some((factory_id, task_id)) = conn
+        .query_row(
+            "SELECT factory_id, id FROM factory_tasks WHERE workspace_id = ?1 AND id <> ?2
+             LIMIT 1",
+            params![workspace_id, task.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+    {
+        return Ok(Some(WorkspaceProblem::IsWorker {
+            factory_id,
+            task_id,
+        }));
+    }
+    Ok(None)
+}
+
+fn set_task_workspace_in(
+    conn: &Connection,
+    task_id: &str,
+    workspace_id: &str,
+) -> rusqlite::Result<FactoryTask> {
+    conn.query_row(
+        &format!(
+            "UPDATE factory_tasks SET workspace_id = ?2, updated_at = ?3
+             WHERE id = ?1 RETURNING {TASK_COLUMNS}"
+        ),
+        params![task_id, workspace_id, now()],
+        read_task,
+    )
+}
+
+/// Pure gate arithmetic. `count_capacity` is false for runs that do not
+/// take a worker slot.
+fn decide(
+    factory: &Factory,
+    active_workers: i64,
+    spent_usd: f64,
+    count_capacity: bool,
+) -> SpawnDecision {
+    let capacity_left = (factory.max_workers - active_workers).max(0);
+    let blocked_by = if factory.status != FactoryStatus::Active {
+        Some(SpawnBlock::NotActive)
+    } else if count_capacity && capacity_left == 0 {
+        Some(SpawnBlock::AtCapacity)
+    } else if factory.budget_usd.is_some_and(|b| spent_usd >= b) {
+        Some(SpawnBlock::OverBudget)
+    } else {
+        None
+    };
+    SpawnDecision {
+        allowed: blocked_by.is_none(),
+        blocked_by,
+        status: factory.status,
+        active_workers,
+        max_workers: factory.max_workers,
+        capacity_left,
+        spent_usd,
+        budget_usd: factory.budget_usd,
+    }
+}
+
+/// Spend: `turn_usage` over the factory's run sessions and its lead
+/// session, each session once (`IN`, so a resumed session is not
+/// double-counted), only turns at or after the factory's creation. NULL
+/// costs count as zero. Times are parsed, not string-compared; a turn
+/// whose time does not parse is counted (fail closed).
+fn spent_in(conn: &Connection, factory: &Factory) -> rusqlite::Result<f64> {
+    let created = parse_time(&factory.created_at);
+    let mut stmt = conn.prepare(
+        "SELECT cost_usd, created_at FROM turn_usage
+         WHERE cost_usd IS NOT NULL AND chat_session_id IN (
+            SELECT chat_session_id FROM factory_runs
+            WHERE factory_id = ?1 AND chat_session_id IS NOT NULL
+            UNION SELECT lead_session_id FROM factories
+            WHERE id = ?1 AND lead_session_id IS NOT NULL)",
+    )?;
+    let rows = stmt.query_map([&factory.id], |r| {
+        Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut spent = 0.0;
+    for row in rows {
+        let (cost, at) = row?;
+        let before = match (created, parse_time(&at)) {
+            (Some(c), Some(t)) => t < c,
+            _ => false,
+        };
+        if !before {
+            spent += cost;
+        }
+    }
+    Ok(spent)
+}
+
+fn spawn_decision_in(
+    conn: &Connection,
+    factory: &Factory,
+    count_capacity: bool,
+) -> rusqlite::Result<SpawnDecision> {
+    let active: i64 = conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM factory_runs
+             WHERE factory_id = ?1 AND role_kind IN ('implement', 'fix')
+               AND status IN {ACTIVE_SQL}"
+        ),
+        [&factory.id],
+        |r| r.get(0),
+    )?;
+    let spent = spent_in(conn, factory)?;
+    Ok(decide(factory, active, spent, count_capacity))
+}
+
+impl Database {
+    // ----- factories -----
+
+    /// Insert a factory after checking, in the same transaction, that its
+    /// lead workspace exists, belongs to `f.repository_id`, and is neither a
+    /// factory lead nor attached to a factory task. Writes a `note` event
+    /// with `data.event = "factory_created"`.
+    pub(crate) fn create_factory_checked(
+        &self,
+        f: &Factory,
+    ) -> rusqlite::Result<CreateFactoryOutcome> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let repo: Option<String> = tx
+                .query_row(
+                    "SELECT repository_id FROM workspaces WHERE id = ?1",
+                    [&f.lead_workspace_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(repo) = repo else {
+                return Ok(CreateFactoryOutcome::WorkspaceMissing);
+            };
+            if repo != f.repository_id {
+                return Ok(CreateFactoryOutcome::WrongRepository {
+                    workspace_repository_id: repo,
+                });
+            }
+            if let Some(factory_id) = tx
+                .query_row(
+                    "SELECT id FROM factories WHERE lead_workspace_id = ?1",
+                    [&f.lead_workspace_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+            {
+                return Ok(CreateFactoryOutcome::AlreadyLead { factory_id });
+            }
+            if let Some((factory_id, task_id)) = tx
+                .query_row(
+                    "SELECT factory_id, id FROM factory_tasks WHERE workspace_id = ?1 LIMIT 1",
+                    [&f.lead_workspace_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+            {
+                return Ok(CreateFactoryOutcome::AlreadyWorker {
+                    factory_id,
+                    task_id,
+                });
+            }
+            let stored = self.insert_factory(f)?;
+            insert_event_in(
+                &tx,
+                &stored.id,
+                None,
+                None,
+                FactoryEventKind::Note,
+                &format!("Factory created: {}", stored.name),
+                Some(&serde_json::json!({ "event": "factory_created" })),
+            )?;
+            tx.commit()?;
+            Ok(CreateFactoryOutcome::Created(Box::new(stored)))
+        })
+    }
+
+    /// Set a factory's status if it is currently one of `expected` (and,
+    /// with `refuse_if_active_runs`, none of its runs is unsettled), writing
+    /// a `note` event (`data.event = "factory_status_changed"`, `from`,
+    /// `to`) in the same transaction. Touches only `status` and `updated_at`.
+    pub(crate) fn set_factory_status_checked(
+        &self,
+        factory_id: &str,
+        expected: &[FactoryStatus],
+        to: FactoryStatus,
+        refuse_if_active_runs: bool,
+    ) -> rusqlite::Result<FactoryStatusOutcome> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let Some(current) = get_factory_in(&tx, factory_id)? else {
+                return Ok(FactoryStatusOutcome::NotFound);
+            };
+            if !expected.contains(&current.status) {
+                return Ok(FactoryStatusOutcome::Unchanged(current));
+            }
+            if refuse_if_active_runs {
+                let active: i64 = tx.query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM factory_runs
+                         WHERE factory_id = ?1 AND status IN {ACTIVE_SQL}"
+                    ),
+                    [factory_id],
+                    |r| r.get(0),
+                )?;
+                if active > 0 {
+                    return Ok(FactoryStatusOutcome::ActiveRuns(active));
+                }
+            }
+            let changed = tx.query_row(
+                &format!(
+                    "UPDATE factories SET status = ?2, updated_at = ?3
+                     WHERE id = ?1 RETURNING {FACTORY_COLUMNS}"
+                ),
+                params![factory_id, to.as_str(), now()],
+                read_factory,
+            )?;
+            insert_event_in(
+                &tx,
+                factory_id,
+                None,
+                None,
+                FactoryEventKind::Note,
+                &format!("Factory {}", to.as_str()),
+                Some(&serde_json::json!({
+                    "event": "factory_status_changed",
+                    "from": current.status.as_str(),
+                    "to": to.as_str(),
+                })),
+            )?;
+            tx.commit()?;
+            Ok(FactoryStatusOutcome::Changed(changed))
+        })
+    }
+
+    // ----- tasks -----
+
+    /// Move a task from `from` to `to` and write its `stage_changed` event
+    /// (`data = {from, to}`) in one transaction. Nothing is written if the
+    /// stored stage is no longer `from`; if `require_deps_done` and any
+    /// dependency is not `done` (a missing one counts as unmet); or if
+    /// `refuse_if_active_run` and a run on the task is unsettled.
+    pub(crate) fn set_task_stage_checked(
+        &self,
+        task_id: &str,
+        from: TaskStage,
+        to: TaskStage,
+        require_deps_done: bool,
+        refuse_if_active_run: bool,
+        reason: Option<&str>,
+    ) -> rusqlite::Result<StageMoveOutcome> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let Some(current) = get_task_in(&tx, task_id)? else {
+                return Ok(StageMoveOutcome::NotFound);
+            };
+            if current.stage != from {
+                return Ok(StageMoveOutcome::StageChanged(current));
+            }
+            if require_deps_done {
+                let unmet = unmet_dependencies(&tx, &current)?;
+                if !unmet.is_empty() {
+                    return Ok(StageMoveOutcome::DependenciesUnmet(unmet));
+                }
+            }
+            if refuse_if_active_run && let Some(run_id) = active_run_on_task(&tx, task_id)? {
+                return Ok(StageMoveOutcome::ActiveRun(run_id));
+            }
+            let Some(moved) = move_stage_in(&tx, task_id, from, to, None, reason)? else {
+                return Ok(StageMoveOutcome::StageChanged(current));
+            };
+            tx.commit()?;
+            Ok(StageMoveOutcome::Moved(moved))
+        })
+    }
+
+    /// Edit a task's definition (title, spec, acceptance, out of scope,
+    /// risk, dependencies, hot files) inside one transaction. `edit` gets the
+    /// current row to change and the factory's other tasks to validate
+    /// against; returning `Err` writes nothing. Stage, blocked reason,
+    /// links, workspace and order are never written here. Not wrapped in
+    /// `retry_on_busy` (the closure runs once); the 30 s busy timeout
+    /// covers ordinary contention.
+    pub(crate) fn edit_factory_task_definition<E>(
+        &self,
+        task_id: &str,
+        edit: impl FnOnce(&mut FactoryTask, &[FactoryTask]) -> Result<(), E>,
+    ) -> Result<Option<FactoryTask>, E>
+    where
+        E: From<rusqlite::Error>,
+    {
+        let tx = self.conn.unchecked_transaction()?;
+        let Some(mut task) = get_task_in(&tx, task_id)? else {
+            return Ok(None);
+        };
+        let siblings: Vec<FactoryTask> = self
+            .list_factory_tasks(&task.factory_id)?
+            .into_iter()
+            .filter(|t| t.id != task.id)
+            .collect();
+        edit(&mut task, &siblings)?;
+        let stored = tx.query_row(
+            &format!(
+                "UPDATE factory_tasks SET title = ?2, spec = ?3, acceptance_json = ?4,
+                    out_of_scope = ?5, risk = ?6, depends_on_json = ?7, hot_files_json = ?8,
+                    updated_at = ?9
+                 WHERE id = ?1 RETURNING {TASK_COLUMNS}"
+            ),
+            params![
+                task.id,
+                task.title,
+                task.spec,
+                to_json(&task.acceptance)?,
+                task.out_of_scope,
+                task.risk.as_str(),
+                to_json(&task.depends_on)?,
+                to_json(&task.hot_files)?,
+                now(),
+            ],
+            read_task,
+        )?;
+        tx.commit()?;
+        Ok(Some(stored))
+    }
+
+    fn set_task_columns(
+        &self,
+        task_id: &str,
+        set: &str,
+        values: &[&dyn rusqlite::ToSql],
+    ) -> rusqlite::Result<Option<FactoryTask>> {
+        let mut all: Vec<&dyn rusqlite::ToSql> = vec![&task_id];
+        all.extend_from_slice(values);
+        let stamp = now();
+        all.push(&stamp);
+        let stamp_idx = all.len();
+        self.conn
+            .query_row(
+                &format!(
+                    "UPDATE factory_tasks SET {set}, updated_at = ?{stamp_idx}
+                     WHERE id = ?1 RETURNING {TASK_COLUMNS}"
+                ),
+                all.as_slice(),
+                read_task,
+            )
+            .optional()
+    }
+
+    /// Set or clear (`None`) a task's blocked reason. Touches nothing else.
+    pub(crate) fn set_factory_task_blocked(
+        &self,
+        task_id: &str,
+        reason: Option<&str>,
+    ) -> rusqlite::Result<Option<FactoryTask>> {
+        self.set_task_columns(task_id, "blocked_reason = ?2", &[&reason])
+    }
+
+    /// Set a task's issue link. Touches nothing else.
+    pub(crate) fn set_factory_task_issue(
+        &self,
+        task_id: &str,
+        number: Option<i64>,
+        url: Option<&str>,
+    ) -> rusqlite::Result<Option<FactoryTask>> {
+        self.set_task_columns(
+            task_id,
+            "issue_number = ?2, issue_url = ?3",
+            &[&number, &url],
+        )
+    }
+
+    /// Set a task's PR link. Touches nothing else.
+    pub(crate) fn set_factory_task_pr(
+        &self,
+        task_id: &str,
+        number: Option<i64>,
+        url: Option<&str>,
+    ) -> rusqlite::Result<Option<FactoryTask>> {
+        self.set_task_columns(task_id, "pr_number = ?2, pr_url = ?3", &[&number, &url])
+    }
+
+    /// Clear a task's workspace. Touches nothing else.
+    pub(crate) fn detach_factory_task_workspace(
+        &self,
+        task_id: &str,
+    ) -> rusqlite::Result<Option<FactoryTask>> {
+        self.set_task_columns(task_id, "workspace_id = NULL", &[])
+    }
+
+    /// Attach `workspace_id` to a task, checked and written in one
+    /// transaction: the task has no workspace or already this one; the
+    /// workspace exists in the factory's repository; it is no factory's lead;
+    /// no other task has it.
+    pub(crate) fn attach_factory_task_workspace(
+        &self,
+        task_id: &str,
+        workspace_id: &str,
+    ) -> rusqlite::Result<AttachOutcome> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let Some(task) = get_task_in(&tx, task_id)? else {
+                return Ok(AttachOutcome::NotFound);
+            };
+            if let Some(problem) = attach_problem(&tx, &task, workspace_id)? {
+                return Ok(AttachOutcome::Refused(problem));
+            }
+            let stored = set_task_workspace_in(&tx, task_id, workspace_id)?;
+            tx.commit()?;
+            Ok(AttachOutcome::Attached(Box::new(stored)))
+        })
+    }
+
+    /// Give `ordered` tasks `sort_order` 0, 1, 2, ... in one transaction.
+    /// Returns `false`, writing nothing, if any id is not a `backlog` task
+    /// of `factory_id`.
+    pub(crate) fn reorder_factory_tasks(
+        &self,
+        factory_id: &str,
+        ordered: &[String],
+    ) -> rusqlite::Result<bool> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let stamp = now();
+            for (i, id) in ordered.iter().enumerate() {
+                let n = tx.execute(
+                    "UPDATE factory_tasks SET sort_order = ?3, updated_at = ?4
+                     WHERE id = ?1 AND factory_id = ?2 AND stage = 'backlog'",
+                    params![id, factory_id, i as i64, stamp],
+                )?;
+                if n == 0 {
+                    return Ok(false);
+                }
+            }
+            tx.commit()?;
+            Ok(true)
+        })
+    }
+
+    /// The next `sort_order` after every task of the factory.
+    pub(crate) fn next_factory_task_sort_order(&self, factory_id: &str) -> rusqlite::Result<i64> {
+        self.conn.query_row(
+            "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM factory_tasks WHERE factory_id = ?1",
+            [factory_id],
+            |r| r.get(0),
+        )
+    }
+
+    // ----- runs -----
+
+    /// The spawn gate for a factory, counting worker capacity. `None` if the
+    /// factory does not exist.
+    pub(crate) fn factory_spawn_decision(
+        &self,
+        factory_id: &str,
+    ) -> rusqlite::Result<Option<SpawnDecision>> {
+        let Some(factory) = self.get_factory(factory_id)? else {
+            return Ok(None);
+        };
+        spawn_decision_in(&self.conn, &factory, true).map(Some)
+    }
+
+    /// Plan a run in one transaction. The factory and task are read inside
+    /// it and handed to `build`, which validates them and returns the run,
+    /// its leases, the gate to apply and the task stage move; `Err` from
+    /// `build` writes nothing. Then, all or none: the spawn gate, the
+    /// dependency check, every lease (a held one refuses the plan), the
+    /// `queued` run, the leases, and the stage move with its event.
+    pub(crate) fn plan_factory_run<E>(
+        &self,
+        factory_id: &str,
+        task_id: Option<&str>,
+        build: impl FnOnce(&Factory, Option<&FactoryTask>) -> Result<RunPlan, E>,
+    ) -> Result<PlanRunOutcome, E>
+    where
+        E: From<rusqlite::Error>,
+    {
+        let tx = self.conn.unchecked_transaction()?;
+        let Some(factory) = get_factory_in(&tx, factory_id)? else {
+            return Ok(PlanRunOutcome::FactoryNotFound);
+        };
+        let task = match task_id {
+            Some(id) => match get_task_in(&tx, id)?.filter(|t| t.factory_id == factory.id) {
+                Some(t) => Some(t),
+                None => return Ok(PlanRunOutcome::TaskNotFound),
+            },
+            None => None,
+        };
+        let plan = build(&factory, task.as_ref())?;
+        if plan.gate {
+            let decision = spawn_decision_in(&tx, &factory, plan.count_capacity)?;
+            if !decision.allowed {
+                return Ok(PlanRunOutcome::Refused(decision));
+            }
+        }
+        if plan.require_deps_done
+            && let Some(task) = &task
+        {
+            let unmet = unmet_dependencies(&tx, task)?;
+            if !unmet.is_empty() {
+                return Ok(PlanRunOutcome::DependenciesUnmet(unmet));
+            }
+        }
+        for (kind, resource) in &plan.leases {
+            if let Some(holder_run_id) = lease_holder(&tx, *kind, resource)? {
+                return Ok(PlanRunOutcome::LeaseHeld(LeaseConflict {
+                    kind: *kind,
+                    resource: resource.clone(),
+                    holder_run_id,
+                }));
+            }
+        }
+        let stored = self.insert_factory_run(&plan.run)?;
+        for (kind, resource) in &plan.leases {
+            insert_lease(&tx, *kind, resource, &stored.factory_id, &stored.id)?;
+        }
+        if let (Some((from, to)), Some(task)) = (plan.stage_move, &task) {
+            // The task was read in this transaction, so the move cannot miss.
+            move_stage_in(
+                &tx,
+                &task.id,
+                from,
+                to,
+                Some(&stored.id),
+                Some(&format!("{} run planned", stored.role)),
+            )?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        }
+        tx.commit()?;
+        Ok(PlanRunOutcome::Planned(Box::new(stored)))
+    }
+
+    /// Move a `queued` run to `running` in one transaction, recording its
+    /// workspace, session and `started_at`, and write a `run_spawned` event.
+    /// Refused, writing nothing, unless the run is `queued` and its factory
+    /// `active`. For a run on a task, the workspace is attached to the task
+    /// if it has none (same checks as attaching), else it must be the
+    /// task's. With `take_workspace_lease`, the workspace lease is taken too
+    /// (kept if this run already holds it).
+    pub(crate) fn start_factory_run(
+        &self,
+        run_id: &str,
+        workspace_id: &str,
+        chat_session_id: &str,
+        take_workspace_lease: bool,
+    ) -> rusqlite::Result<StartRunOutcome> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let Some(run) = get_run_in(&tx, run_id)? else {
+                return Ok(StartRunOutcome::NotFound);
+            };
+            if run.status != RunStatus::Queued {
+                return Ok(StartRunOutcome::WrongStatus(Box::new(run)));
+            }
+            let status: String = tx.query_row(
+                "SELECT status FROM factories WHERE id = ?1",
+                [&run.factory_id],
+                |r| r.get(0),
+            )?;
+            let status: FactoryStatus = status.parse().map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
+            if status != FactoryStatus::Active {
+                return Ok(StartRunOutcome::FactoryNotActive(status));
+            }
+            if let Some(task) = match &run.task_id {
+                Some(id) => get_task_in(&tx, id)?,
+                None => None,
+            } {
+                match task.workspace_id.as_deref() {
+                    Some(ws) if ws == workspace_id => {}
+                    Some(ws) => {
+                        return Ok(StartRunOutcome::WorkspaceMismatch {
+                            task_workspace: ws.to_string(),
+                        });
+                    }
+                    None => {
+                        if let Some(problem) = attach_problem(&tx, &task, workspace_id)? {
+                            return Ok(StartRunOutcome::Workspace(problem));
+                        }
+                        set_task_workspace_in(&tx, &task.id, workspace_id)?;
+                    }
+                }
+            }
+            if take_workspace_lease {
+                match lease_holder(&tx, LeaseKind::Workspace, workspace_id)? {
+                    Some(holder) if holder == run_id => {}
+                    Some(holder_run_id) => {
+                        return Ok(StartRunOutcome::LeaseHeld(LeaseConflict {
+                            kind: LeaseKind::Workspace,
+                            resource: workspace_id.to_string(),
+                            holder_run_id,
+                        }));
+                    }
+                    None => insert_lease(
+                        &tx,
+                        LeaseKind::Workspace,
+                        workspace_id,
+                        &run.factory_id,
+                        run_id,
+                    )?,
+                }
+            }
+            let started = tx.query_row(
+                &format!(
+                    "UPDATE factory_runs SET status = 'running', workspace_id = ?2,
+                        chat_session_id = ?3, started_at = ?4
+                     WHERE id = ?1 AND status = 'queued' RETURNING {RUN_COLUMNS}"
+                ),
+                params![run_id, workspace_id, chat_session_id, now()],
+                read_run,
+            )?;
+            insert_event_in(
+                &tx,
+                &started.factory_id,
+                started.task_id.as_deref(),
+                Some(run_id),
+                FactoryEventKind::RunSpawned,
+                &format!("{} run started", started.role),
+                Some(&serde_json::json!({
+                    "role": started.role,
+                    "role_kind": started.role_kind.as_str(),
+                    "workspace_id": workspace_id,
+                    "chat_session_id": chat_session_id,
+                })),
+            )?;
+            tx.commit()?;
+            Ok(StartRunOutcome::Started(Box::new(started)))
+        })
+    }
+
+    /// Change a run's status if it is one of `expected`, touching only
+    /// `status`. For non-terminal moves (`running` <-> `needs_attention`);
+    /// settling goes through [`Database::settle_factory_run`].
+    pub(crate) fn set_factory_run_status(
+        &self,
+        run_id: &str,
+        expected: &[RunStatus],
+        to: RunStatus,
+    ) -> rusqlite::Result<RunTransitionOutcome> {
+        let changed = self
+            .conn
+            .query_row(
+                &format!(
+                    "UPDATE factory_runs SET status = ?2
+                     WHERE id = ?1 AND status IN (SELECT value FROM json_each(?3))
+                     RETURNING {RUN_COLUMNS}"
+                ),
+                params![run_id, to.as_str(), run_statuses(expected)],
+                read_run,
+            )
+            .optional()?;
+        Ok(match changed {
+            Some(run) => RunTransitionOutcome::Changed(run),
+            None => match self.get_factory_run(run_id)? {
+                Some(run) => RunTransitionOutcome::Unchanged(run),
+                None => RunTransitionOutcome::NotFound,
+            },
+        })
+    }
+
+    /// Settle a run in one transaction: set its terminal status, report,
+    /// error and `finished_at` if its status is one of `expected`, release
+    /// every lease it holds, and write one `run_settled` event. The first
+    /// writer wins: if the status is no longer expected, nothing is written
+    /// and the stored run comes back as `Unchanged`.
+    pub(crate) fn settle_factory_run(
+        &self,
+        run_id: &str,
+        expected: &[RunStatus],
+        to: RunStatus,
+        report: Option<&serde_json::Value>,
+        error: Option<&str>,
+        event_data: Option<&serde_json::Value>,
+    ) -> rusqlite::Result<RunTransitionOutcome> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let settled = tx
+                .query_row(
+                    &format!(
+                        "UPDATE factory_runs SET status = ?2, report_json = ?3, error = ?4,
+                            finished_at = ?5
+                         WHERE id = ?1 AND status IN (SELECT value FROM json_each(?6))
+                         RETURNING {RUN_COLUMNS}"
+                    ),
+                    params![
+                        run_id,
+                        to.as_str(),
+                        report.map(to_json).transpose()?,
+                        error,
+                        now(),
+                        run_statuses(expected),
+                    ],
+                    read_run,
+                )
+                .optional()?;
+            let Some(settled) = settled else {
+                return Ok(match get_run_in(&tx, run_id)? {
+                    Some(run) => RunTransitionOutcome::Unchanged(run),
+                    None => RunTransitionOutcome::NotFound,
+                });
+            };
+            tx.execute("DELETE FROM factory_leases WHERE run_id = ?1", [run_id])?;
+            let mut data = serde_json::json!({
+                "role": settled.role,
+                "role_kind": settled.role_kind.as_str(),
+                "status": to.as_str(),
+                "error": error,
+            });
+            if let (Some(extra), Some(map)) =
+                (event_data.and_then(|v| v.as_object()), data.as_object_mut())
+            {
+                for (k, v) in extra {
+                    map.insert(k.clone(), v.clone());
+                }
+            }
+            insert_event_in(
+                &tx,
+                &settled.factory_id,
+                settled.task_id.as_deref(),
+                Some(run_id),
+                FactoryEventKind::RunSettled,
+                &format!("{} run {}", settled.role, to.as_str()),
+                Some(&data),
+            )?;
+            tx.commit()?;
+            Ok(RunTransitionOutcome::Changed(settled))
+        })
+    }
+
+    /// Runs in `queued | running | needs_attention`, oldest first, for one
+    /// factory or (with `None`) every factory.
+    pub(crate) fn list_active_factory_runs(
+        &self,
+        factory_id: Option<&str>,
+    ) -> rusqlite::Result<Vec<FactoryRun>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {RUN_COLUMNS} FROM factory_runs
+             WHERE (?1 IS NULL OR factory_id = ?1) AND status IN {ACTIVE_SQL}
+             ORDER BY created_at, rowid"
+        ))?;
+        collect_known("factory_runs", stmt.query_map([factory_id], read_run)?)
+    }
+
+    /// A task's runs, oldest first.
+    pub(crate) fn list_factory_runs_for_task(
+        &self,
+        task_id: &str,
+    ) -> rusqlite::Result<Vec<FactoryRun>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {RUN_COLUMNS} FROM factory_runs WHERE task_id = ?1 ORDER BY created_at, rowid"
+        ))?;
+        collect_known("factory_runs", stmt.query_map([task_id], read_run)?)
+    }
+
+    /// The newest unsettled run bound to a chat session, if any.
+    pub(crate) fn active_factory_run_for_session(
+        &self,
+        chat_session_id: &str,
+    ) -> rusqlite::Result<Option<FactoryRun>> {
+        self.conn
+            .query_row(
+                &format!(
+                    "SELECT {RUN_COLUMNS} FROM factory_runs
+                     WHERE chat_session_id = ?1 AND status IN {ACTIVE_SQL}
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1"
+                ),
+                [chat_session_id],
+                read_run,
+            )
+            .optional()
+    }
+
+    // ----- events -----
+
+    /// Owner actions with no `owner_action_done` event yet, oldest first.
+    /// Not limited: an old open action must never drop off.
+    pub(crate) fn list_open_factory_owner_actions(
+        &self,
+        factory_id: &str,
+    ) -> rusqlite::Result<Vec<FactoryEvent>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {EVENT_COLUMNS} FROM factory_events a
+             WHERE a.factory_id = ?1 AND a.kind = 'owner_action'
+               AND NOT EXISTS (
+                 SELECT 1 FROM factory_events d
+                 WHERE d.factory_id = a.factory_id AND d.kind = 'owner_action_done'
+                   AND json_extract(d.data_json, '$.action_id') = a.id)
+             ORDER BY a.id"
+        ))?;
+        collect_known("factory_events", stmt.query_map([factory_id], read_event)?)
+    }
+
+    /// Add an owner action tagged `data.event = event_key`, unless an open
+    /// one with that tag exists (checked in the same transaction). Returns
+    /// the new event, or `None` when one was already open.
+    pub(crate) fn add_owner_action_once(
+        &self,
+        factory_id: &str,
+        event_key: &str,
+        body: &str,
+    ) -> rusqlite::Result<Option<FactoryEvent>> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let open: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM factory_events a
+                 WHERE a.factory_id = ?1 AND a.kind = 'owner_action'
+                   AND json_extract(a.data_json, '$.event') = ?2
+                   AND NOT EXISTS (
+                     SELECT 1 FROM factory_events d
+                     WHERE d.factory_id = a.factory_id AND d.kind = 'owner_action_done'
+                       AND json_extract(d.data_json, '$.action_id') = a.id)",
+                params![factory_id, event_key],
+                |r| r.get(0),
+            )?;
+            if open > 0 {
+                return Ok(None);
+            }
+            let event = insert_event_in(
+                &tx,
+                factory_id,
+                None,
+                None,
+                FactoryEventKind::OwnerAction,
+                body,
+                Some(&serde_json::json!({ "event": event_key })),
+            )?;
+            tx.commit()?;
+            Ok(Some(event))
+        })
+    }
+
+    /// The last `limit` decisions, oldest first.
+    pub(crate) fn list_recent_factory_decisions(
+        &self,
+        factory_id: &str,
+        limit: u32,
+    ) -> rusqlite::Result<Vec<FactoryEvent>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {EVENT_COLUMNS} FROM (
+                SELECT {EVENT_COLUMNS} FROM factory_events
+                WHERE factory_id = ?1 AND kind = 'decision' ORDER BY id DESC LIMIT ?2
+             ) ORDER BY id"
+        ))?;
+        collect_known(
+            "factory_events",
+            stmt.query_map(params![factory_id, limit], read_event)?,
+        )
+    }
+
+    /// Mark an owner action done by writing one `owner_action_done` event
+    /// (`data.action_id`). Exactly once: a second call writes nothing.
+    pub(crate) fn complete_owner_action(
+        &self,
+        factory_id: &str,
+        action_event_id: i64,
+        note: &str,
+    ) -> rusqlite::Result<OwnerActionOutcome> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let action: Option<(Option<String>, i64)> = tx
+                .query_row(
+                    "SELECT task_id, (SELECT COUNT(*) FROM factory_events d
+                        WHERE d.factory_id = a.factory_id AND d.kind = 'owner_action_done'
+                          AND json_extract(d.data_json, '$.action_id') = a.id)
+                     FROM factory_events a
+                     WHERE a.id = ?1 AND a.factory_id = ?2 AND a.kind = 'owner_action'",
+                    params![action_event_id, factory_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((task_id, done)) = action else {
+                return Ok(OwnerActionOutcome::NotFound);
+            };
+            if done > 0 {
+                return Ok(OwnerActionOutcome::AlreadyDone);
+            }
+            let event = insert_event_in(
+                &tx,
+                factory_id,
+                task_id.as_deref(),
+                None,
+                FactoryEventKind::OwnerActionDone,
+                note,
+                Some(&serde_json::json!({ "action_id": action_event_id })),
+            )?;
+            tx.commit()?;
+            Ok(OwnerActionOutcome::Completed(event))
+        })
+    }
+
+    // ----- membership -----
+
+    /// The factory a workspace leads or works for, if any, with its status.
+    pub(crate) fn factory_membership_for_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> rusqlite::Result<Option<FactoryMembership>> {
+        let parse = |r: &rusqlite::Row<'_>, idx: usize| -> rusqlite::Result<FactoryStatus> {
+            let s: String = r.get(idx)?;
+            s.parse().map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    idx,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })
+        };
+        if let Some(m) = self
+            .conn
+            .query_row(
+                "SELECT id, status FROM factories WHERE lead_workspace_id = ?1",
+                [workspace_id],
+                |r| {
+                    Ok(FactoryMembership {
+                        factory_id: r.get(0)?,
+                        status: parse(r, 1)?,
+                        role: MembershipRole::Lead,
+                        task_id: None,
+                    })
+                },
+            )
+            .optional()?
+        {
+            return Ok(Some(m));
+        }
+        self.conn
+            .query_row(
+                "SELECT t.factory_id, f.status, t.id FROM factory_tasks t
+                 JOIN factories f ON f.id = t.factory_id
+                 WHERE t.workspace_id = ?1 ORDER BY t.created_at, t.id LIMIT 1",
+                [workspace_id],
+                |r| {
+                    Ok(FactoryMembership {
+                        factory_id: r.get(0)?,
+                        status: parse(r, 1)?,
+                        role: MembershipRole::Worker,
+                        task_id: Some(r.get(2)?),
+                    })
+                },
+            )
+            .optional()
+    }
+}
