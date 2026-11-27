@@ -87,7 +87,7 @@ Choose **New factory** from a project's context menu (right-click the project in
 - **Initial tasks** (optional), one title per line. They land in the backlog.
 - **Worker limit** and **budget** (optional). New work stops starting when spend reaches the budget.
 - **Standing permissions**, all off by default: push branches, open pull requests, mark pull requests ready, and merge after approval. For anything left off, the lead asks you first.
-- **Recipe**, shown read-only: where it came from (the project's `.claudette.json`, your recipe templates, or the built-in default) and each role with its agents and permission. If the recipe has problems, they are listed and **Create factory** stays disabled until they are fixed.
+- **Recipe**: where it came from (the project's `.claudette.json`, your recipe templates, or the built-in default) and a summary of each role with its agents and permission. **Customize recipe** opens the [recipe editor](#editing-a-recipe) for this one factory. If the recipe has problems, they are listed and **Create factory** stays disabled until they are fixed.
 
 Creating the factory opens its lead workspace on the board. Errors from the backend, such as a project that needs required inputs, appear in the dialog.
 
@@ -109,9 +109,41 @@ You keep control of backlog order, the worker limit and approvals. By default th
 
 A factory carries a **recipe**: a list of roles (lead, implement, review, and so on), each naming which backends and models do that kind of work, how they are briefed, what permission they run with, and a plain-language note telling the lead when to use it. A review role can name several agents to fan out to, plus one that merges their findings into a single list.
 
+### Editing a recipe
+
+Click **Recipe** in the factory's header to open the recipe editor in a drawer. You can edit the recipe while the factory is active, paused or completed. An archived factory shows its recipe read-only. Changes apply to runs planned after you save; agents that are already running keep their settings. The same editor is behind **Customize recipe** in the New factory dialog.
+
+At the top is **Guidance for the lead**, standing advice the lead reads along with the recipe. Below it, each role has:
+
+| Field | What it does |
+|-------|--------------|
+| Name | The label shown on the board and in the sidebar. The role's id is fixed once the role exists. |
+| Use when | One sentence the lead reads to decide whether to pick this role. The lead role has none. |
+| Agents | Which backend and model does the work, and its effort. The choices are the models the chat composer's model picker offers, including the backends you have enabled, and **App default** uses the app's default backend and model. A role other than a review role has exactly one agent. A review role can have several; they all review the same change. |
+| Fallback agents | Tried in order when the agent above is not available. |
+| Merge step | Only for review roles. With more than one reviewer, a merge agent and a merge prompt combine their reviews into the one report the lead sees. Several reviewers without a merge step is a problem the editor reports. |
+| Permission level | **Read-only**, **Standard** or **Full**, or the default for the kind of role. A review role is fixed at **Review** (see below). |
+| Timeout | Minutes before a run is stopped as timed out. Leave it empty for the default. |
+| Prompt | Where the brief comes from: the role's built-in default, a named built-in brief, a skill, a slash command, or text you write. **Append** adds text after it; `builtin:name` appends a built-in brief. |
+
+Skill and command names are suggested from the project's discovered skills and commands, project skills included. A name the project does not have is an error. **Preview prompt** shows what an agent in that role would be sent for a sample task, and lists any `{{names}}` in the prompt that are not variables. Review roles with a merge step also have **Preview merge prompt**. **Add role** adds an implement, review or fix role; the lead role cannot be removed.
+
+A recipe saved another way (`claudette factory settings --recipe-file`, or a `.claudette.json`) is not checked for skill and command names when it is saved; an unknown one fails when the run is spawned, and that error is shown to the lead.
+
+Unsaved edits are kept if you switch to another factory and are offered again when you reopen this factory's recipe. If the recipe changes elsewhere while the drawer is open (for example from the CLI), the drawer says so and turns Save off until you **Reload**, so a save never silently overwrites it. A backend with no model picked uses that backend's default model.
+
+Claudette checks the recipe as you edit it, and each problem appears next to the field it concerns. **Save recipe** stays disabled while the recipe is being checked or has problems. Saving sends the recipe as edited; the factory refuses a recipe that fails the same checks as at creation.
+
+Under **Templates and sharing**:
+
+- **Save as template** stores the recipe under a name in your app settings; saving under an existing name replaces that template. The first template is the recipe new factories start from in a project that has none of its own, and **Settings → Factories** lists, edits and deletes them. Skill and command names are not checked in a template, because it belongs to no project; a factory checks them against its own project.
+- **Apply** puts a template into the editor, and **Reset to default** puts in the built-in recipe. Neither changes the factory until you save.
+- **Copy as .claudette.json** copies the recipe as the `factory` key of a `.claudette.json`, ready to commit so every new factory in the project starts from it. See [Per-repo settings](/claudette/features/per-repo-settings/#factory). From the command line, `claudette factory settings --recipe-file` sets a factory's recipe from a JSON file.
+- The editor says where the recipe came from when it still matches what a new factory in the project would get.
+
 ### Review permission
 
-Reviewer roles normally run with the `review` permission. It lets an agent read the repository and run read-only commands, but not edit files or run arbitrary commands. It is not in the chat toolbar's permission picker; a recipe role or the `--permission review` CLI flag assigns it. Each backend enforces it differently:
+Reviewer roles normally run with the `review` permission. It lets an agent read the repository and run read-only commands, but not edit files or run arbitrary commands. A review role's permission is always shown as fixed in the recipe editor. A reviewer's session tab shows a fixed **Review** marker in the composer toolbar, because every message sent into it runs at `review`. A recipe role or the `--permission review` CLI flag assigns it. Each backend enforces it differently:
 
 - **Claude Code:** the `readonly` tools, plus `gh pr view`, `gh pr diff`, `gh pr checks`, `gh issue view` and the factory report tool. Claude Code runs plain `git diff`, `git log`, `git show`, `git blame`, `git status`, `ls` and `rg` without asking, because it already treats them as read-only. In the desktop app, Claudette denies everything else, including chained commands, flags that write a file (`git diff --output`) and flags that run a program (`rg --pre`). On a standalone `claudette-server`, such a request is neither denied nor approvable and the turn waits; `readonly` behaves the same way there. Review sessions always start in Claude Code's default permission mode, so a `defaultMode` such as `auto` in your Claude settings does not widen them. Review sessions ignore all extra Claude flags you set under **Settings → Claude flags**, globally or for a repository. Known limit: Claude Code still adds allow rules from your user settings and from the repository's `.claude/settings.json` (for example `Bash(gh:*)`), so a reviewer can run whatever those rules allow.
 - **Codex:** the same read-only sandbox as `readonly`. Read-only commands run, but the sandbox blocks file writes and network access, so `gh` cannot reach GitHub and a Codex reviewer reads the change with git only. Anything that needs more asks you for approval.

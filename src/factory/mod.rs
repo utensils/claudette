@@ -35,6 +35,7 @@ pub mod routing;
 pub mod runs;
 pub mod state;
 pub mod status;
+pub mod templates;
 pub mod usage;
 
 pub use error::{FactoryError, FactoryErrorBody, ReportError};

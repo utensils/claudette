@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
@@ -8,11 +8,13 @@ import type {
   FactoryPermissions,
   NewFactoryRecipe,
   NewTaskInput,
-  RecipeIssue,
+  Recipe,
   RecipeRole,
 } from "../../types/factory";
 import { agentLabel, parseLines } from "../factory/factoryModel";
 import { openFactoryBoard } from "../factory/openFactory";
+import { promptProblemText, recipeIssueText } from "../factory/recipe/recipeIssueText";
+import { useRecipeIssues } from "../factory/recipe/useRecipeIssues";
 import { Modal } from "./Modal";
 import shared from "./shared.module.css";
 import styles from "./CreateFactoryModal.module.css";
@@ -24,44 +26,20 @@ const PERMISSIONS = [
   "merge_after_approval",
 ] as const satisfies readonly (keyof FactoryPermissions)[];
 
+export { recipeIssueText };
+
+// The editor pulls in the model registry and effort lists; load it when first shown.
+const RecipeCustomizer = lazy(() =>
+  import("../factory/recipe/RecipeCustomizer").then((m) => ({ default: m.RecipeCustomizer })),
+);
+
 const DEFAULT_WORKERS = 3;
+const EMPTY_RECIPE: Recipe = { roles: [], guidance: "" };
 
 type RecipeState =
   | { kind: "loading" }
   | { kind: "error"; message: string }
   | { kind: "ready"; value: NewFactoryRecipe };
-
-/** One localized line for a validation issue; an unknown kind still reads sensibly. */
-export function recipeIssueText(issue: RecipeIssue, t: TFunction<"factory">): string {
-  switch (issue.issue) {
-    case "duplicate_role_id":
-      return t("create.issue_duplicate_role_id", { role: issue.role });
-    case "no_lead_role":
-      return t("create.issue_no_lead_role");
-    case "no_agents":
-      return t("create.issue_no_agents", { role: issue.role });
-    case "multiple_agents_on_non_review_role":
-      return t("create.issue_multiple_agents_on_non_review_role", {
-        role: issue.role,
-        count: issue.count,
-      });
-    case "missing_merge":
-      return t("create.issue_missing_merge", { role: issue.role });
-    case "unknown_permission":
-      return t("create.issue_unknown_permission", {
-        role: issue.role,
-        permission: issue.permission,
-      });
-    case "unknown_builtin":
-      return t("create.issue_unknown_builtin", { role: issue.role, name: issue.name });
-    case "zero_timeout":
-      return t("create.issue_zero_timeout", { role: issue.role });
-    default:
-      return t("create.issue_unknown", {
-        issue: String((issue as { issue?: unknown }).issue ?? ""),
-      });
-  }
-}
 
 function roleLine(
   role: RecipeRole,
@@ -81,6 +59,7 @@ function roleLine(
 /** "New factory": name, goal, optional tasks, limits, standing permissions and the recipe that will be used. */
 export function CreateFactoryModal() {
   const { t } = useTranslation("factory");
+  const { t: tRecipe } = useTranslation("factoryRecipe");
   const closeModal = useAppStore((s) => s.closeModal);
   const modalData = useAppStore((s) => s.modalData);
   const repositories = useAppStore((s) => s.repositories);
@@ -105,6 +84,9 @@ export function CreateFactoryModal() {
     merge_after_approval: false,
   });
   const [recipe, setRecipe] = useState<RecipeState>({ kind: "loading" });
+  // The recipe as edited here; `null` while it is still what the backend resolved.
+  const [edited, setEdited] = useState<Recipe | null>(null);
+  const [customizing, setCustomizing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -112,6 +94,8 @@ export function CreateFactoryModal() {
     if (!repoId) return;
     let cancelled = false;
     setRecipe({ kind: "loading" });
+    setEdited(null);
+    setCustomizing(false);
     getRecipeForNewFactory(repoId)
       .then((value) => {
         if (!cancelled) setRecipe({ kind: "ready", value });
@@ -125,12 +109,17 @@ export function CreateFactoryModal() {
   }, [repoId]);
 
   const ready = recipe.kind === "ready" ? recipe.value : null;
-  const issues = ready?.issues ?? [];
+  const effectiveRecipe: Recipe = edited ?? ready?.recipe ?? EMPTY_RECIPE;
+  // Until the recipe is edited the backend's own verdict (`ready.issues`) stands.
+  const live = useRecipeIssues(effectiveRecipe, repoId || null, edited !== null);
+  const issues = edited !== null ? live.issues : (ready?.issues ?? []);
+  const problems = edited !== null ? live.problems : [];
+  const recipeBlocked = edited !== null && !live.ok;
   // The recipe response may carry the repo's worker limit; otherwise the
   // field shows 3 and the backend applies the repo's own default when empty.
   const defaultWorkers = ready?.max_workers ?? null;
   const shownWorkers = workers ?? String(defaultWorkers ?? DEFAULT_WORKERS);
-  const canSubmit = !submitting && !!repoId && !!ready && issues.length === 0;
+  const canSubmit = !submitting && !!repoId && !!ready && issues.length === 0 && !recipeBlocked;
 
   const submit = async () => {
     if (!ready || !canSubmit) return;
@@ -173,7 +162,7 @@ export function CreateFactoryModal() {
         repository_id: repoId,
         name: name.trim(),
         goal: goal.trim(),
-        recipe: ready.recipe,
+        recipe: effectiveRecipe,
         max_workers: maxWorkers,
         budget_usd: budgetUsd,
         permissions,
@@ -329,18 +318,54 @@ export function CreateFactoryModal() {
             <>
               <div className={shared.smallHint}>{t(`create.recipe_source_${ready.source}`)}</div>
               <ul className={styles.roles}>
-                {ready.recipe.roles.map((role) => (
+                {effectiveRecipe.roles.map((role) => (
                   <li key={role.id}>{roleLine(role, backends, t)}</li>
                 ))}
               </ul>
-              {issues.length > 0 && (
+              <button
+                type="button"
+                className={shared.btn}
+                aria-expanded={customizing}
+                onClick={() => setCustomizing((v) => !v)}
+                disabled={submitting}
+              >
+                {tRecipe(customizing ? "modal.hide" : "modal.customize")}
+              </button>
+              {edited !== null && <div className={shared.smallHint}>{tRecipe("modal.edited")}</div>}
+              {customizing && (
+                <Suspense fallback={null}>
+                  <RecipeCustomizer
+                    recipe={effectiveRecipe}
+                    onChange={setEdited}
+                    issues={issues}
+                    problems={problems}
+                    repositoryId={repoId || null}
+                    canSaveTemplate={edited === null ? issues.length === 0 : live.ok}
+                    readOnly={submitting}
+                  />
+                </Suspense>
+              )}
+              {(issues.length > 0 || problems.length > 0) && (
                 <div className={shared.error} role="alert">
                   <div>{t("create.issues")}</div>
                   <ul className={styles.roles}>
                     {issues.map((issue, i) => (
                       <li key={i}>{recipeIssueText(issue, t)}</li>
                     ))}
+                    {problems.map((problem, i) => (
+                      <li key={`p${i}`}>{promptProblemText(problem, tRecipe)}</li>
+                    ))}
                   </ul>
+                </div>
+              )}
+              {edited !== null && live.error && (
+                <div className={shared.error} role="alert">
+                  {tRecipe("drawer.validation_error", { message: live.error })}
+                </div>
+              )}
+              {edited !== null && live.pending && (
+                <div className={shared.smallHint} role="status">
+                  {tRecipe("drawer.checking")}
                 </div>
               )}
             </>

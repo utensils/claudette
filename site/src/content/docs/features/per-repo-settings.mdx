@@ -158,7 +158,7 @@ You can also configure these settings via a `.claudette.json` file in your repos
 
 ### `factory`
 
-The optional `factory` key gives every new factory created in this repository a shared starting point, so a team agrees on one set of roles. A factory copies the recipe when it is created; editing the file later does not change factories that already exist.
+The optional `factory` key gives every new factory created in this repository a shared starting point, so a team agrees on one set of roles. A factory copies the recipe when it is created; editing the file later does not change factories that already exist. To produce this key from a recipe you edited in the app, use **Copy as .claudette.json** in the [recipe editor](/claudette/features/factories/#editing-a-recipe); `claudette factory settings --recipe-file` sets an existing factory's recipe from a file.
 
 ```json
 {

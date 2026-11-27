@@ -13,6 +13,7 @@ import {
   spendFigure,
   totalTasks,
 } from "./factoryModel";
+import { RecipeDrawerButton } from "./recipe/RecipeDrawerButton";
 import styles from "./FactoryView.module.css";
 
 export const BOARD_PANEL_ID = "factory-board-panel";
@@ -90,6 +91,7 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
               {status === "paused" ? t("header.resume") : t("header.pause")}
             </button>
           )}
+          <RecipeDrawerButton key={factory.id} factory={factory} />
         </div>
       </div>
       {snapshot && spend && (

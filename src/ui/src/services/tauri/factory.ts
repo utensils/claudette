@@ -15,6 +15,7 @@ import type {
   RecipeIssue,
   TaskPatch,
 } from "../../types/factory";
+import type { PromptPreview, PromptProblem, RecipeTemplate } from "../../types/factoryRecipe";
 
 export function listFactories(): Promise<Factory[]> {
   return invoke("list_factories");
@@ -123,4 +124,56 @@ export function listFactoryEventsPage(
 
 export function getFactoryUsage(factoryId: string): Promise<FactoryUsage> {
   return invoke("get_factory_usage", { factoryId });
+}
+
+// ---------------------------------------------------------------------------
+// Recipe editor commands (`commands/factory/recipes.rs`). Failures reject with
+// `{ code, message }` like the management commands.
+// ---------------------------------------------------------------------------
+
+/** The recipe the app ships; what "Reset to default" applies. */
+export function getDefaultFactoryRecipe(): Promise<Recipe> {
+  return invoke("get_default_factory_recipe");
+}
+
+/** The names a prompt's `builtin` accepts. */
+export function listFactoryBuiltinBriefs(): Promise<string[]> {
+  return invoke("list_factory_builtin_briefs");
+}
+
+export function listFactoryRecipeTemplates(): Promise<RecipeTemplate[]> {
+  return invoke("list_factory_recipe_templates");
+}
+
+/** Saves `recipe` under `name`, replacing a template of that name. Returns the new list. */
+export function saveFactoryRecipeTemplate(name: string, recipe: Recipe): Promise<RecipeTemplate[]> {
+  return invoke("save_factory_recipe_template", { name, recipe });
+}
+
+/** Returns the new list. */
+export function deleteFactoryRecipeTemplate(name: string): Promise<RecipeTemplate[]> {
+  return invoke("delete_factory_recipe_template", { name });
+}
+
+/**
+ * Renders what an agent in `roleId` would receive for a sample task. `merge`
+ * renders the merge run's prompt of a review role. Skills are looked up in
+ * `repositoryId` when given.
+ */
+export function previewFactoryPrompt(
+  recipe: Recipe,
+  roleId: string,
+  merge: boolean,
+  repositoryId: string | null,
+  factoryId: string | null,
+): Promise<PromptPreview> {
+  return invoke("preview_factory_prompt", { recipe, roleId, merge, repositoryId, factoryId });
+}
+
+/** The unknown skills and commands the recipe's prompts name (D15). */
+export function checkFactoryRecipePrompts(
+  recipe: Recipe,
+  repositoryId: string | null,
+): Promise<PromptProblem[]> {
+  return invoke("check_factory_recipe_prompts", { recipe, repositoryId });
 }
