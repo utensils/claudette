@@ -1,0 +1,478 @@
+//! Recipe editor commands: the built-in default, the app's recipe templates,
+//! a prompt preview and the skill/command check the editor shows beside a
+//! prompt field.
+//!
+//! Each command is a thin wrapper over `claudette::factory::recipe`: it
+//! reads the repository and the discovered skills, calls core and maps the
+//! result onto [`CommandError`] (`{code, message}`, the same codes as
+//! [`manage`](super::manage)). Policy stays in core; saving a recipe on a
+//! factory is `update_factory_settings`.
+
+use std::path::Path;
+
+use serde::Serialize;
+use tauri::State;
+
+use claudette::db::Database;
+use claudette::factory::FactoryError;
+use claudette::factory::briefs::BUILTIN_BRIEF_NAMES;
+use claudette::factory::recipe::{
+    self, PromptVars, RecipeError, RecipeTemplate, describe_standing_permissions,
+};
+use claudette::factory::templates::{self, PromptProblem, TemplateError};
+use claudette::model::Recipe;
+use claudette::slash_commands::{self, SlashCommand};
+
+use super::manage::{CmdResult, CommandError, codes, recipe_issues_error};
+use crate::state::AppState;
+
+fn open_db(path: &Path) -> CmdResult<Database> {
+    Database::open(path).map_err(|e| FactoryError::from(e).into())
+}
+
+fn not_found(what: &'static str, id: &str) -> CommandError {
+    FactoryError::NotFound {
+        what,
+        id: id.to_string(),
+    }
+    .into()
+}
+
+fn settings_error(e: RecipeError) -> CommandError {
+    CommandError::new(codes::CONFIG_INVALID, e.to_string())
+}
+
+// ----- default recipe and built-in briefs -----
+
+/// The recipe the app ships: what "Reset to default" applies.
+pub(crate) fn default_recipe_inner() -> Recipe {
+    recipe::default_recipe()
+}
+
+/// The names `prompt.builtin` accepts.
+pub(crate) fn builtin_brief_names() -> Vec<String> {
+    BUILTIN_BRIEF_NAMES
+        .iter()
+        .map(|n| (*n).to_string())
+        .collect()
+}
+
+// ----- templates -----
+
+pub(crate) fn list_templates_in(db: &Database) -> CmdResult<Vec<RecipeTemplate>> {
+    recipe::load_recipe_templates(db).map_err(settings_error)
+}
+
+fn template_error(e: TemplateError) -> CommandError {
+    match e {
+        TemplateError::Name(msg) => FactoryError::Invalid(msg).into(),
+        TemplateError::Recipe(issues) => recipe_issues_error(&issues),
+        TemplateError::NotFound(name) => not_found("recipe template", &name),
+        TemplateError::Settings(e) => settings_error(e),
+    }
+}
+
+pub(crate) fn save_template_in(
+    db: &Database,
+    name: &str,
+    recipe: Recipe,
+) -> CmdResult<Vec<RecipeTemplate>> {
+    templates::save_template(db, name, recipe).map_err(template_error)
+}
+
+pub(crate) fn delete_template_in(db: &Database, name: &str) -> CmdResult<Vec<RecipeTemplate>> {
+    templates::delete_template(db, name).map_err(template_error)
+}
+
+// ----- preview and prompt check -----
+
+/// What an agent in a role would be sent, for a sample task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PromptPreview {
+    pub text: String,
+    /// `{{names}}` in the prompt that are not variables; left as written.
+    pub unknown_vars: Vec<String>,
+}
+
+/// The skills and commands an agent in `repository_id` could use, the same
+/// discovery the spawn path runs against the repository. Without a
+/// repository only user-level and plugin entries are known.
+fn skills_for(db: &Database, repository_id: Option<&str>) -> CmdResult<Vec<SlashCommand>> {
+    let Some(id) = repository_id else {
+        return Ok(slash_commands::discover_slash_commands(None));
+    };
+    let repo = db
+        .get_repository(id)
+        .map_err(FactoryError::from)?
+        .ok_or_else(|| not_found("repository", id))?;
+    Ok(slash_commands::discover_slash_commands(Some(Path::new(
+        &repo.path,
+    ))))
+}
+
+/// Sample variables for a preview. The factory's name and standing
+/// permissions come from the factory when one is given.
+fn sample_vars(factory_name: Option<&str>, permissions: Option<String>) -> PromptVars {
+    PromptVars {
+        task_title: "Add a retry to the export job".into(),
+        task_spec: "The nightly export fails when the storage service times out. Retry the \
+                    upload up to three times with a short backoff."
+            .into(),
+        acceptance: vec![
+            "A timed-out upload is retried".into(),
+            "A test covers the retry".into(),
+        ],
+        out_of_scope: "Changing the export format".into(),
+        worktree_path: "/path/to/worktree".into(),
+        branch: "factory/add-a-retry".into(),
+        base_branch: "main".into(),
+        hot_files: vec!["src/export.rs".into()],
+        factory_name: factory_name.unwrap_or("Sample factory").into(),
+        standing_permissions: permissions.unwrap_or_default(),
+        ..PromptVars::default()
+    }
+}
+
+fn prompt_error(e: RecipeError) -> CommandError {
+    match e {
+        RecipeError::Settings(msg) => CommandError::new(codes::CONFIG_INVALID, msg),
+        RecipeError::UnknownRole(_) => CommandError::new("invalid", e.to_string()),
+        other => CommandError::new(codes::PROMPT_INVALID, other.to_string()),
+    }
+}
+
+pub(crate) fn preview_prompt_in(
+    db: &Database,
+    recipe: &Recipe,
+    role_id: &str,
+    merge: bool,
+    repository_id: Option<&str>,
+    factory_id: Option<&str>,
+) -> CmdResult<PromptPreview> {
+    let skills = skills_for(db, repository_id)?;
+    let factory = match factory_id {
+        Some(id) => Some(
+            db.get_factory(id)
+                .map_err(FactoryError::from)?
+                .ok_or_else(|| not_found("factory", id))?,
+        ),
+        None => None,
+    };
+    let vars = sample_vars(
+        factory.as_ref().map(|f| f.name.as_str()),
+        factory
+            .as_ref()
+            .map(|f| describe_standing_permissions(&f.permissions)),
+    );
+    let role = recipe::resolve_role(recipe, role_id).map_err(prompt_error)?;
+    let rendered = if merge {
+        let samples = [
+            "{\"summary\": \"Sample report from the first reviewer\"}".to_string(),
+            "{\"summary\": \"Sample report from the second reviewer\"}".to_string(),
+        ];
+        recipe::render_merge_prompt(&role, &vars, &samples, &skills)
+    } else {
+        recipe::render_prompt(&role, &vars, &skills)
+    }
+    .map_err(prompt_error)?;
+    Ok(PromptPreview {
+        text: rendered.text,
+        unknown_vars: rendered.unknown_vars,
+    })
+}
+
+/// Every unknown skill or command the recipe's prompts name. A role that
+/// cannot be resolved (no agents) is left to `validate_factory_recipe`;
+/// other render errors are not prompt problems this check reports.
+pub(crate) fn check_prompts_in(
+    db: &Database,
+    recipe: &Recipe,
+    repository_id: Option<&str>,
+) -> CmdResult<Vec<PromptProblem>> {
+    Ok(templates::check_prompts(
+        recipe,
+        &skills_for(db, repository_id)?,
+    ))
+}
+
+// ----- Tauri commands -----
+
+#[tauri::command]
+pub async fn get_default_factory_recipe() -> CmdResult<Recipe> {
+    Ok(default_recipe_inner())
+}
+
+#[tauri::command]
+pub async fn list_factory_builtin_briefs() -> CmdResult<Vec<String>> {
+    Ok(builtin_brief_names())
+}
+
+#[tauri::command]
+pub async fn list_factory_recipe_templates(
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<RecipeTemplate>> {
+    list_templates_in(&open_db(&state.db_path)?)
+}
+
+#[tauri::command]
+pub async fn save_factory_recipe_template(
+    name: String,
+    recipe: Recipe,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<RecipeTemplate>> {
+    save_template_in(&open_db(&state.db_path)?, &name, recipe)
+}
+
+#[tauri::command]
+pub async fn delete_factory_recipe_template(
+    name: String,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<RecipeTemplate>> {
+    delete_template_in(&open_db(&state.db_path)?, &name)
+}
+
+#[tauri::command]
+pub async fn preview_factory_prompt(
+    recipe: Recipe,
+    role_id: String,
+    merge: bool,
+    repository_id: Option<String>,
+    factory_id: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<PromptPreview> {
+    preview_prompt_in(
+        &open_db(&state.db_path)?,
+        &recipe,
+        &role_id,
+        merge,
+        repository_id.as_deref(),
+        factory_id.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub async fn check_factory_recipe_prompts(
+    recipe: Recipe,
+    repository_id: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<PromptProblem>> {
+    check_prompts_in(&open_db(&state.db_path)?, &recipe, repository_id.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use claudette::model::{PromptSource, Repository, RoleKind};
+
+    use super::*;
+
+    fn db() -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("claudette.db")).unwrap();
+        (dir, db)
+    }
+
+    fn repo(db: &Database, path: &Path) -> Repository {
+        let repo = Repository {
+            id: "repo-1".into(),
+            path: path.to_string_lossy().into_owned(),
+            name: "demo".into(),
+            path_slug: "demo".into(),
+            icon: None,
+            created_at: String::new(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: None,
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        };
+        db.insert_repository(&repo).unwrap();
+        repo
+    }
+
+    fn skill_dir(root: &Path, name: &str) {
+        let dir = root.join(".claude/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Demo skill\n---\nBody\n"),
+        )
+        .unwrap();
+    }
+
+    fn with_prompt(mut recipe: Recipe, role_id: &str, prompt: PromptSource) -> Recipe {
+        recipe
+            .roles
+            .iter_mut()
+            .find(|r| r.id == role_id)
+            .unwrap()
+            .prompt = prompt;
+        recipe
+    }
+
+    #[test]
+    fn the_default_recipe_and_builtin_names_are_the_cores() {
+        assert_eq!(default_recipe_inner(), recipe::default_recipe());
+        assert_eq!(builtin_brief_names(), BUILTIN_BRIEF_NAMES);
+    }
+
+    #[test]
+    fn template_errors_map_onto_the_stable_codes() {
+        let (_dir, db) = db();
+        let mut bad = recipe::default_recipe();
+        bad.roles.retain(|r| r.kind != RoleKind::Lead);
+        assert_eq!(
+            save_template_in(&db, "Bad", bad).unwrap_err().code,
+            codes::RECIPE_INVALID
+        );
+        assert_eq!(
+            save_template_in(&db, " ", recipe::default_recipe())
+                .unwrap_err()
+                .code,
+            "invalid"
+        );
+        assert_eq!(
+            delete_template_in(&db, "Nope").unwrap_err().code,
+            "not_found"
+        );
+        db.set_app_setting(recipe::RECIPE_TEMPLATES_SETTING_KEY, "{not json")
+            .unwrap();
+        assert_eq!(
+            list_templates_in(&db).unwrap_err().code,
+            codes::CONFIG_INVALID
+        );
+        assert_eq!(
+            delete_template_in(&db, "A").unwrap_err().code,
+            codes::CONFIG_INVALID
+        );
+    }
+
+    #[test]
+    fn preview_renders_the_task_context_and_reports_unknown_variables() {
+        let (_dir, db) = db();
+        let repo_dir = tempfile::tempdir().unwrap();
+        repo(&db, repo_dir.path());
+        let recipe = with_prompt(
+            recipe::default_recipe(),
+            "implement-routine",
+            PromptSource {
+                inline: Some("Do {{task_title}} on {{branch}} and {{nope}}".into()),
+                ..PromptSource::default()
+            },
+        );
+        let preview = preview_prompt_in(
+            &db,
+            &recipe,
+            "implement-routine",
+            false,
+            Some("repo-1"),
+            None,
+        )
+        .unwrap();
+        assert!(
+            preview
+                .text
+                .contains("Do Add a retry to the export job on factory/add-a-retry and {{nope}}"),
+            "{}",
+            preview.text
+        );
+        assert_eq!(preview.unknown_vars, ["nope"]);
+    }
+
+    #[test]
+    fn preview_uses_the_factory_name_when_a_factory_is_given_and_refuses_unknowns() {
+        let (_dir, db) = db();
+        let recipe = recipe::default_recipe();
+        let err = preview_prompt_in(&db, &recipe, "no-such-role", false, None, None).unwrap_err();
+        assert_eq!(err.code, "invalid");
+        let err =
+            preview_prompt_in(&db, &recipe, "review", false, Some("missing"), None).unwrap_err();
+        assert_eq!(err.code, "not_found");
+        let err =
+            preview_prompt_in(&db, &recipe, "review", false, None, Some("missing")).unwrap_err();
+        assert_eq!(err.code, "not_found");
+    }
+
+    #[test]
+    fn preview_of_an_unknown_skill_is_prompt_invalid_and_of_a_project_skill_renders() {
+        let (_dir, db) = db();
+        let repo_dir = tempfile::tempdir().unwrap();
+        repo(&db, repo_dir.path());
+        skill_dir(repo_dir.path(), "t12-demo-skill");
+        let skill = |name: &str| {
+            with_prompt(
+                recipe::default_recipe(),
+                "review",
+                PromptSource {
+                    skill: Some(name.into()),
+                    ..PromptSource::default()
+                },
+            )
+        };
+        let ok = preview_prompt_in(
+            &db,
+            &skill("t12-demo-skill"),
+            "review",
+            false,
+            Some("repo-1"),
+            None,
+        )
+        .unwrap();
+        assert!(ok.text.contains("t12-demo-skill"));
+        let err = preview_prompt_in(
+            &db,
+            &skill("t12-missing-skill"),
+            "review",
+            false,
+            Some("repo-1"),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, codes::PROMPT_INVALID);
+    }
+
+    #[test]
+    fn preview_of_the_merge_prompt_lists_the_sample_reports() {
+        let (_dir, db) = db();
+        let preview =
+            preview_prompt_in(&db, &recipe::default_recipe(), "review", true, None, None).unwrap();
+        assert!(preview.text.contains("reviewer-1"));
+        assert!(preview.text.contains("reviewer-2"));
+    }
+
+    #[test]
+    fn the_check_reads_the_repository_s_skills() {
+        let (_dir, db) = db();
+        let repo_dir = tempfile::tempdir().unwrap();
+        repo(&db, repo_dir.path());
+        skill_dir(repo_dir.path(), "t12-known");
+        let mut recipe = recipe::default_recipe();
+        for r in &mut recipe.roles {
+            if r.id == "fix" {
+                r.prompt.skill = Some("t12-known".into());
+            }
+            if r.id == "implement-routine" {
+                r.prompt = PromptSource {
+                    skill: Some("t12-gone".into()),
+                    ..PromptSource::default()
+                };
+            }
+        }
+        let problems = check_prompts_in(&db, &recipe, Some("repo-1")).unwrap();
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].role, "implement-routine");
+        assert_eq!(problems[0].name, "t12-gone");
+    }
+
+    #[test]
+    fn the_check_of_an_unknown_repository_is_not_found() {
+        let (_dir, db) = db();
+        let err = check_prompts_in(&db, &recipe::default_recipe(), Some("missing")).unwrap_err();
+        assert_eq!(err.code, "not_found");
+    }
+}

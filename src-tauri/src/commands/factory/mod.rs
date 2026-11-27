@@ -8,6 +8,7 @@ pub mod ipc;
 pub mod lead_ops;
 pub mod manage;
 pub mod orchestrator;
+pub mod recipes;
 pub mod review;
 pub mod supervisor;
 pub mod wake;

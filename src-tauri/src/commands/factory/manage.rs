@@ -117,7 +117,7 @@ fn repository_missing(id: &str) -> FactoryError {
     }
 }
 
-fn recipe_issues_error(issues: &[RecipeIssue]) -> CommandError {
+pub(super) fn recipe_issues_error(issues: &[RecipeIssue]) -> CommandError {
     let list = issues
         .iter()
         .map(ToString::to_string)

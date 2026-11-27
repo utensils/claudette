@@ -8,6 +8,7 @@ import type {
   FactoryTask,
   FactoryUpdatedPayload,
   FactoryUsage,
+  Recipe,
 } from "../../types/factory";
 import type { AppState } from "../useAppStore";
 
@@ -36,6 +37,11 @@ export interface FactorySlice {
    *  without an entry shows the board. */
   factoryViewTab: Record<string, FactoryViewTab>;
   setFactoryViewTab: (factoryId: string, tab: FactoryViewTab) => void;
+  /** UI-only: a recipe being edited in a factory's recipe drawer, kept while
+   *  the drawer is closed or another factory is shown. Never persisted; an
+   *  entry is removed when its edits are saved or discarded. */
+  recipeDrafts: Record<string, Recipe>;
+  setRecipeDraft: (factoryId: string, recipe: Recipe | null) => void;
   /** Re-read one factory's board snapshot. A response that lands after a
    *  newer request for the same factory was started is discarded. */
   loadFactoryStatus: (factoryId: string) => Promise<void>;
@@ -90,6 +96,17 @@ export const createFactorySlice: StateCreator<AppState, [], [], FactorySlice> = 
     usageByFactory: {},
     statusErrors: {},
     factoryViewTab: {},
+    recipeDrafts: {},
+    setRecipeDraft: (factoryId, recipe) =>
+      set((s) => {
+        if (recipe === null) {
+          if (!(factoryId in s.recipeDrafts)) return s;
+          const next = { ...s.recipeDrafts };
+          delete next[factoryId];
+          return { recipeDrafts: next };
+        }
+        return { recipeDrafts: { ...s.recipeDrafts, [factoryId]: recipe } };
+      }),
 
     setFactoryViewTab: (factoryId, tab) =>
       set((s) => ({ factoryViewTab: { ...s.factoryViewTab, [factoryId]: tab } })),

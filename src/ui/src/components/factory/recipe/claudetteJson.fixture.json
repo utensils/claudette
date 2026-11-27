@@ -1,0 +1,129 @@
+{
+  "factory": {
+    "recipe": {
+      "guidance": "Prefer the routine role.",
+      "roles": [
+        {
+          "id": "lead",
+          "kind": "lead",
+          "label": "Lead",
+          "agents": [
+            {
+              "backend_id": "anthropic",
+              "model": "opus",
+              "effort": "high"
+            }
+          ],
+          "merge": null,
+          "prompt": {
+            "skill": null,
+            "command": null,
+            "inline": null,
+            "builtin": "lead",
+            "append": null
+          },
+          "permission": "full",
+          "timeout_minutes": null,
+          "fallback": [],
+          "use_when": ""
+        },
+        {
+          "id": "implement",
+          "kind": "implement",
+          "label": "Implement",
+          "agents": [
+            {
+              "backend_id": null,
+              "model": null,
+              "effort": null
+            }
+          ],
+          "merge": null,
+          "prompt": {
+            "skill": null,
+            "command": null,
+            "inline": "Do {{task_title}}.",
+            "builtin": null,
+            "append": "Run the tests."
+          },
+          "permission": "standard",
+          "timeout_minutes": 45,
+          "fallback": [
+            {
+              "backend_id": "codex",
+              "model": null,
+              "effort": null
+            }
+          ],
+          "use_when": "A well-specified change."
+        },
+        {
+          "id": "review",
+          "kind": "review",
+          "label": "Review",
+          "agents": [
+            {
+              "backend_id": "anthropic",
+              "model": "sonnet",
+              "effort": null
+            },
+            {
+              "backend_id": "codex",
+              "model": "gpt-x",
+              "effort": "high"
+            }
+          ],
+          "merge": {
+            "agent": {
+              "backend_id": "anthropic",
+              "model": "opus",
+              "effort": null
+            },
+            "prompt": {
+              "skill": null,
+              "command": null,
+              "inline": null,
+              "builtin": "merge-reviews",
+              "append": null
+            }
+          },
+          "prompt": {
+            "skill": null,
+            "command": "review-pr",
+            "inline": null,
+            "builtin": null,
+            "append": null
+          },
+          "permission": "review",
+          "timeout_minutes": 20,
+          "fallback": [],
+          "use_when": "Every change."
+        },
+        {
+          "id": "fix",
+          "kind": "fix",
+          "label": "Fix",
+          "agents": [
+            {
+              "backend_id": null,
+              "model": null,
+              "effort": null
+            }
+          ],
+          "merge": null,
+          "prompt": {
+            "skill": null,
+            "command": null,
+            "inline": null,
+            "builtin": null,
+            "append": null
+          },
+          "permission": "",
+          "timeout_minutes": null,
+          "fallback": [],
+          "use_when": "After a review asks for changes."
+        }
+      ]
+    }
+  }
+}
