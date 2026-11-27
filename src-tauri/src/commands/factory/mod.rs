@@ -2,6 +2,7 @@
 //! `claudette::db::factory`; [`manage`] holds the management commands.
 //! Policy lives in `claudette::factory`.
 
+pub mod lead_ops;
 pub mod manage;
 pub mod orchestrator;
 pub mod review;
