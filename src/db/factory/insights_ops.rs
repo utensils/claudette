@@ -2,11 +2,12 @@
 //! Each one filters by kind in SQL so that a long event log (thousands of
 //! notes) never pushes the rows it needs out of a page.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{EVENT_COLUMNS, collect_known, insert_event_in, read_event};
 use crate::db::{Database, retry_on_busy};
 use crate::factory::outcome::ChangeRequestOutcome;
+use crate::factory::owner_review::{APPROVAL_ACTIONS_CLOSED, LEFT_AWAITING_APPROVAL_REASON};
 use crate::model::{FactoryEvent, FactoryEventKind};
 
 impl Database {
@@ -38,13 +39,7 @@ impl Database {
             if stage.as_deref() != Some("awaiting_approval") {
                 return Ok(ChangeRequestOutcome::WrongStage(stage));
             }
-            let moved_at: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(id), 0) FROM factory_events
-                  WHERE factory_id = ?1 AND task_id = ?2 AND kind = 'stage_changed'
-                    AND json_extract(data_json, '$.to') = 'awaiting_approval'",
-                params![factory_id, task_id],
-                |r| r.get(0),
-            )?;
+            let moved_at = round_start(&tx, factory_id, task_id)?;
             // The round's newest owner event: a change request already
             // standing means this call is a repeat.
             let newest: Option<i64> = tx
@@ -77,31 +72,13 @@ impl Database {
                     return Ok(ChangeRequestOutcome::Existing(note));
                 }
             }
-            let open: Vec<i64> = {
-                let mut stmt = tx.prepare(
-                    "SELECT a.id FROM factory_events a
-                      WHERE a.factory_id = ?1 AND a.task_id = ?2 AND a.kind = 'owner_action'
-                        AND a.id > ?3
-                        AND NOT EXISTS (
-                          SELECT 1 FROM factory_events d
-                           WHERE d.factory_id = a.factory_id AND d.kind = 'owner_action_done'
-                             AND json_extract(d.data_json, '$.action_id') = a.id)
-                      ORDER BY a.id",
-                )?;
-                stmt.query_map(params![factory_id, task_id, moved_at], |r| r.get(0))?
-                    .collect::<rusqlite::Result<_>>()?
-            };
-            for action_id in open {
-                insert_event_in(
-                    &tx,
-                    factory_id,
-                    Some(task_id),
-                    None,
-                    FactoryEventKind::OwnerActionDone,
-                    reason,
-                    Some(&serde_json::json!({ "action_id": action_id, "reason": reason })),
-                )?;
-            }
+            close_actions_in(
+                &tx,
+                factory_id,
+                task_id,
+                &open_round_actions(&tx, factory_id, task_id, moved_at)?,
+                reason,
+            )?;
             let note = insert_event_in(
                 &tx,
                 factory_id,
@@ -138,4 +115,98 @@ impl Database {
             stmt.query_map(params![factory_id, keys], read_event)?,
         )
     }
+}
+
+/// The id of the task's latest move into `awaiting_approval` (0 if none):
+/// its approval round starts after it.
+fn round_start(conn: &Connection, factory_id: &str, task_id: &str) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(id), 0) FROM factory_events
+          WHERE factory_id = ?1 AND task_id = ?2 AND kind = 'stage_changed'
+            AND json_extract(data_json, '$.to') = 'awaiting_approval'",
+        params![factory_id, task_id],
+        |r| r.get(0),
+    )
+}
+
+/// Owner actions on the task created after `round_start` and still open,
+/// oldest first.
+fn open_round_actions(
+    conn: &Connection,
+    factory_id: &str,
+    task_id: &str,
+    round_start: i64,
+) -> rusqlite::Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT a.id FROM factory_events a
+          WHERE a.factory_id = ?1 AND a.task_id = ?2 AND a.kind = 'owner_action'
+            AND a.id > ?3
+            AND NOT EXISTS (
+              SELECT 1 FROM factory_events d
+               WHERE d.factory_id = a.factory_id AND d.kind = 'owner_action_done'
+                 AND json_extract(d.data_json, '$.action_id') = a.id)
+          ORDER BY a.id",
+    )?;
+    stmt.query_map(params![factory_id, task_id, round_start], |r| r.get(0))?
+        .collect()
+}
+
+/// Complete `actions` without approving them: each `owner_action_done`
+/// carries `data.reason = reason`, which the approval read never counts.
+fn close_actions_in(
+    conn: &Connection,
+    factory_id: &str,
+    task_id: &str,
+    actions: &[i64],
+    reason: &str,
+) -> rusqlite::Result<()> {
+    for action_id in actions {
+        insert_event_in(
+            conn,
+            factory_id,
+            Some(task_id),
+            None,
+            FactoryEventKind::OwnerActionDone,
+            reason,
+            Some(&serde_json::json!({ "action_id": action_id, "reason": reason })),
+        )?;
+    }
+    Ok(())
+}
+
+/// Inside a stage move out of `awaiting_approval`: close the round's open
+/// approval actions (they no longer count, D32) with
+/// [`LEFT_AWAITING_APPROVAL_REASON`] and record one system `note` saying so,
+/// so the owner strip keeps no stale requests. Nothing when none is open.
+pub(super) fn close_round_on_leave_in(
+    conn: &Connection,
+    factory_id: &str,
+    task_id: &str,
+) -> rusqlite::Result<()> {
+    let start = round_start(conn, factory_id, task_id)?;
+    let open = open_round_actions(conn, factory_id, task_id, start)?;
+    if open.is_empty() {
+        return Ok(());
+    }
+    close_actions_in(
+        conn,
+        factory_id,
+        task_id,
+        &open,
+        LEFT_AWAITING_APPROVAL_REASON,
+    )?;
+    let n = open.len();
+    insert_event_in(
+        conn,
+        factory_id,
+        Some(task_id),
+        None,
+        FactoryEventKind::Note,
+        &format!(
+            "Task left awaiting approval: closed {n} open approval request{}",
+            if n == 1 { "" } else { "s" }
+        ),
+        Some(&serde_json::json!({ "event": APPROVAL_ACTIONS_CLOSED, "action_ids": open })),
+    )?;
+    Ok(())
 }

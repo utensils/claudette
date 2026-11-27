@@ -810,24 +810,28 @@ pub(crate) async fn dispatch_prompt_with(
     let state = app.state::<AppState>();
     let message_id = uuid::Uuid::new_v4().to_string();
 
-    let result = crate::commands::chat::send::send_chat_message(
-        chat_session_id.clone(),
-        Some(message_id.clone()),
-        prompt.clone(),
-        None,
-        permission_level,
-        model,
-        None,
-        None,
-        None,
-        effort,
-        None,
-        None,
-        backend_id,
-        None,
-        scheduled_task_id.clone(),
-        app.clone(),
-        state,
+    // App-originated: never the owner's message (it must not release a
+    // hold on the lead's wakes).
+    let result = crate::commands::factory::orchestrator::not_the_owner(
+        crate::commands::chat::send::send_chat_message(
+            chat_session_id.clone(),
+            Some(message_id.clone()),
+            prompt.clone(),
+            None,
+            permission_level,
+            model,
+            None,
+            None,
+            None,
+            effort,
+            None,
+            None,
+            backend_id,
+            None,
+            scheduled_task_id.clone(),
+            app.clone(),
+            state,
+        ),
     )
     .await;
 

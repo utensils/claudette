@@ -16,6 +16,8 @@
 //!   [`enqueue`] again, and the supervisor re-triggers pending wakes every
 //!   30 s. Sending into a busy session is avoided because a new send denies
 //!   a pending question and, without a persistent process, stops the turn.
+//! - After the owner stops the lead, wakes are held (`lead_hold`) until the
+//!   owner messages the lead or resumes the factory.
 //! - A paused, completed or archived factory keeps its items pending.
 //!   `resume_factory` callers (T6a) call [`enqueue`]; the supervisor tick
 //!   also picks them up.
@@ -106,6 +108,9 @@ pub(crate) enum Delivery {
     /// Items are pending but the factory is not active or has no lead
     /// session.
     NotAllowed,
+    /// Items are pending but the owner stopped the lead; they wait until
+    /// the owner messages the lead or resumes the factory.
+    Held,
     /// Items are pending but the lead is mid-turn or waiting on a person.
     LeadBusy,
     /// Items are pending but the lead's session no longer exists. One owner
@@ -144,6 +149,9 @@ pub(crate) async fn deliver_with(host: &Host, factory_id: &str) -> OrchResult<De
             }
             return Ok(Delivery::LeadMissing);
         }
+        if claudette::factory::lead_hold::wakes_held(&db, factory_id)? {
+            return Ok(Delivery::Held);
+        }
         let spec = lead_send_spec(&db, &factory)?;
         (factory, batch, spec)
     };
@@ -157,8 +165,13 @@ pub(crate) async fn deliver_with(host: &Host, factory_id: &str) -> OrchResult<De
     {
         return Ok(Delivery::LeadBusy);
     }
+    // Again right before sending, still under the delivery lock: an owner
+    // Stop that landed since the first check keeps the batch pending.
+    if claudette::factory::lead_hold::wakes_held(&open(host)?, factory_id)? {
+        return Ok(Delivery::Held);
+    }
     let message = orch::format_wake_message(&batch);
-    host.send_prompt(&lead_session, &message, &spec)
+    super::orchestrator::not_the_owner(host.send_prompt(&lead_session, &message, &spec))
         .await
         .map_err(|e| OrchestratorError::new(codes::SEND_FAILED, e))?;
     orch::advance_wake(&open(host)?, &batch)?;

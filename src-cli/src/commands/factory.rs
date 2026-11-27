@@ -169,6 +169,20 @@ pub enum Action {
         /// Factory id or unambiguous name.
         factory: String,
     },
+    /// The factory's dashboard data as JSON: spend per run and per hour,
+    /// and the timeline the Tracks view draws.
+    Insights {
+        /// Factory id or unambiguous name.
+        factory: String,
+    },
+    /// One line per active or paused factory as JSON: agents running, tasks
+    /// awaiting approval, open owner actions and spend today.
+    Overview {
+        /// Count spend since this RFC 3339 time (default: today's local
+        /// midnight on the app's machine).
+        #[arg(long)]
+        since: Option<String>,
+    },
 }
 
 /// Fields of a task, shared by `task add` and `task update`.
@@ -253,6 +267,18 @@ pub enum TaskAction {
         factory: String,
         /// Task id.
         task: String,
+    },
+    /// Ask for changes to a task awaiting your approval. Closes its open
+    /// approval request and wakes the lead with the note. Owner only.
+    #[command(name = "request-changes")]
+    RequestChanges {
+        /// Factory id or unambiguous name.
+        factory: String,
+        /// Task id.
+        task: String,
+        /// What should change. `@file` reads it from a file, `-` from stdin.
+        #[arg(long)]
+        note: String,
     },
     /// Link a task to an issue and/or a pull request. Only the given
     /// fields change.
@@ -624,6 +650,15 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
                 json!({ "task_id": task, "reason": reason }),
             )
             .of(factory),
+            TaskAction::RequestChanges {
+                factory,
+                task,
+                note,
+            } => Request::new(
+                "factory_task_request_changes",
+                json!({ "task_id": task, "note": resolve_prompt(&note)? }),
+            )
+            .of(factory),
             TaskAction::Unblock { factory, task } => {
                 Request::new("factory_task_block", json!({ "task_id": task })).of(factory)
             }
@@ -758,6 +793,12 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
                 .render(Render::Events)
         }
         Action::Usage { factory } => f("factory_usage", factory),
+        Action::Insights { factory } => f("factory_insights", factory),
+        Action::Overview { since } => {
+            let mut params = json!({});
+            put(&mut params, "since", since);
+            Request::new("factory_overview", params)
+        }
     })
 }
 
@@ -923,14 +964,17 @@ pub(crate) fn caller_from_env() -> Option<String> {
         .filter(|s| !s.trim().is_empty())
 }
 
-/// The owner's calls: marking an owner action done, moving a task to
-/// `done`, completing or archiving, and changing the budget, worker limit
-/// or recipe.
+/// The owner's calls: marking an owner action done, asking for changes to
+/// a task, moving a task to `done`, completing or archiving, and changing
+/// the budget, worker limit or recipe.
 fn owner_only(action: &Action) -> bool {
     match action {
         Action::Complete { .. } | Action::Archive { .. } => true,
         Action::OwnerActions {
             action: OwnerActionAction::Done { .. },
+        } => true,
+        Action::Task {
+            action: TaskAction::RequestChanges { .. },
         } => true,
         Action::Task {
             action: TaskAction::Move { stage, .. },
@@ -957,6 +1001,19 @@ fn owner_guard(action: &Action, caller: Option<&str>) -> Result<(), Refusal> {
         });
     }
     Ok(())
+}
+
+/// Add the agent session as `caller_session_id` to a chat `send` or
+/// `stop`, so the app knows it is not the owner's: an agent cannot start or
+/// release the owner's hold on a lead's wakes. `caller` is
+/// [`caller_from_env`].
+pub(crate) fn with_agent_hint(mut params: Value, caller: Option<&str>) -> Value {
+    if let Some(caller) = caller
+        && let Some(obj) = params.as_object_mut()
+    {
+        obj.insert("caller_session_id".into(), json!(caller));
+    }
+    params
 }
 
 /// Add the agent session as `caller_session_id` to a `factory_*` call's

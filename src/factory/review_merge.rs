@@ -292,6 +292,22 @@ pub fn ensure_review_can_start(db: &Database, task: &crate::model::FactoryTask) 
     Ok(())
 }
 
+/// Whether the task has an unsettled review or merge-review run: a review
+/// in progress whatever the role's size (D35 for single-agent roles).
+pub fn has_unsettled_review(db: &Database, task_id: &str) -> Result<bool> {
+    Ok(crate::factory::runs::list_runs_for_task(db, task_id)?
+        .iter()
+        .any(|r| {
+            matches!(r.role_kind, RoleKind::Review | RoleKind::MergeReview) && is_unsettled(r)
+        }))
+}
+
+/// Whether a new review round on the task must be refused (D35): it has
+/// an open review group, or an unsettled review or merge-review run.
+pub fn review_in_progress(db: &Database, factory_id: &str, task_id: &str) -> Result<bool> {
+    Ok(has_open_group(db, factory_id, task_id)? || has_unsettled_review(db, task_id)?)
+}
+
 /// Whether the task has an open review group (D35): one not resolved, or
 /// whose merge run is still unsettled.
 pub fn has_open_group(db: &Database, factory_id: &str, task_id: &str) -> Result<bool> {

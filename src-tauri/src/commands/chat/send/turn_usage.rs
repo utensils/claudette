@@ -2,11 +2,14 @@
 //! (`claudette::usage::turn_attribution`). Gathers inputs, writes the row,
 //! announces it. The rules live in the core crate.
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
 
 use claudette::agent::{AgentEvent, AgentSettings, StreamEvent};
+use claudette::agent_backend::AgentBackendRuntimeHarness;
 use claudette::db::Database;
 use claudette::model::TurnUsage;
 use claudette::usage::turn_attribution::{TurnAttributionContext, TurnUsageRecorder};
@@ -24,12 +27,13 @@ pub(crate) struct MetricsUpdatedPayload {
 
 /// Owns usage attribution for one turn's stream loop. The loop calls
 /// [`Self::on_event`] once per event, at the end of the event's handling.
-pub(super) struct TurnUsageTracker {
+pub(crate) struct TurnUsageTracker {
     recorder: TurnUsageRecorder,
 }
 
 impl TurnUsageTracker {
     /// A tracker for the turn about to run, from its resolved settings.
+    /// Also remembers them as the session's launch context.
     pub(super) fn new(
         db: &Database,
         settings: &AgentSettings,
@@ -37,21 +41,34 @@ impl TurnUsageTracker {
         chat_session_id: &str,
         repository_id: &str,
     ) -> Self {
-        let runtime = &settings.backend_runtime;
-        let backend_kind = runtime
-            .backend_id
-            .as_deref()
-            .and_then(|id| crate::commands::agent_backends::backend_kind_for_id(db, id));
-        Self::from_context(TurnAttributionContext {
-            workspace_id: workspace_id.to_string(),
-            chat_session_id: chat_session_id.to_string(),
-            repository_id: Some(repository_id.to_string()),
-            backend_id: runtime.backend_id.clone(),
-            backend_kind,
-            harness: runtime.harness,
-            model: settings.model.clone(),
-            effort: settings.effort.clone(),
-        })
+        let ctx = launch_context(db, settings, workspace_id, chat_session_id, repository_id);
+        remember(&ctx);
+        Self::from_context(ctx)
+    }
+
+    /// A tracker for a turn the agent runs on a process Claudette already
+    /// started, outside `send_chat_message`: a background-task completion
+    /// turn or a Claude Remote Control turn. It uses the settings that last
+    /// launched or sent into the session; with none remembered (not expected:
+    /// both paths need a process one of those started), a Claude Code turn on
+    /// the default backend, whose reported cost still wins.
+    pub(crate) fn for_running_session(workspace_id: &str, chat_session_id: &str) -> Self {
+        let ctx = launch_contexts()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(chat_session_id)
+            .cloned()
+            .unwrap_or_else(|| TurnAttributionContext {
+                workspace_id: workspace_id.to_string(),
+                chat_session_id: chat_session_id.to_string(),
+                repository_id: None,
+                backend_id: None,
+                backend_kind: None,
+                harness: AgentBackendRuntimeHarness::ClaudeCode,
+                model: None,
+                effort: None,
+            });
+        Self::from_context(ctx)
     }
 
     fn from_context(ctx: TurnAttributionContext) -> Self {
@@ -64,7 +81,7 @@ impl TurnUsageTracker {
     /// the turn's usage row and call `emit` once for it. Must run after the
     /// loop has persisted this event's message and cost. Failures are
     /// logged, never surfaced: attribution must not break a chat turn.
-    pub(super) fn on_event(
+    pub(crate) fn on_event(
         &mut self,
         db_path: &Path,
         event: &AgentEvent,
@@ -85,6 +102,64 @@ impl TurnUsageTracker {
         };
         announce(written, &self.recorder.context().chat_session_id, emit);
     }
+}
+
+/// Remember a process launch that did not go through `send_chat_message`
+/// (Claude Remote Control), so the turns it runs are attributed to it.
+pub(crate) fn remember_launch(
+    db_path: &Path,
+    settings: &AgentSettings,
+    workspace_id: &str,
+    chat_session_id: &str,
+    repository_id: &str,
+) {
+    if let Ok(db) = Database::open(db_path) {
+        remember(&launch_context(
+            &db,
+            settings,
+            workspace_id,
+            chat_session_id,
+            repository_id,
+        ));
+    }
+}
+
+fn launch_context(
+    db: &Database,
+    settings: &AgentSettings,
+    workspace_id: &str,
+    chat_session_id: &str,
+    repository_id: &str,
+) -> TurnAttributionContext {
+    let runtime = &settings.backend_runtime;
+    let backend_kind = runtime
+        .backend_id
+        .as_deref()
+        .and_then(|id| crate::commands::agent_backends::backend_kind_for_id(db, id));
+    TurnAttributionContext {
+        workspace_id: workspace_id.to_string(),
+        chat_session_id: chat_session_id.to_string(),
+        repository_id: Some(repository_id.to_string()),
+        backend_id: runtime.backend_id.clone(),
+        backend_kind,
+        harness: runtime.harness,
+        model: settings.model.clone(),
+        effort: settings.effort.clone(),
+    }
+}
+
+/// The context of the last launch or send per chat session. One small entry
+/// per session used since the app started; a later send replaces it.
+fn launch_contexts() -> &'static Mutex<HashMap<String, TurnAttributionContext>> {
+    static CONTEXTS: OnceLock<Mutex<HashMap<String, TurnAttributionContext>>> = OnceLock::new();
+    CONTEXTS.get_or_init(Mutex::default)
+}
+
+fn remember(ctx: &TurnAttributionContext) {
+    launch_contexts()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(ctx.chat_session_id.clone(), ctx.clone());
 }
 
 /// Emit once for a written row; log a failure; stay silent otherwise.
@@ -295,6 +370,127 @@ mod tests {
             emits += 1
         });
         assert_eq!(emits, 0);
+    }
+
+    /// A send remembers its settings; a turn the agent runs later on that
+    /// process (background completion, Remote Control) is attributed to
+    /// them and writes its row like any other turn.
+    #[test]
+    fn a_turn_outside_the_send_loop_uses_the_sessions_last_settings_and_writes_its_row() {
+        let (_dir, path, session) = db_with_message();
+        let db = Database::open(&path).unwrap();
+        let settings = AgentSettings {
+            model: Some("claude-sonnet-5".into()),
+            effort: Some("high".into()),
+            ..Default::default()
+        };
+        TurnUsageTracker::new(&db, &settings, "w1", &session, "r1");
+        let mut tracker = TurnUsageTracker::for_running_session("w1", &session);
+        let ctx = tracker.recorder.context().clone();
+        assert_eq!(ctx.model.as_deref(), Some("claude-sonnet-5"));
+        assert_eq!(ctx.effort.as_deref(), Some("high"));
+        assert_eq!(ctx.repository_id.as_deref(), Some("r1"));
+
+        let mut emitted = 0;
+        tracker.on_event(&path, &AgentEvent::Stderr("x".into()), Some("m1"), |_| {});
+        tracker.on_event(&path, &result(), Some("m1"), |_| emitted += 1);
+        assert_eq!(emitted, 1);
+        let row = db.get_turn_usage("m1").unwrap().expect("row written");
+        assert_eq!(row.model.as_deref(), Some("claude-sonnet-5"));
+        assert_eq!(row.cost_usd, Some(0.25));
+    }
+
+    #[test]
+    fn a_remote_control_launch_is_remembered_for_its_turns() {
+        let (_dir, path, session) = db_with_message();
+        let settings = AgentSettings {
+            model: Some("opus".into()),
+            ..Default::default()
+        };
+        remember_launch(&path, &settings, "w1", &session, "r1");
+        let tracker = TurnUsageTracker::for_running_session("w1", &session);
+        assert_eq!(tracker.recorder.context().model.as_deref(), Some("opus"));
+    }
+
+    #[test]
+    fn with_nothing_remembered_a_turn_is_claude_code_on_the_default_backend() {
+        let session = format!("never-sent-{}", uuid::Uuid::new_v4());
+        let tracker = TurnUsageTracker::for_running_session("w9", &session);
+        let ctx = tracker.recorder.context();
+        assert_eq!(ctx.workspace_id, "w9");
+        assert_eq!(ctx.chat_session_id, session);
+        assert_eq!(ctx.harness, AgentBackendRuntimeHarness::ClaudeCode);
+        assert_eq!(
+            (ctx.backend_id.as_deref(), ctx.model.as_deref()),
+            (None, None)
+        );
+    }
+
+    /// `src` calls `tracker.on_event(` exactly once, after the loop's cost
+    /// write and before the event is forwarded with `forward`.
+    fn assert_tracked_once(src: &str, call: &str, forward: &str) {
+        assert_eq!(src.matches(call).count(), 1, "exactly one call: {call}");
+        let at = src.find(call).unwrap();
+        assert!(
+            src[..at].rfind("update_chat_message_cost").is_some(),
+            "the call follows the cost write"
+        );
+        let after = &src[at..];
+        let fwd = after.find(forward).expect("the call precedes the forward");
+        assert!(
+            !after[..fwd].contains("if let AgentEvent"),
+            "nothing handles the event between the call and the forward"
+        );
+    }
+
+    #[test]
+    fn the_background_completion_turn_records_its_usage() {
+        let bg = include_str!("background_tasks.rs");
+        let made = &bg[bg
+            .find("TurnUsageTracker::for_running_session(")
+            .expect("a tracker for the completion turn")..];
+        let args: String = made[..made.find(");").unwrap()]
+            .split_whitespace()
+            .collect();
+        assert!(args.ends_with("(&workspace_id,&chat_session_id,"), "{args}");
+        assert_tracked_once(
+            bg,
+            "turn_usage.on_event(",
+            "let payload = AgentStreamPayload {",
+        );
+    }
+
+    #[test]
+    fn remote_control_turns_record_their_usage() {
+        let rc = include_str!("../remote_control.rs");
+        assert_tracked_once(
+            rc,
+            "usage.on_event(",
+            "emit_agent_stream(&app, &workspace_id, &chat_session_id, event);",
+        );
+        let guarded: String = rc[..rc.find("usage.on_event(").unwrap()]
+            .lines()
+            .last()
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        assert!(guarded.is_empty(), "the call opens its own line");
+        assert!(rc.contains("if let Some(usage) = turn_usage.as_mut() {\n"));
+        // A tracker per remote turn: made when the turn starts, dropped at
+        // its end, so a local turn on the same process never writes here.
+        let start = rc.find("remote_turn_active = true;").unwrap();
+        let made = rc
+            .find("turn_usage = Some(TurnUsageTracker::for_running_session(")
+            .unwrap();
+        assert!(start < made);
+        let end = rc.find("remote_turn_active = false;").unwrap();
+        assert!(rc[end..].contains("turn_usage = None;"));
+        // The launch is remembered once the process has started.
+        let launch = rc.find("ClaudeCodeHarness::start_persistent(").unwrap();
+        let remember = rc
+            .find("super::send::turn_usage::remember_launch(")
+            .unwrap();
+        assert!(launch < remember);
     }
 
     /// The stream loop in `send.rs` cannot run in a unit test, so pin its

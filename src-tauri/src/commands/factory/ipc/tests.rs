@@ -46,6 +46,9 @@ const SPEC_METHODS: &[&str] = &[
     "factory_lesson_record",
     "factory_events",
     "factory_usage",
+    "factory_task_request_changes",
+    "factory_insights",
+    "factory_overview",
 ];
 
 // ----- hosts -----
@@ -313,6 +316,12 @@ fn sample(fx: &Fx, method: &str) -> (Value, &'static [&'static str]) {
             json!({ "factory_id": f, "action_id": 1 }),
             &["factory_id", "action_id"],
         ),
+        "factory_task_request_changes" => (
+            json!({ "factory_id": f, "task_id": t, "note": "add tests" }),
+            &["factory_id", "task_id", "note"],
+        ),
+        "factory_insights" => (json!({ "factory_id": f }), &["factory_id"]),
+        "factory_overview" => (json!({}), &[]),
         other => panic!("no sample for {other}"),
     }
 }
@@ -676,6 +685,33 @@ async fn every_method_dispatches_to_its_layer() {
     assert!(v["spent_usd"].is_number() && v["by_task"].is_array());
     ok("factory_usage");
 
+    // T13's owner review layer answers: t1 is not awaiting approval.
+    let err = fx
+        .call(
+            "factory_task_request_changes",
+            json!({ "factory_id": f, "task_id": t1, "note": "add tests" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "not_awaiting_approval", "{err}");
+    ok("factory_task_request_changes");
+
+    let v = fx
+        .call("factory_insights", json!({ "factory_id": f }))
+        .await
+        .unwrap();
+    assert!(v["by_run"].is_array(), "{v}");
+    ok("factory_insights");
+
+    let v = fx.call("factory_overview", json!({})).await.unwrap();
+    assert_eq!(v[0]["factory_id"], f.as_str(), "{v}");
+    let err = fx
+        .call("factory_overview", json!({ "since": "yesterday" }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid");
+    ok("factory_overview");
+
     // The fix round is still running: complete and archive both refuse.
     for m in ["factory_complete", "factory_archive"] {
         let err = fx
@@ -737,7 +773,8 @@ async fn an_unknown_id_is_not_found_for_every_method() {
     let before = (fx.events(), fx.runs());
     let mut wrong = Vec::new();
     for &method in METHODS {
-        if method == "factory_list" {
+        // No id to get wrong.
+        if matches!(method, "factory_list" | "factory_overview") {
             continue;
         }
         let (mut params, _) = sample(&fx, method);
@@ -856,6 +893,9 @@ required_params! {
     params_lesson_record => "factory_lesson_record",
     params_events => "factory_events",
     params_usage => "factory_usage",
+    params_task_request_changes => "factory_task_request_changes",
+    params_insights => "factory_insights",
+    params_overview => "factory_overview",
 }
 
 #[tokio::test]
@@ -1016,6 +1056,10 @@ async fn an_agent_caller_cannot_make_owner_only_calls() {
             json!({ "factory_id": f, "archive_workers": false }),
         ),
         (
+            "factory_task_request_changes",
+            json!({ "factory_id": f, "task_id": t, "note": "x" }),
+        ),
+        (
             "factory_task_move",
             json!({ "factory_id": f, "task_id": t, "to": "done" }),
         ),
@@ -1091,4 +1135,41 @@ async fn an_agent_caller_keeps_everything_else() {
     // A blank hint is no hint.
     let p = json!({ "factory_id": f, CALLER_PARAM: " " });
     assert!(parse("factory_complete", &p).unwrap().is_ok());
+}
+
+/// The owner's "Request changes" over IPC: the round's ask is closed, the
+/// note recorded, the board told and the lead woken (D37, D38).
+#[tokio::test]
+async fn the_owner_can_request_changes_over_ipc() {
+    let fx = fx();
+    let f = fx.factory.id.clone();
+    let t = fx.t1.id.clone();
+    let db = Database::open(&fx.rec.db_path).unwrap();
+    for stage in [
+        TaskStage::InFlight,
+        TaskStage::InReview,
+        TaskStage::AwaitingApproval,
+    ] {
+        state::move_task(&db, &t, stage, None).unwrap();
+    }
+    let ask = claudette::factory::journal::add_owner_action(&db, &f, Some(&t), "approve").unwrap();
+    let v = fx
+        .call(
+            "factory_task_request_changes",
+            json!({ "factory_id": f, "task_id": t, "note": "add tests" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(v["kind"], "note");
+    assert_eq!(v["data"]["note"], "add tests");
+    assert!(
+        claudette::factory::journal::list_open_owner_actions(&db, &f)
+            .unwrap()
+            .iter()
+            .all(|a| a.id != ask.id),
+        "the ask is closed"
+    );
+    let calls = fx.rec.calls();
+    assert!(calls.contains(&format!("factory_updated {f}")), "{calls:?}");
+    assert!(calls.contains(&format!("wake_lead {f}")), "{calls:?}");
 }

@@ -885,7 +885,13 @@ pub(crate) fn resume_factory_with<H: FactoryHost>(
     host: &H,
     factory_id: &str,
 ) -> CmdResult<Factory> {
-    let factory = state::resume_factory(&open_db(host.db_path())?, factory_id)?;
+    let db = open_db(host.db_path())?;
+    let factory = state::resume_factory(&db, factory_id)?;
+    // Resuming also ends a hold the owner's Stop in the lead tab started.
+    if let Err(e) = claudette::factory::lead_hold::release_wakes(&db, &factory, "resume") {
+        tracing::warn!(target: "claudette::factory", factory_id, error = %e, "could not release held wakes");
+    }
+    drop(db);
     host.factory_updated(factory_id);
     host.wake_lead(factory_id);
     Ok(factory)

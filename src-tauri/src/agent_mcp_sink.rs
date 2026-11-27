@@ -118,6 +118,13 @@ async fn handle_payload(
     generation: i64,
     payload: BridgePayload,
 ) -> BridgeResponse {
+    if let Some(refusal) = crate::commands::factory::orchestrator::scheduling_refusal(
+        &payload,
+        &db_path,
+        &chat_session_id,
+    ) {
+        return BridgeResponse::err(refusal);
+    }
     match payload {
         BridgePayload::SendAttachment {
             file_path,

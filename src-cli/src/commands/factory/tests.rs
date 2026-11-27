@@ -55,6 +55,7 @@ fn factory_level_commands() {
         ("complete", "factory_complete"),
         ("roles", "factory_roles"),
         ("usage", "factory_usage"),
+        ("insights", "factory_insights"),
     ] {
         assert_eq!(
             shape(&[cmd, "f1"]),
@@ -85,6 +86,35 @@ fn factory_level_commands() {
         )
     );
     assert_eq!(shape(&["events", "f1"]).1, json!({}));
+    assert_eq!(
+        shape(&["overview"]),
+        ("factory_overview", json!({}), None, Render::Json)
+    );
+    assert_eq!(
+        shape(&["overview", "--since", "2026-11-27T00:00:00+01:00"]).1,
+        json!({ "since": "2026-11-27T00:00:00+01:00" })
+    );
+}
+
+#[test]
+fn request_changes_sends_the_note_for_the_task() {
+    assert_eq!(
+        shape(&["task", "request-changes", "f1", "t1", "--note", "add tests"]),
+        (
+            "factory_task_request_changes",
+            json!({ "task_id": "t1", "note": "add tests" }),
+            f("f1"),
+            Render::Json
+        )
+    );
+    let dir = tempfile_dir();
+    let path = dir.join("note.md");
+    std::fs::write(&path, "from a file").unwrap();
+    let arg = format!("@{}", path.display());
+    assert_eq!(
+        shape(&["task", "request-changes", "f1", "t1", "--note", &arg]).1["note"],
+        "from a file"
+    );
 }
 
 #[test]
@@ -825,6 +855,7 @@ fn json_passes_the_payload_through_unchanged() {
 
 const OWNER_ONLY_ARGV: &[&[&str]] = &[
     &["owner-action", "done", "f1", "12"],
+    &["task", "request-changes", "f1", "t1", "--note", "x"],
     &["task", "move", "f1", "t1", "done"],
     &["complete", "f1"],
     &["archive", "f1", "--archive-workers"],
@@ -898,4 +929,19 @@ fn factory_calls_carry_the_agent_session_and_others_do_not() {
         json!({}),
         "only factory methods"
     );
+}
+
+#[test]
+fn chat_send_and_stop_carry_the_agent_hint_in_an_agent_shell() {
+    let p = json!({ "session_id": "s1" });
+    assert_eq!(
+        with_agent_hint(p.clone(), Some("agent-session")),
+        json!({ "session_id": "s1", "caller_session_id": "agent-session" })
+    );
+    assert_eq!(with_agent_hint(p.clone(), None), p);
+    let chat = include_str!("../chat.rs");
+    assert!(chat.contains("agent_hint(serde_json::json!({ \"session_id\": session }))"));
+    assert!(chat.contains("\"send_chat_message\", agent_hint(params)"));
+    let batch = include_str!("../../batch.rs");
+    assert!(batch.contains("crate::commands::chat::agent_hint(send_params)"));
 }

@@ -105,6 +105,9 @@ pub async fn stop_agent(
         .ok_or("Chat session not found")?;
     let workspace_id = chat_session.workspace_id.clone();
 
+    // A factory send that is starting this session's agent finishes first.
+    crate::commands::factory::orchestrator::wait_for_send(&app, &chat_session_id).await;
+
     // Drain pending permissions and snapshot the cleanup state synchronously
     // under the lock; deny sends, the kill, and the DB session-end happen
     // after we release it.

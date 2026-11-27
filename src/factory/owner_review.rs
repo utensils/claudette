@@ -17,6 +17,22 @@ use super::{FactoryError, Result};
 pub const OWNER_CHANGES_REQUESTED: &str = "owner_changes_requested";
 /// `data.reason` (and body) of an approval action a change request closed.
 pub const CHANGES_REQUESTED_REASON: &str = "changes requested";
+/// `data.reason` (and body) of an approval action closed because its task
+/// left `awaiting_approval` by a stage move.
+pub const LEFT_AWAITING_APPROVAL_REASON: &str = "task left awaiting approval";
+/// `data.event` of the system note recording that closure.
+pub const APPROVAL_ACTIONS_CLOSED: &str = "approval_actions_closed";
+
+/// Whether an `owner_action_done` with this `data.reason` was written by
+/// Claudette to close a request, not by the owner: it never approves and
+/// never wakes the lead.
+pub fn is_system_closure(reason: Option<&str>) -> bool {
+    matches!(
+        reason,
+        Some(CHANGES_REQUESTED_REASON | LEFT_AWAITING_APPROVAL_REASON)
+    )
+}
+
 /// Longest change-request note, in characters (the UI enforces it too).
 pub const CHANGE_NOTE_MAX_CHARS: usize = 2_000;
 
@@ -383,19 +399,21 @@ mod tests {
             vec![format!("- Owner completed action {} on T", a.id)]
         );
 
-        // Stage: completed after the lead moved the task back.
+        // Stage: the lead moved the task back. Since T14a 8(a) that move
+        // closes the open ask (no wake line), so the owner can no longer
+        // complete it.
         let u = add_task(&db, &f, "U");
         to_awaiting(&db, &u);
         let ask_u = add_owner_action(&db, &f.id, Some(&u.id), "approve").unwrap();
         move_task(&db, &u.id, TaskStage::InFlight, None).unwrap();
-        complete_owner_action(&db, &f.id, ask_u.id, "").unwrap();
-        assert_eq!(
-            lines(&db, &f),
-            vec![format!("- Owner completed action {} on U", ask_u.id)]
-        );
+        assert!(matches!(
+            complete_owner_action(&db, &f.id, ask_u.id, ""),
+            Err(FactoryError::OwnerActionAlreadyDone { .. })
+        ));
+        assert_eq!(lines(&db, &f), Vec::<String>::new());
 
-        // Round membership: round 2 stands approved, then a round-1 leftover
-        // is completed.
+        // Round membership: round 2 stands approved; the round-1 leftover
+        // was closed by the move back and cannot be completed.
         let v = add_task(&db, &f, "V");
         to_awaiting(&db, &v);
         let old = add_owner_action(&db, &f.id, Some(&v.id), "round 1").unwrap();
@@ -403,13 +421,13 @@ mod tests {
         to_awaiting(&db, &v);
         let new = add_owner_action(&db, &f.id, Some(&v.id), "round 2").unwrap();
         complete_owner_action(&db, &f.id, new.id, "").unwrap();
-        complete_owner_action(&db, &f.id, old.id, "").unwrap();
-        assert_eq!(
-            lines(&db, &f),
-            vec![
-                "- Owner approved V".to_string(),
-                format!("- Owner completed action {} on V", old.id),
-            ]
-        );
+        assert!(matches!(
+            complete_owner_action(&db, &f.id, old.id, ""),
+            Err(FactoryError::OwnerActionAlreadyDone { .. })
+        ));
+        assert_eq!(lines(&db, &f), vec!["- Owner approved V".to_string()]);
     }
 }
+
+#[cfg(test)]
+mod leave_tests;

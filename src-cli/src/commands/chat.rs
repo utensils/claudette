@@ -13,6 +13,12 @@ use clap::Subcommand;
 
 use crate::{discovery, ipc, output};
 
+/// The D34 caller hint, when this CLI runs in an agent's shell.
+pub(crate) fn agent_hint(params: serde_json::Value) -> serde_json::Value {
+    let caller = super::factory::caller_from_env();
+    super::factory::with_agent_hint(params, caller.as_deref())
+}
+
 #[derive(Subcommand)]
 pub enum Action {
     /// List chat sessions for a workspace.
@@ -271,7 +277,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(
                 &info,
                 "stop_agent",
-                serde_json::json!({ "session_id": session }),
+                agent_hint(serde_json::json!({ "session_id": session })),
             )
             .await?;
             output::print_json(&value)?;
@@ -391,7 +397,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                 no_disable_1m_context,
                 permission,
             });
-            let value = ipc::call(&info, "send_chat_message", params).await?;
+            let value = ipc::call(&info, "send_chat_message", agent_hint(params)).await?;
             if json {
                 output::print_json(&value)?;
             } else {

@@ -11,7 +11,7 @@ use crate::db::Database;
 use crate::model::{FactoryEventKind, TaskStage};
 
 use super::Result;
-use super::owner_review::{CHANGES_REQUESTED_REASON, OWNER_CHANGES_REQUESTED};
+use super::owner_review::OWNER_CHANGES_REQUESTED;
 
 /// The old page size of the event read; the tests still write more events
 /// than one page to show nothing falls off.
@@ -106,10 +106,10 @@ pub fn round_states(db: &Database, factory_id: &str) -> Result<HashMap<String, R
                     .and_then(|d| d.get("action_id"))
                     .and_then(serde_json::Value::as_i64)
                 {
-                    let closed_by_request =
-                        data.and_then(|d| d.get("reason")).and_then(|v| v.as_str())
-                            == Some(CHANGES_REQUESTED_REASON);
-                    done.insert(id, (e.id, !closed_by_request));
+                    let closed_by_claudette = super::owner_review::is_system_closure(
+                        data.and_then(|d| d.get("reason")).and_then(|v| v.as_str()),
+                    );
+                    done.insert(id, (e.id, !closed_by_claudette));
                 }
             }
             FactoryEventKind::Note => {
