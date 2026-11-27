@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   chatUnmounts: 0,
   getFactoryStatus: vi.fn(),
   getFactoryUsage: vi.fn(),
+  getFactoryInsights: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -22,6 +23,7 @@ vi.mock("../../services/tauri", async (importOriginal) => {
     ...actual,
     getFactoryStatus: mocks.getFactoryStatus,
     getFactoryUsage: mocks.getFactoryUsage,
+    getFactoryInsights: mocks.getFactoryInsights,
   };
 });
 vi.mock("../sidebar/Sidebar", () => ({ Sidebar: () => <div /> }));
@@ -98,6 +100,14 @@ describe("AppLayout factory view", () => {
     mocks.chatUnmounts = 0;
     mocks.getFactoryStatus.mockReset();
     mocks.getFactoryUsage.mockReset();
+    mocks.getFactoryInsights.mockReset();
+    mocks.getFactoryInsights.mockResolvedValue({
+      factory_id: "f1",
+      by_run: [],
+      lead_without_run: { turns: 0, cost: 0, estimated_cost: 0, unpriced_turns: 0, tokens: 0 },
+      spend_by_hour: [],
+      timeline: [],
+    });
     mocks.getFactoryStatus.mockResolvedValue(
       makeSnapshot({ backlog: [makeSummary("t1", { title: "Write the board" })] }),
     );
@@ -127,6 +137,8 @@ describe("AppLayout factory view", () => {
       statusErrors: {},
       factoryErrors: {},
       factoryViewTab: {},
+      insightsByFactory: {},
+      insightsErrors: {},
     });
   });
 
@@ -203,6 +215,38 @@ describe("AppLayout factory view", () => {
 
     expect(c.querySelector('[role="dialog"]')).not.toBeNull();
     expect(mocks.getFactoryStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows Tracks and Dashboard over the hidden chat, mounting each once and keeping it mounted", async () => {
+    const c = await render();
+    await select("lead-f1");
+    const view = (name: string) => c.querySelector<HTMLElement>(`[data-factory-view-layer="${name}"]`);
+    const tab = (name: string) => c.querySelector<HTMLButtonElement>(`[role="tab"][data-tab="${name}"]`)!;
+    // Not opened yet: not mounted.
+    expect(view("tracks")).toBeNull();
+    expect(view("dashboard")).toBeNull();
+
+    await act(async () => tab("tracks").click());
+    expect(view("tracks")?.getAttribute("data-visible")).toBe("true");
+    expect(view("tracks")?.hasAttribute("aria-hidden")).toBe(false);
+    expect(slot(c)?.getAttribute("data-factory-chat-slot")).toBe("hidden");
+    expect(layer(c)?.getAttribute("data-factory-board-layer")).toBe("hidden");
+    expect(mocks.getFactoryInsights).toHaveBeenCalledWith("f1");
+
+    await act(async () => tab("dashboard").click());
+    expect(view("dashboard")?.getAttribute("data-visible")).toBe("true");
+    // Tracks stays mounted, hidden the same way as the board.
+    expect(view("tracks")?.getAttribute("data-visible")).toBe("false");
+    expect(view("tracks")?.getAttribute("aria-hidden")).toBe("true");
+    expect(view("tracks")?.className).toContain("boardLayerHidden");
+
+    await act(async () => tab("chat").click());
+    expect(slot(c)?.getAttribute("data-factory-chat-slot")).toBe("visible");
+    expect(view("tracks")).not.toBeNull();
+    expect(view("dashboard")).not.toBeNull();
+    expect(useAppStore.getState().factoryViewTab).toEqual({ f1: "chat" });
+    expect(mocks.chatMounts).toBe(1);
+    expect(mocks.chatUnmounts).toBe(0);
   });
 
   it("keeps one chat instance when moving between ordinary, lead and worker workspaces", async () => {

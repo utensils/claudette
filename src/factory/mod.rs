@@ -22,15 +22,21 @@
 //! - [`lead`]: ending a factory together with its lead run.
 //! - [`review_merge`]: review groups (several reviewers) and their merge run.
 //! - [`approval`]: whether the owner approved a task (D32).
+//! - [`owner_review`]: the owner's "request changes" note on a task
+//!   awaiting approval.
+//! - [`insights`]: spend per run and per hour, the Tracks timeline, and the
+//!   app dashboard's factory overview.
 
 pub mod approval;
 pub mod briefs;
 mod error;
+pub mod insights;
 pub mod journal;
 pub mod lead;
 pub mod leases;
 pub mod orchestration;
 pub(crate) mod outcome;
+pub mod owner_review;
 pub mod recipe;
 pub mod review_merge;
 pub mod routing;

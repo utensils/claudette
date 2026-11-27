@@ -66,7 +66,7 @@ A factory is one unit in the sidebar. The lead workspace is the parent row, show
 
 ## The board
 
-Selecting a factory's lead workspace opens its **board**. The header has two tabs: **Board** (the default) and **Lead chat**, which is the ordinary chat with the lead. Switching tabs keeps the chat running; the choice is not remembered after a restart. A worker's workspace keeps its normal view, with a one-line breadcrumb above the chat (`factory › task`); the factory name takes you back to the board.
+Selecting a factory's lead workspace opens its **board**. The header has four tabs: **Board** (the default), **Tracks** and **Dashboard** (below), and **Lead chat**, which is the ordinary chat with the lead. Use the Left and Right arrow keys to move between tabs. Switching tabs keeps the chat running, and a tab you have opened keeps its place (zoom, scroll, open panels) while you look at another; the choice is not remembered after a restart. A worker's workspace keeps its normal view, with a one-line breadcrumb above the chat (`factory › task`); the factory name takes you back to the board.
 
 **Header.** The factory's name and status (active, paused, completed, archived), how many agents are running, tasks done out of total, spend, and worker capacity (running workers out of the limit). Spend shows a dash while the total is zero, and "est." when part of it is an estimate. **Pause** stops new work from starting and **Resume** lets it start again. When new work is not starting, a line under the header says why: the factory is not active, every worker slot is in use, or the budget has been reached.
 
@@ -78,6 +78,40 @@ Selecting a factory's lead workspace opens its **board**. The header has two tab
 - **New task** in the Backlog column opens a short form: title, spec, acceptance criteria (one per line) and risk.
 - **Details.** Click a card to open a side panel with the spec, acceptance criteria, what is out of scope, dependencies, hot files, each run's outcome with the summary from its report, and the decisions that touch the task. Backlog tasks can be edited there; tasks in other stages are read-only. A finished task stays openable after its workspace is archived. Press Escape to close the panel.
 - **Empty and error states.** A new factory with no tasks says so and still offers **New task**. If the board cannot be loaded, the error is shown with a **Retry** button.
+
+## Tracks
+
+The **Tracks** tab shows the same tasks on a shared time axis, so you can see how work moved, not only where it is now.
+
+- **One row per task**, one bar per run from its start to its end. A run still going reaches the "now" line, with a dotted right edge; a queued run is drawn faded from when it was queued. Gaps between bars are time nobody was working on the task.
+- **Bars are labelled and coloured by role**: Impl (implement), Rev (review, dashed outline), Merge (merge review, dashed outline) and Fix (fix round, numbered), with the agent's backend and model. The legend names each one. Reviewers working at the same time get their own lane in the row.
+- **Markers:** a thin line where the task changed stage, ✓ or ✗ where a review finished with a verdict, a red band with "!" while a run needed attention, and an amber band marked "you" while an owner action on that task is waiting on you.
+- **Hover or focus a bar** for its role, agent, model, how long it ran, what it cost (a dash when nothing was priced, "est." when estimated) and how it ended. **Click a bar** to open that run's session. A run whose workspace has since been deleted can still be hovered but not opened.
+- **Zoom:** 1 h, 6 h (the default), 24 h, or All since the factory's first run.
+- Tasks that have run come first, in the order they started; tasks that never ran follow in backlog order. The first 50 rows are shown; **Show more** adds 50 at a time.
+
+## Dashboard
+
+The **Dashboard** tab sums the factory up without watching cards move. It refreshes when the factory changes and every 30 seconds while it is open.
+
+- **Tiles:** agents running out of the worker limit, tasks done out of total, total spend with its estimated part, tokens with the share of input read from cache, mean fix rounds per task that has run, median cycle time, and the first-pass review rate.
+- **Progress:** a chart of how many tasks were in each stage over time (the legend gives today's counts), and a table with each task's stage, cycle time, fix rounds, first review result and cost. *Cycle time* runs from a task's first move out of the backlog to its first arrival in Awaiting approval (or Done). A task *passes first time* when its first review round, every review before its first fix round, approved: the merge review's verdict when reviewers fanned out, otherwise every reviewer's.
+- **Agents:** runs grouped by role, backend and model, with how many completed, failed or timed out and the median run time.
+- **Spend:** the total, with how much of it is an estimate; a cumulative spend chart with your budget as a dashed line when one is set; and spend by role, by model and harness, and for the costliest tasks. Estimated amounts carry "est.", and anything with no known price shows a dash rather than $0.00.
+- **Tokens:** input, output and cache reads.
+
+Usage stays with the factory after a worker's workspace is archived or deleted: it is recorded per chat session and read through the factory's runs.
+
+## Approving work
+
+When the lead finishes a task it moves it to **Awaiting approval** and asks you through an owner action linked to that task. The card, and the task's side panel, then show **Awaiting your approval** with two buttons:
+
+- **Approve** completes that owner action and wakes the lead with "Owner approved <task>" (plus your note, if you added one in the owner-actions strip). The lead may then move the task to Done (it cannot before). If the lead asked more than once since the task last reached Awaiting approval, Approve answers the oldest request; the next one then shows.
+- **Request changes** asks for a note (up to 2,000 characters), closes the lead's open approval request for that task, and wakes the lead with "Owner requested changes on <task>: <note>" (the lead reads the full note in the factory status). It also withdraws an approval you already gave in that round. The card then shows **Changes requested by you** with your note, and no Approve button, until the lead asks again or moves the task. The lead normally sends the task back to work and asks for approval anew; if it asks again without moving it, approving that new request approves the task.
+
+Completing any other owner action that is linked to a task wakes the lead with "Owner completed action <id> on <task>", which is not an approval; actions not linked to a task do not wake it. In the owner-actions strip, an approval request says which task completing it approves, and other actions name their task.
+
+A task in Awaiting approval without an open request from the lead shows no buttons. You can still answer any owner action from the strip above the columns.
 
 ## Creating a factory from the app
 

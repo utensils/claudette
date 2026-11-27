@@ -26,6 +26,8 @@ use crate::commands::factory::manage::{CmdResult, CreateStep, CreatedLeadWorkspa
 struct Manager {
     db_path: PathBuf,
     announced: Mutex<Vec<String>>,
+    /// Factories whose lead a call woke. Only the owner's paths do (D37).
+    woken: Mutex<Vec<String>>,
 }
 
 impl ManageHost for Manager {
@@ -62,8 +64,8 @@ impl ManageHost for Manager {
     fn factory_updated(&self, factory_id: &str) {
         self.announced.lock().unwrap().push(factory_id.to_string());
     }
-    fn wake_lead(&self, _: &str) {
-        unreachable!()
+    fn wake_lead(&self, factory_id: &str) {
+        self.woken.lock().unwrap().push(factory_id.to_string());
     }
     fn checkpoint(&self, _: CreateStep) -> Result<(), String> {
         Ok(())
@@ -179,6 +181,7 @@ fn fx() -> Fx {
         manager: Manager {
             db_path: path.clone(),
             announced: Mutex::default(),
+            woken: Mutex::default(),
         },
         path,
         fake,
@@ -205,6 +208,10 @@ impl Fx {
 
     fn run(&self, id: &str) -> FactoryRun {
         runs::get_run(&self.db(), id).unwrap()
+    }
+
+    fn woken(&self) -> usize {
+        self.manager.woken.lock().unwrap().len()
     }
 
     fn events(&self, f: &Factory) -> usize {
@@ -386,6 +393,8 @@ async fn every_lead_tool_runs_its_documented_example_on_the_callers_factory() {
             .iter()
             .all(|f| f == &fx.a.id)
     );
+    // Every lead tool ran once above: none of them wakes the lead (D37).
+    assert_eq!(fx.woken(), 0);
 }
 
 // ----- report_submit -----
@@ -597,8 +606,31 @@ async fn a_lead_moves_a_task_to_done_only_after_the_owner_approves_it() {
     let open = format!("owner action {} is still open", ask["action_id"]);
     assert!(err.message.contains(&open), "{err}");
     assert_eq!(stage_of(&a1.id), TaskStage::AwaitingApproval);
+    // No agent tool wakes the lead; the owner's completion above did, once.
+    assert_eq!(fx.woken(), 1);
 
-    // The owner completes it: done is allowed.
+    // The owner asks for changes (D38): the ask closes and done stays refused.
+    crate::commands::factory::insights::request_factory_task_changes_with(
+        &fx.manager,
+        &fx.a.id,
+        &a1.id,
+        "add tests",
+    )
+    .unwrap();
+    assert_eq!(fx.woken(), 2);
+    let err = refused(fx.call(lead, t::TASK_UPDATE, to(&a1, "done")).await);
+    assert!(err.message.contains("requested changes"), "{err}");
+    let ask = fx
+        .call(
+            lead,
+            t::OWNER_ACTION_ADD,
+            json!({ "text": "approve a1 again", "task_id": a1.id }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fx.woken(), 2, "owner_action_add does not wake");
+
+    // The owner completes the new ask: done is allowed.
     manage::complete_factory_owner_action_with(
         &fx.manager,
         &fx.a.id,
@@ -606,10 +638,12 @@ async fn a_lead_moves_a_task_to_done_only_after_the_owner_approves_it() {
         Some("approved"),
     )
     .unwrap();
+    assert_eq!(fx.woken(), 3);
     fx.call(lead, t::TASK_UPDATE, to(&a1, "done"))
         .await
         .unwrap();
     assert_eq!(stage_of(&a1.id), TaskStage::Done);
+    assert_eq!(fx.woken(), 3, "moving to done wakes nobody");
 
     // The owner's own surface is not gated (same core move the UI/CLI use).
     let b1 = fx.tasks(&fx.b)[0].clone();

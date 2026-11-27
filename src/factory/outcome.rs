@@ -131,3 +131,14 @@ pub(crate) enum OwnerActionOutcome {
     AlreadyDone,
     NotFound,
 }
+
+/// What `Database::close_round_and_note` did (D38).
+#[derive(Debug)]
+pub(crate) enum ChangeRequestOutcome {
+    /// The note event, written after closing the open actions.
+    Written(FactoryEvent),
+    /// The round already ends in a change request: nothing was written.
+    Existing(FactoryEvent),
+    /// The task is not in `awaiting_approval` (now `stage`, `None` if gone).
+    WrongStage(Option<String>),
+}

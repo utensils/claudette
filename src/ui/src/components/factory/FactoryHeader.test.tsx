@@ -27,6 +27,7 @@ vi.mock("../../services/tauri", async (importOriginal) => {
 });
 
 import { useAppStore } from "../../stores/useAppStore";
+import type { FactoryViewTab } from "../../stores/slices/factorySlice";
 import type { FactoryStatusSnapshot, FactoryUsage } from "../../types/factory";
 import { FactoryHeader } from "./FactoryHeader";
 import { makeFactory, makeRunSummary, makeSnapshot, makeSummary } from "./testFixtures";
@@ -47,7 +48,7 @@ function usage(over: Partial<FactoryUsage>): FactoryUsage {
   };
 }
 
-async function render(snapshot?: FactoryStatusSnapshot, u?: FactoryUsage, tab: "board" | "chat" = "board") {
+async function render(snapshot?: FactoryStatusSnapshot, u?: FactoryUsage, tab: FactoryViewTab = "board") {
   useAppStore.setState({
     statusByFactory: snapshot ? { f1: snapshot } : {},
     usageByFactory: u ? { f1: u } : {},
@@ -152,15 +153,36 @@ describe("FactoryHeader", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe("already paused");
   });
 
-  it("moves between the Board and Lead chat tabs with the arrow keys and exposes selection", async () => {
+  // The strip is Board, Tracks, Dashboard, Lead chat (T13). ArrowRight goes
+  // to the next tab and ArrowLeft to the previous one, wrapping at both ends;
+  // with two tabs both keys used to reach the other one.
+  it("moves between the Board, Tracks, Dashboard and Lead chat tabs with the arrow keys and exposes selection", async () => {
     const onTab = await render(makeSnapshot(), undefined, "board");
     const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false"]);
-    expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1]);
+    expect(tabs.map((t) => t.getAttribute("data-tab"))).toEqual(["board", "tracks", "dashboard", "chat"]);
+    expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false", "false", "false"]);
+    expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1, -1]);
+    expect(tabs.map((t) => t.getAttribute("aria-controls"))).toEqual([
+      "factory-board-panel",
+      "factory-tracks-panel",
+      "factory-dashboard-panel",
+      null,
+    ]);
 
-    await act(async () => {
-      tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    });
-    expect(onTab).toHaveBeenCalledWith("chat");
+    const press = async (el: HTMLButtonElement, key: string) =>
+      act(async () => {
+        el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      });
+    await press(tabs[0], "ArrowRight");
+    expect(onTab).toHaveBeenLastCalledWith("tracks");
+    await press(tabs[0], "ArrowLeft");
+    expect(onTab).toHaveBeenLastCalledWith("chat");
+
+    const fromChat = await render(makeSnapshot(), undefined, "chat");
+    const chatTabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    await press(chatTabs[3], "ArrowRight");
+    expect(fromChat).toHaveBeenLastCalledWith("board");
+    await press(chatTabs[3], "ArrowLeft");
+    expect(fromChat).toHaveBeenLastCalledWith("dashboard");
   });
 });

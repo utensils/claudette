@@ -90,6 +90,16 @@ pub struct TaskSummary {
     pub latest_review_verdict: Option<ReviewVerdict>,
     /// `in_flight` or `in_review` with no unsettled run: nobody is working it.
     pub stalled: bool,
+    /// For an `awaiting_approval` task: the oldest open owner action linked
+    /// to it and opened after its latest move into that stage (D32).
+    /// Completing it approves the task. `None` in every other stage.
+    #[serde(default)]
+    pub pending_approval_action_id: Option<i64>,
+    /// For an `awaiting_approval` task: the owner's latest "request
+    /// changes" note since its latest move into that stage, first line
+    /// only. `None` in every other stage.
+    #[serde(default)]
+    pub changes_requested: Option<String>,
 }
 
 /// One board column.

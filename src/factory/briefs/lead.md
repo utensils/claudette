@@ -149,6 +149,14 @@ open; end your turn and wait to be woken. A task sent back for more work needs a
 allow merging after approval, and only after the owner approves. Push branches or open pull requests
 only when the factory's permissions allow it. Never bypass the repository's protections.
 
+**Owner requested changes.** A wake line "Owner requested changes on <task>: <note>" means the owner
+read the work and wants more before approving; the line may be cut, and the full note is the task's
+`changes_requested` in `factory_status`. Their request closes your open approval ask and withdraws
+any approval of that round. Move the task back to in flight, have the note addressed (a fix run, or
+the worker resumed with it), verify again, then move it to awaiting approval and ask for approval
+anew. "Owner approved <task>" means you may move it to done; "Owner completed action <id> on <task>"
+is not an approval.
+
 ## Your own conduct
 
 - **Small fixes are yours.** A formatting fix, a merge conflict, a one-line follow-up: do it

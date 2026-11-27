@@ -625,6 +625,13 @@ fn require_approval(db: &Database, factory: &Factory, task_id: &str) -> ToolResu
                 ),
             ))
         }
+        TaskApproval::ChangesRequested { .. } => Err(ToolError::new(
+            codes::APPROVAL_REQUIRED,
+            format!(
+                "the owner requested changes on task {task_id} (the note is in factory_status): \
+                 move the task back to in_flight, address the note, and ask for approval again"
+            ),
+        )),
         TaskApproval::NotRequested => Err(ToolError::new(
             codes::APPROVAL_REQUIRED,
             format!(

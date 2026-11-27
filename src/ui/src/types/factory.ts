@@ -270,6 +270,12 @@ export interface TaskSummary {
   fix_rounds: number;
   latest_review_verdict: ReviewVerdict | null;
   stalled: boolean;
+  /** For an `awaiting_approval` task: the open owner action whose
+   *  completion approves it (D32). Absent from an older backend. */
+  pending_approval_action_id?: number | null;
+  /** For an `awaiting_approval` task: your latest "request changes" note
+   *  since it last reached that stage. Absent from an older backend. */
+  changes_requested?: string | null;
 }
 
 export interface StageColumn {
@@ -395,6 +401,8 @@ export interface FactoryUsageByRole {
 export interface FactoryUsageByTask {
   task_id: string;
   cost: number;
+  /** The estimated part of `cost`; absent from an older backend. */
+  estimated_cost?: number;
   tokens: number;
   runs: number;
   fix_rounds: number;
@@ -414,4 +422,68 @@ export interface FactoryUsage {
 export interface FactoryCommandError {
   code: string;
   message: string;
+}
+
+// ---------------------------------------------------------------------------
+// Insights (Tracks, per-factory dashboard, app dashboard tile). Mirror
+// `src/factory/insights.rs`.
+// ---------------------------------------------------------------------------
+
+export interface UsageTotals {
+  turns: number;
+  /** Known costs, reported and estimated; unpriced turns add 0. */
+  cost: number;
+  /** The estimated part of `cost`. */
+  estimated_cost: number;
+  /** Turns with no cost at all. */
+  unpriced_turns: number;
+  /** Input plus output tokens. */
+  tokens: number;
+}
+
+export interface RunUsage extends UsageTotals {
+  run_id: string;
+}
+
+export interface SpendPoint extends UsageTotals {
+  /** Start of a UTC hour, RFC 3339. */
+  hour: string;
+}
+
+export type TimelineKind =
+  | "stage_changed"
+  | "needs_attention"
+  | "attention_cleared"
+  | "owner_action"
+  | "owner_action_done";
+
+export interface TimelineEvent {
+  id: number;
+  kind: TimelineKind;
+  task_id: string | null;
+  run_id: string | null;
+  created_at: string;
+  from: TaskStage | null;
+  to: TaskStage | null;
+  action_id: number | null;
+  summary: string;
+}
+
+export interface FactoryInsights {
+  factory_id: string;
+  by_run: RunUsage[];
+  lead_without_run: UsageTotals;
+  spend_by_hour: SpendPoint[];
+  timeline: TimelineEvent[];
+}
+
+export interface FactoryOverviewRow {
+  factory_id: string;
+  name: string;
+  status: FactoryStatus;
+  lead_workspace_id: string;
+  running_agents: number;
+  awaiting_approval: number;
+  open_owner_actions: number;
+  today: UsageTotals;
 }

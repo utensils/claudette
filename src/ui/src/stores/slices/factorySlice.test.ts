@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   listFactoryRuns: vi.fn(),
   getFactoryStatus: vi.fn(),
   getFactoryUsage: vi.fn(),
+  getFactoryInsights: vi.fn(),
 }));
 
 vi.mock("../../services/tauri", async (importOriginal) => {
@@ -108,6 +109,8 @@ describe("factorySlice", () => {
       usageByFactory: {},
       statusErrors: {},
       factoryViewTab: {},
+      insightsByFactory: {},
+      insightsErrors: {},
     });
   });
 
@@ -328,5 +331,68 @@ describe("factorySlice", () => {
   it("keeps the view tab per factory", () => {
     useAppStore.getState().setFactoryViewTab("f1", "chat");
     expect(useAppStore.getState().factoryViewTab).toEqual({ f1: "chat" });
+  });
+
+  it("loads insights with the stale-response rule and records a failure as its message", async () => {
+    const insights = (id: number) => ({
+      factory_id: "f1",
+      by_run: [],
+      lead_without_run: { turns: id, cost: 0, estimated_cost: 0, unpriced_turns: 0, tokens: 0 },
+      spend_by_hour: [],
+      timeline: [],
+    });
+    let releaseOld: (v: ReturnType<typeof insights>) => void = () => {};
+    mocks.getFactoryInsights
+      .mockImplementationOnce(() => new Promise((r) => (releaseOld = r)))
+      .mockResolvedValueOnce(insights(2));
+    const old = useAppStore.getState().loadFactoryInsights("f1");
+    await useAppStore.getState().loadFactoryInsights("f1");
+    releaseOld(insights(1));
+    await old;
+    expect(useAppStore.getState().insightsByFactory.f1.lead_without_run.turns).toBe(2);
+
+    mocks.getFactoryInsights.mockRejectedValueOnce({ code: "db", message: "locked" });
+    await useAppStore.getState().loadFactoryInsights("f1");
+    expect(useAppStore.getState().insightsErrors.f1).toBe("locked");
+    expect(useAppStore.getState().insightsByFactory.f1.lead_without_run.turns).toBe(2);
+  });
+
+  it("refreshes insights on factory-updated only while Tracks or Dashboard shows them, and drops them with the factory", async () => {
+    stubReads();
+    mocks.getFactoryInsights.mockResolvedValue({
+      factory_id: "f1",
+      by_run: [],
+      lead_without_run: { turns: 0, cost: 0, estimated_cost: 0, unpriced_turns: 0, tokens: 0 },
+      spend_by_hour: [],
+      timeline: [],
+    });
+    await useAppStore.getState().handleFactoryUpdated({ factory_id: "f1" });
+    expect(mocks.getFactoryInsights).not.toHaveBeenCalled();
+
+    await useAppStore.getState().loadFactoryInsights("f1");
+    mocks.getFactoryInsights.mockClear();
+    // Loaded but hidden (board tab, or another workspace selected): no refetch.
+    useAppStore.setState({ factories: [makeFactory("f1")], selectedWorkspaceId: "lead-f1" });
+    useAppStore.getState().setFactoryViewTab("f1", "board");
+    await useAppStore.getState().handleFactoryUpdated({ factory_id: "f1" });
+    useAppStore.getState().setFactoryViewTab("f1", "dashboard");
+    useAppStore.setState({ selectedWorkspaceId: "elsewhere" });
+    await useAppStore.getState().handleFactoryUpdated({ factory_id: "f1" });
+    expect(mocks.getFactoryInsights).not.toHaveBeenCalled();
+    // Showing: refetched.
+    useAppStore.setState({ selectedWorkspaceId: "lead-f1" });
+    await useAppStore.getState().handleFactoryUpdated({ factory_id: "f1" });
+    expect(mocks.getFactoryInsights).toHaveBeenCalledWith("f1");
+
+    mocks.getFactory.mockResolvedValueOnce(null);
+    await useAppStore.getState().loadFactory("f1");
+    expect(useAppStore.getState().insightsByFactory).toEqual({});
+  });
+
+  it("keeps any of the four tabs per factory", () => {
+    for (const tab of ["board", "tracks", "dashboard", "chat"] as const) {
+      useAppStore.getState().setFactoryViewTab("f1", tab);
+      expect(useAppStore.getState().factoryViewTab.f1).toBe(tab);
+    }
   });
 });

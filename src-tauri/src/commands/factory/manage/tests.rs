@@ -1018,6 +1018,65 @@ async fn owner_actions_complete_once() {
 }
 
 #[tokio::test]
+async fn approving_a_task_or_asking_for_changes_wakes_the_lead_and_untagged_actions_do_not() {
+    use super::super::insights::request_factory_task_changes_with;
+    use claudette::model::TaskStage;
+    let fx = fixture().await;
+    let (host, factory) = created(&fx, "F", &["a"]).await;
+    let db = fx.db();
+    let woken = |h: &TestHost| h.woken.lock().unwrap().len();
+    let before = woken(&host);
+
+    let untagged = journal::add_owner_action(&db, &factory.id, None, "decide").unwrap();
+    complete_factory_owner_action_with(&host, &factory.id, untagged.id, None).unwrap();
+    assert_eq!(woken(&host), before, "an action with no task stays silent");
+
+    let task = state::list_tasks(&db, &factory.id).unwrap().remove(0);
+    for stage in [
+        TaskStage::InFlight,
+        TaskStage::InReview,
+        TaskStage::AwaitingApproval,
+    ] {
+        state::move_task(&db, &task.id, stage, None).unwrap();
+    }
+    let approval =
+        journal::add_owner_action(&db, &factory.id, Some(&task.id), "approve a").unwrap();
+    assert_eq!(
+        request_factory_task_changes_with(&host, &factory.id, &task.id, " ")
+            .unwrap_err()
+            .code,
+        "invalid"
+    );
+    assert_eq!(woken(&host), before, "a refusal wakes nobody");
+    request_factory_task_changes_with(&host, &factory.id, &task.id, "add tests").unwrap();
+    assert_eq!(woken(&host), before + 1);
+    // D38: the request closed the open ask, so it cannot be clicked later.
+    assert!(
+        journal::list_open_owner_actions(&db, &factory.id)
+            .unwrap()
+            .iter()
+            .all(|a| a.id != approval.id),
+        "the ask is closed"
+    );
+    assert_eq!(
+        complete_factory_owner_action_with(&host, &factory.id, approval.id, None)
+            .unwrap_err()
+            .code,
+        "owner_action_already_done"
+    );
+    assert_eq!(
+        woken(&host),
+        before + 1,
+        "a refused completion wakes nobody"
+    );
+    let again =
+        journal::add_owner_action(&db, &factory.id, Some(&task.id), "approve a again").unwrap();
+    complete_factory_owner_action_with(&host, &factory.id, again.id, None).unwrap();
+    assert_eq!(woken(&host), before + 2);
+    assert!(host.woken.lock().unwrap().iter().all(|f| *f == factory.id));
+}
+
+#[tokio::test]
 async fn reads_return_the_snapshot_membership_events_and_usage() {
     let fx = fixture().await;
     let (_host, factory) = created(&fx, "F", &["a"]).await;

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { openUrl } from "../../services/tauri";
 import type { RunSummary, TaskStage, TaskSummary } from "../../types/factory";
+import { ApprovalControls } from "./ApprovalControls";
 import { agentLabel, formatAge } from "./factoryModel";
 import styles from "./FactoryView.module.css";
 
@@ -32,6 +33,8 @@ interface TaskCardProps {
   titleRef?: Ref<HTMLButtonElement>;
   onOpen: () => void;
   onSelectRun: (run: RunSummary) => void;
+  /** Needed for Approve / Request changes on a task awaiting approval. */
+  factoryId?: string;
 }
 
 export function TaskCard({
@@ -45,6 +48,7 @@ export function TaskCard({
   titleRef,
   onOpen,
   onSelectRun,
+  factoryId,
 }: TaskCardProps) {
   const { t, i18n } = useTranslation("factory");
   const age = updatedAt ? formatAge(updatedAt, now, i18n.language) : null;
@@ -117,6 +121,15 @@ export function TaskCard({
       )}
       {task.blocked && task.blocked_reason && (
         <p className={styles.blockedReason}>{task.blocked_reason}</p>
+      )}
+      {factoryId && (task.pending_approval_action_id != null || !!task.changes_requested) && (
+        <ApprovalControls
+          factoryId={factoryId}
+          taskId={task.id}
+          taskTitle={task.title}
+          actionId={task.pending_approval_action_id ?? null}
+          changesRequested={task.changes_requested}
+        />
       )}
 
       {runs.length > 0 && (

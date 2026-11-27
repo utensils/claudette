@@ -8,10 +8,11 @@ use chrono::{DateTime, Utc};
 use crate::db::Database;
 use crate::model::{
     DONE_COLUMN_LIMIT, EventLine, FactoryEvent, FactoryMembership, FactoryRun,
-    FactoryStatusSnapshot, OWNER_ACTION_LIMIT, ReviewVerdict, ReviewerReport, RoleKind, RunStatus,
-    RunSummary, StageColumn, TaskStage, TaskSummary,
+    FactoryStatusSnapshot, FactoryTask, OWNER_ACTION_LIMIT, ReviewVerdict, ReviewerReport,
+    RoleKind, RunStatus, RunSummary, StageColumn, TaskStage, TaskSummary,
 };
 
+use super::approval::{TaskApproval, round_states};
 use super::runs::is_overdue;
 use super::{FactoryError, Result, one_line, parse_time};
 
@@ -85,6 +86,64 @@ fn run_facts<'a>(
     facts
 }
 
+/// The owner's side of a task awaiting approval (D32, D38).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct ApprovalFacts {
+    /// The oldest open owner action of the task's current round. Completing
+    /// it approves the task.
+    pub pending_action_id: Option<i64>,
+    /// The owner's change request, in full, while it is the round's answer
+    /// (nothing open, no completion after it).
+    pub changes_requested: Option<String>,
+}
+
+/// [`ApprovalFacts`] for every `awaiting_approval` task with either fact,
+/// from one pass over the factory's events (`approval::round_states`).
+pub(crate) fn approval_facts(
+    db: &Database,
+    factory_id: &str,
+    tasks: &[FactoryTask],
+) -> Result<HashMap<String, ApprovalFacts>> {
+    if !tasks.iter().any(|t| t.stage == TaskStage::AwaitingApproval) {
+        return Ok(HashMap::new());
+    }
+    let mut rounds = round_states(db, factory_id)?;
+    let mut out = HashMap::new();
+    for task in tasks
+        .iter()
+        .filter(|t| t.stage == TaskStage::AwaitingApproval)
+    {
+        let Some(round) = rounds.remove(&task.id) else {
+            continue;
+        };
+        let facts = match round.approval() {
+            TaskApproval::Pending(open) => ApprovalFacts {
+                pending_action_id: open.first().copied(),
+                changes_requested: None,
+            },
+            TaskApproval::ChangesRequested { .. } => ApprovalFacts {
+                pending_action_id: None,
+                changes_requested: round.change_request.map(|(_, note)| note),
+            },
+            TaskApproval::Approved | TaskApproval::NotRequested => continue,
+        };
+        out.insert(task.id.clone(), facts);
+    }
+    Ok(out)
+}
+
+/// Tasks with an open approval action, by task id; see [`approval_facts`].
+pub(crate) fn pending_approvals(
+    db: &Database,
+    factory_id: &str,
+    tasks: &[FactoryTask],
+) -> Result<HashMap<String, i64>> {
+    Ok(approval_facts(db, factory_id, tasks)?
+        .into_iter()
+        .filter_map(|(task, f)| f.pending_action_id.map(|id| (task, id)))
+        .collect())
+}
+
 /// [`factory_status_at`] now.
 pub fn factory_status(db: &Database, factory_id: &str) -> Result<FactoryStatusSnapshot> {
     factory_status_at(db, factory_id, Utc::now())
@@ -111,6 +170,8 @@ pub fn factory_status_at(
     let groups = super::review_merge::GroupIndex::load(db, factory_id)?;
     let overrides = super::review_merge::verdict_overrides(&groups, &runs);
     let facts = run_facts(&runs, &overrides);
+    let open = db.list_open_factory_owner_actions(factory_id)?;
+    let approvals = approval_facts(db, factory_id, &tasks)?;
     let none = RunFacts::default();
     let stage_of: HashMap<&str, TaskStage> =
         tasks.iter().map(|t| (t.id.as_str(), t.stage)).collect();
@@ -154,6 +215,12 @@ pub fn factory_status_at(
                         latest_review_verdict: f.verdict,
                         stalled: matches!(t.stage, TaskStage::InFlight | TaskStage::InReview)
                             && !f.active,
+                        pending_approval_action_id: approvals
+                            .get(&t.id)
+                            .and_then(|a| a.pending_action_id),
+                        changes_requested: approvals
+                            .get(&t.id)
+                            .and_then(|a| a.changes_requested.clone()),
                     }
                 })
                 .collect();
@@ -188,7 +255,6 @@ pub fn factory_status_at(
             }
         })
         .collect();
-    let open = db.list_open_factory_owner_actions(factory_id)?;
     let open_owner_actions_total = open.len();
     let open_owner_actions = open
         .into_iter()
@@ -454,6 +520,99 @@ mod tests {
         let cut = crate::factory::one_line(&long, 160);
         assert_eq!(cut.chars().count(), 160);
         assert!(cut.ends_with('…'));
+    }
+
+    fn pending(db: &Database, f: &crate::model::Factory, task: &str) -> Option<i64> {
+        task_in(&factory_status(db, &f.id).unwrap(), task).pending_approval_action_id
+    }
+
+    fn to_awaiting(db: &Database, task: &str) {
+        crate::factory::state::move_task(db, task, TaskStage::InReview, None).unwrap();
+        crate::factory::state::move_task(db, task, TaskStage::AwaitingApproval, None).unwrap();
+    }
+
+    #[test]
+    fn the_pending_approval_is_the_oldest_open_task_action_since_the_latest_move() {
+        use crate::factory::state::move_task;
+        let (db, f) = db_with_factory();
+        let a = add_task(&db, &f, "a");
+        let b = add_task(&db, &f, "b");
+        move_task(&db, &a.id, TaskStage::InFlight, None).unwrap();
+        // Opened before the task reached awaiting_approval: never counts.
+        let early = add_owner_action(&db, &f.id, Some(&a.id), "early").unwrap();
+        assert_eq!(pending(&db, &f, &a.id), None, "not awaiting approval yet");
+        to_awaiting(&db, &a.id);
+        assert_eq!(
+            pending(&db, &f, &a.id),
+            None,
+            "an action from before the move"
+        );
+        add_owner_action(&db, &f.id, None, "untagged").unwrap();
+        add_owner_action(&db, &f.id, Some(&b.id), "other task").unwrap();
+        assert_eq!(pending(&db, &f, &a.id), None, "untagged or another task's");
+
+        let x1 = add_owner_action(&db, &f.id, Some(&a.id), "approve a").unwrap();
+        let x2 = add_owner_action(&db, &f.id, Some(&a.id), "approve a again").unwrap();
+        assert_eq!(pending(&db, &f, &a.id), Some(x1.id), "the oldest open one");
+        complete_owner_action(&db, &f.id, x1.id, "").unwrap();
+        assert_eq!(
+            pending(&db, &f, &a.id),
+            Some(x2.id),
+            "a completed one drops out"
+        );
+        complete_owner_action(&db, &f.id, x2.id, "").unwrap();
+        assert_eq!(pending(&db, &f, &a.id), None);
+        assert!(
+            pending(&db, &f, &b.id).is_none(),
+            "a backlog task never has one"
+        );
+
+        // Sent back to work and returned: only actions after the new move count.
+        move_task(&db, &a.id, TaskStage::InFlight, None).unwrap();
+        let between = add_owner_action(&db, &f.id, Some(&a.id), "between").unwrap();
+        assert_eq!(pending(&db, &f, &a.id), None, "in flight");
+        to_awaiting(&db, &a.id);
+        assert_eq!(
+            pending(&db, &f, &a.id),
+            None,
+            "opened before the latest move"
+        );
+        let z = add_owner_action(&db, &f.id, Some(&a.id), "approve a, round 2").unwrap();
+        // A long log after it must not hide it.
+        for _ in 0..600 {
+            db.insert_factory_event(&f.id, None, None, FactoryEventKind::Note, "n", None)
+                .unwrap();
+        }
+        assert_eq!(pending(&db, &f, &a.id), Some(z.id));
+        assert!(early.id < between.id && between.id < z.id);
+    }
+
+    #[test]
+    fn a_change_request_shows_until_the_task_moves_and_only_since_the_latest_move() {
+        use crate::factory::owner_review::request_task_changes;
+        use crate::factory::state::move_task;
+        let (db, f) = db_with_factory();
+        let a = add_task(&db, &f, "a");
+        move_task(&db, &a.id, TaskStage::InFlight, None).unwrap();
+        to_awaiting(&db, &a.id);
+        let changes = |db: &Database| {
+            task_in(&factory_status(db, &f.id).unwrap(), &a.id)
+                .changes_requested
+                .clone()
+        };
+        assert_eq!(changes(&db), None);
+        request_task_changes(&db, &f.id, &a.id, "first\nmore").unwrap();
+        request_task_changes(&db, &f.id, &a.id, "second").unwrap();
+        assert_eq!(
+            changes(&db).as_deref(),
+            Some("second"),
+            "the newest, one line"
+        );
+        // Back to work: gone. Returned: an old request does not come back.
+        move_task(&db, &a.id, TaskStage::InFlight, None).unwrap();
+        assert_eq!(changes(&db), None);
+        to_awaiting(&db, &a.id);
+        assert_eq!(changes(&db), None);
     }
 
     #[test]
