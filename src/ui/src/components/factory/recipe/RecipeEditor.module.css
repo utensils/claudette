@@ -37,10 +37,17 @@
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--divider);
   border-radius: var(--radius-sm);
-  background: var(--chat-input-bg);
+  /* background-color, not the shorthand: the shorthand wipes the global
+     select chevron's position and size (theme.css), which drew a large
+     triangle in disabled selects and no chevron in enabled ones. */
+  background-color: var(--chat-input-bg);
   color: var(--text-primary);
   font: inherit;
   font-size: var(--fs-sm);
+}
+
+.select {
+  padding-right: 26px;
 }
 
 .textarea {

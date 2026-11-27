@@ -17,6 +17,8 @@ use super::Database;
 
 // The guarded, all-or-none operations the `crate::factory` service layer is
 // built on, kept in a child module so this file stays raw CRUD.
+#[cfg(debug_assertions)]
+mod dev_seed_ops;
 mod insights_ops;
 mod ops;
 mod orchestration_ops;

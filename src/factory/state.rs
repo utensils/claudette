@@ -421,13 +421,18 @@ pub fn validate_new_task(new: &NewTask) -> Result<()> {
 }
 
 /// Create a task in `backlog`, ordered after every existing task. Refused
-/// on an archived factory.
+/// on a completed or archived factory.
 pub fn create_task(db: &Database, new: NewTask) -> Result<FactoryTask> {
     let factory = get_factory(db, &new.factory_id)?;
-    if factory.status == FactoryStatus::Archived {
+    // A completed factory cannot be resumed, so a task added to it could
+    // never run.
+    if matches!(
+        factory.status,
+        FactoryStatus::Archived | FactoryStatus::Completed
+    ) {
         return Err(FactoryError::Invalid(format!(
-            "factory {} is archived",
-            factory.id
+            "factory \"{}\" is {}; it takes no new tasks",
+            factory.name, factory.status
         )));
     }
     let id = uuid::Uuid::new_v4().to_string();
@@ -1205,6 +1210,11 @@ mod tests {
                 ..base()
             }),
             FactoryError::NotFound { .. }
+        ));
+        complete_factory(&db, &f.id).unwrap();
+        assert!(matches!(
+            bad(base()),
+            FactoryError::Invalid(m) if m.contains("completed")
         ));
         archive_factory(&db, &f.id).unwrap();
         assert!(matches!(bad(base()), FactoryError::Invalid(_)));

@@ -47,7 +47,8 @@
     "spend": "spent",
     "spend_none": "—",
     "spend_estimated": "{{amount}} est.",
-    "capacity": "workers"
+    "capacity": "workers",
+    "wakes_held": "Lead stopped by you; wakes held until you message the lead or resume."
   },
   "blocked": {
     "not_active": "New work is not starting: the factory is {{status}}.",
@@ -233,8 +234,8 @@
   },
   "dashboard": {
     "tiles_aria": "Factory metrics",
-    "tile_agents_one": "agent running, of the worker limit",
-    "tile_agents_other": "agents running, of the worker limit",
+    "tile_workers_one": "worker running, of the worker limit",
+    "tile_workers_other": "workers running, of the worker limit",
     "tile_done": "tasks done",
     "tile_spent": "spent",
     "tile_spent_estimated": "spent, {{amount}} of it estimated",

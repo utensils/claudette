@@ -47,7 +47,8 @@
     "spend": "支出",
     "spend_none": "—",
     "spend_estimated": "{{amount}}(推定)",
-    "capacity": "ワーカー"
+    "capacity": "ワーカー",
+    "wakes_held": "リードを停止しました。リードにメッセージを送るか再開するまで、通知は保留されます。"
   },
   "blocked": {
     "not_active": "新しい作業は開始されません: ファクトリーは{{status}}です。",
@@ -233,8 +234,8 @@
   },
   "dashboard": {
     "tiles_aria": "ファクトリーの指標",
-    "tile_agents_one": "件のエージェントが実行中（上限に対して）",
-    "tile_agents_other": "件のエージェントが実行中（上限に対して）",
+    "tile_workers_one": "件のワーカーが実行中（上限に対して）",
+    "tile_workers_other": "件のワーカーが実行中（上限に対して）",
     "tile_done": "完了したタスク",
     "tile_spent": "支出",
     "tile_spent_estimated": "支出（うち {{amount}} は推定）",

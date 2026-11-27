@@ -175,7 +175,7 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
           <span className={styles.count} aria-label={t("board.count_aria", { count: column.total })}>
             {column.total}
           </span>
-          {isBacklog && !adding && (
+          {isBacklog && !adding && snapshot.status !== "archived" && snapshot.status !== "completed" && (
             <button
               type="button"
               className={`${styles.btn} ${styles.columnAction}`}

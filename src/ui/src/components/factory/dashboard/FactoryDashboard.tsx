@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { FactoryRun, FactoryTask } from "../../../types/factory";
 import { DASHBOARD_PANEL_ID } from "../FactoryHeader";
-import { agentLabel, doneTasks, runningAgents, totalTasks } from "../factoryModel";
+import { agentLabel, doneTasks, totalTasks } from "../factoryModel";
 import { Bars, STACK_ORDER, SpendChart, StageChart } from "./DashboardCharts";
 import {
   agentStats,
@@ -175,9 +175,11 @@ export function FactoryDashboard({ factoryId, visible }: FactoryDashboardProps) 
       <ul className={styles.tiles} aria-label={t("dashboard.tiles_aria")}>
         <li className={styles.tile}>
           <span className={styles.tileValue}>
-            {runningAgents(snapshot)} / {snapshot.spend.max_workers}
+            {snapshot.spend.active_workers} / {snapshot.spend.max_workers}
           </span>
-          <span className={styles.tileLabel}>{t("dashboard.tile_agents", { count: runningAgents(snapshot) })}</span>
+          <span className={styles.tileLabel}>
+            {t("dashboard.tile_workers", { count: snapshot.spend.active_workers })}
+          </span>
         </li>
         <li className={styles.tile}>
           <span className={styles.tileValue}>

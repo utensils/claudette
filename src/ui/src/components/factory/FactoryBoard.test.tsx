@@ -449,6 +449,13 @@ describe("FactoryBoard", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("offers no New task on a completed or archived factory, which refuse new tasks", async () => {
+    for (const status of ["completed", "archived"] as const) {
+      await render(makeSnapshot({}, { status }));
+      expect(container.textContent, status).not.toContain("board.new_task");
+    }
+  });
+
   it("explains an empty factory", async () => {
     await render(makeSnapshot());
     expect(container.textContent).toContain("board.empty");

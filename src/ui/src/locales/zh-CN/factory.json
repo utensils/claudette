@@ -47,7 +47,8 @@
     "spend": "已花费",
     "spend_none": "—",
     "spend_estimated": "{{amount}}(估算)",
-    "capacity": "工作者"
+    "capacity": "工作者",
+    "wakes_held": "你已停止负责人；在你给负责人发消息或恢复之前，唤醒会被暂缓。"
   },
   "blocked": {
     "not_active": "新工作不会开始:工厂当前为{{status}}。",
@@ -233,8 +234,8 @@
   },
   "dashboard": {
     "tiles_aria": "工厂指标",
-    "tile_agents_one": "个代理运行中（相对工作者上限）",
-    "tile_agents_other": "个代理运行中（相对工作者上限）",
+    "tile_workers_one": "个工作者运行中（相对工作者上限）",
+    "tile_workers_other": "个工作者运行中（相对工作者上限）",
     "tile_done": "已完成任务",
     "tile_spent": "已花费",
     "tile_spent_estimated": "已花费，其中 {{amount}} 为估算",

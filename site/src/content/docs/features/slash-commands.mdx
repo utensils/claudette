@@ -87,6 +87,8 @@ The skill's directory name is the command name; `SKILL.md` provides the seeded p
 
 When the agent pulls in a skill mid-turn, the chat transcript shows a **Loaded skill** marker with the skill's name (book icon) as its own entry — not bundled into the collapsible "N tool calls" group, the same way agent runs and thinking blocks stand on their own — so you can see which skills shaped a response at a glance.
 
+A [factory recipe](/claudette/features/factories/#editing-a-recipe) can name a skill or command as a role's prompt. The recipe editor suggests the names discovered here, and a name the project does not have is refused before a run starts.
+
 ## Plugin-contributed commands
 
 Enabled Claude Code plugins (managed via the **Plugins** settings panel) can ship their own commands and skills. They appear in the picker tagged with their plugin's name. See the Claude Code documentation for plugin authoring; Claudette discovers them automatically once installed.
@@ -112,3 +114,4 @@ The picker sorts by recency of last use, then alphabetical. Use **Tab** to autoc
 
 - [Pinned Prompts](/claudette/features/pinned-prompts/) — for prompts you reuse but don't want polluting the slash-command namespace
 - [Per-Repo Settings](/claudette/features/per-repo-settings/) — `.claude/commands/` lives alongside other repo-scoped config
+- [Factories](/claudette/features/factories/) — recipes brief workers and reviewers from skills and commands; in a reviewer's tab `/permissions` cannot raise the `review` level

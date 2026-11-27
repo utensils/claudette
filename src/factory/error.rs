@@ -137,6 +137,8 @@ pub enum FactoryError {
     LeadWorkspaceInUse {
         workspace_id: String,
         factory_id: String,
+        /// Named in the message, so the owner sees which factory, not an id.
+        factory_name: String,
         status: FactoryStatus,
     },
 }
@@ -348,12 +350,12 @@ impl std::fmt::Display for FactoryError {
                 "factory {factory_id} has {count} unsettled run(s); settle them first"
             ),
             Self::LeadWorkspaceInUse {
-                workspace_id,
-                factory_id,
+                factory_name,
                 status,
+                ..
             } => write!(
                 f,
-                "workspace {workspace_id} leads factory {factory_id}, which is {status}; \
+                "this is the lead workspace of factory \"{factory_name}\", which is {status}; \
                  complete or archive the factory first"
             ),
         }

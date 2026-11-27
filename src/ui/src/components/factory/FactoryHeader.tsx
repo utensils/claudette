@@ -131,6 +131,11 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
           {t(`blocked.${SPAWN_BLOCK_KEYS[spend.blocked_by]}`, { status: t(`status.${spend.status}`) })}
         </p>
       )}
+      {snapshot?.lead_wakes_held && (
+        <p className={styles.blockedNote} role="status" data-testid="wakes-held">
+          {t("header.wakes_held")}
+        </p>
+      )}
       {error && (
         <p className={styles.inlineError} role="alert">
           {error}

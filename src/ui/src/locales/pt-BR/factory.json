@@ -47,7 +47,8 @@
     "spend": "gasto",
     "spend_none": "—",
     "spend_estimated": "{{amount}} est.",
-    "capacity": "workers"
+    "capacity": "workers",
+    "wakes_held": "Você parou o lead; avisos retidos até você enviar uma mensagem ao lead ou retomar."
   },
   "blocked": {
     "not_active": "O trabalho novo não está começando: a fábrica está {{status}}.",
@@ -233,8 +234,8 @@
   },
   "dashboard": {
     "tiles_aria": "Métricas da fábrica",
-    "tile_agents_one": "agente em execução, do limite de workers",
-    "tile_agents_other": "agentes em execução, do limite de workers",
+    "tile_workers_one": "worker em execução, do limite de workers",
+    "tile_workers_other": "workers em execução, do limite de workers",
     "tile_done": "tarefas concluídas",
     "tile_spent": "gasto",
     "tile_spent_estimated": "gasto, {{amount}} estimado",

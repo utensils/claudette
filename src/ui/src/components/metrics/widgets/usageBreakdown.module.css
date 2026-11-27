@@ -69,6 +69,14 @@
   cursor: help;
 }
 
+.bar {
+  /* A fixed height: only the width tracks the row's share of tokens. */
+  height: 8px;
+  min-width: 4px;
+  border-radius: 4px;
+  background: var(--accent-primary);
+}
+
 .sub {
   display: flex;
   gap: 8px;

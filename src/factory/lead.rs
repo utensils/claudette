@@ -116,6 +116,7 @@ pub fn check_workspace_removable(db: &Database, workspace_id: &str) -> Result<()
         return Err(FactoryError::LeadWorkspaceInUse {
             workspace_id: workspace_id.to_string(),
             factory_id: f.id,
+            factory_name: f.name,
             status: f.status,
         });
     }
@@ -133,6 +134,7 @@ pub fn check_repository_removable(db: &Database, repository_id: &str) -> Result<
         return Err(FactoryError::LeadWorkspaceInUse {
             workspace_id: f.lead_workspace_id,
             factory_id: f.id,
+            factory_name: f.name,
             status: f.status,
         });
     }
@@ -419,9 +421,12 @@ mod tests {
         assert!(refused(&db), "active");
         let err = check_workspace_removable(&db, "lead").unwrap_err();
         assert_eq!(err.code(), "lead_workspace_in_use");
+        let text = err.to_string();
+        assert!(text.contains("complete or archive the factory first"));
+        assert!(text.contains(&format!("\"{}\"", f.name)), "{text}");
         assert!(
-            err.to_string()
-                .contains("complete or archive the factory first")
+            !text.contains(&f.id),
+            "names the factory, not its id: {text}"
         );
         crate::factory::state::pause_factory(&db, &f.id).unwrap();
         assert!(refused(&db), "paused");
@@ -439,9 +444,12 @@ mod tests {
         let (db, f) = db_with_factory();
         let err = check_repository_removable(&db, "r1").unwrap_err();
         assert_eq!(err.code(), "lead_workspace_in_use");
+        let text = err.to_string();
+        assert!(text.contains("complete or archive the factory first"));
+        assert!(text.contains(&format!("\"{}\"", f.name)), "{text}");
         assert!(
-            err.to_string()
-                .contains("complete or archive the factory first")
+            !text.contains(&f.id),
+            "names the factory, not its id: {text}"
         );
         check_repository_removable(&db, "r2").unwrap();
         crate::factory::state::pause_factory(&db, &f.id).unwrap();

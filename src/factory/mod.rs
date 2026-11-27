@@ -30,6 +30,9 @@
 
 pub mod approval;
 pub mod briefs;
+/// Debug builds only: never compiled into a release build.
+#[cfg(debug_assertions)]
+pub mod dev_seed;
 mod error;
 pub mod insights;
 pub mod journal;
