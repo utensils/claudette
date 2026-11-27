@@ -30,6 +30,14 @@ pub(crate) enum FactoryStatusOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SettingsOutcome {
+    Updated(Box<Factory>),
+    /// The factory is archived; nothing written.
+    Archived,
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum StageMoveOutcome {
     Moved(FactoryTask),
     /// The stored stage was not the expected `from`; nothing written.

@@ -22,6 +22,62 @@ mod ops;
 /// How many events `list_factory_events` returns: the most recent ones.
 pub const DEFAULT_FACTORY_EVENT_LIMIT: u32 = 500;
 
+/// The message every D27 refusal carries.
+pub(crate) const FINISH_FACTORY_FIRST: &str = "complete or archive the factory first";
+
+fn running_factory_refusal(what: String) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+        Some(format!("{what}; {FINISH_FACTORY_FIRST}")),
+    )
+}
+
+/// Backstop for D27 in every row delete that would cascade through
+/// `factories.lead_workspace_id`: refuse (as a constraint error) when
+/// `workspace_id` leads an active or paused factory. The callers' own
+/// guards (`factory::lead::check_workspace_removable`) give the typed
+/// error first; this keeps a missed call site from wiping a factory.
+pub(super) fn refuse_if_running_lead(
+    conn: &Connection,
+    workspace_id: &str,
+) -> rusqlite::Result<()> {
+    let factory: Option<String> = conn
+        .query_row(
+            "SELECT id FROM factories
+             WHERE lead_workspace_id = ?1 AND status IN ('active', 'paused')",
+            [workspace_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match factory {
+        Some(f) => Err(running_factory_refusal(format!(
+            "workspace {workspace_id} leads running factory {f}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// As [`refuse_if_running_lead`], for deleting a whole repository.
+pub(super) fn refuse_if_running_factory_in_repo(
+    conn: &Connection,
+    repository_id: &str,
+) -> rusqlite::Result<()> {
+    let factory: Option<String> = conn
+        .query_row(
+            "SELECT id FROM factories
+             WHERE repository_id = ?1 AND status IN ('active', 'paused') LIMIT 1",
+            [repository_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match factory {
+        Some(f) => Err(running_factory_refusal(format!(
+            "repository {repository_id} has running factory {f}"
+        ))),
+        None => Ok(()),
+    }
+}
+
 pub(super) fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
 }
@@ -1434,6 +1490,16 @@ mod tests {
         db.insert_factory(&factory("f2", "w3")).unwrap();
         db.insert_factory_task(&task("t9", "f2", None)).unwrap();
 
+        // D27: a running factory's lead cannot be deleted at all; once the
+        // factory has ended, deleting its lead cascades as before.
+        assert!(db.delete_workspace_with_summary("w1").is_err());
+        assert!(db.get_factory("f1").unwrap().is_some());
+        db.conn()
+            .execute(
+                "UPDATE factories SET status = 'archived' WHERE id = 'f1'",
+                [],
+            )
+            .unwrap();
         db.delete_workspace_with_summary("w1").unwrap();
 
         assert!(db.get_factory("f1").unwrap().is_none());

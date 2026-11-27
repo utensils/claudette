@@ -602,6 +602,7 @@ impl Database {
     /// once the rows are gone.
     pub fn delete_workspace_with_summary(&self, id: &str) -> Result<(), rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
+        super::factory::refuse_if_running_lead(&tx, id)?;
         Self::materialize_workspace_summary_tx(&tx, id)?;
         let file_rows = self.count_workspace_checkpoint_files(id)?;
         let deleted = tx.execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
@@ -687,6 +688,7 @@ impl Database {
             if status.as_deref() != Some("archived") {
                 return Ok(None);
             }
+            super::factory::refuse_if_running_lead(&tx, id)?;
             Self::materialize_workspace_summary_tx(&tx, id)?;
             let file_rows = self.count_workspace_checkpoint_files(id)?;
             let deleted = tx.execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
@@ -700,6 +702,7 @@ impl Database {
     /// workspace produces a summary or none of the delete happens.
     pub fn delete_repository_with_summaries(&self, id: &str) -> Result<(), rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
+        super::factory::refuse_if_running_factory_in_repo(&tx, id)?;
         let ws_ids: Vec<String> = {
             let mut stmt = tx.prepare("SELECT id FROM workspaces WHERE repository_id = ?1")?;
             let rows = stmt.query_map(params![id], |r| r.get::<_, String>(0))?;
@@ -797,6 +800,7 @@ impl Database {
     }
 
     pub fn delete_workspace(&self, id: &str) -> Result<(), rusqlite::Error> {
+        super::factory::refuse_if_running_lead(&self.conn, id)?;
         let file_rows = self.count_workspace_checkpoint_files(id)?;
         let deleted = self
             .conn

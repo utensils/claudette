@@ -258,6 +258,8 @@ pub async fn remove_repository(
         .iter()
         .find(|r| r.id == id)
         .ok_or("Repository not found")?;
+    // D27: never tear down a running factory's worktrees.
+    claudette::factory::lead::check_repository_removable(&db, &id).map_err(|e| e.to_string())?;
 
     let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
     let repo_workspaces: Vec<_> = workspaces

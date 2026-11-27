@@ -14,7 +14,8 @@ use crate::model::{
 
 use super::leases::normalize_repo_path;
 use super::outcome::{
-    AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, StageMoveOutcome, WorkspaceProblem,
+    AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, SettingsOutcome, StageMoveOutcome,
+    WorkspaceProblem,
 };
 use super::{FactoryError, Result};
 
@@ -55,27 +56,67 @@ pub struct NewFactory {
     pub budget_usd: Option<f64>,
 }
 
-/// Create an `active` factory. Writes a `note` event
-/// (`data.event = "factory_created"`).
-pub fn create_factory(db: &Database, new: NewFactory) -> Result<Factory> {
-    let name = new.name.trim();
+/// The trimmed factory name, refused when empty.
+pub fn clean_factory_name(name: &str) -> Result<String> {
+    let name = name.trim();
     if name.is_empty() {
         return Err(FactoryError::Invalid("factory name is empty".into()));
     }
-    if new.max_workers < 1 {
+    Ok(name.to_string())
+}
+
+/// Refuse a worker limit below 1.
+pub fn check_max_workers(max_workers: i64) -> Result<()> {
+    if max_workers < 1 {
         return Err(FactoryError::Invalid(format!(
-            "max_workers must be at least 1, got {}",
-            new.max_workers
+            "max_workers must be at least 1, got {max_workers}"
         )));
     }
-    if let Some(b) = new.budget_usd
+    Ok(())
+}
+
+/// Refuse a budget that is negative or not a finite number.
+pub fn check_budget(budget_usd: Option<f64>) -> Result<()> {
+    if let Some(b) = budget_usd
         && !(b.is_finite() && b >= 0.0)
     {
         return Err(FactoryError::Invalid(format!(
             "budget_usd must be a non-negative number, got {b}"
         )));
     }
-    let factory = Factory {
+    Ok(())
+}
+
+/// Refuse a recipe `validate_recipe` reports any issue for, listing them.
+pub fn check_recipe(recipe: &Recipe) -> Result<()> {
+    let issues = super::recipe::validate_recipe(recipe);
+    if issues.is_empty() {
+        return Ok(());
+    }
+    let list = issues
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ");
+    Err(FactoryError::Invalid(format!("recipe is invalid: {list}")))
+}
+
+/// Create an `active` factory. Writes a `note` event
+/// (`data.event = "factory_created"`).
+pub fn create_factory(db: &Database, new: NewFactory) -> Result<Factory> {
+    let factory = new_factory_row(new.clone())?;
+    let ws = new.lead_workspace_id;
+    map_create_outcome(db.create_factory_checked(&factory)?, ws, new.repository_id)
+}
+
+/// The validated `active` row for `new`, with a fresh id. The DB stamps
+/// the times.
+pub(crate) fn new_factory_row(new: NewFactory) -> Result<Factory> {
+    let name = clean_factory_name(&new.name)?;
+    let name = name.as_str();
+    check_max_workers(new.max_workers)?;
+    check_budget(new.budget_usd)?;
+    Ok(Factory {
         id: uuid::Uuid::new_v4().to_string(),
         repository_id: new.repository_id.clone(),
         lead_workspace_id: new.lead_workspace_id.clone(),
@@ -90,9 +131,16 @@ pub fn create_factory(db: &Database, new: NewFactory) -> Result<Factory> {
         next_decision_seq: 1,
         created_at: String::new(),
         updated_at: String::new(),
-    };
-    let ws = new.lead_workspace_id;
-    match db.create_factory_checked(&factory)? {
+    })
+}
+
+/// Map a refused creation onto the error a caller sees.
+pub(crate) fn map_create_outcome(
+    outcome: CreateFactoryOutcome,
+    ws: String,
+    repository_id: String,
+) -> Result<Factory> {
+    match outcome {
         CreateFactoryOutcome::Created(f) => Ok(*f),
         CreateFactoryOutcome::WorkspaceMissing => {
             Err(FactoryError::WorkspaceMissing { workspace_id: ws })
@@ -101,7 +149,7 @@ pub fn create_factory(db: &Database, new: NewFactory) -> Result<Factory> {
             workspace_repository_id,
         } => Err(FactoryError::WorkspaceWrongRepository {
             workspace_id: ws,
-            expected_repository_id: new.repository_id,
+            expected_repository_id: repository_id,
             actual_repository_id: workspace_repository_id,
         }),
         CreateFactoryOutcome::AlreadyLead { factory_id } => Err(FactoryError::WorkspaceIsLead {
@@ -120,7 +168,7 @@ pub fn create_factory(db: &Database, new: NewFactory) -> Result<Factory> {
 }
 
 /// The statuses a factory may move to `to` from.
-fn factory_status_sources(to: FactoryStatus) -> &'static [FactoryStatus] {
+pub(crate) fn factory_status_sources(to: FactoryStatus) -> &'static [FactoryStatus] {
     use FactoryStatus::*;
     match to {
         Paused => &[Active],
@@ -160,15 +208,109 @@ pub fn resume_factory(db: &Database, factory_id: &str) -> Result<Factory> {
     set_factory_status(db, factory_id, FactoryStatus::Active)
 }
 
-/// `active | paused` -> `completed`. Refused while any run is unsettled.
-pub fn complete_factory(db: &Database, factory_id: &str) -> Result<Factory> {
+/// `active | paused` -> `completed`. Refused while any run is unsettled,
+/// including the lead's, so callers outside the crate use
+/// [`super::lead::complete_factory_with_lead`]. Kept for tests of the
+/// status machine.
+#[cfg(test)]
+pub(crate) fn complete_factory(db: &Database, factory_id: &str) -> Result<Factory> {
     set_factory_status(db, factory_id, FactoryStatus::Completed)
 }
 
 /// `active | paused | completed` -> `archived`. Final. Refused while any run
-/// is unsettled.
-pub fn archive_factory(db: &Database, factory_id: &str) -> Result<Factory> {
+/// is unsettled, including the lead's, so callers outside the crate use
+/// [`super::lead::archive_factory_with_lead`]. Kept for tests of the
+/// status machine.
+#[cfg(test)]
+pub(crate) fn archive_factory(db: &Database, factory_id: &str) -> Result<Factory> {
     set_factory_status(db, factory_id, FactoryStatus::Archived)
+}
+
+/// `Some(None)` for an explicit JSON `null`, `Some(Some(v))` for a value;
+/// with `#[serde(default)]`, a missing field stays `None`.
+fn double_option<'de, D, T>(de: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(de).map(Some)
+}
+
+/// A partial edit of a factory's owner settings. `None` leaves a field
+/// unchanged; `budget_usd: Some(None)` (JSON `null`) clears the budget.
+/// Status, lead and decision numbering have their own calls.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FactorySettingsPatch {
+    pub name: Option<String>,
+    pub goal: Option<String>,
+    pub max_workers: Option<i64>,
+    #[serde(
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub budget_usd: Option<Option<f64>>,
+    pub permissions: Option<FactoryPermissions>,
+    pub recipe: Option<Recipe>,
+}
+
+impl FactorySettingsPatch {
+    /// The names of the fields this patch sets, in declaration order.
+    pub fn field_names(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.name.is_some() {
+            out.push("name");
+        }
+        if self.goal.is_some() {
+            out.push("goal");
+        }
+        if self.max_workers.is_some() {
+            out.push("max_workers");
+        }
+        if self.budget_usd.is_some() {
+            out.push("budget_usd");
+        }
+        if self.permissions.is_some() {
+            out.push("permissions");
+        }
+        if self.recipe.is_some() {
+            out.push("recipe");
+        }
+        out
+    }
+}
+
+/// Apply a [`FactorySettingsPatch`], validated like [`create_factory`] (and
+/// a changed recipe with `validate_recipe`). Writes only the patched
+/// columns and a `note` event (`data.event = "factory_settings_changed"`,
+/// `data.fields` = the field names, never their values) in one
+/// transaction, so a concurrent status change or decision is never lost.
+/// Refused on an archived factory. An empty patch changes nothing and
+/// writes no event.
+pub fn update_factory_settings(
+    db: &Database,
+    factory_id: &str,
+    mut patch: FactorySettingsPatch,
+) -> Result<Factory> {
+    if let Some(name) = &patch.name {
+        patch.name = Some(clean_factory_name(name)?);
+    }
+    if let Some(n) = patch.max_workers {
+        check_max_workers(n)?;
+    }
+    if let Some(b) = patch.budget_usd {
+        check_budget(b)?;
+    }
+    if let Some(recipe) = &patch.recipe {
+        check_recipe(recipe)?;
+    }
+    match db.update_factory_settings_checked(factory_id, &patch)? {
+        SettingsOutcome::Updated(f) => Ok(*f),
+        SettingsOutcome::Archived => Err(FactoryError::Invalid(format!(
+            "factory {factory_id} is archived"
+        ))),
+        SettingsOutcome::NotFound => Err(FactoryError::not_found("factory", factory_id)),
+    }
 }
 
 // ----- tasks -----
@@ -203,7 +345,7 @@ pub struct TaskPatch {
     pub hot_files: Option<Vec<String>>,
 }
 
-fn clean_title(title: &str) -> Result<String> {
+pub(crate) fn clean_title(title: &str) -> Result<String> {
     let t = title.trim();
     if t.is_empty() {
         return Err(FactoryError::Invalid("task title is empty".into()));
@@ -211,7 +353,7 @@ fn clean_title(title: &str) -> Result<String> {
     Ok(t.to_string())
 }
 
-fn clean_hot_files(paths: &[String]) -> Result<Vec<String>> {
+pub(crate) fn clean_hot_files(paths: &[String]) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for p in paths {
         let n = normalize_repo_path(p)?;
@@ -266,6 +408,15 @@ fn check_dependencies(task_id: &str, deps: &[String], others: &[FactoryTask]) ->
             );
         }
     }
+    Ok(())
+}
+
+/// Check what [`create_task`] checks without a factory: a non-empty title
+/// and hot files inside the repository. Dependencies need the factory's
+/// tasks and are checked by `create_task`.
+pub fn validate_new_task(new: &NewTask) -> Result<()> {
+    clean_title(&new.title)?;
+    clean_hot_files(&new.hot_files)?;
     Ok(())
 }
 
@@ -1274,5 +1425,213 @@ mod tests {
             }
         );
         assert_eq!(serde_json::to_value(&patch).unwrap()["spec"], "s");
+    }
+
+    // ----- settings -----
+
+    fn valid_recipe() -> Recipe {
+        crate::factory::recipe::default_recipe()
+    }
+
+    #[test]
+    fn settings_patch_tells_a_cleared_budget_from_an_untouched_one() {
+        let parse = |json: &str| serde_json::from_str::<FactorySettingsPatch>(json).unwrap();
+        assert_eq!(parse("{}").budget_usd, None);
+        assert_eq!(parse(r#"{"budget_usd":null}"#).budget_usd, Some(None));
+        assert_eq!(parse(r#"{"budget_usd":2.5}"#).budget_usd, Some(Some(2.5)));
+        assert_eq!(
+            parse(r#"{"max_workers":4}"#).field_names(),
+            vec!["max_workers"]
+        );
+    }
+
+    #[test]
+    fn update_settings_writes_only_the_patched_fields_and_names_them() {
+        let (db, original) = db_with_factory();
+        let f = update_factory_settings(
+            &db,
+            &original.id,
+            FactorySettingsPatch {
+                budget_usd: Some(Some(10.0)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(f.budget_usd, Some(10.0));
+        assert_eq!(
+            Factory {
+                budget_usd: original.budget_usd,
+                updated_at: original.updated_at.clone(),
+                ..f.clone()
+            },
+            original
+        );
+
+        let recipe = valid_recipe();
+        let perms = FactoryPermissions {
+            open_prs: true,
+            ..Default::default()
+        };
+        let updated = update_factory_settings(
+            &db,
+            &f.id,
+            FactorySettingsPatch {
+                name: Some("  Renamed ".into()),
+                max_workers: Some(5),
+                permissions: Some(perms.clone()),
+                recipe: Some(recipe.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.name, "Renamed");
+        assert_eq!(updated.max_workers, 5);
+        assert_eq!(updated.permissions, perms);
+        assert_eq!(updated.recipe, recipe);
+        // Untouched fields keep their values.
+        assert_eq!(updated.goal, original.goal);
+        assert_eq!(updated.budget_usd, Some(10.0));
+        assert_eq!(updated.status, f.status);
+        assert_eq!(db.get_factory(&f.id).unwrap().unwrap(), updated);
+
+        // An explicit null clears the budget.
+        let cleared = update_factory_settings(
+            &db,
+            &f.id,
+            FactorySettingsPatch {
+                budget_usd: Some(None),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(cleared.budget_usd, None);
+
+        let notes = events_of(&db, &f.id, FactoryEventKind::Note);
+        let changed: Vec<_> = notes
+            .iter()
+            .filter(|d| d["event"] == "factory_settings_changed")
+            .collect();
+        assert_eq!(changed.len(), 3);
+        assert_eq!(
+            changed[1]["fields"],
+            serde_json::json!(["name", "max_workers", "permissions", "recipe"])
+        );
+        // Field names only, never values.
+        assert!(!changed[1].to_string().contains("Renamed"));
+
+        // An empty patch writes nothing.
+        let before = db.list_factory_events(&f.id).unwrap().len();
+        update_factory_settings(&db, &f.id, FactorySettingsPatch::default()).unwrap();
+        assert_eq!(db.list_factory_events(&f.id).unwrap().len(), before);
+    }
+
+    #[test]
+    fn update_settings_validates_like_create_and_refuses_an_archived_factory() {
+        let (db, f) = db_with_factory();
+        let before = db.list_factory_events(&f.id).unwrap().len();
+        let bad_recipe = Recipe::default(); // no lead role
+        for bad in [
+            FactorySettingsPatch {
+                name: Some(" ".into()),
+                ..Default::default()
+            },
+            FactorySettingsPatch {
+                max_workers: Some(0),
+                ..Default::default()
+            },
+            FactorySettingsPatch {
+                budget_usd: Some(Some(-1.0)),
+                ..Default::default()
+            },
+            FactorySettingsPatch {
+                recipe: Some(bad_recipe),
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                update_factory_settings(&db, &f.id, bad),
+                Err(FactoryError::Invalid(_))
+            ));
+        }
+        assert_eq!(db.get_factory(&f.id).unwrap().unwrap(), f);
+        assert_eq!(db.list_factory_events(&f.id).unwrap().len(), before);
+
+        archive_factory(&db, &f.id).unwrap();
+        let patch = FactorySettingsPatch {
+            max_workers: Some(4),
+            ..Default::default()
+        };
+        assert!(matches!(
+            update_factory_settings(&db, &f.id, patch.clone()),
+            Err(FactoryError::Invalid(m)) if m.contains("archived")
+        ));
+        assert!(matches!(
+            update_factory_settings(&db, "missing", patch),
+            Err(FactoryError::NotFound { .. })
+        ));
+    }
+
+    /// Connection A holds the write lock with an uncommitted write; B's
+    /// call reads and writes only after A commits, so neither write is
+    /// lost. Run in both directions: a pause racing a settings edit, and a
+    /// settings edit racing a resume.
+    #[test]
+    fn a_settings_edit_and_a_concurrent_status_change_both_survive() {
+        let (_dir, path, f) = file_db_with_factory();
+        let a = open(&path);
+
+        // 1. A pauses (uncommitted); B edits settings.
+        a.conn().execute_batch("BEGIN IMMEDIATE").unwrap();
+        a.conn()
+            .execute(
+                "UPDATE factories SET status = 'paused' WHERE id = ?1",
+                [&f.id],
+            )
+            .unwrap();
+        let editor = {
+            let (path, id) = (path.clone(), f.id.clone());
+            std::thread::spawn(move || {
+                update_factory_settings(
+                    &open(&path),
+                    &id,
+                    FactorySettingsPatch {
+                        max_workers: Some(7),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        a.conn().execute_batch("COMMIT").unwrap();
+        editor.join().unwrap();
+        let stored = a.get_factory(&f.id).unwrap().unwrap();
+        assert_eq!(
+            (stored.status, stored.max_workers),
+            (FactoryStatus::Paused, 7)
+        );
+
+        // 2. A edits the goal (uncommitted); B resumes through the service.
+        a.conn().execute_batch("BEGIN IMMEDIATE").unwrap();
+        a.conn()
+            .execute(
+                "UPDATE factories SET goal = 'new goal' WHERE id = ?1",
+                [&f.id],
+            )
+            .unwrap();
+        let resumer = {
+            let (path, id) = (path.clone(), f.id.clone());
+            std::thread::spawn(move || {
+                resume_factory(&open(&path), &id).unwrap();
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        a.conn().execute_batch("COMMIT").unwrap();
+        resumer.join().unwrap();
+        let stored = a.get_factory(&f.id).unwrap().unwrap();
+        assert_eq!(
+            (stored.status, stored.goal.as_str(), stored.max_workers),
+            (FactoryStatus::Active, "new goal", 7)
+        );
     }
 }

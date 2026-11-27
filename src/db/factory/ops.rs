@@ -19,9 +19,11 @@ use super::{
 use crate::db::{Database, retry_on_busy};
 use crate::factory::outcome::{
     AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, OwnerActionOutcome, PlanRunOutcome,
-    RunPlan, RunTransitionOutcome, StageMoveOutcome, StartRunOutcome, WorkspaceProblem,
+    RunPlan, RunTransitionOutcome, SettingsOutcome, StageMoveOutcome, StartRunOutcome,
+    WorkspaceProblem,
 };
 use crate::factory::parse_time;
+use crate::factory::state::FactorySettingsPatch;
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryMembership, FactoryRun, FactoryStatus,
     FactoryTask, LeaseConflict, LeaseKind, MembershipRole, RunStatus, SpawnBlock, SpawnDecision,
@@ -328,57 +330,123 @@ impl Database {
     ) -> rusqlite::Result<CreateFactoryOutcome> {
         retry_on_busy(|| {
             let tx = self.conn.unchecked_transaction()?;
-            let repo: Option<String> = tx
-                .query_row(
-                    "SELECT repository_id FROM workspaces WHERE id = ?1",
-                    [&f.lead_workspace_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let Some(repo) = repo else {
-                return Ok(CreateFactoryOutcome::WorkspaceMissing);
-            };
-            if repo != f.repository_id {
-                return Ok(CreateFactoryOutcome::WrongRepository {
-                    workspace_repository_id: repo,
-                });
+            let out = self.insert_factory_checked_in(&tx, f)?;
+            if matches!(out, CreateFactoryOutcome::Created(_)) {
+                tx.commit()?;
             }
-            if let Some(factory_id) = tx
-                .query_row(
-                    "SELECT id FROM factories WHERE lead_workspace_id = ?1",
-                    [&f.lead_workspace_id],
-                    |r| r.get(0),
-                )
-                .optional()?
-            {
-                return Ok(CreateFactoryOutcome::AlreadyLead { factory_id });
+            Ok(out)
+        })
+    }
+
+    /// The checks and writes of [`Self::create_factory_checked`] inside the
+    /// caller's transaction, which commits only on `Created`.
+    fn insert_factory_checked_in(
+        &self,
+        tx: &Connection,
+        f: &Factory,
+    ) -> rusqlite::Result<CreateFactoryOutcome> {
+        let repo: Option<String> = tx
+            .query_row(
+                "SELECT repository_id FROM workspaces WHERE id = ?1",
+                [&f.lead_workspace_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(repo) = repo else {
+            return Ok(CreateFactoryOutcome::WorkspaceMissing);
+        };
+        if repo != f.repository_id {
+            return Ok(CreateFactoryOutcome::WrongRepository {
+                workspace_repository_id: repo,
+            });
+        }
+        if let Some(factory_id) = tx
+            .query_row(
+                "SELECT id FROM factories WHERE lead_workspace_id = ?1",
+                [&f.lead_workspace_id],
+                |r| r.get(0),
+            )
+            .optional()?
+        {
+            return Ok(CreateFactoryOutcome::AlreadyLead { factory_id });
+        }
+        if let Some((factory_id, task_id)) = tx
+            .query_row(
+                "SELECT factory_id, id FROM factory_tasks WHERE workspace_id = ?1 LIMIT 1",
+                [&f.lead_workspace_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+        {
+            return Ok(CreateFactoryOutcome::AlreadyWorker {
+                factory_id,
+                task_id,
+            });
+        }
+        let stored = self.insert_factory(f)?;
+        insert_event_in(
+            tx,
+            &stored.id,
+            None,
+            None,
+            FactoryEventKind::Note,
+            &format!("Factory created: {}", stored.name),
+            Some(&serde_json::json!({ "event": "factory_created" })),
+        )?;
+        Ok(CreateFactoryOutcome::Created(Box::new(stored)))
+    }
+
+    /// Create a factory, its initial tasks and its lead run (already
+    /// `running` in the lead's session) in one transaction (D26), with the
+    /// same lead-workspace checks as [`Self::create_factory_checked`] and a
+    /// `run_spawned` event for the lead. Any refusal or error writes
+    /// nothing, so no factory can exist without its lead run.
+    pub(crate) fn create_factory_with_lead_checked(
+        &self,
+        f: &Factory,
+        tasks: &[FactoryTask],
+        lead: &FactoryRun,
+    ) -> rusqlite::Result<CreateFactoryOutcome> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let out = self.insert_factory_checked_in(&tx, f)?;
+            if !matches!(out, CreateFactoryOutcome::Created(_)) {
+                return Ok(out);
             }
-            if let Some((factory_id, task_id)) = tx
-                .query_row(
-                    "SELECT factory_id, id FROM factory_tasks WHERE workspace_id = ?1 LIMIT 1",
-                    [&f.lead_workspace_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?
-            {
-                return Ok(CreateFactoryOutcome::AlreadyWorker {
-                    factory_id,
-                    task_id,
-                });
+            for task in tasks {
+                self.insert_factory_task(task)?;
             }
-            let stored = self.insert_factory(f)?;
+            let run = self.insert_factory_run(lead)?;
             insert_event_in(
                 &tx,
-                &stored.id,
+                &run.factory_id,
                 None,
-                None,
-                FactoryEventKind::Note,
-                &format!("Factory created: {}", stored.name),
-                Some(&serde_json::json!({ "event": "factory_created" })),
+                Some(&run.id),
+                FactoryEventKind::RunSpawned,
+                &format!("{} run started", run.role),
+                Some(&serde_json::json!({
+                    "role": run.role,
+                    "role_kind": run.role_kind.as_str(),
+                    "workspace_id": run.workspace_id,
+                    "chat_session_id": run.chat_session_id,
+                })),
             )?;
             tx.commit()?;
-            Ok(CreateFactoryOutcome::Created(Box::new(stored)))
+            Ok(out)
         })
+    }
+
+    /// Delete a factory row (cascading to its tasks, runs, leases and
+    /// events) when it has never had a non-lead run. Only for undoing a
+    /// creation that failed before the factory was handed over. Returns
+    /// whether a row was deleted.
+    pub(crate) fn discard_new_factory(&self, factory_id: &str) -> rusqlite::Result<bool> {
+        let n = self.conn.execute(
+            "DELETE FROM factories WHERE id = ?1 AND NOT EXISTS (
+                SELECT 1 FROM factory_runs WHERE factory_id = ?1 AND role_kind <> 'lead')",
+            [factory_id],
+        )?;
+        Ok(n > 0)
     }
 
     /// Set a factory's status if it is currently one of `expected` (and,
@@ -436,6 +504,174 @@ impl Database {
             )?;
             tx.commit()?;
             Ok(FactoryStatusOutcome::Changed(changed))
+        })
+    }
+
+    /// End a factory together with its lead run, in one transaction: if
+    /// its status is one of `expected` and no non-lead run is unsettled,
+    /// settle every unsettled lead run as `lead_to` (releasing its leases,
+    /// one `run_settled` event each, `data.reason = reason`), then set the
+    /// status to `to` with its `factory_status_changed` note. Any refusal
+    /// writes nothing, so the lead run stays as it was.
+    pub(crate) fn end_factory_with_lead(
+        &self,
+        factory_id: &str,
+        expected: &[FactoryStatus],
+        to: FactoryStatus,
+        lead_to: RunStatus,
+        reason: &str,
+    ) -> rusqlite::Result<FactoryStatusOutcome> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let Some(current) = get_factory_in(&tx, factory_id)? else {
+                return Ok(FactoryStatusOutcome::NotFound);
+            };
+            if !expected.contains(&current.status) {
+                return Ok(FactoryStatusOutcome::Unchanged(current));
+            }
+            let others: i64 = tx.query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM factory_runs
+                     WHERE factory_id = ?1 AND role_kind <> 'lead' AND status IN {ACTIVE_SQL}"
+                ),
+                [factory_id],
+                |r| r.get(0),
+            )?;
+            if others > 0 {
+                return Ok(FactoryStatusOutcome::ActiveRuns(others));
+            }
+            let stamp = now();
+            let leads: Vec<FactoryRun> = {
+                let mut stmt = tx.prepare(&format!(
+                    "UPDATE factory_runs SET status = ?2, finished_at = ?3
+                     WHERE factory_id = ?1 AND role_kind = 'lead' AND status IN {ACTIVE_SQL}
+                     RETURNING {RUN_COLUMNS}"
+                ))?;
+                stmt.query_map(params![factory_id, lead_to.as_str(), stamp], read_run)?
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            for run in &leads {
+                tx.execute("DELETE FROM factory_leases WHERE run_id = ?1", [&run.id])?;
+                insert_event_in(
+                    &tx,
+                    factory_id,
+                    None,
+                    Some(&run.id),
+                    FactoryEventKind::RunSettled,
+                    &format!("{} run {}", run.role, lead_to.as_str()),
+                    Some(&serde_json::json!({
+                        "role": run.role,
+                        "role_kind": run.role_kind.as_str(),
+                        "status": lead_to.as_str(),
+                        "error": serde_json::Value::Null,
+                        "reason": reason,
+                    })),
+                )?;
+            }
+            let changed = tx.query_row(
+                &format!(
+                    "UPDATE factories SET status = ?2, updated_at = ?3
+                     WHERE id = ?1 RETURNING {FACTORY_COLUMNS}"
+                ),
+                params![factory_id, to.as_str(), stamp],
+                read_factory,
+            )?;
+            insert_event_in(
+                &tx,
+                factory_id,
+                None,
+                None,
+                FactoryEventKind::Note,
+                &format!("Factory {}", to.as_str()),
+                Some(&serde_json::json!({
+                    "event": "factory_status_changed",
+                    "from": current.status.as_str(),
+                    "to": to.as_str(),
+                })),
+            )?;
+            tx.commit()?;
+            Ok(FactoryStatusOutcome::Changed(changed))
+        })
+    }
+
+    /// Write the fields `patch` sets, and only those columns, plus a `note`
+    /// event naming them (`data.event = "factory_settings_changed"`,
+    /// `data.fields`), in one transaction. Refused on an archived factory.
+    /// An empty patch writes nothing. The caller validates the values.
+    pub(crate) fn update_factory_settings_checked(
+        &self,
+        factory_id: &str,
+        patch: &FactorySettingsPatch,
+    ) -> rusqlite::Result<SettingsOutcome> {
+        let fields = patch.field_names();
+        let recipe = patch.recipe.as_ref().map(to_json).transpose()?;
+        let permissions = patch.permissions.as_ref().map(to_json).transpose()?;
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let Some(current) = get_factory_in(&tx, factory_id)? else {
+                return Ok(SettingsOutcome::NotFound);
+            };
+            if current.status == FactoryStatus::Archived {
+                return Ok(SettingsOutcome::Archived);
+            }
+            if fields.is_empty() {
+                return Ok(SettingsOutcome::Updated(Box::new(current)));
+            }
+            let stamp = now();
+            let mut sets: Vec<&str> = Vec::new();
+            let mut values: Vec<&dyn rusqlite::ToSql> = vec![&factory_id, &stamp];
+            if let Some(name) = &patch.name {
+                values.push(name);
+                sets.push("name");
+            }
+            if let Some(goal) = &patch.goal {
+                values.push(goal);
+                sets.push("goal");
+            }
+            if let Some(n) = &patch.max_workers {
+                values.push(n);
+                sets.push("max_workers");
+            }
+            if let Some(b) = &patch.budget_usd {
+                values.push(b);
+                sets.push("budget_usd");
+            }
+            if let Some(p) = &permissions {
+                values.push(p);
+                sets.push("permissions_json");
+            }
+            if let Some(r) = &recipe {
+                values.push(r);
+                sets.push("recipe_json");
+            }
+            let assignments = sets
+                .iter()
+                .enumerate()
+                .map(|(i, col)| format!("{col} = ?{}", i + 3))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let updated = tx.query_row(
+                &format!(
+                    "UPDATE factories SET {assignments}, updated_at = ?2
+                     WHERE id = ?1 RETURNING {FACTORY_COLUMNS}"
+                ),
+                values.as_slice(),
+                read_factory,
+            )?;
+            insert_event_in(
+                &tx,
+                factory_id,
+                None,
+                None,
+                FactoryEventKind::Note,
+                &format!("Factory settings changed: {}", fields.join(", ")),
+                Some(&serde_json::json!({
+                    "event": "factory_settings_changed",
+                    "fields": fields,
+                })),
+            )?;
+            tx.commit()?;
+            Ok(SettingsOutcome::Updated(Box::new(updated)))
         })
     }
 

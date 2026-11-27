@@ -103,6 +103,21 @@ impl Database {
             .optional()
     }
 
+    /// Every usage row of the given sessions, oldest first. Each row once,
+    /// however often its session is listed.
+    pub fn list_turn_usage_for_sessions(
+        &self,
+        chat_session_ids: &[String],
+    ) -> rusqlite::Result<Vec<TurnUsage>> {
+        let ids = serde_json::Value::from(chat_session_ids.to_vec()).to_string();
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM turn_usage
+             WHERE chat_session_id IN (SELECT value FROM json_each(?1))
+             ORDER BY created_at, message_id"
+        ))?;
+        stmt.query_map([ids], read)?.collect()
+    }
+
     /// `created_at` of a persisted chat message, or `None` when no such
     /// message exists. A turn's usage row takes its time from its message.
     pub fn chat_message_created_at(&self, message_id: &str) -> rusqlite::Result<Option<String>> {

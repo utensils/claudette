@@ -546,6 +546,51 @@ async fn dispatch_prompt_to_session_inner(
     scheduled_task_id: Option<String>,
     announce_session: Option<claudette::model::ChatSession>,
 ) -> Result<(), String> {
+    dispatch_prompt_with(
+        app,
+        chat_session_id,
+        prompt,
+        DispatchOptions {
+            backend_id,
+            model,
+            scheduled_task_id,
+            announce_session,
+            ..DispatchOptions::default()
+        },
+    )
+    .await
+}
+
+/// Per-send overrides for [`dispatch_prompt_with`]. `None` keeps the app
+/// default, exactly as an ordinary send that leaves the field out.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DispatchOptions {
+    pub backend_id: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// Pass it explicitly for automated sends: a missing level means `full`.
+    pub permission_level: Option<String>,
+    pub scheduled_task_id: Option<String>,
+    pub announce_session: Option<claudette::model::ChatSession>,
+}
+
+/// The scheduler's dispatch path with every override exposed, for other
+/// app-originated sends (factory briefs). See
+/// [`dispatch_prompt_to_session_inner`] for the send-then-emit contract.
+pub(crate) async fn dispatch_prompt_with(
+    app: AppHandle,
+    chat_session_id: String,
+    prompt: String,
+    opts: DispatchOptions,
+) -> Result<(), String> {
+    let DispatchOptions {
+        backend_id,
+        model,
+        effort,
+        permission_level,
+        scheduled_task_id,
+        announce_session,
+    } = opts;
     let state = app.state::<AppState>();
     let message_id = uuid::Uuid::new_v4().to_string();
 
@@ -554,12 +599,12 @@ async fn dispatch_prompt_to_session_inner(
         Some(message_id.clone()),
         prompt.clone(),
         None,
-        None,
+        permission_level,
         model,
         None,
         None,
         None,
-        None,
+        effort,
         None,
         None,
         backend_id,
