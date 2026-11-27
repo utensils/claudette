@@ -915,7 +915,10 @@ pub(crate) fn reorder_factory_backlog_with<H: FactoryHost>(
     factory_id: &str,
     task_ids: &[String],
 ) -> CmdResult<()> {
-    state::reorder_backlog(&open_db(host.db_path())?, factory_id, task_ids)?;
+    let db = open_db(host.db_path())?;
+    // An unknown factory is `not_found`, before the ids are checked.
+    state::get_factory(&db, factory_id)?;
+    state::reorder_backlog(&db, factory_id, task_ids)?;
     host.factory_updated(factory_id);
     Ok(())
 }

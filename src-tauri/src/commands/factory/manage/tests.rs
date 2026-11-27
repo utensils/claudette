@@ -987,6 +987,20 @@ async fn task_commands_create_update_and_reorder_and_refuse_bad_input() {
 }
 
 #[tokio::test]
+async fn reorder_of_an_unknown_factory_is_not_found() {
+    let fx = fixture().await;
+    let (host, factory) = created(&fx, "F", &["a"]).await;
+    let ids: Vec<String> = state::list_tasks(&fx.db(), &factory.id)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    let err = reorder_factory_backlog_with(&host, "missing", &ids).unwrap_err();
+    assert_eq!(err.code, "not_found", "{err}");
+    assert!(err.message.contains("missing"), "{err}");
+}
+
+#[tokio::test]
 async fn owner_actions_complete_once() {
     let fx = fixture().await;
     let (host, factory) = created(&fx, "F", &[]).await;

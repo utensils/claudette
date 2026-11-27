@@ -172,3 +172,22 @@ Agent processes do not survive Claudette quitting. When Claudette starts, every 
 ### Environment
 
 Agent sessions get `CLAUDETTE_SESSION_ID`, and factory runs also get `CLAUDETTE_FACTORY_ID`, `CLAUDETTE_FACTORY_RUN_ID` and `CLAUDETTE_FACTORY_ROLE`. See [Environment variables](/claudette/features/settings/#environment-variables).
+
+## From the command line
+
+The [`claudette` CLI](/claudette/features/cli-client/#factories) can do everything the board does, plus the moves the lead makes, against the running app:
+
+```sh
+claudette factory create --repo my-repo --name "Login" --goal "Ship email login" \
+  --task "Add the form" --task "Add the API"
+claudette factory show Login                       # The board, active runs, owner actions and spend
+claudette factory run spawn Login <task-id> implement-routine
+claudette factory owner-action list Login
+claudette factory complete Login
+```
+
+`<factory>` takes an id or a name. Refusals print the reason and exit with status 1; add `--json` to get the `{"code", "message"}` object the app returned. The same `factory_*` methods are listed by `claudette capabilities` and can be called with `claudette rpc`.
+
+Approvals stay with you. Run from an agent session, the CLI refuses the owner's commands (`owner-action done`, moving a task to `done`, `complete`, `archive`, and changing the budget, worker limit or recipe) with `owner_only`, and the app refuses the same calls when the CLI marks them as coming from an agent. This is a guardrail against a lead approving its own work, not a security boundary. See [Owner-only commands](/claudette/features/cli-client/#owner-only-commands).
+
+A device paired with this machine (Share this machine, or the mobile app) can call the same methods: pairing is the only check, as it is for creating workspaces or sending messages. A paired client gets the error as a `code: message` string.
