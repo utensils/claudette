@@ -127,6 +127,13 @@ pub enum FactoryError {
         factory_id: String,
         count: i64,
     },
+    /// The workspace leads a factory that is still active or paused, so it
+    /// cannot be archived or deleted.
+    LeadWorkspaceInUse {
+        workspace_id: String,
+        factory_id: String,
+        status: FactoryStatus,
+    },
 }
 
 /// The serializable form of a [`FactoryError`] for the CLI, IPC and MCP
@@ -163,6 +170,7 @@ impl FactoryError {
             Self::FactoryNotActive { .. } => "factory_not_active",
             Self::WorkspaceMismatch { .. } => "workspace_mismatch",
             Self::FactoryHasActiveRuns { .. } => "factory_has_active_runs",
+            Self::LeadWorkspaceInUse { .. } => "lead_workspace_in_use",
         }
     }
 
@@ -191,6 +199,7 @@ impl FactoryError {
         "factory_not_active",
         "workspace_mismatch",
         "factory_has_active_runs",
+        "lead_workspace_in_use",
     ];
 
     pub fn to_body(&self) -> FactoryErrorBody {
@@ -327,6 +336,15 @@ impl std::fmt::Display for FactoryError {
                 f,
                 "factory {factory_id} has {count} unsettled run(s); settle them first"
             ),
+            Self::LeadWorkspaceInUse {
+                workspace_id,
+                factory_id,
+                status,
+            } => write!(
+                f,
+                "workspace {workspace_id} leads factory {factory_id}, which is {status}; \
+                 complete or archive the factory first"
+            ),
         }
     }
 }
@@ -405,6 +423,7 @@ mod tests {
                 "factory_not_active",
                 "workspace_mismatch",
                 "factory_has_active_runs",
+                "lead_workspace_in_use",
             ]
         );
         let mut codes = FactoryError::CODES.to_vec();

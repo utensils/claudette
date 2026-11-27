@@ -68,6 +68,8 @@ Custom SCM plugins should return `merged_at` (RFC 3339) on merged pull requests 
 
 Enable [**Settings > Git and branches > Auto-fix CI failures**](/claudette/features/settings/#git-and-branches) to automatically create a new agent session when a workspace's CI changes from passing or running to failed. Claudette waits until checks have finished, applies the per-workspace cooldown, then opens a session with a prompt containing failed check names, links, branch and PR context, and failed log output when the provider supports it.
 
+Workspaces of an active or paused [factory](/claudette/features/factories/) are skipped; the factory's lead handles their failures.
+
 The bundled GitHub provider uses `gh run view --log-failed`; the bundled GitLab provider uses `glab ci trace`. Custom SCM plugins can opt in by declaring and implementing the `ci_failure_logs` operation. If a provider does not support log fetching, the auto-fix session is still created with the check list and URLs.
 
 ## Custom Plugins

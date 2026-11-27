@@ -120,6 +120,13 @@ pub fn validate_repository_inputs(
     Ok(Some(coerced))
 }
 
+/// Refuse to archive or delete a workspace that leads an active or paused
+/// factory (D27). Callers that stop agents or run scripts before archiving
+/// call this first.
+pub fn check_removable(db: &Database, workspace_id: &str) -> Result<(), OpsError> {
+    crate::factory::lead::check_workspace_removable(db, workspace_id).map_err(OpsError::Factory)
+}
+
 /// Result of a successful [`create`]. `default_session_id` is the chat
 /// session that `Database::insert_workspace` auto-creates — every caller
 /// needs it to post initial system messages (setup output, agent prompt)
@@ -867,6 +874,7 @@ pub async fn archive(
     hooks: &dyn OpsHooks,
     params: ArchiveParams<'_>,
 ) -> Result<ArchiveOutput, OpsError> {
+    check_removable(db, params.workspace_id)?;
     let workspaces = db.list_workspaces()?;
     let ws = workspaces
         .iter()
@@ -1443,6 +1451,69 @@ mod tests {
     /// IPC flow: when the row is hard-deleted, the hook must announce
     /// `Deleted` (not `Archived`) so the frontend can `removeWorkspace`
     /// instead of marking a row that no longer exists as archived.
+    /// D27: a workspace leading an active or paused factory cannot be
+    /// archived; once the factory ends it can.
+    #[tokio::test]
+    async fn archive_refuses_a_running_factorys_lead_workspace() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let worktree_base = tempfile::tempdir().unwrap();
+        let created = create(
+            &mut db,
+            &crate::ops::NoopHooks,
+            worktree_base.path(),
+            CreateParams {
+                repo_id: &repo.id,
+                name: "lead",
+                branch_prefix: "test/",
+                input_values: None,
+            },
+        )
+        .await
+        .unwrap();
+        let (factory, _) = crate::factory::lead::create_factory_with_lead(
+            &db,
+            crate::factory::state::NewFactory {
+                repository_id: repo.id.clone(),
+                lead_workspace_id: created.workspace.id.clone(),
+                lead_session_id: None,
+                name: "F".into(),
+                goal: String::new(),
+                recipe: Default::default(),
+                permissions: Default::default(),
+                max_workers: 1,
+                budget_usd: None,
+            },
+            Vec::new(),
+            crate::factory::lead::NewLeadRun {
+                role_id: "lead".into(),
+                agent: Default::default(),
+                permission: "full".into(),
+                chat_session_id: created.default_session_id.clone(),
+                choice_reason: None,
+            },
+        )
+        .unwrap();
+        let params = || ArchiveParams {
+            workspace_id: &created.workspace.id,
+            delete_branch: true,
+        };
+        let err = archive(&mut db, &crate::ops::NoopHooks, params())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, OpsError::Factory(e) if e.code() == "lead_workspace_in_use"
+                && e.to_string().contains("complete or archive the factory first")),
+            "{err:?}"
+        );
+        assert!(std::path::Path::new(&created.worktree_path).exists());
+        assert_eq!(db.list_factories().unwrap().len(), 1);
+
+        crate::factory::lead::complete_factory_with_lead(&db, &factory.id).unwrap();
+        archive(&mut db, &crate::ops::NoopHooks, params())
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn archive_emits_deleted_when_branch_deleted() {
         let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;

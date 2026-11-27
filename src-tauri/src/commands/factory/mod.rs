@@ -1,6 +1,8 @@
-//! Factory board commands. Thin read wrappers over `claudette::db::factory`;
-//! policy lives in `claudette::factory`.
+//! Factory board commands. The reads below are thin wrappers over
+//! `claudette::db::factory`; [`manage`] holds the management commands.
+//! Policy lives in `claudette::factory`.
 
+pub mod manage;
 pub mod orchestrator;
 pub mod review;
 pub mod wake;
@@ -13,11 +15,8 @@ use crate::state::AppState;
 
 /// Emitted with [`FactoryUpdatedPayload`] whenever a factory's tasks, runs or
 /// events change, so the board can reload that factory.
-// No emitter yet: the orchestrator and wake modules add them.
-#[allow(dead_code)]
 pub const FACTORY_UPDATED_EVENT: &str = "factory-updated";
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct FactoryUpdatedPayload {
     pub factory_id: String,

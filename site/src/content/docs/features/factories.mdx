@@ -16,6 +16,43 @@ A **factory** is a workspace whose agent acts as a lead engineer. You give it a 
 - **Reviewers** run as extra sessions in the worker's workspace, on the same worktree.
 - **The factory core** in Claudette records what each run is for and what it returned: tasks, runs, leases on shared files, and an append-only log of decisions and owner actions. That state lives in Claudette's database, so a factory survives a restart or a fresh lead session.
 
+## Creating a factory
+
+You create a factory in a repository by giving it a name and a goal. Optionally you also give it an initial backlog (one task per title), a worker limit, a budget in US dollars, and standing permissions. Claudette then:
+
+1. **Picks the recipe.** It uses the recipe you supply. Otherwise it takes the `factory.recipe` in the repository's `.claudette.json`, then the first app-level recipe template, then the built-in default recipe. A recipe with problems (no lead role, a role with no agents, an unknown permission, and so on) is refused with the list of problems, and nothing is created.
+2. **Checks everything else before creating anything.** The name must not be empty, the worker limit must be at least 1, the budget must be zero or more, and each initial task needs a title. Initial tasks cannot depend on each other yet; add dependencies after creation. The lead's brief is also rendered once, so a recipe naming a skill or command the repository does not have is refused here.
+3. **Creates the lead workspace.** Its name comes from the factory name (`Release Train` becomes `release-train-lead`), and Claudette never auto-renames its branch. The repository's setup script runs as it does for any new workspace. If the script fails, the factory is still created, with an owner action asking you to check the workspace's terminal.
+4. **Writes the factory.** It records the factory, its tasks (in backlog, in the order given) and the lead's run.
+5. **Sends the lead brief.** The brief is the first message in the lead workspace's chat. It uses the lead role's backend, model and effort (the app defaults when the role leaves them out), with full permission.
+
+The factory, its tasks and the lead's run are written together, so a factory never exists without its lead. If anything in steps 3 and 4 fails, Claudette removes the lead workspace, its worktree and its branch, and no factory is left behind. If only the brief fails to send, the factory stays. Its lead run is marked failed, and an owner action reads "Lead brief could not be sent: ..." so you can fix the backend and message the lead yourself.
+
+The worker limit defaults to `factory.max_workers` in the repository's `.claudette.json`, or 3.
+
+:::note
+Repositories that declare required workspace inputs cannot host a factory yet: creation is refused because there is no way to fill in the inputs for the lead or its workers.
+:::
+
+## Settings
+
+After creation you can change a factory's name, goal, worker limit, budget (or clear it), standing permissions and recipe. Each change is checked the same way as at creation, and a changed recipe must pass the same checks. An archived factory's settings cannot change. Each change writes a note to the factory's log naming which settings changed, but not their values.
+
+The status controls are:
+
+| Action | From | Effect |
+|---|---|---|
+| Pause | Active | No new runs start; running agents carry on. |
+| Resume | Paused | New runs may start again. |
+| Complete | Active or paused | Ends the factory, marks the lead's run completed and stops the lead's agent. Refused while any worker or reviewer run has not finished; the lead keeps running. |
+| Archive | Active, paused or completed | Final. Marks the lead's run stopped and stops the lead's agent. Refused while any worker or reviewer run has not finished. Optionally also archives every worker workspace that is not already archived, stopping its agent first and keeping its branch, even if you have set branches to be deleted on archive. The lead workspace is left as it is. A worker that cannot be archived becomes an owner action; archiving the archived factory again with workers selected retries the ones left. |
+
+When archiving workers, a repository's archive script runs only if it is set to run without asking.
+
+CI auto-fix never starts a session in the lead or worker workspaces of an active or paused factory; the lead decides how a failing worker is fixed. Once the factory is completed or archived, its workspaces behave like any other.
+
+While a factory is active or paused, its lead workspace cannot be archived or deleted, from the app, the CLI, a paired client or PR auto-archive. Complete or archive the factory first.
+
 ## In the sidebar
 
 A factory is one unit in the sidebar. The lead workspace is the parent row, shown under the factory's name, and its workers are children that collapse into it.

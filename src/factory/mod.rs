@@ -16,10 +16,13 @@
 //! - [`journal`]: decisions, owner actions and lessons.
 //! - [`status`]: the compact snapshot and workspace membership.
 //! - [`routing`]: the role menu a lead picks from.
+//! - [`usage`]: spend and tokens by role and by task.
+//! - [`lead`]: ending a factory together with its lead run.
 
 pub mod briefs;
 mod error;
 pub mod journal;
+pub mod lead;
 pub mod leases;
 pub(crate) mod outcome;
 pub mod recipe;
@@ -27,6 +30,7 @@ pub mod routing;
 pub mod runs;
 pub mod state;
 pub mod status;
+pub mod usage;
 
 pub use error::{FactoryError, FactoryErrorBody, ReportError};
 

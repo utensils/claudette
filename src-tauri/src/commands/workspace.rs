@@ -739,6 +739,7 @@ pub(crate) async fn archive_workspace_inner(
     supervisor: &McpSupervisor,
 ) -> Result<ArchiveWorkspaceOutput, String> {
     let mut db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    ops_workspace::check_removable(&db, id).map_err(|e| e.to_string())?;
 
     // The user-visible "delete branch on archive" setting lives in app
     // settings; we read it sync before the op so we can pass the boolean
@@ -1041,6 +1042,7 @@ pub async fn delete_workspace(
         return Ok(());
     };
 
+    ops_workspace::check_removable(&db, &id).map_err(|e| e.to_string())?;
     let repo_id = ws.repository_id.clone();
 
     let repos = db.list_repositories().map_err(|e| e.to_string())?;
