@@ -277,6 +277,14 @@ async fn handle_payload(
             )
             .await
         }
+        // The caller is this bridge's session; tool arguments never name it.
+        BridgePayload::FactoryToolList => {
+            crate::commands::factory::agent_tools::list(&db_path, &chat_session_id)
+        }
+        BridgePayload::FactoryTool { name, arguments } => {
+            crate::commands::factory::agent_tools::call(&app, &chat_session_id, &name, arguments)
+                .await
+        }
     }
 }
 

@@ -184,8 +184,20 @@ pub(crate) fn add_owner_action_with<H: FactoryHost>(
     factory_id: &str,
     text: &str,
 ) -> CmdResult<FactoryEvent> {
+    add_task_owner_action_with(host, factory_id, None, text)
+}
+
+/// Open an owner action, linked to a task of the factory when `task_id` is
+/// given (an approval request, D32). Core refuses a task of another factory
+/// with `not_found`.
+pub(crate) fn add_task_owner_action_with<H: FactoryHost>(
+    host: &H,
+    factory_id: &str,
+    task_id: Option<&str>,
+    text: &str,
+) -> CmdResult<FactoryEvent> {
     let db = open(host.db_path())?;
-    let event = journal::add_owner_action(&db, factory_id, None, text)?;
+    let event = journal::add_owner_action(&db, factory_id, task_id, text)?;
     host.factory_updated(factory_id);
     Ok(event)
 }

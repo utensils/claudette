@@ -117,6 +117,35 @@ Reviewer roles normally run with the `review` permission. It lets an agent read 
 - **Codex:** the same read-only sandbox as `readonly`. Read-only commands run, but the sandbox blocks file writes and network access, so `gh` cannot reach GitHub and a Codex reviewer reads the change with git only. Anything that needs more asks you for approval.
 - **Antigravity:** the same mode as `readonly`. Antigravity's own permission flow sends commands and edits to you for approval, and Claudette never passes `--dangerously-skip-permissions`.
 
+## What the lead can do
+
+The lead drives its factory through tools on Claudette's built-in MCP server (`claudette`). Claude Code, Codex and Antigravity sessions all get this server. Claudette decides who is calling from the chat session the tool call comes from, never from what the agent passes in. The tools work only in the lead's own session, and only on its own factory, while the factory is active or paused:
+
+| Tool | What it does |
+|---|---|
+| `factory_status` | Reads the board: every stage with its tasks, the active runs, your open owner actions, recent decisions and spend. |
+| `task_create` | Adds a task to the backlog with its spec, acceptance bullets, risk, dependencies and hot files. |
+| `task_update` | Edits a task, links its issue or pull request, marks it blocked or clears that, or moves it to another stage. Moving a task to Done needs your approval (below). |
+| `roles` | Lists the roles the recipe offers, with who runs each and your note on when to pick it. |
+| `run_spawn` | Starts a worker on a task with a role. It returns as soon as the run has started; it does not wait for the worker. |
+| `review_spawn` | Starts the review of a task's change. |
+| `run_resume` | Starts the fix round on a worker's run, with the review's blocking findings. |
+| `run_stop` | Stops a worker's or reviewer's run. The lead cannot stop its own run; that ends with the factory. |
+| `run_report` | Reads the report a run submitted (never its transcript). |
+| `decision_record` | Records a numbered decision (D1, D2, ...) with its reason. |
+| `owner_action_add` | Adds something only you can do, such as an approval, to your list. An approval request names its task. |
+| `lesson_record` | Records a lesson learned and the rule that follows from it. |
+
+A tool call from any other session is refused with `not_a_factory_lead`. That includes another tab in the lead's workspace and the lead of a completed or archived factory. A task or run of another factory is reported as not found. Ordinary chats do not see the factory tools at all.
+
+**Only you finish a task.** The lead can move a task to Done only after you have completed an owner action it opened for that task since the task last reached Awaiting approval, and while no other such action is still open. A task sent back for more work needs your approval again. Otherwise the move is refused with `approval_required`, and the lead is told to ask you and wait. An approval you completed for a different task does not count. Moving cards yourself on the board or with the CLI is not gated. Merging after your approval is a standing permission; it does not let the lead skip the approval.
+
+## What workers and reviewers can do
+
+A worker, fixer, reviewer or review merger has one factory tool, `report_submit`, which it calls once at the end to hand in its report (see [Reports and the reminder](#reports-and-the-reminder)). The report always settles the run of the session that calls the tool, never any other run. A session without an unfinished run gets `no_active_run`, and so does a second call after the report was accepted. A reviewer can submit only a review report, and a worker only a worker report. Workers and reviewers cannot use the lead's tools.
+
+Every permission level lets an agent call `report_submit`, so a worker role set to `standard` or `readonly` can still hand in its report. On Claude Code, the `readonly`, `standard` and `review` permissions all pre-approve `mcp__claudette__report_submit`; whether a call can settle anything is still decided by the session it comes from. Under `review`, Claude Code denies the lead's tools.
+
 ## How runs work
 
 The lead starts and steers runs through factory tools. Each run is one agent doing one job on one task: implementing it, reviewing it, or fixing review findings.

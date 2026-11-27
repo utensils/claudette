@@ -162,6 +162,17 @@ pub enum BridgePayload {
     /// inside subagents include `agent_id`, which lets the frontend attach the
     /// nested tool call to the parent Agent activity.
     HookEvent { input: serde_json::Value },
+    /// The factory tools this session may call, for `tools/list`. The parent
+    /// decides from the session the bridge belongs to; the data is an array
+    /// of tool entries (empty for an ordinary session).
+    FactoryToolList,
+    /// Call a factory tool. The caller is the bridge's session, never an
+    /// argument. On success `data` is the result; on failure `error` is the
+    /// JSON text `{"code", "message"}`.
+    FactoryTool {
+        name: String,
+        arguments: serde_json::Value,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -378,6 +389,28 @@ mod tests {
             }
             _ => panic!("expected present_conclusion payload"),
         }
+    }
+
+    #[test]
+    fn bridge_factory_payloads_round_trip() {
+        let req = BridgeRequest {
+            token: "abc".into(),
+            payload: BridgePayload::FactoryTool {
+                name: "run_stop".into(),
+                arguments: json!({ "run_id": "r1" }),
+            },
+        };
+        let s = serde_json::to_string(&req).unwrap();
+        assert!(s.contains("\"kind\":\"factory_tool\""), "{s}");
+        match serde_json::from_str::<BridgeRequest>(&s).unwrap().payload {
+            BridgePayload::FactoryTool { name, arguments } => {
+                assert_eq!(name, "run_stop");
+                assert_eq!(arguments["run_id"], "r1");
+            }
+            _ => panic!("expected factory_tool payload"),
+        }
+        let list = serde_json::to_string(&BridgePayload::FactoryToolList).unwrap();
+        assert_eq!(list, r#"{"kind":"factory_tool_list"}"#);
     }
 
     #[test]

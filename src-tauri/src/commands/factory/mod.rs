@@ -2,6 +2,7 @@
 //! `claudette::db::factory`; [`manage`] holds the management commands.
 //! Policy lives in `claudette::factory`.
 
+pub(crate) mod agent_tools;
 mod host;
 pub mod ipc;
 pub mod lead_ops;

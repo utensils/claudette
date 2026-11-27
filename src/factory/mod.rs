@@ -20,7 +20,9 @@
 //!   the lead's wake batch, for the desktop run orchestrator.
 //! - [`usage`]: spend and tokens by role and by task.
 //! - [`lead`]: ending a factory together with its lead run.
+//! - [`approval`]: whether the owner approved a task (D32).
 
+pub mod approval;
 pub mod briefs;
 mod error;
 pub mod journal;
