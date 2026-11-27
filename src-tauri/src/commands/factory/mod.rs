@@ -3,6 +3,7 @@
 //! Policy lives in `claudette::factory`.
 
 mod host;
+pub mod ipc;
 pub mod lead_ops;
 pub mod manage;
 pub mod orchestrator;

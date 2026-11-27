@@ -129,6 +129,12 @@ pub enum Action {
         /// Override the model for this turn (e.g. `opus`, `sonnet`).
         #[arg(long)]
         model: Option<String>,
+        /// Agent backend id for this turn (e.g. `anthropic`, `codex`,
+        /// `ollama`; Settings > Models lists them). Without `--model`, the
+        /// backend's default model is used. Omit to use the app's default
+        /// backend.
+        #[arg(long)]
+        backend: Option<String>,
         /// Run the agent in plan mode (read-only, must approve plan
         /// before any tool use). Pair: `--no-plan` forces off, useful
         /// when the workspace's GUI default is on.
@@ -352,6 +358,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             session,
             prompt,
             model,
+            backend,
             plan,
             no_plan,
             thinking,
@@ -370,6 +377,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                 session: &session,
                 content,
                 model,
+                backend,
                 plan,
                 no_plan,
                 thinking,
@@ -398,6 +406,7 @@ struct SendParamInput<'a> {
     session: &'a str,
     content: String,
     model: Option<String>,
+    backend: Option<String>,
     plan: bool,
     no_plan: bool,
     thinking: bool,
@@ -452,6 +461,9 @@ fn build_send_params(input: SendParamInput<'_>) -> serde_json::Value {
     });
     if let Some(m) = input.model {
         params["model"] = serde_json::json!(m);
+    }
+    if let Some(b) = input.backend {
+        params["backend_id"] = serde_json::json!(b);
     }
     // Tri-state booleans. `--plan` → Some(true), `--no-plan` →
     // Some(false), neither → None (omitted from the params object).
@@ -567,6 +579,7 @@ mod tests {
             session: "s1",
             content: "hello".into(),
             model: Some("sonnet".into()),
+            backend: Some("codex".into()),
             plan: true,
             no_plan: false,
             thinking: false,
@@ -583,6 +596,7 @@ mod tests {
         assert_eq!(params["session_id"], "s1");
         assert_eq!(params["content"], "hello");
         assert_eq!(params["model"], "sonnet");
+        assert_eq!(params["backend_id"], "codex");
         assert_eq!(params["plan_mode"], true);
         assert_eq!(params["thinking_enabled"], false);
         assert!(params.get("fast_mode").is_none());
