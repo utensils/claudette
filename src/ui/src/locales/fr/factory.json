@@ -47,7 +47,8 @@
     "spend": "dépensé",
     "spend_none": "—",
     "spend_estimated": "{{amount}} est.",
-    "capacity": "workers"
+    "capacity": "workers",
+    "wakes_held": "Lead arrêté par vous ; réveils suspendus jusqu'à ce que vous lui écriviez ou repreniez."
   },
   "blocked": {
     "not_active": "Le nouveau travail ne démarre pas : la fabrique est {{status}}.",
@@ -233,8 +234,8 @@
   },
   "dashboard": {
     "tiles_aria": "Indicateurs de la fabrique",
-    "tile_agents_one": "agent en cours, sur la limite de workers",
-    "tile_agents_other": "agents en cours, sur la limite de workers",
+    "tile_workers_one": "worker en cours, sur la limite de workers",
+    "tile_workers_other": "workers en cours, sur la limite de workers",
     "tile_done": "tâches terminées",
     "tile_spent": "dépensé",
     "tile_spent_estimated": "dépensé, dont {{amount}} estimé",

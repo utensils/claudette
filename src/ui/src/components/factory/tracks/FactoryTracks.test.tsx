@@ -123,6 +123,15 @@ describe("FactoryTracks", () => {
     expect(useAppStore.getState().selectedSessionIdByWorkspaceId["ws-live"]).toBe("s-live");
   });
 
+  it("does not call a queued run's workspace gone: it has none yet", async () => {
+    await render(
+      [makeTask("t1")],
+      [makeRun("q", "t1", { status: "queued", started_at: null, finished_at: null, workspace_id: null, chat_session_id: null })],
+    );
+    expect(segment("q").getAttribute("aria-label")).not.toContain("tracks.workspace_gone");
+    expect(segment("q").getAttribute("aria-disabled")).toBe("true");
+  });
+
   it("shows role, agent, duration, cost and outcome on hover", async () => {
     await render([makeTask("t1")], [makeRun("r1", "t1", { started_at: iso(90), finished_at: iso(60), status: "failed" })]);
     expect(container.querySelector('[role="tooltip"]')).toBeNull();

@@ -183,6 +183,10 @@
 
 .segmentText {
   display: block;
+  /* The role is in the tint, border and label. The category and warning
+     foregrounds are too light to read on their tints in light themes
+     (Rev and Merge measured about 2:1 and 1.5:1). */
+  color: var(--text-primary);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -191,28 +195,23 @@
 .segment_implement {
   background: var(--category-a-bg);
   border-color: var(--category-a-border);
-  color: var(--category-a-fg);
 }
 
 .segment_review {
   background: var(--category-b-bg);
   border-color: var(--category-b-border);
-  color: var(--category-b-fg);
   border-style: dashed;
 }
 
 .segment_merge_review {
   background: var(--category-c-bg);
   border-color: var(--category-c-border);
-  color: var(--category-c-fg);
   border-style: dashed;
 }
 
 .segment_fix {
   background: var(--accent-warning-bg);
   border-color: var(--accent-warning-border);
-  /* The warning foreground is too light on its tint in light themes. */
-  color: var(--text-primary);
 }
 
 .segment_lead {

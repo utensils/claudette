@@ -578,11 +578,16 @@ button.runChip:hover {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--divider);
   border-radius: var(--radius-sm);
-  background: var(--chat-input-bg);
+  /* Not the shorthand: it would wipe the global select chevron (theme.css). */
+  background-color: var(--chat-input-bg);
   color: var(--text-primary);
   font: inherit;
   font-size: var(--fs-sm);
   resize: vertical;
+}
+
+select.input {
+  padding-right: 26px;
 }
 
 .input:focus-visible {

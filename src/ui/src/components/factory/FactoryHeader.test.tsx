@@ -117,6 +117,13 @@ describe("FactoryHeader", () => {
     expect(container.querySelector('[role="status"]')).toBeNull();
   });
 
+  it("says the lead's wakes are held after the owner stopped it", async () => {
+    await render(makeSnapshot({}, { lead_wakes_held: true }));
+    expect(container.querySelector('[data-testid="wakes-held"]')?.textContent).toBe("header.wakes_held");
+    await render(makeSnapshot({}, { lead_wakes_held: false }));
+    expect(container.querySelector('[data-testid="wakes-held"]')).toBeNull();
+  });
+
   it("pauses an active factory and resumes a paused one, then refreshes", async () => {
     mocks.pauseFactory.mockResolvedValue(makeFactory("f1"));
     mocks.resumeFactory.mockResolvedValue(makeFactory("f1"));

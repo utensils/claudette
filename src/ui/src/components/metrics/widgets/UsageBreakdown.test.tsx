@@ -247,4 +247,22 @@ describe("UsageBreakdown", () => {
     expect(mocks.unlisten).toHaveBeenCalled();
     root = createRoot(container); // so afterEach can unmount
   });
+  it("draws each bar at a fixed height, scaled only in width", async () => {
+    // An SVG with a viewBox and height:auto grew taller with the panel's
+    // width (about 180 px tall on a wide window).
+    mocks.getUsageBreakdown.mockResolvedValue(
+      breakdown([row({}), row({ model: "sonnet", inputTokens: 250, outputTokens: 125 })]),
+    );
+    await mount();
+    const bars = [...container.querySelectorAll("[data-testid=usage-bar]")] as HTMLElement[];
+    expect(bars).toHaveLength(2);
+    for (const bar of bars) {
+      expect(bar.tagName).toBe("DIV");
+      expect(bar.querySelector("svg")).toBeNull();
+      expect(bar.getAttribute("role")).toBe("img");
+      expect(bar.getAttribute("aria-label")).toContain("metrics_usage_bar_aria");
+    }
+    expect(bars[0].style.width).toBe("100%");
+    expect(bars[1].style.width).toBe("25%");
+  });
 });

@@ -3,7 +3,6 @@ import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import metricsStyles from "../metrics.module.css";
 import styles from "./usageBreakdown.module.css";
-import { HBar } from "../primitives/HBar";
 import { formatTokens } from "../../chat/formatTokens";
 import { getUsageBreakdown } from "../../../services/tauri";
 import type { UsageBreakdownRow, UsageRange } from "../../../types/metrics";
@@ -166,13 +165,13 @@ export function UsageBreakdown() {
                     {row.cost !== null ? formatUsd(row.cost) : null}
                   </span>
                 </div>
-                <div style={{ width: `${pct}%`, minWidth: 4 }}>
-                  <HBar
-                    additions={Math.max(tokens, 1)}
-                    deletions={0}
-                    ariaLabel={t("metrics_usage_bar_aria", { tokens: tokenText })}
-                  />
-                </div>
+                <div
+                  className={styles.bar}
+                  data-testid="usage-bar"
+                  role="img"
+                  aria-label={t("metrics_usage_bar_aria", { tokens: tokenText })}
+                  style={{ width: `${pct}%` }}
+                />
                 <div className={styles.sub}>
                   <span>{t("metrics_usage_tokens", { tokens: tokenText })}</span>
                   <span>{t("metrics_usage_turns", { count: row.turns })}</span>

@@ -47,7 +47,8 @@
     "spend": "ausgegeben",
     "spend_none": "—",
     "spend_estimated": "{{amount}} gesch.",
-    "capacity": "Worker"
+    "capacity": "Worker",
+    "wakes_held": "Lead von dir gestoppt; Weckrufe angehalten, bis du dem Lead schreibst oder fortsetzt."
   },
   "blocked": {
     "not_active": "Neue Arbeit startet nicht: Die Fabrik ist {{status}}.",
@@ -233,8 +234,8 @@
   },
   "dashboard": {
     "tiles_aria": "Factory-Kennzahlen",
-    "tile_agents_one": "Agent läuft, von der Worker-Grenze",
-    "tile_agents_other": "Agenten laufen, von der Worker-Grenze",
+    "tile_workers_one": "Worker läuft, von der Worker-Grenze",
+    "tile_workers_other": "Worker laufen, von der Worker-Grenze",
     "tile_done": "Aufgaben erledigt",
     "tile_spent": "ausgegeben",
     "tile_spent_estimated": "ausgegeben, davon {{amount}} geschätzt",

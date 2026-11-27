@@ -132,6 +132,8 @@ export function FactoryTracks({ factoryId, visible }: FactoryTracksProps) {
               const width = Math.max(0.6, percentAt(seg.end, win) - left);
               const run = seg.run;
               const reachable = !!run.workspace_id && liveWorkspaces.has(run.workspace_id);
+              // A queued run has no workspace yet; only a recorded one can be gone.
+              const gone = !!run.workspace_id && !reachable;
               const description = describe(seg);
               const label = [
                 t(`tracks.role_short.${run.role_kind}`),
@@ -153,7 +155,7 @@ export function FactoryTracks({ factoryId, visible }: FactoryTracksProps) {
                   style={{ left: `${left}%`, width: `${width}%`, top: seg.lane * LANE_PX }}
                   data-run-id={run.id}
                   data-lane={seg.lane}
-                  aria-label={reachable ? description : `${description} · ${t("tracks.workspace_gone")}`}
+                  aria-label={gone ? `${description} · ${t("tracks.workspace_gone")}` : description}
                   aria-disabled={reachable ? undefined : true}
                   onClick={() => openRun(run)}
                   onMouseEnter={() => setHover(run.id)}

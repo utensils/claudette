@@ -27,7 +27,7 @@ vi.mock("../../../services/tauri", async (importOriginal) => {
 
 import { useAppStore } from "../../../stores/useAppStore";
 import type { FactoryInsights, FactoryUsage } from "../../../types/factory";
-import { makeFactory, makeRun, makeSnapshot, makeSummary, makeTask } from "../testFixtures";
+import { makeFactory, makeRun, makeRunSummary, makeSnapshot, makeSummary, makeTask } from "../testFixtures";
 import { FactoryDashboard } from "./FactoryDashboard";
 
 let root: Root;
@@ -146,6 +146,22 @@ describe("FactoryDashboard", () => {
     expect(text()).toContain("header.spend_none");
     expect(text()).toContain("dashboard.spend_unpriced");
     expect(text()).not.toContain("$0.00");
+  });
+
+  it("counts running workers against the worker limit, never the lead", async () => {
+    const snap = makeSnapshot({}, {
+      active_runs: [
+        makeRunSummary("lead", null, { role_kind: "lead", status: "running" }),
+        makeRunSummary("w", "t1", { role_kind: "implement", status: "running" }),
+      ],
+    });
+    snap.spend.active_workers = 1;
+    snap.spend.max_workers = 4;
+    mocks.getFactoryStatus.mockResolvedValue(snap);
+    await render();
+    const first = container.querySelector("ul[aria-label='dashboard.tiles_aria'] li")!.textContent;
+    expect(first).toContain("1 / 4");
+    expect(first).toContain('dashboard.tile_workers{"count":1}');
   });
 
   it("derives the tiles, marks the estimated part, and draws the budget line", async () => {
