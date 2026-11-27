@@ -32,5 +32,159 @@
   "risk": {
     "routine": "Rutinaria",
     "risky": "Arriesgada"
+  },
+  "loading": "Cargando…",
+  "common": {
+    "cancel": "Cancelar"
+  },
+  "header": {
+    "pause": "Pausar",
+    "resume": "Reanudar",
+    "stats_aria": "Resumen de la fábrica",
+    "agents_running_one": "agente en ejecución",
+    "agents_running_other": "agentes en ejecución",
+    "tasks_done": "hechas",
+    "spend": "gastado",
+    "spend_none": "—",
+    "spend_estimated": "{{amount}} est.",
+    "capacity": "workers"
+  },
+  "blocked": {
+    "not_active": "El trabajo nuevo no empieza: la fábrica está {{status}}.",
+    "at_capacity": "El trabajo nuevo espera: todos los puestos de worker están ocupados.",
+    "over_budget": "El trabajo nuevo no empieza: se alcanzó el presupuesto."
+  },
+  "tabs": {
+    "aria": "Vistas de la fábrica",
+    "board": "Tablero",
+    "chat": "Chat del lead"
+  },
+  "breadcrumb": {
+    "aria": "Fábrica",
+    "open_board": "Abrir el tablero de {{name}}"
+  },
+  "owner": {
+    "aria": "Acciones para ti",
+    "title_one": "{{count}} asunto te necesita",
+    "title_other": "{{count}} asuntos te necesitan",
+    "note_placeholder": "Nota (opcional)",
+    "note_aria": "Nota para: {{action}}",
+    "done": "Hecho",
+    "showing": "Mostrando {{shown}} de {{total}}"
+  },
+  "board": {
+    "load_error": "No se pudo cargar el tablero: {{message}}",
+    "retry": "Reintentar",
+    "new_task": "Nueva tarea",
+    "count_aria_one": "{{count}} tarea",
+    "count_aria_other": "{{count}} tareas",
+    "empty": "Aún no hay tareas. El lead las añadirá al planificar, o puedes añadir una al backlog tú mismo.",
+    "showing": "Mostrando las {{shown}} más recientes de {{total}}"
+  },
+  "new_task": {
+    "aria": "Nueva tarea",
+    "title": "Título",
+    "spec": "Especificación",
+    "acceptance": "Criterios de aceptación",
+    "acceptance_hint": "Uno por línea",
+    "risk": "Riesgo",
+    "add": "Añadir al backlog"
+  },
+  "card": {
+    "blocked": "Bloqueada",
+    "stalled": "Detenida",
+    "fix_rounds_one": "{{count}} ronda de correcciones",
+    "fix_rounds_other": "{{count}} rondas de correcciones",
+    "default_agent": "agente predeterminado",
+    "open_run": "Abrir esta sesión de {{role}}",
+    "pr": "PR #{{number}}",
+    "age": "{{age}}",
+    "move_up": "Subir {{title}}",
+    "move_down": "Bajar {{title}}"
+  },
+  "verdict": {
+    "approve": "Aprobado",
+    "changes_requested": "Cambios solicitados"
+  },
+  "run_chip": {
+    "queued": "en cola",
+    "running": "en ejecución",
+    "needs_attention": "te necesita",
+    "completed": "hecho",
+    "failed": "fallido",
+    "stopped": "detenido",
+    "timed_out": "tiempo agotado"
+  },
+  "report_status": {
+    "completed": "Completado",
+    "blocked": "Bloqueado",
+    "needs_decision": "Necesita una decisión"
+  },
+  "drawer": {
+    "aria": "Tarea: {{title}}",
+    "close": "Cerrar",
+    "edit": "Editar tarea",
+    "edit_aria": "Editar tarea",
+    "save": "Guardar",
+    "spec": "Especificación",
+    "acceptance": "Criterios de aceptación",
+    "out_of_scope": "Fuera de alcance",
+    "depends_on": "Depende de",
+    "hot_files": "Archivos críticos",
+    "hot_files_hint": "Una ruta por línea",
+    "none": "Ninguno",
+    "history": "Historial de ejecuciones",
+    "no_runs": "Aún no hay ejecuciones.",
+    "decisions": "Decisiones",
+    "no_decisions": "Ninguna decisión afecta a esta tarea."
+  },
+  "create": {
+    "menu": "Nueva fábrica",
+    "title": "Nueva fábrica",
+    "project": "Proyecto",
+    "name": "Nombre",
+    "name_hint": "Se muestra en la barra lateral y da nombre al espacio de trabajo del lead.",
+    "goal": "Objetivo",
+    "goal_hint": "Lo que debe entregar la fábrica. El lead lo lee primero.",
+    "tasks": "Tareas iniciales (opcional)",
+    "tasks_hint": "Un título de tarea por línea",
+    "workers": "Límite de workers",
+    "workers_hint": "Máximo de workers que se ejecutan a la vez.",
+    "budget": "Presupuesto en USD (opcional)",
+    "budget_hint": "El trabajo nuevo deja de empezar cuando el gasto lo alcanza.",
+    "permissions": "Permisos permanentes",
+    "permissions_hint": "Todos desactivados por defecto. Para lo que dejes desactivado, el lead te pregunta primero.",
+    "perm_push_branches": "Subir ramas",
+    "perm_push_branches_hint": "Subir las ramas de los workers al remoto.",
+    "perm_open_prs": "Abrir pull requests",
+    "perm_open_prs_hint": "Abrir un pull request por el trabajo terminado.",
+    "perm_mark_ready": "Marcar pull requests como listos",
+    "perm_mark_ready_hint": "Sacar los pull requests del estado de borrador.",
+    "perm_merge_after_approval": "Fusionar tras la aprobación",
+    "perm_merge_after_approval_hint": "Fusionar un pull request una vez que lo hayas aprobado.",
+    "recipe": "Receta",
+    "recipe_loading": "Cargando la receta…",
+    "recipe_error": "No se pudo cargar la receta: {{message}}",
+    "recipe_source_repo": "Del .claudette.json de este proyecto",
+    "recipe_source_template": "De tus plantillas de receta",
+    "recipe_source_default": "Valor predeterminado integrado",
+    "recipe_role": "{{role}}: {{agents}} · permiso {{permission}}",
+    "recipe_permission_default": "predeterminado",
+    "issues": "Corrige esto antes de crear la fábrica:",
+    "issue_duplicate_role_id": "Más de un rol se llama {{role}}.",
+    "issue_no_lead_role": "La receta no tiene rol lead.",
+    "issue_no_agents": "El rol {{role}} no tiene agentes.",
+    "issue_multiple_agents_on_non_review_role": "El rol {{role}} tiene {{count}} agentes; solo los roles de revisión pueden tener más de uno.",
+    "issue_missing_merge": "El rol de revisión {{role}} tiene varios agentes pero ningún paso de fusión.",
+    "issue_unknown_permission": "El rol {{role}} tiene un permiso desconocido: {{permission}}.",
+    "issue_unknown_builtin": "El rol {{role}} nombra una instrucción integrada desconocida: {{name}}.",
+    "issue_zero_timeout": "El rol {{role}} tiene un tiempo límite de 0 minutos.",
+    "issue_unknown": "La receta tiene un problema ({{issue}}).",
+    "error_name": "Ponle un nombre a la fábrica.",
+    "error_workers": "El límite de workers debe ser un número entero de 1 o más.",
+    "error_budget": "El presupuesto debe ser un número mayor que 0.",
+    "error_no_project": "Elige un proyecto.",
+    "submit": "Crear fábrica",
+    "creating": "Creando…"
   }
 }

@@ -1,15 +1,13 @@
 import type { StateCreator } from "zustand";
-import {
-  getFactory,
-  listFactories,
-  listFactoryRuns,
-  listFactoryTasks,
-} from "../../services/tauri";
+import { getFactory, getFactoryStatus, getFactoryUsage, listFactories, listFactoryRuns, listFactoryTasks } from "../../services/tauri";
+import { factoryErrorMessage } from "../../utils/factoryError";
 import type {
   Factory,
   FactoryRun,
+  FactoryStatusSnapshot,
   FactoryTask,
   FactoryUpdatedPayload,
+  FactoryUsage,
 } from "../../types/factory";
 import type { AppState } from "../useAppStore";
 
@@ -28,9 +26,36 @@ export interface FactorySlice {
    *  exists is dropped from every map. A response that lands after a newer
    *  load for the same factory was started is discarded. */
   loadFactory: (factoryId: string) => Promise<void>;
-  /** Hook point for the `factory-updated` Tauri event. */
+  /** Board snapshot per factory, from `get_factory_status`. */
+  statusByFactory: Record<string, FactoryStatusSnapshot>;
+  /** Spend and token totals per factory, from `get_factory_usage`. */
+  usageByFactory: Record<string, FactoryUsage>;
+  /** Error from the last snapshot or usage load per factory id. */
+  statusErrors: Record<string, string>;
+  /** UI-only: which tab a lead workspace shows. Never persisted; a factory
+   *  without an entry shows the board. */
+  factoryViewTab: Record<string, FactoryViewTab>;
+  setFactoryViewTab: (factoryId: string, tab: FactoryViewTab) => void;
+  /** Re-read one factory's board snapshot. A response that lands after a
+   *  newer request for the same factory was started is discarded. */
+  loadFactoryStatus: (factoryId: string) => Promise<void>;
+  /** Re-read one factory's usage totals, with the same stale-response rule. */
+  loadFactoryUsage: (factoryId: string) => Promise<void>;
+  /** Re-read everything the UI shows for one factory right now: the row,
+   *  tasks and runs (sidebar, drawer) plus, once the board has been opened,
+   *  the snapshot and usage. */
   handleFactoryUpdated: (payload: FactoryUpdatedPayload) => Promise<void>;
+  /** The `factory-updated` listener's entry point: coalesces bursts of
+   *  events per factory into one `handleFactoryUpdated` after
+   *  {@link FACTORY_REFRESH_DEBOUNCE_MS} of quiet. Factories do not delay
+   *  each other. */
+  scheduleFactoryRefresh: (payload: FactoryUpdatedPayload) => void;
 }
+
+export type FactoryViewTab = "board" | "chat";
+
+/** Quiet period before a burst of `factory-updated` events refreshes the UI. */
+export const FACTORY_REFRESH_DEBOUNCE_MS = 300;
 
 function without<T>(map: Record<string, T>, key: string): Record<string, T> {
   if (!(key in map)) return map;
@@ -39,15 +64,16 @@ function without<T>(map: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
+const message = factoryErrorMessage;
 
 export const createFactorySlice: StateCreator<AppState, [], [], FactorySlice> = (
   set,
   get,
 ) => {
   const requests = new Map<string, symbol>();
+  const statusRequests = new Map<string, symbol>();
+  const usageRequests = new Map<string, symbol>();
+  const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let listRequest: symbol | null = null;
   // Every write `loadFactory` makes to `factories` gets a sequence number,
   // so a list snapshot taken before that write cannot undo it.
@@ -60,6 +86,49 @@ export const createFactorySlice: StateCreator<AppState, [], [], FactorySlice> = 
     runsByFactory: {},
     factoriesError: null,
     factoryErrors: {},
+    statusByFactory: {},
+    usageByFactory: {},
+    statusErrors: {},
+    factoryViewTab: {},
+
+    setFactoryViewTab: (factoryId, tab) =>
+      set((s) => ({ factoryViewTab: { ...s.factoryViewTab, [factoryId]: tab } })),
+
+    loadFactoryStatus: async (factoryId) => {
+      const token = Symbol();
+      statusRequests.set(factoryId, token);
+      try {
+        const snapshot = await getFactoryStatus(factoryId);
+        if (statusRequests.get(factoryId) !== token) return;
+        set((s) => ({
+          statusByFactory: { ...s.statusByFactory, [factoryId]: snapshot },
+          statusErrors: without(s.statusErrors, factoryId),
+        }));
+      } catch (err) {
+        if (statusRequests.get(factoryId) === token) {
+          set((s) => ({
+            statusErrors: { ...s.statusErrors, [factoryId]: message(err) },
+          }));
+        }
+      } finally {
+        if (statusRequests.get(factoryId) === token) statusRequests.delete(factoryId);
+      }
+    },
+
+    loadFactoryUsage: async (factoryId) => {
+      const token = Symbol();
+      usageRequests.set(factoryId, token);
+      try {
+        const usage = await getFactoryUsage(factoryId);
+        if (usageRequests.get(factoryId) !== token) return;
+        set((s) => ({ usageByFactory: { ...s.usageByFactory, [factoryId]: usage } }));
+      } catch {
+        // Spend is secondary: the snapshot carries its own total, so a
+        // failed usage read keeps the previous figures instead of an error.
+      } finally {
+        if (usageRequests.get(factoryId) === token) usageRequests.delete(factoryId);
+      }
+    },
 
     loadFactories: async () => {
       const token = Symbol();
@@ -106,6 +175,9 @@ export const createFactorySlice: StateCreator<AppState, [], [], FactorySlice> = 
             tasksByFactory: without(s.tasksByFactory, factoryId),
             runsByFactory: without(s.runsByFactory, factoryId),
             factoryErrors: without(s.factoryErrors, factoryId),
+            statusByFactory: without(s.statusByFactory, factoryId),
+            usageByFactory: without(s.usageByFactory, factoryId),
+            statusErrors: without(s.statusErrors, factoryId),
           }));
           return;
         }
@@ -133,6 +205,27 @@ export const createFactorySlice: StateCreator<AppState, [], [], FactorySlice> = 
       }
     },
 
-    handleFactoryUpdated: (payload) => get().loadFactory(payload.factory_id),
+    handleFactoryUpdated: async (payload) => {
+      const id = payload.factory_id;
+      const state = get();
+      const work: Promise<void>[] = [state.loadFactory(id)];
+      if (id in state.statusByFactory || id in state.statusErrors) {
+        work.push(state.loadFactoryStatus(id), state.loadFactoryUsage(id));
+      }
+      await Promise.all(work);
+    },
+
+    scheduleFactoryRefresh: (payload) => {
+      const id = payload.factory_id;
+      const pending = refreshTimers.get(id);
+      if (pending !== undefined) clearTimeout(pending);
+      refreshTimers.set(
+        id,
+        setTimeout(() => {
+          refreshTimers.delete(id);
+          void get().handleFactoryUpdated(payload);
+        }, FACTORY_REFRESH_DEBOUNCE_MS),
+      );
+    },
   };
 };

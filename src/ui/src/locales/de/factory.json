@@ -32,5 +32,159 @@
   "risk": {
     "routine": "Routine",
     "risky": "Riskant"
+  },
+  "loading": "Wird geladen…",
+  "common": {
+    "cancel": "Abbrechen"
+  },
+  "header": {
+    "pause": "Pausieren",
+    "resume": "Fortsetzen",
+    "stats_aria": "Zusammenfassung der Fabrik",
+    "agents_running_one": "Agent läuft",
+    "agents_running_other": "Agenten laufen",
+    "tasks_done": "erledigt",
+    "spend": "ausgegeben",
+    "spend_none": "—",
+    "spend_estimated": "{{amount}} gesch.",
+    "capacity": "Worker"
+  },
+  "blocked": {
+    "not_active": "Neue Arbeit startet nicht: Die Fabrik ist {{status}}.",
+    "at_capacity": "Neue Arbeit wartet: Alle Worker-Plätze sind belegt.",
+    "over_budget": "Neue Arbeit startet nicht: Das Budget ist erreicht."
+  },
+  "tabs": {
+    "aria": "Ansichten der Fabrik",
+    "board": "Board",
+    "chat": "Lead-Chat"
+  },
+  "breadcrumb": {
+    "aria": "Fabrik",
+    "open_board": "Board von {{name}} öffnen"
+  },
+  "owner": {
+    "aria": "Aufgaben für dich",
+    "title_one": "{{count}} Sache braucht dich",
+    "title_other": "{{count}} Sachen brauchen dich",
+    "note_placeholder": "Notiz (optional)",
+    "note_aria": "Notiz zu: {{action}}",
+    "done": "Erledigt",
+    "showing": "{{shown}} von {{total}} angezeigt"
+  },
+  "board": {
+    "load_error": "Das Board konnte nicht geladen werden: {{message}}",
+    "retry": "Erneut versuchen",
+    "new_task": "Neue Aufgabe",
+    "count_aria_one": "{{count}} Aufgabe",
+    "count_aria_other": "{{count}} Aufgaben",
+    "empty": "Noch keine Aufgaben. Der Lead fügt beim Planen Aufgaben hinzu, oder du legst selbst eine im Backlog an.",
+    "showing": "Die neuesten {{shown}} von {{total}} werden angezeigt"
+  },
+  "new_task": {
+    "aria": "Neue Aufgabe",
+    "title": "Titel",
+    "spec": "Spezifikation",
+    "acceptance": "Akzeptanzkriterien",
+    "acceptance_hint": "Eines pro Zeile",
+    "risk": "Risiko",
+    "add": "Zum Backlog hinzufügen"
+  },
+  "card": {
+    "blocked": "Blockiert",
+    "stalled": "Steht still",
+    "fix_rounds_one": "{{count}} Korrekturrunde",
+    "fix_rounds_other": "{{count}} Korrekturrunden",
+    "default_agent": "Standard-Agent",
+    "open_run": "Diese {{role}}-Sitzung öffnen",
+    "pr": "PR #{{number}}",
+    "age": "{{age}}",
+    "move_up": "{{title}} nach oben",
+    "move_down": "{{title}} nach unten"
+  },
+  "verdict": {
+    "approve": "Genehmigt",
+    "changes_requested": "Änderungen angefordert"
+  },
+  "run_chip": {
+    "queued": "in Warteschlange",
+    "running": "läuft",
+    "needs_attention": "braucht dich",
+    "completed": "fertig",
+    "failed": "fehlgeschlagen",
+    "stopped": "gestoppt",
+    "timed_out": "Zeitüberschreitung"
+  },
+  "report_status": {
+    "completed": "Abgeschlossen",
+    "blocked": "Blockiert",
+    "needs_decision": "Braucht eine Entscheidung"
+  },
+  "drawer": {
+    "aria": "Aufgabe: {{title}}",
+    "close": "Schließen",
+    "edit": "Aufgabe bearbeiten",
+    "edit_aria": "Aufgabe bearbeiten",
+    "save": "Speichern",
+    "spec": "Spezifikation",
+    "acceptance": "Akzeptanzkriterien",
+    "out_of_scope": "Nicht im Umfang",
+    "depends_on": "Hängt ab von",
+    "hot_files": "Konfliktdateien",
+    "hot_files_hint": "Ein Pfad pro Zeile",
+    "none": "Keine",
+    "history": "Verlauf der Läufe",
+    "no_runs": "Noch keine Läufe.",
+    "decisions": "Entscheidungen",
+    "no_decisions": "Keine Entscheidung betrifft diese Aufgabe."
+  },
+  "create": {
+    "menu": "Neue Fabrik",
+    "title": "Neue Fabrik",
+    "project": "Projekt",
+    "name": "Name",
+    "name_hint": "Wird in der Seitenleiste angezeigt und benennt den Lead-Workspace.",
+    "goal": "Ziel",
+    "goal_hint": "Was die Fabrik liefern soll. Der Lead liest das zuerst.",
+    "tasks": "Erste Aufgaben (optional)",
+    "tasks_hint": "Ein Aufgabentitel pro Zeile",
+    "workers": "Worker-Limit",
+    "workers_hint": "Höchstzahl gleichzeitig laufender Worker.",
+    "budget": "Budget in USD (optional)",
+    "budget_hint": "Neue Arbeit startet nicht mehr, sobald die Ausgaben das Budget erreichen.",
+    "permissions": "Dauerhafte Berechtigungen",
+    "permissions_hint": "Standardmäßig alle aus. Bei allem, was du auslässt, fragt der Lead zuerst dich.",
+    "perm_push_branches": "Branches pushen",
+    "perm_push_branches_hint": "Worker-Branches zum Remote pushen.",
+    "perm_open_prs": "Pull Requests öffnen",
+    "perm_open_prs_hint": "Für fertige Arbeit einen Pull Request öffnen.",
+    "perm_mark_ready": "Pull Requests als bereit markieren",
+    "perm_mark_ready_hint": "Pull Requests aus dem Entwurfsstatus nehmen.",
+    "perm_merge_after_approval": "Nach Freigabe mergen",
+    "perm_merge_after_approval_hint": "Einen Pull Request mergen, sobald du ihn freigegeben hast.",
+    "recipe": "Rezept",
+    "recipe_loading": "Rezept wird geladen…",
+    "recipe_error": "Das Rezept konnte nicht geladen werden: {{message}}",
+    "recipe_source_repo": "Aus der .claudette.json dieses Projekts",
+    "recipe_source_template": "Aus deinen Rezeptvorlagen",
+    "recipe_source_default": "Eingebaute Vorgabe",
+    "recipe_role": "{{role}}: {{agents}} · Berechtigung {{permission}}",
+    "recipe_permission_default": "Standard",
+    "issues": "Behebe diese Probleme, bevor du die Fabrik erstellst:",
+    "issue_duplicate_role_id": "Mehr als eine Rolle heißt {{role}}.",
+    "issue_no_lead_role": "Das Rezept hat keine Lead-Rolle.",
+    "issue_no_agents": "Die Rolle {{role}} hat keine Agenten.",
+    "issue_multiple_agents_on_non_review_role": "Die Rolle {{role}} hat {{count}} Agenten; nur Review-Rollen dürfen mehr als einen haben.",
+    "issue_missing_merge": "Die Review-Rolle {{role}} hat mehrere Agenten, aber keinen Merge-Schritt.",
+    "issue_unknown_permission": "Die Rolle {{role}} hat eine unbekannte Berechtigung: {{permission}}.",
+    "issue_unknown_builtin": "Die Rolle {{role}} nennt eine unbekannte eingebaute Anweisung: {{name}}.",
+    "issue_zero_timeout": "Die Rolle {{role}} hat ein Zeitlimit von 0 Minuten.",
+    "issue_unknown": "Das Rezept hat ein Problem ({{issue}}).",
+    "error_name": "Gib der Fabrik einen Namen.",
+    "error_workers": "Das Worker-Limit muss eine ganze Zahl ab 1 sein.",
+    "error_budget": "Das Budget muss eine Zahl über 0 sein.",
+    "error_no_project": "Wähle ein Projekt.",
+    "submit": "Fabrik erstellen",
+    "creating": "Wird erstellt…"
   }
 }

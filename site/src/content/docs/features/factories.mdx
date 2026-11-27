@@ -27,6 +27,33 @@ A factory is one unit in the sidebar. The lead workspace is the parent row, show
 - **Ordering.** Workers are not drag-reordered. A factory drags as one unit, by its lead workspace. When the sidebar groups by status, the factory sits in the section of its most urgent member (needs you, then running, then idle).
 - **Keyboard.** The jump-to-project shortcuts skip workers inside a collapsed factory.
 
+## The board
+
+Selecting a factory's lead workspace opens its **board**. The header has two tabs: **Board** (the default) and **Lead chat**, which is the ordinary chat with the lead. Switching tabs keeps the chat running; the choice is not remembered after a restart. A worker's workspace keeps its normal view, with a one-line breadcrumb above the chat (`factory › task`); the factory name takes you back to the board.
+
+**Header.** The factory's name and status (active, paused, completed, archived), how many agents are running, tasks done out of total, spend, and worker capacity (running workers out of the limit). Spend shows a dash until something is priced, and "est." when part of it is an estimate. **Pause** stops new work from starting and **Resume** lets it start again. When new work is not starting, a line under the header says why: the factory is not active, every worker slot is in use, or the budget has been reached.
+
+**Owner actions.** Things only you can do, such as approving a pull request or deciding something, stay pinned above the columns. Each has a **Done** button and an optional note. The strip is hidden when nothing is open.
+
+**Columns.** Backlog, In flight, In review, Awaiting approval and Done, each with a count. A card shows the task title, then as they apply: a **Blocked** marker with the reason, **Risky**, **Stalled** (in flight or in review with nobody working on it), the number of fix rounds, the latest review verdict, one chip per active agent (role, backend and model, and whether it is running, queued or needs you), the pull request link, and how long ago the task last changed. Click an agent chip to open that agent's workspace and session. The Done column lists the newest 50 tasks and says how many there are in all.
+
+- **Cards do not move between columns.** The lead moves them. You decide the order of the backlog: drag a backlog card, or focus its title and press Alt+Up or Alt+Down, or use the arrow buttons on the card.
+- **New task** in the Backlog column opens a short form: title, spec, acceptance criteria (one per line) and risk.
+- **Details.** Click a card to open a side panel with the spec, acceptance criteria, what is out of scope, dependencies, hot files, each run's outcome with the summary from its report, and the decisions that touch the task. Backlog tasks can be edited there; tasks in other stages are read-only. A finished task stays openable after its workspace is archived. Press Escape to close the panel.
+- **Empty and error states.** A new factory with no tasks says so and still offers **New task**. If the board cannot be loaded, the error is shown with a **Retry** button.
+
+## Creating a factory from the app
+
+Choose **New factory** from a project's context menu (right-click the project in the sidebar), or run **New factory** from the command palette. The dialog asks for:
+
+- **Name** and **goal.** The name appears in the sidebar and names the lead workspace.
+- **Initial tasks** (optional), one title per line. They land in the backlog.
+- **Worker limit** and **budget** (optional). New work stops starting when spend reaches the budget.
+- **Standing permissions**, all off by default: push branches, open pull requests, mark pull requests ready, and merge after approval. For anything left off, the lead asks you first.
+- **Recipe**, shown read-only: where it came from (the project's `.claudette.json`, your recipe templates, or the built-in default) and each role with its agents and permission. If the recipe has problems, they are listed and **Create factory** stays disabled until they are fixed.
+
+Creating the factory opens its lead workspace on the board. Errors from the backend, such as a project that needs required inputs, appear in the dialog.
+
 ## Tasks and stages
 
 Each task is a card on the factory's board. The lead moves cards through these stages:

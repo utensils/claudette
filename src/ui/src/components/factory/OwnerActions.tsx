@@ -1,0 +1,73 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useAppStore } from "../../stores/useAppStore";
+import { completeFactoryOwnerAction } from "../../services/tauri";
+import { factoryErrorMessage } from "../../utils/factoryError";
+import type { EventLine } from "../../types/factory";
+import styles from "./FactoryView.module.css";
+
+interface OwnerActionsProps {
+  factoryId: string;
+  actions: EventLine[];
+  total: number;
+}
+
+/** Things only the owner can do, pinned above the columns. Renders nothing when there are none. */
+export function OwnerActions({ factoryId, actions, total }: OwnerActionsProps) {
+  const { t } = useTranslation("factory");
+  const [notes, setNotes] = useState<Record<number, string>>({});
+  const [busy, setBusy] = useState<number | null>(null);
+  const [errors, setErrors] = useState<Record<number, string>>({});
+
+  if (actions.length === 0) return null;
+
+  const done = async (action: EventLine) => {
+    setBusy(action.event_id);
+    setErrors((e) => ({ ...e, [action.event_id]: "" }));
+    try {
+      const note = notes[action.event_id]?.trim();
+      await completeFactoryOwnerAction(factoryId, action.event_id, note ? note : null);
+      await useAppStore.getState().handleFactoryUpdated({ factory_id: factoryId });
+    } catch (err) {
+      setErrors((e) => ({ ...e, [action.event_id]: factoryErrorMessage(err) }));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className={styles.ownerStrip} aria-label={t("owner.aria")}>
+      <h3 className={styles.ownerTitle}>{t("owner.title", { count: total })}</h3>
+      <ul className={styles.ownerList}>
+        {actions.map((action) => (
+          <li key={action.event_id} className={styles.ownerItem}>
+            <span className={styles.ownerText}>{action.summary}</span>
+            <input
+              className={styles.noteInput}
+              value={notes[action.event_id] ?? ""}
+              onChange={(e) => setNotes((n) => ({ ...n, [action.event_id]: e.target.value }))}
+              placeholder={t("owner.note_placeholder")}
+              aria-label={t("owner.note_aria", { action: action.summary })}
+            />
+            <button
+              type="button"
+              className={styles.btn}
+              disabled={busy === action.event_id}
+              onClick={() => void done(action)}
+            >
+              {t("owner.done")}
+            </button>
+            {errors[action.event_id] && (
+              <span className={styles.inlineError} role="alert">
+                {errors[action.event_id]}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {total > actions.length && (
+        <p className={styles.columnNote}>{t("owner.showing", { shown: actions.length, total })}</p>
+      )}
+    </section>
+  );
+}

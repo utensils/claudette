@@ -65,6 +65,21 @@ function makeContext(overrides: Partial<CommandContext> = {}): CommandContext {
   };
 }
 
+describe("buildCommands — new factory", () => {
+  it("opens the create-factory modal for the current project, or without one", () => {
+    const withRepo = makeContext({ currentRepoId: "repo-1" });
+    buildCommands(withRepo).find((c) => c.id === "new-factory")!.execute();
+    expect(withRepo.openModal).toHaveBeenCalledWith("createFactory", { repoId: "repo-1" });
+    expect(withRepo.close).toHaveBeenCalled();
+
+    const withoutRepo = makeContext();
+    const cmd = buildCommands(withoutRepo).find((c) => c.id === "new-factory")!;
+    expect(cmd.category).toBe("workspace");
+    cmd.execute();
+    expect(withoutRepo.openModal).toHaveBeenCalledWith("createFactory", {});
+  });
+});
+
 describe("buildCommands — zoom commands", () => {
   const ctx = makeContext();
   const cmds = buildCommands(ctx);
