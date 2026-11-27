@@ -573,3 +573,38 @@ fn a_review_run_this_build_cannot_parse_still_caps_its_session() {
     assert!(info.active_run.is_none(), "the list read skips the row");
     assert_eq!(info.level_cap(Some("full")), Some("review"));
 }
+
+#[test]
+fn only_a_bounded_https_pr_url_becomes_the_tasks_link() {
+    assert!(is_acceptable_pr_url("https://github.com/o/r/pull/1"));
+    for bad in [
+        "http://github.com/o/r/pull/1",
+        "javascript:alert(1)",
+        "https://",
+        "https:///etc/passwd",
+        "https://github.com/o/r/pull/1 extra",
+        "https://github.com/o/r/pull/1\n",
+    ] {
+        assert!(!is_acceptable_pr_url(bad), "{bad:?}");
+    }
+    let long = format!("https://github.com/{}", "a".repeat(MAX_PR_URL_CHARS));
+    assert!(!is_acceptable_pr_url(&long));
+
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let run = running(&db, &f, &t, RoleKind::Implement);
+    let settled = submit_report(
+        &db,
+        &run,
+        worker_report("done", Some("javascript:alert(1)")),
+    )
+    .unwrap();
+    assert!(settled.newly_settled);
+    assert_eq!(
+        settled.run.report.as_ref().unwrap()["prUrl"],
+        "javascript:alert(1)"
+    );
+    let task = get_task(&db, &t.id).unwrap();
+    assert_eq!(task.pr_url, None);
+    assert_eq!(events_of(&db, &f, PR_URL_REJECTED), 1);
+}

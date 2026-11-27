@@ -12,7 +12,9 @@ use claudette::db::Database;
 use claudette::model::{AgentStatus, Workspace, WorkspaceStatus};
 use claudette::slash_commands::SlashCommand;
 
-use super::{CreatedWorkspace, FactoryHost, FactoryRuntime, Host, SendSpec, SessionLiveness};
+use super::{
+    BackendCheck, CreatedWorkspace, FactoryHost, FactoryRuntime, Host, SendSpec, SessionLiveness,
+};
 
 /// One thing the orchestrator asked the host to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +33,9 @@ pub(crate) enum Call {
         spec: SendSpec,
     },
     Stop {
+        session: String,
+    },
+    Archive {
         session: String,
     },
 }
@@ -64,6 +69,14 @@ pub(crate) struct FakeHost {
     /// stands in for the turn end the stop causes.
     pub on_stop: Mutex<Option<Hook>>,
     pub skills: Mutex<Vec<SlashCommand>>,
+    /// Backend ids that are not usable (a definite cause).
+    pub unavailable: Mutex<HashSet<String>>,
+    /// Backend ids whose check fails transiently.
+    pub backend_errors: Mutex<HashSet<String>>,
+    /// Backend ids whose sends fail (sign-in, quota).
+    pub send_fails_for: Mutex<HashSet<String>>,
+    /// Session creation fails for a tab whose name contains this.
+    pub fail_session_named: Mutex<Option<String>>,
 }
 
 impl FakeHost {
@@ -85,6 +98,10 @@ impl FakeHost {
             on_send: Mutex::default(),
             on_stop: Mutex::default(),
             skills: Mutex::default(),
+            unavailable: Mutex::default(),
+            backend_errors: Mutex::default(),
+            send_fails_for: Mutex::default(),
+            fail_session_named: Mutex::default(),
         });
         let _ = host.me.set(Arc::downgrade(&host));
         host
@@ -229,7 +246,14 @@ impl FactoryHost for FakeHost {
             workspace_id: workspace_id.into(),
             name: name.into(),
         });
-        if self.fails("create_session") {
+        if self.fails("create_session")
+            || self
+                .fail_session_named
+                .lock()
+                .unwrap()
+                .as_deref()
+                .is_some_and(|n| name.contains(n))
+        {
             return Err("no sessions today".into());
         }
         let db = Database::open(&self.db_path).map_err(|e| e.to_string())?;
@@ -258,7 +282,12 @@ impl FactoryHost for FakeHost {
         }
         let delay = *self.send_delay.lock().unwrap();
         tokio::time::sleep(delay).await;
-        if self.fails("send") {
+        if self.fails("send")
+            || spec
+                .backend_id
+                .as_ref()
+                .is_some_and(|b| self.send_fails_for.lock().unwrap().contains(b))
+        {
             return Err("backend unreachable".into());
         }
         // The turn is running now.
@@ -284,6 +313,14 @@ impl FactoryHost for FakeHost {
         Ok(())
     }
 
+    async fn archive_session(&self, chat_session_id: &str) -> Result<(), String> {
+        self.calls.lock().unwrap().push(Call::Archive {
+            session: chat_session_id.into(),
+        });
+        self.live.lock().unwrap().remove(chat_session_id);
+        Ok(())
+    }
+
     async fn live_sessions(&self) -> HashMap<String, SessionLiveness> {
         self.live.lock().unwrap().clone()
     }
@@ -294,5 +331,16 @@ impl FactoryHost for FakeHost {
 
     fn emit_factory_updated(&self, factory_id: &str) {
         self.updated.lock().unwrap().push(factory_id.to_string());
+    }
+
+    async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck {
+        let id = agent.backend_id.clone().unwrap_or_default();
+        if self.unavailable.lock().unwrap().contains(&id) {
+            BackendCheck::Unavailable(format!("Unknown backend `{id}`"))
+        } else if self.backend_errors.lock().unwrap().contains(&id) {
+            BackendCheck::Error(format!("model discovery for `{id}` timed out"))
+        } else {
+            BackendCheck::Usable
+        }
     }
 }

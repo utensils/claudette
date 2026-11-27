@@ -82,6 +82,9 @@ pub(crate) fn enqueue_with(host: &Host, factory_id: &str) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(host.runtime().wake_debounce).await;
         slot.scheduled.store(false, Ordering::SeqCst);
+        // Every settle enqueues a wake, so this is where a review group whose
+        // last member just settled resolves (and its merge run starts).
+        super::review::resolve_groups_with(&host, &factory_id).await;
         if let Err(e) = deliver_with(&host, &factory_id).await {
             tracing::warn!(
                 target: "claudette::factory",

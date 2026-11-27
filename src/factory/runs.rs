@@ -188,6 +188,12 @@ pub fn stage_rule(
 /// also opens one owner action (`data.event = "budget_reached"`) if none is
 /// open.
 pub fn plan_run(db: &Database, req: PlanRun) -> Result<FactoryRun> {
+    plan_run_as(db, req, uuid::Uuid::new_v4().to_string())
+}
+
+/// [`plan_run`] with the run id chosen by the caller (a review group names
+/// its members before planning them). The id must be new.
+pub fn plan_run_as(db: &Database, req: PlanRun, run_id: String) -> Result<FactoryRun> {
     let role_kind = req.role_kind;
     if req.role_id.trim().is_empty() {
         return Err(FactoryError::Invalid("role_id is empty".into()));
@@ -238,7 +244,7 @@ pub fn plan_run(db: &Database, req: PlanRun) -> Result<FactoryRun> {
             req.case_insensitive_paths,
         )?;
         let run = FactoryRun {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: run_id,
             factory_id: factory.id.clone(),
             task_id: req.task_id,
             role: req.role_id,

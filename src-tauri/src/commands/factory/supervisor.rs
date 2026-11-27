@@ -41,6 +41,11 @@ pub(crate) fn start(app: &AppHandle) {
 
 /// The work done once at launch.
 pub(crate) async fn startup(host: &Host, now: DateTime<Utc>) {
+    // Once, over every factory: a group whose last member settled before a
+    // restart merges now, and one left open when its factory ended resolves
+    // without a merge. Members the reconcile below settles enqueue a wake,
+    // which resolves their group.
+    super::review::resolve_all_groups(host, true).await;
     if !has_open_factories(host) {
         return;
     }
@@ -56,6 +61,7 @@ pub(crate) async fn tick(host: &Host, now: DateTime<Utc>) {
     log(time_out_overdue(host, now).await, "deadline check");
     log(sync_attention(host).await, "attention sync");
     log(reconcile_now(host, now).await, "reconcile");
+    super::review::resolve_all_groups(host, false).await;
     log(retrigger_wakes(host), "wake re-trigger");
 }
 

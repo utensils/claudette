@@ -3,7 +3,7 @@
 //! wake cursor, and the events a wake reports. Each write is one IMMEDIATE
 //! transaction, so two callers racing on the same key write one event.
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use super::{EVENT_COLUMNS, RUN_COLUMNS, collect_known, insert_event_in, read_event, read_run};
 use crate::db::{Database, retry_on_busy};
@@ -17,9 +17,15 @@ impl Database {
         &self,
         chat_session_id: &str,
     ) -> rusqlite::Result<bool> {
+        // Also a session a reviewer left when its send failed and it moved
+        // to a fallback (D36): that tab was sent the review prompt.
         self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM factory_runs
-               WHERE chat_session_id = ?1 AND role_kind IN ('review', 'merge_review'))",
+               WHERE chat_session_id = ?1 AND role_kind IN ('review', 'merge_review'))
+             OR EXISTS(SELECT 1 FROM factory_events
+               WHERE kind = 'note'
+                 AND json_extract(data_json, '$.event') = 'fallback_used'
+                 AND json_extract(data_json, '$.abandoned_session') = ?1)",
             [chat_session_id],
             |r| r.get(0),
         )
@@ -175,4 +181,197 @@ impl Database {
             stmt.query_map(params![factory_id, after_id, keys, limit], read_event)?,
         )
     }
+
+    /// Write a `note` tagged `data.event = event_key` against `run_id` (a
+    /// run or review-group id) with `data` merged in, unless a note tagged
+    /// `event_key` or any of `blocked_by` exists for `run_id` (checked in the
+    /// same transaction). Returns the new event, or `None`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_factory_note_once_with(
+        &self,
+        factory_id: &str,
+        task_id: Option<&str>,
+        run_id: &str,
+        event_key: &str,
+        blocked_by: &[&str],
+        body: &str,
+        data: &serde_json::Value,
+    ) -> rusqlite::Result<Option<FactoryEvent>> {
+        let mut keys = vec![event_key];
+        keys.extend_from_slice(blocked_by);
+        let keys = serde_json::Value::from(keys).to_string();
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM factory_events
+                   WHERE run_id = ?1 AND kind = 'note'
+                     AND json_extract(data_json, '$.event') IN (SELECT value FROM json_each(?2)))",
+                params![run_id, keys],
+                |r| r.get(0),
+            )?;
+            if exists {
+                return Ok(None);
+            }
+            let event = insert_event_in(
+                &tx,
+                factory_id,
+                task_id,
+                Some(run_id),
+                FactoryEventKind::Note,
+                body,
+                Some(&with_event(data, event_key, run_id)),
+            )?;
+            tx.commit()?;
+            Ok(Some(event))
+        })
+    }
+
+    /// Insert a `note` on this connection with no transaction of its own:
+    /// for a caller already inside one (a `plan_factory_run` closure), so
+    /// the note commits or rolls back with it.
+    pub(crate) fn insert_factory_note_in_open_tx(
+        &self,
+        factory_id: &str,
+        task_id: Option<&str>,
+        run_id: &str,
+        event_key: &str,
+        body: &str,
+        data: &serde_json::Value,
+    ) -> rusqlite::Result<FactoryEvent> {
+        insert_event_in(
+            &self.conn,
+            factory_id,
+            task_id,
+            Some(run_id),
+            FactoryEventKind::Note,
+            body,
+            Some(&with_event(data, event_key, run_id)),
+        )
+    }
+
+    /// A factory's `note` events tagged with any of `event_keys`, oldest
+    /// first: one read.
+    pub(crate) fn list_factory_notes_any(
+        &self,
+        factory_id: &str,
+        event_keys: &[&str],
+    ) -> rusqlite::Result<Vec<FactoryEvent>> {
+        let keys = serde_json::Value::from(event_keys.to_vec()).to_string();
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {EVENT_COLUMNS} FROM factory_events
+              WHERE factory_id = ?1 AND kind = 'note'
+                AND json_extract(data_json, '$.event') IN (SELECT value FROM json_each(?2))
+              ORDER BY id"
+        ))?;
+        collect_known(
+            "factory_events",
+            stmt.query_map(params![factory_id, keys], read_event)?,
+        )
+    }
+
+    /// Seal a review group with a `note` tagged `seal_key`, unless the task
+    /// already has an open group: one sealed with no `resolved_key` note,
+    /// and either no `merging_key` note or one whose merge run is still
+    /// unsettled. One transaction. Returns `false` when refused.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn seal_review_group_checked(
+        &self,
+        factory_id: &str,
+        task_id: &str,
+        group_id: &str,
+        keys: (&str, &str, &str),
+        body: &str,
+        data: &serde_json::Value,
+    ) -> rusqlite::Result<bool> {
+        let (seal_key, merging_key, resolved_key) = keys;
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let open: bool = tx.query_row(
+                "SELECT EXISTS(
+                   SELECT 1 FROM factory_events s
+                    WHERE s.factory_id = ?1 AND s.task_id = ?2 AND s.kind = 'note'
+                      AND json_extract(s.data_json, '$.event') = ?3
+                      AND NOT EXISTS (
+                        SELECT 1 FROM factory_events r
+                         WHERE r.run_id = s.run_id AND r.kind = 'note'
+                           AND json_extract(r.data_json, '$.event') = ?5)
+                      AND NOT EXISTS (
+                        SELECT 1 FROM factory_events m
+                          JOIN factory_runs mr
+                            ON mr.id = json_extract(m.data_json, '$.merge_run_id')
+                         WHERE m.run_id = s.run_id AND m.kind = 'note'
+                           AND json_extract(m.data_json, '$.event') = ?4
+                           AND mr.status NOT IN ('queued', 'running', 'needs_attention')))",
+                params![factory_id, task_id, seal_key, merging_key, resolved_key],
+                |r| r.get(0),
+            )?;
+            if open {
+                return Ok(false);
+            }
+            insert_event_in(
+                &tx,
+                factory_id,
+                Some(task_id),
+                Some(group_id),
+                FactoryEventKind::Note,
+                body,
+                Some(&with_event(data, seal_key, group_id)),
+            )?;
+            tx.commit()?;
+            Ok(true)
+        })
+    }
+
+    /// Move an unsettled run to another session and agent (a reviewer
+    /// retried on its fallback). Returns the run, or `None` if it settled.
+    pub(crate) fn rebind_factory_run(
+        &self,
+        run_id: &str,
+        chat_session_id: &str,
+        backend_id: Option<&str>,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> rusqlite::Result<Option<FactoryRun>> {
+        self.conn
+            .query_row(
+                &format!(
+                    "UPDATE factory_runs
+                        SET chat_session_id = ?2, backend_id = ?3, model = ?4, effort = ?5
+                      WHERE id = ?1 AND status IN ('queued', 'running', 'needs_attention')
+                      RETURNING {RUN_COLUMNS}"
+                ),
+                params![run_id, chat_session_id, backend_id, model, effort],
+                read_run,
+            )
+            .optional()
+    }
+
+    /// A factory's `note` events tagged `event_key`, oldest first.
+    pub(crate) fn list_factory_notes(
+        &self,
+        factory_id: &str,
+        event_key: &str,
+    ) -> rusqlite::Result<Vec<FactoryEvent>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {EVENT_COLUMNS} FROM factory_events
+              WHERE factory_id = ?1 AND kind = 'note'
+                AND json_extract(data_json, '$.event') = ?2
+              ORDER BY id"
+        ))?;
+        collect_known(
+            "factory_events",
+            stmt.query_map(params![factory_id, event_key], read_event)?,
+        )
+    }
+}
+
+/// `data` (an object, or nothing) with `event` and `run_id` set.
+fn with_event(data: &serde_json::Value, event_key: &str, run_id: &str) -> serde_json::Value {
+    let mut out = match data {
+        serde_json::Value::Object(map) => map.clone(),
+        _ => serde_json::Map::new(),
+    };
+    out.insert("event".into(), event_key.into());
+    out.insert("run_id".into(), run_id.into());
+    serde_json::Value::Object(out)
 }
