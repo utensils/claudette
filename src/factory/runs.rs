@@ -581,6 +581,11 @@ fn reconcile_one(
     if live.spawning_run_ids.contains(&observed.id) {
         return Ok(None);
     }
+    // A lead run lives as long as its factory (D22/D23): only completing or
+    // archiving the factory settles it, never a missing session.
+    if observed.role_kind == RoleKind::Lead {
+        return Ok(None);
+    }
     let why = match observed.status {
         RunStatus::Queued => {
             // An unparseable stamp is treated as old: fail closed.
@@ -1791,6 +1796,22 @@ mod tests {
         // Once it leaves the set, the same dead session is reconciled.
         snapshot.spawning_run_ids.clear();
         assert_eq!(reconcile(&db, &snapshot, later).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reconcile_never_settles_a_lead_run() {
+        let (db, f) = db_with_factory();
+        let lead = plan_ok(&db, &f, None, RoleKind::Lead);
+        mark_running(&db, &lead.id, "lead", "lead-session").unwrap();
+        let queued_lead = plan_ok(&db, &f, None, RoleKind::Lead);
+        let started = db.get_factory_run(&lead.id).unwrap().unwrap();
+        let later = parse_time(started.started_at.as_deref().unwrap()).unwrap()
+            + chrono::Duration::hours(2);
+        // Its session is not live and the queued one is long past the grace.
+        assert!(reconcile(&db, &live(&[], later), later).unwrap().is_empty());
+        let status = |id: &str| db.get_factory_run(id).unwrap().unwrap().status;
+        assert_eq!(status(&lead.id), RunStatus::Running);
+        assert_eq!(status(&queued_lead.id), RunStatus::Queued);
     }
 
     #[test]

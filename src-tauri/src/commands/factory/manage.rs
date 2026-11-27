@@ -101,7 +101,7 @@ fn open_db(path: &Path) -> CmdResult<Database> {
     Database::open(path).map_err(|e| FactoryError::from(e).into())
 }
 
-fn emit_updated(app: &AppHandle, factory_id: &str) {
+pub(super) fn emit_updated(app: &AppHandle, factory_id: &str) {
     let _ = app.emit(
         FACTORY_UPDATED_EVENT,
         FactoryUpdatedPayload {
@@ -264,6 +264,9 @@ pub(crate) trait FactoryHost {
     fn end_create(&self, repository_id: &str);
     /// Announce that a factory changed (`factory-updated`).
     fn factory_updated(&self, factory_id: &str);
+    /// Schedule delivery of the factory's pending lead wake (T6b's
+    /// `wake::enqueue`): items held while it was paused go out on resume.
+    fn wake_lead(&self, factory_id: &str);
     /// Fault injection for tests; the app never fails here.
     fn checkpoint(&self, _step: CreateStep) -> Result<(), String> {
         Ok(())
@@ -826,6 +829,10 @@ impl FactoryHost for TauriHost<'_> {
     fn factory_updated(&self, factory_id: &str) {
         emit_updated(self.app, factory_id);
     }
+
+    fn wake_lead(&self, factory_id: &str) {
+        super::wake::enqueue(self.app, factory_id);
+    }
 }
 
 /// How a factory archives a worker workspace: unattended, so the
@@ -880,6 +887,7 @@ pub(crate) fn resume_factory_with<H: FactoryHost>(
 ) -> CmdResult<Factory> {
     let factory = state::resume_factory(&open_db(host.db_path())?, factory_id)?;
     host.factory_updated(factory_id);
+    host.wake_lead(factory_id);
     Ok(factory)
 }
 

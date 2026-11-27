@@ -1,0 +1,575 @@
+use std::sync::{Arc, Barrier};
+
+use super::*;
+use crate::factory::runs::{mark_running, plan_run, settle_run};
+use crate::factory::state::get_task;
+use crate::factory::test_support::*;
+
+fn worker_report(summary: &str, pr_url: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "status": "completed",
+        "prUrl": pr_url,
+        "branch": "factory/t",
+        "checks": [],
+        "decisions": [],
+        "unverified": [],
+        "summary": summary,
+    })
+}
+
+/// An implement run for `task`, running in its own worker workspace
+/// (`w1`..`w3` by the task's position in the factory).
+fn running(db: &Database, f: &Factory, task: &FactoryTask, kind: RoleKind) -> FactoryRun {
+    let run = plan_ok(db, f, Some(task), kind);
+    let position = db
+        .list_factory_tasks(&f.id)
+        .unwrap()
+        .iter()
+        .position(|t| t.id == task.id)
+        .unwrap();
+    let ws = format!("w{}", position + 1);
+    mark_running(db, &run.id, &ws, &format!("s-{}", run.id)).unwrap()
+}
+
+fn events_of(db: &Database, f: &Factory, key: &str) -> usize {
+    db.list_factory_events(&f.id)
+        .unwrap()
+        .iter()
+        .filter(|e| note_key(e) == Some(key))
+        .count()
+}
+
+// ----- turn ends -----
+
+#[test]
+fn a_turn_end_maps_to_one_action_per_case() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let queued = plan_ok(&db, &f, Some(&t), RoleKind::Implement);
+    let run = mark_running(&db, &queued.id, "w1", "s1").unwrap();
+    let lead = plan_ok(&db, &f, None, RoleKind::Lead);
+    let ok = TurnEnd {
+        completed_ok: true,
+        ..Default::default()
+    };
+    let act = |r: Option<&FactoryRun>, end: TurnEnd| decide_turn_end(r, end);
+
+    assert_eq!(act(None, ok).action, TurnEndAction::Ignore);
+    assert_eq!(act(Some(&queued), ok).action, TurnEndAction::Ignore);
+    // A lead run is never settled at a turn end, however it ended (D23).
+    for end in [
+        ok,
+        TurnEnd::default(),
+        TurnEnd {
+            stopped_by_user: true,
+            ..ok
+        },
+    ] {
+        assert_eq!(act(Some(&lead), end).action, TurnEndAction::WakeLead);
+    }
+    assert_eq!(act(Some(&run), ok).action, TurnEndAction::RemindOrSettle);
+    assert_eq!(
+        act(Some(&run), TurnEnd::default()).action,
+        TurnEndAction::SettleFailed
+    );
+    let stopped = TurnEnd {
+        stopped_by_user: true,
+        ..ok
+    };
+    assert_eq!(
+        act(Some(&run), stopped).action,
+        TurnEndAction::SettleStopped
+    );
+    let waiting = TurnEnd {
+        needs_attention: true,
+        ..ok
+    };
+    assert_eq!(
+        act(Some(&run), waiting).action,
+        TurnEndAction::MarkAttention
+    );
+    assert!(!act(Some(&run), ok).clear_attention);
+
+    let flagged = set_attention(&db, &run.id, true).unwrap().unwrap();
+    assert_eq!(act(Some(&flagged), waiting).action, TurnEndAction::Ignore);
+    let resumed = act(Some(&flagged), ok);
+    assert!(resumed.clear_attention);
+    assert_eq!(resumed.action, TurnEndAction::RemindOrSettle);
+}
+
+#[test]
+fn turn_end_outcomes_store_the_right_status() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    for (action, status, error) in [
+        (
+            TurnEndAction::SettleStopped,
+            RunStatus::Stopped,
+            Some(STOPPED_BY_USER),
+        ),
+        (
+            TurnEndAction::SettleFailed,
+            RunStatus::Failed,
+            Some(TURN_ERROR),
+        ),
+        (
+            TurnEndAction::RemindOrSettle,
+            RunStatus::Failed,
+            Some(runs::MISSING_REPORT),
+        ),
+    ] {
+        let run = running(&db, &f, &t, RoleKind::Implement);
+        let settled = settle_run(&db, &run.id, turn_end_outcome(action).unwrap()).unwrap();
+        assert_eq!(settled.run.status, status);
+        assert_eq!(settled.run.error.as_deref(), error);
+    }
+    assert_eq!(turn_end_outcome(TurnEndAction::WakeLead), None);
+}
+
+#[test]
+fn the_reminder_is_claimed_once_per_run_even_after_a_restart() {
+    let (_dir, path, f) = file_db_with_factory();
+    let db = open(&path);
+    let t = add_task(&db, &f, "t");
+    let run = running(&db, &f, &t, RoleKind::Implement);
+    assert!(!reminder_sent(&db, &run.id).unwrap());
+    assert!(claim_reminder(&db, &run).unwrap());
+    assert!(!claim_reminder(&db, &run).unwrap());
+    // A fresh connection (the app restarted) sees the claim.
+    let after_restart = open(&path);
+    assert!(reminder_sent(&after_restart, &run.id).unwrap());
+    assert!(!claim_reminder(&after_restart, &run).unwrap());
+    assert_eq!(events_of(&db, &f, REPORT_REMINDER), 1);
+    // Another run gets its own reminder.
+    let other = running(&db, &f, &add_task(&db, &f, "u"), RoleKind::Implement);
+    assert!(claim_reminder(&db, &other).unwrap());
+}
+
+#[test]
+fn racing_reminder_claims_have_one_winner() {
+    for _ in 0..5 {
+        let (_dir, path, f) = file_db_with_factory();
+        let db = open(&path);
+        let t = add_task(&db, &f, "t");
+        let run = running(&db, &f, &t, RoleKind::Implement);
+        let barrier = Arc::new(Barrier::new(2));
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let (path, run, barrier) = (path.clone(), run.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    let db = open(&path);
+                    barrier.wait();
+                    claim_reminder(&db, &run).unwrap()
+                })
+            })
+            .collect();
+        let wins = handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .filter(|won| *won)
+            .count();
+        assert_eq!(wins, 1);
+        assert_eq!(events_of(&db, &f, REPORT_REMINDER), 1);
+    }
+}
+
+#[test]
+fn the_reminder_names_the_kinds_report_shape() {
+    assert!(reminder_prompt(RoleKind::Implement).contains("report_submit"));
+    assert!(
+        reminder_prompt(RoleKind::Implement)
+            .contains(super::super::briefs::WORKER_REPORT_INSTRUCTIONS)
+    );
+    assert!(
+        reminder_prompt(RoleKind::Review)
+            .contains(super::super::briefs::REVIEWER_REPORT_INSTRUCTIONS)
+    );
+}
+
+// ----- attention -----
+
+#[test]
+fn attention_changes_write_one_note_each() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let run = running(&db, &f, &t, RoleKind::Implement);
+    assert!(set_attention(&db, &run.id, true).unwrap().is_some());
+    assert!(set_attention(&db, &run.id, true).unwrap().is_none());
+    assert_eq!(events_of(&db, &f, RUN_NEEDS_ATTENTION), 1);
+    assert!(set_attention(&db, &run.id, false).unwrap().is_some());
+    assert!(set_attention(&db, &run.id, false).unwrap().is_none());
+    assert_eq!(events_of(&db, &f, RUN_ATTENTION_CLEARED), 1);
+    assert_eq!(
+        runs::get_run(&db, &run.id).unwrap().status,
+        RunStatus::Running
+    );
+}
+
+// ----- wake -----
+
+#[test]
+fn a_wake_batch_lists_settles_and_attention_since_the_cursor_and_skips_the_lead() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "Add login");
+    let lead = plan_ok(&db, &f, None, RoleKind::Lead);
+    let run = running(&db, &f, &t, RoleKind::Implement);
+    set_attention(&db, &run.id, true).unwrap();
+    let long = "word ".repeat(100);
+    settle_run(
+        &db,
+        &run.id,
+        RunOutcome::Completed {
+            report: Some(worker_report(&long, None)),
+        },
+    )
+    .unwrap();
+    settle_run(&db, &lead.id, RunOutcome::Completed { report: None }).unwrap();
+
+    let batch = pending_wake(&db, &f.id).unwrap().unwrap();
+    assert_eq!(batch.items.len(), 2, "{batch:?}");
+    assert_eq!(batch.items[0].outcome, "needs attention");
+    assert_eq!(batch.items[1].outcome, "completed (completed)");
+    assert_eq!(batch.items[1].task_title, "Add login");
+    let summary = batch.items[1].summary.as_deref().unwrap();
+    assert_eq!(summary.chars().count(), WAKE_SUMMARY_CHARS + 1);
+    assert!(summary.ends_with('…'));
+    // The cursor covers the lead's settle too, though it is not listed.
+    let newest = db.list_factory_events(&f.id).unwrap().last().unwrap().id;
+    assert_eq!(batch.through_event_id, newest);
+
+    let message = format_wake_message(&batch);
+    assert_eq!(message.lines().count(), 1 + 2 + 1);
+    assert!(message.contains(&format!("run {} · implement · Add login", run.id)));
+    assert!(message.ends_with(WAKE_FOOTER));
+
+    assert!(advance_wake(&db, &batch).unwrap());
+    assert!(!advance_wake(&db, &batch).unwrap(), "the cursor moves once");
+    assert_eq!(pending_wake(&db, &f.id).unwrap(), None);
+
+    // Something new after the cursor is pending again, alone.
+    let next = running(&db, &f, &add_task(&db, &f, "u"), RoleKind::Implement);
+    settle_run(&db, &next.id, RunOutcome::TimedOut).unwrap();
+    let batch = pending_wake(&db, &f.id).unwrap().unwrap();
+    assert_eq!(batch.items.len(), 1);
+    assert_eq!(batch.items[0].outcome, "timed out");
+}
+
+#[test]
+fn an_older_cursor_never_moves_the_cursor_back() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let run = running(&db, &f, &t, RoleKind::Implement);
+    settle_run(&db, &run.id, RunOutcome::TimedOut).unwrap();
+    let old = pending_wake(&db, &f.id).unwrap().unwrap();
+    let other = running(&db, &f, &add_task(&db, &f, "u"), RoleKind::Implement);
+    settle_run(&db, &other.id, RunOutcome::TimedOut).unwrap();
+    let new = pending_wake(&db, &f.id).unwrap().unwrap();
+    assert!(advance_wake(&db, &new).unwrap());
+    assert!(!advance_wake(&db, &old).unwrap());
+    assert_eq!(pending_wake(&db, &f.id).unwrap(), None);
+}
+
+#[test]
+fn only_an_active_factory_with_a_lead_session_is_woken() {
+    let (_db, mut f) = db_with_factory();
+    f.lead_session_id = Some("lead-session".into());
+    assert!(wake_allowed(&f));
+    for status in [
+        FactoryStatus::Paused,
+        FactoryStatus::Completed,
+        FactoryStatus::Archived,
+    ] {
+        f.status = status;
+        assert!(!wake_allowed(&f));
+    }
+    f.status = FactoryStatus::Active;
+    f.lead_session_id = None;
+    assert!(!wake_allowed(&f));
+}
+
+// ----- reports -----
+
+#[test]
+fn an_invalid_report_is_refused_without_settling_and_a_valid_one_links_the_pr() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let run = running(&db, &f, &t, RoleKind::Implement);
+
+    let bad = serde_json::json!({ "status": "completed" });
+    let err = submit_report(&db, &run, bad).unwrap_err();
+    assert_eq!(err.code(), "invalid_report");
+    let huge = worker_report(&"x".repeat(runs::MAX_REPORT_BYTES), None);
+    assert_eq!(
+        submit_report(&db, &run, huge).unwrap_err().code(),
+        "invalid"
+    );
+    assert_eq!(
+        runs::get_run(&db, &run.id).unwrap().status,
+        RunStatus::Running
+    );
+
+    let url = "https://github.com/o/r/pull/42";
+    let settled = submit_report(&db, &run, worker_report("done", Some(url))).unwrap();
+    assert!(settled.newly_settled);
+    assert_eq!(settled.run.status, RunStatus::Completed);
+    let task = get_task(&db, &t.id).unwrap();
+    assert_eq!(task.pr_url.as_deref(), Some(url));
+    assert_eq!(task.pr_number, Some(42));
+
+    // A second submission changes nothing.
+    let again = submit_report(&db, &run, worker_report("again", None)).unwrap();
+    assert!(!again.newly_settled);
+    let settles = db
+        .list_factory_events(&f.id)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == FactoryEventKind::RunSettled)
+        .count();
+    assert_eq!(settles, 1);
+}
+
+#[test]
+fn racing_report_submissions_settle_once() {
+    for _ in 0..5 {
+        let (_dir, path, f) = file_db_with_factory();
+        let db = open(&path);
+        let t = add_task(&db, &f, "t");
+        let run = running(&db, &f, &t, RoleKind::Implement);
+        let barrier = Arc::new(Barrier::new(2));
+        let handles: Vec<_> = (0..2)
+            .map(|i| {
+                let (path, run, barrier) = (path.clone(), run.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    let db = open(&path);
+                    barrier.wait();
+                    submit_report(&db, &run, worker_report(&format!("r{i}"), None))
+                        .unwrap()
+                        .newly_settled
+                })
+            })
+            .collect();
+        let wins = handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .filter(|w| *w)
+            .count();
+        assert_eq!(wins, 1);
+        assert_eq!(pending_wake(&db, &f.id).unwrap().unwrap().items.len(), 1);
+    }
+}
+
+#[test]
+fn the_lead_submits_no_report() {
+    let (db, f) = db_with_factory();
+    let lead = plan_ok(&db, &f, None, RoleKind::Lead);
+    let err = submit_report(&db, &lead, worker_report("x", None)).unwrap_err();
+    assert_eq!(err.code(), "invalid");
+}
+
+// ----- guards -----
+
+#[test]
+fn a_review_waits_for_the_tasks_worker_run_to_settle() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let run = running(&db, &f, &t, RoleKind::Implement);
+    // The core alone would plan it.
+    let mut req = plan(&f, Some(&t), RoleKind::Review);
+    req.permission = Some("review".into());
+    let err = plan_run_guarded(&db, req.clone()).unwrap_err();
+    assert_eq!(err.code(), "task_has_active_run");
+    settle_run(&db, &run.id, RunOutcome::TimedOut).unwrap();
+    assert_eq!(
+        plan_run_guarded(&db, req).unwrap().role_kind,
+        RoleKind::Review
+    );
+}
+
+#[test]
+fn pr_numbers_come_from_pull_urls_only() {
+    assert_eq!(pr_number_from_url("https://github.com/o/r/pull/7"), Some(7));
+    assert_eq!(
+        pr_number_from_url("https://github.com/o/r/pull/7/"),
+        Some(7)
+    );
+    assert_eq!(
+        pr_number_from_url("https://github.com/o/r/pull/7#x"),
+        Some(7)
+    );
+    assert_eq!(pr_number_from_url("https://github.com/o/r/issues/7"), None);
+    assert_eq!(pr_number_from_url("not a url"), None);
+}
+
+#[test]
+fn the_session_lookup_a_turn_end_makes_uses_the_session_index() {
+    let (db, _f) = db_with_factory();
+    let plan: Vec<String> = db
+        .conn()
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT id FROM factory_runs
+             WHERE chat_session_id = ?1 AND status IN ('queued', 'running', 'needs_attention')
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        )
+        .unwrap()
+        .query_map(["s"], |r| r.get::<_, String>(3))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert!(
+        plan.iter().any(|l| l.contains("idx_factory_runs_session")),
+        "{plan:?}"
+    );
+}
+
+// ----- fix round -----
+
+#[test]
+fn a_reviewer_session_is_capped_at_review_for_every_send() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let worker = running(&db, &f, &t, RoleKind::Implement);
+    settle_run(&db, &worker.id, RunOutcome::TimedOut).unwrap();
+    let mut req = plan(&f, Some(&t), RoleKind::Review);
+    req.permission = Some("full".into());
+    let review = plan_run(&db, req).unwrap();
+    mark_running(&db, &review.id, "w1", "review-session").unwrap();
+
+    let info = session_info(&db, "review-session").unwrap();
+    assert!(info.reviewer);
+    assert_eq!(
+        info.active_run.as_ref().map(|r| r.id.as_str()),
+        Some(review.id.as_str())
+    );
+    for requested in [
+        None,
+        Some("full"),
+        Some("standard"),
+        Some("review"),
+        Some("bogus"),
+    ] {
+        assert_eq!(info.level_cap(requested), Some("review"), "{requested:?}");
+    }
+    assert_eq!(info.level_cap(Some("readonly")), Some("readonly"));
+    // Still capped after the review settles: the owner may keep typing there.
+    settle_run(&db, &review.id, RunOutcome::TimedOut).unwrap();
+    let settled = session_info(&db, "review-session").unwrap();
+    assert!(settled.active_run.is_none());
+    assert_eq!(settled.level_cap(Some("full")), Some("review"));
+
+    // A worker session and an ordinary session are left alone.
+    let worker_info = session_info(&db, &format!("s-{}", worker.id)).unwrap();
+    assert!(!worker_info.reviewer);
+    assert_eq!(worker_info.level_cap(Some("full")), None);
+    assert_eq!(
+        session_info(&db, "plain").unwrap(),
+        SessionFactoryInfo::default()
+    );
+}
+
+#[test]
+fn review_roles_never_run_above_review() {
+    for kind in [RoleKind::Review, RoleKind::MergeReview] {
+        for level in ["full", "standard", "review", "", "nonsense"] {
+            assert_eq!(clamp_role_level(kind, level), "review", "{kind} {level}");
+        }
+        assert_eq!(clamp_role_level(kind, "readonly"), "readonly");
+    }
+    assert_eq!(
+        clamp_role_level(RoleKind::Implement, "standard"),
+        "standard"
+    );
+    assert_eq!(clamp_role_level(RoleKind::Fix, ""), "full");
+}
+
+#[test]
+fn wake_lines_are_one_line_and_short_and_batches_are_capped() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, &format!("Title\nwith a break {}", "t".repeat(300)));
+    let run = running(&db, &f, &t, RoleKind::Implement);
+    let error = format!("first line\nsecond line\n{}", "e".repeat(3000));
+    settle_run(&db, &run.id, RunOutcome::Failed { error }).unwrap();
+    let batch = pending_wake(&db, &f.id).unwrap().unwrap();
+    let item = &batch.items[0];
+    assert!(!item.outcome.contains('\n') && !item.task_title.contains('\n'));
+    assert!(item.outcome.starts_with("failed: first line second line"));
+    assert_eq!(
+        item.outcome.chars().count(),
+        "failed: ".len() + WAKE_OUTCOME_CHARS + 1
+    );
+    assert_eq!(item.task_title.chars().count(), WAKE_TITLE_CHARS + 1);
+    let message = format_wake_message(&batch);
+    assert_eq!(message.lines().count(), 3);
+    advance_wake(&db, &batch).unwrap();
+
+    // 25 more events: the first message lists 20, the next 5.
+    // Attention notes on a worker run stand in for 25 reportable events.
+    let w = running(&db, &f, &add_task(&db, &f, "w"), RoleKind::Implement);
+    for i in 0..25 {
+        set_attention(&db, &w.id, i % 2 == 0).unwrap();
+    }
+    let first = pending_wake(&db, &f.id).unwrap().unwrap();
+    assert_eq!(first.items.len(), WAKE_BATCH_LIMIT as usize);
+    advance_wake(&db, &first).unwrap();
+    assert_eq!(pending_wake(&db, &f.id).unwrap().unwrap().items.len(), 5);
+}
+
+#[test]
+fn a_failed_pr_link_does_not_fail_the_submission() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let mut run = running(&db, &f, &t, RoleKind::Implement);
+    run.task_id = Some("no-such-task".into());
+    let settled = submit_report(
+        &db,
+        &run,
+        worker_report("done", Some("https://github.com/o/r/pull/3")),
+    )
+    .unwrap();
+    assert!(settled.newly_settled);
+    assert_eq!(settled.run.status, RunStatus::Completed);
+}
+
+#[test]
+fn an_unusable_workspace_is_released_only_when_nothing_runs() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let run = running(&db, &f, &t, RoleKind::Implement);
+    let err = release_unusable_workspace(&db, &t.id).unwrap_err();
+    assert_eq!(err.code(), "task_has_active_run");
+    settle_run(&db, &run.id, RunOutcome::TimedOut).unwrap();
+    let task = release_unusable_workspace(&db, &t.id).unwrap();
+    assert_eq!(task.workspace_id, None);
+}
+
+#[test]
+fn a_missing_lead_session_opens_one_owner_action() {
+    let (db, f) = db_with_factory();
+    assert!(report_lead_session_missing(&db, &f).unwrap());
+    assert!(!report_lead_session_missing(&db, &f).unwrap());
+    assert_eq!(
+        crate::factory::journal::list_open_owner_actions(&db, &f.id)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_review_run_this_build_cannot_parse_still_caps_its_session() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let worker = running(&db, &f, &t, RoleKind::Implement);
+    settle_run(&db, &worker.id, RunOutcome::TimedOut).unwrap();
+    let review = plan_run(&db, plan(&f, Some(&t), RoleKind::Review)).unwrap();
+    mark_running(&db, &review.id, "w1", "review-session").unwrap();
+    // A newer build wrote a status this build does not know.
+    db.conn()
+        .execute(
+            "UPDATE factory_runs SET status = 'paused_by_future' WHERE id = ?1",
+            [review.id.as_str()],
+        )
+        .unwrap();
+    let info = session_info(&db, "review-session").unwrap();
+    assert!(info.active_run.is_none(), "the list read skips the row");
+    assert_eq!(info.level_cap(Some("full")), Some("review"));
+}

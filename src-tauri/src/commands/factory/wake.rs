@@ -1,2 +1,196 @@
-//! Waking the lead session when runs settle, hit a deadline or need
-//! attention. Added by later tasks.
+//! Waking the lead. After a run settles or its attention changes, the lead
+//! gets ONE short message the next time it is idle, listing everything
+//! since the last wake. What is pending comes from the event log
+//! (`claudette::factory::orchestration::pending_wake`), so nothing is lost
+//! across a restart; this module only decides when to deliver.
+//!
+//! - [`enqueue`] schedules a delivery after the debounce (3 s). Triggers
+//!   during the debounce share it.
+//! - Delivery runs under a per-factory lock, reads the batch, and sends it
+//!   only if the factory is active and the lead session is free: not
+//!   mid-turn and not waiting on a question. Background tasks the lead left
+//!   running do not count. Then it moves the cursor.
+//! - A lead session that no longer exists opens one owner action and is
+//!   then skipped quietly.
+//! - A busy lead is not queued for: the lead's own turn end calls
+//!   [`enqueue`] again, and the supervisor re-triggers pending wakes every
+//!   30 s. Sending into a busy session is avoided because a new send denies
+//!   a pending question and, without a persistent process, stops the turn.
+//! - A paused, completed or archived factory keeps its items pending.
+//!   `resume_factory` callers (T6a) call [`enqueue`]; the supervisor tick
+//!   also picks them up.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use tauri::AppHandle;
+
+use claudette::factory::orchestration as orch;
+use claudette::factory::recipe;
+use claudette::factory::runs;
+use claudette::factory::state as fstate;
+use claudette::model::{RoleKind, SessionStatus};
+
+use super::host::{Host, SendSpec, TauriHost};
+use super::orchestrator::{
+    OrchResult, OrchestratorError, codes, db_ok, open, permission_for, send_spec, send_spec_for_run,
+};
+
+/// One factory's delivery state.
+#[derive(Default)]
+pub(crate) struct WakeSlot {
+    /// A delivery is scheduled and has not started yet.
+    scheduled: AtomicBool,
+    /// Held while delivering, so two deliveries never overlap.
+    delivering: tokio::sync::Mutex<()>,
+}
+
+#[derive(Default)]
+pub(crate) struct WakeSlots {
+    slots: Mutex<HashMap<String, Arc<WakeSlot>>>,
+}
+
+impl WakeSlots {
+    fn slot(&self, factory_id: &str) -> Arc<WakeSlot> {
+        self.slots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(factory_id.to_string())
+            .or_default()
+            .clone()
+    }
+}
+
+/// Schedule delivery of the factory's pending wake. Safe to call from any
+/// async context, as often as you like.
+// Entry point for the MCP tools (T10), IPC/CLI (T9) and resume_factory (T6a).
+#[allow(dead_code)]
+pub(crate) fn enqueue(app: &AppHandle, factory_id: &str) {
+    enqueue_with(&TauriHost::for_app(app), factory_id);
+}
+
+pub(crate) fn enqueue_with(host: &Host, factory_id: &str) {
+    let slot = host.runtime().wake.slot(factory_id);
+    if slot.scheduled.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let host = host.clone();
+    let factory_id = factory_id.to_string();
+    // Not `tokio::spawn`: callers include plain threads (a report submitted
+    // from a blocking IPC handler) with no runtime of their own.
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(host.runtime().wake_debounce).await;
+        slot.scheduled.store(false, Ordering::SeqCst);
+        if let Err(e) = deliver_with(&host, &factory_id).await {
+            tracing::warn!(
+                target: "claudette::factory",
+                factory_id = %factory_id,
+                error = %e,
+                "lead wake not delivered; it stays pending"
+            );
+        }
+    });
+}
+
+/// What one delivery attempt did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Delivery {
+    /// The message went out and the cursor moved.
+    Sent,
+    /// Nothing pending (or only lead events, which move the cursor).
+    Nothing,
+    /// Items are pending but the factory is not active or has no lead
+    /// session.
+    NotAllowed,
+    /// Items are pending but the lead is mid-turn or waiting on a person.
+    LeadBusy,
+    /// Items are pending but the lead's session no longer exists. One owner
+    /// action says so; later attempts stay quiet.
+    LeadMissing,
+}
+
+/// Deliver the pending wake now, if the lead is idle. Serialized per
+/// factory; the cursor makes a second delivery of the same batch a no-op.
+pub(crate) async fn deliver_with(host: &Host, factory_id: &str) -> OrchResult<Delivery> {
+    let slot = host.runtime().wake.slot(factory_id);
+    let _delivering = slot.delivering.lock().await;
+    let (factory, batch, spec) = {
+        let db = open(host)?;
+        let factory = fstate::get_factory(&db, factory_id)?;
+        let Some(batch) = orch::pending_wake(&db, factory_id)? else {
+            return Ok(Delivery::Nothing);
+        };
+        if batch.items.is_empty() {
+            orch::advance_wake(&db, &batch)?;
+            return Ok(Delivery::Nothing);
+        }
+        if !orch::wake_allowed(&factory) {
+            return Ok(Delivery::NotAllowed);
+        }
+        let lead_session_open = factory
+            .lead_session_id
+            .as_deref()
+            .map(|s| db_ok(db.get_chat_session(s)))
+            .transpose()?
+            .flatten()
+            .is_some_and(|s| s.status == SessionStatus::Active);
+        if !lead_session_open {
+            if orch::report_lead_session_missing(&db, &factory)? {
+                host.emit_factory_updated(factory_id);
+            }
+            return Ok(Delivery::LeadMissing);
+        }
+        let spec = lead_send_spec(&db, &factory)?;
+        (factory, batch, spec)
+    };
+    let lead_session = factory.lead_session_id.clone().unwrap_or_default();
+    // Background tasks do not hold the wake back: a lead's watcher may never
+    // end. Only a running turn or a pending question does.
+    if host
+        .session(&lead_session)
+        .await
+        .is_some_and(|s| !s.accepts_wake())
+    {
+        return Ok(Delivery::LeadBusy);
+    }
+    let message = orch::format_wake_message(&batch);
+    host.send_prompt(&lead_session, &message, &spec)
+        .await
+        .map_err(|e| OrchestratorError::new(codes::SEND_FAILED, e))?;
+    orch::advance_wake(&open(host)?, &batch)?;
+    host.emit_factory_updated(factory_id);
+    Ok(Delivery::Sent)
+}
+
+/// The lead's send settings: from its unsettled lead run, else the recipe's
+/// lead role, at `full` unless the run says otherwise.
+fn lead_send_spec(
+    db: &claudette::db::Database,
+    factory: &claudette::model::Factory,
+) -> OrchResult<SendSpec> {
+    if let Some(session) = factory.lead_session_id.as_deref()
+        && let Some(run) = runs::run_for_session(db, session)?
+        && run.role_kind == RoleKind::Lead
+    {
+        return Ok(send_spec_for_run(&run));
+    }
+    let lead = factory
+        .recipe
+        .roles
+        .iter()
+        .find(|r| r.kind == RoleKind::Lead)
+        .and_then(|r| recipe::resolve_role(&factory.recipe, &r.id).ok());
+    Ok(match lead {
+        Some(role) => send_spec(
+            &role.agents.first().cloned().unwrap_or_default(),
+            permission_for(&role),
+        ),
+        None => SendSpec {
+            permission: "full".into(),
+            backend_id: None,
+            model: None,
+            effort: None,
+        },
+    })
+}

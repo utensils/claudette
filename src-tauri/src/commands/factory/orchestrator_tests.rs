@@ -1,0 +1,1998 @@
+//! Orchestration tests against [`FakeHost`]: a real database, no agents.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use claudette::db::Database;
+use claudette::factory::orchestration::{self as orch, TurnEnd};
+use claudette::factory::recipe::default_recipe;
+use claudette::factory::runs::{self, PlanRun, RunOutcome};
+use claudette::factory::state::{self as fstate, NewFactory, NewTask};
+use claudette::model::{
+    AgentStatus, BlockingFinding, Factory, FactoryEventKind, FactoryPermissions, FactoryRun,
+    FactoryTask, Repository, RoleKind, RunStatus, TaskStage, Workspace, WorkspaceStatus,
+};
+
+use super::*;
+use crate::commands::factory::host::fake::{Call, FakeHost};
+use crate::commands::factory::host::{FactoryHost, Host, SendSpec, SessionLiveness};
+use crate::commands::factory::review::{SpawnReviewInput, spawn_review_with};
+use crate::commands::factory::supervisor;
+use crate::commands::factory::wake::{self, Delivery};
+
+// ----- fixture -----
+
+struct Fx {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+    fake: Arc<FakeHost>,
+    host: Host,
+    factory: Factory,
+    lead_session: String,
+    lead_run: FactoryRun,
+}
+
+fn repo(id: &str, path: &str) -> Repository {
+    Repository {
+        id: id.into(),
+        path: path.into(),
+        name: id.into(),
+        path_slug: id.into(),
+        icon: None,
+        created_at: String::new(),
+        setup_script: None,
+        custom_instructions: None,
+        sort_order: 0,
+        branch_rename_preferences: None,
+        setup_script_auto_run: false,
+        archive_script: None,
+        archive_script_auto_run: false,
+        base_branch: Some("main".into()),
+        default_remote: None,
+        required_inputs: None,
+        path_valid: true,
+    }
+}
+
+fn workspace(id: &str) -> Workspace {
+    Workspace {
+        id: id.into(),
+        repository_id: "r1".into(),
+        name: id.into(),
+        branch_name: format!("claudette/{id}"),
+        worktree_path: Some(format!("/tmp/{id}")),
+        status: WorkspaceStatus::Active,
+        agent_status: AgentStatus::Idle,
+        status_line: String::new(),
+        created_at: String::new(),
+        sort_order: 0,
+        input_values: None,
+    }
+}
+
+fn fx() -> Fx {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("claudette.db");
+    let db = Database::open(&path).unwrap();
+    db.insert_repository(&repo("r1", &dir.path().to_string_lossy()))
+        .unwrap();
+    db.insert_workspace(&workspace("lead")).unwrap();
+    let lead_session = db
+        .default_session_id_for_workspace("lead")
+        .unwrap()
+        .unwrap();
+    let factory = fstate::create_factory(
+        &db,
+        NewFactory {
+            repository_id: "r1".into(),
+            lead_workspace_id: "lead".into(),
+            lead_session_id: Some(lead_session.clone()),
+            name: "Login Factory".into(),
+            goal: "Ship login".into(),
+            recipe: default_recipe(),
+            permissions: FactoryPermissions::default(),
+            max_workers: 3,
+            budget_usd: None,
+        },
+    )
+    .unwrap();
+    // What T6a does at creation: a lead run in the lead session.
+    let lead_run = runs::plan_run(
+        &db,
+        PlanRun {
+            factory_id: factory.id.clone(),
+            task_id: None,
+            role_kind: RoleKind::Lead,
+            role_id: "lead".into(),
+            agent: Default::default(),
+            permission: Some("full".into()),
+            deadline_at: None,
+            choice_reason: None,
+            parent_run_id: None,
+            case_insensitive_paths: false,
+        },
+    )
+    .unwrap();
+    let lead_run = runs::mark_running(&db, &lead_run.id, "lead", &lead_session).unwrap();
+    let fake = FakeHost::new(&path);
+    let host = fake.host();
+    fake.set_idle(&lead_session);
+    Fx {
+        _dir: dir,
+        path,
+        fake,
+        host,
+        factory,
+        lead_session,
+        lead_run,
+    }
+}
+
+impl Fx {
+    fn db(&self) -> Database {
+        Database::open(&self.path).unwrap()
+    }
+
+    fn task(&self, title: &str) -> FactoryTask {
+        fstate::create_task(
+            &self.db(),
+            NewTask {
+                factory_id: self.factory.id.clone(),
+                title: title.into(),
+                spec: format!("Spec for {title}"),
+                hot_files: vec![format!("src/{}.rs", title.replace(' ', "_"))],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    fn run(&self, id: &str) -> FactoryRun {
+        runs::get_run(&self.db(), id).unwrap()
+    }
+
+    fn task_now(&self, id: &str) -> FactoryTask {
+        fstate::get_task(&self.db(), id).unwrap()
+    }
+
+    fn spawn_input(&self, task: &FactoryTask) -> SpawnRunInput {
+        SpawnRunInput {
+            factory_id: self.factory.id.clone(),
+            task_id: task.id.clone(),
+            role_id: "implement-routine".into(),
+            choice_reason: Some("routine".into()),
+            risks: vec!["session expiry".into()],
+            decided: vec!["use cookies".into()],
+        }
+    }
+
+    async fn spawned(&self, title: &str) -> (FactoryTask, SpawnedRun) {
+        let task = self.task(title);
+        let run = spawn_run_with(&self.host, self.spawn_input(&task))
+            .await
+            .unwrap();
+        (task, run)
+    }
+
+    fn run_count(&self) -> usize {
+        self.db().list_factory_runs(&self.factory.id).unwrap().len()
+    }
+
+    fn event_count(&self) -> usize {
+        self.db()
+            .list_factory_events(&self.factory.id)
+            .unwrap()
+            .len()
+    }
+
+    fn leases(&self) -> usize {
+        self.db()
+            .list_factory_leases(&self.factory.id)
+            .unwrap()
+            .len()
+    }
+
+    fn settles(&self, run_id: &str) -> usize {
+        self.db()
+            .list_factory_events(&self.factory.id)
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                e.kind == FactoryEventKind::RunSettled && e.run_id.as_deref() == Some(run_id)
+            })
+            .count()
+    }
+
+    fn pending_items(&self) -> usize {
+        orch::pending_wake(&self.db(), &self.factory.id)
+            .unwrap()
+            .map_or(0, |b| b.items.len())
+    }
+
+    /// Prompts and specs sent into `session`, oldest first. Lead wakes run
+    /// in the background, so tests look at one session at a time.
+    fn sends_to(&self, session: &str) -> Vec<(String, SendSpec)> {
+        self.fake
+            .sends()
+            .into_iter()
+            .filter(|(s, _, _)| s == session)
+            .map(|(_, p, spec)| (p, spec))
+            .collect()
+    }
+
+    fn lead_sends(&self) -> Vec<String> {
+        self.fake
+            .sends()
+            .into_iter()
+            .filter(|(s, _, _)| *s == self.lead_session)
+            .map(|(_, p, _)| p)
+            .collect()
+    }
+}
+
+fn worker_report(summary: &str, pr_url: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "status": "completed",
+        "prUrl": pr_url,
+        "branch": "factory/login",
+        "checks": [],
+        "decisions": [],
+        "unverified": [],
+        "summary": summary,
+    })
+}
+
+fn changes_requested() -> serde_json::Value {
+    serde_json::json!({
+        "verdict": "changes_requested",
+        "blocking": [{
+            "path": "src/login.rs",
+            "line": 3,
+            "scenario": "an expired cookie logs the user in",
+            "fix": "check expiry"
+        }],
+        "nits": [],
+        "risksChecked": [],
+        "summary": "one blocking issue",
+    })
+}
+
+const OK: TurnEnd = TurnEnd {
+    completed_ok: true,
+    stopped_by_user: false,
+    needs_attention: false,
+};
+
+async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if cond() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// Give scheduled wakes time to run (debounce is 20 ms in the fake).
+async fn settle_wakes() {
+    tokio::time::sleep(Duration::from_millis(120)).await;
+}
+
+// ----- spawn_run -----
+
+#[tokio::test]
+async fn spawn_run_creates_the_workspace_starts_the_run_and_sends_at_the_role_level() {
+    let f = fx();
+    let (task, spawned) = f.spawned("Add login").await;
+
+    assert_eq!(
+        f.fake.count(
+            |c| matches!(c, Call::CreateWorkspace { name, .. } if name == "login-factory-add-login")
+        ),
+        1
+    );
+    let sends = f.fake.sends();
+    assert_eq!(sends.len(), 1);
+    let (session, prompt, spec) = &sends[0];
+    assert_eq!(session, &spawned.chat_session_id);
+    assert_eq!(spec.permission, "full");
+    assert!(prompt.contains("Spec for Add login"), "{prompt}");
+    assert!(prompt.contains("session expiry") && prompt.contains("use cookies"));
+    assert!(prompt.contains(&format!("/tmp/wt/{}", spawned.workspace_id)));
+
+    let run = f.run(&spawned.run.id);
+    assert_eq!(run.status, RunStatus::Running);
+    assert_eq!(run.role_kind, RoleKind::Implement);
+    assert_eq!(run.permission.as_deref(), Some("full"));
+    assert!(
+        run.deadline_at.is_some(),
+        "the role's timeout sets a deadline"
+    );
+    let task = f.task_now(&task.id);
+    assert_eq!(task.stage, TaskStage::InFlight);
+    assert_eq!(
+        task.workspace_id.as_deref(),
+        Some(spawned.workspace_id.as_str())
+    );
+    assert!(f.fake.runtime().spawning_snapshot().is_empty());
+    assert!(f.fake.updated.lock().unwrap().contains(&f.factory.id));
+}
+
+#[tokio::test]
+async fn spawn_run_refuses_a_non_implement_role_before_creating_anything() {
+    let f = fx();
+    let task = f.task("t");
+    let mut input = f.spawn_input(&task);
+    input.role_id = "review".into();
+    let err = spawn_run_with(&f.host, input).await.unwrap_err();
+    assert_eq!(err.code, codes::WRONG_ROLE_KIND);
+    input = f.spawn_input(&task);
+    input.role_id = "nope".into();
+    assert_eq!(
+        spawn_run_with(&f.host, input).await.unwrap_err().code,
+        "unknown_role"
+    );
+    assert!(f.fake.calls().is_empty());
+    assert_eq!(f.run_count(), 1, "only the lead run");
+}
+
+#[tokio::test]
+async fn an_unknown_skill_in_the_prompt_is_an_error_before_anything_exists() {
+    let f = fx();
+    let db = f.db();
+    let mut factory = f.factory.clone();
+    let role = factory
+        .recipe
+        .roles
+        .iter_mut()
+        .find(|r| r.id == "implement-routine")
+        .unwrap();
+    role.prompt.skill = Some("no-such-skill".into());
+    db.update_factory(&factory).unwrap();
+    let task = f.task("t");
+    let err = spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::PROMPT_INVALID);
+    assert!(f.fake.calls().is_empty());
+    assert_eq!(f.run_count(), 1);
+    assert_eq!(f.task_now(&task.id).stage, TaskStage::Backlog);
+}
+
+#[tokio::test]
+async fn a_failure_after_planning_settles_the_run_failed_frees_its_leases_and_keeps_the_workspace()
+{
+    let f = fx();
+    f.fake.fail.lock().unwrap().insert("send");
+    let task = f.task("t");
+    let err = spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::SEND_FAILED);
+
+    let runs = runs::list_runs_for_task(&f.db(), &task.id).unwrap();
+    assert_eq!(runs.len(), 1);
+    let run = &runs[0];
+    assert_eq!(run.status, RunStatus::Failed);
+    let error = run.error.as_deref().unwrap();
+    assert!(
+        error.contains("send_failed") && error.contains("left for inspection"),
+        "{error}"
+    );
+    assert_eq!(
+        f.leases(),
+        0,
+        "settling released the task and hot-file leases"
+    );
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        1
+    );
+    assert!(f.fake.runtime().spawning_snapshot().is_empty());
+    wait_until("the lead hears about the failed spawn", || {
+        f.lead_sends().len() == 1
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_mark_running_refusal_settles_the_run_and_surfaces_the_code() {
+    let f = fx();
+    let factory_id = f.factory.id.clone();
+    // The factory is paused while the workspace is being set up.
+    *f.fake.on_create_workspace.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let factory_id = factory_id.clone();
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            fstate::pause_factory(&db, &factory_id).unwrap();
+        })
+    }));
+    let task = f.task("t");
+    let err = spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "factory_not_active");
+    let run = runs::list_runs_for_task(&f.db(), &task.id)
+        .unwrap()
+        .remove(0);
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(f.leases(), 0);
+    assert!(
+        f.fake.sends().is_empty(),
+        "nothing is sent to a run that did not start"
+    );
+}
+
+#[tokio::test]
+async fn a_run_stopped_during_setup_is_never_sent_its_prompt() {
+    let f = fx();
+    let task = f.task("t");
+    let task_id = task.id.clone();
+    *f.fake.on_create_workspace.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let task_id = task_id.clone();
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            let run = runs::list_runs_for_task(&db, &task_id).unwrap().remove(0);
+            drop(db);
+            stop_run_with(&host, &run.id, Some("changed my mind".into()))
+                .await
+                .unwrap();
+        })
+    }));
+    let err = spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "illegal_run_status");
+    assert!(f.fake.sends().iter().all(|(s, _, _)| *s == f.lead_session));
+    let run = runs::list_runs_for_task(&f.db(), &task.id)
+        .unwrap()
+        .remove(0);
+    assert_eq!(run.status, RunStatus::Stopped, "the stop stands");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_concurrent_spawns_for_one_task_create_one_run_and_one_workspace() {
+    let f = fx();
+    *f.fake.create_workspace_delay.lock().unwrap() = Duration::from_millis(150);
+    let task = f.task("t");
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let (host, input, barrier) = (f.host.clone(), f.spawn_input(&task), barrier.clone());
+            tokio::spawn(async move {
+                barrier.wait().await;
+                spawn_run_with(&host, input).await
+            })
+        })
+        .collect();
+    let mut results = Vec::new();
+    for h in handles {
+        results.push(h.await.unwrap());
+    }
+    let ok = results.iter().filter(|r| r.is_ok()).count();
+    assert_eq!(ok, 1, "{results:?}");
+    let err = results.into_iter().find_map(Result::err).unwrap();
+    assert_eq!(err.code, "lease_held");
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        1
+    );
+    assert_eq!(
+        runs::list_runs_for_task(&f.db(), &task.id).unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_retry_reuses_the_tasks_workspace_with_a_fresh_session() {
+    let f = fx();
+    let (task, first) = f.spawned("Add login").await;
+    stop_run_with(&f.host, &first.run.id, None).await.unwrap();
+    let second = spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
+    assert_eq!(second.workspace_id, first.workspace_id);
+    assert_ne!(second.chat_session_id, first.chat_session_id);
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        1
+    );
+    assert_eq!(
+        f.fake.count(
+            |c| matches!(c, Call::CreateSession { name, .. } if name == "Implement · Add login")
+        ),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_spawn_in_progress_survives_a_reconcile() {
+    let f = fx();
+    // Reconcile an hour later while the workspace is still being set up:
+    // the run is queued, past the grace, and its session is not live.
+    *f.fake.on_create_workspace.lock().unwrap() = Some(Arc::new(|host: Host| {
+        Box::pin(async move {
+            let later = chrono::Utc::now() + chrono::Duration::hours(1);
+            supervisor::reconcile_now(&host, later).await.unwrap();
+        })
+    }));
+    let (_task, spawned) = f.spawned("t").await;
+    assert_eq!(f.run(&spawned.run.id).status, RunStatus::Running);
+}
+
+#[tokio::test]
+async fn a_started_run_whose_session_is_not_live_yet_survives_a_reconcile() {
+    let f = fx();
+    // Reconcile an hour later between `mark_running` and the send: the run
+    // is `running`, started before the snapshot, and its session is not live.
+    let fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let once = fired.clone();
+    *f.fake.on_send.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let once = once.clone();
+        Box::pin(async move {
+            if !once.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                let later = chrono::Utc::now() + chrono::Duration::hours(1);
+                supervisor::reconcile_now(&host, later).await.unwrap();
+            }
+        })
+    }));
+    let (_task, spawned) = f.spawned("t").await;
+    assert!(fired.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(f.run(&spawned.run.id).status, RunStatus::Running);
+}
+
+// ----- spawn_review -----
+
+#[tokio::test]
+async fn a_review_gets_a_fresh_session_at_the_review_level() {
+    let f = fx();
+    let (task, worker) = f.spawned("Add login").await;
+    let url = "https://github.com/o/r/pull/9";
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", Some(url)),
+    )
+    .unwrap();
+
+    let reviews = spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            risks: vec!["expiry".into()],
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(reviews.len(), 1);
+    let review = &reviews[0];
+    assert_eq!(review.workspace_id, worker.workspace_id);
+    assert_ne!(
+        review.chat_session_id, worker.chat_session_id,
+        "never reuse a session"
+    );
+    assert_eq!(
+        f.fake
+            .count(|c| matches!(c, Call::CreateSession { name, .. } if name == "Review · Review")),
+        1
+    );
+    let sends = f.sends_to(&review.chat_session_id);
+    assert_eq!(sends.len(), 1);
+    let (prompt, spec) = &sends[0];
+    assert_eq!(spec.permission, "review");
+    assert!(prompt.contains(url) && prompt.contains("main"), "{prompt}");
+    assert_eq!(f.run(&review.run.id).permission.as_deref(), Some("review"));
+    assert_eq!(f.task_now(&task.id).stage, TaskStage::InReview);
+}
+
+#[tokio::test]
+async fn a_review_waits_for_the_worker_and_needs_a_workspace() {
+    let f = fx();
+    let (task, _worker) = f.spawned("t").await;
+    let input = SpawnReviewInput {
+        factory_id: f.factory.id.clone(),
+        task_id: task.id.clone(),
+        ..Default::default()
+    };
+    let err = spawn_review_with(&f.host, input.clone()).await.unwrap_err();
+    assert_eq!(err.code, "task_has_active_run");
+    let bare = f.task("no workspace");
+    let err = spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            task_id: bare.id,
+            ..input
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, codes::NO_WORKSPACE);
+    assert_eq!(f.fake.count(|c| matches!(c, Call::CreateSession { .. })), 0);
+}
+
+// ----- resume_run -----
+
+async fn reviewed(f: &Fx) -> (FactoryTask, SpawnedRun) {
+    let (task, worker) = f.spawned("Add login").await;
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    f.fake.set_idle(&worker.chat_session_id);
+    let review = spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .remove(0);
+    submit_report_with(&f.host, &review.chat_session_id, changes_requested()).unwrap();
+    (task, worker)
+}
+
+fn findings() -> Vec<BlockingFinding> {
+    vec![BlockingFinding {
+        path: "src/login.rs".into(),
+        line: Some(3),
+        scenario: "an expired cookie logs the user in".into(),
+        fix: "check expiry".into(),
+    }]
+}
+
+#[tokio::test]
+async fn a_fix_round_goes_into_the_idle_parent_session() {
+    let f = fx();
+    let (task, worker) = reviewed(&f).await;
+    let fix = resume_run_with(
+        &f.host,
+        ResumeRunInput {
+            run_id: worker.run.id.clone(),
+            blocking_findings: findings(),
+            note: Some("keep it small".into()),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fix.chat_session_id, worker.chat_session_id);
+    let run = f.run(&fix.run.id);
+    assert_eq!(run.role_kind, RoleKind::Fix);
+    assert_eq!(run.parent_run_id.as_deref(), Some(worker.run.id.as_str()));
+    let (prompt, spec) = f.sends_to(&worker.chat_session_id).pop().unwrap();
+    assert_eq!(spec.permission, "full");
+    assert!(
+        prompt.contains("an expired cookie logs the user in"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("keep it small"));
+    assert!(!prompt.contains("# Resume brief"));
+    assert_eq!(f.task_now(&task.id).stage, TaskStage::InFlight);
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateSession { .. })),
+        1,
+        "only the review's"
+    );
+}
+
+#[tokio::test]
+async fn a_fix_round_takes_a_fresh_session_with_the_resume_brief_when_the_parent_is_busy() {
+    let f = fx();
+    let (_task, worker) = reviewed(&f).await;
+    f.fake.set_live(
+        &worker.chat_session_id,
+        SessionLiveness {
+            busy: true,
+            needs_attention: false,
+            background: false,
+        },
+    );
+    let fix = resume_run_with(
+        &f.host,
+        ResumeRunInput {
+            run_id: worker.run.id.clone(),
+            blocking_findings: findings(),
+            note: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_ne!(fix.chat_session_id, worker.chat_session_id);
+    assert_eq!(fix.workspace_id, worker.workspace_id);
+    let sends = f.sends_to(&fix.chat_session_id);
+    assert_eq!(sends.len(), 1);
+    let prompt = &sends[0].0;
+    assert!(prompt.contains("# Resume brief"), "{prompt}");
+    assert!(prompt.contains("an expired cookie logs the user in"));
+}
+
+#[tokio::test]
+async fn a_fix_round_needs_a_settled_worker_parent() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    let input = ResumeRunInput {
+        run_id: worker.run.id.clone(),
+        ..Default::default()
+    };
+    let err = resume_run_with(&f.host, input.clone()).await.unwrap_err();
+    assert_eq!(err.code, codes::PARENT_NOT_SETTLED);
+    let err = resume_run_with(
+        &f.host,
+        ResumeRunInput {
+            run_id: f.lead_run.id.clone(),
+            ..input
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, codes::WRONG_ROLE_KIND);
+}
+
+// ----- submit_report -----
+
+#[tokio::test]
+async fn an_invalid_report_is_refused_without_settling_and_a_valid_one_settles_and_wakes() {
+    let f = fx();
+    let (task, worker) = f.spawned("t").await;
+    let err = submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        serde_json::json!({"summary": 1}),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "invalid_report");
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+
+    let url = "https://github.com/o/r/pull/12";
+    let settled = submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("all done", Some(url)),
+    )
+    .unwrap();
+    assert!(settled.newly_settled);
+    assert_eq!(settled.run.status, RunStatus::Completed);
+    assert_eq!(f.task_now(&task.id).pr_number, Some(12));
+    let err =
+        submit_report_with(&f.host, &worker.chat_session_id, worker_report("x", None)).unwrap_err();
+    assert_eq!(err.code, codes::NO_ACTIVE_RUN);
+
+    wait_until("the wake", || f.lead_sends().len() == 1).await;
+    let sends = f.lead_sends();
+    assert!(sends[0].contains("all done") && sends[0].contains(orch::WAKE_FOOTER));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_racing_report_submissions_settle_once_and_wake_once() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    // The lead is mid-turn, so nothing is delivered and the item stays.
+    f.fake.set_live(
+        &f.lead_session,
+        SessionLiveness {
+            busy: true,
+            needs_attention: false,
+            background: false,
+        },
+    );
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let handles: Vec<_> = (0..2)
+        .map(|i| {
+            let (host, session, barrier) = (
+                f.host.clone(),
+                worker.chat_session_id.clone(),
+                barrier.clone(),
+            );
+            std::thread::spawn(move || {
+                barrier.wait();
+                submit_report_with(&host, &session, worker_report(&format!("r{i}"), None))
+            })
+        })
+        .collect();
+    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    let wins = results
+        .iter()
+        .filter(|r| r.as_ref().is_ok_and(|s| s.newly_settled))
+        .count();
+    assert_eq!(wins, 1, "{results:?}");
+    assert_eq!(f.settles(&worker.run.id), 1);
+    assert_eq!(f.pending_items(), 1);
+}
+
+// ----- turn ends -----
+
+#[tokio::test]
+async fn a_turn_end_in_an_ordinary_session_writes_nothing() {
+    let f = fx();
+    let db = f.db();
+    db.insert_workspace(&workspace("plain")).unwrap();
+    let session = db
+        .default_session_id_for_workspace("plain")
+        .unwrap()
+        .unwrap();
+    let snapshot = || {
+        (
+            f.event_count(),
+            f.db().list_factory_runs(&f.factory.id).unwrap(),
+        )
+    };
+    let before = snapshot();
+    for end in [
+        OK,
+        TurnEnd::default(),
+        TurnEnd {
+            stopped_by_user: true,
+            ..OK
+        },
+    ] {
+        on_turn_end_with(&f.host, &session, end).await;
+    }
+    on_attention_with(&f.host, &session).await;
+    settle_wakes().await;
+    assert_eq!(snapshot(), before);
+    assert!(f.fake.calls().is_empty());
+    assert!(f.fake.updated.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_turn_without_a_report_gets_one_reminder_at_the_runs_level_then_settles_missing_report() {
+    let f = fx();
+    let (task, worker) = f.spawned("t").await;
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    let review = spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .remove(0);
+    let session = review.chat_session_id.clone();
+    f.fake.set_idle(&session);
+    on_turn_end_with(&f.host, &session, OK).await;
+    let sends = f.sends_to(&session);
+    assert_eq!(sends.len(), 2, "the review prompt, then the reminder");
+    let (prompt, spec) = &sends[1];
+    assert_eq!(
+        spec.permission, "review",
+        "a reviewer's reminder stays at review"
+    );
+    assert!(prompt.contains("report_submit"));
+    assert_eq!(f.run(&review.run.id).status, RunStatus::Running);
+
+    f.fake.set_idle(&session);
+    on_turn_end_with(&f.host, &session, OK).await;
+    let run = f.run(&review.run.id);
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(run.error.as_deref(), Some(runs::MISSING_REPORT));
+    assert_eq!(f.sends_to(&session).len(), 2, "one reminder only");
+}
+
+#[tokio::test]
+async fn the_reminder_is_not_sent_again_after_a_restart() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    f.fake.set_idle(&worker.chat_session_id);
+    on_turn_end_with(&f.host, &worker.chat_session_id, OK).await;
+    assert_eq!(f.sends_to(&worker.chat_session_id).len(), 2);
+
+    // A new process: fresh runtime, same database.
+    let restarted = FakeHost::new(&f.path);
+    restarted.set_idle(&worker.chat_session_id);
+    on_turn_end_with(&restarted.host(), &worker.chat_session_id, OK).await;
+    assert!(restarted.sends().is_empty());
+    assert_eq!(
+        f.run(&worker.run.id).error.as_deref(),
+        Some(runs::MISSING_REPORT)
+    );
+}
+
+#[tokio::test]
+async fn a_result_then_an_exit_is_one_turn_end() {
+    use claudette::agent::{AgentEvent, StreamEvent};
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    let mut observer = TurnObserver::default();
+    observer.observe(&AgentEvent::Stream(StreamEvent::Result {
+        subtype: "success".into(),
+        result: None,
+        total_cost_usd: None,
+        duration_ms: None,
+        usage: None,
+    }));
+    observer.observe(&AgentEvent::ProcessExited(Some(1)));
+    let end = observer.turn_end(false);
+    assert_eq!(end, OK);
+    f.fake.set_idle(&worker.chat_session_id);
+    on_turn_end_with(&f.host, &worker.chat_session_id, end).await;
+    assert_eq!(
+        f.run(&worker.run.id).status,
+        RunStatus::Running,
+        "reminded, not settled"
+    );
+
+    let mut crashed = TurnObserver::default();
+    crashed.observe(&AgentEvent::ProcessExited(Some(1)));
+    assert_eq!(crashed.turn_end(false), TurnEnd::default());
+}
+
+#[tokio::test]
+async fn turn_ends_settle_errors_and_stops_and_flag_attention() {
+    let f = fx();
+    let (_t1, a) = f.spawned("a").await;
+    let (_t2, b) = f.spawned("b").await;
+    let (_t3, c) = f.spawned("c").await;
+
+    f.fake.set_idle(&a.chat_session_id);
+    on_turn_end_with(&f.host, &a.chat_session_id, TurnEnd::default()).await;
+    let run = f.run(&a.run.id);
+    assert_eq!(
+        (run.status, run.error.as_deref()),
+        (RunStatus::Failed, Some(orch::TURN_ERROR))
+    );
+
+    on_user_stop_with(&f.host, &b.chat_session_id).await;
+    assert_eq!(f.run(&b.run.id).status, RunStatus::Stopped);
+
+    let waiting = TurnEnd {
+        needs_attention: true,
+        ..OK
+    };
+    on_turn_end_with(&f.host, &c.chat_session_id, waiting).await;
+    assert_eq!(f.run(&c.run.id).status, RunStatus::NeedsAttention);
+    // Answered, and the turn then ends normally: cleared, then reminded.
+    f.fake.set_idle(&c.chat_session_id);
+    on_turn_end_with(&f.host, &c.chat_session_id, OK).await;
+    assert_eq!(f.run(&c.run.id).status, RunStatus::Running);
+    let to_c = f.sends_to(&c.chat_session_id);
+    assert_eq!(to_c.len(), 2, "the spawn prompt, then the reminder");
+    assert!(to_c[1].0.contains("report_submit"));
+}
+
+#[tokio::test]
+async fn a_turn_that_leaves_background_tasks_waits_for_their_completion_turn() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    let session = worker.chat_session_id.clone();
+    // The turn ended, but a background build it started is still running.
+    f.fake.set_live(
+        &session,
+        SessionLiveness {
+            background: true,
+            ..Default::default()
+        },
+    );
+    on_turn_end_with(&f.host, &session, OK).await;
+    assert_eq!(f.sends_to(&session).len(), 1, "no reminder yet");
+    assert!(!orch::reminder_sent(&f.db(), &worker.run.id).unwrap());
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+    // The completion turn ends with no report and nothing left running.
+    f.fake.set_idle(&session);
+    on_turn_end_with(&f.host, &session, OK).await;
+    assert_eq!(f.sends_to(&session).len(), 2, "now the reminder");
+}
+
+#[tokio::test]
+async fn no_reminder_while_another_turn_runs() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    // The send left the session busy: a newer turn is running.
+    on_turn_end_with(&f.host, &worker.chat_session_id, OK).await;
+    assert_eq!(f.sends_to(&worker.chat_session_id).len(), 1);
+    assert!(!orch::reminder_sent(&f.db(), &worker.run.id).unwrap());
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+}
+
+#[tokio::test]
+async fn the_leads_turn_end_never_settles_its_run_and_delivers_the_wake() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    f.fake.set_live(
+        &f.lead_session,
+        SessionLiveness {
+            busy: true,
+            needs_attention: false,
+            background: false,
+        },
+    );
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    settle_wakes().await;
+    assert!(f.lead_sends().is_empty(), "the lead was mid-turn");
+
+    f.fake.set_idle(&f.lead_session);
+    for end in [OK, TurnEnd::default()] {
+        on_turn_end_with(&f.host, &f.lead_session, end).await;
+    }
+    on_user_stop_with(&f.host, &f.lead_session).await;
+    wait_until("the wake", || !f.lead_sends().is_empty()).await;
+    settle_wakes().await;
+    assert_eq!(f.lead_sends().len(), 1);
+    let (_, _, spec) = f
+        .fake
+        .sends()
+        .into_iter()
+        .find(|(s, _, _)| *s == f.lead_session)
+        .unwrap();
+    assert_eq!(spec.permission, "full");
+    assert_eq!(f.run(&f.lead_run.id).status, RunStatus::Running);
+}
+
+// ----- stop_run -----
+
+#[tokio::test]
+async fn stop_settles_before_the_stop_ends_the_turn() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    // Stopping the agent ends its turn in an error, as the real stop does.
+    let session = worker.chat_session_id.clone();
+    *f.fake.on_stop.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let session = session.clone();
+        Box::pin(async move {
+            on_turn_end_with(&host, &session, TurnEnd::default()).await;
+        })
+    }));
+    let settled = stop_run_with(&f.host, &worker.run.id, Some("lead said so".into()))
+        .await
+        .unwrap();
+    assert!(settled.newly_settled);
+    let run = f.run(&worker.run.id);
+    assert_eq!(run.status, RunStatus::Stopped);
+    assert_eq!(run.error.as_deref(), Some("lead said so"));
+    assert_eq!(f.fake.count(|c| matches!(c, Call::Stop { .. })), 1);
+    assert_eq!(f.leases(), 0);
+
+    let err = stop_run_with(&f.host, &f.lead_run.id, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid");
+}
+
+// ----- wake -----
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_deliveries_send_one_message() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    // Settle without enqueueing, so only the two deliveries below run.
+    runs::settle_run(&f.db(), &worker.run.id, RunOutcome::TimedOut).unwrap();
+    // A slow send: the second delivery starts while the first is sending.
+    *f.fake.send_delay.lock().unwrap() = Duration::from_millis(50);
+    let deliveries: Vec<_> = (0..2)
+        .map(|_| {
+            let (host, id) = (f.host.clone(), f.factory.id.clone());
+            tokio::spawn(async move { wake::deliver_with(&host, &id).await })
+        })
+        .collect();
+    let mut outcomes = Vec::new();
+    for d in deliveries {
+        outcomes.push(d.await.unwrap().unwrap());
+    }
+    outcomes.sort_by_key(|d| format!("{d:?}"));
+    assert_eq!(outcomes, vec![Delivery::Nothing, Delivery::Sent]);
+    assert_eq!(f.lead_sends().len(), 1);
+}
+
+#[tokio::test]
+async fn concurrent_triggers_send_one_message() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    runs::settle_run(&f.db(), &worker.run.id, RunOutcome::TimedOut).unwrap();
+    for _ in 0..5 {
+        wake::enqueue_with(&f.host, &f.factory.id);
+    }
+    wait_until("the wake", || !f.lead_sends().is_empty()).await;
+    wake::enqueue_with(&f.host, &f.factory.id);
+    settle_wakes().await;
+    assert_eq!(f.lead_sends().len(), 1);
+}
+
+#[tokio::test]
+async fn a_paused_factory_keeps_its_wake_until_it_resumes() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    fstate::pause_factory(&f.db(), &f.factory.id).unwrap();
+    runs::settle_run(&f.db(), &worker.run.id, RunOutcome::TimedOut).unwrap();
+    assert_eq!(
+        wake::deliver_with(&f.host, &f.factory.id).await.unwrap(),
+        Delivery::NotAllowed
+    );
+    fstate::resume_factory(&f.db(), &f.factory.id).unwrap();
+    wake::enqueue_with(&f.host, &f.factory.id);
+    wait_until("the wake after resume", || f.lead_sends().len() == 1).await;
+}
+
+#[tokio::test]
+async fn a_lead_waiting_on_a_question_is_not_interrupted() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    runs::settle_run(&f.db(), &worker.run.id, RunOutcome::TimedOut).unwrap();
+    f.fake.set_live(
+        &f.lead_session,
+        SessionLiveness {
+            busy: false,
+            needs_attention: true,
+            background: false,
+        },
+    );
+    assert_eq!(
+        wake::deliver_with(&f.host, &f.factory.id).await.unwrap(),
+        Delivery::LeadBusy
+    );
+    assert_eq!(f.pending_items(), 1);
+}
+
+// ----- supervisor -----
+
+#[tokio::test]
+async fn after_a_restart_dead_runs_settle_session_gone_and_the_wake_is_delivered() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+
+    // The app restarts: no agent is live, the runtime is new.
+    let restarted = FakeHost::new(&f.path);
+    supervisor::startup(
+        &restarted.host(),
+        chrono::Utc::now() + chrono::Duration::seconds(1),
+    )
+    .await;
+    let run = f.run(&worker.run.id);
+    assert_eq!(
+        (run.status, run.error.as_deref()),
+        (RunStatus::Failed, Some(runs::SESSION_GONE))
+    );
+    assert_eq!(f.run(&f.lead_run.id).status, RunStatus::Running, "D23");
+    assert_eq!(f.leases(), 0);
+    wait_until("the wake", || restarted.sends().len() == 1).await;
+    let (session, prompt, _) = restarted.sends().remove(0);
+    assert_eq!(session, f.lead_session);
+    assert!(prompt.contains(runs::SESSION_GONE));
+}
+
+#[tokio::test]
+async fn a_wake_pending_before_a_restart_is_delivered_after_it() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    // The lead is mid-turn when the run settles, then the app quits.
+    f.fake.set_live(
+        &f.lead_session,
+        SessionLiveness {
+            busy: true,
+            needs_attention: false,
+            background: false,
+        },
+    );
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    settle_wakes().await;
+    assert!(f.lead_sends().is_empty());
+    assert_eq!(f.pending_items(), 1);
+
+    let restarted = FakeHost::new(&f.path);
+    supervisor::startup(&restarted.host(), chrono::Utc::now()).await;
+    wait_until("the wake", || restarted.sends().len() == 1).await;
+    assert!(restarted.sends()[0].1.contains("done"));
+    // The cursor is written just after the send returns.
+    wait_until("the cursor", || f.pending_items() == 0).await;
+}
+
+#[tokio::test]
+async fn a_run_queued_by_a_spawner_that_died_is_settled_after_the_grace_period() {
+    let f = fx();
+    let task = f.task("t");
+    // The app died between plan_run and creating the workspace.
+    let queued = runs::plan_run(
+        &f.db(),
+        PlanRun {
+            factory_id: f.factory.id.clone(),
+            task_id: Some(task.id.clone()),
+            role_kind: RoleKind::Implement,
+            role_id: "implement-routine".into(),
+            agent: Default::default(),
+            permission: Some("full".into()),
+            deadline_at: None,
+            choice_reason: None,
+            parent_run_id: None,
+            case_insensitive_paths: false,
+        },
+    )
+    .unwrap();
+    assert!(f.leases() > 0);
+    let restarted = FakeHost::new(&f.path);
+    let host = restarted.host();
+    supervisor::reconcile_now(&host, chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(
+        f.run(&queued.id).status,
+        RunStatus::Queued,
+        "within the grace period"
+    );
+    let later = chrono::Utc::now() + runs::QUEUED_RUN_GRACE + chrono::Duration::minutes(1);
+    supervisor::reconcile_now(&host, later).await.unwrap();
+    let run = f.run(&queued.id);
+    assert_eq!(
+        (run.status, run.error.as_deref()),
+        (RunStatus::Failed, Some(runs::SESSION_GONE))
+    );
+    assert_eq!(f.leases(), 0);
+    // The task is free for a new spawn.
+    spawn_run_with(&host, f.spawn_input(&task)).await.unwrap();
+}
+
+#[tokio::test]
+async fn overdue_runs_time_out_and_their_agents_stop() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    let later = chrono::Utc::now() + chrono::Duration::hours(2);
+    supervisor::tick(&f.host, later).await;
+    let run = f.run(&worker.run.id);
+    assert_eq!(run.status, RunStatus::TimedOut);
+    assert_eq!(
+        f.fake
+            .count(|c| matches!(c, Call::Stop { session } if *session == worker.chat_session_id)),
+        1
+    );
+    assert_eq!(f.run(&f.lead_run.id).status, RunStatus::Running);
+}
+
+#[tokio::test]
+async fn the_tick_syncs_attention_from_the_live_sessions() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    f.fake.set_live(
+        &worker.chat_session_id,
+        SessionLiveness {
+            busy: true,
+            needs_attention: true,
+            background: false,
+        },
+    );
+    supervisor::tick(&f.host, chrono::Utc::now()).await;
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::NeedsAttention);
+    f.fake.set_live(
+        &worker.chat_session_id,
+        SessionLiveness {
+            busy: true,
+            needs_attention: false,
+            background: false,
+        },
+    );
+    supervisor::tick(&f.host, chrono::Utc::now()).await;
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+}
+
+#[tokio::test]
+async fn the_supervisor_does_nothing_without_open_factories() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    runs::settle_run(&f.db(), &worker.run.id, RunOutcome::TimedOut).unwrap();
+    // Completing settles the lead run with the factory (D22).
+    claudette::factory::lead::complete_factory_with_lead(&f.db(), &f.factory.id).unwrap();
+    let quiet = FakeHost::new(&f.path);
+    supervisor::startup(&quiet.host(), chrono::Utc::now()).await;
+    supervisor::tick(
+        &quiet.host(),
+        chrono::Utc::now() + chrono::Duration::hours(3),
+    )
+    .await;
+    settle_wakes().await;
+    assert!(quiet.calls().is_empty());
+}
+
+// ----- environment and names -----
+
+#[tokio::test]
+async fn factory_sessions_get_their_run_in_the_environment() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    let db = f.db();
+    let vars = session_env_vars(
+        &factory_session(&db, &worker.chat_session_id).unwrap(),
+        &worker.chat_session_id,
+    );
+    let get = |k: &str| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
+    assert_eq!(
+        get("CLAUDETTE_SESSION_ID"),
+        Some(worker.chat_session_id.as_str())
+    );
+    assert_eq!(get("CLAUDETTE_FACTORY_ID"), Some(f.factory.id.as_str()));
+    assert_eq!(
+        get("CLAUDETTE_FACTORY_RUN_ID"),
+        Some(worker.run.id.as_str())
+    );
+    assert_eq!(get("CLAUDETTE_FACTORY_ROLE"), Some("implement-routine"));
+    let plain = session_env_vars(
+        &factory_session(&db, "some-session").unwrap(),
+        "some-session",
+    );
+    assert_eq!(
+        plain,
+        vec![("CLAUDETTE_SESSION_ID", "some-session".to_string())]
+    );
+}
+
+#[test]
+fn worker_workspace_names_pass_the_name_validator() {
+    for (factory, task, want) in [
+        ("Login Factory", "Add login!", "login-factory-add-login"),
+        ("", "", "factory-task"),
+        ("Ünïcode", "Fix #12: crash", "n-code-fix-12-crash"),
+    ] {
+        let name = worker_workspace_name(factory, task);
+        assert_eq!(name, want);
+        assert!(
+            claudette::workspace_alloc::is_valid_workspace_name(&name),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn every_orchestrator_code_is_distinct_from_the_core_codes() {
+    for code in codes::ALL {
+        assert!(
+            !claudette::factory::FactoryError::CODES.contains(code),
+            "{code}"
+        );
+    }
+}
+
+// ----- wiring -----
+//
+// The hooks live in code that cannot run in a unit test (the chat stream
+// loops, the Stop command, app setup), so pin each call and its position.
+
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text
+        .find(start)
+        .unwrap_or_else(|| panic!("missing {start:?}"));
+    let rest = &text[from..];
+    let to = rest
+        .find(end)
+        .unwrap_or_else(|| panic!("missing {end:?} after {start:?}"));
+    &rest[..to]
+}
+
+#[test]
+fn the_send_loop_observes_every_event_and_reports_the_turn_end_once() {
+    let send = include_str!("../chat/send.rs");
+    assert_eq!(send.matches("TurnObserver::default()").count(), 1);
+    assert_eq!(send.matches("factory_turn.observe(&event);").count(), 1);
+    assert_eq!(send.matches("factory_turn.finish(").count(), 1);
+    let stream = between(
+        send,
+        "let mut rx = turn_handle.event_rx;",
+        "factory_turn.finish(",
+    );
+    let declared = stream.find("TurnObserver::default()").unwrap();
+    let loop_at = stream
+        .find("while let Some(event) = rx.recv().await")
+        .unwrap();
+    assert!(declared < loop_at, "declared before the loop");
+    let body = &stream[loop_at..];
+    let observe = body.find("factory_turn.observe(&event);").unwrap();
+    let forward = body
+        .find("let _ = app.emit(\"agent-stream\", &payload);")
+        .unwrap();
+    assert!(observe < forward, "observed before the event is forwarded");
+    // `finish` follows the loop's closing brace directly.
+    assert!(send.contains(
+        "let _ = app.emit(\"agent-stream\", &payload);\n        }\n        factory_turn.finish(&app, &chat_session_id_for_stream);"
+    ));
+}
+
+#[test]
+fn the_background_wake_turn_reports_its_end_after_clearing_the_wake_flags() {
+    let bg = include_str!("../chat/send/background_tasks.rs");
+    assert_eq!(bg.matches("factory_turn.observe(&event);").count(), 1);
+    assert_eq!(
+        bg.matches("factory_turn.finish(&app, &chat_session_id);")
+            .count(),
+        1
+    );
+    let observe = bg.find("factory_turn.observe(&event);").unwrap();
+    let is_done = bg.find("let is_done = matches!(").unwrap();
+    assert!(observe < is_done, "observed before the loop can break");
+    let cleared = bg.find("session.background_wake_active = false;\n                if session.active_pid == Some(ps.pid())").unwrap();
+    let finish = bg
+        .find("factory_turn.finish(&app, &chat_session_id);")
+        .unwrap();
+    assert!(cleared < finish);
+}
+
+#[test]
+fn every_agent_spawn_gets_the_session_environment() {
+    let send = include_str!("../chat/send.rs");
+    let env = between(
+        send,
+        "let mut ws_env = WorkspaceEnv::from_workspace(",
+        "let ws_env_for_persistent",
+    );
+    let call = between(env, "ws_env.session_vars =", ";");
+    assert!(call.contains("crate::commands::factory::orchestrator::session_env_vars("));
+    assert!(call.contains("&factory_session") && call.contains("&chat_session_id"));
+}
+
+#[test]
+fn attention_prompts_reach_the_factory() {
+    let send = include_str!("../chat/send.rs");
+    let routed = between(send, "if let Some(kind) = kind {", "let payload");
+    assert!(
+        routed.contains(
+            "crate::commands::factory::orchestrator::on_attention(app, chat_session_id);"
+        )
+    );
+}
+
+#[test]
+fn stop_settles_the_run_before_interrupting() {
+    let lifecycle = include_str!("../chat/lifecycle.rs");
+    let stop = between(
+        lifecycle,
+        "pub async fn stop_agent(",
+        "pub async fn reset_agent_session(",
+    );
+    let hook = stop
+        .find("crate::commands::factory::orchestrator::on_user_stop(&app, &chat_session_id).await;")
+        .expect("stop_agent calls the factory hook");
+    let interrupt = stop.find("ps.interrupt_turn()").unwrap();
+    let kill = stop.find("agent::stop_agent(pid)").unwrap();
+    assert!(hook < interrupt && hook < kill);
+}
+
+#[test]
+fn the_supervisor_starts_with_the_app() {
+    let main = include_str!("../../main.rs");
+    assert_eq!(
+        main.matches("commands::factory::supervisor::start(app.handle());")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn every_send_resolves_its_level_through_the_reviewer_ceiling() {
+    let send = include_str!("../chat/send.rs");
+    let body = between(
+        send,
+        "pub async fn send_chat_message(",
+        "let allowed_tools = tools_for_level(level);",
+    );
+    let read = body
+        .find("crate::commands::factory::orchestrator::factory_session(&db, &chat_session_id)?")
+        .expect("send_chat_message reads the factory session");
+    let persist = body
+        .find("persist_user_send(&db, &prepared_user_send)?")
+        .unwrap();
+    assert!(read < persist, "read before the user row is written");
+    let level = between(body, "let level =", ";");
+    assert!(
+        level.contains("crate::commands::factory::orchestrator::effective_level(")
+            && level.contains("&factory_session")
+            && level.contains("permission_level.as_deref()"),
+        "{level}"
+    );
+    assert_eq!(
+        body.matches("let level =").count(),
+        1,
+        "one place decides the level"
+    );
+}
+
+// ----- fix round -----
+
+fn archive_workspace(f: &Fx, ws: &str) {
+    f.db()
+        .update_workspace_status(ws, &WorkspaceStatus::Archived, None)
+        .unwrap();
+}
+
+fn set_review_permission(f: &Fx, level: &str) {
+    let mut factory = fstate::get_factory(&f.db(), &f.factory.id).unwrap();
+    for role in &mut factory.recipe.roles {
+        if role.kind == RoleKind::Review {
+            role.permission = level.into();
+        }
+    }
+    f.db().update_factory(&factory).unwrap();
+}
+
+#[tokio::test]
+async fn a_recipe_cannot_give_a_reviewer_more_than_review() {
+    let f = fx();
+    set_review_permission(&f, "full");
+    let (task, worker) = f.spawned("t").await;
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    let review = spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .remove(0);
+    let sends = f.sends_to(&review.chat_session_id);
+    assert_eq!(sends[0].1.permission, "review");
+    let run = f.run(&review.run.id);
+    assert_eq!(run.permission.as_deref(), Some("review"));
+    // A run row that somehow says `full` is still sent at `review`.
+    let mut forged = run.clone();
+    forged.permission = Some("full".into());
+    assert_eq!(send_spec_for_run(&forged).permission, "review");
+    // And the session itself is capped for anyone who sends into it.
+    let info = factory_session(&f.db(), &review.chat_session_id).unwrap();
+    for requested in [None, Some("full"), Some("standard")] {
+        assert_eq!(info.level_cap(requested), Some("review"));
+    }
+    let worker_info = factory_session(&f.db(), &worker.chat_session_id).unwrap();
+    assert_eq!(worker_info.level_cap(Some("full")), None);
+    // What send_chat_message resolves: reviewer capped, others unchanged.
+    for requested in [None, Some("full"), Some("standard")] {
+        assert_eq!(effective_level(&info, requested), "review", "{requested:?}");
+    }
+    assert_eq!(effective_level(&worker_info, None), "full");
+    assert_eq!(effective_level(&worker_info, Some("standard")), "standard");
+    let plain = factory_session(&f.db(), "plain-session").unwrap();
+    assert_eq!(effective_level(&plain, Some("readonly")), "readonly");
+    assert_eq!(effective_level(&plain, None), "full");
+}
+
+#[tokio::test]
+async fn a_shared_result_ending_two_stream_loops_never_settles_a_working_run() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    let session = worker.chat_session_id.clone();
+    f.fake.set_idle(&session);
+    // First loop: reminder sent, and the session is busy with it.
+    on_turn_end_with(&f.host, &session, OK).await;
+    assert_eq!(f.sends_to(&session).len(), 2);
+    // Second loop ended on the same result: the claim is lost but the
+    // reminder turn is running, so the run stays open.
+    on_turn_end_with(&f.host, &session, OK).await;
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+    // An error result shared the same way leaves it open too.
+    on_turn_end_with(&f.host, &session, TurnEnd::default()).await;
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+    // Once that turn really ends with no report, the run settles.
+    f.fake.set_idle(&session);
+    on_turn_end_with(&f.host, &session, OK).await;
+    assert_eq!(
+        f.run(&worker.run.id).error.as_deref(),
+        Some(runs::MISSING_REPORT)
+    );
+}
+
+#[tokio::test]
+async fn a_lead_with_a_never_ending_background_task_is_still_woken() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    f.fake.set_live(
+        &f.lead_session,
+        SessionLiveness {
+            background: true,
+            ..Default::default()
+        },
+    );
+    runs::settle_run(&f.db(), &worker.run.id, RunOutcome::TimedOut).unwrap();
+    assert_eq!(
+        wake::deliver_with(&f.host, &f.factory.id).await.unwrap(),
+        Delivery::Sent
+    );
+}
+
+#[tokio::test]
+async fn a_task_whose_workspace_was_archived_gets_a_fresh_one() {
+    let f = fx();
+    let (task, first) = f.spawned("Add login").await;
+    stop_run_with(&f.host, &first.run.id, None).await.unwrap();
+    archive_workspace(&f, &first.workspace_id);
+    let second = spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
+    assert_ne!(second.workspace_id, first.workspace_id);
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        2
+    );
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(second.workspace_id.as_str())
+    );
+}
+
+#[tokio::test]
+async fn an_unusable_workspace_is_kept_while_a_run_is_unsettled() {
+    let f = fx();
+    let (task, first) = f.spawned("t").await;
+    archive_workspace(&f, &first.workspace_id);
+    let err = spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "task_has_active_run");
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(first.workspace_id.as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_fix_round_after_the_workspace_was_archived_starts_fresh_with_the_resume_brief() {
+    let f = fx();
+    let (task, worker) = reviewed(&f).await;
+    archive_workspace(&f, &worker.workspace_id);
+    let fix = resume_run_with(
+        &f.host,
+        ResumeRunInput {
+            run_id: worker.run.id.clone(),
+            blocking_findings: findings(),
+            note: Some("start over".into()),
+        },
+    )
+    .await
+    .unwrap();
+    assert_ne!(fix.workspace_id, worker.workspace_id);
+    let sends = f.sends_to(&fix.chat_session_id);
+    assert_eq!(sends.len(), 1);
+    let prompt = &sends[0].0;
+    assert!(prompt.contains("# Resume brief") && prompt.contains("start over"));
+    assert!(
+        prompt.contains(&format!("/tmp/wt/{}", fix.workspace_id)),
+        "{prompt}"
+    );
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(fix.workspace_id.as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_review_of_an_archived_workspace_releases_it_and_asks_for_an_implement_run() {
+    let f = fx();
+    let (task, worker) = f.spawned("t").await;
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    archive_workspace(&f, &worker.workspace_id);
+    let err = spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, codes::NO_WORKSPACE);
+    assert_eq!(f.task_now(&task.id).workspace_id, None);
+}
+
+#[tokio::test]
+async fn reviews_and_fix_rounds_survive_a_reconcile_before_their_session_is_live() {
+    let f = fx();
+    let (task, worker) = f.spawned("t").await;
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    f.fake.set_idle(&worker.chat_session_id);
+    // Every send from here on first reconciles an hour later.
+    *f.fake.on_send.lock().unwrap() = Some(Arc::new(|host: Host| {
+        Box::pin(async move {
+            let later = chrono::Utc::now() + chrono::Duration::hours(1);
+            supervisor::reconcile_now(&host, later).await.unwrap();
+        })
+    }));
+    let review = spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .remove(0);
+    assert_eq!(f.run(&review.run.id).status, RunStatus::Running);
+    *f.fake.on_send.lock().unwrap() = None;
+    submit_report_with(&f.host, &review.chat_session_id, changes_requested()).unwrap();
+    *f.fake.on_send.lock().unwrap() = Some(Arc::new(|host: Host| {
+        Box::pin(async move {
+            let later = chrono::Utc::now() + chrono::Duration::hours(1);
+            supervisor::reconcile_now(&host, later).await.unwrap();
+        })
+    }));
+    let fix = resume_run_with(
+        &f.host,
+        ResumeRunInput {
+            run_id: worker.run.id.clone(),
+            blocking_findings: findings(),
+            note: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(f.run(&fix.run.id).status, RunStatus::Running);
+}
+
+#[tokio::test]
+async fn reconcile_takes_its_capture_time_before_reading_the_live_sessions() {
+    let f = fx();
+    let captured = chrono::Utc::now();
+    // A run that starts after the capture, whose session is not live when
+    // the live set is read, must be left alone.
+    let (_task, worker) = f.spawned("t").await;
+    f.fake.live.lock().unwrap().remove(&worker.chat_session_id);
+    supervisor::reconcile_now(&f.host, captured).await.unwrap();
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+    // Captured after it started, the same dead session is reconciled.
+    supervisor::reconcile_now(&f.host, chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(
+        f.run(&worker.run.id).error.as_deref(),
+        Some(runs::SESSION_GONE)
+    );
+}
+
+#[tokio::test]
+async fn one_failing_overdue_run_does_not_stop_the_others_timing_out() {
+    let f = fx();
+    let (_a, a) = f.spawned("a").await;
+    let (_b, b) = f.spawned("b").await;
+    // Open #1 lists the overdue runs; open #2 (the first settle) fails.
+    f.fake.fail_db_open_in(2);
+    let later = chrono::Utc::now() + chrono::Duration::hours(2);
+    supervisor::time_out_overdue(&f.host, later).await.unwrap();
+    let timed_out = [&a, &b]
+        .iter()
+        .filter(|r| f.run(&r.run.id).status == RunStatus::TimedOut)
+        .count();
+    assert_eq!(timed_out, 1);
+}
+
+#[tokio::test]
+async fn one_failing_attention_sync_does_not_skip_the_others() {
+    let f = fx();
+    let (_a, a) = f.spawned("a").await;
+    let (_b, b) = f.spawned("b").await;
+    for r in [&a, &b] {
+        f.fake.set_live(
+            &r.chat_session_id,
+            SessionLiveness {
+                busy: true,
+                needs_attention: true,
+                background: false,
+            },
+        );
+    }
+    // Open #1 lists the candidates; open #2 (the first update) fails.
+    f.fake.fail_db_open_in(2);
+    supervisor::sync_attention(&f.host).await.unwrap();
+    let flagged = [&a, &b]
+        .iter()
+        .filter(|r| f.run(&r.run.id).status == RunStatus::NeedsAttention)
+        .count();
+    assert_eq!(flagged, 1);
+}
+
+#[tokio::test]
+async fn a_deleted_lead_session_opens_one_owner_action_and_then_stays_quiet() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    runs::settle_run(&f.db(), &worker.run.id, RunOutcome::TimedOut).unwrap();
+    f.db().archive_chat_session(&f.lead_session).unwrap();
+    for _ in 0..3 {
+        assert_eq!(
+            wake::deliver_with(&f.host, &f.factory.id).await.unwrap(),
+            Delivery::LeadMissing
+        );
+    }
+    assert!(f.lead_sends().is_empty());
+    let actions =
+        claudette::factory::journal::list_open_owner_actions(&f.db(), &f.factory.id).unwrap();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(f.pending_items(), 1, "the item stays pending");
+}
+
+#[tokio::test]
+async fn finishing_a_turn_reads_the_sessions_attention_and_reports_once() {
+    use claudette::agent::{AgentEvent, StreamEvent};
+    let f = fx();
+    let (_a, asking) = f.spawned("a").await;
+    let (_b, done) = f.spawned("b").await;
+    let result = AgentEvent::Stream(StreamEvent::Result {
+        subtype: "success".into(),
+        result: None,
+        total_cost_usd: None,
+        duration_ms: None,
+        usage: None,
+    });
+    // A turn that ended with a question pending flags the run.
+    f.fake.set_live(
+        &asking.chat_session_id,
+        SessionLiveness {
+            needs_attention: true,
+            ..Default::default()
+        },
+    );
+    let mut observer = TurnObserver::default();
+    observer.observe(&result);
+    observer.finish_with(&f.host, &asking.chat_session_id).await;
+    assert_eq!(f.run(&asking.run.id).status, RunStatus::NeedsAttention);
+    // A normal turn end gets the reminder.
+    f.fake.set_idle(&done.chat_session_id);
+    let mut observer = TurnObserver::default();
+    observer.observe(&result);
+    observer.observe(&AgentEvent::ProcessExited(Some(0)));
+    observer.finish_with(&f.host, &done.chat_session_id).await;
+    assert_eq!(f.sends_to(&done.chat_session_id).len(), 2);
+}
+
+// ----- re-review follow-ups -----
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_turn_ends_racing_on_one_result_send_one_reminder_and_settle_nothing() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    let session = worker.chat_session_id.clone();
+    f.fake.set_idle(&session);
+    // A slow send: the second turn end arrives while the reminder is going out.
+    *f.fake.send_delay.lock().unwrap() = Duration::from_millis(200);
+    tokio::join!(
+        on_turn_end_with(&f.host, &session, OK),
+        on_turn_end_with(&f.host, &session, OK)
+    );
+    assert_eq!(
+        f.sends_to(&session).len(),
+        2,
+        "the spawn prompt and one reminder"
+    );
+    let run = f.run(&worker.run.id);
+    assert_eq!((run.status, run.error), (RunStatus::Running, None));
+}
+
+#[tokio::test]
+async fn a_remote_control_launch_in_a_review_session_is_capped() {
+    let f = fx();
+    let (task, worker) = f.spawned("t").await;
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    let review = spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .remove(0);
+    for requested in [None, Some("full"), Some("standard")] {
+        assert_eq!(
+            session_level(&f.path, &review.chat_session_id, requested).unwrap(),
+            "review"
+        );
+    }
+    assert_eq!(
+        session_level(&f.path, &worker.chat_session_id, None).unwrap(),
+        "full"
+    );
+    assert_eq!(
+        session_level(&f.path, "plain", Some("standard")).unwrap(),
+        "standard"
+    );
+}
+
+/// Every consumer of the level in `body` after `let level =` gets the
+/// resolved level, and the raw request is not read again.
+fn assert_level_flows(body: &str, raw: &str, consumers: &[&str]) {
+    let at = body.find("let level =").expect("one let level");
+    let decided = &body[at..];
+    let decided_end = decided.find(";").unwrap();
+    let after = &decided[decided_end..];
+    // A rebinding `let level = level.as_str();` is fine; any other read of
+    // the raw request after the decision is not.
+    assert!(
+        !after.contains(raw),
+        "the raw level {raw} is read after the decision"
+    );
+    for consumer in consumers {
+        assert!(after.contains(consumer), "missing {consumer}");
+    }
+}
+
+#[test]
+fn every_consumer_in_send_gets_the_capped_level() {
+    let send = include_str!("../chat/send.rs");
+    let body = between(
+        send,
+        "pub async fn send_chat_message(",
+        "let ws_env_for_persistent",
+    );
+    assert_level_flows(
+        body,
+        "permission_level.as_deref()",
+        &[
+            "tools_for_level(level)",
+            "CodexPermissionLevel::from_claudette_level(level)",
+            "review_session: level == \"review\"",
+        ],
+    );
+}
+
+#[test]
+fn remote_control_launches_resolve_their_level_through_the_ceiling() {
+    let rc = include_str!("../chat/remote_control.rs");
+    let body = between(
+        rc,
+        "async fn ensure_persistent_session_for_remote_control(",
+        "\n}\n",
+    );
+    let decided = between(body, "let level =", ";");
+    assert!(
+        decided.contains("crate::commands::factory::orchestrator::session_level(")
+            && decided.contains("&chat_session_id")
+            && decided.contains("launch_options.permission_level.as_deref()"),
+        "{decided}"
+    );
+    let rest = &body[body.find("let level = level.as_str();").expect("rebinding")..];
+    assert!(!rest.contains("launch_options.permission_level"));
+    for consumer in [
+        "tools_for_level(level)",
+        "review_session: level == \"review\"",
+    ] {
+        assert!(rest.contains(consumer), "missing {consumer}");
+    }
+}
+
+#[test]
+fn only_a_workspace_that_is_gone_is_released() {
+    assert!(releases_workspace(&OrchestratorError::new(
+        codes::NO_WORKSPACE,
+        "gone"
+    )));
+    assert!(!releases_workspace(&OrchestratorError::new(
+        "db",
+        "disk I/O error"
+    )));
+}

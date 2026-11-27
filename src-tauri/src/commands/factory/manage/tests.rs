@@ -123,6 +123,7 @@ struct TestHost {
     archive_fail: Mutex<HashSet<String>>,
     slots: Mutex<HashSet<String>>,
     updates: Mutex<Vec<String>>,
+    woken: Mutex<Vec<String>>,
     stopped: Mutex<Vec<String>>,
     created: Mutex<Vec<String>>,
     discarded: Mutex<Vec<String>>,
@@ -249,6 +250,10 @@ impl FactoryHost for TestHost {
 
     fn factory_updated(&self, factory_id: &str) {
         self.updates.lock().unwrap().push(factory_id.to_string());
+    }
+
+    fn wake_lead(&self, factory_id: &str) {
+        self.woken.lock().unwrap().push(factory_id.to_string());
     }
 
     fn checkpoint(&self, step: CreateStep) -> Result<(), String> {
@@ -690,10 +695,16 @@ async fn lifecycle_commands_change_status_and_refuse_what_core_refuses() {
         pause_factory_with(&host, id).unwrap().status,
         FactoryStatus::Paused
     );
+    assert!(
+        host.woken.lock().unwrap().is_empty(),
+        "a refused resume wakes nobody"
+    );
     assert_eq!(
         resume_factory_with(&host, id).unwrap().status,
         FactoryStatus::Active
     );
+    // Wakes held while paused go out on resume (T6b).
+    assert_eq!(*host.woken.lock().unwrap(), vec![id.clone()]);
     // A worker run refuses completion and leaves the lead running (D22).
     let worker = start_worker(&db, &factory);
     assert_eq!(

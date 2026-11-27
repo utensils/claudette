@@ -240,6 +240,7 @@ pub async fn spawn_pty(
         root_path,
         default_branch,
         branch_name,
+        session_vars: Vec::new(),
     };
     for (k, v) in ws_env.vars() {
         cmd.env(k, v);

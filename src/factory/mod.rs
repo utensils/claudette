@@ -16,6 +16,8 @@
 //! - [`journal`]: decisions, owner actions and lessons.
 //! - [`status`]: the compact snapshot and workspace membership.
 //! - [`routing`]: the role menu a lead picks from.
+//! - [`orchestration`]: turn ends, the report reminder, attention notes and
+//!   the lead's wake batch, for the desktop run orchestrator.
 //! - [`usage`]: spend and tokens by role and by task.
 //! - [`lead`]: ending a factory together with its lead run.
 
@@ -24,6 +26,7 @@ mod error;
 pub mod journal;
 pub mod lead;
 pub mod leases;
+pub mod orchestration;
 pub(crate) mod outcome;
 pub mod recipe;
 pub mod routing;
