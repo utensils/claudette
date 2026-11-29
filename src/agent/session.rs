@@ -1248,24 +1248,31 @@ mod tests {
         stream-json --replay-user-messages --verbose --include-partial-messages \
         --permission-prompt-tool stdio --session-id sid";
 
-    /// Pins the persistent argv of the three shipped levels as it was before
-    /// `review` existed, plus the factory report tool (D33).
+    /// `--settings` of a spawn that asks for every gated tool (readonly,
+    /// review) and of `standard`, which pre-approves Write and Edit.
+    const ASK_ALL: &str = r#"{"permissions":{"ask":["Bash","PowerShell","Write","Edit","MultiEdit","NotebookEdit"]}}"#;
+    const ASK_STANDARD: &str =
+        r#"{"permissions":{"ask":["Bash","PowerShell","MultiEdit","NotebookEdit"]}}"#;
+
+    /// Pins the persistent argv of the three shipped levels: the pre-`review`
+    /// argv plus the factory report tool (D33), an explicit permission mode
+    /// for every level (#1049) and the ask rules of restricted levels (#1050).
     #[test]
     fn existing_levels_persistent_argv_is_unchanged() {
         assert_eq!(
             persistent_level_args("readonly"),
             format!(
-                "{PERSISTENT_PREFIX} --allowedTools \
-                 Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
+                "{PERSISTENT_PREFIX} --permission-mode default --settings {ASK_ALL} \
+                 --allowedTools Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
                  mcp__claudette__report_submit"
             )
         );
         assert_eq!(
             persistent_level_args("standard"),
             format!(
-                "{PERSISTENT_PREFIX} --allowedTools \
-                 Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
-                 mcp__claudette__report_submit"
+                "{PERSISTENT_PREFIX} --permission-mode default --settings {ASK_STANDARD} \
+                 --allowedTools Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,\
+                 ExitPlanMode,mcp__claudette__report_submit"
             )
         );
         assert_eq!(
@@ -1329,6 +1336,11 @@ mod tests {
                 !argv.iter().any(|a| a == "--debug" || a == "--add-dir"),
                 "{joined}"
             );
+            // Every gated tool asks, even with the bypass sentinel.
+            assert!(
+                joined.contains(&format!("--settings {ASK_ALL}")),
+                "{joined}"
+            );
         }
     }
 
@@ -1361,8 +1373,8 @@ mod tests {
         assert_eq!(
             build("review").join(" "),
             format!(
-                "{PERSISTENT_PREFIX} --permission-mode default --allowedTools \
-                 Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
+                "{PERSISTENT_PREFIX} --permission-mode default --settings {ASK_ALL} \
+                 --allowedTools Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
                  Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),\
                  Bash(gh issue view:*),mcp__claudette__report_submit"
             )
