@@ -101,6 +101,9 @@ pub fn persistent_session_flags_drifted(
 /// that just had its plan approved would still deny every mutating tool
 /// for the remainder of the current turn.
 ///
+/// A `review` session's Bash call that is one plain `gh` or `git` read
+/// ([`crate::permissions::is_review_read_command`]) → allow, plan mode or not.
+///
 /// Otherwise (standard/readonly, or plan-mode genuinely active) → deny with
 /// a message that names the escalation path; the model paraphrases this
 /// string to the user.
@@ -117,7 +120,16 @@ pub fn build_permission_response(
 ) -> Value {
     let bypass = is_bypass_tools(session_allowed_tools);
     let plan_active = session_plan_mode && !session_exited_plan;
-    if bypass && !plan_active {
+    // A review spawn's `Bash` ask rule sends every Bash call here, including
+    // the `gh` and `git` reads its level grants (D39). Allow exactly those,
+    // plan mode or not: they only print.
+    let review_read = crate::permissions::is_review_tools(session_allowed_tools)
+        && tool_name == "Bash"
+        && original_input
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(crate::permissions::is_review_read_command);
+    if (bypass && !plan_active) || review_read {
         serde_json::json!({
             "behavior": "allow",
             "updatedInput": original_input,
@@ -892,6 +904,54 @@ mod tests {
         let input = json!({});
         let response = build_permission_response(&s(&["*", "Read"]), false, false, "Edit", &input);
         assert_eq!(response["behavior"], "deny");
+    }
+
+    /// A review spawn asks for every Bash call, so the handler is the only
+    /// place its `gh` and `git` reads can be allowed: exactly those, plan
+    /// mode or not, only in a review session, and nothing else.
+    #[test]
+    fn permission_response_allows_only_review_reads() {
+        let review = crate::permissions::tools_for_level("review");
+        let bash = |cmd: &str| json!({ "command": cmd, "description": "d" });
+        for (plan_mode, exited) in [(false, false), (true, false), (true, true)] {
+            for cmd in ["gh pr diff 12 --name-only", "git diff --stat main...HEAD"] {
+                let input = bash(cmd);
+                let response =
+                    build_permission_response(&review, plan_mode, exited, "Bash", &input);
+                assert_eq!(response["behavior"], "allow", "plan={plan_mode} {cmd}");
+                assert_eq!(response["updatedInput"], input);
+            }
+        }
+        for cmd in [
+            "gh pr view 1; touch x",
+            "gh pr view --web",
+            "git diff --output=x",
+            "git -c core.pager=sh log",
+            "ls",
+        ] {
+            let response = build_permission_response(&review, false, false, "Bash", &bash(cmd));
+            assert_eq!(response["behavior"], "deny", "{cmd}");
+            assert_eq!(response["message"], "Bash is not available to reviewers.");
+        }
+        // Only Bash, only a string command, only the review list.
+        let gh = bash("gh pr view 1");
+        for tool in ["PowerShell", "Write", "mcp__x__y"] {
+            let response = build_permission_response(&review, false, false, tool, &gh);
+            assert_eq!(response["behavior"], "deny", "{tool}");
+        }
+        let response =
+            build_permission_response(&review, false, false, "Bash", &json!({ "command": 1 }));
+        assert_eq!(response["behavior"], "deny");
+        let response = build_permission_response(&review, false, false, "Bash", &json!({}));
+        assert_eq!(response["behavior"], "deny");
+        // Only a review session: the same reads are denied at other levels.
+        for level in ["readonly", "standard"] {
+            let tools = crate::permissions::tools_for_level(level);
+            for input in [gh.clone(), bash("git diff")] {
+                let response = build_permission_response(&tools, false, false, "Bash", &input);
+                assert_eq!(response["behavior"], "deny", "{level} {input}");
+            }
+        }
     }
 
     // -- Assistant content extraction --------------------------------------

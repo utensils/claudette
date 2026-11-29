@@ -12,6 +12,15 @@ what is already decided, under "Already decided".
   not edit files, commit, push, switch branches or post anywhere. The worker ran its checks and
   reported them; do not rebuild or rerun the suite unless you need to prove a suspected blocking
   defect, and then only with read-only commands the profile allows.
+- Run shell commands one at a time, as one plain command: no pipes, `;`, `&&`, redirects, quotes,
+  `$` or `{}`. The profile allows `git diff`, `git log`, `git show`, `git status`,
+  `git merge-base`, `git rev-parse`, `git ls-files`, `git blame`, `git branch --show-current`,
+  and the GitHub CLI's read-only `view`, `diff` and `checks` of a pull request or issue, given by
+  its number in this repository (no URLs, branch names or other repositories). Flags must only
+  print, such as `--stat`, `--name-only`, `--name-status`, `--oneline`, `-n 20`, `-p`,
+  `--format=%H` (no quotes) and `--json`. Use the Read, Grep and Glob tools instead of `ls`,
+  `cat`, `rg` or `find`. A refused command stays refused in any other spelling; read the files
+  instead.
 - Review the diff between the base branch and the branch listed under "Where", not just the
   latest commit. Read the
   code the diff calls and the code that calls it, not only the changed lines.

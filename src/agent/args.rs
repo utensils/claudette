@@ -313,15 +313,19 @@ pub(super) fn is_review_session(settings: &AgentSettings, allowed_tools: &[Strin
 }
 
 /// `allowed_tools` is the spawn's permission level; its
-/// [`crate::permissions::ask_rules_for`] rules go in `permissions.ask` so the
-/// user's saved `allow` rules can't widen a restricted session.
+/// [`crate::permissions::ask_rules_for_session`] rules go in `permissions.ask`
+/// so the user's saved `allow` rules can't widen a restricted session. A
+/// review session asks for every gated tool, even with a `["*"]` list.
 pub(super) fn build_settings_json(
     settings: &AgentSettings,
     allowed_tools: &[String],
 ) -> Option<String> {
     let mut obj = serde_json::Map::new();
     let mut permissions = serde_json::Map::new();
-    let ask = crate::permissions::ask_rules_for(allowed_tools);
+    let ask = crate::permissions::ask_rules_for_session(
+        is_review_session(settings, allowed_tools),
+        allowed_tools,
+    );
     if !ask.is_empty() {
         permissions.insert("ask".into(), serde_json::json!(ask));
     }
@@ -543,9 +547,13 @@ mod tests {
         let readonly = crate::permissions::tools_for_level("readonly");
         let json: serde_json::Value =
             serde_json::from_str(&build_settings_json(&settings, &readonly).unwrap()).unwrap();
+        // Both report tools stay pre-approved next to the ask rules (D33).
         assert_eq!(
             json["permissions"]["allow"],
-            serde_json::json!(["mcp__claudette__report_agent_progress"])
+            serde_json::json!([
+                "mcp__claudette__report_agent_progress",
+                "mcp__claudette__report_submit",
+            ])
         );
         assert!(
             json["permissions"]["ask"]
@@ -553,6 +561,31 @@ mod tests {
                 .unwrap()
                 .contains(&"Bash".into())
         );
+
+        // A review session: every gated tool asks, both report tools allowed.
+        let review_settings = AgentSettings {
+            review_session: true,
+            ..settings.clone()
+        };
+        for tools in [
+            crate::permissions::tools_for_level("review"),
+            vec!["*".to_string()],
+        ] {
+            let json: serde_json::Value =
+                serde_json::from_str(&build_settings_json(&review_settings, &tools).unwrap())
+                    .unwrap();
+            assert_eq!(
+                json["permissions"],
+                serde_json::json!({
+                    "ask": ["Bash", "PowerShell", "Write", "Edit", "MultiEdit", "NotebookEdit"],
+                    "allow": [
+                        "mcp__claudette__report_agent_progress",
+                        "mcp__claudette__report_submit",
+                    ],
+                }),
+                "{tools:?}"
+            );
+        }
     }
 
     #[test]
@@ -630,21 +663,34 @@ mod tests {
         .join(" ")
     }
 
-    /// Pins the one-shot argv of the three shipped levels as it was before
-    /// `review` existed, plus the factory report tool (D33).
+    /// `--settings` of a spawn that asks for every gated tool (readonly,
+    /// review) and of `standard`, which pre-approves Write and Edit.
+    const ASK_ALL: &str = r#"{"permissions":{"ask":["Bash","PowerShell","Write","Edit","MultiEdit","NotebookEdit"]}}"#;
+    const ASK_STANDARD: &str =
+        r#"{"permissions":{"ask":["Bash","PowerShell","MultiEdit","NotebookEdit"]}}"#;
+
+    /// Pins the one-shot argv of the three shipped levels: the pre-`review`
+    /// argv plus the factory report tool (D33), an explicit permission mode
+    /// for every level (#1049) and the ask rules of restricted levels (#1050).
     #[test]
     fn existing_levels_argv_is_unchanged() {
         assert_eq!(
             level_args("readonly", false),
-            "--print --output-format stream-json --verbose --include-partial-messages \
-             --allowedTools Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
-             mcp__claudette__report_submit --session-id sid hi"
+            format!(
+                "--print --output-format stream-json --verbose --include-partial-messages \
+                 --permission-mode default --settings {ASK_ALL} \
+                 --allowedTools Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
+                 mcp__claudette__report_submit --session-id sid hi"
+            )
         );
         assert_eq!(
             level_args("standard", false),
-            "--print --output-format stream-json --verbose --include-partial-messages \
-             --allowedTools Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,\
-             ExitPlanMode,mcp__claudette__report_submit --session-id sid hi"
+            format!(
+                "--print --output-format stream-json --verbose --include-partial-messages \
+                 --permission-mode default --settings {ASK_STANDARD} \
+                 --allowedTools Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,\
+                 ExitPlanMode,mcp__claudette__report_submit --session-id sid hi"
+            )
         );
         assert_eq!(
             level_args("full", false),
@@ -655,21 +701,17 @@ mod tests {
 
     #[test]
     fn review_argv_pins_default_permission_mode() {
-        assert_eq!(
-            level_args("review", false),
-            "--print --output-format stream-json --verbose --include-partial-messages \
-             --permission-mode default --allowedTools \
-             Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
-             Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),\
-             Bash(gh issue view:*),mcp__claudette__report_submit --session-id sid hi"
-        );
-        // Plan mode wins (one if/else chain): it is stricter than default,
-        // and the flag is never emitted twice.
+        assert_eq!(level_args("review", false), review_one_shot_argv());
+        // Plan mode wins: it is stricter than default, the flag is never
+        // emitted twice, and nothing else in the argv changes.
         let plan = level_args("review", true);
-        assert!(plan.contains("--permission-mode plan"), "{plan}");
-        assert!(!plan.contains("--permission-mode default"), "{plan}");
+        assert_eq!(
+            plan,
+            review_one_shot_argv().replace("--permission-mode default", "--permission-mode plan")
+        );
         for argv in [level_args("review", false), plan] {
             assert_eq!(argv.matches("--permission-mode").count(), 1, "{argv}");
+            assert!(!argv.contains("bypassPermissions"), "{argv}");
         }
     }
 
@@ -687,11 +729,15 @@ mod tests {
         ]
     }
 
-    const REVIEW_ONE_SHOT_ARGV: &str = "--print --output-format stream-json --verbose \
-        --include-partial-messages --permission-mode default --allowedTools \
-        Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
-        Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),\
-        Bash(gh issue view:*),mcp__claudette__report_submit --session-id sid hi";
+    fn review_one_shot_argv() -> String {
+        format!(
+            "--print --output-format stream-json --verbose --include-partial-messages \
+             --permission-mode default --settings {ASK_ALL} --allowedTools \
+             Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
+             Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),\
+             Bash(gh issue view:*),mcp__claudette__report_submit --session-id sid hi"
+        )
+    }
 
     /// A review session takes no user extra flags at all (fail closed);
     /// `full` keeps every one of them.
@@ -714,7 +760,7 @@ mod tests {
             )
         };
         let review = build("review");
-        assert_eq!(review.join(" "), REVIEW_ONE_SHOT_ARGV);
+        assert_eq!(review.join(" "), review_one_shot_argv());
         assert!(
             !review
                 .iter()
@@ -758,6 +804,19 @@ mod tests {
             assert!(!joined.contains("bypassPermissions"), "{joined}");
             assert!(!argv.iter().any(|a| a == "*"), "{joined}");
             assert!(!argv.iter().any(|a| a == "--debug"), "{joined}");
+            // Every gated tool asks, even with the bypass sentinel.
+            assert_eq!(
+                ask_rules(&argv),
+                [
+                    "Bash",
+                    "PowerShell",
+                    "Write",
+                    "Edit",
+                    "MultiEdit",
+                    "NotebookEdit"
+                ],
+                "{joined}"
+            );
         }
     }
 

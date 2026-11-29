@@ -46,18 +46,16 @@ const TOOLS_READONLY: &[&str] = &[
 /// Against Claude Code 2.1.332, `Bash(git diff:*)` let `git diff
 /// --output=<any path>` write a file outside the repo, `Bash(git log:*)` let
 /// `git log -p --output=<path>` do the same, and `Bash(rg:*)` let `rg --pre
-/// <program>` run an arbitrary program. Without those rules, Claude Code's
-/// built-in read-only check still runs the plain forms (`git diff HEAD --
-/// f`, `git log -p -1`, `git show HEAD:f`, `rg -n x dir`, `ls -la`) without
-/// a prompt, and sends `--output` and `--pre` to the permission prompt,
-/// which Claudette denies outside bypass mode. Chained, substituted,
-/// redirected and env-prefixed commands also go to the prompt.
+/// <program>` run an arbitrary program.
 ///
-/// The `gh` subcommands below are not on that built-in list, so they need
-/// explicit rules. None of their flags writes a file or runs a program:
-/// `--json`/`--jq`/`--template` only format output, `--patch`/`--name-only`
-/// shape the diff on stdout, `--watch` only polls, and `--web` opens the
-/// pull request URL in the configured browser.
+/// Since #1050 a review spawn also carries a `Bash` ask rule
+/// ([`ask_rules_for_session`]), which beats every allow rule and Claude
+/// Code's built-in read-only list. So every Bash call goes to Claudette's
+/// permission handler, which allows only the `gh` and `git` reads that
+/// [`is_review_read_command`] accepts, each with an explicit list of
+/// print-only flags (D39), and denies the rest (`ls`, `rg`, `cat`: use Read,
+/// Grep, Glob). The `Bash(gh …:*)` entries stay as the statement of the `gh`
+/// grant; the handler enforces it.
 ///
 /// No `Write`, no `Edit`, no bare `Bash`.
 const TOOLS_REVIEW: &[&str] = &[
@@ -190,9 +188,43 @@ pub fn ask_rules_for(allowed_tools: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// [`ask_rules_for`] for a spawn that may be a `review` session. A review
+/// session pre-approves none of [`GATED_TOOLS`], whatever its tool list (the
+/// argv builders also refuse it bypass mode), so it asks for every one of
+/// them. Its `Bash(gh …:*)` allow rules lose to the `Bash` ask rule; the
+/// permission handler answers those calls with [`is_review_read_command`].
+pub fn ask_rules_for_session(review_session: bool, allowed_tools: &[String]) -> Vec<String> {
+    if review_session {
+        return GATED_TOOLS.iter().map(|tool| (*tool).to_string()).collect();
+    }
+    ask_rules_for(allowed_tools)
+}
+
+mod review_reads;
+pub use review_reads::is_review_read_command;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_session_asks_for_every_gated_tool_whatever_its_list() {
+        let all: Vec<String> = GATED_TOOLS.iter().map(|t| (*t).to_string()).collect();
+        assert_eq!(ask_rules_for_session(true, &tools_for_level("review")), all);
+        assert_eq!(ask_rules_for(&tools_for_level("review")), all);
+        // The review flag with a bypass or widened list still asks for all.
+        assert_eq!(ask_rules_for_session(true, &strings(&["*"])), all);
+        assert_eq!(
+            ask_rules_for_session(true, &strings(&["Bash", "Write"])),
+            all
+        );
+        assert_eq!(ask_rules_for_session(true, &[]), all);
+        // Other sessions keep main's rules exactly.
+        for level in ["readonly", "standard", "full"] {
+            let tools = tools_for_level(level);
+            assert_eq!(ask_rules_for_session(false, &tools), ask_rules_for(&tools));
+        }
+    }
 
     #[test]
     fn readonly_gates_every_write_capable_tool() {
