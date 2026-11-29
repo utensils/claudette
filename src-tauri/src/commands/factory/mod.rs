@@ -35,7 +35,13 @@ fn open(state: &AppState) -> Result<Database, String> {
 
 #[tauri::command]
 pub async fn list_factories(state: State<'_, AppState>) -> Result<Vec<Factory>, String> {
-    open(&state)?.list_factories().map_err(|e| e.to_string())
+    let db = open(&state)?;
+    // The UI lists factories on load and reload: a cheap moment to pick up
+    // factories another process wrote (best effort).
+    if let Err(e) = host::app_runtime().membership.refresh(&db) {
+        tracing::warn!(target: "claudette::factory", error = %e, "could not refresh the factory membership");
+    }
+    db.list_factories().map_err(|e| e.to_string())
 }
 
 #[tauri::command]

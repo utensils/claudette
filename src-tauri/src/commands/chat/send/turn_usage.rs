@@ -3,16 +3,19 @@
 //! announces it. The rules live in the core crate.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
 
-use claudette::agent::{AgentEvent, AgentSettings, StreamEvent};
+use claudette::agent::{AgentEvent, AgentSettings};
 use claudette::agent_backend::AgentBackendRuntimeHarness;
 use claudette::db::Database;
 use claudette::model::TurnUsage;
-use claudette::usage::turn_attribution::{TurnAttributionContext, TurnUsageRecorder};
+use claudette::usage::turn_attribution::{
+    PendingTurnUsage, TurnAttributionContext, TurnUsageRecorder,
+};
+use tauri::{AppHandle, Emitter};
 
 /// Emitted after a turn's `turn_usage` row is written. The dashboard keeps
 /// its 30 s poll; this lets it refresh sooner.
@@ -26,7 +29,9 @@ pub(crate) struct MetricsUpdatedPayload {
 }
 
 /// Owns usage attribution for one turn's stream loop. The loop calls
-/// [`Self::on_event`] once per event, at the end of the event's handling.
+/// [`Self::on_event`] once per event, at the end of the event's handling,
+/// and hands what it returns to [`write_after_forward`] once the event has
+/// been forwarded to the webview.
 pub(crate) struct TurnUsageTracker {
     recorder: TurnUsageRecorder,
 }
@@ -77,31 +82,48 @@ impl TurnUsageTracker {
         }
     }
 
-    /// Note the loop's last persisted assistant message; on `Result`, write
-    /// the turn's usage row and call `emit` once for it. Must run after the
-    /// loop has persisted this event's message and cost. Failures are
-    /// logged, never surfaced: attribution must not break a chat turn.
+    /// Note the event and the loop's last persisted assistant message. On
+    /// `Result`, end the turn and return its usage write, which runs after
+    /// the event is forwarded ([`write_after_forward`]): no database access
+    /// here, so a turn's end reaches the webview without waiting on it.
+    /// Must run after the loop has persisted this event's message and cost.
     pub(crate) fn on_event(
         &mut self,
-        db_path: &Path,
         event: &AgentEvent,
         last_assistant_msg_id: Option<&str>,
-        emit: impl FnOnce(&MetricsUpdatedPayload),
-    ) {
-        self.recorder.observe_event(event);
-        self.recorder.observe(last_assistant_msg_id);
-        if !matches!(event, AgentEvent::Stream(StreamEvent::Result { .. })) {
-            return;
-        }
-        let written = match Database::open(db_path) {
-            Ok(db) => self.recorder.finish_turn(&db, event),
-            Err(e) => {
-                self.recorder.discard_turn();
-                Err(e)
-            }
-        };
-        announce(written, &self.recorder.context().chat_session_id, emit);
+    ) -> Option<UsageWrite> {
+        self.recorder
+            .take_event(event, last_assistant_msg_id)
+            .map(UsageWrite)
     }
+}
+
+/// One turn's `turn_usage` write, taken in stream order. Idempotent (the row
+/// is keyed by the turn's last assistant message).
+#[must_use = "run it with `write_after_forward` once the event is forwarded"]
+pub(crate) struct UsageWrite(PendingTurnUsage);
+
+impl UsageWrite {
+    /// Write the row, then call `emit` once for it. Failures are logged,
+    /// never surfaced: attribution must not break a chat turn.
+    pub(crate) fn run(self, db_path: &Path, emit: impl FnOnce(&MetricsUpdatedPayload)) {
+        let session = self.0.context().chat_session_id.clone();
+        announce(self.0.write_to(db_path), &session, emit);
+    }
+}
+
+/// After a turn's `Result` has been forwarded: write its usage row on the
+/// blocking pool, off the stream loop, then emit `metrics-updated`. The
+/// write starts at once; a quick app exit can lose it only in the moment
+/// before a pool thread picks it up.
+pub(crate) fn write_after_forward(write: Option<UsageWrite>, app: &AppHandle, db_path: &Path) {
+    let Some(write) = write else { return };
+    let (app, db_path): (AppHandle, PathBuf) = (app.clone(), db_path.to_path_buf());
+    tauri::async_runtime::spawn_blocking(move || {
+        write.run(&db_path, |payload| {
+            let _ = app.emit(METRICS_UPDATED_EVENT, payload);
+        });
+    });
 }
 
 /// Remember a process launch that did not go through `send_chat_message`
@@ -155,6 +177,15 @@ fn launch_contexts() -> &'static Mutex<HashMap<String, TurnAttributionContext>> 
     CONTEXTS.get_or_init(Mutex::default)
 }
 
+/// Drop the remembered launch context of sessions whose agent was torn
+/// down (removed from `AppState.agents`). Call next to every such removal.
+pub(crate) fn forget<'a>(chat_session_ids: impl IntoIterator<Item = &'a String>) {
+    let mut contexts = launch_contexts().lock().unwrap_or_else(|e| e.into_inner());
+    for id in chat_session_ids {
+        contexts.remove(id);
+    }
+}
+
 fn remember(ctx: &TurnAttributionContext) {
     launch_contexts()
         .lock()
@@ -187,6 +218,21 @@ fn announce<E: std::fmt::Display>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use claudette::agent::StreamEvent;
+
+    /// One event through the tracker, then its write (if any) inline, as
+    /// the loop does after the forward.
+    fn record(
+        tracker: &mut TurnUsageTracker,
+        path: &Path,
+        event: &AgentEvent,
+        last: Option<&str>,
+        emit: impl FnOnce(&MetricsUpdatedPayload),
+    ) {
+        if let Some(write) = tracker.on_event(event, last) {
+            write.run(path, emit);
+        }
+    }
     use claudette::agent_backend::{AgentBackendKind, AgentBackendRuntimeHarness};
     use claudette::model::{
         AgentStatus, ChatMessage, ChatRole, Repository, Workspace, WorkspaceStatus,
@@ -282,11 +328,17 @@ mod tests {
         let mut tracker = TurnUsageTracker::from_context(ctx(&session));
         let mut emitted = Vec::new();
         // The assistant message is persisted on an earlier event.
-        tracker.on_event(&path, &AgentEvent::Stderr("x".into()), Some("m1"), |p| {
+        record(
+            &mut tracker,
+            &path,
+            &AgentEvent::Stderr("x".into()),
+            Some("m1"),
+            |p| emitted.push(p.clone()),
+        );
+        assert!(emitted.is_empty());
+        record(&mut tracker, &path, &result(), Some("m1"), |p| {
             emitted.push(p.clone())
         });
-        assert!(emitted.is_empty());
-        tracker.on_event(&path, &result(), Some("m1"), |p| emitted.push(p.clone()));
         assert_eq!(
             emitted,
             vec![MetricsUpdatedPayload {
@@ -303,7 +355,9 @@ mod tests {
         assert_eq!(row.cost_usd, Some(0.25));
 
         // Another Result with no new message this turn: no row, no event.
-        tracker.on_event(&path, &result(), Some("m1"), |p| emitted.push(p.clone()));
+        record(&mut tracker, &path, &result(), Some("m1"), |p| {
+            emitted.push(p.clone())
+        });
         assert_eq!(emitted.len(), 1);
     }
 
@@ -335,9 +389,15 @@ mod tests {
             duration_ms: None,
             usage: None,
         });
-        tracker.on_event(&path, &AgentEvent::Stderr("x".into()), Some("m1"), |_| {});
-        tracker.on_event(&path, &delta, Some("m1"), |_| {});
-        tracker.on_event(&path, &codex_result, Some("m1"), |_| {});
+        record(
+            &mut tracker,
+            &path,
+            &AgentEvent::Stderr("x".into()),
+            Some("m1"),
+            |_| {},
+        );
+        record(&mut tracker, &path, &delta, Some("m1"), |_| {});
+        record(&mut tracker, &path, &codex_result, Some("m1"), |_| {});
         let row = Database::open(&path)
             .unwrap()
             .get_turn_usage("m1")
@@ -354,7 +414,7 @@ mod tests {
         let (_dir, path, session) = db_with_message();
         let mut tracker = TurnUsageTracker::from_context(ctx(&session));
         let mut emits = 0;
-        tracker.on_event(&path, &result(), None, |_| emits += 1);
+        record(&mut tracker, &path, &result(), None, |_| emits += 1);
         assert_eq!(emits, 0);
     }
 
@@ -364,7 +424,9 @@ mod tests {
         let bad_path = dir.path().join("missing-dir").join("claudette.db");
         let mut tracker = TurnUsageTracker::from_context(ctx("s1"));
         let mut emits = 0;
-        tracker.on_event(&bad_path, &result(), Some("m1"), |_| emits += 1);
+        record(&mut tracker, &bad_path, &result(), Some("m1"), |_| {
+            emits += 1
+        });
         assert_eq!(emits, 0);
         announce(Err("disk I/O error"), "s1", |_: &MetricsUpdatedPayload| {
             emits += 1
@@ -392,8 +454,14 @@ mod tests {
         assert_eq!(ctx.repository_id.as_deref(), Some("r1"));
 
         let mut emitted = 0;
-        tracker.on_event(&path, &AgentEvent::Stderr("x".into()), Some("m1"), |_| {});
-        tracker.on_event(&path, &result(), Some("m1"), |_| emitted += 1);
+        record(
+            &mut tracker,
+            &path,
+            &AgentEvent::Stderr("x".into()),
+            Some("m1"),
+            |_| {},
+        );
+        record(&mut tracker, &path, &result(), Some("m1"), |_| emitted += 1);
         assert_eq!(emitted, 1);
         let row = db.get_turn_usage("m1").unwrap().expect("row written");
         assert_eq!(row.model.as_deref(), Some("claude-sonnet-5"));
@@ -427,7 +495,9 @@ mod tests {
     }
 
     /// `src` calls `tracker.on_event(` exactly once, after the loop's cost
-    /// write and before the event is forwarded with `forward`.
+    /// write and before the event is forwarded with `forward`; the turn's
+    /// usage write runs right after the forward (T16: the turn end reaches
+    /// the webview before the bookkeeping, not after it).
     fn assert_tracked_once(src: &str, call: &str, forward: &str) {
         assert_eq!(src.matches(call).count(), 1, "exactly one call: {call}");
         let at = src.find(call).unwrap();
@@ -440,6 +510,22 @@ mod tests {
         assert!(
             !after[..fwd].contains("if let AgentEvent"),
             "nothing handles the event between the call and the forward"
+        );
+        assert_write_follows_forward(&after[fwd..], forward);
+    }
+
+    /// The first statement after `forward` is the deferred usage write.
+    fn assert_write_follows_forward(from_forward: &str, forward: &str) {
+        let rest = from_forward[forward.len()..].trim_start();
+        assert!(
+            rest.starts_with(
+                "super::turn_usage::write_after_forward(usage_write, &app, &db_path);"
+            ) || rest.starts_with("turn_usage::write_after_forward(usage_write, &app, &db_path);")
+                || rest.starts_with(
+                    "super::send::turn_usage::write_after_forward(usage_write, &app, &db_path);"
+                ),
+            "the usage write runs right after the forward: {}",
+            &rest[..rest.len().min(120)]
         );
     }
 
@@ -456,7 +542,12 @@ mod tests {
         assert_tracked_once(
             bg,
             "turn_usage.on_event(",
-            "let payload = AgentStreamPayload {",
+            "let _ = app.emit(\"agent-stream\", &payload);",
+        );
+        let at = bg.find("turn_usage.on_event(").unwrap();
+        assert!(
+            bg[at..].find("let payload = AgentStreamPayload {").unwrap()
+                < bg[at..].find("let _ = app.emit(\"agent-stream\"").unwrap()
         );
     }
 
@@ -468,14 +559,12 @@ mod tests {
             "usage.on_event(",
             "emit_agent_stream(&app, &workspace_id, &chat_session_id, event);",
         );
-        let guarded: String = rc[..rc.find("usage.on_event(").unwrap()]
-            .lines()
-            .last()
-            .unwrap()
-            .split_whitespace()
-            .collect();
-        assert!(guarded.is_empty(), "the call opens its own line");
-        assert!(rc.contains("if let Some(usage) = turn_usage.as_mut() {\n"));
+        // Every event of a remote turn goes through the tracker (T16: its
+        // write is taken here and run after the forward).
+        let code: String = rc.split_whitespace().collect();
+        assert!(code.contains(
+            "letusage_write=turn_usage.as_mut().and_then(|usage|usage.on_event(&event,last_assistant_msg_id.as_deref()));"
+        ));
         // A tracker per remote turn: made when the turn starts, dropped at
         // its end, so a local turn on the same process never writes here.
         let start = rc.find("remote_turn_active = true;").unwrap();
@@ -510,6 +599,11 @@ mod tests {
             !after[..forward].contains("if let AgentEvent"),
             "nothing handles the event between the call and the forward"
         );
+        // T16: the turn's usage write runs after the forward, not before.
+        let emit = "let _ = app.emit(\"agent-stream\", &payload);";
+        let emitted = after.find(emit).expect("the forward");
+        assert!(forward < emitted);
+        assert_write_follows_forward(&after[emitted..], emit);
         let before = &send[..at];
         let loop_start = before
             .rfind("while let Some(event) = rx.recv().await")
@@ -518,5 +612,44 @@ mod tests {
             before[loop_start..].contains("update_chat_message_cost"),
             "the call follows the loop's cost write"
         );
+    }
+
+    #[test]
+    fn a_forgotten_session_falls_back_to_the_default_context() {
+        remember(&ctx("forget-me"));
+        remember(&ctx("keep-me"));
+        forget([&"forget-me".to_string()]);
+        let gone = TurnUsageTracker::for_running_session("w9", "forget-me");
+        assert_eq!(gone.recorder.context().backend_id, None);
+        assert_eq!(gone.recorder.context().workspace_id, "w9");
+        let kept = TurnUsageTracker::for_running_session("w9", "keep-me");
+        assert_eq!(
+            kept.recorder.context().backend_id.as_deref(),
+            Some("anthropic")
+        );
+    }
+
+    /// Every place that tears an agent down (removes it from
+    /// `AppState.agents`) forgets the session's launch context, so the map
+    /// holds live sessions only.
+    #[test]
+    fn every_agent_teardown_forgets_the_launch_context() {
+        let files = [
+            ("chat/session.rs", include_str!("../session.rs")),
+            ("chat/lifecycle.rs", include_str!("../lifecycle.rs")),
+            ("chat/checkpoint.rs", include_str!("../checkpoint.rs")),
+            ("chat/send.rs", include_str!("../send.rs")),
+            ("workspace.rs", include_str!("../../workspace.rs")),
+            ("scm.rs", include_str!("../../scm.rs")),
+            ("repository.rs", include_str!("../../repository.rs")),
+        ];
+        for (name, source) in files {
+            let code: String = source.split_whitespace().collect();
+            let teardowns =
+                code.matches("agents.remove(").count() + code.matches("agents.retain(").count();
+            let forgets = code.matches("turn_usage::forget(").count();
+            assert!(teardowns > 0, "{name}: no teardown found");
+            assert_eq!(forgets, teardowns, "{name}");
+        }
     }
 }

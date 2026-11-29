@@ -30,6 +30,23 @@ use crate::state::AppState;
 /// `tools/list`: the factory tools `chat_session_id` may use. An error
 /// lists none (the grandchild treats a failed reply as "no tools").
 pub(crate) fn list(db_path: &Path, chat_session_id: &str) -> BridgeResponse {
+    list_with(
+        &super::host::app_runtime().membership,
+        db_path,
+        chat_session_id,
+    )
+}
+
+/// [`list`] against a given membership. While no factory run was ever
+/// written there is nothing to list, and no database is opened.
+pub(crate) fn list_with(
+    membership: &claudette::factory::membership::Membership,
+    db_path: &Path,
+    chat_session_id: &str,
+) -> BridgeResponse {
+    if !membership.may_have_any_run() {
+        return BridgeResponse::data("factory tools", Value::Array(Vec::new()));
+    }
     let listed = Database::open(db_path)
         .map_err(ToolError::from)
         .and_then(|db| tools::listing(&db, chat_session_id));

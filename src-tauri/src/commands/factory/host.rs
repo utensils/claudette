@@ -195,6 +195,12 @@ pub(crate) struct FactoryRuntime {
     sends: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// How long a stop waits for a send before it goes ahead anyway.
     pub send_wait_limit: Mutex<Duration>,
+    /// Which sessions may be in a factory, so ordinary sessions skip the
+    /// factory hooks without a database read. Loaded when the app starts
+    /// (`supervisor::start`); until then every session takes the DB path.
+    pub membership: claudette::factory::membership::Membership,
+    /// Supervisor ticks so far (the membership refresh runs every few).
+    pub ticks: std::sync::atomic::AtomicU64,
 }
 
 impl FactoryRuntime {
@@ -206,6 +212,8 @@ impl FactoryRuntime {
             turn_ends: Mutex::default(),
             sends: Mutex::default(),
             send_wait_limit: Mutex::new(SEND_WAIT_LIMIT),
+            membership: Default::default(),
+            ticks: Default::default(),
         }
     }
 
@@ -265,6 +273,12 @@ impl FactoryRuntime {
 
 static RUNTIME: LazyLock<FactoryRuntime> = LazyLock::new(|| FactoryRuntime::new(WAKE_DEBOUNCE));
 
+/// The app's [`FactoryRuntime`], for the hooks that must decide before they
+/// build a host.
+pub(crate) fn app_runtime() -> &'static FactoryRuntime {
+    &RUNTIME
+}
+
 /// The app as a [`FactoryHost`].
 pub(crate) struct TauriHost {
     app: AppHandle,
@@ -287,7 +301,7 @@ impl FactoryHost for TauriHost {
     }
 
     fn runtime(&self) -> &FactoryRuntime {
-        &RUNTIME
+        app_runtime()
     }
 
     async fn create_workspace(

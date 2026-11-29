@@ -173,6 +173,7 @@ pub async fn archive_chat_session(
     // delete paths, not archive.
     let pid_to_stop = {
         let mut agents = state.agents.write().await;
+        crate::commands::chat::send::turn_usage::forget([&session_id]);
         agents
             .remove(&session_id)
             .and_then(|mut agent| agent.active_pid.take())

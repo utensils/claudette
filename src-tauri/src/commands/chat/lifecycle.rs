@@ -203,6 +203,7 @@ pub async fn reset_agent_session(
         let drained = agents
             .get_mut(&chat_session_id)
             .and_then(drain_pending_permissions);
+        crate::commands::chat::send::turn_usage::forget([&chat_session_id]);
         let removed = agents.remove(&chat_session_id);
         let ended_sid = removed.as_ref().map(|s| s.session_id.clone());
         let pid_to_kill = removed.and_then(|s| s.active_pid);

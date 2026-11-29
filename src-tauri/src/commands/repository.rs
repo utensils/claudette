@@ -303,6 +303,12 @@ pub async fn remove_repository(
         let repo_workspace_ids: std::collections::HashSet<String> =
             repo_workspaces.iter().map(|w| w.id.clone()).collect();
         let mut agents = state.agents.write().await;
+        crate::commands::chat::send::turn_usage::forget(
+            agents
+                .iter()
+                .filter(|(_, s)| repo_workspace_ids.contains(&s.workspace_id))
+                .map(|(k, _)| k),
+        );
         agents.retain(|_, session| !repo_workspace_ids.contains(&session.workspace_id));
     }
 

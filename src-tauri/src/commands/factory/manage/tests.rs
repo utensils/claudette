@@ -129,6 +129,8 @@ struct TestHost {
     discarded: Mutex<Vec<String>>,
     sent: Mutex<Vec<(String, String, RecipeAgent, String)>>,
     archived: Mutex<Vec<String>>,
+    /// Kept only when a test asks for it, like the app's.
+    membership: Option<claudette::factory::membership::Membership>,
 }
 
 impl TestHost {
@@ -262,6 +264,10 @@ impl FactoryHost for TestHost {
         } else {
             Ok(())
         }
+    }
+
+    fn membership(&self) -> Option<&claudette::factory::membership::Membership> {
+        self.membership.as_ref()
     }
 }
 
@@ -1309,4 +1315,60 @@ async fn events_page_by_cursor_and_clamp_the_limit() {
     }
     assert_eq!(seen.len(), total);
     assert!(seen.windows(2).all(|w| w[0] < w[1]));
+}
+
+// ----- in-memory membership (T16) -----
+
+/// A host whose membership is loaded from the (factory-less) database.
+fn host_with_membership(fx: &Fixture) -> TestHost {
+    let m = claudette::factory::membership::Membership::default();
+    m.load(&fx.db()).unwrap();
+    assert!(!m.may_be_open() && !m.may_have_any_run());
+    TestHost {
+        membership: Some(m),
+        ..fx.host()
+    }
+}
+
+#[tokio::test]
+async fn a_new_factory_opens_the_membership_and_ending_it_closes_it() {
+    let fx = fixture().await;
+    let host = host_with_membership(&fx);
+    let factory = create_factory_with(&host, fx.input("F")).await.unwrap();
+    let m = host.membership.as_ref().unwrap();
+    let lead = factory.lead_session_id.clone().unwrap();
+    assert!(m.may_have_run(&lead), "the lead session is a member");
+    assert!(m.may_be_open() && m.may_have_any_run());
+    complete_factory_with(&host, &factory.id).await.unwrap();
+    assert!(!m.may_be_open(), "no factory is open any more");
+    assert!(m.may_have_any_run(), "its runs still list their tools");
+
+    let second = create_factory_with(&host, fx.input("G")).await.unwrap();
+    assert!(m.may_be_open());
+    archive_factory_with(&host, &second.id, false)
+        .await
+        .unwrap();
+    assert!(!m.may_be_open());
+}
+
+#[tokio::test]
+async fn an_undone_creation_leaves_no_factory_open() {
+    let fx = fixture().await;
+    let host = TestHost {
+        fail_at: Some(CreateStep::FactoryWritten),
+        ..host_with_membership(&fx)
+    };
+    create_factory_with(&host, fx.input("Doomed"))
+        .await
+        .unwrap_err();
+    let m = host.membership.as_ref().unwrap();
+    assert!(!m.may_be_open());
+}
+
+#[test]
+fn every_host_states_its_membership() {
+    // Required, so a new production host cannot silently bind nothing.
+    let src: String = include_str!("../manage.rs").split_whitespace().collect();
+    assert!(src.contains("fnmembership(&self)->Option<&Membership>;"));
+    assert!(!src.contains("fnmembership(&self)->Option<&Membership>{None"));
 }

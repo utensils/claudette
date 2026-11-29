@@ -248,18 +248,23 @@ impl TurnUsageRecorder {
         event: &AgentEvent,
         last_assistant_message_id: Option<&str>,
     ) -> Result<Option<TurnUsage>, String> {
+        match self.take_event(event, last_assistant_message_id) {
+            Some(pending) => pending.write_to(db_path),
+            None => Ok(None),
+        }
+    }
+
+    /// [`Self::record_event`] without the write: note the event, and on
+    /// `Result` hand back the turn's write, to run after the event has been
+    /// forwarded. No database access.
+    pub fn take_event(
+        &mut self,
+        event: &AgentEvent,
+        last_assistant_message_id: Option<&str>,
+    ) -> Option<PendingTurnUsage> {
         self.observe_event(event);
         self.observe(last_assistant_message_id);
-        if !matches!(event, AgentEvent::Stream(StreamEvent::Result { .. })) {
-            return Ok(None);
-        }
-        match Database::open(db_path) {
-            Ok(db) => self.finish_turn(&db, event).map_err(|e| e.to_string()),
-            Err(e) => {
-                self.discard_turn();
-                Err(e.to_string())
-            }
-        }
+        self.take_turn(event)
     }
 
     /// Forget the current turn without writing (the database was not
@@ -269,9 +274,76 @@ impl TurnUsageRecorder {
         self.pending_usage = None;
     }
 
-    /// On a `Result` event, write the usage row for the turn. Returns the row
-    /// when one was written, and `None` when nothing was: not a `Result`, no
-    /// assistant message persisted this turn, or its message is gone.
+    /// On a `Result` event, end the turn: the next turn starts clean, and
+    /// the returned write, run any time later, stores this turn's row.
+    /// `None` when there is nothing to write: not a `Result`, or no
+    /// assistant message persisted this turn.
+    pub fn take_turn(&mut self, event: &AgentEvent) -> Option<PendingTurnUsage> {
+        let AgentEvent::Stream(StreamEvent::Result {
+            total_cost_usd,
+            duration_ms,
+            usage,
+            ..
+        }) = event
+        else {
+            return None;
+        };
+        let message_ids = std::mem::take(&mut self.turn_message_ids);
+        let pending_usage = self.pending_usage.take();
+        if message_ids.is_empty() {
+            return None;
+        }
+        Some(PendingTurnUsage {
+            ctx: self.ctx.clone(),
+            message_ids,
+            pending_usage,
+            total_cost_usd: *total_cost_usd,
+            duration_ms: *duration_ms,
+            usage: usage.clone(),
+        })
+    }
+
+    /// On a `Result` event, write the usage row for the turn: [`Self::take_turn`]
+    /// then [`PendingTurnUsage::write`].
+    pub fn finish_turn(
+        &mut self,
+        db: &Database,
+        event: &AgentEvent,
+    ) -> rusqlite::Result<Option<TurnUsage>> {
+        match self.take_turn(event) {
+            Some(pending) => pending.write(db),
+            None => Ok(None),
+        }
+    }
+}
+
+/// One finished turn's usage row, not yet written. Taken in stream order by
+/// [`TurnUsageRecorder::take_turn`]; the write may run later (after the
+/// turn's `Result` has been forwarded) and is idempotent: the row is keyed
+/// by the turn's last assistant message.
+#[derive(Debug, Clone)]
+pub struct PendingTurnUsage {
+    ctx: TurnAttributionContext,
+    message_ids: Vec<String>,
+    pending_usage: Option<TokenUsage>,
+    total_cost_usd: Option<f64>,
+    duration_ms: Option<i64>,
+    usage: Option<TokenUsage>,
+}
+
+impl PendingTurnUsage {
+    pub fn context(&self) -> &TurnAttributionContext {
+        &self.ctx
+    }
+
+    /// Open the database at `db_path` and [`Self::write`].
+    pub fn write_to(self, db_path: &std::path::Path) -> Result<Option<TurnUsage>, String> {
+        let db = Database::open(db_path).map_err(|e| e.to_string())?;
+        self.write(&db).map_err(|e| e.to_string())
+    }
+
+    /// Write the turn's usage row. Returns the row when one was written, and
+    /// `None` when its message is gone.
     ///
     /// Tokens, by harness:
     /// - Codex app-server: `turn/completed` carries no usage. The row sums
@@ -283,23 +355,8 @@ impl TurnUsageRecorder {
     ///   tokens are NULL and so is the cost. Streaming usage is not a
     ///   fallback for these: Antigravity's `usage_update` reports context
     ///   fill, not turn spend.
-    pub fn finish_turn(
-        &mut self,
-        db: &Database,
-        event: &AgentEvent,
-    ) -> rusqlite::Result<Option<TurnUsage>> {
-        let AgentEvent::Stream(StreamEvent::Result {
-            total_cost_usd,
-            duration_ms,
-            usage,
-            ..
-        }) = event
-        else {
-            return Ok(None);
-        };
-        let message_ids = std::mem::take(&mut self.turn_message_ids);
-        let pending = self.pending_usage.take();
-        let Some(anchor) = message_ids.last() else {
+    pub fn write(self, db: &Database) -> rusqlite::Result<Option<TurnUsage>> {
+        let Some(anchor) = self.message_ids.last() else {
             return Ok(None);
         };
         let Some(created_at) = db.chat_message_created_at(anchor)? else {
@@ -308,20 +365,20 @@ impl TurnUsageRecorder {
         let tokens = match self.ctx.harness {
             AgentBackendRuntimeHarness::CodexAppServer => {
                 let [input, output, cache_read, cache_creation] =
-                    db.chat_message_token_totals(&message_ids)?;
+                    db.chat_message_token_totals(&self.message_ids)?;
                 let persisted = TurnTokens {
                     input_tokens: input,
                     output_tokens: output,
                     cache_read_tokens: cache_read,
                     cache_creation_tokens: cache_creation,
                 };
-                match &pending {
+                match &self.pending_usage {
                     Some(u) => persisted.plus(&TurnTokens::from_usage(u)),
                     None => persisted,
                 }
             }
             AgentBackendRuntimeHarness::ClaudeCode | AgentBackendRuntimeHarness::AntigravityAcp => {
-                usage
+                self.usage
                     .as_ref()
                     .map(TurnTokens::from_usage)
                     .unwrap_or_default()
@@ -331,12 +388,14 @@ impl TurnUsageRecorder {
             message_id: anchor.clone(),
             created_at,
             tokens,
-            reported_cost_usd: *total_cost_usd,
-            duration_ms: *duration_ms,
-            subagent_tokens: db.turn_subagent_tokens(anchor)?,
+            reported_cost_usd: self.total_cost_usd,
+            duration_ms: self.duration_ms,
+            // Summed inside the upsert: the write may run after the turn,
+            // concurrently with a tool-activity save.
+            subagent_tokens: None,
         };
-        let row = attribute_turn(&self.ctx, &facts);
-        db.upsert_turn_usage(&row)?;
+        let mut row = attribute_turn(&self.ctx, &facts);
+        row.subagent_tokens = db.upsert_turn_usage_summing_subagents(&row)?;
         Ok(Some(row))
     }
 }
@@ -641,6 +700,37 @@ mod tests {
         assert_eq!(count, 1);
     }
 
+    /// The stream loop takes each turn's write in order and runs it later,
+    /// after forwarding the `Result`: writes taken from consecutive turns
+    /// land on their own rows in any order, and a repeat changes nothing.
+    #[test]
+    fn writes_taken_in_order_can_run_later_and_in_any_order() {
+        let db = db_with_message("m1");
+        insert_message(&db, "m2", None);
+        let mut c = ctx(Some(AgentBackendKind::Anthropic), Some("opus"));
+        c.harness = AgentBackendRuntimeHarness::ClaudeCode;
+        let mut rec = TurnUsageRecorder::new(c);
+        let first = rec
+            .take_event(&AgentEvent::Stderr("x".into()), Some("m1"))
+            .map(|_| ());
+        assert!(first.is_none(), "only a Result ends a turn");
+        let one = rec
+            .take_event(&result(Some(0.1), Some(usage(10, 1))), Some("m1"))
+            .expect("turn one");
+        let two = rec
+            .take_event(&result(Some(0.2), Some(usage(20, 2))), Some("m2"))
+            .expect("turn two");
+        two.clone().write(&db).unwrap();
+        one.write(&db).unwrap();
+        two.write(&db).unwrap();
+        let (r1, r2) = (
+            db.get_turn_usage("m1").unwrap().unwrap(),
+            db.get_turn_usage("m2").unwrap().unwrap(),
+        );
+        assert_eq!((r1.input_tokens, r1.cost_usd), (Some(10), Some(0.1)));
+        assert_eq!((r2.input_tokens, r2.cost_usd), (Some(20), Some(0.2)));
+    }
+
     #[test]
     fn a_result_with_no_new_message_this_turn_writes_nothing() {
         // The loop keeps its last assistant id across turns; a later turn
@@ -888,6 +978,34 @@ mod tests {
         );
         assert_eq!(first.message_id, "t1");
         assert_eq!(second.message_id, "t2");
+    }
+
+    /// The write runs off the stream loop, possibly while a tool-activity
+    /// save lands. The subagent sum is taken inside the upsert (one
+    /// statement), never read first and written after.
+    #[test]
+    fn the_deferred_write_sums_subagent_tokens_inside_its_upsert() {
+        let db = db_with_message("m1");
+        let mut rec = TurnUsageRecorder::new(ctx(Some(AgentBackendKind::Anthropic), None));
+        let pending = rec
+            .take_event(&result(Some(0.1), Some(usage(1, 1))), Some("m1"))
+            .unwrap();
+        // An activity saved after the turn was taken, before its write.
+        checkpoint_with_agents(&db, "cp1", "m1", &[Some(5), Some(7)]);
+        let row = pending.write(&db).unwrap().unwrap();
+        assert_eq!(row.subagent_tokens, Some(12));
+        assert_eq!(
+            db.get_turn_usage("m1").unwrap().unwrap().subagent_tokens,
+            Some(12)
+        );
+        let src = include_str!("turn_attribution.rs");
+        let body = &src[src.find("pub fn write(self, db: &Database)").unwrap()..];
+        let body = &body[..body.find("\n    }\n").unwrap()];
+        assert!(
+            !body.contains(&["turn_subagent", "_tokens("].concat()),
+            "no separate read"
+        );
+        assert!(body.contains("upsert_turn_usage_summing_subagents("));
     }
 
     #[test]

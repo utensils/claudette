@@ -70,6 +70,10 @@ impl Rec {
 }
 
 impl ManageHost for Rec {
+    fn membership(&self) -> Option<&claudette::factory::membership::Membership> {
+        None
+    }
+
     fn db_path(&self) -> &Path {
         &self.db_path
     }

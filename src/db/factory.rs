@@ -946,7 +946,13 @@ mod tests {
                 ],
             ),
             ("factory_leases", &["idx_factory_leases_run"]),
-            ("factory_events", &["idx_factory_events_factory"]),
+            (
+                "factory_events",
+                &[
+                    "idx_factory_events_abandoned_session",
+                    "idx_factory_events_factory",
+                ],
+            ),
         ];
         for (table, names) in expected {
             assert_eq!(index_names(&db, table), names, "indexes on {table}");

@@ -13,6 +13,12 @@
   flex-direction: column;
 }
 
+/* An ordinary workspace: no box, so the chat lays out as a direct child of
+   the pane, as it did before factories. Keep it `display: contents` only. */
+.bodyPlain {
+  display: contents;
+}
+
 .chatSlot {
   display: contents;
 }

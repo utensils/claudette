@@ -421,6 +421,79 @@ fn the_session_lookup_a_turn_end_makes_uses_the_session_index() {
     );
 }
 
+#[test]
+fn the_reviewer_cap_read_every_send_makes_is_two_index_searches() {
+    let (db, _f) = db_with_factory();
+    let plan = |db: &Database| -> Vec<String> {
+        db.conn()
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                Database::HAD_REVIEW_RUN_SQL
+            ))
+            .unwrap()
+            .query_map(["s"], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    };
+    let with_index = plan(&db);
+    assert!(
+        !with_index
+            .iter()
+            .any(|l| l.starts_with("SCAN ") && l != "SCAN CONSTANT ROW"),
+        "{with_index:?}"
+    );
+    assert!(
+        with_index
+            .iter()
+            .any(|l| l.contains("idx_factory_events_abandoned_session")),
+        "{with_index:?}"
+    );
+    // Without it, every send scans the factory event log.
+    db.conn()
+        .execute_batch("DROP INDEX idx_factory_events_abandoned_session")
+        .unwrap();
+    let without = plan(&db);
+    assert!(
+        without.iter().any(|l| l.starts_with("SCAN factory_events")),
+        "{without:?}"
+    );
+}
+
+#[test]
+fn an_abandoned_review_tab_is_still_capped_through_the_index() {
+    let (db, f) = db_with_factory();
+    db.insert_factory_event(
+        &f.id,
+        None,
+        None,
+        crate::model::FactoryEventKind::Note,
+        "fallback",
+        Some(&serde_json::json!({
+            "event": crate::factory::review_merge::FALLBACK_USED,
+            "abandoned_session": "tab-1",
+        })),
+    )
+    .unwrap();
+    assert!(db.factory_session_had_review_run("tab-1").unwrap());
+    assert!(!db.factory_session_had_review_run("tab-2").unwrap());
+}
+
+#[test]
+fn a_note_whose_data_is_not_json_still_inserts_and_is_not_indexed() {
+    let (db, f) = db_with_factory();
+    db.conn()
+        .execute(
+            "INSERT INTO factory_events (factory_id, kind, body, data_json, created_at)
+             VALUES (?1, 'note', 'legacy', 'not json', '2026-01-01T00:00:00Z')",
+            [&f.id],
+        )
+        .unwrap();
+    // The reviewer-cap read skips it rather than failing (failing closed
+    // would refuse every send).
+    assert!(!db.factory_session_had_review_run("not json").unwrap());
+}
+
 // ----- fix round -----
 
 #[test]

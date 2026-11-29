@@ -9,7 +9,24 @@ use super::{EVENT_COLUMNS, RUN_COLUMNS, collect_known, insert_event_in, read_eve
 use crate::db::{Database, retry_on_busy};
 use crate::model::{FactoryEvent, FactoryEventKind, FactoryRun};
 
+/// [`Database::factory_session_had_review_run`]. Both lookups are index
+/// searches: `idx_factory_runs_session`, and for the abandoned-tab notes
+/// the partial `idx_factory_events_abandoned_session`, whose predicate the
+/// second `EXISTS` repeats word for word (SQLite uses a partial index only
+/// then).
+const HAD_REVIEW_RUN_SQL: &str = "SELECT EXISTS(SELECT 1 FROM factory_runs
+               WHERE chat_session_id = ?1 AND role_kind IN ('review', 'merge_review'))
+             OR EXISTS(SELECT 1 FROM factory_events
+               WHERE kind = 'note'
+                 AND json_valid(data_json)
+                 AND json_extract(data_json, '$.event') = 'fallback_used'
+                 AND json_extract(data_json, '$.abandoned_session') = ?1)";
+
 impl Database {
+    /// The SQL of [`Self::factory_session_had_review_run`], for plan tests.
+    #[cfg(test)]
+    pub(crate) const HAD_REVIEW_RUN_SQL: &'static str = HAD_REVIEW_RUN_SQL;
+
     /// Whether a chat session has ever had a review or merge-review run,
     /// read from the raw `role_kind` column so a row this build cannot
     /// fully parse (an unknown status, say) still counts.
@@ -19,16 +36,29 @@ impl Database {
     ) -> rusqlite::Result<bool> {
         // Also a session a reviewer left when its send failed and it moved
         // to a fallback (D36): that tab was sent the review prompt.
-        self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM factory_runs
-               WHERE chat_session_id = ?1 AND role_kind IN ('review', 'merge_review'))
-             OR EXISTS(SELECT 1 FROM factory_events
-               WHERE kind = 'note'
-                 AND json_extract(data_json, '$.event') = 'fallback_used'
-                 AND json_extract(data_json, '$.abandoned_session') = ?1)",
-            [chat_session_id],
-            |r| r.get(0),
-        )
+        self.conn
+            .query_row(HAD_REVIEW_RUN_SQL, [chat_session_id], |r| r.get(0))
+    }
+
+    /// What the app's in-memory factory membership is loaded from: whether
+    /// any factory is active or paused, whether any run was ever written,
+    /// and every chat session bound to an unsettled run. Three index reads.
+    pub(crate) fn factory_membership_rows(&self) -> rusqlite::Result<(bool, bool, Vec<String>)> {
+        let (open, any_run) = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM factories WHERE status IN ('active', 'paused')),
+                    EXISTS(SELECT 1 FROM factory_runs)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT chat_session_id FROM factory_runs
+              WHERE status IN ('queued', 'running', 'needs_attention')
+                AND chat_session_id IS NOT NULL",
+        )?;
+        let sessions = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok((open, any_run, sessions))
     }
 
     /// Every run bound to a chat session, newest first (one indexed read on

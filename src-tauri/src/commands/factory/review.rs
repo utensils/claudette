@@ -511,6 +511,7 @@ async fn spawn_member(
                     .await
                     .map_err(|e| OrchestratorError::new(codes::SESSION_CREATE_FAILED, e))?;
                 left_behind = Some(format!("sessions {session} and {retry}"));
+                host.runtime().membership.bind(&retry);
                 let rebound = open(host)
                     .and_then(|db| Ok(groups::rebind_run(&db, &run.id, &retry, &fallback)?))?;
                 // The abandoned tab was sent the review prompt: it stays

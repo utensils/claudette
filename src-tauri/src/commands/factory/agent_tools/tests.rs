@@ -31,6 +31,10 @@ struct Manager {
 }
 
 impl ManageHost for Manager {
+    fn membership(&self) -> Option<&claudette::factory::membership::Membership> {
+        None
+    }
+
     fn db_path(&self) -> &Path {
         &self.db_path
     }

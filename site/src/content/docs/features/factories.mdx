@@ -172,7 +172,7 @@ If an agent's turn ends without a report, Claudette sends it one reminder in the
 
 ### Stops, errors and questions
 
-- **Stop.** Pressing Stop in a worker's or reviewer's session records its run as stopped. Stopping the lead's session does not end the lead's run. A Stop pressed while Claudette is still sending a run's first message waits for that send (up to two minutes) and then stops the agent; meanwhile the Stop button shows a spinner and ignores further presses.
+- **Stop.** Pressing Stop in a worker's or reviewer's session records its run as stopped. Stopping the lead's session does not end the lead's run. A Stop pressed while Claudette is still sending a run's first message waits for that send (up to two minutes) and then stops the agent; meanwhile the Stop button shows a spinner. For the first three seconds of the spinner further presses are ignored; after that each press sends the stop again.
 - **Errors.** A turn that ends in an error records the run as failed.
 - **Questions and approvals.** A run whose agent is waiting on a question, plan or approval is marked as needing attention, and the lead is told. Answering it puts the run back to running.
 - **Deadlines.** Each role has a time limit: 45 minutes for implement and fix runs and 20 minutes for reviews in the default recipe, and none for the lead. Claudette checks every 30 seconds. An overdue run is recorded as timed out and its agent is stopped.
