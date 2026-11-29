@@ -58,6 +58,11 @@ async function render() {
   await act(async () => {
     root.render(<FactoriesTile />);
   });
+  // The tile's contents load lazily once a factory runs (T16).
+  await act(async () => {
+    await import("./FactoriesTileContents");
+    await new Promise((r) => setTimeout(r, 0));
+  });
   await act(async () => {
     await Promise.resolve();
   });

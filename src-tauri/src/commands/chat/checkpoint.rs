@@ -280,6 +280,7 @@ pub async fn clear_conversation(
     // prior work, so it did not run to completion — record as a failure.
     let ended_sid = {
         let mut agents = state.agents.write().await;
+        crate::commands::chat::send::turn_usage::forget([&chat_session_id]);
         agents.remove(&chat_session_id).map(|s| s.session_id)
     };
     if let Some(sid) = ended_sid.as_deref() {
@@ -304,8 +305,17 @@ pub async fn save_turn_tool_activities(
     db.save_turn_tool_activities(&checkpoint_id, message_count, &activities)
         .map_err(|e| e.to_string())?;
     // Subagent tokens land after the turn's usage row was written.
-    log_usage_refresh(db.refresh_turn_usage_subagent_tokens_for_checkpoint(&checkpoint_id));
+    if carries_subagent_tokens(&activities) {
+        log_usage_refresh(db.refresh_turn_usage_subagent_tokens_for_checkpoint(&checkpoint_id));
+    }
     Ok(())
+}
+
+/// Whether saving `activities` can change the turn's subagent token sum.
+/// A turn with no subagent tokens (most turns) leaves the usage row as it
+/// was written, so the recompute is skipped.
+fn carries_subagent_tokens(activities: &[TurnToolActivity]) -> bool {
+    activities.iter().any(|a| a.agent_total_tokens.is_some())
 }
 
 /// Persist the final workflow progress tree for an activity whose turn has
@@ -595,5 +605,28 @@ mod tests {
             session.and_then(|s| s.active_pid),
             session.and_then(|s| s.persistent_session.as_ref()),
         ));
+    }
+
+    fn activity(tokens: Option<i64>) -> claudette::model::TurnToolActivity {
+        serde_json::from_value(serde_json::json!({
+            "id": "a", "checkpoint_id": "cp", "tool_use_id": "t", "tool_name": "Agent",
+            "input_json": "{}", "result_text": "", "summary": "", "sort_order": 0,
+            "assistant_message_ordinal": 0, "agent_task_id": null,
+            "agent_description": null, "agent_last_tool_name": null,
+            "agent_tool_use_count": null, "agent_status": null,
+            "agent_tool_calls_json": "[]", "agent_total_tokens": tokens,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_a_save_with_subagent_tokens_recomputes_the_usage_row() {
+        use super::carries_subagent_tokens;
+        assert!(!carries_subagent_tokens(&[]));
+        assert!(!carries_subagent_tokens(&[activity(None), activity(None)]));
+        assert!(carries_subagent_tokens(&[
+            activity(None),
+            activity(Some(0))
+        ]));
     }
 }

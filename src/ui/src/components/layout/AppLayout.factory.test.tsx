@@ -85,10 +85,23 @@ async function render() {
   return container;
 }
 
+/** Let the factory views, loaded lazily (T16), arrive and render. */
+async function settleLazy() {
+  await act(async () => {
+    await Promise.all([
+      import("../factory/FactoryBoard"),
+      import("../factory/tracks/FactoryTracks"),
+      import("../factory/dashboard/FactoryDashboard"),
+    ]);
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+
 async function select(id: string | null) {
   await act(async () => {
     useAppStore.getState().selectWorkspace(id);
   });
+  await settleLazy();
 }
 
 const slot = (c: HTMLElement) => c.querySelector("[data-factory-chat-slot]");
@@ -190,6 +203,38 @@ describe("AppLayout factory view", () => {
     expect(mocks.chatUnmounts).toBe(0);
   });
 
+  it("lays an ordinary workspace's chat out as the pane's own child: every wrapper makes no box", async () => {
+    const c = await render();
+    await select("plain");
+    const css = readFileSync(join(__dirname, "../factory/FactoryView.module.css"), "utf8");
+    const rule = (name: string) =>
+      css
+        .match(new RegExp(`\\.${name}\\s*\\{([^}]*)\\}`))![1]
+        .replace(/\/\*[^]*?\*\//g, "")
+        .trim();
+    const chat = c.querySelector('[data-testid="chat-panel"]')!;
+    const wrappers: string[] = [];
+    let el = chat.parentElement!;
+    while (!el.className.includes("contentPanel")) {
+      wrappers.push(el.className);
+      el = el.parentElement!;
+    }
+    // The frame's body and the chat slot, both layout-transparent.
+    expect(wrappers).toHaveLength(2);
+    expect(wrappers[0]).toContain("chatSlot");
+    expect(wrappers[1]).toContain("bodyPlain");
+    for (const name of ["chatSlot", "bodyPlain"]) {
+      expect(rule(name)).toBe("display: contents;");
+    }
+    // A factory workspace gets the real body, with the same chat instance.
+    await select("worker-1");
+    expect(c.querySelector('[data-factory-frame="worker"]')?.className).not.toContain("bodyPlain");
+    await select("plain");
+    expect(c.querySelector('[data-factory-frame="none"]')?.className).toContain("bodyPlain");
+    expect(mocks.chatMounts).toBe(1);
+    expect(mocks.chatUnmounts).toBe(0);
+  });
+
   it("keeps the hidden chat laid out: its hidden style hides with visibility, not display", () => {
     const css = readFileSync(join(__dirname, "../factory/FactoryView.module.css"), "utf8");
     const rule = (name: string) => css.match(new RegExp(`\\.${name}\\s*\\{([^}]*)\\}`))![1];
@@ -227,6 +272,7 @@ describe("AppLayout factory view", () => {
     expect(view("dashboard")).toBeNull();
 
     await act(async () => tab("tracks").click());
+    await settleLazy();
     expect(view("tracks")?.getAttribute("data-visible")).toBe("true");
     expect(view("tracks")?.hasAttribute("aria-hidden")).toBe(false);
     expect(slot(c)?.getAttribute("data-factory-chat-slot")).toBe("hidden");
@@ -234,6 +280,7 @@ describe("AppLayout factory view", () => {
     expect(mocks.getFactoryInsights).toHaveBeenCalledWith("f1");
 
     await act(async () => tab("dashboard").click());
+    await settleLazy();
     expect(view("dashboard")?.getAttribute("data-visible")).toBe("true");
     // Tracks stays mounted, hidden the same way as the board.
     expect(view("tracks")?.getAttribute("data-visible")).toBe("false");

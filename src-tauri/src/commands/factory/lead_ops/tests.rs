@@ -62,6 +62,9 @@ impl FactoryHost for Host {
     fn wake_lead(&self, _: &str) {
         unreachable!()
     }
+    fn membership(&self) -> Option<&claudette::factory::membership::Membership> {
+        None
+    }
     fn checkpoint(&self, _: CreateStep) -> Result<(), String> {
         Ok(())
     }

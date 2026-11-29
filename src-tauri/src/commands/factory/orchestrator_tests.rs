@@ -1844,9 +1844,10 @@ fn the_send_loop_observes_every_event_and_reports_the_turn_end_once() {
         .find("let _ = app.emit(\"agent-stream\", &payload);")
         .unwrap();
     assert!(observe < forward, "observed before the event is forwarded");
-    // `finish` follows the loop's closing brace directly.
+    // `finish` follows the loop's closing brace directly (T16: after the
+    // forward, the loop's last statement is the deferred usage write).
     assert!(send.contains(
-        "let _ = app.emit(\"agent-stream\", &payload);\n        }\n        factory_turn.finish(&app, &chat_session_id_for_stream);"
+        "let _ = app.emit(\"agent-stream\", &payload);\n            turn_usage::write_after_forward(usage_write, &app, &db_path);\n        }\n        factory_turn.finish(&app, &chat_session_id_for_stream);"
     ));
 }
 
@@ -1887,8 +1888,11 @@ fn remote_control_turns_report_their_end_to_the_factory() {
     assert!(started < made);
     // Every event of the turn is observed before it is forwarded.
     let observe = monitor.find("turn.observe(&event);").unwrap();
+    // The turn's forward is the one followed by its usage write (T16).
     let forward = monitor
-        .find("emit_agent_stream(&app, &workspace_id, &chat_session_id, event);\n\n")
+        .find(
+            "emit_agent_stream(&app, &workspace_id, &chat_session_id, event);\n            super::send::turn_usage::write_after_forward(",
+        )
         .unwrap();
     assert!(observe < forward);
     // Each block takes the observer AND reports through it.
@@ -3447,4 +3451,209 @@ async fn a_round_refused_by_its_gates_leaves_no_group_behind() {
             "{gate}: a later review works"
         );
     }
+}
+
+// ----- in-memory membership (T16) -----
+
+fn load_membership(f: &Fx) {
+    f.host.runtime().membership.load(&f.db()).unwrap();
+}
+
+/// A run written straight to the database, bound to `session` without the
+/// orchestrator: what a hook that skipped the database would never see.
+fn unbound_running_run(f: &Fx, session: &str) -> FactoryRun {
+    let task = f.task("unbound");
+    let planned = runs::plan_run(
+        &f.db(),
+        PlanRun {
+            factory_id: f.factory.id.clone(),
+            task_id: Some(task.id.clone()),
+            role_kind: RoleKind::Implement,
+            role_id: "implement-routine".into(),
+            agent: Default::default(),
+            permission: Some("full".into()),
+            deadline_at: None,
+            choice_reason: None,
+            parent_run_id: None,
+            case_insensitive_paths: false,
+        },
+    )
+    .unwrap();
+    f.db().insert_workspace(&workspace("w-unbound")).unwrap();
+    runs::mark_running(&f.db(), &planned.id, "w-unbound", session).unwrap()
+}
+
+/// A run written outside this process (a second instance, the server, the
+/// debug seed) after the membership loaded: its session's hooks are skipped,
+/// with no database read, until a send into it or a refresh binds it.
+#[tokio::test]
+async fn an_outside_run_is_skipped_until_a_send_into_its_session_binds_it() {
+    let f = fx();
+    load_membership(&f);
+    let run = unbound_running_run(&f, "outside");
+    assert!(!is_member(f.host.runtime(), "outside"));
+    f.fake.set_idle("outside");
+    on_user_stop_with(&f.host, "outside").await;
+    on_turn_end_with(&f.host, "outside", TurnEnd::default()).await;
+    on_attention_with(&f.host, "outside").await;
+    TurnObserver::default()
+        .finish_with(&f.host, "outside")
+        .await;
+    settle_wakes().await;
+    assert_eq!(f.run(&run.id).status, RunStatus::Running, "skipped so far");
+    assert!(f.fake.calls().is_empty(), "no reminder, no stop");
+
+    // A send's own factory read (`send_chat_message`) binds it; the turn
+    // that send starts then ends in an error and settles the run.
+    let info = factory_session(&f.db(), "outside").unwrap();
+    note_factory_session_in(&f.host.runtime().membership, &info, "outside");
+    on_turn_end_with(&f.host, "outside", TurnEnd::default()).await;
+    assert_eq!(f.run(&run.id).status, RunStatus::Failed);
+}
+
+#[tokio::test]
+async fn a_refresh_picks_up_an_outside_run_for_the_next_stop() {
+    let f = fx();
+    load_membership(&f);
+    let run = unbound_running_run(&f, "outside");
+    on_user_stop_with(&f.host, "outside").await;
+    assert_eq!(f.run(&run.id).status, RunStatus::Running, "skipped so far");
+    f.host.runtime().membership.refresh(&f.db()).unwrap();
+    on_user_stop_with(&f.host, "outside").await;
+    assert_eq!(f.run(&run.id).status, RunStatus::Stopped);
+}
+
+#[test]
+fn every_send_binds_a_session_its_factory_read_finds_a_run_in() {
+    let send = include_str!("../chat/send.rs");
+    let code: String = send.split_whitespace().collect();
+    assert!(code.contains(
+        "letfactory_session=crate::commands::factory::orchestrator::factory_session(&db,&chat_session_id)?;crate::commands::factory::orchestrator::note_factory_session(&factory_session,&chat_session_id,);"
+    ));
+    let m = claudette::factory::membership::Membership::default();
+    m.load_with(|| Ok(Default::default())).unwrap();
+    note_factory_session_in(&m, &Default::default(), "plain");
+    assert!(!m.may_have_run("plain"), "a session with no run stays out");
+}
+
+#[tokio::test]
+async fn a_stop_in_a_session_outside_the_membership_holds_nothing() {
+    let f = fx();
+    // Loaded with the factory open but without the lead's session: a Stop
+    // that read the database would hold the lead's wakes.
+    f.host
+        .runtime()
+        .membership
+        .load_with(|| {
+            Ok(claudette::factory::membership::MembershipSnapshot {
+                open_factory: true,
+                any_run: true,
+                run_sessions: Vec::new(),
+            })
+        })
+        .unwrap();
+    on_user_stop_with(&f.host, &f.lead_session).await;
+    assert!(!claudette::factory::lead_hold::wakes_held(&f.db(), &f.factory.id).unwrap());
+    // As a member, the same Stop holds them.
+    // Skipped only until the next refresh: then the same Stop holds them.
+    f.host.runtime().membership.refresh(&f.db()).unwrap();
+    on_user_stop_with(&f.host, &f.lead_session).await;
+    assert!(claudette::factory::lead_hold::wakes_held(&f.db(), &f.factory.id).unwrap());
+}
+
+#[tokio::test]
+async fn before_the_membership_loads_every_session_takes_the_database_path() {
+    let f = fx();
+    let run = unbound_running_run(&f, "ordinary");
+    on_user_stop_with(&f.host, "ordinary").await;
+    assert_eq!(f.run(&run.id).status, RunStatus::Stopped);
+}
+
+#[tokio::test]
+async fn sessions_the_orchestrator_binds_keep_their_hooks_once_loaded() {
+    let f = fx();
+    load_membership(&f);
+    assert!(is_member(f.host.runtime(), &f.lead_session), "loaded");
+    let (_task, worker) = f.spawned("t").await;
+    let session = worker.chat_session_id.clone();
+    assert!(is_member(f.host.runtime(), &session), "bound at start");
+    f.fake.set_idle(&session);
+    on_turn_end_with(&f.host, &session, OK).await;
+    assert_eq!(
+        f.sends_to(&session).len(),
+        2,
+        "the brief, then the reminder"
+    );
+    on_user_stop_with(&f.host, &session).await;
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Stopped);
+}
+
+#[tokio::test]
+async fn a_reviewer_retried_on_its_fallback_is_a_member_in_its_new_tab() {
+    let f = fx();
+    load_membership(&f);
+    f.fake.send_fails_for.lock().unwrap().insert("codex".into());
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &["claude"]).await;
+    let reviews = review(&f, &task).await.unwrap();
+    let retried = f.run(&reviews[0].run.id);
+    assert_eq!(retried.backend_id.as_deref(), Some("claude"));
+    for r in &reviews {
+        assert!(is_member(f.host.runtime(), &r.chat_session_id));
+    }
+}
+
+#[tokio::test]
+async fn the_tick_returns_at_once_while_closed_and_refreshes_within_its_interval() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    // Overdue: a tick that read the database would time it out.
+    let mut overdue = f.run(&worker.run.id);
+    overdue.deadline_at = Some("2000-01-01T00:00:00Z".into());
+    f.db().update_factory_run(&overdue).unwrap();
+    f.host
+        .runtime()
+        .membership
+        .load_with(|| Ok(Default::default()))
+        .unwrap();
+    // Believed closed (the factory came from elsewhere): the ticks return
+    // at once until the periodic refresh finds it open.
+    for _ in 1..supervisor::MEMBERSHIP_REFRESH_TICKS {
+        supervisor::tick(&f.host, chrono::Utc::now()).await;
+        assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+    }
+    supervisor::tick(&f.host, chrono::Utc::now()).await;
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::TimedOut);
+}
+
+#[tokio::test]
+async fn a_creation_reopens_the_tick_at_once() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    let mut overdue = f.run(&worker.run.id);
+    overdue.deadline_at = Some("2000-01-01T00:00:00Z".into());
+    f.db().update_factory_run(&overdue).unwrap();
+    f.host
+        .runtime()
+        .membership
+        .load_with(|| Ok(Default::default()))
+        .unwrap();
+    drop(f.host.runtime().membership.begin_create());
+    supervisor::tick(&f.host, chrono::Utc::now()).await;
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::TimedOut);
+}
+
+#[test]
+fn tools_list_opens_no_database_until_a_factory_run_exists() {
+    use claudette::factory::membership::Membership;
+    let missing = std::path::Path::new("/nonexistent/claudette-t16/claudette.db");
+    let empty = Membership::default();
+    empty.load_with(|| Ok(Default::default())).unwrap();
+    let r = crate::commands::factory::agent_tools::list_with(&empty, missing, "s");
+    assert!(r.ok, "{:?}", r.error);
+    assert_eq!(r.data, Some(serde_json::json!([])));
+    // Unloaded, or once a run exists, it reads (and here fails to open).
+    let unloaded = Membership::default();
+    assert!(!crate::commands::factory::agent_tools::list_with(&unloaded, missing, "s").ok);
+    empty.bind("s");
+    assert!(!crate::commands::factory::agent_tools::list_with(&empty, missing, "s").ok);
 }

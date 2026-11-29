@@ -1,23 +1,33 @@
 import { useMemo, useRef, type ReactNode } from "react";
 import { useAppStore } from "../../stores/useAppStore";
 import type { FactoryViewTab } from "../../stores/slices/factorySlice";
-import { FactoryBoard } from "./FactoryBoard";
 import { FactoryBreadcrumb } from "./FactoryBreadcrumb";
 import { FactoryHeader } from "./FactoryHeader";
-import { FactoryDashboard } from "./dashboard/FactoryDashboard";
-import { FactoryTracks } from "./tracks/FactoryTracks";
 import { placementForWorkspace } from "./factoryModel";
+import { LazyFactoryView, lazyView } from "./lazyView";
 import styles from "./FactoryView.module.css";
+
+// Only a factory lead's workspace shows these; loaded the first time one is
+// opened, so they cost nothing at startup.
+// A chunk that fails to load shows a retry in its layer, not the app's
+// root error screen.
+const FactoryBoard = lazyView(() => import("./FactoryBoard").then((m) => m.FactoryBoard));
+const FactoryTracks = lazyView(() => import("./tracks/FactoryTracks").then((m) => m.FactoryTracks));
+const FactoryDashboard = lazyView(() =>
+  import("./dashboard/FactoryDashboard").then((m) => m.FactoryDashboard),
+);
 
 /** A view layered over the chat area. Hidden with `visibility`, never
  *  `display: none`, so its scroll position and local state survive. */
 function ViewLayer({
   name,
   visible,
+  view,
   children,
 }: {
   name: Exclude<FactoryViewTab, "chat">;
   visible: boolean;
+  view: { reset: () => void };
   children: ReactNode;
 }) {
   return (
@@ -28,7 +38,7 @@ function ViewLayer({
       data-visible={visible ? "true" : "false"}
       aria-hidden={visible ? undefined : true}
     >
-      {children}
+      <LazyFactoryView views={[view]}>{children}</LazyFactoryView>
     </div>
   );
 }
@@ -37,7 +47,8 @@ function ViewLayer({
  * Wraps the workspace's chat pane. `children` (the chat) is rendered in the
  * same place for every workspace, so switching between an ordinary, a lead
  * and a worker workspace never remounts it. An ordinary workspace gets
- * nothing but a layout-transparent wrapper; a lead workspace gets the
+ * nothing but wrappers that generate no box (`display: contents`), so the
+ * chat lays out exactly as a direct child of the pane; a lead workspace gets the
  * factory header and, on the Board, Tracks or Dashboard tab, that view in
  * the chat's place with the chat kept mounted and laid out; a worker gets a
  * breadcrumb. The board is always mounted; Tracks and Dashboard mount the
@@ -83,7 +94,7 @@ export function FactoryWorkspaceFrame({ children }: { children: ReactNode }) {
       {placement?.kind === "worker" && (
         <FactoryBreadcrumb factory={placement.factory} task={placement.task} />
       )}
-      <div className={styles.body}>
+      <div className={placement ? styles.body : styles.bodyPlain} data-factory-frame={placement?.kind ?? "none"}>
         <div
           className={chatHidden ? styles.chatSlotHidden : styles.chatSlot}
           data-factory-chat-slot={chatHidden ? "hidden" : "visible"}
@@ -93,16 +104,16 @@ export function FactoryWorkspaceFrame({ children }: { children: ReactNode }) {
         </div>
         {lead && (
           <>
-            <ViewLayer name="board" visible={tab === "board"}>
+            <ViewLayer name="board" visible={tab === "board"} view={FactoryBoard}>
               <FactoryBoard key={lead.id} factoryId={lead.id} />
             </ViewLayer>
             {seen?.has("tracks") && (
-              <ViewLayer name="tracks" visible={tab === "tracks"}>
+              <ViewLayer name="tracks" visible={tab === "tracks"} view={FactoryTracks}>
                 <FactoryTracks key={lead.id} factoryId={lead.id} visible={tab === "tracks"} />
               </ViewLayer>
             )}
             {seen?.has("dashboard") && (
-              <ViewLayer name="dashboard" visible={tab === "dashboard"}>
+              <ViewLayer name="dashboard" visible={tab === "dashboard"} view={FactoryDashboard}>
                 <FactoryDashboard key={lead.id} factoryId={lead.id} visible={tab === "dashboard"} />
               </ViewLayer>
             )}

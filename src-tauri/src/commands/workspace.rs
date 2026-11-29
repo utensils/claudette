@@ -734,6 +734,7 @@ pub(crate) async fn archive_workspace_inner(
             .collect();
         let mut sids = Vec::new();
         let mut pids = Vec::new();
+        crate::commands::chat::send::turn_usage::forget(&to_remove);
         for key in to_remove {
             if let Some(session) = agents.remove(&key) {
                 if !session.session_id.is_empty() {
@@ -1022,6 +1023,7 @@ pub async fn delete_workspace(
             .filter(|(_, s)| s.workspace_id == id)
             .map(|(k, _)| k.clone())
             .collect();
+        crate::commands::chat::send::turn_usage::forget(&to_remove);
         to_remove
             .into_iter()
             .filter_map(|key| agents.remove(&key).and_then(|s| s.active_pid))
@@ -1413,6 +1415,7 @@ async fn delete_workspaces_bulk_body(
                 .filter(|(_, s)| s.workspace_id == *id)
                 .map(|(k, _)| k.clone())
                 .collect();
+            crate::commands::chat::send::turn_usage::forget(&to_remove);
             to_remove
                 .into_iter()
                 .filter_map(|key| agents.remove(&key).and_then(|s| s.active_pid))

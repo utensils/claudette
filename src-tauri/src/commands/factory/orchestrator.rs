@@ -340,6 +340,8 @@ pub(super) async fn start_and_send(
     spec: &SendSpec,
 ) -> OrchResult<FactoryRun> {
     debug_assert_eq!(guard.run_id, run.id, "the guard belongs to this run");
+    // A member before the run names it, so its hooks never skip it.
+    host.runtime().membership.bind(chat_session_id);
     let started = {
         let db = open(host)?;
         runs::mark_running(&db, &run.id, workspace_id, chat_session_id)?
@@ -877,8 +879,8 @@ pub(crate) async fn on_turn_end(app: &AppHandle, chat_session_id: &str, end: Tur
     on_turn_end_with(&TauriHost::for_app(app), chat_session_id, end).await;
 }
 
-/// For a session with no unsettled factory run this is one indexed read and
-/// nothing else.
+/// For a session that is in no factory this does nothing (see
+/// [`is_member`]); for one with no unsettled run, one indexed read.
 pub(crate) async fn on_turn_end_with(host: &Host, chat_session_id: &str, end: TurnEnd) {
     if let Err(e) = handle_turn_end(host, chat_session_id, end).await {
         tracing::warn!(
@@ -891,8 +893,10 @@ pub(crate) async fn on_turn_end_with(host: &Host, chat_session_id: &str, end: Tu
 }
 
 async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> OrchResult<()> {
-    // The cheap check first: an ordinary session stops here.
-    if runs::run_for_session(&open(host)?, chat_session_id)?.is_none() {
+    // The cheap checks first: an ordinary session stops here.
+    if !is_member(host.runtime(), chat_session_id)
+        || runs::run_for_session(&open(host)?, chat_session_id)?.is_none()
+    {
         return Ok(());
     }
     // Two stream loops can end on one result. Act on one turn end at a time
@@ -991,6 +995,9 @@ async fn remind(host: &Host, run: &FactoryRun, chat_session_id: &str) -> OrchRes
 /// The chat stream saw a question, plan or approval prompt in a session.
 /// Spawned; never blocks the stream.
 pub(crate) fn on_attention(app: &AppHandle, chat_session_id: &str) {
+    if !is_member(super::host::app_runtime(), chat_session_id) {
+        return;
+    }
     let host = TauriHost::for_app(app);
     let session = chat_session_id.to_string();
     tauri::async_runtime::spawn(async move {
@@ -999,6 +1006,9 @@ pub(crate) fn on_attention(app: &AppHandle, chat_session_id: &str) {
 }
 
 pub(crate) async fn on_attention_with(host: &Host, chat_session_id: &str) {
+    if !is_member(host.runtime(), chat_session_id) {
+        return;
+    }
     let result: OrchResult<()> = async {
         let db = open(host)?;
         let Some(run) = runs::run_for_session(&db, chat_session_id)? else {
@@ -1053,6 +1063,11 @@ pub(crate) async fn on_user_stop(app: &AppHandle, chat_session_id: &str) {
 }
 
 pub(crate) async fn on_user_stop_with(host: &Host, chat_session_id: &str) {
+    // A session in no factory stops exactly as it would without factories:
+    // no database work in front of the interrupt.
+    if !is_member(host.runtime(), chat_session_id) {
+        return;
+    }
     hold_lead_wakes(host, chat_session_id);
     let stopped = TurnEnd {
         stopped_by_user: true,
@@ -1213,8 +1228,12 @@ impl TurnObserver {
         }
     }
 
-    /// Report the turn end in the background; never blocks the stream.
+    /// Report the turn end in the background; never blocks the stream. A
+    /// session in no factory spawns nothing.
     pub(crate) fn finish(self, app: &AppHandle, chat_session_id: &str) {
+        if !is_member(super::host::app_runtime(), chat_session_id) {
+            return;
+        }
         let host = TauriHost::for_app(app);
         let session = chat_session_id.to_string();
         tauri::async_runtime::spawn(async move {
@@ -1229,6 +1248,34 @@ impl TurnObserver {
             .await
             .is_some_and(|s| s.needs_attention);
         on_turn_end_with(host, chat_session_id, self.turn_end(needs_attention)).await;
+    }
+}
+
+/// Whether `chat_session_id` may have an unsettled factory run, from
+/// memory: `false` only once the membership is loaded and the session was
+/// never bound to a run (then every factory hook is a no-op for it).
+pub(crate) fn is_member(runtime: &super::host::FactoryRuntime, chat_session_id: &str) -> bool {
+    runtime.membership.may_have_run(chat_session_id)
+}
+
+/// A send's factory read found an unsettled run in this session: make it a
+/// member, so a run another process wrote gets its hooks from this send on.
+/// One call line in `send_chat_message`; no extra read.
+pub(crate) fn note_factory_session(info: &orch::SessionFactoryInfo, chat_session_id: &str) {
+    note_factory_session_in(
+        &super::host::app_runtime().membership,
+        info,
+        chat_session_id,
+    );
+}
+
+pub(crate) fn note_factory_session_in(
+    membership: &claudette::factory::membership::Membership,
+    info: &orch::SessionFactoryInfo,
+    chat_session_id: &str,
+) {
+    if info.active_run.is_some() {
+        membership.bind(chat_session_id);
     }
 }
 

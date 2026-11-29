@@ -27,10 +27,16 @@ use super::wake;
 /// How often the supervisor checks deadlines and reconciles.
 pub(crate) const TICK: Duration = Duration::from_secs(30);
 
+/// Every this many ticks (about 2 minutes) the membership is re-read, so a
+/// factory another process wrote is picked up: one DB open and three index
+/// reads.
+pub(crate) const MEMBERSHIP_REFRESH_TICKS: u64 = 4;
+
 /// Start the supervisor. Call once from app setup.
 pub(crate) fn start(app: &AppHandle) {
     let host = TauriHost::for_app(app);
     tauri::async_runtime::spawn(async move {
+        load_membership(&host);
         startup(&host, Utc::now()).await;
         loop {
             tokio::time::sleep(TICK).await;
@@ -53,9 +59,26 @@ pub(crate) async fn startup(host: &Host, now: DateTime<Utc>) {
     log(retrigger_wakes(host), "wake re-trigger at startup");
 }
 
-/// One periodic pass.
+/// Load which sessions may be in a factory (see `FactoryRuntime::membership`).
+/// On failure it stays unloaded, and every hook keeps its database path.
+pub(crate) fn load_membership(host: &Host) {
+    let loaded = open(host).and_then(|db| Ok(host.runtime().membership.load(&db)?));
+    log(loaded, "membership load");
+}
+
+/// One periodic pass. With no factory active or paused (known from
+/// memory), it returns at once.
 pub(crate) async fn tick(host: &Host, now: DateTime<Utc>) {
-    if !has_open_factories(host) {
+    let runtime = host.runtime();
+    let n = runtime
+        .ticks
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        + 1;
+    if n % MEMBERSHIP_REFRESH_TICKS == 0 {
+        let refreshed = open(host).and_then(|db| Ok(runtime.membership.refresh(&db)?));
+        log(refreshed, "membership refresh");
+    }
+    if !runtime.membership.may_be_open() || !has_open_factories(host) {
         return;
     }
     log(time_out_overdue(host, now).await, "deadline check");

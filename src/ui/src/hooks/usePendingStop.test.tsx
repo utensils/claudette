@@ -3,13 +3,13 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STOP_PENDING_DELAY_MS, usePendingStop } from "./usePendingStop";
+import { STOP_PENDING_DELAY_MS, STOP_RESEND_AFTER_MS, usePendingStop } from "./usePendingStop";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root;
 let container: HTMLElement;
-type Result = { pending: boolean; run: () => Promise<void> };
+type Result = { pending: boolean; blocked: boolean; run: () => Promise<void> };
 let latest: Result;
 const seen: boolean[] = [];
 
@@ -102,6 +102,52 @@ describe("usePendingStop", () => {
     expect(latest.pending).toBe(false);
   });
 
+  it("sends another stop once pending has shown for a while, and keeps the spinner", async () => {
+    vi.useFakeTimers();
+    const finishers: (() => void)[] = [];
+    const stop = vi.fn(() => new Promise<void>((r) => finishers.push(r)));
+    await render("s1", stop);
+    let first!: Promise<void>;
+    await act(async () => {
+      first = latest.run();
+    });
+    await advance(STOP_PENDING_DELAY_MS);
+    expect(latest.pending && latest.blocked).toBe(true);
+    // Shown, but not for long enough: still ignored.
+    await advance(STOP_RESEND_AFTER_MS - 1);
+    await act(async () => {
+      void latest.run();
+    });
+    expect(stop).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(latest.pending).toBe(true);
+    expect(latest.blocked).toBe(false);
+    let second!: Promise<void>;
+    await act(async () => {
+      second = latest.run();
+    });
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(latest.pending).toBe(true);
+    // The second settles first: the first is still in flight.
+    await act(async () => {
+      finishers[1]();
+      await second;
+    });
+    expect(latest.pending).toBe(true);
+    await act(async () => {
+      finishers[0]();
+      await first;
+    });
+    expect(latest.pending).toBe(false);
+    expect(latest.blocked).toBe(false);
+    // The next stop starts blocked again.
+    await act(async () => {
+      void latest.run();
+    });
+    await advance(STOP_PENDING_DELAY_MS);
+    expect(latest.blocked).toBe(true);
+  });
+
   it("clears when the session stops running, even if the stop never returns", async () => {
     vi.useFakeTimers();
     const stop = vi.fn(() => new Promise<void>(() => {}));
@@ -119,6 +165,32 @@ describe("usePendingStop", () => {
       void latest.run();
     });
     expect(stop).toHaveBeenCalledTimes(2);
+  });
+
+  it("a stop from an earlier turn that settles late leaves the next turn's stop pending", async () => {
+    vi.useFakeTimers();
+    const finishers: (() => void)[] = [];
+    const stop = vi.fn(() => new Promise<void>((r) => finishers.push(r)));
+    await render("s1", stop);
+    let old!: Promise<void>;
+    await act(async () => {
+      old = latest.run();
+    });
+    // That turn ends without its stop returning; the next turn starts.
+    await render("s1", stop, false);
+    await render("s1", stop, true);
+    await act(async () => {
+      void latest.run();
+    });
+    expect(stop).toHaveBeenCalledTimes(2);
+    await advance(STOP_PENDING_DELAY_MS);
+    expect(latest.pending).toBe(true);
+    await act(async () => {
+      finishers[0]();
+      await old;
+    });
+    expect(latest.pending).toBe(true);
+    expect(latest.blocked).toBe(true);
   });
 
   it("shows pending only for the session the stop was pressed in", async () => {

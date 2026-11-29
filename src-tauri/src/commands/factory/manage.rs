@@ -20,6 +20,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use claudette::db::Database;
 use claudette::factory::lead::NewLeadRun;
+use claudette::factory::membership::Membership;
 use claudette::factory::recipe::{self, PromptVars, RecipeIssue, describe_standing_permissions};
 use claudette::factory::runs::{self, RunOutcome};
 use claudette::factory::state::{self, FactorySettingsPatch, NewFactory, NewTask, TaskPatch};
@@ -271,6 +272,22 @@ pub(crate) trait FactoryHost {
     fn checkpoint(&self, _step: CreateStep) -> Result<(), String> {
         Ok(())
     }
+    /// The app's in-memory factory membership, told before a factory and
+    /// its lead run are written and re-read after a factory ends. Required,
+    /// so a new production host cannot forget it; only test doubles that
+    /// keep none answer `None`.
+    fn membership(&self) -> Option<&Membership>;
+}
+
+/// Re-read the membership after a factory ended (or a creation was undone),
+/// the only times no factory may be open any more. Best effort: on failure
+/// it keeps saying a factory may be open, which only costs speed.
+fn reload_membership<H: FactoryHost>(host: &H) {
+    if let Some(m) = host.membership()
+        && let Err(e) = open_db(host.db_path()).and_then(|db| Ok(m.load(&db)?))
+    {
+        tracing::warn!(target: "claudette::factory", error = %e, "could not reload the factory membership");
+    }
 }
 
 /// The lead's permission level. The lead drives the factory through MCP
@@ -499,6 +516,12 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
         host.checkpoint(s)
             .map_err(|e| FactoryError::Invalid(e).into())
     };
+    // Before the rows exist: the lead session and "a factory is open" must
+    // never be missed by a Stop or turn end that races the creation.
+    let creating = host.membership().map(|m| {
+        m.bind(&ws.session_id);
+        m.begin_create()
+    });
     let written = step(CreateStep::WorkspaceCreated)
         .and_then(|_| open_db(host.db_path()))
         .and_then(|db| write_factory_rows(&db, &input, &plan, &ws))
@@ -513,9 +536,12 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
                 "factory creation failed after the lead workspace was created; removing it"
             );
             roll_back(host, &ws.workspace_id).await;
+            drop(creating);
+            reload_membership(host);
             return Err(e);
         }
     };
+    drop(creating);
 
     // The factory exists from here on: nothing below may fail the command,
     // or the caller would retry and create a second factory. Problems are
@@ -616,6 +642,7 @@ pub(crate) async fn complete_factory_with<H: FactoryHost>(
         let db = open_db(host.db_path())?;
         claudette::factory::lead::complete_factory_with_lead(&db, factory_id)?
     };
+    reload_membership(host);
     host.factory_updated(factory_id);
     stop_lead(host, &factory).await;
     Ok(factory)
@@ -653,6 +680,7 @@ pub(crate) async fn archive_factory_with<H: FactoryHost>(
         };
         (factory, workers, retry)
     };
+    reload_membership(host);
     if !retry {
         stop_lead(host, &factory).await;
     }
@@ -713,6 +741,10 @@ pub(crate) struct TauriHost<'a> {
 impl FactoryHost for TauriHost<'_> {
     fn db_path(&self) -> &Path {
         &self.state.db_path
+    }
+
+    fn membership(&self) -> Option<&Membership> {
+        Some(&super::host::app_runtime().membership)
     }
 
     async fn create_lead_workspace(
