@@ -110,6 +110,11 @@ mod tests {
         assert_rates("gpt-5.3-codex", 1.75, 14.00);
         assert_rates("gpt-6-sol", 2.00, 10.00);
         assert_rates("gpt-6-luna", 0.10, 0.50);
+        assert_rates("gpt-6.2-sol", 2.00, 10.00);
+        assert_rates("gpt-6.2-astra", 8.00, 40.00);
+        assert_rates("gpt-6.1-sol", 2.00, 10.00);
+        assert_rates("gpt-6.1-terra", 1.00, 5.00);
+        assert_rates("gpt-6-astra", 10.00, 50.00);
         assert_rates("gpt-4o", 2.50, 10.00);
         assert_rates("gpt-4o-mini", 0.15, 0.60);
     }
