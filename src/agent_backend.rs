@@ -267,16 +267,23 @@ impl AgentBackendConfig {
             base_url: None,
             enabled: true,
             // Seeded fallbacks for before the app-server's `model/list` has
-            // been queried (or when it can't be). GPT-6 Sol is Codex's default
-            // starting model; Luna is the high-volume tier. Both advertise a
-            // 1.05M API window, but Codex caps sessions at 272K input tokens,
-            // so that's the window the meter should reflect — same as every
-            // earlier Codex model.
-            default_model: Some("gpt-6-sol".to_string()),
+            // been queried (or when it can't be). GPT-6.2 Sol is Codex's
+            // default catalog selection (CLI 0.171.0); GPT-6.2 Astra is the
+            // frontier tier and GPT-6 Luna the high-volume tier. Windows are
+            // Codex's per-session defaults rather than the API maximums (up to
+            // 1M via `model_context_window`): 500K for Sol, 272K for Astra and
+            // Luna. That's what the context meter should reflect.
+            default_model: Some("gpt-6.2-sol".to_string()),
             manual_models: vec![
                 AgentBackendModel {
-                    id: "gpt-6-sol".to_string(),
-                    label: "GPT-6 Sol".to_string(),
+                    id: "gpt-6.2-sol".to_string(),
+                    label: "GPT-6.2 Sol".to_string(),
+                    context_window_tokens: 500_000,
+                    discovered: false,
+                },
+                AgentBackendModel {
+                    id: "gpt-6.2-astra".to_string(),
+                    label: "GPT-6.2 Astra".to_string(),
                     context_window_tokens: 272_000,
                     discovered: false,
                 },
@@ -390,11 +397,17 @@ mod tests {
         assert!(!backend.capabilities.vision);
         assert_eq!(backend.context_window_default, 272_000);
         assert!(!backend.manual_models.is_empty());
-        assert!(
+        assert_eq!(
             backend
                 .manual_models
                 .iter()
-                .all(|model| model.context_window_tokens == 272_000)
+                .map(|model| (model.id.as_str(), model.context_window_tokens))
+                .collect::<Vec<_>>(),
+            vec![
+                ("gpt-6.2-sol", 500_000),
+                ("gpt-6.2-astra", 272_000),
+                ("gpt-6-luna", 272_000),
+            ],
         );
         // The seeded default must be one of the seeded fallbacks, so a fresh
         // install resolves a model before discovery has run.
@@ -402,21 +415,13 @@ mod tests {
             .default_model
             .as_deref()
             .expect("codex seeds a default");
-        assert_eq!(default_model, "gpt-6-sol");
+        assert_eq!(default_model, "gpt-6.2-sol");
         assert!(
             backend
                 .manual_models
                 .iter()
                 .any(|model| model.id == default_model),
             "default `{default_model}` must appear in manual_models",
-        );
-        assert_eq!(
-            backend
-                .manual_models
-                .iter()
-                .map(|model| model.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["gpt-6-sol", "gpt-6-luna"],
         );
     }
 
