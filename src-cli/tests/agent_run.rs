@@ -888,6 +888,141 @@ fn agent_run_hung_finish_keeps_the_exit_code_and_exits_promptly() {
     assert!(env.methods().iter().any(|m| m == "child_run.poll"));
 }
 
+// ------------------------------------------------------------ summaries
+
+const CLAUDE_FIXTURE: &str = include_str!("../src/agent_run/fixtures/claude-stream.jsonl");
+const CODEX_FIXTURE: &str = include_str!("../src/agent_run/fixtures/codex-exec.jsonl");
+
+/// A GUI that accepts the run and records when each request arrived.
+fn serve_timed(env: &Env) -> Arc<Mutex<Vec<(String, Value, Instant)>>> {
+    let log_path = env.log_path.clone();
+    let seen: Arc<Mutex<Vec<(String, Value, Instant)>>> = Arc::default();
+    let record = Arc::clone(&seen);
+    env.serve(Box::new(move |method, params| {
+        record
+            .lock()
+            .unwrap()
+            .push((method.to_string(), params.clone(), Instant::now()));
+        accepting(log_path.clone(), false)(method, params)
+    }));
+    seen
+}
+
+#[test]
+fn agent_run_claude_stream_json_passes_through_and_reports_the_result() {
+    let env = Env::new("sumclaude");
+    env.serve_accepting();
+    let fixture = env.dir.join("claude.jsonl");
+    // The credential in the agent's output must not reach the summary.
+    let output = CLAUDE_FIXTURE.replace("Fixed the off-by-one", &format!("Fixed {AUTH}"));
+    std::fs::write(&fixture, &output).unwrap();
+    let out = env.run(
+        true,
+        &["agent", "run", "--", "cat", fixture.to_str().unwrap()],
+    );
+    assert_eq!(out.stdout, output.as_bytes(), "stdout changed");
+    assert_eq!(out.stderr, b"");
+    assert_eq!(out.status.code(), Some(0));
+    let methods = env.methods();
+    let update_at = methods.iter().rposition(|m| m == "child_run.update");
+    let finish_at = methods.iter().position(|m| m == "child_run.finish");
+    assert!(
+        update_at.is_some() && update_at < finish_at,
+        "final summary not sent before finish: {methods:?}"
+    );
+    let summaries: Vec<String> = env
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "child_run.update")
+        .map(|r| {
+            assert_eq!(r.params["id"], RUN_ID);
+            assert_eq!(r.params["child_auth"], AUTH);
+            r.params["summary"].as_str().unwrap().to_string()
+        })
+        .collect();
+    let last = summaries.last().unwrap();
+    assert!(last.starts_with("Fixed "), "{last}");
+    for s in &summaries {
+        assert!(!s.contains(&AUTH[..16]), "credential in summary: {s}");
+        assert!(s.chars().count() <= 512);
+    }
+}
+
+#[test]
+fn agent_run_codex_json_summaries_are_throttled_and_end_with_the_answer() {
+    let env = Env::new("sumcodex");
+    let seen = serve_timed(&env);
+    let lines: Vec<&str> = CODEX_FIXTURE.lines().collect();
+    let first = env.dir.join("a.jsonl");
+    let second = env.dir.join("b.jsonl");
+    let third = env.dir.join("c.jsonl");
+    std::fs::write(&first, format!("{}\n", lines[..4].join("\n"))).unwrap();
+    std::fs::write(&second, format!("{}\n", lines[4..7].join("\n"))).unwrap();
+    std::fs::write(&third, format!("{}\n", lines[7..].join("\n"))).unwrap();
+    // Three bursts: the second changes the summary within 5 s of the first
+    // update, the third lands just before exit.
+    let script = format!(
+        "cat {}; sleep 2; cat {}; sleep 6; cat {}",
+        first.display(),
+        second.display(),
+        third.display()
+    );
+    let out = env.run(true, &["agent", "run", "--", "sh", "-c", &script]);
+    assert_eq!(out.stdout, CODEX_FIXTURE.as_bytes(), "stdout changed");
+    assert_eq!(out.status.code(), Some(0));
+
+    let seen = seen.lock().unwrap().clone();
+    let updates: Vec<(String, Instant)> = seen
+        .iter()
+        .filter(|(m, _, _)| m == "child_run.update")
+        .map(|(_, p, at)| (p["summary"].as_str().unwrap().to_string(), *at))
+        .collect();
+    let texts: Vec<&str> = updates.iter().map(|(s, _)| s.as_str()).collect();
+    // The fixture's paths are not under the launcher's cwd: shown whole.
+    assert_eq!(
+        texts,
+        [
+            "1 tool call · running ls",
+            "2 tool calls · editing /work/repo/src/foo.rs and 1 more",
+            "ok",
+        ],
+    );
+    // Every update but the final one is at least 5 s after the previous.
+    for pair in updates[..updates.len() - 1].windows(2) {
+        let gap = pair[1].1 - pair[0].1;
+        assert!(gap >= Duration::from_millis(4900), "updates {gap:?} apart");
+    }
+    let finish_at = seen
+        .iter()
+        .find(|(m, _, _)| m == "child_run.finish")
+        .map(|(_, _, at)| *at)
+        .unwrap();
+    assert!(updates.last().unwrap().1 <= finish_at);
+}
+
+#[test]
+fn agent_run_plain_text_output_sends_no_summaries() {
+    let env = Env::new("sumtext");
+    env.serve_accepting();
+    let out = env.run(
+        true,
+        &[
+            "agent",
+            "run",
+            "--",
+            "sh",
+            "-c",
+            r#"printf '{"type":"other"}\nhello\n'; sleep 1.5; printf '[1]\n'"#,
+        ],
+    );
+    assert_eq!(out.stdout, b"{\"type\":\"other\"}\nhello\n[1]\n");
+    assert!(
+        !env.methods().iter().any(|m| m == "child_run.update"),
+        "{:?}",
+        env.methods()
+    );
+}
+
 // --------------------------------------------------------------- report
 
 #[test]

@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"t"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"cargo build","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"turn.failed","error":{"message":"stream disconnected before completion\nretrying"}}

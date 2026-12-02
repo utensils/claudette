@@ -21,9 +21,10 @@ interprocess = { version = "2", features = ["tokio"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
-# `signal` and `time` drive `claudette agent run`: forwarding the
-# launcher's signals to its child and bounding every IPC call.
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "signal", "time"] }
+# `signal`, `sync` and `time` drive `claudette agent run`: forwarding the
+# launcher's signals to its child, stopping its summary sender, and
+# bounding every IPC call.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "signal", "sync", "time"] }
 # Structured logging. The CLI binary itself prefers human-readable
 # stdout/stderr output (tables, version banners, JSON), so events emitted
 # from `claudette` library calls go through this registry — and surface
@@ -46,4 +47,8 @@ windows-sys = { version = "0.61", features = [
     # `GetConsoleWindow`: `claudette agent run` lets its child share the
     # launcher's console when there is one.
     "Win32_System_Console",
+    # `claudette agent run` holds its child in a kill-on-close Job object
+    # (`CreateJobObjectW` takes a `SECURITY_ATTRIBUTES` pointer).
+    "Win32_System_JobObjects",
+    "Win32_Security",
 ] }
