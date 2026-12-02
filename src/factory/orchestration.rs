@@ -479,7 +479,10 @@ fn wake_item(
                 members.join(", ")
             )
         };
-        detail = Some(super::review_merge::tallies_of_note(note));
+        detail = Some(super::review_merge::merged_tallies(
+            note,
+            run.report.as_ref(),
+        ));
     }
     Ok(Some(WakeItem {
         event_id: event.id,
@@ -818,7 +821,7 @@ pub fn submit_report(
             runs::MAX_REPORT_BYTES
         )));
     }
-    runs::validate_report(run.role_kind, &report).map_err(FactoryError::Report)?;
+    runs::validate_run_report(db, run, &report)?;
     let pr_url = report
         .get("prUrl")
         .and_then(|v| v.as_str())

@@ -53,12 +53,11 @@ pub const FALLBACK_USED: &str = "fallback_used";
 /// `data.event` of the note recording that a sealed member was never
 /// planned (refused by the gate, a duplicate fallback, ...).
 pub const MEMBER_UNPLANNED: &str = "review_member_unplanned";
-/// The most report JSON one merge prompt carries. Each report is already at
-/// most [`MAX_REPORT_BYTES`]; beyond this cap whole reports are left out (in
-/// reviewer order), named in the prompt and in the group's notes.
-pub const MERGE_INPUT_MAX_BYTES: usize = 3 * MAX_REPORT_BYTES;
 /// The longest reviewer tally a wake line carries.
 pub const TALLY_CHARS: usize = 400;
+
+pub mod accounting;
+pub use accounting::Source;
 
 /// A new review-group id.
 pub fn new_group_id() -> String {
@@ -497,6 +496,16 @@ pub fn tallies_of_note(data: &serde_json::Value) -> String {
     format_tallies(&tallies, &omitted)
 }
 
+/// The tallies of a merged group, then how many findings the merged report
+/// dropped: `reviewers: … (2 dropped)`. The count is never cut.
+pub fn merged_tallies(note: &serde_json::Value, report: Option<&serde_json::Value>) -> String {
+    let tallies = tallies_of_note(note);
+    match accounting::dropped_count(report) {
+        0 => tallies,
+        k => format!("{tallies} ({k} dropped)"),
+    }
+}
+
 /// How a group resolves without a merge run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -676,52 +685,117 @@ impl From<rusqlite::Error> for Gate {
     }
 }
 
-/// Labels and report texts for the merge prompt, in member order, within
-/// [`MERGE_INPUT_MAX_BYTES`].
+/// Labels and report texts for the merge prompt, in member order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MergeInputs {
     /// `(label, run id)` of each report included; labels are
-    /// `backend/model` so "Raised by:" names a model.
+    /// `backend/model`, so a finding id names a model.
     pub labels: Vec<(String, String)>,
-    /// The validated reports as compact JSON, same order as `labels`.
+    /// The validated reports as compact JSON, same order as `labels`, each
+    /// blocking finding stamped with its `id`.
     pub reports: Vec<String>,
-    /// Run ids of valid reports left out to fit the cap.
+    /// Run ids of reports left out: only one whose stored text is over
+    /// [`MAX_REPORT_BYTES`], which a validated report never is.
     pub omitted: Vec<String>,
+    /// Every stamped finding, in prompt order: what the merged report must
+    /// account for.
+    pub sources: Vec<Source>,
 }
 
-/// The merge prompt's input: each valid member's stored report (already
-/// validated and at most [`MAX_REPORT_BYTES`]), never a transcript.
-pub fn merge_inputs(valid: &[FactoryRun]) -> MergeInputs {
+/// The merge prompt's input: each valid member's stored report, never a
+/// transcript, with its blocking findings stamped `<label>-<n>`. The input
+/// grows with the panel: every report of at most [`MAX_REPORT_BYTES`]
+/// (measured as stored, before stamping) is included, so no valid report is
+/// left out for size, and the whole is at most that cap times the number
+/// of reports plus the ids. A member's label is the one in `tallies` (the
+/// group's [`member_tallies`]), so the prompt, the ids and the wake line
+/// name a reviewer the same way; a run with no tally is labelled here, `#n`
+/// marking a repeated `backend/model`.
+pub fn merge_inputs(valid: &[FactoryRun], tallies: &[Tally]) -> MergeInputs {
     let mut inputs = MergeInputs {
         labels: Vec::new(),
         reports: Vec::new(),
         omitted: Vec::new(),
+        sources: Vec::new(),
     };
     let mut seen: HashMap<String, usize> = HashMap::new();
-    let mut total = 0;
     for run in valid {
         let Some(report) = run.report.as_ref() else {
             continue;
         };
-        let text = report.to_string();
-        if total + text.len() > MERGE_INPUT_MAX_BYTES {
+        let label = match tallies.iter().find(|t| t.run_id == run.id) {
+            Some(tally) => tally.label.clone(),
+            None => {
+                let base = run_label(run);
+                let n = seen.entry(base.clone()).or_default();
+                *n += 1;
+                if *n == 1 { base } else { format!("{base}#{n}") }
+            }
+        };
+        // Unreachable for a validated report: settling refuses a larger one.
+        if report.to_string().len() > MAX_REPORT_BYTES {
             inputs.omitted.push(run.id.clone());
             continue;
         }
-        total += text.len();
-        let base = run_label(run);
-        let n = seen.entry(base.clone()).or_default();
-        *n += 1;
-        let label = if *n == 1 { base } else { format!("{base}#{n}") };
+        let (stamped, sources) = accounting::stamp_report(&label, report);
         inputs.labels.push((label, run.id.clone()));
-        inputs.reports.push(text);
+        inputs.reports.push(stamped.to_string());
+        inputs.sources.extend(sources);
     }
     inputs
 }
 
+/// What a planned merge run was given, read back from its group's
+/// `review_group_merging` note: the labels, ids and tallies recorded when
+/// the run was planned, with each member's stored report stamped with the
+/// recorded ids. The prompt is rendered from this, so the ids the merger
+/// sees are the ids its report is checked against.
+pub fn planned_merge_inputs(
+    db: &Database,
+    merge_run: &FactoryRun,
+) -> Result<(MergeInputs, Vec<Tally>)> {
+    let missing = |what: &str| {
+        FactoryError::Invalid(format!("merge run {} has no recorded {what}", merge_run.id))
+    };
+    let index = GroupIndex::load(db, &merge_run.factory_id)?;
+    let note = index
+        .merging_of_run(&merge_run.id)
+        .ok_or_else(|| missing("review group"))?;
+    let field = |key: &str| note.get(key).cloned().unwrap_or(serde_json::Value::Null);
+    let labels: Vec<(String, String)> =
+        serde_json::from_value(field("labels")).map_err(|_| missing("reviewer labels"))?;
+    let sources: Vec<Source> =
+        serde_json::from_value(field("sources")).map_err(|_| missing("finding ids"))?;
+    let omitted: Vec<String> = serde_json::from_value(field("omitted")).unwrap_or_default();
+    let tallies: Vec<Tally> = serde_json::from_value(field("tallies")).unwrap_or_default();
+    let mut reports = Vec::new();
+    for (label, run_id) in &labels {
+        let report = db
+            .get_factory_run(run_id)?
+            .and_then(|r| r.report)
+            .ok_or_else(|| missing("reviewer report"))?;
+        let ids: Vec<&str> = sources
+            .iter()
+            .filter(|s| &s.label == label)
+            .map(|s| s.id.as_str())
+            .collect();
+        let stamped =
+            accounting::stamp_with(&report, &ids).ok_or_else(|| missing("finding ids"))?;
+        reports.push(stamped.to_string());
+    }
+    Ok((
+        MergeInputs {
+            labels,
+            reports,
+            omitted,
+            sources,
+        },
+        tallies,
+    ))
+}
+
 /// Put each reviewer's `backend/model` label on its report heading in a
-/// rendered merge prompt (the renderer numbers them `reviewer-N`), and say
-/// to use those labels in "Raised by:".
+/// rendered merge prompt (the renderer numbers them `reviewer-N`).
 pub fn label_merge_prompt(text: &str, labels: &[(String, String)]) -> String {
     let mut out = text.to_string();
     for (i, (label, _)) in labels.iter().enumerate() {
@@ -731,13 +805,58 @@ pub fn label_merge_prompt(text: &str, labels: &[(String, String)]) -> String {
             1,
         );
     }
-    if !labels.is_empty() {
-        let names: Vec<&str> = labels.iter().map(|(l, _)| l.as_str()).collect();
-        out.push_str(&format!(
-            "\n\nThe reviewer labels are `backend/model`: {}. Use them in every `Raised by:`.",
-            names.join(", ")
-        ));
+    out
+}
+
+/// The "Review panel" section of a merge prompt: every member of the group
+/// with its outcome (the ids of its findings, clean, no report and why, a
+/// fallback used, a report left out), and the accounting rule.
+pub fn panel_section(tallies: &[Tally], inputs: &MergeInputs) -> String {
+    let included = |run_id: &str| inputs.labels.iter().any(|(_, id)| id == run_id);
+    let omitted = |run_id: &str| inputs.omitted.iter().any(|id| id == run_id);
+    let reported = tallies
+        .iter()
+        .filter(|t| included(&t.run_id) || omitted(&t.run_id))
+        .count();
+    let mut out = format!(
+        "## Review panel\n\n{reported} of {} reviewers reported.\n",
+        tallies.len()
+    );
+    for tally in tallies {
+        let ids: Vec<String> = inputs
+            .sources
+            .iter()
+            .filter(|s| s.label == tally.label)
+            .map(|s| format!("`{}`", s.id))
+            .collect();
+        let outcome = if omitted(&tally.run_id) {
+            "reported, but its report is too large and is not below".to_string()
+        } else if !included(&tally.run_id) {
+            format!("no report ({})", tally.status)
+        } else if ids.is_empty() {
+            "reported, clean (no blocking findings)".to_string()
+        } else {
+            let noun = if ids.len() == 1 {
+                "finding"
+            } else {
+                "findings"
+            };
+            format!("reported {} {noun}: {}", ids.len(), ids.join(", "))
+        };
+        out.push_str(&format!("\n- `{}`: {outcome}", tally.label));
+        if let Some(from) = &tally.fallback_from {
+            out.push_str(&format!(" (fallback for `{from}`)"));
+        }
     }
+    out.push_str(if inputs.sources.is_empty() {
+        "\n\nNo reviewer reported a blocking finding, so your report has no `blocking` \
+         findings, no `sources` and no `dropped`."
+    } else {
+        "\n\nEach blocking finding in the reports carries its `id`, listed above. Every id \
+         must appear exactly once in your report: in one finding's `sources`, or as a `source` \
+         in `dropped` with the reason. A report that misses, repeats or invents an id is \
+         refused. Leave `raisedBy` out; it is filled in from `sources`."
+    });
     out
 }
 
@@ -783,7 +902,8 @@ pub fn start_group_merge(
             {
                 return Err(Gate::NotReady);
             }
-            let inputs = merge_inputs(&valid);
+            let tallies = member_tallies(db, group).map_err(Gate::Factory)?;
+            let inputs = merge_inputs(&valid, &tallies);
             let data = serde_json::json!({
                 "group_id": group.group_id,
                 "role_id": group.role_id,
@@ -791,7 +911,8 @@ pub fn start_group_merge(
                 "merge_run_id": merge_run_id,
                 "labels": inputs.labels,
                 "omitted": inputs.omitted,
-                "tallies": member_tallies(db, group).map_err(Gate::Factory)?,
+                "sources": inputs.sources,
+                "tallies": tallies,
             });
             db.insert_factory_note_in_open_tx(
                 &factory.id,

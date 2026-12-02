@@ -645,7 +645,7 @@ async fn resolve_group(host: &Host, group: &ReviewGroup) -> OrchResult<()> {
         fail_spawn(host, &run, err, None);
         return Ok(());
     }
-    let result = merge_prompt(host, group, &role, &valid).await;
+    let result = merge_prompt(host, group, &role, &run).await;
     match result {
         Ok((workspace, prompt)) => {
             // A failure settles the merge run; its settle tells the lead.
@@ -677,13 +677,13 @@ fn record(host: &Host, group: &ReviewGroup, outcome: &GroupOutcome) -> OrchResul
 }
 
 /// The merge run's workspace and prompt: the brief, then the members'
-/// validated reports (never transcripts) within
-/// `review_merge::MERGE_INPUT_MAX_BYTES`, naming any left out.
+/// validated reports (never transcripts), every one of them: the input
+/// grows with the panel.
 async fn merge_prompt(
     host: &Host,
     group: &ReviewGroup,
     role: &ResolvedRole,
-    valid: &[FactoryRun],
+    merge_run: &FactoryRun,
 ) -> OrchResult<(Workspace, String)> {
     let (factory, task, workspace, repo) = {
         let db = open(host)?;
@@ -704,15 +704,19 @@ async fn merge_prompt(
     vars.branch = workspace.branch_name.clone();
     vars.base_branch = base_branch(&repo).await;
     let skills = host.skills(Path::new(&repo.path));
-    let inputs = groups::merge_inputs(valid);
+    // The labels, ids and tallies recorded with the merge run, not a second
+    // computation: the merger sees the ids its report is checked against.
+    let (inputs, tallies) = groups::planned_merge_inputs(&open(host)?, merge_run)?;
     let rendered = recipe::render_merge_prompt(role, &vars, &inputs.reports, &skills)
         .map_err(|e| OrchestratorError::new(codes::PROMPT_INVALID, e.to_string()))?
         .text;
-    // "Raised by:" names a backend/model, not `reviewer-N` (D36).
+    // Reviewers are named by backend/model, not `reviewer-N` (D36).
     let mut prompt = groups::label_merge_prompt(&rendered, &inputs.labels);
+    prompt.push_str("\n\n");
+    prompt.push_str(&groups::panel_section(&tallies, &inputs));
     if !inputs.omitted.is_empty() {
         prompt.push_str(&format!(
-            "\n\n## Reports left out\n\nThese valid reports did not fit the merge input limit; say so in `summary`: {}",
+            "\n\n## Reports left out\n\nThese reports are over the report size limit and are not included; say so in `summary`: {}",
             inputs.omitted.join(", ")
         ));
     }

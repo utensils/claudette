@@ -751,6 +751,9 @@ fn bullet_list(items: &[String], line: impl Fn(&str) -> String) -> String {
     items.iter().map(|i| line(i)).collect::<Vec<_>>().join("\n")
 }
 
+/// The findings as a numbered list for a fix round. A finding's priority
+/// and category lead its line and the reviewers that raised it close it;
+/// each is left out when the finding has none.
 fn format_findings(findings: &[BlockingFinding]) -> String {
     findings
         .iter()
@@ -760,8 +763,20 @@ fn format_findings(findings: &[BlockingFinding]) -> String {
                 Some(line) => format!("{}:{line}", f.path),
                 None => f.path.clone(),
             };
+            let category = f.category.as_deref().map(str::trim).unwrap_or_default();
+            let tag = match (f.priority, category) {
+                (Some(p), "") => format!("{p:?} "),
+                (Some(p), c) => format!("{p:?} {c} "),
+                (None, "") => String::new(),
+                (None, c) => format!("{c} "),
+            };
+            let raised = if f.raised_by.is_empty() {
+                String::new()
+            } else {
+                format!("\n   Raised by: {}", f.raised_by.join(", "))
+            };
             format!(
-                "{}. `{location}`: {}\n   Fix: {}",
+                "{}. {tag}`{location}`: {}\n   Fix: {}{raised}",
                 i + 1,
                 f.scenario.trim(),
                 f.fix.trim()
@@ -1359,6 +1374,7 @@ mod tests {
             line: Some(3),
             scenario: "double refund".into(),
             fix: "lock".into(),
+            ..Default::default()
         }];
         let template = PROMPT_VARIABLES
             .iter()
@@ -1477,6 +1493,7 @@ mod tests {
             line: None,
             scenario: "s".into(),
             fix: "f".into(),
+            ..Default::default()
         }];
         let worker = resolve_role(&with_role(role("impl", RoleKind::Implement)), "impl").unwrap();
         let text = render_prompt(&worker, &v, &skills(&[])).unwrap().text;
@@ -1486,6 +1503,36 @@ mod tests {
         let text = render_prompt(&fix, &v, &skills(&[])).unwrap().text;
         assert_eq!(text.matches("1. `src/a.rs`: s").count(), 1, "{text}");
         assert!(!text.contains("### Blocking findings"));
+    }
+
+    #[test]
+    fn a_findings_priority_category_and_reviewers_reach_the_fix_round() {
+        use crate::model::factory::FindingPriority;
+        let finding = |priority, category: Option<&str>, raised_by: &[&str]| BlockingFinding {
+            path: "src/a.rs".into(),
+            line: Some(3),
+            scenario: "double refund".into(),
+            fix: "lock".into(),
+            priority,
+            category: category.map(str::to_string),
+            raised_by: raised_by.iter().map(|s| s.to_string()).collect(),
+            sources: vec!["codex/m-1".into()],
+        };
+        let text = format_findings(&[
+            finding(
+                Some(FindingPriority::P1),
+                Some("regression"),
+                &["codex/m", "claude/o"],
+            ),
+            finding(Some(FindingPriority::P2), None, &[]),
+            finding(None, Some("security"), &[]),
+        ]);
+        assert_eq!(
+            text,
+            "1. P1 regression `src/a.rs:3`: double refund\n   Fix: lock\n   Raised by: codex/m, claude/o\n\
+             2. P2 `src/a.rs:3`: double refund\n   Fix: lock\n\
+             3. security `src/a.rs:3`: double refund\n   Fix: lock"
+        );
     }
 
     #[test]

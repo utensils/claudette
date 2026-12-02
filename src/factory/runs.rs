@@ -21,6 +21,7 @@ use crate::model::{
 
 use super::leases::{is_worker_kind, required_leases};
 use super::outcome::{PlanRunOutcome, RunPlan, RunTransitionOutcome, StartRunOutcome};
+use super::review_merge::accounting;
 use super::state::workspace_error;
 use super::{FactoryError, ReportError, Result, parse_time, truncate_chars};
 
@@ -94,22 +95,64 @@ impl Report {
 /// Validate `json` against the report schema of `role_kind`: implement and
 /// fix runs return a `WorkerReport`, review and merge-review runs a
 /// `ReviewerReport`. Unknown fields are rejected. The lead has no schema.
+///
+/// A review run's report may not carry the merge-only fields (`raisedBy`,
+/// `sources`, `dropped`). A merge-review report is only checked for shape
+/// here; [`validate_run_report`] accounts for its finding ids.
 pub fn validate_report(
     role_kind: RoleKind,
     json: &serde_json::Value,
 ) -> std::result::Result<Report, ReportError> {
-    let invalid = |e: serde_json::Error| ReportError::Invalid {
-        role_kind,
-        message: e.to_string(),
-    };
+    let invalid = |message: String| ReportError::Invalid { role_kind, message };
+    let shape = |e: serde_json::Error| invalid(e.to_string());
     match role_kind {
         RoleKind::Implement | RoleKind::Fix => WorkerReport::deserialize(json)
             .map(Report::Worker)
-            .map_err(invalid),
-        RoleKind::Review | RoleKind::MergeReview => ReviewerReport::deserialize(json)
+            .map_err(shape),
+        RoleKind::Review => {
+            let report = ReviewerReport::deserialize(json).map_err(shape)?;
+            accounting::refuse_merge_fields(&report).map_err(invalid)?;
+            Ok(Report::Reviewer(report))
+        }
+        RoleKind::MergeReview => ReviewerReport::deserialize(json)
             .map(Report::Reviewer)
-            .map_err(invalid),
+            .map_err(shape),
         RoleKind::Lead => Err(ReportError::NoSchema(role_kind)),
+    }
+}
+
+/// Validate the report `run` submitted: [`validate_report`], and for a
+/// merge-review run the accounting of the reviewer finding ids stamped for
+/// it (`review_merge::accounting`), which also sets each finding's
+/// `raisedBy`. The returned report is the one to store, and is at most
+/// [`MAX_REPORT_BYTES`] as stored (checked after `raisedBy` is filled in).
+/// A report that fails is `FactoryError::Report`.
+pub fn validate_run_report(
+    db: &Database,
+    run: &FactoryRun,
+    json: &serde_json::Value,
+) -> Result<Report> {
+    let report = accounted_report(db, run, json)?;
+    let size = report.to_json().to_string().len();
+    if size > MAX_REPORT_BYTES {
+        return Err(FactoryError::Report(ReportError::Invalid {
+            role_kind: run.role_kind,
+            message: format!(
+                "the report is {size} bytes once `raisedBy` is filled in; the limit is \
+                 {MAX_REPORT_BYTES} bytes. Shorten it and call report_submit again."
+            ),
+        }));
+    }
+    Ok(report)
+}
+
+/// [`validate_run_report`] without the size check.
+fn accounted_report(db: &Database, run: &FactoryRun, json: &serde_json::Value) -> Result<Report> {
+    match validate_report(run.role_kind, json).map_err(FactoryError::Report)? {
+        Report::Reviewer(report) if run.role_kind == RoleKind::MergeReview => {
+            Ok(Report::Reviewer(accounting::check(db, run, report)?))
+        }
+        other => Ok(other),
     }
 }
 
@@ -432,25 +475,30 @@ pub fn settle_run(db: &Database, run_id: &str, outcome: RunOutcome) -> Result<Se
         RunOutcome::Completed { report } => match (run.role_kind, report) {
             (RoleKind::Lead, _) => (RunStatus::Completed, None, None),
             (_, None) => (RunStatus::Failed, None, Some(MISSING_REPORT.to_string())),
-            (kind, Some(json)) => {
+            (_, Some(json)) => {
+                let too_large = |size: usize| {
+                    Some(format!(
+                        "report_too_large: {size} bytes (max {MAX_REPORT_BYTES})"
+                    ))
+                };
                 let size = json.to_string().len();
                 if size > MAX_REPORT_BYTES {
-                    (
-                        RunStatus::Failed,
-                        None,
-                        Some(format!(
-                            "report_too_large: {size} bytes (max {MAX_REPORT_BYTES})"
-                        )),
-                    )
+                    (RunStatus::Failed, None, too_large(size))
                 } else {
-                    match validate_report(kind, &json) {
-                        Ok(valid) => (RunStatus::Completed, Some(valid.to_json()), None),
-                        Err(e) => {
+                    match accounted_report(db, &run, &json).map(|valid| valid.to_json()) {
+                        // The stored report can be larger than the one
+                        // submitted: `raisedBy` is filled in.
+                        Ok(stored) if stored.to_string().len() > MAX_REPORT_BYTES => {
+                            (RunStatus::Failed, None, too_large(stored.to_string().len()))
+                        }
+                        Ok(stored) => (RunStatus::Completed, Some(stored), None),
+                        Err(FactoryError::Report(e)) => {
                             extra = Some(serde_json::json!({
                                 "report_error": cut(e.to_string()),
                             }));
                             (RunStatus::Failed, None, Some(MISSING_REPORT.to_string()))
                         }
+                        Err(e) => return Err(e),
                     }
                 }
             }

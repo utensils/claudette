@@ -408,14 +408,46 @@ pub struct WorkerReport {
     pub summary: String,
 }
 
+/// How much a review finding matters. `P0` is the most severe; the order of
+/// the variants is the order of severity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum FindingPriority {
+    P0,
+    P1,
+    P2,
+    P3,
+}
+
 /// One blocking review finding.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `priority` and `category` are optional so reports stored before they
+/// existed still load. `raised_by` and `sources` appear only in a merged
+/// report (a `merge_review` run's): the reviewers that raised the finding
+/// and the ids of their findings it stands for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlockingFinding {
     pub path: String,
     pub line: Option<i64>,
     pub scenario: String,
     pub fix: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<FindingPriority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, rename = "raisedBy", skip_serializing_if = "Vec::is_empty")]
+    pub raised_by: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
+}
+
+/// A reviewer's finding a merged report left out, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DroppedFinding {
+    /// The id of the reviewer's finding.
+    pub source: String,
+    pub reason: String,
 }
 
 /// A risk the lead asked the reviewer to examine, and what they found.
@@ -437,6 +469,9 @@ pub struct ReviewerReport {
     #[serde(rename = "risksChecked")]
     pub risks_checked: Vec<RiskChecked>,
     pub summary: String,
+    /// Merged reports only: the reviewers' findings left out, with reasons.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<DroppedFinding>,
 }
 
 #[cfg(test)]
@@ -644,6 +679,71 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_report_stored_before_the_panel_fields_loads_and_serializes_unchanged() {
+        // REVIEWER_EXAMPLE is the shape every stored report has today.
+        let report: ReviewerReport = serde_json::from_str(REVIEWER_EXAMPLE).unwrap();
+        assert!(report.dropped.is_empty());
+        let first = &report.blocking[0];
+        assert_eq!((first.priority, first.category.as_deref()), (None, None));
+        assert!(first.raised_by.is_empty() && first.sources.is_empty());
+        let back = serde_json::to_value(&report).unwrap();
+        for key in ["priority", "category", "raisedBy", "sources"] {
+            assert!(back["blocking"][0].get(key).is_none(), "{key} written");
+        }
+        assert!(back.get("dropped").is_none());
+    }
+
+    #[test]
+    fn the_panel_fields_round_trip_under_their_wire_names() {
+        let json = serde_json::json!({
+            "verdict": "changes_requested",
+            "blocking": [{
+                "path": "src/a.rs", "line": 4, "scenario": "s", "fix": "f",
+                "priority": "P1", "category": "regression",
+                "raisedBy": ["codex/gpt", "claude/opus"],
+                "sources": ["codex/gpt-1", "claude/opus-2"],
+            }],
+            "nits": [], "risksChecked": [], "summary": "x",
+            "dropped": [{ "source": "codex/gpt-2", "reason": "no failure scenario" }],
+        });
+        let report: ReviewerReport = serde_json::from_value(json.clone()).unwrap();
+        let finding = &report.blocking[0];
+        assert_eq!(finding.priority, Some(FindingPriority::P1));
+        assert_eq!(finding.category.as_deref(), Some("regression"));
+        assert_eq!(finding.raised_by, ["codex/gpt", "claude/opus"]);
+        assert_eq!(finding.sources, ["codex/gpt-1", "claude/opus-2"]);
+        assert_eq!(report.dropped[0].source, "codex/gpt-2");
+        assert_eq!(serde_json::to_value(&report).unwrap(), json);
+        // P0 is the most severe.
+        assert!(FindingPriority::P0 < FindingPriority::P3);
+    }
+
+    #[test]
+    fn the_panel_fields_reject_unknown_values_and_fields() {
+        let with = |pointer: &str, key: &str, value: serde_json::Value| {
+            let mut v: serde_json::Value = serde_json::from_str(REVIEWER_EXAMPLE).unwrap();
+            v.pointer_mut(pointer)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert(key.into(), value);
+            serde_json::from_value::<ReviewerReport>(v)
+        };
+        assert!(with("/blocking/0", "priority", "P2".into()).is_ok());
+        assert!(with("/blocking/0", "priority", "P4".into()).is_err());
+        assert!(with("/blocking/0", "priority", "high".into()).is_err());
+        let dropped = |extra: bool| {
+            let mut entry = serde_json::json!({ "source": "a-1", "reason": "r" });
+            if extra {
+                entry["extra"] = true.into();
+            }
+            with("", "dropped", serde_json::json!([entry]))
+        };
+        assert!(dropped(false).is_ok());
+        assert!(dropped(true).is_err());
     }
 
     #[test]
