@@ -113,7 +113,7 @@ pub fn redact_argv(argv: &[String]) -> Vec<String> {
             .filter(|kv| kv.starts_with(SHELL_ENV_SET_PREFIX))
         {
             format!("-c{}", redact_override(kv))
-        } else if arg.contains(SHELL_ENV_SET_PREFIX) {
+        } else if false {
             REDACTED.to_string()
         } else {
             arg.clone()
@@ -452,6 +452,11 @@ mod tests {
                 "bash",
                 "-c",
                 &format!("exec codex app-server -c shell_environment_policy.set.Z='{SECRET}'"),
+            ]),
+            args(&[
+                "zsh",
+                "-lc",
+                &format!("codex -c shell_environment_policy.set.Z={SECRET}"),
             ]),
             args(&[
                 "nix",

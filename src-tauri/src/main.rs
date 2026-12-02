@@ -769,6 +769,7 @@ fn main() {
             );
             boot_probation::show_pending_report(app.handle(), &data_dir);
             boot_probation::start_monitor(app.handle().clone(), boot_state, data_dir.clone());
+            commands::chat::child_runs::reconcile_on_start(app.handle());
 
             // Start mDNS browser to discover nearby claudette-server instances.
             if let Err(e) = mdns::start_mdns_browser(app.handle()) {
@@ -1232,6 +1233,8 @@ fn main() {
             commands::chat::subagents::get_subagent_runs,
             commands::chat::subagents::get_pending_subagent_controls,
             commands::chat::child_processes::list_chat_child_processes,
+            commands::chat::child_runs::list_child_runs,
+            commands::chat::child_runs::request_child_run_stop,
             commands::chat::session::create_chat_session,
             commands::chat::session::rename_chat_session,
             commands::chat::session::set_session_cli_invocation,

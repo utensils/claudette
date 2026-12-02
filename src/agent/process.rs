@@ -77,6 +77,7 @@ pub async fn run_turn(
     attachments: &[FileAttachment],
     ws_env: Option<&WorkspaceEnv>,
     resolved_env: Option<&crate::env_provider::ResolvedEnv>,
+    agent_identity: Option<&crate::child_run::AgentIdentity>,
 ) -> Result<TurnHandle, String> {
     let has_attachments = !attachments.is_empty();
     let args = build_claude_args(
@@ -133,6 +134,7 @@ pub async fn run_turn(
     if let Some(env) = ws_env {
         env.apply(&mut cmd);
     }
+    crate::child_run::apply_agent_identity(&mut cmd, agent_identity);
 
     let mut child = cmd.spawn().map_err(|e| {
         crate::missing_cli::map_spawn_err(&e, "claude", || {

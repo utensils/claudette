@@ -1,4 +1,6 @@
 mod agent_conclusion;
+mod child_run;
+pub use child_run::{ChildRun, ChildRunStatus};
 mod subagent;
 pub use subagent::{SubagentRun, SubagentRunUpdate};
 mod attachment;
