@@ -11,6 +11,7 @@ export * from "./auth";
 export * from "./chat";
 export * from "./chatSessions";
 export * from "./checkpoints";
+export * from "./childProcesses";
 export * from "./debug";
 export * from "./dialog";
 export * from "./files";

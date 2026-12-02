@@ -116,5 +116,8 @@
   "sort_workspaces_auto": "Trier automatiquement les espaces de travail",
   "create_workspace_failed": "Échec de la création de l'espace de travail : {{error}}",
   "start_server_failed": "Échec du démarrage du serveur : {{error}}",
-  "remote_invalid_workspace": "Le serveur distant a renvoyé un espace de travail invalide"
+  "remote_invalid_workspace": "Le serveur distant a renvoyé un espace de travail invalide",
+  "child_processes_title": "Processus en cours",
+  "child_processes_aria": "Processus en cours de ce chat",
+  "child_processes_pid": "PID {{pid}}"
 }

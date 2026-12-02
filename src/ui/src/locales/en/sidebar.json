@@ -116,5 +116,8 @@
   "sort_workspaces_auto": "Sort Workspaces Automatically",
   "create_workspace_failed": "Failed to create workspace: {{error}}",
   "start_server_failed": "Failed to start server: {{error}}",
-  "remote_invalid_workspace": "Remote server returned an invalid workspace"
+  "remote_invalid_workspace": "Remote server returned an invalid workspace",
+  "child_processes_title": "Running processes",
+  "child_processes_aria": "Running processes for this chat",
+  "child_processes_pid": "PID {{pid}}"
 }
