@@ -918,6 +918,8 @@ async fn handle_send_chat_message(
                 &agent_settings,
                 Some(&ws_env),
                 Some(&resolved_env),
+                // No local IPC here to register child runs against.
+                None,
             )
             .await
             {

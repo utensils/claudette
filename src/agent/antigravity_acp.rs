@@ -164,6 +164,8 @@ pub struct AntigravityAcpOptions {
     pub mcp_config: Option<String>,
     pub workspace_env: Option<crate::env::WorkspaceEnv>,
     pub resolved_env: Option<crate::env_provider::ResolvedEnv>,
+    /// Chat identity for `claudette agent run`; `None` clears inherited vars.
+    pub agent_identity: Option<crate::child_run::AgentIdentity>,
     /// Short-lived connectivity probe mode: skips `--dangerously-skip-permissions`
     /// and never creates a session.
     pub probe_mode: bool,
@@ -181,6 +183,7 @@ impl Default for AntigravityAcpOptions {
             mcp_config: None,
             workspace_env: None,
             resolved_env: None,
+            agent_identity: None,
             probe_mode: false,
         }
     }
@@ -293,6 +296,7 @@ impl AntigravityAcpSession {
         if let Some(env) = options.workspace_env.as_ref() {
             env.apply(&mut cmd);
         }
+        crate::child_run::apply_agent_identity(&mut cmd, options.agent_identity.as_ref());
 
         let mut child = cmd.spawn().map_err(|e| {
             crate::missing_cli::map_spawn_err(&e, "agy", || {

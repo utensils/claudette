@@ -1,0 +1,318 @@
+//! Per-chat agent identity: which chat an agent process belongs to and the
+//! credential its descendants present to `child_run.*`.
+//!
+//! The credential is attribution and least privilege, not a sandbox: it lets
+//! a launcher write runs in its own chat only. It lives in memory for the
+//! life of the app, is never persisted, and never appears in logs, errors or
+//! `Debug` output.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use rand::RngCore;
+
+use crate::env::WorkspaceEnv;
+
+pub const ENV_CHAT_SESSION_ID: &str = "CLAUDETTE_CHAT_SESSION_ID";
+/// Deliberately free of KEY/SECRET/TOKEN: Codex's default shell env policy
+/// strips variables whose names contain those words.
+pub const ENV_CHILD_AUTH: &str = "CLAUDETTE_CHILD_AUTH";
+
+/// Credential bytes. 256 bits from the OS RNG, hex-encoded.
+const CREDENTIAL_BYTES: usize = 32;
+
+/// The env an agent process gets so its descendants can register child runs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AgentIdentity {
+    chat_session_id: String,
+    child_auth: String,
+}
+
+impl std::fmt::Debug for AgentIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentIdentity")
+            .field("chat_session_id", &self.chat_session_id)
+            .field("child_auth", &"<redacted>")
+            .finish()
+    }
+}
+
+impl AgentIdentity {
+    pub fn chat_session_id(&self) -> &str {
+        &self.chat_session_id
+    }
+
+    /// The credential itself. Callers must only place it in a child's env
+    /// (or Codex's shell env override), never in a log or message.
+    pub fn child_auth(&self) -> &str {
+        &self.child_auth
+    }
+
+    pub fn vars(&self) -> [(&'static str, &str); 2] {
+        [
+            (ENV_CHAT_SESSION_ID, &self.chat_session_id),
+            (ENV_CHILD_AUTH, &self.child_auth),
+        ]
+    }
+}
+
+/// The one place agent spawns set (or clear) the identity vars. Clearing
+/// when there is no identity stops a GUI that was itself launched from a
+/// Claudette chat from passing that chat's identity to unrelated agents.
+pub fn apply_agent_identity(cmd: &mut tokio::process::Command, identity: Option<&AgentIdentity>) {
+    match identity {
+        Some(identity) => {
+            for (k, v) in identity.vars() {
+                cmd.env(k, v);
+            }
+        }
+        None => {
+            cmd.env_remove(ENV_CHAT_SESSION_ID);
+            cmd.env_remove(ENV_CHILD_AUTH);
+        }
+    }
+}
+
+/// `-c shell_environment_policy.set.<VAR>=<value>` pairs for the Codex
+/// app-server. Codex builds shell-command env from its policy, not from its
+/// own process env (`inherit = "core"` drops everything else), and `set`
+/// entries apply regardless of `inherit` and the default excludes. Place the
+/// result before the `app-server` subcommand.
+///
+/// The returned args contain the credential: never log them or put them in
+/// the invocation banner.
+pub fn codex_shell_env_config_args(
+    identity: Option<&AgentIdentity>,
+    workspace_env: Option<&WorkspaceEnv>,
+) -> Vec<String> {
+    let mut vars: Vec<(&str, &str)> = Vec::new();
+    if let Some(env) = workspace_env {
+        vars.extend(env.vars());
+    }
+    if let Some(identity) = identity {
+        vars.extend(identity.vars());
+    }
+    let mut args = Vec::with_capacity(vars.len() * 2);
+    for (key, value) in vars {
+        args.push("-c".to_string());
+        args.push(format!(
+            "shell_environment_policy.set.{key}={}",
+            toml_string(value)
+        ));
+    }
+    args
+}
+
+/// Codex parses `-c` values as TOML (falling back to a raw string when that
+/// fails). Prefer a literal string, which has no escapes and keeps `"` out of
+/// argv (Windows `.cmd` shims mangle it); fall back to a basic string, whose
+/// escapes are a superset of JSON's.
+fn toml_string(value: &str) -> String {
+    if !value.contains('\'') && !value.chars().any(char::is_control) {
+        format!("'{value}'")
+    } else {
+        serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+    }
+}
+
+#[derive(Default)]
+struct Credentials {
+    by_session: HashMap<String, String>,
+    by_credential: HashMap<String, String>,
+}
+
+/// In-memory credential store for one app run. Hold one per process (in
+/// `AppState`); tests create their own.
+pub struct ChildAuthRegistry {
+    instance_id: String,
+    credentials: Mutex<Credentials>,
+}
+
+impl Default for ChildAuthRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ChildAuthRegistry {
+    pub fn new() -> Self {
+        Self {
+            instance_id: uuid::Uuid::new_v4().to_string(),
+            credentials: Mutex::new(Credentials::default()),
+        }
+    }
+
+    /// Identifies this app run. Stored on each child run so rows left open
+    /// by an earlier run (whose credentials died with it) can be found.
+    pub fn instance_id(&self) -> &str {
+        &self.instance_id
+    }
+
+    /// Get or create the identity for a chat. Stable for the registry's
+    /// lifetime.
+    pub fn identity_for(&self, chat_session_id: &str) -> AgentIdentity {
+        let mut creds = self
+            .credentials
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let child_auth = match creds.by_session.get(chat_session_id) {
+            Some(existing) => existing.clone(),
+            None => {
+                let fresh = new_credential();
+                creds
+                    .by_session
+                    .insert(chat_session_id.to_string(), fresh.clone());
+                creds
+                    .by_credential
+                    .insert(fresh.clone(), chat_session_id.to_string());
+                fresh
+            }
+        };
+        AgentIdentity {
+            chat_session_id: chat_session_id.to_string(),
+            child_auth,
+        }
+    }
+
+    /// The chat a credential was issued for, if this app run issued it.
+    pub fn session_for(&self, child_auth: &str) -> Option<String> {
+        if child_auth.is_empty() {
+            return None;
+        }
+        self.credentials
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .by_credential
+            .get(child_auth)
+            .cloned()
+    }
+}
+
+fn new_credential() -> String {
+    let mut bytes = [0u8; CREDENTIAL_BYTES];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn child_run_identity_is_stable_per_session_and_distinct_across_sessions() {
+        let registry = ChildAuthRegistry::new();
+        let a1 = registry.identity_for("chat-a");
+        let a2 = registry.identity_for("chat-a");
+        let b = registry.identity_for("chat-b");
+        assert_eq!(a1, a2);
+        assert_ne!(a1.child_auth(), b.child_auth());
+        assert_eq!(a1.child_auth().len(), CREDENTIAL_BYTES * 2);
+        assert!(a1.child_auth().chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(
+            registry.session_for(a1.child_auth()).as_deref(),
+            Some("chat-a")
+        );
+        assert_eq!(
+            registry.session_for(b.child_auth()).as_deref(),
+            Some("chat-b")
+        );
+    }
+
+    #[test]
+    fn child_run_credential_from_another_registry_or_empty_is_unknown() {
+        let registry = ChildAuthRegistry::new();
+        let other = ChildAuthRegistry::new();
+        let foreign = other.identity_for("chat-a");
+        registry.identity_for("chat-a");
+        assert_eq!(registry.session_for(foreign.child_auth()), None);
+        assert_eq!(registry.session_for(""), None);
+        assert_ne!(registry.instance_id(), other.instance_id());
+    }
+
+    #[test]
+    fn child_run_identity_debug_redacts_the_credential() {
+        let identity = ChildAuthRegistry::new().identity_for("chat-a");
+        let debug = format!("{identity:?}");
+        assert!(debug.contains("chat-a"));
+        assert!(!debug.contains(identity.child_auth()));
+    }
+
+    #[test]
+    fn child_run_identity_is_applied_or_cleared_on_agent_commands() {
+        let identity = ChildAuthRegistry::new().identity_for("chat-a");
+        let mut cmd = crate::process::command("true");
+        apply_agent_identity(&mut cmd, Some(&identity));
+        let envs: HashMap<_, _> = cmd
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| (k.to_owned(), v.map(ToOwned::to_owned)))
+            .collect();
+        assert_eq!(
+            envs[std::ffi::OsStr::new(ENV_CHAT_SESSION_ID)].as_deref(),
+            Some(std::ffi::OsStr::new("chat-a"))
+        );
+        assert_eq!(
+            envs[std::ffi::OsStr::new(ENV_CHILD_AUTH)].as_deref(),
+            Some(std::ffi::OsStr::new(identity.child_auth()))
+        );
+
+        let mut cleared = crate::process::command("true");
+        apply_agent_identity(&mut cleared, None);
+        let envs: HashMap<_, _> = cleared
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| (k.to_owned(), v.map(ToOwned::to_owned)))
+            .collect();
+        // `None` value = explicitly removed from the inherited env.
+        assert_eq!(envs[std::ffi::OsStr::new(ENV_CHAT_SESSION_ID)], None);
+        assert_eq!(envs[std::ffi::OsStr::new(ENV_CHILD_AUTH)], None);
+    }
+
+    #[test]
+    fn child_run_codex_overrides_set_identity_and_workspace_vars() {
+        let identity = ChildAuthRegistry::new().identity_for("chat-a");
+        let ws = WorkspaceEnv {
+            workspace_name: "it's".into(),
+            workspace_id: "w1".into(),
+            workspace_path: r"C:\Users\me\wt".into(),
+            root_path: "/repo".into(),
+            default_branch: "main".into(),
+            branch_name: "feat/x".into(),
+        };
+        let args = codex_shell_env_config_args(Some(&identity), Some(&ws));
+        assert_eq!(args.len(), 16);
+        assert!(args.iter().step_by(2).all(|a| a == "-c"));
+        let values: Vec<&str> = args.iter().skip(1).step_by(2).map(String::as_str).collect();
+        assert!(
+            values.contains(&"shell_environment_policy.set.CLAUDETTE_CHAT_SESSION_ID='chat-a'")
+        );
+        assert!(
+            values.contains(
+                &format!(
+                    "shell_environment_policy.set.CLAUDETTE_CHILD_AUTH='{}'",
+                    identity.child_auth()
+                )
+                .as_str()
+            )
+        );
+        // Backslashes survive a literal string untouched.
+        assert!(
+            values.contains(
+                &r"shell_environment_policy.set.CLAUDETTE_WORKSPACE_PATH='C:\Users\me\wt'"
+            )
+        );
+        // A single quote forces a basic (escaped) string.
+        assert!(
+            values.contains(&r#"shell_environment_policy.set.CLAUDETTE_WORKSPACE_NAME="it's""#)
+        );
+
+        assert!(codex_shell_env_config_args(None, None).is_empty());
+    }
+
+    #[test]
+    fn child_run_toml_string_escapes_controls_and_quotes() {
+        assert_eq!(toml_string("abc"), "'abc'");
+        assert_eq!(toml_string("a\nb"), "\"a\\nb\"");
+        assert_eq!(toml_string("a'\"b"), "\"a'\\\"b\"");
+    }
+}

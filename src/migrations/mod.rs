@@ -319,4 +319,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261204151154_workspace_sleeping.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261202205950_child_runs",
+        sql: include_str!("20261202205950_child_runs.sql"),
+        legacy_version: None,
+    },
 ];

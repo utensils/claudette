@@ -80,6 +80,7 @@ impl PersistentSession {
         settings: &AgentSettings,
         ws_env: Option<&WorkspaceEnv>,
         resolved_env: Option<&crate::env_provider::ResolvedEnv>,
+        agent_identity: Option<&crate::child_run::AgentIdentity>,
     ) -> Result<Self, String> {
         let args = build_persistent_args(
             session_id,
@@ -131,6 +132,7 @@ impl PersistentSession {
         if let Some(env) = ws_env {
             env.apply(&mut cmd);
         }
+        crate::child_run::apply_agent_identity(&mut cmd, agent_identity);
 
         // Claude Code's headless SDK path can otherwise let the process exit
         // after a Remote Control-origin turn leaves stdin idle. Claudette owns
