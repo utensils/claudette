@@ -305,7 +305,11 @@ pub fn update_factory_settings(
     if let Some(recipe) = &patch.recipe {
         check_recipe(recipe)?;
     }
-    match db.update_factory_settings_checked(factory_id, &patch)? {
+    let budget_action = (
+        super::runs::BUDGET_REACHED,
+        super::owner_review::BUDGET_RAISED_REASON,
+    );
+    match db.update_factory_settings_checked(factory_id, &patch, budget_action)? {
         SettingsOutcome::Updated(f) => Ok(*f),
         SettingsOutcome::Archived => Err(FactoryError::Invalid(format!(
             "factory {factory_id} is archived"

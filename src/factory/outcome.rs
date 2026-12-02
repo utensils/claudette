@@ -145,3 +145,51 @@ pub(crate) enum ChangeRequestOutcome {
     /// The task is not in `awaiting_approval` (now `stage`, `None` if gone).
     WrongStage(Option<String>),
 }
+
+/// What `Database::restart_factory_task` is asked to do (D45).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RestartRequest<'a> {
+    pub factory_id: &'a str,
+    pub task_id: &'a str,
+    /// The workspace the caller found attached (and locked); the restart
+    /// is refused if the task's link is no longer this.
+    pub expected_workspace: Option<&'a str>,
+    /// An agent may not undo the owner's approval.
+    pub by_agent: bool,
+    /// The seal, merging and resolved note keys of a review group.
+    pub group_keys: (&'a str, &'a str, &'a str),
+    /// `data.event` of the event written.
+    pub event_key: &'a str,
+    pub reason: &'a str,
+}
+
+pub(crate) use super::task_restart::DetachedWorkspace;
+
+/// A committed restart.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Restarted {
+    pub task: FactoryTask,
+    pub from: TaskStage,
+    /// `None` when the task had no workspace (its row was deleted).
+    pub workspace: Option<DetachedWorkspace>,
+    pub event: FactoryEvent,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum RestartOutcome {
+    Restarted(Box<Restarted>),
+    /// No such task in this factory; nothing written (as for all below).
+    NotFound,
+    FactoryNotActive(FactoryStatus),
+    /// This run on the task is unsettled.
+    ActiveRun(String),
+    /// A review group on the task is open (its merge has not run yet).
+    ReviewOpen,
+    Done,
+    /// The owner approved the task and the caller is an agent.
+    Approved,
+    /// In `backlog` with no workspace: already as a restart leaves it.
+    NothingToRestart,
+    /// The task's workspace is now this, not the one the caller expected.
+    WorkspaceChanged(Option<String>),
+}

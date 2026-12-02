@@ -18,6 +18,13 @@
 //!   a pending question and, without a persistent process, stops the turn.
 //! - After the owner stops the lead, wakes are held (`lead_hold`) until the
 //!   owner messages the lead or resumes the factory.
+//! - A factory whose spend has reached its budget is not woken either
+//!   (`budget_hold`, D44), because a lead turn spends: its items stay
+//!   pending until the owner raises or clears the budget. One wake is still
+//!   sent per budget value, with the pending items and a line telling the
+//!   lead to record where things stand and stop. Every other rule comes
+//!   first, so that wake also waits for a paused factory, a stopped lead
+//!   and a busy one.
 //! - A paused, completed or archived factory keeps its items pending.
 //!   `resume_factory` callers (T6a) call [`enqueue`]; the supervisor tick
 //!   also picks them up.
@@ -28,6 +35,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::AppHandle;
 
+use claudette::factory::budget_hold;
 use claudette::factory::orchestration as orch;
 use claudette::factory::recipe;
 use claudette::factory::runs;
@@ -116,6 +124,10 @@ pub(crate) enum Delivery {
     /// Items are pending but the lead's session no longer exists. One owner
     /// action says so; later attempts stay quiet.
     LeadMissing,
+    /// Items are pending but spend has reached the budget and the one
+    /// final wake for this budget went out already; they wait until the
+    /// owner raises or clears the budget.
+    BudgetHeld,
 }
 
 /// Deliver the pending wake now, if the lead is idle. Serialized per
@@ -123,9 +135,15 @@ pub(crate) enum Delivery {
 pub(crate) async fn deliver_with(host: &Host, factory_id: &str) -> OrchResult<Delivery> {
     let slot = host.runtime().wake.slot(factory_id);
     let _delivering = slot.delivering.lock().await;
-    let (factory, batch, spec) = {
+    let (factory, batch, spec, over_budget) = {
         let db = open(host)?;
         let factory = fstate::get_factory(&db, factory_id)?;
+        // Seen on every attempt, also with nothing pending: the owner
+        // action exists as soon as the hold starts.
+        let (over_budget, began) = budget_hold::observe(&db, &factory)?;
+        if began {
+            host.emit_factory_updated(factory_id);
+        }
         let Some(batch) = orch::pending_wake(&db, factory_id)? else {
             return Ok(Delivery::Nothing);
         };
@@ -152,8 +170,15 @@ pub(crate) async fn deliver_with(host: &Host, factory_id: &str) -> OrchResult<De
         if claudette::factory::lead_hold::wakes_held(&db, factory_id)? {
             return Ok(Delivery::Held);
         }
+        // Before the lead's liveness is read, so a held factory costs no
+        // more than this.
+        if let Some(hold) = &over_budget
+            && budget_hold::final_wake_claimed(&db, factory_id, hold)?
+        {
+            return Ok(Delivery::BudgetHeld);
+        }
         let spec = lead_send_spec(&db, &factory)?;
-        (factory, batch, spec)
+        (factory, batch, spec, over_budget)
     };
     let lead_session = factory.lead_session_id.clone().unwrap_or_default();
     // Background tasks do not hold the wake back: a lead's watcher may never
@@ -170,13 +195,89 @@ pub(crate) async fn deliver_with(host: &Host, factory_id: &str) -> OrchResult<De
     if claudette::factory::lead_hold::wakes_held(&open(host)?, factory_id)? {
         return Ok(Delivery::Held);
     }
-    let message = orch::format_wake_message(&batch);
-    super::orchestrator::not_the_owner(host.send_prompt(&lead_session, &message, &spec))
-        .await
-        .map_err(|e| OrchestratorError::new(codes::SEND_FAILED, e))?;
+    let mut message = orch::format_wake_message(&batch);
+    // The budget is the last gate: the final wake is claimed only when it
+    // is about to be sent, and only the caller that wins the claim sends.
+    let over_budget = claim_final_wake(host, &factory, over_budget)?;
+    match &over_budget {
+        FinalWake::Held => return Ok(Delivery::BudgetHeld),
+        FinalWake::Claimed(hold) => {
+            message = format!("{message}\n\n{}", budget_hold::final_wake_notice(hold));
+        }
+        FinalWake::NotOver => {}
+    }
+    let over_budget = match over_budget {
+        FinalWake::Claimed(hold) => Some(hold),
+        _ => None,
+    };
+    let sent =
+        super::orchestrator::not_the_owner(host.send_prompt(&lead_session, &message, &spec)).await;
+    if let Err(e) = sent {
+        // The lead never got it: give the claim back so it is tried again.
+        if let Some(hold) = &over_budget
+            && let Err(e) = open(host)
+                .and_then(|db| Ok(budget_hold::unclaim_final_wake(&db, factory_id, hold)?))
+        {
+            tracing::warn!(
+                target: "claudette::factory",
+                factory_id = %factory_id,
+                error = %e,
+                "could not give back the final wake at the budget; it will not be retried"
+            );
+        }
+        return Err(OrchestratorError::new(codes::SEND_FAILED, e));
+    }
     orch::advance_wake(&open(host)?, &batch)?;
     host.emit_factory_updated(factory_id);
     Ok(Delivery::Sent)
+}
+
+/// Whether the wake about to be sent is the final one at the budget.
+enum FinalWake {
+    /// The factory is not over its budget: an ordinary wake.
+    NotOver,
+    /// This delivery has the final wake for this hold.
+    Claimed(budget_hold::OverBudget),
+    /// The final wake for the budget went out already (or is another
+    /// delivery's): nothing is sent.
+    Held,
+}
+
+/// Claim the final wake for `hold`, read at the top of the delivery. The
+/// claim re-reads the budget in its own transaction; when the owner
+/// changed it meanwhile the hold is read once more, so a raised budget
+/// sends an ordinary wake and a still insufficient one is claimed as
+/// itself. A budget that changes yet again holds this delivery; the next
+/// one sorts it out.
+fn claim_final_wake(
+    host: &Host,
+    factory: &claudette::model::Factory,
+    hold: Option<budget_hold::OverBudget>,
+) -> OrchResult<FinalWake> {
+    use budget_hold::FinalWakeClaim;
+    let Some(hold) = hold else {
+        return Ok(FinalWake::NotOver);
+    };
+    let db = open(host)?;
+    match budget_hold::claim_final_wake(&db, &factory.id, &hold)? {
+        FinalWakeClaim::Claimed => return Ok(FinalWake::Claimed(hold)),
+        FinalWakeClaim::Taken => return Ok(FinalWake::Held),
+        FinalWakeClaim::Stale => {}
+    }
+    let factory = fstate::get_factory(&db, &factory.id)?;
+    let (hold, began) = budget_hold::observe(&db, &factory)?;
+    if began {
+        host.emit_factory_updated(&factory.id);
+    }
+    let Some(hold) = hold else {
+        return Ok(FinalWake::NotOver);
+    };
+    Ok(
+        match budget_hold::claim_final_wake(&db, &factory.id, &hold)? {
+            FinalWakeClaim::Claimed => FinalWake::Claimed(hold),
+            FinalWakeClaim::Taken | FinalWakeClaim::Stale => FinalWake::Held,
+        },
+    )
 }
 
 /// The lead's send settings: from its unsettled lead run, else the recipe's
@@ -206,6 +307,10 @@ fn no_run_lead_spec(recipe: &claudette::model::Recipe) -> SendSpec {
         .unwrap_or_default();
     send_spec(&agent, super::manage::LEAD_PERMISSION.to_string())
 }
+
+#[cfg(test)]
+#[path = "wake/budget_tests.rs"]
+mod budget_tests;
 
 #[cfg(test)]
 mod tests {

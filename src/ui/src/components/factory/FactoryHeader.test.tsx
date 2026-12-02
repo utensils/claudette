@@ -134,6 +134,32 @@ describe("FactoryHeader", () => {
     expect(container.querySelector('[data-testid="wakes-held"]')).toBeNull();
   });
 
+  it("says the budget is reached, the lead is not woken, and how to raise it", async () => {
+    const held = makeSnapshot({}, { budget_wakes_held: true });
+    held.spend = { ...held.spend, allowed: false, blocked_by: "over_budget", spent_usd: 12, budget_usd: 10 };
+    await render(held);
+    const note = container.querySelector('[data-testid="budget-held-header"]')!;
+    expect(note.textContent).toContain('header.budget_held{"spent":"$12.00","budget":"$10.00"}');
+    expect(note.textContent).toContain("claudette factory settings f1 --budget <USD>");
+    expect(note.textContent).toContain("--clear-budget");
+    // It replaces the shorter "budget reached" line; one status, not two.
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+
+    // A paused factory at its budget says both.
+    held.spend.blocked_by = "not_active";
+    await render(held);
+    const lines = [...container.querySelectorAll('[role="status"]')].map((n) => n.textContent ?? "");
+    expect(lines).toHaveLength(2);
+    expect(lines.some((l) => l.includes("blocked.not_active"))).toBe(true);
+
+    // An older backend, or a factory under its budget, shows the old line only.
+    const old = makeSnapshot();
+    old.spend = { ...old.spend, allowed: false, blocked_by: "over_budget" };
+    await render(old);
+    expect(container.querySelector('[data-testid="budget-held-header"]')).toBeNull();
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("blocked.over_budget");
+  });
+
   it("pauses an active factory and resumes a paused one, then refreshes", async () => {
     mocks.pauseFactory.mockResolvedValue(makeFactory("f1"));
     mocks.resumeFactory.mockResolvedValue(makeFactory("f1"));

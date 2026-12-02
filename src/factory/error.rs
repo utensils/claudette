@@ -138,6 +138,11 @@ pub enum FactoryError {
         factory_id: String,
         count: i64,
     },
+    /// `task_restart` was refused for a reason no other code covers.
+    TaskRestartRefused {
+        task_id: String,
+        why: super::task_restart::RestartRefusal,
+    },
     /// The workspace leads a factory that is still active or paused, so it
     /// cannot be archived or deleted.
     LeadWorkspaceInUse {
@@ -184,6 +189,7 @@ impl FactoryError {
             Self::WorkspaceMismatch { .. } => "workspace_mismatch",
             Self::FactoryHasActiveRuns { .. } => "factory_has_active_runs",
             Self::LeadWorkspaceInUse { .. } => "lead_workspace_in_use",
+            Self::TaskRestartRefused { .. } => super::task_restart::TASK_RESTART_REFUSED,
             Self::NotAwaitingApproval { .. } => "not_awaiting_approval",
             Self::ApprovalRequired { .. } => super::approval::APPROVAL_REQUIRED,
         }
@@ -217,6 +223,7 @@ impl FactoryError {
         "lead_workspace_in_use",
         "not_awaiting_approval",
         "approval_required",
+        "task_restart_refused",
     ];
 
     pub fn to_body(&self) -> FactoryErrorBody {
@@ -371,6 +378,9 @@ impl std::fmt::Display for FactoryError {
                 "this is the lead workspace of factory \"{factory_name}\", which is {status}; \
                  complete or archive the factory first"
             ),
+            Self::TaskRestartRefused { task_id, why } => {
+                write!(f, "task {task_id} was not started over: {why}")
+            }
         }
     }
 }
@@ -452,6 +462,7 @@ mod tests {
                 "lead_workspace_in_use",
                 "not_awaiting_approval",
                 "approval_required",
+                "task_restart_refused",
             ]
         );
         let mut codes = FactoryError::CODES.to_vec();

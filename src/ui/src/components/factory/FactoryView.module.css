@@ -132,6 +132,12 @@
   color: var(--accent-warning-fg);
 }
 
+.budgetCommand {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  user-select: all;
+}
+
 .inlineError {
   margin: 0;
   font-size: var(--fs-sm);

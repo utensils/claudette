@@ -277,6 +277,11 @@ fn a_lead_of_a_never_reaches_anything_of_b() {
             b_task,
         ),
         (RUN_REPORT, json!({ "run_id": b_run }), b_run),
+        (
+            TASK_RESTART,
+            json!({ "task_id": b_task, "reason": "again" }),
+            b_task,
+        ),
         // B's lead run is a run of B too.
         (RUN_STOP, json!({ "run_id": b_lead_run(&fx).id }), ""),
     ];

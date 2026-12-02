@@ -268,6 +268,20 @@ pub enum TaskAction {
         /// Task id.
         task: String,
     },
+    /// Start a task over from the base branch. Its workspace is detached
+    /// and kept with its branch (one still active is archived), and the
+    /// task returns to the backlog; the next implement run gets a fresh
+    /// workspace. Refused while a run on the task is unsettled or its
+    /// review round is open, and for a task that is done.
+    Restart {
+        /// Factory id or unambiguous name.
+        factory: String,
+        /// Task id.
+        task: String,
+        /// Why the earlier work is abandoned; shown on the task.
+        #[arg(long)]
+        reason: String,
+    },
     /// Ask for changes to a task awaiting your approval. Closes its open
     /// approval request and wakes the lead with the note. Owner only.
     #[command(name = "request-changes")]
@@ -651,6 +665,15 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
                 reason,
             } => Request::new(
                 "factory_task_block",
+                json!({ "task_id": task, "reason": reason }),
+            )
+            .of(factory),
+            TaskAction::Restart {
+                factory,
+                task,
+                reason,
+            } => Request::new(
+                "factory_task_restart",
                 json!({ "task_id": task, "reason": reason }),
             )
             .of(factory),

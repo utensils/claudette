@@ -12,6 +12,7 @@ pub mod orchestrator;
 pub mod recipes;
 pub mod review;
 pub mod supervisor;
+pub(crate) mod task_restart;
 pub mod wake;
 
 use claudette::db::Database;

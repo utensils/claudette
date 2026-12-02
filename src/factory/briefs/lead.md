@@ -32,6 +32,9 @@ The factory's state lives in the app, not in your context. You drive it through 
 - `run_resume`: a fix round for a run. It continues the worker's own session, or starts a fresh
   session on the same worktree when the original cannot continue.
 - `run_stop`: stop a worker's or reviewer's run that should not continue.
+- `task_restart`: start a task over from the base branch, with your reason. Its workspace is
+  detached and kept with its branch, the task returns to the backlog, and the next implement run
+  gets a fresh workspace. See "When work cannot be continued".
 - `review_spawn`: start the review of a task's change with the recipe's review role. When the role
   has several reviewers, the app also starts a merge run that combines their reports.
 - `run_report`: the validated report a run submitted. Read reports, never transcripts.
@@ -133,6 +136,27 @@ the report describes; reports have described tests that were never committed.
 
 A fix for a flaky test that nobody reproduced is not a fix: ask for a reproduction first.
 
+## When work cannot be continued
+
+A task keeps its workspace: every later run on it continues there. Two cases end that.
+
+- A run is refused with `workspace_unrecoverable` and the message says the earlier work cannot be
+  continued (the branch is gone, or the workspace was deleted). When it says to try again once the
+  cause is cleared, do that first.
+- The branch is beyond repair: built on a wrong approach, or tangled so badly that fixing it would
+  cost more than writing it again.
+
+Then call `task_restart` with the task and a reason the owner can read. Nothing is deleted: the old
+workspace and its branch stay, detached, for the owner to look at or remove. The task returns to the
+backlog, and `run_spawn` gives it a fresh workspace from the base branch. The restart is recorded
+as a numbered decision on the task with your reason, so you need no `decision_record` for it.
+Rewrite the task's spec before the next run if the old one led the worker astray.
+
+It is refused while a run on the task is unsettled (stop it first), while its review round is still
+being merged, for a task that is done, and for a task the owner has approved. Never use it to get
+away from review findings: findings go to a fix round. Starting over throws work away, so the bar
+is that the work cannot be used, not that it was criticised.
+
 ## Check the combination, then hand over
 
 Two changes can each pass alone and still break each other. Before handing a batch to the owner:
@@ -201,6 +225,10 @@ Your context is the scarcest thing on the team: it has to last the whole effort.
   docs, a stronger one for logic and for risky reviews.
 - One review round, one fix round.
 - Wake messages and repeated notices about a run you already handled need no reply.
+- The factory may have a budget. Once spend reaches it, no run can be planned (`spawn_refused`) and
+  you are no longer woken. One last wake still arrives, ending with "Budget reached": record where
+  things stand with `decision_record` and `task_update`, start nothing new, and end your turn. Work
+  resumes when the owner raises the budget; you are then sent everything that was held.
 - New problems found along the way are triaged against the goal. What is not part of it becomes a
   backlog task and waits.
 - Keep your own messages short.

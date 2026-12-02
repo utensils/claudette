@@ -489,6 +489,28 @@ describe("FactoryBoard", () => {
     expect(mocks.completeFactoryOwnerAction).toHaveBeenCalledWith("f1", 11, "looks good");
   });
 
+  it("says in the owner strip that the budget holds the lead, also with no action open", async () => {
+    const held = makeSnapshot({}, { budget_wakes_held: true });
+    held.spend = { ...held.spend, spent_usd: 12, budget_usd: 10 };
+    await render(held);
+    const strip = container.querySelector<HTMLElement>('section[aria-label="owner.aria"]')!;
+    const note = strip.querySelector('[data-testid="budget-held-owner"]')!;
+    expect(note.textContent).toContain("owner.budget_held");
+    expect(note.textContent).toContain("claudette factory settings f1 --budget <USD>");
+    expect(strip.querySelector("h3")).toBeNull();
+    expect(strip.querySelector("button")).toBeNull();
+
+    held.open_owner_actions = [
+      { event_id: 12, seq: null, task_id: null, summary: "Budget reached", created_at: "2026-11-25T00:00:00Z" },
+    ];
+    held.open_owner_actions_total = 1;
+    await render(held);
+    const both = container.querySelector<HTMLElement>('section[aria-label="owner.aria"]')!;
+    expect(both.querySelector('[data-testid="budget-held-owner"]')).not.toBeNull();
+    expect(both.textContent).toContain("Budget reached");
+    expect(both.querySelector("h3")).not.toBeNull();
+  });
+
   it("hides the owner strip when nothing is open", async () => {
     await render(makeSnapshot());
     expect(container.querySelector('section[aria-label="owner.aria"]')).toBeNull();

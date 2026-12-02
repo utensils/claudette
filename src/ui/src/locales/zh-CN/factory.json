@@ -49,6 +49,8 @@
     "spend_estimated": "{{amount}}(估算)",
     "capacity": "工作者",
     "wakes_held": "你已停止负责人；在你给负责人发消息或恢复之前，唤醒会被暂缓。",
+    "budget_held": "已达到预算(已花费 {{spent}},预算 {{budget}})。新工作不会开始,负责人也不再被唤醒。如需继续,请在终端中提高预算:",
+    "budget_held_clear": "或用以下参数取消预算:",
     "agents_idle": "没有正在运行的代理"
   },
   "blocked": {
@@ -68,6 +70,7 @@
     "open_board": "打开 {{name}} 的看板"
   },
   "owner": {
+    "budget_held": "已达到预算(已花费 {{spent}},预算 {{budget}}):负责人不再被唤醒,在你提高或取消预算之前,这里不会有进展:",
     "aria": "需要你处理的事项",
     "title_one": "{{count}} 件事需要你处理",
     "title_other": "{{count}} 件事需要你处理",

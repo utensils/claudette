@@ -21,6 +21,8 @@
 //! - [`usage`]: spend and tokens by role and by task.
 //! - [`lead`]: ending a factory together with its lead run.
 //! - [`lead_hold`]: holding the lead's wakes after the owner stops it.
+//! - [`budget_hold`]: holding the lead's wakes once spend reaches the budget,
+//!   but for one final wake.
 //! - [`membership`]: the app's in-memory "could this session be in a
 //!   factory" answer, so ordinary sessions skip factory bookkeeping.
 //! - [`review_merge`]: review groups (several reviewers) and their merge run.
@@ -29,11 +31,14 @@
 //!   awaiting approval.
 //! - [`worker_restore`]: bringing an archived worker workspace back, on its
 //!   own branch, for a fix round or a review.
+//! - [`task_restart`]: starting a task over: its workspace detached and
+//!   kept, the task back in the backlog.
 //! - [`insights`]: spend per run and per hour, the Tracks timeline, and the
 //!   app dashboard's factory overview.
 
 pub mod approval;
 pub mod briefs;
+pub mod budget_hold;
 /// Debug builds only: never compiled into a release build.
 #[cfg(debug_assertions)]
 pub mod dev_seed;
@@ -53,6 +58,7 @@ pub mod routing;
 pub mod runs;
 pub mod state;
 pub mod status;
+pub mod task_restart;
 pub mod templates;
 pub mod usage;
 pub mod worker_restore;

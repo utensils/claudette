@@ -13,6 +13,7 @@ import {
   spendFigure,
   totalTasks,
 } from "./factoryModel";
+import { BudgetHeldNote } from "./BudgetHeldNote";
 import { RecipeDrawerButton } from "./recipe/RecipeDrawerButton";
 import styles from "./FactoryView.module.css";
 
@@ -133,7 +134,8 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
           </li>
         </ul>
       )}
-      {spend?.blocked_by && (
+      <BudgetHeldNote snapshot={snapshot} where="header" />
+      {spend?.blocked_by && !(snapshot?.budget_wakes_held && spend.blocked_by === "over_budget") && (
         <p className={styles.blockedNote} role="status">
           {t(`blocked.${SPAWN_BLOCK_KEYS[spend.blocked_by]}`, { status: t(`status.${spend.status}`) })}
         </p>

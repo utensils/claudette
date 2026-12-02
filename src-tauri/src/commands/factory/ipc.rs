@@ -52,6 +52,7 @@ pub(crate) const METHODS: &[&str] = &[
     "factory_task_update",
     "factory_task_move",
     "factory_task_block",
+    "factory_task_restart",
     "factory_task_link",
     "factory_backlog_reorder",
     "factory_run_spawn",
@@ -121,6 +122,14 @@ pub(crate) enum Call {
         factory_id: String,
         task_id: String,
         reason: Option<String>,
+    },
+    /// `from_agent`: the CLI ran inside an agent session, which may not
+    /// start over a task the owner approved (D45).
+    TaskRestart {
+        factory_id: String,
+        task_id: String,
+        reason: String,
+        from_agent: bool,
     },
     TaskLink {
         factory_id: String,
@@ -209,6 +218,7 @@ impl Call {
             Self::TaskUpdate { .. } => "factory_task_update",
             Self::TaskMove { .. } => "factory_task_move",
             Self::TaskBlock { .. } => "factory_task_block",
+            Self::TaskRestart { .. } => "factory_task_restart",
             Self::TaskLink { .. } => "factory_task_link",
             Self::BacklogReorder { .. } => "factory_backlog_reorder",
             Self::RunSpawn(_) => "factory_run_spawn",
@@ -354,6 +364,12 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
                 factory_id: id("factory_id")?,
                 task_id: id("task_id")?,
                 reason: opt(p, "reason")?,
+            },
+            "factory_task_restart" => Call::TaskRestart {
+                factory_id: id("factory_id")?,
+                task_id: id("task_id")?,
+                reason: id("reason")?,
+                from_agent: from_an_agent(p),
             },
             "factory_task_link" => Call::TaskLink {
                 factory_id: id("factory_id")?,
@@ -514,6 +530,23 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
             &task_id,
             reason.as_deref(),
         )),
+        Call::TaskRestart {
+            factory_id,
+            task_id,
+            reason,
+            from_agent,
+        } => {
+            use claudette::factory::task_restart::RestartBy;
+            let by = if from_agent {
+                RestartBy::Agent
+            } else {
+                RestartBy::Owner
+            };
+            to_json(
+                super::task_restart::restart_task_with(mh, oh, &factory_id, &task_id, &reason, by)
+                    .await,
+            )
+        }
         Call::TaskLink {
             factory_id,
             task_id,

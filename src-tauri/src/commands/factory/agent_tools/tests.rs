@@ -28,6 +28,8 @@ struct Manager {
     announced: Mutex<Vec<String>>,
     /// Factories whose lead a call woke. Only the owner's paths do (D37).
     woken: Mutex<Vec<String>>,
+    /// Workspaces archived (`task_restart` archives an active old one).
+    archived: Mutex<Vec<String>>,
 }
 
 impl ManageHost for Manager {
@@ -53,8 +55,9 @@ impl ManageHost for Manager {
     ) -> Result<(), String> {
         unreachable!()
     }
-    async fn archive_workspace(&self, _: &str) -> Result<(), String> {
-        unreachable!()
+    async fn archive_workspace(&self, id: &str) -> Result<(), String> {
+        self.archived.lock().unwrap().push(id.to_string());
+        Ok(())
     }
     async fn stop_session(&self, _: &str) -> Result<(), String> {
         unreachable!()
@@ -186,6 +189,7 @@ fn fx() -> Fx {
             db_path: path.clone(),
             announced: Mutex::default(),
             woken: Mutex::default(),
+            archived: Mutex::default(),
         },
         path,
         fake,
@@ -405,6 +409,30 @@ async fn every_lead_tool_runs_its_documented_example_on_the_callers_factory() {
         FactoryEventKind::Lesson
     )));
 
+    // The review is still running: the task cannot be started over yet.
+    let err = fx
+        .call(lead, t::TASK_RESTART, filled(t::TASK_RESTART, &a1.id, ""))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "task_has_active_run", "{err}");
+    fx.call(
+        lead,
+        t::RUN_STOP,
+        json!({ "run_id": str_of(&reviewers[0], "run_id") }),
+    )
+    .await
+    .unwrap();
+    let restarted = fx
+        .call(lead, t::TASK_RESTART, filled(t::TASK_RESTART, &a1.id, ""))
+        .await
+        .unwrap();
+    assert_eq!(restarted["stage"], "backlog");
+    assert_eq!(restarted["old_workspace"], "archived");
+    assert_eq!(
+        *fx.manager.archived.lock().unwrap(),
+        vec![str_of(&spawned, "workspace_id").to_string()]
+    );
+
     // Nothing of B was touched.
     assert_eq!(fx.runs(&fx.b).len(), 1, "only B's lead run");
     assert!(
@@ -515,6 +543,10 @@ async fn refused_calls_reach_no_function_and_change_nothing() {
         (
             t::TASK_UPDATE,
             json!({ "task_id": a1.id, "stage": "backlog" }),
+        ),
+        (
+            t::TASK_RESTART,
+            json!({ "task_id": a1.id, "reason": "again" }),
         ),
     ] {
         let err = fx.call(&fx.lead_b, tool, args.clone()).await.unwrap_err();
@@ -707,6 +739,7 @@ async fn a_paused_factory_lets_its_lead_read_and_edit_but_not_start_runs() {
         (t::LESSON_RECORD, example(t::LESSON_RECORD)),
         (t::RUN_SPAWN, filled(t::RUN_SPAWN, &a2.id, "")),
         (t::RUN_STOP, filled(t::RUN_STOP, "", &run_id)),
+        (t::TASK_RESTART, filled(t::TASK_RESTART, &a1.id, "")),
         (t::RUN_RESUME, filled(t::RUN_RESUME, "", &run_id)),
         (t::REVIEW_SPAWN, filled(t::REVIEW_SPAWN, &a1.id, "")),
     ] {
@@ -727,6 +760,7 @@ async fn a_paused_factory_lets_its_lead_read_and_edit_but_not_start_runs() {
         (t::LESSON_RECORD, "ok"),
         (t::RUN_SPAWN, "spawn_refused"),
         (t::RUN_STOP, "ok"),
+        (t::TASK_RESTART, "factory_not_active"),
         (t::RUN_RESUME, "spawn_refused"),
         (t::REVIEW_SPAWN, "spawn_refused"),
     ];

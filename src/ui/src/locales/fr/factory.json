@@ -49,6 +49,8 @@
     "spend_estimated": "{{amount}} est.",
     "capacity": "workers",
     "wakes_held": "Lead arrêté par vous ; réveils suspendus jusqu'à ce que vous lui écriviez ou repreniez.",
+    "budget_held": "Budget atteint ({{spent}} sur {{budget}}). Aucun nouveau travail ne démarre et le lead n'est plus réveillé. Pour continuer, augmentez le budget depuis un terminal :",
+    "budget_held_clear": "ou supprimez-le avec",
     "agents_idle": "Aucun agent en cours"
   },
   "blocked": {
@@ -68,6 +70,7 @@
     "open_board": "Ouvrir le tableau de {{name}}"
   },
   "owner": {
+    "budget_held": "Budget atteint ({{spent}} sur {{budget}}) : le lead n'est plus réveillé, rien n'avance ici tant que vous n'augmentez pas ou ne supprimez pas le budget :",
     "aria": "Actions pour vous",
     "title_one": "{{count}} point a besoin de vous",
     "title_other": "{{count}} points ont besoin de vous",

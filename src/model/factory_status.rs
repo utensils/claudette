@@ -169,4 +169,8 @@ pub struct FactoryStatusSnapshot {
     /// lead or resumes the factory ("Lead stopped by you; wakes held").
     #[serde(default)]
     pub lead_wakes_held: bool,
+    /// Spend has reached the budget, so the lead is not being woken (but
+    /// for one final wake) until the owner raises or clears the budget.
+    #[serde(default)]
+    pub budget_wakes_held: bool,
 }

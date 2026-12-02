@@ -275,8 +275,10 @@ pub fn factory_status_at(
         factory.status,
         crate::model::FactoryStatus::Active | crate::model::FactoryStatus::Paused
     ) && super::lead_hold::wakes_held(db, &factory.id)?;
+    let budget_wakes_held = super::budget_hold::holds(&factory, &spend).is_some();
     Ok(FactoryStatusSnapshot {
         lead_wakes_held,
+        budget_wakes_held,
         factory_id: factory.id,
         name: factory.name,
         status: factory.status,

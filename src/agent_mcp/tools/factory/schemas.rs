@@ -147,6 +147,31 @@ pub fn definitions() -> Vec<ToolDef> {
             }),
         },
         ToolDef {
+            name: TASK_RESTART,
+            description: "Start a task of your factory over from the base branch, when its \
+                          earlier work cannot be continued (a run was refused with \
+                          workspace_unrecoverable) or is beyond repair. The task's workspace is \
+                          detached and kept with its branch (nothing is deleted; one still \
+                          active is archived), the task returns to backlog, and the next \
+                          run_spawn for it gets a fresh workspace. Refused while a run on the \
+                          task is unsettled (task_has_active_run: stop it first), and with \
+                          task_restart_refused while its review round is still open, for a task \
+                          that is done, for one the owner approved, and for a backlog task with \
+                          no workspace. Never a way around review findings: those go to a fix \
+                          round.",
+            input_schema: object(
+                json!({
+                    "task_id": { "type": "string", "description": TASK_ID_DESC },
+                    "reason": { "type": "string", "description": "Why the earlier work is abandoned. The owner reads it on the task." },
+                }),
+                &["task_id", "reason"],
+            ),
+            example: json!({
+                "task_id": "<task_id>",
+                "reason": "The branch was deleted, so the earlier work cannot be continued."
+            }),
+        },
+        ToolDef {
             name: RUN_SPAWN,
             description: "Start an implement run for a task with a role from roles. The app \
                           creates the worker's workspace and branch, takes the leases and sends \

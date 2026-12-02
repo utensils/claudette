@@ -169,6 +169,30 @@ async fn execute<M: ManageHost>(
             blocked,
             stage,
         } => task_update(manager, &factory_id, &task_id, patch, link, blocked, stage),
+        FactoryCall::TaskRestart {
+            factory_id,
+            task_id,
+            reason,
+        } => {
+            let done = super::task_restart::restart_task_with(
+                manager,
+                orchestrator,
+                &factory_id,
+                &task_id,
+                &reason,
+                claudette::factory::task_restart::RestartBy::Agent,
+            )
+            .await
+            .map_err(command)?;
+            Ok(json!({
+                "task_id": done.restart.task.id,
+                "stage": done.restart.task.stage,
+                "decision": done.restart.event.seq.map(|n| format!("D{n}")),
+                "detached_workspace": done.restart.workspace,
+                "old_workspace": done.old_workspace,
+                "archive_error": done.archive_error,
+            }))
+        }
         FactoryCall::RunSpawn {
             factory_id,
             task_id,

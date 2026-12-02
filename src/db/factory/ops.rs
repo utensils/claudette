@@ -72,7 +72,7 @@ fn insert_lease(
     Ok(())
 }
 
-fn get_factory_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<Factory>> {
+pub(super) fn get_factory_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<Factory>> {
     conn.query_row(
         &format!("SELECT {FACTORY_COLUMNS} FROM factories WHERE id = ?1"),
         [id],
@@ -81,7 +81,7 @@ fn get_factory_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<Factor
     .optional()
 }
 
-fn get_task_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<FactoryTask>> {
+pub(super) fn get_task_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<FactoryTask>> {
     conn.query_row(
         &format!("SELECT {TASK_COLUMNS} FROM factory_tasks WHERE id = ?1"),
         [id],
@@ -100,7 +100,10 @@ fn get_run_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<FactoryRun
 }
 
 /// The oldest unsettled run on a task, if any.
-fn active_run_on_task(conn: &Connection, task_id: &str) -> rusqlite::Result<Option<String>> {
+pub(super) fn active_run_on_task(
+    conn: &Connection,
+    task_id: &str,
+) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         &format!(
             "SELECT id FROM factory_runs WHERE task_id = ?1 AND status IN {ACTIVE_SQL}
@@ -130,7 +133,7 @@ fn unmet_dependencies(conn: &Connection, task: &FactoryTask) -> rusqlite::Result
     Ok(unmet)
 }
 
-fn move_stage_in(
+pub(super) fn move_stage_in(
     conn: &Connection,
     task_id: &str,
     from: TaskStage,
@@ -303,7 +306,7 @@ fn spent_in(conn: &Connection, factory: &Factory) -> rusqlite::Result<f64> {
     Ok(spent)
 }
 
-fn spawn_decision_in(
+pub(super) fn spawn_decision_in(
     conn: &Connection,
     factory: &Factory,
     count_capacity: bool,
@@ -319,6 +322,40 @@ fn spawn_decision_in(
     )?;
     let spent = spent_in(conn, factory)?;
     Ok(decide(factory, active, spent, count_capacity))
+}
+
+/// [`Database::add_owner_action_once`] on a connection already inside a
+/// write transaction.
+pub(super) fn add_owner_action_once_in(
+    conn: &Connection,
+    factory_id: &str,
+    event_key: &str,
+    body: &str,
+) -> rusqlite::Result<Option<FactoryEvent>> {
+    let open: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM factory_events a
+         WHERE a.factory_id = ?1 AND a.kind = 'owner_action'
+           AND json_extract(a.data_json, '$.event') = ?2
+           AND NOT EXISTS (
+             SELECT 1 FROM factory_events d
+             WHERE d.factory_id = a.factory_id AND d.kind = 'owner_action_done'
+               AND json_extract(d.data_json, '$.action_id') = a.id)",
+        params![factory_id, event_key],
+        |r| r.get(0),
+    )?;
+    if open > 0 {
+        return Ok(None);
+    }
+    insert_event_in(
+        conn,
+        factory_id,
+        None,
+        None,
+        FactoryEventKind::OwnerAction,
+        body,
+        Some(&serde_json::json!({ "event": event_key })),
+    )
+    .map(Some)
 }
 
 impl Database {
@@ -602,10 +639,16 @@ impl Database {
     /// event naming them (`data.event = "factory_settings_changed"`,
     /// `data.fields`), in one transaction. Refused on an archived factory.
     /// An empty patch writes nothing. The caller validates the values.
+    ///
+    /// A budget change that leaves spend under the new budget (or clears
+    /// it) also closes the open owner actions tagged `budget_action.0`,
+    /// completed with the reason `budget_action.1`, in the same
+    /// transaction.
     pub(crate) fn update_factory_settings_checked(
         &self,
         factory_id: &str,
         patch: &FactorySettingsPatch,
+        budget_action: (&str, &str),
     ) -> rusqlite::Result<SettingsOutcome> {
         let fields = patch.field_names();
         let recipe = patch.recipe.as_ref().map(to_json).transpose()?;
@@ -674,6 +717,17 @@ impl Database {
                     "fields": fields,
                 })),
             )?;
+            if patch.budget_usd.is_some() {
+                let spend = spawn_decision_in(&tx, &updated, true)?;
+                if !spend.budget_usd.is_some_and(|b| spend.spent_usd >= b) {
+                    super::budget_ops::close_owner_actions_in(
+                        &tx,
+                        factory_id,
+                        budget_action.0,
+                        budget_action.1,
+                    )?;
+                }
+            }
             tx.commit()?;
             Ok(SettingsOutcome::Updated(Box::new(updated)))
         })
@@ -1329,31 +1383,11 @@ impl Database {
     ) -> rusqlite::Result<Option<FactoryEvent>> {
         retry_on_busy(|| {
             let tx = self.conn.unchecked_transaction()?;
-            let open: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM factory_events a
-                 WHERE a.factory_id = ?1 AND a.kind = 'owner_action'
-                   AND json_extract(a.data_json, '$.event') = ?2
-                   AND NOT EXISTS (
-                     SELECT 1 FROM factory_events d
-                     WHERE d.factory_id = a.factory_id AND d.kind = 'owner_action_done'
-                       AND json_extract(d.data_json, '$.action_id') = a.id)",
-                params![factory_id, event_key],
-                |r| r.get(0),
-            )?;
-            if open > 0 {
-                return Ok(None);
+            let event = add_owner_action_once_in(&tx, factory_id, event_key, body)?;
+            if event.is_some() {
+                tx.commit()?;
             }
-            let event = insert_event_in(
-                &tx,
-                factory_id,
-                None,
-                None,
-                FactoryEventKind::OwnerAction,
-                body,
-                Some(&serde_json::json!({ "event": event_key })),
-            )?;
-            tx.commit()?;
-            Ok(Some(event))
+            Ok(event)
         })
     }
 

@@ -49,6 +49,8 @@
     "spend_estimated": "{{amount}} est.",
     "capacity": "workers",
     "wakes_held": "Lead stopped by you; wakes held until you message the lead or resume.",
+    "budget_held": "Budget reached ({{spent}} of {{budget}}). No new work starts and the lead is not being woken. To continue, raise the budget from a terminal:",
+    "budget_held_clear": "or clear it with",
     "agents_idle": "No agents running"
   },
   "blocked": {
@@ -68,6 +70,7 @@
     "open_board": "Open the board of {{name}}"
   },
   "owner": {
+    "budget_held": "Budget reached ({{spent}} of {{budget}}): the lead is not being woken, so nothing here moves until you raise or clear the budget:",
     "aria": "Owner actions",
     "title_one": "{{count}} thing needs you",
     "title_other": "{{count}} things need you",

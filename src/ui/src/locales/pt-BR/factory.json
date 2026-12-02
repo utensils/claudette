@@ -49,6 +49,8 @@
     "spend_estimated": "{{amount}} est.",
     "capacity": "workers",
     "wakes_held": "Você parou o lead; avisos retidos até você enviar uma mensagem ao lead ou retomar.",
+    "budget_held": "Orçamento atingido ({{spent}} de {{budget}}). Nenhum trabalho novo começa e o lead não está sendo avisado. Para continuar, aumente o orçamento em um terminal:",
+    "budget_held_clear": "ou remova-o com",
     "agents_idle": "Nenhum agente em execução"
   },
   "blocked": {
@@ -68,6 +70,7 @@
     "open_board": "Abrir o quadro de {{name}}"
   },
   "owner": {
+    "budget_held": "Orçamento atingido ({{spent}} de {{budget}}): o lead não está sendo avisado, então nada avança aqui até você aumentar ou remover o orçamento:",
     "aria": "Ações para você",
     "title_one": "{{count}} item precisa de você",
     "title_other": "{{count}} itens precisam de você",
