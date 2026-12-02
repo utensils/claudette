@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { useAppStore } from "../useAppStore";
 import { subagentSessionKey } from "../../types/subagent";
-import type { ChildProcessSnapshot } from "../../types/childProcesses";
+import { processAgeSeconds, type ChildProcessSnapshot } from "../../types/childProcesses";
 
 function snap(sampled_at: number, pids: number[]): ChildProcessSnapshot {
   return {
@@ -34,5 +34,17 @@ describe("childProcessesSlice", () => {
   it("does not create an entry for an empty first snapshot", () => {
     useAppStore.getState().setChildProcessSnapshot(null, snap(1, []));
     expect(useAppStore.getState().childProcesses[key]).toBeUndefined();
+  });
+
+  it("a re-fetched unchanged list does not make processes younger", () => {
+    const store = useAppStore.getState();
+    store.setChildProcessSnapshot(null, snap(60_000, [5]));
+    const first = useAppStore.getState().childProcesses[key];
+    const before = processAgeSeconds(first.snapshot.processes[0], first.snapshot, first.receivedAt, first.receivedAt + 30_000);
+    // The host stamps the read time on list_chat_child_processes replies.
+    store.setChildProcessSnapshot(null, snap(90_000, [5]));
+    const second = useAppStore.getState().childProcesses[key];
+    const after = processAgeSeconds(second.snapshot.processes[0], second.snapshot, second.receivedAt, second.receivedAt);
+    expect(after).toBeGreaterThanOrEqual(before ?? Infinity);
   });
 });
