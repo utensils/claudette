@@ -125,8 +125,10 @@ impl Database {
     }
 
     pub fn delete_repository(&self, id: &str) -> Result<(), rusqlite::Error> {
-        self.conn
+        let deleted = self
+            .conn
             .execute("DELETE FROM repositories WHERE id = ?1", params![id])?;
+        self.sweep_child_run_logs_after_delete(deleted);
         Ok(())
     }
 

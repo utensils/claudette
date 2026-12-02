@@ -4,7 +4,8 @@ export type ChildRunStatus = "running" | "completed" | "failed" | "stopped" | "l
 /**
  * A run registered by `claudette agent run` from inside a chat. `pid` is
  * display-only; `log_path` is assigned by the host under its data dir.
- * Mirrors `claudette::model::ChildRun`.
+ * Mirrors `claudette::model::ChildRun`. From a paired remote host, `command`
+ * is only the program name and `log_path` is absent.
  */
 export interface ChildRun {
   id: string;
@@ -16,7 +17,8 @@ export interface ChildRun {
   status: ChildRunStatus;
   exit_code: number | null;
   summary: string | null;
-  log_path: string;
+  /** Absent for runs on a paired remote host. */
+  log_path?: string;
   started_at: string;
   updated_at: string;
   finished_at: string | null;

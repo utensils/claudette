@@ -9,6 +9,8 @@
 
 mod identity;
 pub mod liveness;
+pub mod logs;
+pub mod remote;
 
 pub use identity::{
     AgentIdentity, ChildAuthRegistry, ENV_CHAT_SESSION_ID, ENV_CHILD_AUTH, REDACTED,
@@ -207,18 +209,34 @@ impl ChildRunHost<'_> {
         )
     }
 
-    /// Close the run. Finishing an already-final run is a no-op success, so
-    /// a launcher retrying after a lost response is safe.
+    /// Close the run. Finishing a run the launcher already finished is a
+    /// no-op success, so a launcher retrying after a lost response is safe.
+    /// A run the host marked `lost` (an inference from a failed liveness
+    /// probe) takes the launcher's status, since the launcher was evidently
+    /// still there to report it.
     pub fn finish(&self, params: &FinishParams) -> Result<Option<ChildRun>, String> {
         let session_id = self.authenticate(&params.child_auth)?;
         let status = ChildRunStatus::parse(&params.status)
             .filter(|s| s.is_launcher_final())
             .ok_or_else(|| "child_run: status must be completed, failed or stopped".to_string())?;
-        written(
+        let was_lost = self
+            .db
+            .get_child_run_in_session(&session_id, &params.id)
+            .map_err(db_err)?
+            .is_some_and(|row| row.status == ChildRunStatus::Lost);
+        let row = written(
             self.db
                 .finish_child_run(&session_id, &params.id, status, params.exit_code)
                 .map_err(db_err)?,
-        )
+        )?;
+        if was_lost && row.is_some() {
+            tracing::info!(
+                run_id = %params.id,
+                status = status.as_str(),
+                "child run marked lost was finished by its launcher"
+            );
+        }
+        Ok(row)
     }
 
     pub fn poll(&self, params: &PollParams) -> Result<PollResult, String> {

@@ -1,16 +1,25 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ChildRun } from "../../types/childRun";
+import { sendRemoteCommand } from "./remote";
+import { viaSession } from "./remoteRouting";
 
-// Child runs are local-only: paired hosts do not expose them yet (the
-// command line and log path stay on the machine that ran them), so a remote
-// session has none and cannot be asked to stop one.
+// A paired host sends its runs with `command` reduced to the program name
+// and without `log_path`: the command line and log stay on the machine that
+// ran them.
 
 export function listChildRuns(sessionId: string, connectionId: string | null): Promise<ChildRun[]> {
-  if (connectionId) return Promise.resolve([]);
+  if (connectionId) {
+    return sendRemoteCommand(connectionId, "list_child_runs", {
+      chat_session_id: sessionId,
+    }) as Promise<ChildRun[]>;
+  }
   return invoke("list_child_runs", { sessionId });
 }
 
-/** Sets `stop_requested`; the run's launcher stops its own child. */
-export function requestChildRunStop(id: string): Promise<void> {
-  return invoke("request_child_run_stop", { id });
+/** Sets `stop_requested`; the run's launcher stops its own child. A run in
+ * a remote chat is stopped through the paired host that owns the chat. */
+export function requestChildRunStop(id: string, sessionId: string): Promise<void> {
+  return viaSession(sessionId, "request_child_run_stop", { id }, () =>
+    invoke("request_child_run_stop", { id }),
+  );
 }

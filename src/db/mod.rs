@@ -340,6 +340,7 @@ impl Database {
         }
         self.gc_orphan_blobs_after_delete(work.file_rows);
         self.best_effort_incremental_vacuum_after_delete(work.file_rows + work.deleted);
+        self.sweep_child_run_logs_after_delete(work.deleted);
     }
 
     /// Drop `checkpoint_blobs` rows that no `checkpoint_files` row references.

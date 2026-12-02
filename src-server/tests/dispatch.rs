@@ -187,3 +187,88 @@ async fn emitted_events_reach_every_subscriber() {
     assert_eq!(a.recv().await.unwrap()["event"], "pty-exit");
     assert_eq!(b.recv().await.unwrap()["payload"]["pty_id"], 1);
 }
+
+#[tokio::test]
+async fn child_runs_are_listed_and_stopped_redacted_and_scoped_to_their_chat() {
+    use claudette::db::NewChildRun;
+
+    let f = setup().await;
+    let created = dispatch(
+        &f.state,
+        "create_workspace",
+        json!({"repository_id": f.repo.id, "name": "runs-ws"}),
+    )
+    .await
+    .unwrap();
+    let workspace_id = created["workspace"]["id"].as_str().unwrap().to_string();
+    let session = created["default_session_id"].as_str().unwrap().to_string();
+    let other = dispatch(
+        &f.state,
+        "create_chat_session",
+        json!({"workspace_id": workspace_id}),
+    )
+    .await
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    Database::open(&f.state.db_path)
+        .unwrap()
+        .insert_child_run(&NewChildRun {
+            id: "r1",
+            session_id: &session,
+            observer_id: "desktop",
+            name: Some("review"),
+            command: "/usr/local/bin/claude -p --api-key=s3cret",
+            harness: Some("claude"),
+            pid: 4242,
+            log_path: "/Users/me/data/child-runs/r1.log",
+        })
+        .unwrap();
+
+    let runs = dispatch(
+        &f.state,
+        "list_child_runs",
+        json!({"chat_session_id": session}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(runs[0]["id"], "r1");
+    assert_eq!(runs[0]["command"], "claude");
+    assert_eq!(runs[0]["name"], "review");
+    assert!(runs[0].get("log_path").is_none());
+    assert!(!runs.to_string().contains("s3cret"));
+    let none = dispatch(
+        &f.state,
+        "list_child_runs",
+        json!({"chat_session_id": other}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(none, json!([]));
+
+    let mut events = f.state.events.subscribe();
+    // A client controlling another chat can't stop this chat's run.
+    let foreign = dispatch(
+        &f.state,
+        "request_child_run_stop",
+        json!({"chat_session_id": other, "id": "r1"}),
+    )
+    .await;
+    assert!(foreign.is_err());
+    assert!(events.try_recv().is_err());
+
+    dispatch(
+        &f.state,
+        "request_child_run_stop",
+        json!({"chat_session_id": session, "id": "r1"}),
+    )
+    .await
+    .unwrap();
+    let event = events.try_recv().unwrap();
+    assert_eq!(event["event"], "child-run-updated");
+    assert_eq!(event["payload"]["stop_requested"], true);
+    assert_eq!(event["payload"]["command"], "claude");
+    assert!(event["payload"].get("log_path").is_none());
+    assert!(!event.to_string().contains("s3cret"));
+}

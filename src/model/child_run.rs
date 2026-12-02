@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 /// Lifecycle of a launcher-registered child run. Only `running` is open;
-/// every other state is final. `lost` is inferred by the host (the
+/// every other state is final, except that a launcher which turns out to be
+/// alive may still finish a `lost` run. `lost` is inferred by the host (the
 /// launcher's process or credential is gone), never sent by a launcher.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

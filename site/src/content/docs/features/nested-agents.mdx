@@ -29,9 +29,9 @@ Runs registered with `claudette agent run` appear under **Launched agents** in t
 - the latest summary the run reported with `claudette agent report`
 - the path of its output log, with a button to copy it
 
-**Lost** means the launcher went away without reporting how the run ended, for example because it was killed or Claudette was restarted while it ran. Claudette checks open runs when you open **Tasks**, and every 15 seconds while **Tasks** is open and a run is still running.
+**Lost** means the launcher went away without reporting how the run ended, for example because it was killed or Claudette was restarted while it ran. Claudette checks open runs when you open **Tasks**, and every 15 seconds while **Tasks** is open and a run is still running. Lost is Claudette's inference: if the launcher was in fact still running and later reports how the run ended, the run shows that status instead.
 
-Runs are saved with the chat, so finished runs stay listed after the agent goes idle and after a restart. Deleting the chat deletes its runs.
+Runs are saved with the chat, so finished runs stay listed after the agent goes idle and after a restart. Archiving a chat keeps its runs and logs, so a restored chat still has them. Deleting the chat's workspace or repository deletes its runs and their log files; any log left behind (for example one Windows still had open) is removed the next time Claudette starts.
 
 ### Stopping a run
 
@@ -78,6 +78,6 @@ Ask the chat's agent to run `./review.sh` (or a `make review` target that calls 
 ## Limits
 
 - **Integrated terminal:** Claudette's terminal tabs do not get the chat's identity, so `claudette agent run` typed there runs the command without recording it.
-- **Shared desktops:** paired clients see running processes (names and agent labels only) but not launched runs yet.
-- **Standalone servers:** a standalone server reports neither running processes nor launched runs yet.
+- **Shared desktops:** paired clients see running processes (names and agent labels only) and launched runs, and can stop a run. A paired client sees only the program a run started (for example `claude`), never its full command line, and not its log path; both stay on the shared machine.
+- **Standalone servers:** a standalone server reports no running processes, and its chats can't record launched runs.
 - **Windows:** the process view shows program names only, and a stop kills the run's process tree at once, with no grace period.
