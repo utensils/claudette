@@ -144,5 +144,8 @@
   "view_row_pr_tag": "PR 标签",
   "view_row_branch": "分支",
   "view_filters": "筛选",
-  "view_setting_save_failed": "无法保存设置：{{error}}"
+  "view_setting_save_failed": "无法保存设置：{{error}}",
+  "child_processes_title": "正在运行的进程",
+  "child_processes_aria": "此聊天中正在运行的进程",
+  "child_processes_pid": "PID {{pid}}"
 }

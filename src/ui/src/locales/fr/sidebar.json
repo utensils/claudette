@@ -150,5 +150,8 @@
   "view_row_pr_tag": "Étiquette de PR",
   "view_row_branch": "Branche",
   "view_filters": "Filtres",
-  "view_setting_save_failed": "Impossible d'enregistrer le réglage : {{error}}"
+  "view_setting_save_failed": "Impossible d'enregistrer le réglage : {{error}}",
+  "child_processes_title": "Processus en cours",
+  "child_processes_aria": "Processus en cours de ce chat",
+  "child_processes_pid": "PID {{pid}}"
 }

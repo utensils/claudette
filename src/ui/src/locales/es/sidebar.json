@@ -144,5 +144,8 @@
   "view_row_pr_tag": "Etiqueta de PR",
   "view_row_branch": "Rama",
   "view_filters": "Filtros",
-  "view_setting_save_failed": "No se pudo guardar el ajuste: {{error}}"
+  "view_setting_save_failed": "No se pudo guardar el ajuste: {{error}}",
+  "child_processes_title": "Procesos en ejecución",
+  "child_processes_aria": "Procesos en ejecución de este chat",
+  "child_processes_pid": "PID {{pid}}"
 }

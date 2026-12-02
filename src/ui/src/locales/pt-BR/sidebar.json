@@ -144,5 +144,8 @@
   "view_row_pr_tag": "Tag de PR",
   "view_row_branch": "Branch",
   "view_filters": "Filtros",
-  "view_setting_save_failed": "Não foi possível salvar a configuração: {{error}}"
+  "view_setting_save_failed": "Não foi possível salvar a configuração: {{error}}",
+  "child_processes_title": "Processos em execução",
+  "child_processes_aria": "Processos em execução deste chat",
+  "child_processes_pid": "PID {{pid}}"
 }

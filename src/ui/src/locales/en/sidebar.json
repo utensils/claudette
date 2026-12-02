@@ -150,5 +150,8 @@
   "view_row_pr_tag": "PR tag",
   "view_row_branch": "Branch",
   "view_filters": "Filters",
-  "view_setting_save_failed": "Couldn't save the setting: {{error}}"
+  "view_setting_save_failed": "Couldn't save the setting: {{error}}",
+  "child_processes_title": "Running processes",
+  "child_processes_aria": "Running processes for this chat",
+  "child_processes_pid": "PID {{pid}}"
 }
