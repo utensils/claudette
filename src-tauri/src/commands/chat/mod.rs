@@ -134,11 +134,10 @@ pub(crate) fn build_agent_hook_bridge(
         .to_string_lossy()
         .to_string();
     let command = format!("{} --agent-hook", shell_quote(&exe));
-    Ok(claudette::agent::AgentHookBridge {
+    Ok(claudette::agent::AgentHookBridge::new(
         command,
-        socket_addr: bridge.handle().socket_addr.clone(),
-        token: bridge.handle().token.clone(),
-    })
+        bridge.handle(),
+    ))
 }
 
 fn shell_quote(value: &str) -> String {
@@ -265,14 +264,69 @@ pub(crate) fn now_iso() -> String {
 
 #[cfg(test)]
 mod mcp_inject_tests {
-    use super::{inject_claudette_mcp_entry, shell_quote, windows_command_arg_quote};
-    use claudette::agent_mcp::bridge::BridgeHandle;
+    use super::{
+        build_agent_hook_bridge, inject_claudette_mcp_entry, shell_quote, windows_command_arg_quote,
+    };
+    use claudette::agent_mcp::bridge::{BridgeHandle, McpBridgeSession, Sink};
+    use claudette::agent_mcp::protocol::{BridgePayload, BridgeResponse};
 
     fn handle() -> BridgeHandle {
         BridgeHandle {
             socket_addr: "/tmp/cmcp/abc.sock".into(),
             token: "secret".into(),
+            hook_token: "hook-only".into(),
         }
+    }
+
+    struct NoopSink;
+
+    impl Sink for NoopSink {
+        fn handle(
+            &self,
+            _payload: BridgePayload,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = BridgeResponse> + Send + '_>>
+        {
+            Box::pin(async { BridgeResponse::message("ok") })
+        }
+    }
+
+    /// The MCP server gets the full token through `--mcp-config`; the agent
+    /// env gets only the hook credential; Claudette still recognises its own
+    /// entry and pre-approves the reporting tool.
+    #[tokio::test]
+    async fn live_bridge_splits_credentials_between_mcp_config_and_hooks() {
+        let session = McpBridgeSession::start(std::sync::Arc::new(NoopSink))
+            .await
+            .unwrap();
+        let handle = session.handle();
+        assert_ne!(handle.token, handle.hook_token);
+
+        let config = inject_claudette_mcp_entry(None, handle, true)
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&config).unwrap();
+        let env = &v["mcpServers"]["claudette"]["env"];
+        assert_eq!(env["CLAUDETTE_MCP_TOKEN"], handle.token.as_str());
+        assert!(!config.contains(&handle.hook_token));
+
+        let hook = build_agent_hook_bridge(&session).unwrap();
+        assert_eq!(hook.hook_token, handle.hook_token);
+        assert_eq!(hook.mcp_server_token, handle.token);
+
+        let settings = claudette::agent::AgentSettings {
+            mcp_config: Some(config),
+            hook_bridge: Some(hook),
+            ..Default::default()
+        };
+        let args =
+            claudette::agent::build_claude_args("s", "hi", false, &[], None, &settings, false);
+        let at = args.iter().position(|a| a == "--settings").unwrap();
+        let json: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
+        assert_eq!(
+            json["permissions"]["allow"],
+            serde_json::json!(["mcp__claudette__report_agent_progress"])
+        );
+        assert!(!args.iter().any(|a| a.contains(&handle.hook_token)));
     }
 
     #[test]
@@ -287,6 +341,7 @@ mod mcp_inject_tests {
         let env = &v["mcpServers"]["claudette"]["env"];
         assert_eq!(env["CLAUDETTE_MCP_SOCKET"], "/tmp/cmcp/abc.sock");
         assert_eq!(env["CLAUDETTE_MCP_TOKEN"], "secret");
+        assert!(!merged.contains("hook-only"));
         assert_eq!(env["CLAUDETTE_MCP_INTERACTION"], "true");
     }
 

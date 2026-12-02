@@ -17,7 +17,9 @@ use super::args::{
     native_scheduling_disallow, permission_mode,
 };
 use super::binary::resolve_claude_path;
-use super::environment::{apply_teammate_command_override, build_agent_command};
+use super::environment::{
+    apply_hook_bridge_env, apply_teammate_command_override, build_agent_command,
+};
 use super::process::{AgentEvent, TurnHandle};
 use super::types::{ControlResponsePayload, FileAttachment, StreamEvent, parse_stream_line};
 
@@ -115,13 +117,7 @@ impl PersistentSession {
         if settings.disable_1m_context {
             cmd.env("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1");
         }
-        if let Some(ref bridge) = settings.hook_bridge {
-            cmd.env(
-                crate::agent_mcp::server::ENV_SOCKET_ADDR,
-                &bridge.socket_addr,
-            );
-            cmd.env(crate::agent_mcp::server::ENV_TOKEN, &bridge.token);
-        }
+        apply_hook_bridge_env(&mut cmd, settings.hook_bridge.as_ref());
 
         apply_teammate_command_override(&mut cmd, settings.team_agent_session_tabs_enabled);
 
