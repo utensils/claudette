@@ -186,7 +186,11 @@ pub fn definitions() -> Vec<ToolDef> {
                                 "path": { "type": "string" },
                                 "line": { "type": "integer", "description": "Leave out when the finding has no line." },
                                 "scenario": { "type": "string" },
-                                "fix": { "type": "string" }
+                                "fix": { "type": "string" },
+                                "priority": { "type": "string", "enum": ["P0", "P1", "P2", "P3"], "description": "The finding's priority in the review report, when it has one." },
+                                "category": { "type": "string", "description": "The finding's category in the review report, when it has one." },
+                                "raisedBy": { "type": "array", "items": { "type": "string" }, "description": "From a merged review: the reviewers that raised it." },
+                                "sources": { "type": "array", "items": { "type": "string" }, "description": "From a merged review: the reviewer finding ids it stands for." }
                             },
                             "required": ["path", "scenario", "fix"]
                         }

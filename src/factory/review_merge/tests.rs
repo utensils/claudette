@@ -9,13 +9,13 @@ use crate::factory::status::factory_status;
 use crate::factory::test_support::*;
 use crate::model::{Factory, FactoryTask, RecipeMerge, ReviewVerdict};
 
-fn approve(summary: &str) -> serde_json::Value {
+pub(super) fn approve(summary: &str) -> serde_json::Value {
     serde_json::json!({
         "verdict": "approve", "blocking": [], "nits": [], "risksChecked": [], "summary": summary,
     })
 }
 
-fn changes(summary: &str) -> serde_json::Value {
+pub(super) fn changes(summary: &str) -> serde_json::Value {
     serde_json::json!({
         "verdict": "changes_requested",
         "blocking": [{"path": "a.rs", "line": 1, "scenario": "s", "fix": "f"}],
@@ -23,8 +23,28 @@ fn changes(summary: &str) -> serde_json::Value {
     })
 }
 
+/// A merged report: one finding standing for `sources` (none: no finding),
+/// and `dropped` ids, each with a reason.
+pub(super) fn merged(verdict: &str, sources: &[&str], dropped: &[&str]) -> serde_json::Value {
+    let blocking = if sources.is_empty() {
+        serde_json::json!([])
+    } else {
+        serde_json::json!([{
+            "path": "a.rs", "line": 1, "scenario": "s", "fix": "f", "sources": sources,
+        }])
+    };
+    let dropped: Vec<_> = dropped
+        .iter()
+        .map(|id| serde_json::json!({ "source": id, "reason": "no failure scenario" }))
+        .collect();
+    serde_json::json!({
+        "verdict": verdict, "blocking": blocking, "nits": [], "risksChecked": [],
+        "summary": "merged", "dropped": dropped,
+    })
+}
+
 /// Give the review role two agents, a merge agent and `permission: full`.
-fn two_reviewer_recipe(db: &Database, f: &Factory) -> Factory {
+pub(super) fn two_reviewer_recipe(db: &Database, f: &Factory) -> Factory {
     let mut factory = db.get_factory(&f.id).unwrap().unwrap();
     for role in &mut factory.recipe.roles {
         if role.kind == RoleKind::Review {
@@ -55,7 +75,7 @@ fn two_reviewer_recipe(db: &Database, f: &Factory) -> Factory {
 
 /// A task whose implement run completed in `w1`, and a sealed group of `n`
 /// running reviewers on it.
-fn group(db: &Database, f: &Factory, n: usize) -> (FactoryTask, ReviewGroup) {
+pub(super) fn group(db: &Database, f: &Factory, n: usize) -> (FactoryTask, ReviewGroup) {
     let f = two_reviewer_recipe(db, f);
     let t = add_task(db, &f, "Add login");
     // Each group's task gets its own worker workspace: w1, w2, ...
@@ -95,7 +115,7 @@ fn group(db: &Database, f: &Factory, n: usize) -> (FactoryTask, ReviewGroup) {
     (t, g)
 }
 
-fn complete(db: &Database, run_id: &str, report: serde_json::Value) {
+pub(super) fn complete(db: &Database, run_id: &str, report: serde_json::Value) {
     settle_run(
         db,
         run_id,
@@ -106,7 +126,7 @@ fn complete(db: &Database, run_id: &str, report: serde_json::Value) {
     .unwrap();
 }
 
-fn merge_now(db: &Database, g: &ReviewGroup) -> MergeStart {
+pub(super) fn merge_now(db: &Database, g: &ReviewGroup) -> MergeStart {
     let GroupState::Merge { role, .. } = group_state(db, g, chrono::Utc::now()).unwrap() else {
         panic!("not ready to merge");
     };
@@ -292,7 +312,7 @@ fn a_refused_merge_writes_nothing_and_budget_is_final_but_pause_is_not() {
 }
 
 #[test]
-fn merge_input_holds_validated_reports_only_within_the_cap() {
+fn merge_input_holds_every_validated_report_whatever_the_panels_size() {
     let (db, f) = db_with_factory();
     let (_t, g) = group(&db, &f, 2);
     complete(&db, &g.members[0], approve("a"));
@@ -302,7 +322,7 @@ fn merge_input_holds_validated_reports_only_within_the_cap() {
         .iter()
         .map(|m| db.get_factory_run(m).unwrap().unwrap())
         .collect();
-    let inputs = merge_inputs(&valid);
+    let inputs = merge_inputs(&valid, &[]);
     assert_eq!(
         inputs.labels,
         vec![
@@ -316,18 +336,25 @@ fn merge_input_holds_validated_reports_only_within_the_cap() {
     );
     assert!(inputs.omitted.is_empty());
 
-    // Four reports near the per-report cap: three fit, the fourth is left out.
+    // The input grows with the panel: five reports at the per-report cap
+    // are all included, none left out for size.
     let big = |i: usize| {
         let mut run = valid[0].clone();
         run.id = format!("big-{i}");
-        run.report = Some(approve(&"x".repeat(MAX_REPORT_BYTES - 200)));
+        let mut report = changes("x");
+        let room = MAX_REPORT_BYTES - report.to_string().len();
+        report["summary"] = "x".repeat(room + 1).into();
+        assert_eq!(report.to_string().len(), MAX_REPORT_BYTES);
+        run.report = Some(report);
         run
     };
-    let bigs: Vec<_> = (0..4).map(big).collect();
-    let inputs = merge_inputs(&bigs);
-    assert_eq!(inputs.reports.len(), 3);
-    assert_eq!(inputs.omitted, vec!["big-3".to_string()]);
-    assert!(inputs.reports.iter().map(String::len).sum::<usize>() <= MERGE_INPUT_MAX_BYTES);
+    let bigs: Vec<_> = (0..5).map(big).collect();
+    let inputs = merge_inputs(&bigs, &[]);
+    assert_eq!(inputs.reports.len(), 5);
+    assert!(inputs.omitted.is_empty());
+    assert_eq!(inputs.sources.len(), 5);
+    // The cap is measured before stamping, so the ids never push one out.
+    assert!(inputs.reports.iter().all(|r| r.len() > MAX_REPORT_BYTES));
 }
 
 #[test]
@@ -354,7 +381,12 @@ fn the_tasks_verdict_is_the_groups_result() {
     // While the merge runs: the worst member verdict.
     assert_eq!(verdict(&db), Some(ReviewVerdict::ChangesRequested));
     mark_running(&db, &merge.id, "w1", "merge-session").unwrap();
-    complete(&db, &merge.id, approve("merged"));
+    // The merge drops the one finding, on the record, and approves.
+    complete(
+        &db,
+        &merge.id,
+        merged("approve", &[], &["default/default#2-1"]),
+    );
     assert_eq!(verdict(&db), Some(ReviewVerdict::Approve));
 }
 
@@ -398,7 +430,11 @@ fn the_lead_hears_about_a_group_once() {
         panic!()
     };
     mark_running(&db, &merge.id, "w1", "merge-session").unwrap();
-    complete(&db, &merge.id, changes("merged: one blocking"));
+    complete(
+        &db,
+        &merge.id,
+        merged("changes_requested", &["default/default#2-1"], &[]),
+    );
     let batch = pending_wake(&db, &f.id).unwrap().unwrap();
     assert_eq!(batch.items.len(), 1);
     let line = format_wake_message(&batch);
@@ -558,7 +594,7 @@ fn reviewers_are_labelled_by_backend_and_model_with_their_tallies() {
         .map(|m| db.get_factory_run(m).unwrap().unwrap())
         .collect();
     // Both members ran on the default agent: labels get made unique.
-    let inputs = merge_inputs(&runs);
+    let inputs = merge_inputs(&runs, &[]);
     assert_eq!(inputs.labels[0].0, "default/default");
     assert_eq!(inputs.labels[1].0, "default/default#2");
     let prompt = label_merge_prompt(

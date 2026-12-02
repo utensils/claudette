@@ -1080,6 +1080,7 @@ fn findings() -> Vec<BlockingFinding> {
         line: Some(3),
         scenario: "an expired cookie logs the user in".into(),
         fix: "check expiry".into(),
+        ..Default::default()
     }]
 }
 
@@ -2700,18 +2701,45 @@ async fn two_reviewers_fan_out_then_one_merge_run_and_one_wake() {
     );
     assert!(!prompt.contains("### reviewer-1"));
     assert!(prompt.contains("A ok") && prompt.contains("B found one"));
+    // The one finding is stamped with its id, and the panel is listed.
+    let id = "antigravity/antigravity-model-1";
+    assert!(prompt.contains(&format!(r#""id":"{id}""#)), "{prompt}");
+    // It is the id the merging note recorded for the accounting check.
+    let recorded =
+        claudette::factory::review_merge::accounting::stamped_sources(&f.db(), &merge).unwrap();
+    let recorded: Vec<String> = recorded.unwrap().into_iter().map(|s| s.id).collect();
+    assert_eq!(recorded, [id]);
+    assert!(
+        prompt.contains("## Review panel\n\n2 of 2 reviewers reported.")
+            && prompt.contains("- `codex/codex-model`: reported, clean")
+            && prompt.contains(&format!(
+                "- `antigravity/antigravity-model`: reported 1 finding: `{id}`"
+            )),
+        "{prompt}"
+    );
     // Neither reviewer's prompt (their transcript's first message) is in it.
     assert!(!prompt.contains(&f.sends_to(&reviews[0].chat_session_id)[0].0));
     // The members' settles did not wake the lead.
     settle_wakes().await;
     assert_eq!(f.lead_sends().len(), 1, "only the worker's wake so far");
 
-    submit_report_with(
-        &f.host,
-        &session,
-        reviewer_report("changes_requested", "merged"),
-    )
-    .unwrap();
+    // A merge that loses the finding is refused and the run stays open.
+    let lossy = submit_report_with(&f.host, &session, reviewer_report("approve", "merged"));
+    assert!(
+        lossy
+            .unwrap_err()
+            .to_string()
+            .contains(&format!("Missing: {id}.")),
+        "the lost finding is named"
+    );
+    assert_eq!(f.run(&merge.id).status, RunStatus::Running);
+    let mut merged = reviewer_report("changes_requested", "merged");
+    merged["blocking"][0]["sources"] = serde_json::json!([id]);
+    submit_report_with(&f.host, &session, merged).unwrap();
+    assert_eq!(
+        f.run(&merge.id).report.unwrap()["blocking"][0]["raisedBy"],
+        serde_json::json!(["antigravity/antigravity-model"])
+    );
     wait_until("the group's wake", || f.lead_sends().len() == 2).await;
     let line = f.lead_sends().pop().unwrap();
     assert!(line.contains(&format!("run {}", merge.id)), "{line}");

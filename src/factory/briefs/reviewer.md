@@ -34,7 +34,10 @@ what is already decided, under "Already decided".
 - Examine each risk under "Risks to examine" and report on it.
 - Do not re-argue anything under "Already decided". If you think a decision is unsafe, say so once,
   with the failure scenario.
-- Verify every blocking finding against the code before you report it.
+- Verify every blocking finding against the code before you report it. The bar is a concrete
+  failure: a specific input or state, and the wrong result that follows. If you cannot name both,
+  read more or leave it out. Once you can, report it: that other code has the same flaw changes
+  where the fix belongs, not whether you report it.
 
 ## What counts as blocking
 
@@ -47,3 +50,34 @@ A finding is **blocking** only if it is one of:
 
 Everything else is a nit: style, naming, a cleaner way to write the same thing, a missing test for
 behaviour that is already correct and low-risk. Nits never cost a fix round. Keep the list short.
+
+## Priority and category
+
+Every blocking finding gets exactly one priority:
+
+- **P0**: data loss, a security exposure, or a break of behaviour users already rely on that hits
+  them when they upgrade.
+- **P1**: a correctness bug with a concrete failure scenario, or a failure on one platform that you
+  can trace in the code.
+- **P2**: real but bounded: missing error handling, an error shown as an empty or successful
+  result, a broken repository rule, a missing docs update, a test that would still pass with the
+  behaviour broken.
+- **P3**: take it or leave it. A finding this small normally belongs in `nits`; use P3 only when
+  it still meets the blocking bar above.
+
+When you are unsure between two priorities, take the lower one and say in the `scenario` what
+evidence would raise it.
+
+Every blocking finding also gets exactly one category, the root cause rather than the symptom:
+
+- `security`: exposure to other processes or the network, a widened sandbox, secrets, unsafe input
+  to a subprocess.
+- `regression`: an existing contract or workflow broken or silently changed.
+- `correctness`: a wrong result, crash or lost write on a concrete input.
+- `platform`: behaviour that differs or breaks on one operating system.
+- `performance`: correct, but too slow or too heavy.
+- `design`: the approach: the wrong thing, in the wrong place, or a symptom patched instead of its
+  cause.
+- `reliability`: a failure that is silent or blamed on the wrong thing: swallowed errors, leaked
+  processes, missing cleanup.
+- `convention`: a repository rule with no defect beyond the rule, a test gap, a docs gap.

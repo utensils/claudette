@@ -111,6 +111,14 @@ A finding is **blocking** only if it is one of:
 - an acceptance bullet the change does not meet;
 - a rule in the repository's agent instructions or contributor guide that the diff breaks.
 
+When the recipe has a review role with several reviewers (a panel), use it where its `use_when`
+says to, which is normally the risky tasks; an ordinary change does not need one. A panel comes
+back as one merged report: each blocking finding has a priority, a category and the reviewers
+that raised it, and the findings the merge dropped are listed with the reason. Pass the merged
+blocking findings to the fix round as they are, priorities included. Do not re-argue a dropped
+finding or send it to the worker; it stays on the record in the report. If a reviewer failed, the
+merged report covers the ones that reported, and its summary says how many did.
+
 Blocking findings go back to the worker as one list, for one fix round (`run_resume`). Everything
 else is a nit: fix it yourself if it takes a minute, add it to one follow-up task if a user would
 notice it, or drop it. Do not spend a round trip on a nit, and do not let follow-ups breed
