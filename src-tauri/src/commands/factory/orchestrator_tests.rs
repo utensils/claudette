@@ -2163,12 +2163,121 @@ async fn a_lead_with_a_never_ending_background_task_is_still_woken() {
     );
 }
 
+// D41, one rule for every spawn kind. This test used to pin a fresh
+// workspace from the base branch for an implement retry.
 #[tokio::test]
-async fn a_task_whose_workspace_was_archived_gets_a_fresh_one() {
+async fn an_implement_retry_restores_the_tasks_archived_workspace() {
     let f = fx();
     let (task, first) = f.spawned("Add login").await;
     stop_run_with(&f.host, &first.run.id, None).await.unwrap();
     archive_workspace(&f, &first.workspace_id);
+    let second = spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
+    assert_eq!(second.workspace_id, first.workspace_id);
+    assert_ne!(second.chat_session_id, first.chat_session_id);
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        1
+    );
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::RestoreWorkspace { .. })),
+        1
+    );
+    assert_eq!(
+        workspace_row(&f, &first.workspace_id).status,
+        WorkspaceStatus::Active
+    );
+}
+
+#[tokio::test]
+async fn an_archived_workspace_is_left_alone_while_a_run_is_unsettled() {
+    let f = fx();
+    let (task, first) = f.spawned("t").await;
+    archive_workspace(&f, &first.workspace_id);
+    let err = spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "task_has_active_run");
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(first.workspace_id.as_str())
+    );
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::RestoreWorkspace { .. })),
+        0
+    );
+}
+
+// B1: a refused implement spawn used to detach the archived workspace
+// before the plan refused it, and the next fix round called the work lost.
+#[tokio::test]
+async fn a_refused_implement_spawn_keeps_the_archived_workspace_for_the_fix_round() {
+    let f = fx();
+    let (task, worker) = reviewed(&f).await;
+    assert_eq!(f.task_now(&task.id).stage, TaskStage::InReview);
+    archive_workspace(&f, &worker.workspace_id);
+    let err = spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "task_stage_refused", "{err}");
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(worker.workspace_id.as_str())
+    );
+    assert_eq!(
+        workspace_row(&f, &worker.workspace_id).status,
+        WorkspaceStatus::Archived,
+        "a run that cannot be planned restores nothing"
+    );
+    let fix = resume_run_with(&f.host, fix_input(&worker)).await.unwrap();
+    assert_eq!(fix.workspace_id, worker.workspace_id);
+}
+
+// The way out of a workspace that cannot be restored: the owner deletes it,
+// which clears the task's link, and the next implement run starts fresh.
+#[tokio::test]
+async fn deleting_an_unrecoverable_workspace_lets_an_implement_run_start_fresh() {
+    let f = fx();
+    let repo = f._dir.path();
+    git(repo, &["init", "-b", "main"]).await;
+    git(repo, &["config", "user.email", "test@test.com"]).await;
+    git(repo, &["config", "user.name", "Test"]).await;
+    git(repo, &["config", "commit.gpgsign", "false"]).await;
+    git(repo, &["commit", "--allow-empty", "-m", "initial"]).await;
+    let base = tempfile::tempdir().unwrap();
+    *f.fake.worktree_base.lock().unwrap() = Some(base.path().to_path_buf());
+    // The worker's branch never existed in this repository: it is gone.
+    let (task, first) = f.spawned("Add login").await;
+    stop_run_with(&f.host, &first.run.id, None).await.unwrap();
+    archive_workspace(&f, &first.workspace_id);
+    let name = workspace_row(&f, &first.workspace_id).name;
+
+    let err = spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::WORKSPACE_UNRECOVERABLE);
+    assert!(
+        err.message.contains("the implement run for task")
+            && err.message.contains("no longer exists")
+            && err
+                .message
+                .contains(&format!("ask the owner to delete its workspace `{name}`")),
+        "{err}"
+    );
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(first.workspace_id.as_str()),
+        "refusing detaches nothing"
+    );
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        1
+    );
+
+    // What the owner's Delete does to the row.
+    f.db()
+        .delete_workspace_with_summary(&first.workspace_id)
+        .unwrap();
+    assert_eq!(f.task_now(&task.id).workspace_id, None);
     let second = spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
     assert_ne!(second.workspace_id, first.workspace_id);
     assert_eq!(
@@ -2182,52 +2291,432 @@ async fn a_task_whose_workspace_was_archived_gets_a_fresh_one() {
 }
 
 #[tokio::test]
-async fn an_unusable_workspace_is_kept_while_a_run_is_unsettled() {
+async fn a_failure_after_the_restore_says_the_workspace_was_restored() {
     let f = fx();
-    let (task, first) = f.spawned("t").await;
-    archive_workspace(&f, &first.workspace_id);
-    let err = spawn_run_with(&f.host, f.spawn_input(&task))
+    let (_task, worker) = reviewed(&f).await;
+    archive_workspace(&f, &worker.workspace_id);
+    let name = workspace_row(&f, &worker.workspace_id).name;
+    f.fake.fail.lock().unwrap().insert("send");
+    let err = resume_run_with(&f.host, fix_input(&worker))
         .await
         .unwrap_err();
-    assert_eq!(err.code, "task_has_active_run");
-    assert_eq!(
-        f.task_now(&task.id).workspace_id.as_deref(),
-        Some(first.workspace_id.as_str())
+    assert_eq!(err.code, codes::SEND_FAILED);
+    assert!(
+        err.message.contains(&format!(
+            "workspace `{name}` was restored first and stays active"
+        )),
+        "{err}"
     );
+    assert_eq!(
+        workspace_row(&f, &worker.workspace_id).status,
+        WorkspaceStatus::Active
+    );
+    // A failure with no restore before it says nothing of the kind.
+    let err = resume_run_with(&f.host, fix_input(&worker))
+        .await
+        .unwrap_err();
+    assert!(!err.message.contains("restored"), "{err}");
 }
 
+fn fix_input(worker: &SpawnedRun) -> ResumeRunInput {
+    ResumeRunInput {
+        run_id: worker.run.id.clone(),
+        blocking_findings: findings(),
+        note: Some("mind the cookie".into()),
+    }
+}
+
+fn workspace_row(f: &Fx, id: &str) -> Workspace {
+    f.db()
+        .list_workspaces()
+        .unwrap()
+        .into_iter()
+        .find(|w| w.id == id)
+        .unwrap()
+}
+
+// D41. This test used to pin the opposite: a fresh workspace from the base
+// branch, whose tree did not contain the code the findings are about.
 #[tokio::test]
-async fn a_fix_round_after_the_workspace_was_archived_starts_fresh_with_the_resume_brief() {
+async fn a_fix_round_after_the_workspace_was_archived_restores_it_on_its_branch() {
     let f = fx();
     let (task, worker) = reviewed(&f).await;
+    let branch = workspace_row(&f, &worker.workspace_id).branch_name;
     archive_workspace(&f, &worker.workspace_id);
-    let fix = resume_run_with(
-        &f.host,
-        ResumeRunInput {
-            run_id: worker.run.id.clone(),
-            blocking_findings: findings(),
-            note: Some("start over".into()),
-        },
-    )
-    .await
-    .unwrap();
-    assert_ne!(fix.workspace_id, worker.workspace_id);
+    let fix = resume_run_with(&f.host, fix_input(&worker)).await.unwrap();
+    assert_eq!(fix.workspace_id, worker.workspace_id);
+    let row = workspace_row(&f, &worker.workspace_id);
+    assert_eq!(row.status, WorkspaceStatus::Active);
+    assert_eq!(row.branch_name, branch);
+    assert_eq!(
+        f.fake.calls().iter().filter(|c| matches!(c, Call::RestoreWorkspace { workspace_id } if *workspace_id == worker.workspace_id)).count(),
+        1
+    );
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        1,
+        "only the first worker's"
+    );
+    // The worktree was removed and re-created: a fresh session with the
+    // resume brief, never the parent's.
+    assert_ne!(fix.chat_session_id, worker.chat_session_id);
     let sends = f.sends_to(&fix.chat_session_id);
     assert_eq!(sends.len(), 1);
     let prompt = &sends[0].0;
-    assert!(prompt.contains("# Resume brief") && prompt.contains("start over"));
+    assert!(prompt.contains("# Resume brief") && prompt.contains("mind the cookie"));
     assert!(
-        prompt.contains(&format!("/tmp/wt/{}", fix.workspace_id)),
+        prompt.contains(&format!("/tmp/wt/{}", fix.workspace_id)) && prompt.contains(&branch),
         "{prompt}"
     );
     assert_eq!(
         f.task_now(&task.id).workspace_id.as_deref(),
-        Some(fix.workspace_id.as_str())
+        Some(worker.workspace_id.as_str())
+    );
+    assert_eq!(f.run(&fix.run.id).status, RunStatus::Running);
+}
+
+async fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = claudette::process::command("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A reviewed task whose workspace is archived, in a REAL repository: the
+/// worker's branch holds one commit that changes `login.txt`, and `main`
+/// does not have it. Restores run the app's own restore under the returned
+/// worktree base.
+async fn archived_with_a_real_branch(
+    f: &Fx,
+) -> (FactoryTask, SpawnedRun, String, tempfile::TempDir) {
+    let repo = f._dir.path();
+    git(repo, &["init", "-b", "main"]).await;
+    git(repo, &["config", "user.email", "test@test.com"]).await;
+    git(repo, &["config", "user.name", "Test"]).await;
+    git(repo, &["config", "commit.gpgsign", "false"]).await;
+    std::fs::write(repo.join("login.txt"), "from main\n").unwrap();
+    git(repo, &["add", "login.txt"]).await;
+    git(repo, &["commit", "-m", "initial"]).await;
+
+    let (task, worker) = reviewed(f).await;
+    let branch = workspace_row(f, &worker.workspace_id).branch_name;
+    git(repo, &["checkout", "-b", &branch]).await;
+    std::fs::write(repo.join("login.txt"), "from the worker\n").unwrap();
+    git(repo, &["commit", "-am", "worker change"]).await;
+    git(repo, &["checkout", "main"]).await;
+    archive_workspace(f, &worker.workspace_id);
+
+    let base = tempfile::tempdir().unwrap();
+    *f.fake.worktree_base.lock().unwrap() = Some(base.path().to_path_buf());
+    (task, worker, branch, base)
+}
+
+#[tokio::test]
+async fn a_fix_round_on_an_archived_workspace_has_the_workers_commits_in_its_worktree() {
+    let f = fx();
+    let (_task, worker, branch, _base) = archived_with_a_real_branch(&f).await;
+    let fix = resume_run_with(&f.host, fix_input(&worker)).await.unwrap();
+    assert_eq!(fix.workspace_id, worker.workspace_id);
+    let row = workspace_row(&f, &fix.workspace_id);
+    assert_eq!(row.status, WorkspaceStatus::Active);
+    let worktree = PathBuf::from(row.worktree_path.expect("a worktree"));
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("login.txt")).unwrap(),
+        "from the worker\n",
+        "the fix worktree holds the worker's commit, not the base branch"
+    );
+    assert_eq!(git(&worktree, &["branch", "--show-current"]).await, branch);
+    let prompt = &f.sends_to(&fix.chat_session_id)[0].0;
+    assert!(
+        prompt.contains(&*worktree.to_string_lossy()) && prompt.contains(&branch),
+        "{prompt}"
     );
 }
 
 #[tokio::test]
-async fn a_review_of_an_archived_workspace_releases_it_and_asks_for_an_implement_run() {
+async fn a_fix_round_whose_branch_was_deleted_is_refused_and_plans_nothing() {
+    let f = fx();
+    let (task, worker, branch, base) = archived_with_a_real_branch(&f).await;
+    git(f._dir.path(), &["branch", "-D", &branch]).await;
+    let (runs_before, events_before) = (f.run_count(), f.event_count());
+    let err = resume_run_with(&f.host, fix_input(&worker))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::WORKSPACE_UNRECOVERABLE);
+    assert!(
+        err.message.contains(&task.id)
+            && err
+                .message
+                .contains(&format!("branch `{branch}` no longer exists"))
+            && err.message.contains("earlier work cannot be continued")
+            && err
+                .message
+                .contains("ask the owner to delete its workspace"),
+        "{err}"
+    );
+    assert_eq!(f.run_count(), runs_before, "no run was planned");
+    assert_eq!(f.event_count(), events_before);
+    assert_eq!(f.leases(), 0);
+    // Nothing was started from the base branch, and nothing was released.
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        1
+    );
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(worker.workspace_id.as_str())
+    );
+    let row = workspace_row(&f, &worker.workspace_id);
+    assert_eq!(row.status, WorkspaceStatus::Archived);
+    assert_eq!(row.worktree_path, None);
+    assert_eq!(std::fs::read_dir(base.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_restore_that_fails_leaves_the_workspace_archived_and_plans_nothing() {
+    let f = fx();
+    let (_task, worker, branch, base) = archived_with_a_real_branch(&f).await;
+    // Something else is where the worktree goes: git refuses to add it.
+    let name = workspace_row(&f, &worker.workspace_id).name;
+    let taken = base.path().join("r1").join(&name);
+    std::fs::create_dir_all(&taken).unwrap();
+    std::fs::write(taken.join("in-the-way"), "x").unwrap();
+    let runs_before = f.run_count();
+    let err = resume_run_with(&f.host, fix_input(&worker))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::WORKSPACE_UNRECOVERABLE);
+    assert!(
+        err.message.contains(&branch)
+            && err.message.contains("is not a worktree of this repository")
+            && err.message.contains("try again"),
+        "{err}"
+    );
+    assert!(!err.message.contains("cannot be continued"), "{err}");
+    assert_eq!(f.run_count(), runs_before);
+    assert_eq!(f.leases(), 0);
+    let row = workspace_row(&f, &worker.workspace_id);
+    assert_eq!(
+        (row.status, row.worktree_path),
+        (WorkspaceStatus::Archived, None),
+        "the claim was rolled back, so a later fix round or the owner can restore it"
+    );
+}
+
+#[tokio::test]
+async fn a_fix_round_whose_workspace_is_gone_is_refused_not_started_from_the_base_branch() {
+    let f = fx();
+    let (task, worker) = reviewed(&f).await;
+    let runs_before = f.run_count();
+    // An active row with no worktree: a restore under way elsewhere.
+    f.db()
+        .update_workspace_status(&worker.workspace_id, &WorkspaceStatus::Active, None)
+        .unwrap();
+    let err = resume_run_with(&f.host, fix_input(&worker))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::WORKSPACE_UNRECOVERABLE);
+    assert!(err.message.contains("no worktree"), "{err}");
+    // The row was deleted, which also clears the task's link.
+    f.db().delete_workspace(&worker.workspace_id).unwrap();
+    let err = resume_run_with(&f.host, fix_input(&worker))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::WORKSPACE_UNRECOVERABLE);
+    assert!(
+        err.message.contains(&task.id)
+            && err.message.contains("no longer has a workspace")
+            && err
+                .message
+                .contains("An implement run for the task gets a fresh workspace"),
+        "{err}"
+    );
+    assert_eq!(f.run_count(), runs_before);
+    assert_eq!(f.leases(), 0);
+    assert_eq!(
+        f.fake.count(|c| matches!(
+            c,
+            Call::CreateWorkspace { .. } | Call::RestoreWorkspace { .. }
+        )),
+        1,
+        "only the first worker's workspace"
+    );
+}
+
+#[tokio::test]
+async fn a_fix_round_the_factory_would_refuse_restores_nothing() {
+    let f = fx();
+    let (_task, worker) = reviewed(&f).await;
+    archive_workspace(&f, &worker.workspace_id);
+    let mut factory = fstate::get_factory(&f.db(), &f.factory.id).unwrap();
+    factory.max_workers = 0;
+    f.db().update_factory(&factory).unwrap();
+    let err = resume_run_with(&f.host, fix_input(&worker))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "spawn_refused", "{err}");
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::RestoreWorkspace { .. })),
+        0
+    );
+    assert_eq!(
+        workspace_row(&f, &worker.workspace_id).status,
+        WorkspaceStatus::Archived
+    );
+}
+
+#[tokio::test]
+async fn a_fix_round_adopts_a_worktree_that_survived_the_archive() {
+    let f = fx();
+    let (_task, worker, branch, base) = archived_with_a_real_branch(&f).await;
+    // What a real archive leaves when the worktree had an untracked file:
+    // the row archived with no path, the worktree still on disk.
+    let name = workspace_row(&f, &worker.workspace_id).name;
+    let path = base.path().join("r1").join(&name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    git(
+        f._dir.path(),
+        &["worktree", "add", &path.to_string_lossy(), &branch],
+    )
+    .await;
+    std::fs::write(path.join("scratch.txt"), "not committed").unwrap();
+    f.db()
+        .update_workspace_status(
+            &worker.workspace_id,
+            &WorkspaceStatus::Active,
+            Some(&path.to_string_lossy()),
+        )
+        .unwrap();
+    claudette::ops::workspace::archive(
+        &mut f.db(),
+        &claudette::ops::NoopHooks,
+        claudette::ops::workspace::ArchiveParams {
+            workspace_id: &worker.workspace_id,
+            delete_branch: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        workspace_row(&f, &worker.workspace_id).status,
+        WorkspaceStatus::Archived
+    );
+    assert!(path.exists(), "the untracked file kept the worktree");
+
+    let fix = resume_run_with(&f.host, fix_input(&worker)).await.unwrap();
+    assert_eq!(fix.workspace_id, worker.workspace_id);
+    let row = workspace_row(&f, &fix.workspace_id);
+    assert_eq!(row.status, WorkspaceStatus::Active);
+    let worktree = PathBuf::from(row.worktree_path.expect("a worktree"));
+    assert_eq!(
+        worktree.canonicalize().unwrap(),
+        path.canonicalize().unwrap()
+    );
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("login.txt")).unwrap(),
+        "from the worker\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("scratch.txt")).unwrap(),
+        "not committed"
+    );
+    let prompt = &f.sends_to(&fix.chat_session_id)[0].0;
+    assert!(prompt.contains("# Resume brief"), "{prompt}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_implement_spawn_during_a_restore_does_not_release_the_workspace() {
+    let f = fx();
+    // A stopped worker: its task is still in flight, where an implement
+    // spawn is allowed and would take a fresh workspace for a released one.
+    let (task, worker) = f.spawned("t").await;
+    stop_run_with(&f.host, &worker.run.id, None).await.unwrap();
+    archive_workspace(&f, &worker.workspace_id);
+    *f.fake.create_workspace_delay.lock().unwrap() = Duration::from_millis(300);
+    let fixing = {
+        let (host, input) = (f.host.clone(), fix_input(&worker));
+        tokio::spawn(async move { resume_run_with(&host, input).await })
+    };
+    // The restore is under way: the row is active with no worktree.
+    wait_until("the restore to start", || {
+        let row = workspace_row(&f, &worker.workspace_id);
+        row.status == WorkspaceStatus::Active && row.worktree_path.is_none()
+    })
+    .await;
+    let spawned = spawn_run_with(&f.host, f.spawn_input(&task)).await;
+    let fix = fixing.await.unwrap();
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        1,
+        "no second workspace from the base branch: {spawned:?}"
+    );
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(worker.workspace_id.as_str())
+    );
+    assert_eq!(
+        [spawned.is_ok(), fix.is_ok()]
+            .iter()
+            .filter(|ok| **ok)
+            .count(),
+        1,
+        "one of the two runs: {spawned:?} {fix:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_concurrent_fix_rounds_restore_an_archived_workspace_once() {
+    let f = fx();
+    let (task, worker) = reviewed(&f).await;
+    archive_workspace(&f, &worker.workspace_id);
+    *f.fake.create_workspace_delay.lock().unwrap() = Duration::from_millis(150);
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let (host, input, barrier) = (f.host.clone(), fix_input(&worker), barrier.clone());
+            tokio::spawn(async move {
+                barrier.wait().await;
+                resume_run_with(&host, input).await
+            })
+        })
+        .collect();
+    let mut results = Vec::new();
+    for h in handles {
+        results.push(h.await.unwrap());
+    }
+    assert_eq!(
+        results.iter().filter(|r| r.is_ok()).count(),
+        1,
+        "{results:?}"
+    );
+    // The second waited for the restore and was refused by the task's
+    // lease, not told the workspace is lost.
+    let err = results.into_iter().find_map(Result::err).unwrap();
+    assert_eq!(err.code, "lease_held", "{err}");
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::RestoreWorkspace { .. })),
+        1
+    );
+    let fixes = runs::list_runs_for_task(&f.db(), &task.id)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.role_kind == RoleKind::Fix)
+        .count();
+    assert_eq!(fixes, 1);
+}
+
+// D41. This test used to pin the opposite: the review was refused and the
+// task released, so the next run started from the base branch.
+#[tokio::test]
+async fn a_review_of_an_archived_workspace_restores_it_and_a_later_fix_round_works() {
     let f = fx();
     let (task, worker) = f.spawned("t").await;
     submit_report_with(
@@ -2237,6 +2726,51 @@ async fn a_review_of_an_archived_workspace_releases_it_and_asks_for_an_implement
     )
     .unwrap();
     archive_workspace(&f, &worker.workspace_id);
+    let review = spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .remove(0);
+    assert_eq!(review.workspace_id, worker.workspace_id);
+    assert_eq!(
+        workspace_row(&f, &worker.workspace_id).status,
+        WorkspaceStatus::Active
+    );
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(worker.workspace_id.as_str())
+    );
+    let prompt = &f.sends_to(&review.chat_session_id)[0].0;
+    assert!(
+        prompt.contains(&format!("/tmp/wt/{}", worker.workspace_id)),
+        "{prompt}"
+    );
+    submit_report_with(&f.host, &review.chat_session_id, changes_requested()).unwrap();
+    let fix = resume_run_with(&f.host, fix_input(&worker)).await.unwrap();
+    assert_eq!(fix.workspace_id, worker.workspace_id);
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::RestoreWorkspace { .. })),
+        1,
+        "the review restored it; the fix round found it active"
+    );
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_review_whose_branch_was_deleted_is_refused_and_keeps_the_task_attached() {
+    let f = fx();
+    let (task, worker, branch, _base) = archived_with_a_real_branch(&f).await;
+    git(f._dir.path(), &["branch", "-D", &branch]).await;
+    let runs_before = f.run_count();
     let err = spawn_review_with(
         &f.host,
         SpawnReviewInput {
@@ -2247,8 +2781,46 @@ async fn a_review_of_an_archived_workspace_releases_it_and_asks_for_an_implement
     )
     .await
     .unwrap_err();
-    assert_eq!(err.code, codes::NO_WORKSPACE);
-    assert_eq!(f.task_now(&task.id).workspace_id, None);
+    assert_eq!(err.code, codes::WORKSPACE_UNRECOVERABLE);
+    assert!(
+        err.message.contains("the review for task") && err.message.contains(&branch),
+        "{err}"
+    );
+    assert_eq!(f.run_count(), runs_before);
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(worker.workspace_id.as_str())
+    );
+    assert_eq!(
+        workspace_row(&f, &worker.workspace_id).status,
+        WorkspaceStatus::Archived
+    );
+}
+
+#[tokio::test]
+async fn a_review_that_cannot_start_restores_nothing() {
+    let f = fx();
+    let (task, worker) = f.spawned("t").await;
+    // The worker has not reported: a review waits for it.
+    archive_workspace(&f, &worker.workspace_id);
+    spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::RestoreWorkspace { .. })),
+        0
+    );
+    assert_eq!(
+        workspace_row(&f, &worker.workspace_id).status,
+        WorkspaceStatus::Archived
+    );
 }
 
 #[tokio::test]
@@ -2542,18 +3114,6 @@ fn remote_control_launches_resolve_their_level_through_the_ceiling() {
     ] {
         assert!(rest.contains(consumer), "missing {consumer}");
     }
-}
-
-#[test]
-fn only_a_workspace_that_is_gone_is_released() {
-    assert!(releases_workspace(&OrchestratorError::new(
-        codes::NO_WORKSPACE,
-        "gone"
-    )));
-    assert!(!releases_workspace(&OrchestratorError::new(
-        "db",
-        "disk I/O error"
-    )));
 }
 
 // ----- review groups (T11) -----

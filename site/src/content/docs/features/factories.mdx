@@ -155,7 +155,7 @@ When the lead starts a worker on a task, Claudette:
 3. Creates a workspace named `<factory>-<task>`, for example `login-factory-add-login`, and runs the repository's setup script. Workspace names allow only letters, digits and hyphens. A repository that requires [inputs](/claudette/features/required-inputs/) cannot get worker workspaces yet.
 4. Sends the brief as the first message, with the role's backend, model, effort and permission.
 
-If a step fails, the run is recorded as failed with the reason, its claims are released, and the lead is told. Anything already created (a workspace or a session) is left for you to inspect. If an earlier run already created the task's workspace, a retry reuses it with a new session instead of creating another. If that workspace was archived or deleted, and nothing is running on the task, the task gets a fresh workspace.
+If a step fails, the run is recorded as failed with the reason, its claims are released, and the lead is told. Anything already created (a workspace or a session) is left for you to inspect. If an earlier run already created the task's workspace, a retry reuses it with a new session instead of creating another. If that workspace was archived, it is restored first: the same workspace on the same branch. This is the one rule for implement runs, fix rounds and reviews, and a run that could not start anyway (wrong stage, paused factory, worker limit, budget) restores nothing. A task gets a fresh workspace from the base branch only when it has none. That is also how to start a task over when its workspace cannot be restored: delete the workspace, and the task's next implement run gets a fresh one.
 
 ### Reviews
 
@@ -163,7 +163,7 @@ A reviewer always gets a **new** session tab in the worker's workspace, named af
 
 ### Fix rounds
 
-When a review requests changes, the lead starts a fix round on the worker's run with the blocking findings. If the worker's session is still open and idle, the findings go into that session. Otherwise a new `Fix · <task>` session in the same workspace gets the resume brief with the findings. If the workspace was archived or deleted, the fix round starts in a fresh workspace with the resume brief. The fix round keeps the worker's backend and model, and the card moves back to In flight.
+When a review requests changes, the lead starts a fix round on the worker's run with the blocking findings. If the worker's session is still open and idle, the findings go into that session. Otherwise a new `Fix · <task>` session in the same workspace gets the resume brief with the findings. If the workspace was archived, the fix round restores it first (the same workspace on the same branch, without running the setup script again) and a new session there gets the resume brief. A worktree that was still on disk, because it had uncommitted or untracked files when it was archived, is taken back as it is. If the workspace cannot be restored, because it or its branch was deleted or something else is where its worktree goes, the fix round is refused with `workspace_unrecoverable` and nothing is started from the base branch; the message says whether the earlier work is lost and names the workspace to delete to start over. A review or an implement run of a task whose workspace was archived restores it, or is refused, in the same way. The fix round keeps the worker's backend and model, and the card moves back to In flight.
 
 ### Reports and the reminder
 

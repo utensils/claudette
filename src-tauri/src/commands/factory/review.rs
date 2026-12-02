@@ -41,10 +41,10 @@ use claudette::model::{Factory, FactoryRun, FactoryTask, RecipeAgent, RoleKind, 
 use super::host::BackendCheck;
 use super::host::{Host, TauriHost};
 use super::orchestrator::{
-    OrchResult, OrchestratorError, SpawnedRun, SpawningGuard, base_branch, case_insensitive_paths,
-    codes, db_ok, deadline, fail_spawn, open, permission_for, plan_spawning_by, render,
-    repository_not_found, resolve, reusable_workspace, send_checked, send_spec, start_and_send,
-    task_of,
+    OrchResult, OrchestratorError, SpawnedRun, SpawningGuard, WorkWorkspace, after_restore,
+    base_branch, case_insensitive_paths, codes, db_ok, deadline, fail_spawn, open, permission_for,
+    plan_spawning_by, render, repository_not_found, resolve, restored, send_checked, send_spec,
+    start_and_send, task_of, work_workspace,
 };
 use super::wake;
 
@@ -208,21 +208,10 @@ pub(crate) async fn spawn_review_with(
     host: &Host,
     input: SpawnReviewInput,
 ) -> OrchResult<Vec<SpawnedRun>> {
-    let (factory, task, role, workspace, repo) = {
+    let (factory, task, role, repo) = {
         let db = open(host)?;
         let factory = fstate::get_factory(&db, &input.factory_id)?;
         let task = task_of(&db, &factory, &input.task_id)?;
-        // A workspace that was archived or deleted has nothing to review; it
-        // is released so an implement run can start the task again.
-        let workspace = reusable_workspace(&db, &task)?.ok_or_else(|| {
-            OrchestratorError::new(
-                codes::NO_WORKSPACE,
-                format!(
-                    "task {} has no usable workspace to review; start an implement run",
-                    task.id
-                ),
-            )
-        })?;
         let role = resolve(
             &factory,
             &review_role_id(&factory, input.role_id.as_deref())?,
@@ -230,20 +219,61 @@ pub(crate) async fn spawn_review_with(
         )?;
         let repo = db_ok(db.get_repository(&factory.repository_id))?
             .ok_or_else(|| repository_not_found(&factory.repository_id))?;
-        (factory, task, role, workspace, repo)
+        (factory, task, role, repo)
     };
+    let ws_id = task.workspace_id.clone().ok_or_else(|| {
+        OrchestratorError::new(
+            codes::NO_WORKSPACE,
+            format!(
+                "task {} has no workspace to review; start an implement run",
+                task.id
+            ),
+        )
+    })?;
+    // A review needs the worker's code as much as a fix round does (D41):
+    // an archived workspace is restored, never released.
+    let (found, restore_lock) = work_workspace(host, &task, &ws_id, "review").await?;
     let mut vars = PromptVars::for_task(&factory, &task);
     vars.risks = input.risks.clone();
     vars.decided = input.decided.clone();
-    vars.worktree_path = workspace.worktree_path.clone().unwrap_or_default();
-    vars.branch = workspace.branch_name.clone();
+    vars.worktree_path = found.row().worktree_path.clone().unwrap_or_default();
+    vars.branch = found.row().branch_name.clone();
     vars.base_branch = base_branch(&repo).await;
     let skills = host.skills(Path::new(&repo.path));
-    let mut prompt = render(&role, &vars, &skills)?;
+    // Rendered now to refuse a bad prompt before anything is restored.
+    render(&role, &vars, &skills)?;
+    if matches!(found, WorkWorkspace::Archived(_)) {
+        // What would refuse the round anyway, read first: nothing is
+        // restored for a review that cannot start.
+        let db = open(host)?;
+        if groups::review_in_progress(&db, &factory.id, &task.id)? {
+            return Err(review_in_progress(&task.id));
+        }
+        groups::ensure_review_can_start(&db, &task)?;
+    }
+    let (workspace, was_restored) = restored(host, &task, found, "review").await?;
+    drop(restore_lock);
+    vars.worktree_path = workspace.worktree_path.clone().unwrap_or_default();
+    vars.branch = workspace.branch_name.clone();
+    let noted = after_restore(was_restored, &workspace);
+    let mut prompt = render(&role, &vars, &skills).map_err(&noted)?;
     if let Some(pr) = pr_line(&task) {
         prompt.push_str(&pr);
     }
+    review_in(host, factory, task, role, &workspace, prompt)
+        .await
+        .map_err(&noted)
+}
 
+/// Start the review round for `task` in its usable `workspace`.
+async fn review_in(
+    host: &Host,
+    factory: Factory,
+    task: FactoryTask,
+    role: ResolvedRole,
+    workspace: &Workspace,
+    prompt: String,
+) -> OrchResult<Vec<SpawnedRun>> {
     let agents = reviewers(&role);
     let grouped = agents.len() > 1;
     // D35: one review round per task, a group or a single reviewer.
@@ -685,20 +715,24 @@ async fn merge_prompt(
     role: &ResolvedRole,
     merge_run: &FactoryRun,
 ) -> OrchResult<(Workspace, String)> {
-    let (factory, task, workspace, repo) = {
+    let (factory, task, repo) = {
         let db = open(host)?;
         let factory = fstate::get_factory(&db, &group.factory_id)?;
         let task = task_of(&db, &factory, group.task_id.as_deref().unwrap_or_default())?;
-        let workspace = reusable_workspace(&db, &task)?.ok_or_else(|| {
-            OrchestratorError::new(
-                codes::NO_WORKSPACE,
-                format!("task {} has no usable workspace", task.id),
-            )
-        })?;
         let repo = db_ok(db.get_repository(&factory.repository_id))?
             .ok_or_else(|| repository_not_found(&factory.repository_id))?;
-        (factory, task, workspace, repo)
+        (factory, task, repo)
     };
+    let ws_id = task.workspace_id.clone().ok_or_else(|| {
+        OrchestratorError::new(
+            codes::NO_WORKSPACE,
+            format!("task {} has no usable workspace", task.id),
+        )
+    })?;
+    // Archived while the reviewers ran: restored, never released (D41).
+    let (found, restore_lock) = work_workspace(host, &task, &ws_id, "merge review").await?;
+    let (workspace, _) = restored(host, &task, found, "merge review").await?;
+    drop(restore_lock);
     let mut vars = PromptVars::for_task(&factory, &task);
     vars.worktree_path = workspace.worktree_path.clone().unwrap_or_default();
     vars.branch = workspace.branch_name.clone();
