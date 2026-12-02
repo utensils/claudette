@@ -146,13 +146,17 @@ impl Database {
     }
 
     /// Close an open run, or correct one the host marked `lost` while its
-    /// launcher was in fact still alive. `status` must be a launcher-final
-    /// status; the caller validates that before reaching storage. Runs the
-    /// launcher already finished are never changed.
+    /// launcher was in fact still alive. Only a run registered under
+    /// `observer_id` (this app run) can be corrected: a run lost because its
+    /// app run ended had a credential that died with it, so no launcher can
+    /// legitimately report it now. `status` must be a launcher-final status;
+    /// the caller validates that before reaching storage. Runs the launcher
+    /// already finished are never changed.
     pub fn finish_child_run(
         &self,
         session_id: &str,
         id: &str,
+        observer_id: &str,
         status: ChildRunStatus,
         exit_code: Option<i32>,
     ) -> rusqlite::Result<ChildRunWrite> {
@@ -163,9 +167,11 @@ impl Database {
             .query_row(
                 &format!(
                     "UPDATE child_runs SET status=?3, exit_code=?4, updated_at=?5, finished_at=?5
-                     WHERE id=?1 AND session_id=?2 AND status IN ('running','lost') RETURNING {COLUMNS}"
+                     WHERE id=?1 AND session_id=?2
+                       AND (status='running' OR (status='lost' AND observer_id=?6))
+                     RETURNING {COLUMNS}"
                 ),
-                params![id, session_id, status.as_str(), exit_code, now],
+                params![id, session_id, status.as_str(), exit_code, now, observer_id],
                 read,
             )
             .optional()?;
@@ -236,14 +242,6 @@ impl Database {
     pub fn child_run_ids(&self) -> rusqlite::Result<Vec<String>> {
         let mut stmt = self.conn.prepare("SELECT id FROM child_runs")?;
         stmt.query_map([], |r| r.get(0))?.collect()
-    }
-
-    /// Run ids of one chat, for removing its logs.
-    pub fn child_run_ids_for_session(&self, session_id: &str) -> rusqlite::Result<Vec<String>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id FROM child_runs WHERE session_id=?1")?;
-        stmt.query_map([session_id], |r| r.get(0))?.collect()
     }
 
     /// `<data dir>/child-runs` for this database file; `None` in memory.
@@ -323,7 +321,13 @@ mod tests {
         let session = db.default_session_id_for_workspace("w1").unwrap().unwrap();
         insert(&db, "r1", &session);
         let ChildRunWrite::Changed(done) = db
-            .finish_child_run(&session, "r1", ChildRunStatus::Completed, Some(0))
+            .finish_child_run(
+                &session,
+                "r1",
+                "app-run",
+                ChildRunStatus::Completed,
+                Some(0),
+            )
             .unwrap()
         else {
             panic!("open run must finish");
@@ -347,7 +351,7 @@ mod tests {
             ChildRunWrite::NotFound
         );
         assert_eq!(
-            db.finish_child_run(&other, "r1", ChildRunStatus::Completed, Some(0))
+            db.finish_child_run(&other, "r1", "app-run", ChildRunStatus::Completed, Some(0))
                 .unwrap(),
             ChildRunWrite::NotFound
         );

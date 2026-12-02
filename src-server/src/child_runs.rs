@@ -8,8 +8,8 @@
 //! desktop's `remote_host` does. It does not mark runs `lost`; the desktop
 //! instance that owns them does that.
 
-use claudette::child_run::remote::{row_for_remote, rows_for_remote};
-use claudette::db::{ChildRunWrite, Database};
+use claudette::child_run::remote;
+use claudette::db::Database;
 use serde_json::{Value, json};
 
 use crate::ws::ServerState;
@@ -18,8 +18,7 @@ const EVENT: &str = "child-run-updated";
 
 pub(crate) fn list(state: &ServerState, session_id: &str) -> Result<Value, String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    let rows = db.list_child_runs(session_id).map_err(|e| e.to_string())?;
-    Ok(rows_for_remote(&rows))
+    remote::list(&db, session_id).map_err(|e| e.to_string())
 }
 
 /// Ask a run's launcher to stop. Scoped to the chat the client names, like
@@ -30,15 +29,8 @@ pub(crate) fn request_stop(
     id: &str,
 ) -> Result<Value, String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    match db
-        .request_child_run_stop_in_session(session_id, id)
-        .map_err(|e| e.to_string())?
-    {
-        ChildRunWrite::Changed(row) => {
-            state.emit(json!({ "event": EVENT, "payload": row_for_remote(&row) }));
-            Ok(Value::Null)
-        }
-        ChildRunWrite::Unchanged(_) => Ok(Value::Null),
-        ChildRunWrite::NotFound => Err("Unknown child run".into()),
+    if let Some(row) = remote::request_stop(&db, session_id, id)? {
+        state.emit(json!({ "event": EVENT, "payload": remote::row_for_remote(&row) }));
     }
+    Ok(Value::Null)
 }

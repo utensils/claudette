@@ -395,6 +395,28 @@ fn child_run_late_finish_corrects_a_lost_run() {
     // `lost` itself is still not a status a launcher may send.
     let run = f.start(&f.session_a);
     assert!(f.finish(&f.session_a, &run.id, "lost").is_err());
+
+    // A run lost because an earlier app run ended stays lost: its launcher's
+    // credential died with that app run, so a report now can't be its own.
+    let earlier = f.start(&f.session_a);
+    f.db.conn()
+        .execute(
+            "UPDATE child_runs SET observer_id='earlier-app-run' WHERE id=?1",
+            [&earlier.id],
+        )
+        .unwrap();
+    f.db.mark_child_run_lost(&earlier.id).unwrap().unwrap();
+    assert_eq!(
+        f.finish(&f.session_a, &earlier.id, "completed").unwrap(),
+        None
+    );
+    assert_eq!(
+        f.db.get_child_run_in_session(&f.session_a, &earlier.id)
+            .unwrap()
+            .unwrap()
+            .status,
+        ChildRunStatus::Lost
+    );
 }
 
 #[test]

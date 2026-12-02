@@ -8,7 +8,11 @@
 
 use serde_json::Value;
 
+use crate::db::{ChildRunWrite, Database};
 use crate::model::ChildRun;
+
+/// Error for a stop request naming a run that is not in the client's chat.
+pub const ERR_UNKNOWN_RUN: &str = "Unknown child run";
 
 /// Shown instead of a command whose program name can't be parsed.
 pub const UNKNOWN_PROGRAM: &str = "…";
@@ -106,6 +110,26 @@ pub fn row_for_remote(row: &ChildRun) -> Value {
     value
 }
 
+/// `list_child_runs` for a paired client: one chat's runs, redacted. The
+/// caller reconciles lost runs first if it owns them.
+pub fn list(db: &Database, session_id: &str) -> rusqlite::Result<Value> {
+    Ok(rows_for_remote(&db.list_child_runs(session_id)?))
+}
+
+/// `request_child_run_stop` for a paired client, which names the chat it
+/// controls (as with `stop_agent`): a run in any other chat is unknown.
+/// `Some(row)` when the row changed and should be broadcast.
+pub fn request_stop(db: &Database, session_id: &str, id: &str) -> Result<Option<ChildRun>, String> {
+    match db
+        .request_child_run_stop_in_session(session_id, id)
+        .map_err(|e| e.to_string())?
+    {
+        ChildRunWrite::Changed(row) => Ok(Some(row)),
+        ChildRunWrite::Unchanged(_) => Ok(None),
+        ChildRunWrite::NotFound => Err(ERR_UNKNOWN_RUN.into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +210,39 @@ mod tests {
         assert_eq!(runs[1]["command"], UNKNOWN_PROGRAM);
         assert!(!runs.to_string().contains("s3cret"));
         assert!(!runs.to_string().contains("child-runs"));
+    }
+
+    #[test]
+    fn child_run_remote_list_and_stop_are_redacted_and_scoped_to_the_chat() {
+        let db = crate::db::test_support::setup_db_with_workspace();
+        let session = db.default_session_id_for_workspace("w1").unwrap().unwrap();
+        let other = db.create_chat_session("w1").unwrap().id;
+        db.insert_child_run(&crate::db::NewChildRun {
+            id: "r1",
+            session_id: &session,
+            observer_id: "app-run",
+            name: Some("review"),
+            command: "/usr/local/bin/claude -p --api-key=s3cret",
+            harness: Some("claude"),
+            pid: 4242,
+            log_path: "/data/child-runs/r1.log",
+        })
+        .unwrap();
+
+        let rows = list(&db, &session).unwrap();
+        assert_eq!(rows[0]["id"], "r1");
+        assert_eq!(rows[0]["command"], "claude");
+        assert!(rows[0].get("log_path").is_none());
+        assert!(!rows.to_string().contains("s3cret"));
+        assert_eq!(list(&db, &other).unwrap(), json!([]));
+
+        assert_eq!(
+            request_stop(&db, &other, "r1"),
+            Err(ERR_UNKNOWN_RUN.to_string())
+        );
+        assert!(!db.list_child_runs(&session).unwrap()[0].stop_requested);
+        let changed = request_stop(&db, &session, "r1").unwrap().unwrap();
+        assert!(changed.stop_requested);
+        assert_eq!(request_stop(&db, &session, "r1"), Ok(None));
     }
 }
