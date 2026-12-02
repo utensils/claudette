@@ -351,3 +351,70 @@ fn child_run_param_errors_never_echo_values() {
     let err = parse_params::<PollParams>(&json!({ "id": "x" })).unwrap_err();
     assert!(err.contains("child_auth"), "{err}");
 }
+
+#[test]
+fn child_run_never_stores_or_returns_its_own_credential() {
+    let f = Fixture::new();
+    let auth = f.auth(&f.session_a);
+    let mut params = f.start_params(&f.session_a);
+    params.command = format!("env CLAUDETTE_CHILD_AUTH={auth} claude -p 'use {auth}'");
+    params.name = Some(format!("run {auth}"));
+    params.harness = Some(auth.clone());
+    let (_, started) = f.host().start(&params).unwrap();
+    let update = UpdateParams {
+        child_auth: auth.clone(),
+        id: started.id.clone(),
+        summary: format!("token is {auth}"),
+    };
+    // `started` and `updated` are the payloads emitted as child-run-updated.
+    let updated = f.host().update(&update).unwrap().unwrap();
+    let stored = f.db.list_child_runs(&f.session_a).unwrap();
+    for json in [
+        serde_json::to_string(&started).unwrap(),
+        serde_json::to_string(&updated).unwrap(),
+        serde_json::to_string(&stored).unwrap(),
+    ] {
+        assert!(!json.contains(&auth), "{json}");
+    }
+    assert_eq!(
+        updated.command,
+        "env CLAUDETTE_CHILD_AUTH=<redacted> claude -p 'use <redacted>'"
+    );
+    assert_eq!(updated.name.as_deref(), Some("run <redacted>"));
+    assert_eq!(updated.summary.as_deref(), Some("token is <redacted>"));
+    // A 64-char credential no longer counts against the limit once redacted.
+    let mut long = f.start_params(&f.session_a);
+    long.command = format!("{}{auth}", "x".repeat(MAX_COMMAND_CHARS - REDACTED.len()));
+    assert!(f.host().start(&long).is_ok());
+}
+
+#[test]
+fn child_run_param_debug_redacts_the_credential() {
+    let f = Fixture::new();
+    let auth = f.auth(&f.session_a);
+    let start = f.start_params(&f.session_a);
+    let update = UpdateParams {
+        child_auth: auth.clone(),
+        id: "r".into(),
+        summary: "s".into(),
+    };
+    let finish = FinishParams {
+        child_auth: auth.clone(),
+        id: "r".into(),
+        status: "completed".into(),
+        exit_code: None,
+    };
+    let poll = PollParams {
+        child_auth: auth.clone(),
+        id: "r".into(),
+    };
+    for debug in [
+        format!("{start:?}"),
+        format!("{update:?}"),
+        format!("{finish:?}"),
+        format!("{poll:?}"),
+    ] {
+        assert!(!debug.contains(&auth), "{debug}");
+        assert!(debug.contains(REDACTED), "{debug}");
+    }
+}

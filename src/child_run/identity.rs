@@ -6,6 +6,7 @@
 //! life of the app, is never persisted, and never appears in logs, errors or
 //! `Debug` output.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -17,6 +18,9 @@ pub const ENV_CHAT_SESSION_ID: &str = "CLAUDETTE_CHAT_SESSION_ID";
 /// Deliberately free of KEY/SECRET/TOKEN: Codex's default shell env policy
 /// strips variables whose names contain those words.
 pub const ENV_CHILD_AUTH: &str = "CLAUDETTE_CHILD_AUTH";
+
+/// Replacement text for a redacted credential.
+pub const REDACTED: &str = "<redacted>";
 
 /// Credential bytes. 256 bits from the OS RNG, hex-encoded.
 const CREDENTIAL_BYTES: usize = 32;
@@ -113,6 +117,44 @@ fn toml_string(value: &str) -> String {
     } else {
         serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
     }
+}
+
+/// Remove credentials from free text: every exact occurrence of `secret`
+/// (when given), and the value of any `CLAUDETTE_CHILD_AUTH=` assignment,
+/// which also covers Codex's `shell_environment_policy.set.CLAUDETTE_CHILD_AUTH='…'`
+/// override. A quoted value runs to its closing quote; a bare one to the
+/// next whitespace.
+pub fn redact_child_auth_text<'a>(text: &'a str, secret: Option<&str>) -> Cow<'a, str> {
+    let marker = "CLAUDETTE_CHILD_AUTH=";
+    let secret = secret.filter(|s| !s.is_empty());
+    if !text.contains(marker) && !secret.is_some_and(|s| text.contains(s)) {
+        return Cow::Borrowed(text);
+    }
+    let mut text = match secret {
+        Some(secret) => text.replace(secret, REDACTED),
+        None => text.to_string(),
+    };
+    let mut from = 0;
+    while let Some(found) = text[from..].find(marker) {
+        let start = from + found + marker.len();
+        let rest = &text[start..];
+        let len = match rest.chars().next() {
+            Some(q @ ('\'' | '"')) => rest[1..].find(q).map_or(rest.len(), |end| end + 2),
+            _ => rest.find(char::is_whitespace).unwrap_or(rest.len()),
+        };
+        text.replace_range(start..start + len, REDACTED);
+        from = start + REDACTED.len();
+    }
+    Cow::Owned(text)
+}
+
+/// [`redact_child_auth_text`] over an argv, for process listings: the
+/// `-c shell_environment_policy.set.CLAUDETTE_CHILD_AUTH=…` value Codex is
+/// launched with, or an `env CLAUDETTE_CHILD_AUTH=…` prefix.
+pub fn redact_child_auth_args(argv: &[String]) -> Vec<String> {
+    argv.iter()
+        .map(|arg| redact_child_auth_text(arg, None).into_owned())
+        .collect()
 }
 
 #[derive(Default)]
@@ -307,6 +349,44 @@ mod tests {
         );
 
         assert!(codex_shell_env_config_args(None, None).is_empty());
+    }
+
+    #[test]
+    fn child_run_redacts_credentials_in_text_and_argv() {
+        let secret = "ab12cd34";
+        assert!(matches!(
+            redact_child_auth_text("plain text", Some(secret)),
+            Cow::Borrowed("plain text")
+        ));
+        assert_eq!(
+            redact_child_auth_text("echo ab12cd34 twice ab12cd34", Some(secret)),
+            "echo <redacted> twice <redacted>"
+        );
+        assert_eq!(
+            redact_child_auth_text(
+                "env CLAUDETTE_CHILD_AUTH=zzz9 CLAUDETTE_CHILD_AUTH=\"q q\" run",
+                None
+            ),
+            "env CLAUDETTE_CHILD_AUTH=<redacted> CLAUDETTE_CHILD_AUTH=<redacted> run"
+        );
+        // An empty secret redacts nothing extra.
+        assert_eq!(redact_child_auth_text("a", Some("")), "a");
+
+        let identity = ChildAuthRegistry::new().identity_for("chat-a");
+        let mut argv = vec!["codex".to_string()];
+        argv.extend(codex_shell_env_config_args(Some(&identity), None));
+        argv.push("app-server".into());
+        let redacted = redact_child_auth_args(&argv);
+        assert!(redacted.iter().all(|a| !a.contains(identity.child_auth())));
+        assert!(
+            redacted.contains(
+                &"shell_environment_policy.set.CLAUDETTE_CHILD_AUTH=<redacted>".to_string()
+            )
+        );
+        assert!(redacted.contains(
+            &"shell_environment_policy.set.CLAUDETTE_CHAT_SESSION_ID='chat-a'".to_string()
+        ));
+        assert_eq!(redacted.len(), argv.len());
     }
 
     #[test]
