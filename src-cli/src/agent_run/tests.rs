@@ -390,6 +390,7 @@ fn agent_run_copy_keeps_passing_output_through_when_the_log_fails() {
         std::io::Cursor::new(input.clone()),
         sink.clone(),
         Arc::clone(&log),
+        None,
     )
     .handle
     .join()
@@ -406,11 +407,114 @@ fn agent_run_copy_writes_every_chunk_to_the_log() {
     let log = Arc::new(Mutex::new(Some(TailLog::create(&path, 1 << 20).unwrap())));
     let input: Vec<u8> = (0..150_000u32).map(|i| (i % 253) as u8).collect();
     let sink = Shared::default();
-    spawn_copy(std::io::Cursor::new(input.clone()), sink.clone(), log)
+    spawn_copy(std::io::Cursor::new(input.clone()), sink.clone(), log, None)
         .handle
         .join()
         .unwrap();
     assert_eq!(*sink.0.lock().unwrap(), input);
     assert_eq!(std::fs::read(&path).unwrap(), input);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn agent_run_does_not_forward_a_terminal_ctrl_c_twice() {
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    const SIGHUP: i32 = 1;
+    // In the terminal's foreground group, Ctrl+C already reached the child.
+    assert!(!platform::should_forward(SIGINT, true));
+    // A SIGINT sent any other way is passed on.
+    assert!(platform::should_forward(SIGINT, false));
+    for sig in [SIGTERM, SIGHUP] {
+        assert!(platform::should_forward(sig, true));
+        assert!(platform::should_forward(sig, false));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_run_sigint_constant_matches_libc() {
+    assert_eq!(libc::SIGINT, 2);
+}
+
+#[test]
+fn agent_run_stop_skips_pids_reused_during_the_grace() {
+    use platform::{same_process, survivors};
+    assert!(same_process(Some(1000), Some(1000)));
+    assert!(!same_process(Some(1000), Some(2000)), "reused pid");
+    assert!(!same_process(Some(1000), None), "gone");
+    // Without a snapshot time there is nothing to compare: keep the old
+    // behaviour (signal it if alive).
+    assert!(same_process(None, Some(5)));
+    assert!(same_process(None, None));
+
+    let tree = [
+        (10, Some(1_000)), // still the same process
+        (11, Some(1_000)), // pid reused by a newer process
+        (12, Some(1_000)), // exited
+        (13, None),        // start time unknown at snapshot
+        (14, Some(1_000)), // start time no longer readable
+    ];
+    let alive = |pid: u32| pid != 12;
+    let start_of = |pid: u32| match pid {
+        10 => Some(1_000),
+        11 => Some(9_999),
+        13 => Some(7),
+        _ => None,
+    };
+    assert_eq!(survivors(&tree, alive, start_of), vec![10, 13]);
+}
+
+#[test]
+fn agent_run_copy_writes_output_before_summarizing_it() {
+    let summarizer = Arc::new(Mutex::new(summary::Summarizer::new(None)));
+    // Hold the summarizer: a copy that parsed before writing would stall
+    // here with nothing delivered.
+    let held = summarizer.lock().unwrap();
+    let sink = Shared::default();
+    let log = Arc::new(Mutex::new(None));
+    let copy = spawn_copy(
+        std::io::Cursor::new(b"{\"type\":\"turn.started\"}\n".to_vec()),
+        sink.clone(),
+        log,
+        Some(Arc::clone(&summarizer)),
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while sink.0.lock().unwrap().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "output waited on the summarizer"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(held);
+    copy.handle.join().unwrap();
+    assert_eq!(*sink.0.lock().unwrap(), b"{\"type\":\"turn.started\"}\n");
+}
+
+#[test]
+fn agent_run_summary_redacts_the_credential_before_any_truncation() {
+    let auth = "f00dfeed".repeat(8);
+    // The credential starts just before char 400, where a pre-redaction
+    // cap would cut it and leave a prefix no exact-match scrub finds.
+    for secret in [auth.clone(), format!("CLAUDETTE_CHILD_AUTH={auth}")] {
+        let text = format!("{}{secret} trailing", "y".repeat(390));
+        let line = json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "session_id": "s",
+            "result": text,
+        });
+        let mut s = summary::Summarizer::new(None);
+        s.push(format!("{line}\n").as_bytes());
+        let summary = s.summary().expect("result summary");
+        let sent = update_params(&auth, "r", &summary);
+        let sent = sent["summary"].as_str().unwrap();
+        assert!(
+            !sent.contains(&auth[..8]),
+            "credential prefix leaked: {sent}"
+        );
+        assert!(sent.chars().count() <= MAX_SUMMARY_CHARS);
+    }
 }

@@ -14,6 +14,13 @@ pub(super) fn list_all() -> io::Result<Vec<ProcessInfo>> {
     Ok(pids.into_iter().filter_map(bsd_info).collect())
 }
 
+/// Start time of one process, from the same `proc_pidinfo` record as
+/// [`list_all`].
+pub(super) fn start_time_ms(pid: u32) -> Option<u64> {
+    let pid = libc::pid_t::try_from(pid).ok()?;
+    bsd_info(pid)?.started_at_ms
+}
+
 fn list_pids() -> io::Result<Vec<libc::pid_t>> {
     // SAFETY: a null buffer asks only for the current count.
     let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };

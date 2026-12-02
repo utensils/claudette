@@ -1,0 +1,11 @@
+{"type":"thread.started","thread_id":"01a238f6-0000-0000-0000-000000000000"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll run `ls`."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'API_KEY=sk-secret ls -la /tmp'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'API_KEY=sk-secret ls -la /tmp'","aggregated_output":"a\nb\n","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"reasoning","text":"thinking"}}
+{"type":"item.completed","item":{"id":"item_3","type":"file_change","changes":[{"path":"/work/repo/src/foo.rs","kind":"update"},{"path":"/work/repo/src/bar.rs","kind":"add"}],"status":"completed"}}
+{"type":"item.started","item":{"id":"item_4","type":"mcp_tool_call","server":"github","tool":"get_issue","arguments":{"n":1},"result":null,"error":null,"status":"in_progress"}}
+{"type":"item.updated","item":{"id":"item_5","type":"todo_list","items":[{"text":"x","completed":false}]}}
+{"type":"item.completed","item":{"id":"item_6","type":"agent_message","text":"ok\nmore detail"}}
+{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}

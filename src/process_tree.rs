@@ -121,6 +121,33 @@ pub fn descendants(root_pid: u32) -> std::io::Result<Vec<ProcessInfo>> {
     }
 }
 
+/// Start time of one process in milliseconds since the Unix epoch, or
+/// `None` when it is not running, not inspectable, or the OS is
+/// unsupported. Comparable with [`ProcessInfo::started_at_ms`] from
+/// [`descendants`]: the same pid with a different start time is a different
+/// process (the pid was reused).
+pub fn start_time_ms(pid: u32) -> Option<u64> {
+    if pid == 0 {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::start_time_ms(pid)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::start_time_ms(pid)
+    }
+    #[cfg(windows)]
+    {
+        windows::start_time_ms(pid)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        None
+    }
+}
+
 /// Select the subtree under `root_pid` from a full process list. `start_of`
 /// supplies a process's start time (lazily, so Windows only opens the
 /// processes it visits). Returned entries carry `started_at_ms` from
@@ -277,6 +304,33 @@ mod tests {
         let all = vec![p(10, 1, None), p(11, 10, None)];
         let got = walk(10, &all, |p| Some(u64::from(p.pid) * 1000));
         assert_eq!(got[0].started_at_ms, Some(11_000));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn start_time_matches_descendants_and_is_none_once_gone() {
+        let mut child = crate::process::std_command("sh")
+            .args(["-c", "sleep 30 & wait"])
+            .spawn()
+            .expect("spawn sh");
+        let root = child.id();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let sleep = loop {
+            let found = descendants(root).expect("descendants");
+            if let Some(s) = found.into_iter().find(|p| p.name == "sleep") {
+                break s;
+            }
+            assert!(std::time::Instant::now() < deadline, "no sleep child");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert!(sleep.started_at_ms.is_some());
+        assert_eq!(start_time_ms(sleep.pid), sleep.started_at_ms);
+        assert!(start_time_ms(root).is_some());
+        unsafe { libc::kill(sleep.pid as libc::pid_t, libc::SIGKILL) };
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(start_time_ms(root), None);
+        assert_eq!(start_time_ms(0), None);
     }
 
     #[test]

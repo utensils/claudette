@@ -16,9 +16,14 @@
 //! its pid dies, and only the launcher can still finish the run after the
 //! child exits. The credential is sent to the GUI only; it is never printed,
 //! logged or put in a `Debug` value.
+//!
+//! When the command's stdout is Claude Code stream-json or Codex
+//! `exec --json`, the launcher also derives a short progress summary from
+//! a copy of it (see `summary`) and sends it as `child_run.update`.
 
 mod platform;
 mod resolve;
+mod summary;
 mod tail_log;
 mod text;
 
@@ -41,6 +46,7 @@ use tokio::time::Instant;
 
 use crate::discovery::{self, AppInfo};
 use crate::ipc;
+use summary::{Summarizer, Throttle};
 use tail_log::TailLog;
 
 /// Set on the wrapped command: the id of its run, which `agent report`
@@ -61,6 +67,9 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 /// inherited the pipes can hold them open indefinitely. A thread that is
 /// still delivering bytes is always waited for.
 const DRAIN_IDLE_GRACE: Duration = Duration::from_secs(1);
+/// How often the summary sender looks for a changed summary. The
+/// interval between sends is [`summary::MIN_UPDATE_INTERVAL`].
+const SUMMARY_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 /// How often the drain and the stop path re-check their condition.
 const CHECK_INTERVAL: Duration = Duration::from_millis(10);
 
@@ -232,10 +241,13 @@ async fn degrade(argv: &[String]) -> i32 {
             Ok(child) => child,
             Err(e) => return report_spawn_failure(&argv[0], &e),
         };
+        // Killing the launcher must not orphan the command.
+        let contain = platform::Containment::contain(&child);
         let mut wait = tokio::task::spawn_blocking(move || child.wait());
         loop {
             tokio::select! {
                 res = &mut wait => {
+                    contain.release();
                     return match res {
                         Ok(Ok(status)) => platform::exit_code(status),
                         _ => 1,
@@ -269,18 +281,33 @@ async fn tracked(info: &AppInfo, identity: &Identity, started: &Started, argv: &
         }
     };
     let child_pid = child.id();
+    // Windows: a kill-on-close job, so killing the launcher takes the
+    // child's tree with it. Unix: nothing (shared process group).
+    let contain = platform::Containment::contain(&child);
 
     // The log is best effort: passthrough never depends on it.
     let log = Arc::new(Mutex::new(
         TailLog::create(Path::new(&started.log_path), LOG_CAP_BYTES).ok(),
     ));
     let mut copies = Vec::new();
+    let summarizer = Arc::new(Mutex::new(Summarizer::new(std::env::current_dir().ok())));
     if let Some(out) = child.stdout.take() {
-        copies.push(spawn_copy(out, std::io::stdout(), Arc::clone(&log)));
+        copies.push(spawn_copy(
+            out,
+            std::io::stdout(),
+            Arc::clone(&log),
+            Some(Arc::clone(&summarizer)),
+        ));
     }
     if let Some(err) = child.stderr.take() {
-        copies.push(spawn_copy(err, std::io::stderr(), Arc::clone(&log)));
+        copies.push(spawn_copy(err, std::io::stderr(), Arc::clone(&log), None));
     }
+    let summaries = SummarySender::spawn(
+        info.clone(),
+        identity.child_auth.clone(),
+        started.id.clone(),
+        Arc::clone(&summarizer),
+    );
 
     let mut wait = tokio::task::spawn_blocking(move || child.wait());
     // Polling runs on its own task: a GUI that is slow to answer must not
@@ -299,8 +326,10 @@ async fn tracked(info: &AppInfo, identity: &Identity, started: &Started, argv: &
         tokio::select! {
             res = &mut wait => break res,
             _ = &mut stop_watch, if stop.is_none() => {
-                let begun = tokio::task::spawn_blocking(move || platform::Stop::begin(child_pid))
-                    .await;
+                let contain = contain.clone();
+                let begun =
+                    tokio::task::spawn_blocking(move || platform::Stop::begin(child_pid, &contain))
+                        .await;
                 if let Ok(begun) = begun {
                     stop = Some((begun, Instant::now() + STOP_GRACE));
                 }
@@ -329,6 +358,8 @@ async fn tracked(info: &AppInfo, identity: &Identity, started: &Started, argv: &
             tokio::time::sleep(CHECK_INTERVAL).await;
         }
         s.kill_survivors(false);
+    } else {
+        contain.release();
     }
 
     drain(copies).await;
@@ -337,6 +368,9 @@ async fn tracked(info: &AppInfo, identity: &Identity, started: &Started, argv: &
     {
         let _ = log.flush();
     }
+    // The final answer usually lands just before exit: send it before
+    // `finish`, since the GUI ignores updates to a finished run.
+    summaries.finish(&summarizer).await;
     finish(
         info,
         identity,
@@ -363,6 +397,98 @@ async fn watch_for_stop(info: AppInfo, child_auth: String, run_id: String) {
         tokio::time::sleep(POLL_INTERVAL).await;
         if stop_requested(&info, &identity, &run_id).await {
             return;
+        }
+    }
+}
+
+/// Sends the summary as `child_run.update` while the run goes, at most once
+/// per [`summary::MIN_UPDATE_INTERVAL`], on its own task so a slow GUI never
+/// holds up the output or the run.
+struct SummarySender {
+    task: tokio::task::JoinHandle<()>,
+    shutdown: tokio::sync::oneshot::Sender<()>,
+    shared: Arc<SenderShared>,
+}
+
+struct SenderShared {
+    info: AppInfo,
+    identity: Identity,
+    run_id: String,
+    throttle: Mutex<Throttle>,
+    /// Set once an update failed or timed out: the final update is then
+    /// skipped, so a hung GUI costs at most one more bounded call
+    /// (`finish`) at exit.
+    unresponsive: AtomicBool,
+}
+
+impl SenderShared {
+    async fn send(&self, summary: String) {
+        let params = update_params(&self.identity.child_auth, &self.run_id, &summary);
+        if call(&self.info, "child_run.update", params).await.is_err() {
+            self.unresponsive.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+impl SummarySender {
+    fn spawn(
+        info: AppInfo,
+        child_auth: String,
+        run_id: String,
+        summarizer: Arc<Mutex<Summarizer>>,
+    ) -> Self {
+        let shared = Arc::new(SenderShared {
+            info,
+            identity: Identity { child_auth },
+            run_id,
+            throttle: Mutex::new(Throttle::default()),
+            unresponsive: AtomicBool::new(false),
+        });
+        let (shutdown, mut stop) = tokio::sync::oneshot::channel::<()>();
+        let task_shared = Arc::clone(&shared);
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = &mut stop => return,
+                    () = tokio::time::sleep(SUMMARY_CHECK_INTERVAL) => {}
+                }
+                let current = summarizer.lock().ok().and_then(|s| s.summary());
+                let next = task_shared
+                    .throttle
+                    .lock()
+                    .ok()
+                    .and_then(|mut t| t.take(std::time::Instant::now(), current));
+                // Not cancellable once started: an update that reached the
+                // GUI after the final one would replace it.
+                if let Some(summary) = next {
+                    task_shared.send(summary).await;
+                }
+            }
+        });
+        Self {
+            task,
+            shutdown,
+            shared,
+        }
+    }
+
+    /// Stop the periodic sender (letting a call in flight complete), then
+    /// send the latest summary if it was never sent.
+    async fn finish(self, summarizer: &Mutex<Summarizer>) {
+        let _ = self.shutdown.send(());
+        let _ = self.task.await;
+        if self.shared.unresponsive.load(Ordering::SeqCst) {
+            return;
+        }
+        let current = summarizer.lock().ok().and_then(|s| s.summary());
+        let last = self
+            .shared
+            .throttle
+            .lock()
+            .ok()
+            .and_then(|mut t| t.take_final(current));
+        if let Some(summary) = last {
+            self.shared.send(summary).await;
         }
     }
 }
@@ -411,7 +537,15 @@ async fn drain(copies: Vec<Copy>) {
 /// to the shared log. On a write error to `dst` (the reader went away) the
 /// copy stops and `src` is dropped, so the child sees the same broken pipe
 /// it would have seen writing there directly.
-fn spawn_copy<R, W>(mut src: R, mut dst: W, log: Arc<Mutex<Option<TailLog>>>) -> Copy
+///
+/// With `summarizer`, each chunk is also fed to it, only after it was
+/// written out and flushed: the summary never delays or changes output.
+fn spawn_copy<R, W>(
+    mut src: R,
+    mut dst: W,
+    log: Arc<Mutex<Option<TailLog>>>,
+    summarizer: Option<Arc<Mutex<Summarizer>>>,
+) -> Copy
 where
     R: Read + Send + 'static,
     W: Write + Send + 'static,
@@ -423,7 +557,14 @@ where
         loop {
             flag.store(false, Ordering::SeqCst);
             let n = match src.read(&mut buf) {
-                Ok(0) => return,
+                Ok(0) => {
+                    if let Some(s) = &summarizer
+                        && let Ok(mut s) = s.lock()
+                    {
+                        s.finish();
+                    }
+                    return;
+                }
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => return,
@@ -439,6 +580,11 @@ where
             }
             if dst.write_all(chunk).and_then(|()| dst.flush()).is_err() {
                 return;
+            }
+            if let Some(s) = &summarizer
+                && let Ok(mut s) = s.lock()
+            {
+                s.push(chunk);
             }
         }
     });
