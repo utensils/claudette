@@ -30,7 +30,7 @@ use claudette::model::{
     RunStatus, SessionStatus,
 };
 
-use super::host::{FactoryRuntime, Host, SendSpec, TauriHost};
+use super::host::{FactoryRuntime, Host, RestoreError, SendSpec, TauriHost};
 use super::wake;
 
 // ----- errors -----
@@ -50,8 +50,12 @@ pub(crate) mod codes {
     pub const SEND_FAILED: &str = "send_failed";
     /// The session has no unsettled factory run.
     pub const NO_ACTIVE_RUN: &str = "no_active_run";
-    /// The task has no usable workspace (none, archived, or no worktree).
+    /// The task has no workspace attached, so there is nothing to review.
     pub const NO_WORKSPACE: &str = "no_workspace";
+    /// The task's workspace cannot be used and was not replaced (D41): it
+    /// is archived and its branch is gone or the restore failed, it has no
+    /// worktree, or a fix round's task has none. Any spawn kind.
+    pub const WORKSPACE_UNRECOVERABLE: &str = "workspace_unrecoverable";
     /// The run to resume is not settled yet.
     pub const PARENT_NOT_SETTLED: &str = "parent_not_settled";
     /// The agent's backend is not usable (not configured, disabled) and the
@@ -70,6 +74,7 @@ pub(crate) mod codes {
         SEND_FAILED,
         NO_ACTIVE_RUN,
         NO_WORKSPACE,
+        WORKSPACE_UNRECOVERABLE,
         PARENT_NOT_SETTLED,
         BACKEND_UNAVAILABLE,
         REVIEW_IN_PROGRESS,
@@ -379,56 +384,182 @@ pub(super) async fn send_checked(
         .map_err(|e| OrchestratorError::new(codes::SEND_FAILED, e))
 }
 
-/// A workspace that can take a session: active, with a worktree.
-pub(super) fn usable_workspace(
-    db: &Database,
-    workspace_id: &str,
-) -> OrchResult<claudette::model::Workspace> {
-    db_ok(db.list_workspaces())?
-        .into_iter()
-        .find(|w| w.id == workspace_id)
-        .filter(|w| {
-            w.status == claudette::model::WorkspaceStatus::Active && w.worktree_path.is_some()
-        })
-        .ok_or_else(|| {
-            OrchestratorError::new(
-                codes::NO_WORKSPACE,
-                format!("workspace {workspace_id} is missing, archived or has no worktree"),
-            )
-        })
+/// A task's attached workspace as a run finds it. One rule for every kind
+/// of run (D41): an attached workspace is used, restored if archived, or
+/// the run is refused. A fresh workspace from the base branch is only for
+/// a task with none attached, and nothing here detaches one: that happens
+/// when the owner deletes the workspace.
+pub(super) enum WorkWorkspace {
+    Usable(claudette::model::Workspace),
+    /// Archived: restored before the run starts.
+    Archived(claudette::model::Workspace),
 }
 
-/// The task's workspace if it can still be used. One that was archived or
-/// deleted is released (when nothing runs on the task) so the task can get
-/// a fresh workspace; `None` means "create one".
-pub(super) fn reusable_workspace(
-    db: &Database,
-    task: &FactoryTask,
-) -> OrchResult<Option<claudette::model::Workspace>> {
-    let Some(ws_id) = task.workspace_id.as_deref() else {
-        return Ok(None);
-    };
-    match usable_workspace(db, ws_id) {
-        Ok(ws) => Ok(Some(ws)),
-        // Only a workspace that is really gone is released; a failed read
-        // (`db`) must not detach a live one.
-        Err(e) if !releases_workspace(&e) => Err(e),
-        Err(_) => {
-            orch::release_unusable_workspace(db, &task.id)?;
-            tracing::info!(
-                target: "claudette::factory",
-                task_id = %task.id,
-                workspace_id = %ws_id,
-                "released a task's unusable workspace"
-            );
-            Ok(None)
-        }
+impl WorkWorkspace {
+    pub(super) fn row(&self) -> &claudette::model::Workspace {
+        let (Self::Usable(ws) | Self::Archived(ws)) = self;
+        ws
     }
 }
 
-/// Whether `usable_workspace`'s error means the workspace is gone.
-pub(super) fn releases_workspace(err: &OrchestratorError) -> bool {
-    err.code == codes::NO_WORKSPACE
+/// Held from the look at a task's workspace until it is restored. The
+/// second of two runs on one archived workspace waits and finds it usable.
+pub(super) type Restoring = tokio::sync::OwnedMutexGuard<()>;
+
+async fn restoring(host: &Host, workspace_id: &str) -> Restoring {
+    host.runtime().restore_lock(workspace_id).lock_owned().await
+}
+
+/// Refuse `what` ("fix round", "review", "implement run"), changing
+/// nothing. Says whether the earlier work is gone or only out of reach for
+/// now, and what lets the task start again from the base branch: the owner
+/// deleting the attached workspace `attached` (which clears the task's
+/// link), or nothing more when the task has none.
+pub(super) fn unrecoverable(
+    task: &FactoryTask,
+    what: &str,
+    why: &RestoreError,
+    attached: Option<&claudette::model::Workspace>,
+) -> OrchestratorError {
+    let (why, state) = match why {
+        RestoreError::Lost(why) => (why, "Its earlier work cannot be continued."),
+        RestoreError::Failed(why) => (
+            why,
+            "The workspace and its branch were left as they are: try again once the cause is \
+             cleared.",
+        ),
+    };
+    let start_over = match attached {
+        Some(ws) => format!(
+            "To start the task again from the base branch, without the earlier work, ask the \
+             owner to delete its workspace `{}`: the task then has none, and an implement run \
+             gets a fresh one.",
+            ws.name
+        ),
+        None => "An implement run for the task gets a fresh workspace from the base branch, \
+                 without the earlier work."
+            .to_string(),
+    };
+    OrchestratorError::new(
+        codes::WORKSPACE_UNRECOVERABLE,
+        format!(
+            "the {what} for task {} ({}) was not started: {why}. {state} {start_over}",
+            task.id, task.title
+        ),
+    )
+}
+
+/// What `plan_run` would refuse an implement or fix run for, apart from
+/// leases, read before a workspace is restored for it: the task's stage, a
+/// worker run still open on the task, and the spawn gate (status, worker
+/// limit, budget). A run that cannot be planned restores nothing.
+fn ensure_plannable(
+    host: &Host,
+    kind: RoleKind,
+    factory: &Factory,
+    task: &FactoryTask,
+) -> OrchResult<()> {
+    let db = open(host)?;
+    runs::stage_rule(kind, task)?;
+    if let Some(run) = orch::active_worker_run(&db, &task.id)? {
+        return Err(FactoryError::TaskHasActiveRun {
+            task_id: task.id.clone(),
+            run_id: run.id,
+        }
+        .into());
+    }
+    let gate = runs::can_spawn(&db, &factory.id)?;
+    if !gate.allowed {
+        return Err(FactoryError::SpawnRefused(gate).into());
+    }
+    Ok(())
+}
+
+/// A refusal that came after the task's workspace was restored says so:
+/// the restore is not undone.
+pub(super) fn after_restore(
+    restored: bool,
+    workspace: &claudette::model::Workspace,
+) -> impl Fn(OrchestratorError) -> OrchestratorError + '_ {
+    move |mut err| {
+        if restored {
+            err.message.push_str(&format!(
+                " (The task's archived workspace `{}` was restored first and stays active.)",
+                workspace.name
+            ));
+        }
+        err
+    }
+}
+
+/// The task's workspace `ws_id` as a run finds it, with the restore lock
+/// taken. Nothing is released.
+pub(super) async fn work_workspace(
+    host: &Host,
+    task: &FactoryTask,
+    ws_id: &str,
+    what: &str,
+) -> OrchResult<(WorkWorkspace, Restoring)> {
+    use claudette::model::WorkspaceStatus;
+    let lock = restoring(host, ws_id).await;
+    let ws = db_ok(open(host)?.list_workspaces())?
+        .into_iter()
+        .find(|w| w.id == ws_id)
+        .ok_or_else(|| {
+            unrecoverable(
+                task,
+                what,
+                &RestoreError::Lost(format!("its workspace {ws_id} was deleted")),
+                None,
+            )
+        })?;
+    let found = match ws.status {
+        WorkspaceStatus::Archived => WorkWorkspace::Archived(ws),
+        WorkspaceStatus::Active if ws.worktree_path.is_some() => WorkWorkspace::Usable(ws),
+        WorkspaceStatus::Active => {
+            return Err(unrecoverable(
+                task,
+                what,
+                &RestoreError::Failed(format!(
+                    "its workspace {ws_id} has no worktree (a restore may be under way)"
+                )),
+                Some(&ws),
+            ));
+        }
+    };
+    Ok((found, lock))
+}
+
+/// The workspace ready to run in, and whether this call restored it. An
+/// archived one is restored in place (same row, same branch). Call it
+/// before the run is planned, after the gates a plan would apply: a
+/// workspace that cannot be restored then leaves no run and no lease.
+pub(super) async fn restored(
+    host: &Host,
+    task: &FactoryTask,
+    found: WorkWorkspace,
+    what: &str,
+) -> OrchResult<(claudette::model::Workspace, bool)> {
+    let mut ws = match found {
+        WorkWorkspace::Usable(ws) => return Ok((ws, false)),
+        WorkWorkspace::Archived(ws) => ws,
+    };
+    let back = host
+        .restore_workspace(&ws.id)
+        .await
+        .map_err(|why| unrecoverable(task, what, &why, Some(&ws)))?;
+    tracing::info!(
+        target: "claudette::factory",
+        task_id = %task.id,
+        workspace_id = %ws.id,
+        branch = %back.branch_name,
+        adopted = back.adopted,
+        "restored an archived workspace for a {what}"
+    );
+    ws.status = claudette::model::WorkspaceStatus::Active;
+    ws.worktree_path = Some(back.worktree_path);
+    ws.branch_name = back.branch_name;
+    Ok((ws, true))
 }
 
 fn slug(text: &str, max: usize) -> String {
@@ -488,8 +619,26 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
     render(&role, &vars, &skills)?;
 
     // A task keeps its workspace across retries: reuse it with a fresh
-    // session rather than creating a second one.
-    let existing = reusable_workspace(&open(host)?, &task)?;
+    // session rather than creating a second one. An archived one is
+    // restored, or the run is refused; only a task with no workspace gets a
+    // fresh one, created after the plan.
+    let (existing, was_restored) = match task.workspace_id.as_deref() {
+        None => (None, false),
+        Some(ws_id) => {
+            let (found, restore_lock) = work_workspace(host, &task, ws_id, "implement run").await?;
+            if matches!(found, WorkWorkspace::Archived(_)) {
+                ensure_plannable(host, RoleKind::Implement, &factory, &task)?;
+            }
+            let (ws, was_restored) = restored(host, &task, found, "implement run").await?;
+            drop(restore_lock);
+            (Some(ws), was_restored)
+        }
+    };
+    let noting = existing.as_ref().map(|ws| after_restore(was_restored, ws));
+    let noted = |e: OrchestratorError| match &noting {
+        Some(note) => note(e),
+        None => e,
+    };
     let agent = role.agents.first().cloned().unwrap_or_default();
     let (run, guard) = {
         let db = open(host)?;
@@ -508,7 +657,8 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
                 parent_run_id: None,
                 case_insensitive_paths: case_insensitive_paths(),
             },
-        )?
+        )
+        .map_err(noted)?
     };
 
     let mut left_behind = None;
@@ -568,7 +718,7 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
             host.emit_factory_updated(&factory.id);
             Ok(spawned)
         }
-        Err(e) => Err(fail_spawn(host, &run, e, left_behind.as_deref())),
+        Err(e) => Err(noted(fail_spawn(host, &run, e, left_behind.as_deref()))),
     }
 }
 
@@ -586,7 +736,10 @@ pub(super) fn task_of(db: &Database, factory: &Factory, task_id: &str) -> OrchRe
 
 /// Start a fix round on a settled implement or fix run. The fix prompt goes
 /// into the parent's session when it is still open and idle; otherwise into
-/// a fresh session in the same workspace with the resume brief.
+/// a fresh session in the same workspace with the resume brief. An archived
+/// workspace is restored first (same row, same branch) and gets the resume
+/// brief; one that cannot be restored refuses the fix round with
+/// `workspace_unrecoverable` before any run is planned (D41).
 // Entry point for the MCP tools (T10), IPC/CLI (T9) and resume_factory (T6a).
 #[allow(dead_code)]
 pub(crate) async fn resume_run(app: &AppHandle, input: ResumeRunInput) -> OrchResult<SpawnedRun> {
@@ -594,7 +747,7 @@ pub(crate) async fn resume_run(app: &AppHandle, input: ResumeRunInput) -> OrchRe
 }
 
 pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchResult<SpawnedRun> {
-    let (parent, factory, task, workspace, fix_role, repo, parent_session_open) = {
+    let (parent, factory, task, fix_role, repo) = {
         let db = open(host)?;
         let parent = runs::get_run(&db, &input.run_id)?;
         if !matches!(parent.role_kind, RoleKind::Implement | RoleKind::Fix) {
@@ -618,9 +771,6 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
         let factory = fstate::get_factory(&db, &parent.factory_id)?;
         let task_id = parent.task_id.clone().unwrap_or_default();
         let task = task_of(&db, &factory, &task_id)?;
-        // A workspace that was archived or deleted is replaced by a fresh
-        // one, which gets the resume brief.
-        let workspace = reusable_workspace(&db, &task)?;
         let fix_id = factory
             .recipe
             .roles
@@ -634,26 +784,34 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
         let fix_role = resolve(&factory, &fix_id, RoleKind::Fix)?;
         let repo = db_ok(db.get_repository(&factory.repository_id))?
             .ok_or_else(|| repository_not_found(&factory.repository_id))?;
-        let parent_session_open = parent
+        (parent, factory, task, fix_role, repo)
+    };
+    let ws_id = task
+        .workspace_id
+        .clone()
+        // Deleting a workspace clears the task's link, as releasing one does.
+        .ok_or_else(|| {
+            unrecoverable(
+                &task,
+                "fix round",
+                &RestoreError::Lost("it no longer has a workspace (it was deleted)".into()),
+                None,
+            )
+        })?;
+    let (found, restore_lock) = work_workspace(host, &task, &ws_id, "fix round").await?;
+    // After an archive the agent was stopped and the worktree removed, so
+    // the parent's session is not continued: a fresh one gets the resume
+    // brief.
+    let parent_session_open = match &found {
+        WorkWorkspace::Archived(_) => None,
+        WorkWorkspace::Usable(ws) => parent
             .chat_session_id
             .as_deref()
-            .map(|s| db_ok(db.get_chat_session(s)))
+            .map(|s| db_ok(open(host)?.get_chat_session(s)))
             .transpose()?
             .flatten()
-            .filter(|s| {
-                s.status == SessionStatus::Active
-                    && workspace.as_ref().is_some_and(|w| w.id == s.workspace_id)
-            })
-            .map(|s| s.id);
-        (
-            parent,
-            factory,
-            task,
-            workspace,
-            fix_role,
-            repo,
-            parent_session_open,
-        )
+            .filter(|s| s.status == SessionStatus::Active && s.workspace_id == ws.id)
+            .map(|s| s.id),
     };
     let reuse = match parent_session_open {
         Some(session) => match host.session(&session).await {
@@ -667,10 +825,8 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
 
     let mut vars = PromptVars::for_task(&factory, &task);
     vars.blocking_findings = input.blocking_findings.clone();
-    if let Some(ws) = &workspace {
-        vars.worktree_path = ws.worktree_path.clone().unwrap_or_default();
-        vars.branch = ws.branch_name.clone();
-    }
+    vars.worktree_path = found.row().worktree_path.clone().unwrap_or_default();
+    vars.branch = found.row().branch_name.clone();
     vars.base_branch = base_branch(&repo).await;
     let skills = host.skills(Path::new(&repo.path));
     let prompt_role = if reuse.is_some() {
@@ -693,6 +849,18 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
         .unwrap_or_default();
     // Rendered now to refuse a bad prompt before anything exists.
     render(&prompt_role, &vars, &skills)?;
+
+    // Restored before the run is planned: a workspace that cannot be
+    // restored leaves no run and no lease. If a later step fails, the
+    // workspace stays restored.
+    if matches!(found, WorkWorkspace::Archived(_)) {
+        ensure_plannable(host, RoleKind::Fix, &factory, &task)?;
+    }
+    let (workspace, was_restored) = restored(host, &task, found, "fix round").await?;
+    let noted = after_restore(was_restored, &workspace);
+    vars.worktree_path = workspace.worktree_path.clone().unwrap_or_default();
+    vars.branch = workspace.branch_name.clone();
+    drop(restore_lock);
 
     // The fix round continues the parent's work in its session, so it keeps
     // the parent's backend and model; the level is the fix role's.
@@ -718,31 +886,25 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
                 parent_run_id: Some(parent.id.clone()),
                 case_insensitive_paths: case_insensitive_paths(),
             },
-        )?
+        )
+        .map_err(&noted)?
     };
 
-    let mut left_behind = None;
+    let mut left_behind = was_restored.then(|| format!("restored workspace {}", workspace.id));
     let result = async {
-        let (workspace_id, session) = match (&workspace, reuse) {
-            (Some(ws), Some(session)) => (ws.id.clone(), session),
-            (Some(ws), None) => {
+        let workspace_id = workspace.id.clone();
+        let session = match reuse {
+            Some(session) => session,
+            None => {
                 let session = host
-                    .create_session(&ws.id, &format!("Fix · {}", task.title))
+                    .create_session(&workspace_id, &format!("Fix · {}", task.title))
                     .await
                     .map_err(|e| OrchestratorError::new(codes::SESSION_CREATE_FAILED, e))?;
-                left_behind = Some(format!("session {session}"));
-                (ws.id.clone(), session)
-            }
-            (None, _) => {
-                let name = worker_workspace_name(&factory.name, &task.title);
-                let ws = host
-                    .create_workspace(&factory.repository_id, &name)
-                    .await
-                    .map_err(|e| OrchestratorError::new(codes::WORKSPACE_CREATE_FAILED, e))?;
-                left_behind = Some(format!("workspace {}", ws.workspace_id));
-                vars.worktree_path = ws.worktree_path;
-                vars.branch = ws.branch_name;
-                (ws.workspace_id, ws.default_session_id)
+                left_behind = Some(match &left_behind {
+                    Some(ws) => format!("{ws} and session {session}"),
+                    None => format!("session {session}"),
+                });
+                session
             }
         };
         let prompt = render(&prompt_role, &vars, &skills)? + &note;
@@ -761,7 +923,7 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
             host.emit_factory_updated(&factory.id);
             Ok(spawned)
         }
-        Err(e) => Err(fail_spawn(host, &run, e, left_behind.as_deref())),
+        Err(e) => Err(noted(fail_spawn(host, &run, e, left_behind.as_deref()))),
     }
 }
 

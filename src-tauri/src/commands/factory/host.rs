@@ -31,6 +31,8 @@ pub(crate) struct CreatedWorkspace {
     pub branch_name: String,
 }
 
+pub(crate) use claudette::factory::worker_restore::{RestoreError, RestoredWorkspace};
+
 /// How a prompt is sent into a factory session. `permission` is not
 /// optional: `send_chat_message` treats a missing level as `full`, so every
 /// factory send names its level, a reviewer's above all.
@@ -125,6 +127,13 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
     /// setup script, returning once it is ready.
     async fn create_workspace(&self, repo_id: &str, name: &str)
     -> Result<CreatedWorkspace, String>;
+    /// Restore an archived workspace (`worker_restore::restore_archived`):
+    /// the same row, a worktree on its own branch. The setup script is not
+    /// run. The error says what is missing.
+    async fn restore_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> Result<RestoredWorkspace, RestoreError>;
     /// Create a fresh chat session tab named `name`.
     async fn create_session(&self, workspace_id: &str, name: &str) -> Result<String, String>;
     /// Send `prompt` as a user turn. Returns once the turn has started.
@@ -193,6 +202,10 @@ pub(crate) struct FactoryRuntime {
     /// run's status check until the send returns, so a stop can wait out
     /// a send that is starting the agent.
     sends: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// One lock per workspace a fix round may restore, held from the look at
+    /// the workspace until it is restored, so of two fix rounds on one
+    /// archived workspace the second finds it restored.
+    restores: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// How long a stop waits for a send before it goes ahead anyway.
     pub send_wait_limit: Mutex<Duration>,
     /// Which sessions may be in a factory, so ordinary sessions skip the
@@ -211,6 +224,7 @@ impl FactoryRuntime {
             wake_debounce,
             turn_ends: Mutex::default(),
             sends: Mutex::default(),
+            restores: Mutex::default(),
             send_wait_limit: Mutex::new(SEND_WAIT_LIMIT),
             membership: Default::default(),
             ticks: Default::default(),
@@ -250,6 +264,16 @@ impl FactoryRuntime {
                 "a send into this session is still starting; stopping without waiting"
             );
         }
+    }
+
+    /// The restore lock of a workspace, made on first use.
+    pub fn restore_lock(&self, workspace_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.restores
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(workspace_id.to_string())
+            .or_default()
+            .clone()
     }
 
     /// The turn-end lock of a session.
@@ -336,6 +360,24 @@ impl FactoryHost for TauriHost {
             worktree_path: out.workspace.worktree_path.clone().unwrap_or_default(),
             branch_name: out.workspace.branch_name.clone(),
         })
+    }
+
+    async fn restore_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> Result<RestoredWorkspace, RestoreError> {
+        let state = self.app.state::<AppState>();
+        let worktree_base = state.worktree_base_dir.read().await.clone();
+        // The hooks rebuild the tray and tell the sidebar, as the owner's
+        // Restore does.
+        let hooks = crate::ops_hooks::TauriHooks::new(self.app.clone());
+        claudette::factory::worker_restore::restore_archived(
+            &self.db_path,
+            hooks.as_ref(),
+            &worktree_base,
+            workspace_id,
+        )
+        .await
     }
 
     async fn create_session(&self, workspace_id: &str, name: &str) -> Result<String, String> {

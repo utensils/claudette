@@ -739,6 +739,17 @@ pub async fn list_branches(repo_path: &str) -> Result<Vec<String>, GitError> {
     Ok(output.lines().map(|l| l.to_string()).collect())
 }
 
+/// Whether the local branch `refs/heads/<branch>` exists. Exact: a tag or a
+/// remote branch of the same name does not count, and neither does a branch
+/// that only shares the prefix. (`list_branches` prints `heads/<branch>`
+/// when a tag has the same name, so it cannot answer this.)
+pub async fn local_branch_exists(repo_path: &str, branch: &str) -> Result<bool, GitError> {
+    let full = format!("refs/heads/{branch}");
+    // Lists nothing, successfully, for a ref that is not there.
+    let output = run_git(repo_path, &["for-each-ref", "--format=%(refname)", &full]).await?;
+    Ok(output.lines().any(|line| line == full))
+}
+
 #[allow(dead_code)]
 pub async fn has_unmerged_commits(
     repo_path: &str,

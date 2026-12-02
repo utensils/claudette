@@ -13,7 +13,8 @@ use claudette::model::{AgentStatus, Workspace, WorkspaceStatus};
 use claudette::slash_commands::SlashCommand;
 
 use super::{
-    BackendCheck, CreatedWorkspace, FactoryHost, FactoryRuntime, Host, SendSpec, SessionLiveness,
+    BackendCheck, CreatedWorkspace, FactoryHost, FactoryRuntime, Host, RestoreError,
+    RestoredWorkspace, SendSpec, SessionLiveness,
 };
 
 /// One thing the orchestrator asked the host to do.
@@ -22,6 +23,9 @@ pub(crate) enum Call {
     CreateWorkspace {
         repo_id: String,
         name: String,
+    },
+    RestoreWorkspace {
+        workspace_id: String,
     },
     CreateSession {
         workspace_id: String,
@@ -59,7 +63,11 @@ pub(crate) struct FakeHost {
     pub live: Mutex<HashMap<String, SessionLiveness>>,
     /// Operations that fail: "create_workspace", "create_session", "send".
     pub fail: Mutex<HashSet<&'static str>>,
+    /// How long creating a workspace, or restoring one, takes.
     pub create_workspace_delay: Mutex<Duration>,
+    /// With a worktree base set, restores run the app's own restore with
+    /// real git; without, they only flip the row.
+    pub worktree_base: Mutex<Option<PathBuf>>,
     /// How long a send takes, to widen race windows.
     pub send_delay: Mutex<Duration>,
     pub on_create_workspace: Mutex<Option<Hook>>,
@@ -97,6 +105,7 @@ impl FakeHost {
             live: Mutex::default(),
             fail: Mutex::default(),
             create_workspace_delay: Mutex::new(Duration::ZERO),
+            worktree_base: Mutex::default(),
             send_delay: Mutex::new(Duration::ZERO),
             on_create_workspace: Mutex::default(),
             on_send: Mutex::default(),
@@ -244,6 +253,52 @@ impl FactoryHost for FakeHost {
             default_session_id: session,
             worktree_path: ws.worktree_path.unwrap(),
             branch_name: ws.branch_name,
+        })
+    }
+
+    async fn restore_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> Result<RestoredWorkspace, RestoreError> {
+        let failed = |e: &dyn std::fmt::Display| RestoreError::Failed(e.to_string());
+        self.calls.lock().unwrap().push(Call::RestoreWorkspace {
+            workspace_id: workspace_id.into(),
+        });
+        let base = self.worktree_base.lock().unwrap().clone();
+        if let Some(base) = base {
+            return claudette::factory::worker_restore::restore_archived(
+                &self.db_path,
+                &claudette::ops::NoopHooks,
+                &base,
+                workspace_id,
+            )
+            .await;
+        }
+        let db = Database::open(&self.db_path).map_err(|e| failed(&e))?;
+        if !db
+            .try_claim_archived_for_restore(workspace_id)
+            .map_err(|e| failed(&e))?
+        {
+            return Err(failed(&"its workspace is no longer archived"));
+        }
+        drop(db);
+        let delay = *self.create_workspace_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        let db = Database::open(&self.db_path).map_err(|e| failed(&e))?;
+        let path = format!("/tmp/wt/{workspace_id}");
+        db.update_workspace_status(workspace_id, &WorkspaceStatus::Active, Some(&path))
+            .map_err(|e| failed(&e))?;
+        let ws = db
+            .list_workspaces()
+            .map_err(|e| failed(&e))?
+            .into_iter()
+            .find(|w| w.id == workspace_id)
+            .ok_or_else(|| failed(&"no such workspace"))?;
+        Ok(RestoredWorkspace {
+            workspace_id: ws.id,
+            worktree_path: path,
+            branch_name: ws.branch_name,
+            adopted: false,
         })
     }
 

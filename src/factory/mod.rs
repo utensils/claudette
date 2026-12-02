@@ -27,6 +27,8 @@
 //! - [`approval`]: whether the owner approved a task (D32).
 //! - [`owner_review`]: the owner's "request changes" note on a task
 //!   awaiting approval.
+//! - [`worker_restore`]: bringing an archived worker workspace back, on its
+//!   own branch, for a fix round or a review.
 //! - [`insights`]: spend per run and per hour, the Tracks timeline, and the
 //!   app dashboard's factory overview.
 
@@ -53,6 +55,7 @@ pub mod state;
 pub mod status;
 pub mod templates;
 pub mod usage;
+pub mod worker_restore;
 
 pub use error::{FactoryError, FactoryErrorBody, ReportError};
 
