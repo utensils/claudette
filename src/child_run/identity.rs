@@ -87,7 +87,7 @@ pub fn apply_agent_identity(cmd: &mut tokio::process::Command, identity: Option<
 ///
 /// The identity vars are deliberately not here: argv is readable by every
 /// local user (`ps`), so they travel in each thread's `config` instead
-/// ([`codex_thread_shell_env_policy`]).
+/// ([`codex_thread_shell_env_entries`]).
 pub fn codex_shell_env_config_args(workspace_env: Option<&WorkspaceEnv>) -> Vec<String> {
     let Some(env) = workspace_env else {
         return Vec::new();
@@ -103,23 +103,32 @@ pub fn codex_shell_env_config_args(workspace_env: Option<&WorkspaceEnv>) -> Vec<
     args
 }
 
-/// The `shell_environment_policy` value for the `config` of a Codex
-/// `thread/start` or `thread/resume` request: `{"set": {<identity vars>}}`.
-/// Codex deep-merges it over the user's config for that thread only (so the
-/// user's own `inherit` and `set` entries survive) and does not persist it,
-/// so every start and resume must send it again. `None` without an identity.
+/// Entries for the `config` of a Codex `thread/start` or `thread/resume`
+/// request: one dotted `shell_environment_policy.set.<VAR>` key per identity
+/// var. Dotted keys matter: in codex-cli 0.172.0 a nested
+/// `{"shell_environment_policy": {"set": {...}}}` replaces the `set` table
+/// from the argv `-c` overrides, dropping the workspace vars, while dotted
+/// keys merge into it. Codex does not persist the override, so every start
+/// and resume must send it again. Empty without an identity.
 ///
 /// The result holds the credential: never log it.
-pub fn codex_thread_shell_env_policy(
+pub fn codex_thread_shell_env_entries(
     identity: Option<&AgentIdentity>,
-) -> Option<serde_json::Value> {
-    let identity = identity?;
-    let set: serde_json::Map<String, serde_json::Value> = identity
-        .vars()
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), serde_json::Value::String(v.to_string())))
-        .collect();
-    Some(serde_json::json!({ "set": set }))
+) -> Vec<(String, serde_json::Value)> {
+    identity
+        .map(|identity| {
+            identity
+                .vars()
+                .into_iter()
+                .map(|(k, v)| {
+                    (
+                        format!("shell_environment_policy.set.{k}"),
+                        serde_json::Value::String(v.to_string()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Codex parses `-c` values as TOML (falling back to a raw string when that
@@ -360,19 +369,22 @@ mod tests {
     }
 
     #[test]
-    fn child_run_codex_thread_policy_sets_identity_vars() {
+    fn child_run_codex_thread_entries_are_dotted_identity_vars() {
         let identity = ChildAuthRegistry::new().identity_for("chat-a");
-        let policy = codex_thread_shell_env_policy(Some(&identity)).unwrap();
         assert_eq!(
-            policy,
-            serde_json::json!({
-                "set": {
-                    ENV_CHAT_SESSION_ID: "chat-a",
-                    ENV_CHILD_AUTH: identity.child_auth(),
-                }
-            })
+            codex_thread_shell_env_entries(Some(&identity)),
+            vec![
+                (
+                    format!("shell_environment_policy.set.{ENV_CHAT_SESSION_ID}"),
+                    serde_json::json!("chat-a")
+                ),
+                (
+                    format!("shell_environment_policy.set.{ENV_CHILD_AUTH}"),
+                    serde_json::json!(identity.child_auth())
+                ),
+            ]
         );
-        assert!(codex_thread_shell_env_policy(None).is_none());
+        assert!(codex_thread_shell_env_entries(None).is_empty());
     }
 
     #[test]

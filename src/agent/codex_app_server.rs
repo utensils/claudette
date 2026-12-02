@@ -1210,12 +1210,24 @@ pub enum JsonRpcMessage {
     Error(JsonRpcError),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct JsonRpcRequest {
     pub id: JsonRpcId,
     pub method: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<Value>,
+}
+
+/// Omits `params`: a `thread/start`/`thread/resume` request carries the
+/// child-run credential in its `config`.
+impl std::fmt::Debug for JsonRpcRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JsonRpcRequest")
+            .field("id", &self.id)
+            .field("method", &self.method)
+            .field("params", &self.params.as_ref().map(|_| "<omitted>"))
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1896,9 +1908,11 @@ fn codex_thread_config(params: &CodexThreadRequestParams<'_>) -> Option<Value> {
     {
         config.insert("mcp_servers".to_string(), servers);
     }
-    if let Some(policy) = crate::child_run::codex_thread_shell_env_policy(params.agent_identity) {
-        config.insert("shell_environment_policy".to_string(), policy);
-    }
+    // Dotted keys, not a nested `shell_environment_policy` object: nested
+    // would replace the argv `-c ...set.*` workspace vars.
+    config.extend(crate::child_run::codex_thread_shell_env_entries(
+        params.agent_identity,
+    ));
     (!config.is_empty()).then_some(Value::Object(config))
 }
 
@@ -6059,21 +6073,21 @@ mod tests {
             let value = serde_json::to_value(&request).unwrap();
             let config = &value["params"]["config"];
             assert_eq!(
-                config["shell_environment_policy"],
-                json!({
-                    "set": {
-                        "CLAUDETTE_CHAT_SESSION_ID": "chat-1",
-                        "CLAUDETTE_CHILD_AUTH": identity.child_auth(),
-                    }
-                }),
+                config["shell_environment_policy.set.CLAUDETTE_CHAT_SESSION_ID"], "chat-1",
                 "{}",
                 request.method
+            );
+            assert_eq!(
+                config["shell_environment_policy.set.CLAUDETTE_CHILD_AUTH"],
+                identity.child_auth()
             );
             // Coexists with the other per-thread overrides.
             assert_eq!(config["model_reasoning_effort"], "high");
             assert_eq!(config["mcp_servers"]["claudette"]["command"], "/app");
-            // Nested, not a dotted key: no other key mentions the policy.
-            assert_eq!(config.as_object().unwrap().len(), 3);
+            // Dotted keys only: a nested `shell_environment_policy` object
+            // would replace the argv workspace vars' `set` table in Codex.
+            assert!(config.get("shell_environment_policy").is_none());
+            assert_eq!(config.as_object().unwrap().len(), 4);
         }
     }
 
@@ -6085,13 +6099,23 @@ mod tests {
             build_thread_resume_request(2, "thread-existing", params),
         ] {
             let value = serde_json::to_value(&request).unwrap();
+            let config = value["params"]["config"].as_object().unwrap();
             assert!(
-                value["params"]["config"]
-                    .get("shell_environment_policy")
-                    .is_none()
+                config
+                    .keys()
+                    .all(|k| !k.starts_with("shell_environment_policy"))
             );
             assert!(!value.to_string().contains("CLAUDETTE_CHILD_AUTH"));
         }
+    }
+
+    #[test]
+    fn child_run_codex_request_debug_omits_params() {
+        let identity = crate::child_run::ChildAuthRegistry::new().identity_for("chat-1");
+        let request = build_thread_start_request(1, child_run_thread_params(Some(&identity)));
+        let debug = format!("{request:?}");
+        assert!(!debug.contains(identity.child_auth()), "{debug}");
+        assert!(debug.contains("thread/start"), "{debug}");
     }
 
     #[test]
