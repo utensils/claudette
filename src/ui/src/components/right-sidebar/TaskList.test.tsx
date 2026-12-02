@@ -7,6 +7,7 @@ import type { TaskStatus, TrackedTask } from "../../hooks/useTaskTracker";
 import type { WorkspaceTaskHistoryResult } from "../../hooks/useWorkspaceTaskHistory";
 import "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";
+import { subagentSessionKey } from "../../types/subagent";
 import { TaskList } from "./TaskList";
 
 const mountedRoots: Root[] = [];
@@ -225,6 +226,46 @@ describe("TaskList", () => {
     expect(container.textContent).toContain("Archived");
     expect(container.textContent).toContain("Run 1");
     expect(container.textContent).not.toContain("Preserve old checklist");
+  });
+
+  it("is empty only when there are no tasks, processes or child runs", async () => {
+    useAppStore.setState({
+      selectedWorkspaceId: "ws",
+      selectedSessionIdByWorkspaceId: { ws: "chat" },
+      workspaces: [],
+      childProcesses: {},
+      childRuns: {},
+    });
+    const empty = await render(<TaskList taskHistory={historyWith([])} />);
+    expect(empty.textContent).toContain("No tasks");
+
+    useAppStore.setState({
+      childRuns: {
+        [subagentSessionKey(null, "chat")]: [{
+          id: "r1", session_id: "chat", name: "probe", command: "sleep 20", harness: null, pid: 7,
+          status: "completed", exit_code: 0, summary: null, log_path: "/data/child-runs/r1.log",
+          started_at: "2026-12-02T10:00:00.000000Z", updated_at: "2026-12-02T10:00:20.000000Z",
+          finished_at: "2026-12-02T10:00:20.000000Z", stop_requested: false,
+        }],
+      },
+    });
+    const withRun = await render(<TaskList taskHistory={historyWith([])} />);
+    expect(withRun.textContent).not.toContain("No tasks");
+    expect(withRun.textContent).toContain("probe");
+
+    useAppStore.setState({
+      childRuns: {},
+      childProcesses: {
+        [subagentSessionKey(null, "chat")]: {
+          receivedAt: Date.now(),
+          snapshot: { chat_session_id: "chat", sampled_at: 1, processes: [{ pid: 5, ppid: 1, name: "cargo" }] },
+        },
+      },
+    });
+    const withProcess = await render(<TaskList taskHistory={historyWith([])} />);
+    expect(withProcess.textContent).not.toContain("No tasks");
+    expect(withProcess.textContent).toContain("cargo");
+    useAppStore.setState({ childProcesses: {}, childRuns: {}, selectedWorkspaceId: null, selectedSessionIdByWorkspaceId: {} });
   });
 
   it("renders subagent buckets under their agent label", async () => {
