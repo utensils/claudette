@@ -56,7 +56,7 @@ The launcher passes input, output and the exit code through unchanged, copies th
 | `CLAUDETTE_CHILD_AUTH` | Claudette, on the chat's agent process | Credential that lets commands in this chat register runs. Valid only for this chat and only until Claudette quits. Never shown or stored. |
 | `CLAUDETTE_CHILD_RUN_ID` | `claudette agent run`, on the wrapped command | ID of the run; the default for `claudette agent report --id` |
 
-Claude Code shell commands inherit the first two. Codex receives them through `shell_environment_policy.set`. For Antigravity they are set on the `agy acp` process. See [Settings](/claudette/features/settings/#environment-variables) for details.
+Claude Code shell commands inherit the first two. Codex receives them through `shell_environment_policy.set` on each Codex thread, never on its command line. For Antigravity they are set on the `agy acp` process. See [Settings](/claudette/features/settings/#environment-variables) for details.
 
 ## Example: a multi-agent review
 
