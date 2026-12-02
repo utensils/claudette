@@ -189,6 +189,8 @@ impl Summarizer {
         if new {
             self.tool_calls += 1;
             self.activity = Some(activity);
+            // Work after a result (a further turn): show progress again.
+            self.outcome = None;
         }
     }
 
@@ -232,15 +234,23 @@ impl Summarizer {
         }
     }
 
-    /// Returns whether `event` is a Codex `exec --json` event.
+    /// Returns whether `event` shows the output is Codex `exec --json`.
+    /// Only Codex-specific shapes (`thread.started` with a thread id, an
+    /// `item.*` event with a known item type) say so; the generic-looking
+    /// `turn.*` and `error` events count only once the format is known, so
+    /// an unrelated JSON log line such as `{"type":"error",...}` never
+    /// produces a summary.
     fn codex(&mut self, event: CodexEvent) -> bool {
+        let known = self.format == Some(Format::Codex);
         match event.kind.as_str() {
             "thread.started" => event.thread_id.is_some(),
-            "turn.started" | "item.updated" => true,
-            "item.started" | "item.completed" => {
+            "item.started" | "item.updated" | "item.completed" => {
                 let Some(item) = event.item else {
                     return false;
                 };
+                if item.id.is_none() {
+                    return false;
+                }
                 let completed = event.kind == "item.completed";
                 match item.kind.as_str() {
                     "command_execution" => {
@@ -291,26 +301,31 @@ impl Summarizer {
                 }
                 true
             }
-            "turn.completed" => {
+            "turn.started" if known => {
+                // A new turn: the previous answer no longer describes it.
+                self.outcome = None;
+                self.last_message = None;
+                false
+            }
+            "turn.completed" if known => {
                 self.outcome = Some(
                     self.last_message
                         .clone()
                         .unwrap_or_else(|| "done".to_string()),
                 );
-                true
+                false
             }
-            "turn.failed" | "error" => {
+            "turn.failed" | "error" if known => {
                 let message = event
                     .error
                     .and_then(|e| e.message)
                     .or(event.message)
                     .as_deref()
                     .and_then(first_line);
-                let Some(message) = message else {
-                    return false;
-                };
-                self.outcome = Some(format!("error: {message}"));
-                true
+                if let Some(message) = message {
+                    self.outcome = Some(format!("error: {message}"));
+                }
+                false
             }
             _ => false,
         }
@@ -415,10 +430,30 @@ struct ClaudeBlock {
 /// contents, patches, prompts) is skipped without being kept.
 #[derive(Deserialize, Default)]
 struct ToolInput {
+    #[serde(default, deserialize_with = "lenient_string")]
     file_path: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
     notebook_path: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
     path: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
     command: Option<String>,
+}
+
+/// A string, or `None` for any other JSON value: tools (MCP ones above
+/// all) use these field names for arrays and objects too, and one odd
+/// field must not hide the whole tool call.
+fn lenient_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Str(String),
+        Other(IgnoredAny),
+    }
+    Ok(match Raw::deserialize(d)? {
+        Raw::Str(s) => Some(s),
+        Raw::Other(_) => None,
+    })
 }
 
 #[derive(Deserialize)]
@@ -692,7 +727,10 @@ mod tests {
 
     #[test]
     fn plain_text_and_unknown_json_give_no_summary() {
-        let inputs: [&[u8]; 6] = [
+        let inputs: [&[u8]; 9] = [
+            b"{\"type\":\"error\",\"message\":\"boom\"}\n",
+            b"{\"type\":\"turn.completed\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"x\"}}\n",
+            b"{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"no id\"}}\n",
             b"Compiling foo v0.1.0\nFinished\n",
             b"{\"level\":\"info\",\"msg\":\"hi\"}\n",
             b"{\"type\":\"something\",\"session_id\":\"x\"}\n",
@@ -721,6 +759,43 @@ mod tests {
         s.push(b"\n");
         // The oversized Claude line set no format, so Codex is accepted.
         assert_eq!(s.summary().as_deref(), Some("1 tool call · running ls"));
+    }
+
+    #[test]
+    fn a_later_turn_replaces_the_previous_result() {
+        let mut s = summarizer();
+        s.push(CLAUDE.as_bytes());
+        assert_eq!(
+            s.summary().as_deref(),
+            Some("Fixed the off-by-one in foo.rs.")
+        );
+        s.push(
+            br#"{"type":"assistant","session_id":"s1","message":{"content":[{"type":"tool_use","id":"toolu_9","name":"Read","input":{"file_path":"/work/repo/b.rs"}}]}}
+"#,
+        );
+        assert_eq!(s.summary().as_deref(), Some("4 tool calls · reading b.rs"));
+
+        let mut s = summarizer();
+        s.push(CODEX.as_bytes());
+        assert_eq!(s.summary().as_deref(), Some("ok"));
+        s.push(b"{\"type\":\"turn.started\"}\n");
+        assert_eq!(
+            s.summary().as_deref(),
+            Some("3 tool calls · using github.get_issue")
+        );
+    }
+
+    #[test]
+    fn a_tool_input_with_non_string_fields_is_still_counted() {
+        let mut s = summarizer();
+        s.push(
+            br#"{"type":"assistant","session_id":"s","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__fs__read","input":{"path":["a","b"],"command":{"x":1}}}]}}
+"#,
+        );
+        assert_eq!(
+            s.summary().as_deref(),
+            Some("1 tool call · using mcp__fs__read")
+        );
     }
 
     #[test]
