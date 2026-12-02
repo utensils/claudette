@@ -663,7 +663,8 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(app_state)
         .manage(remote_manager)
-        .manage(mcp_supervisor);
+        .manage(mcp_supervisor)
+        .manage(claudette::process_watch::ChildProcessWatch::default());
 
     // Custom app menu (macOS only): replace the default Quit item (which
     // calls NSApp.terminate() immediately) with one we can intercept to
@@ -1230,6 +1231,7 @@ fn main() {
             commands::chat::session::get_chat_session,
             commands::chat::subagents::get_subagent_runs,
             commands::chat::subagents::get_pending_subagent_controls,
+            commands::chat::child_processes::list_chat_child_processes,
             commands::chat::session::create_chat_session,
             commands::chat::session::rename_chat_session,
             commands::chat::session::set_session_cli_invocation,
