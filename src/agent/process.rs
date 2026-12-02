@@ -12,7 +12,8 @@ use super::AgentSettings;
 use super::args::{build_claude_args, build_stdin_message};
 use super::binary::resolve_claude_path;
 use super::environment::{
-    apply_artifact_opt_in, apply_teammate_command_override, build_agent_command,
+    apply_artifact_opt_in, apply_hook_bridge_env, apply_teammate_command_override,
+    build_agent_command,
 };
 use super::types::{FileAttachment, StreamEvent, parse_stream_line};
 
@@ -123,13 +124,7 @@ pub async fn run_turn(
         cmd.env("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1");
     }
 
-    if let Some(ref bridge) = settings.hook_bridge {
-        cmd.env(
-            crate::agent_mcp::server::ENV_SOCKET_ADDR,
-            &bridge.socket_addr,
-        );
-        cmd.env(crate::agent_mcp::server::ENV_TOKEN, &bridge.token);
-    }
+    apply_hook_bridge_env(&mut cmd, settings.hook_bridge.as_ref());
 
     apply_artifact_opt_in(&mut cmd);
 

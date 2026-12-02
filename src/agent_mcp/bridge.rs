@@ -2,8 +2,12 @@
 //!
 //! Each persistent agent session owns one [`McpBridgeSession`], which:
 //! - Binds a per-session local socket (Unix domain socket / Windows named pipe).
-//! - Issues a bearer token (env var `CLAUDETTE_MCP_TOKEN`) that authenticates
-//!   incoming connections.
+//! - Issues two bearer credentials: the full token (env var
+//!   `CLAUDETTE_MCP_TOKEN`, given only to the MCP grandchild through its
+//!   `--mcp-config` env block) and a hook credential (env var
+//!   `CLAUDETTE_HOOK_TOKEN`, on the agent process env so hook commands can
+//!   reach the bridge). Every child of the agent inherits the hook credential,
+//!   so the listener accepts it for [`BridgePayload::HookEvent`] only.
 //! - Spawns a tokio task that accepts grandchild connections and routes their
 //!   [`BridgePayload`]s through a [`Sink`] to the Tauri app (DB writes, event
 //!   emission).
@@ -47,15 +51,28 @@ pub trait Sink: Send + Sync + 'static {
 }
 
 /// Parameters used to launch the grandchild MCP server. The bridge owns the
-/// socket address + token; the caller takes these and feeds them into the
-/// `--mcp-config` env block so the Claude CLI passes them to the grandchild.
-#[derive(Debug, Clone)]
+/// socket address + credentials; the caller feeds `socket_addr` + `token` into
+/// the `--mcp-config` env block so the Claude CLI passes them to the
+/// grandchild, and `hook_token` into the agent process env for hook commands.
+#[derive(Clone)]
 pub struct BridgeHandle {
     /// Filesystem path (Unix) or namespaced name (Windows) of the local
     /// socket the grandchild should connect to.
     pub socket_addr: String,
-    /// One-time bearer token that authenticates the grandchild.
+    /// One-time bearer token that authenticates the grandchild for every
+    /// payload kind. Never put it in a process env that tools inherit.
     pub token: String,
+    /// One-time credential the bridge accepts only for
+    /// [`BridgePayload::HookEvent`]. Safe to leave in the agent's env.
+    pub hook_token: String,
+}
+
+impl std::fmt::Debug for BridgeHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BridgeHandle")
+            .field("socket_addr", &self.socket_addr)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A live MCP bridge listener. Drop to tear down.
@@ -78,6 +95,7 @@ impl McpBridgeSession {
     pub async fn start<S: Sink>(sink: Arc<S>) -> Result<Self, String> {
         let session_uuid = uuid::Uuid::new_v4().to_string();
         let token = generate_token();
+        let hook_token = generate_token();
         let (socket_addr, socket_file_path) = make_socket_address(&session_uuid)?;
         let name = name_for(&socket_addr)?;
 
@@ -87,14 +105,21 @@ impl McpBridgeSession {
             .map_err(|e| format!("bind socket {socket_addr}: {e}"))?;
 
         let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
-        let task_token = token.clone();
+        let credentials = Arc::new(Credentials {
+            full: token.clone(),
+            hook: hook_token.clone(),
+        });
         let task_sink = Arc::clone(&sink);
         let listener_task = tokio::spawn(async move {
-            run_listener(listener, task_token, task_sink, cancel_rx).await;
+            run_listener(listener, credentials, task_sink, cancel_rx).await;
         });
 
         Ok(Self {
-            handle: BridgeHandle { socket_addr, token },
+            handle: BridgeHandle {
+                socket_addr,
+                token,
+                hook_token,
+            },
             cancel_tx: Some(cancel_tx),
             listener_task: Some(listener_task),
             socket_file_path,
@@ -177,9 +202,35 @@ fn name_for(addr: &str) -> Result<Name<'static>, String> {
     }
 }
 
+/// The two credentials one bridge accepts.
+struct Credentials {
+    full: String,
+    hook: String,
+}
+
+impl Credentials {
+    /// Whether `token` may deliver `payload`. The full token may send
+    /// anything. The hook credential may send only what the hook command
+    /// sends; new payload kinds are denied to it until listed here.
+    fn allows(&self, token: &str, payload: &BridgePayload) -> bool {
+        if constant_time_eq(token, &self.full) {
+            return true;
+        }
+        constant_time_eq(token, &self.hook) && matches!(payload, BridgePayload::HookEvent { .. })
+    }
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 async fn run_listener<S: Sink>(
     listener: interprocess::local_socket::tokio::Listener,
-    token: String,
+    credentials: Arc<Credentials>,
     sink: Arc<S>,
     mut cancel_rx: oneshot::Receiver<()>,
 ) {
@@ -191,17 +242,17 @@ async fn run_listener<S: Sink>(
                 Err(_) => return,
             },
         };
-        let token = token.clone();
+        let credentials = Arc::clone(&credentials);
         let sink = Arc::clone(&sink);
         tokio::spawn(async move {
-            let _ = handle_connection(conn, token, sink).await;
+            let _ = handle_connection(conn, &credentials, sink).await;
         });
     }
 }
 
 async fn handle_connection<S: Sink>(
     conn: Stream,
-    expected_token: String,
+    credentials: &Credentials,
     sink: Arc<S>,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(&conn);
@@ -217,7 +268,9 @@ async fn handle_connection<S: Sink>(
 
         let response = match serde_json::from_str::<BridgeRequest>(line.trim()) {
             Err(e) => BridgeResponse::err(format!("bad request: {e}")),
-            Ok(req) if req.token != expected_token => BridgeResponse::err("unauthorized"),
+            Ok(req) if !credentials.allows(&req.token, &req.payload) => {
+                BridgeResponse::err("unauthorized")
+            }
             Ok(req) => sink.handle(req.payload).await,
         };
 
@@ -321,5 +374,161 @@ mod tests {
         assert!(!resp.ok);
         assert_eq!(resp.error.as_deref(), Some("unauthorized"));
         assert_eq!(sink.count.load(Ordering::SeqCst), 0);
+    }
+
+    fn counting_sink() -> Arc<CountingSink> {
+        Arc::new(CountingSink {
+            count: AtomicU32::new(0),
+            last_payload: tokio::sync::Mutex::new(None),
+        })
+    }
+
+    /// One sample of every payload kind except `HookEvent`. The exhaustive
+    /// match makes a new variant fail to compile here until someone decides
+    /// whether the hook credential may send it.
+    fn non_hook_payloads() -> Vec<BridgePayload> {
+        use crate::agent_mcp::tools::progress::{ProgressReport, ReportKind};
+        let all = vec![
+            BridgePayload::SendAttachment {
+                file_path: "/tmp/x.png".into(),
+                media_type: "image/png".into(),
+                caption: None,
+            },
+            BridgePayload::ScheduleWakeup {
+                delay_seconds: Some(60),
+                fire_at: None,
+                prompt: "p".into(),
+                reason: None,
+            },
+            BridgePayload::CronCreate {
+                name: None,
+                cron_expr: "* * * * *".into(),
+                prompt: "p".into(),
+                recurring: true,
+            },
+            BridgePayload::CronList,
+            BridgePayload::CronDelete { id: "r".into() },
+            BridgePayload::Monitor {
+                task_id: "t".into(),
+                until: None,
+            },
+            BridgePayload::ReportAgentProgress {
+                report: ProgressReport {
+                    run_id: "r".into(),
+                    kind: ReportKind::Result,
+                    summary: "s".into(),
+                },
+            },
+            BridgePayload::AskUser {
+                questions: serde_json::json!([]),
+            },
+            BridgePayload::RequestReview {
+                summary: "s".into(),
+                detail: None,
+                options: None,
+            },
+            BridgePayload::PresentConclusion {
+                title: None,
+                summary: "s".into(),
+                artifacts: None,
+            },
+        ];
+        for payload in &all {
+            match payload {
+                BridgePayload::HookEvent { .. } => unreachable!("hook payload in non-hook list"),
+                BridgePayload::SendAttachment { .. }
+                | BridgePayload::ScheduleWakeup { .. }
+                | BridgePayload::CronCreate { .. }
+                | BridgePayload::CronList
+                | BridgePayload::CronDelete { .. }
+                | BridgePayload::Monitor { .. }
+                | BridgePayload::ReportAgentProgress { .. }
+                | BridgePayload::AskUser { .. }
+                | BridgePayload::RequestReview { .. }
+                | BridgePayload::PresentConclusion { .. } => {}
+            }
+        }
+        all
+    }
+
+    fn kind(payload: &BridgePayload) -> String {
+        serde_json::to_value(payload).unwrap()["kind"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn hook_credential_is_rejected_for_every_non_hook_payload() {
+        let sink = counting_sink();
+        let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
+        let handle = session.handle().clone();
+        let payloads = non_hook_payloads();
+        assert_eq!(payloads.len(), 10);
+
+        for payload in payloads {
+            let kind = kind(&payload);
+            let req = BridgeRequest {
+                token: handle.hook_token.clone(),
+                payload,
+            };
+            let resp = connect_and_send(&handle.socket_addr, &req).await;
+            assert!(!resp.ok, "hook credential sent {kind}");
+            assert_eq!(resp.error.as_deref(), Some("unauthorized"), "{kind}");
+        }
+        assert_eq!(sink.count.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn hook_credential_delivers_hook_events() {
+        let sink = counting_sink();
+        let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
+        let handle = session.handle().clone();
+
+        let req = BridgeRequest {
+            token: handle.hook_token.clone(),
+            payload: BridgePayload::HookEvent {
+                input: serde_json::json!({"hook_event_name": "SubagentStart", "agent_id": "a"}),
+            },
+        };
+        let resp = connect_and_send(&handle.socket_addr, &req).await;
+        assert!(resp.ok, "{resp:?}");
+        assert_eq!(sink.count.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            sink.last_payload.lock().await.as_ref(),
+            Some(BridgePayload::HookEvent { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn full_token_delivers_every_payload_kind() {
+        let sink = counting_sink();
+        let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
+        let handle = session.handle().clone();
+        assert_ne!(handle.token, handle.hook_token);
+
+        let mut payloads = non_hook_payloads();
+        payloads.push(BridgePayload::HookEvent {
+            input: serde_json::json!({}),
+        });
+        let sent = payloads.len() as u32;
+        for payload in payloads {
+            let kind = kind(&payload);
+            let req = BridgeRequest {
+                token: handle.token.clone(),
+                payload,
+            };
+            let resp = connect_and_send(&handle.socket_addr, &req).await;
+            assert!(resp.ok, "full token refused {kind}: {resp:?}");
+        }
+        assert_eq!(sink.count.load(Ordering::SeqCst), sent);
+    }
+
+    #[test]
+    fn constant_time_eq_matches_only_identical_strings() {
+        assert!(constant_time_eq("abc", "abc"));
+        assert!(!constant_time_eq("abc", "abd"));
+        assert!(!constant_time_eq("abc", "ab"));
+        assert!(!constant_time_eq("", "a"));
     }
 }

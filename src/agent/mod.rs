@@ -117,9 +117,37 @@ impl Default for AgentSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct AgentHookBridge {
     pub command: String,
     pub socket_addr: String,
-    pub token: String,
+    /// Hook-only credential. This is what goes on the agent process env.
+    #[serde(default)]
+    pub hook_token: String,
+    /// The bridge's full token, used only to recognise Claudette's own entry
+    /// in `--mcp-config`. Never put it in a process env.
+    #[serde(alias = "token")]
+    pub mcp_server_token: String,
+}
+
+impl std::fmt::Debug for AgentHookBridge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentHookBridge")
+            .field("command", &self.command)
+            .field("socket_addr", &self.socket_addr)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AgentHookBridge {
+    /// Build the hook wiring for one live bridge. `command` is the shell
+    /// command Claude Code runs for each hook.
+    pub fn new(command: String, handle: &crate::agent_mcp::bridge::BridgeHandle) -> Self {
+        Self {
+            command,
+            socket_addr: handle.socket_addr.clone(),
+            hook_token: handle.hook_token.clone(),
+            mcp_server_token: handle.token.clone(),
+        }
+    }
 }

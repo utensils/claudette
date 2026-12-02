@@ -490,7 +490,8 @@ mod tests {
             hook_bridge: Some(crate::agent::AgentHookBridge {
                 command: "claudette --agent-hook".into(),
                 socket_addr: "test.sock".into(),
-                token: "test-token".into(),
+                hook_token: "test-hook".into(),
+                mcp_server_token: "test-token".into(),
             }),
             mcp_config: Some(
                 serde_json::json!({"mcpServers":{"claudette":{
@@ -524,7 +525,8 @@ mod tests {
             hook_bridge: Some(crate::agent::AgentHookBridge {
                 command: "claudette --agent-hook".into(),
                 socket_addr: "test.sock".into(),
-                token: "test-token".into(),
+                hook_token: "test-hook".into(),
+                mcp_server_token: "test-token".into(),
             }),
             ..Default::default()
         };
@@ -545,6 +547,12 @@ mod tests {
             grants(&settings),
             serde_json::json!({"allow":["mcp__claudette__report_agent_progress"]})
         );
+
+        // An entry carrying the hook-only credential is not Claudette's own.
+        let mut hook_only = server.clone();
+        hook_only["env"]["CLAUDETTE_MCP_TOKEN"] = serde_json::json!("test-hook");
+        settings.mcp_config = config(hook_only);
+        assert!(grants(&settings).is_null());
 
         server["command"] = serde_json::json!("another-server");
         settings.mcp_config = config(server);

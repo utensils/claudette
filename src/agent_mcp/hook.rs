@@ -20,10 +20,7 @@ const MAX_RESULT_CHARS: usize = 32_000;
 
 /// Run a one-shot hook forwarder.
 pub async fn run_stdin() -> io::Result<()> {
-    let Ok(socket_addr) = std::env::var(super::server::ENV_SOCKET_ADDR) else {
-        return Ok(());
-    };
-    let Ok(token) = std::env::var(super::server::ENV_TOKEN) else {
+    let Some((socket_addr, token)) = bridge_credentials(|name| std::env::var(name).ok()) else {
         return Ok(());
     };
 
@@ -39,6 +36,15 @@ pub async fn run_stdin() -> io::Result<()> {
     };
     let _ = super::server::send_to_bridge(&socket_addr, &req).await;
     Ok(())
+}
+
+/// The socket and hook-only credential the agent process env hands to hook
+/// commands. Hooks never read the full bridge token.
+pub(crate) fn bridge_credentials(var: impl Fn(&str) -> Option<String>) -> Option<(String, String)> {
+    Some((
+        var(super::server::ENV_SOCKET_ADDR)?,
+        var(super::server::ENV_HOOK_TOKEN)?,
+    ))
 }
 
 fn enrich_subagent_stop(input: &mut serde_json::Value) {

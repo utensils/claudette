@@ -49,6 +49,21 @@ fn apply_artifact_opt_in_with(cmd: &mut Command, inherited: Option<&OsStr>) {
     }
 }
 
+/// Point Claude Code's hook commands back at the per-session bridge. Every
+/// process the agent spawns (Bash tools included) inherits this env, so it
+/// carries only the hook credential. The full token reaches the MCP server
+/// through its own `--mcp-config` env block; strip any inherited copy here.
+pub(crate) fn apply_hook_bridge_env(cmd: &mut Command, bridge: Option<&super::AgentHookBridge>) {
+    use crate::agent_mcp::server::{ENV_HOOK_TOKEN, ENV_SOCKET_ADDR, ENV_TOKEN};
+
+    cmd.env_remove(ENV_TOKEN);
+    let Some(bridge) = bridge else {
+        return;
+    };
+    cmd.env(ENV_SOCKET_ADDR, &bridge.socket_addr);
+    cmd.env(ENV_HOOK_TOKEN, &bridge.hook_token);
+}
+
 /// Apply workspace provider env to Claude Code without letting provider PATH
 /// output break the CLI wrapper itself. Providers keep precedence, but the
 /// app's enriched PATH is appended so `/usr/bin/env bash` and other system
@@ -263,5 +278,138 @@ mod tests {
 
         assert_eq!(built.invocation_program, OsStr::new("claude"));
         assert_eq!(built.invocation_args, ["--print"]);
+    }
+}
+
+/// What a process spawned by the agent (a Bash tool, a script) can do with the
+/// bridge env it inherits.
+#[cfg(test)]
+mod hook_bridge_scope_tests {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::apply_hook_bridge_env;
+    use crate::agent::AgentHookBridge;
+    use crate::agent_mcp::bridge::{McpBridgeSession, Sink};
+    use crate::agent_mcp::protocol::{BridgePayload, BridgeRequest, BridgeResponse};
+    use crate::agent_mcp::server::{ENV_HOOK_TOKEN, ENV_SOCKET_ADDR, ENV_TOKEN, send_to_bridge};
+
+    struct CountingSink(AtomicU32);
+
+    impl Sink for CountingSink {
+        fn handle(
+            &self,
+            _payload: BridgePayload,
+        ) -> Pin<Box<dyn Future<Output = BridgeResponse> + Send + '_>> {
+            Box::pin(async move {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                BridgeResponse::message("ok")
+            })
+        }
+    }
+
+    /// The env a child of the agent inherits from the helper.
+    fn inherited_env(bridge: &AgentHookBridge) -> Vec<(String, String)> {
+        let mut cmd = crate::process::command("true");
+        apply_hook_bridge_env(&mut cmd, Some(bridge));
+        cmd.as_std()
+            .get_envs()
+            .filter_map(|(k, v)| {
+                Some((
+                    k.to_string_lossy().into_owned(),
+                    v?.to_string_lossy().into_owned(),
+                ))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn agent_env_carries_only_the_hook_credential() {
+        let bridge = AgentHookBridge {
+            command: "hook".into(),
+            socket_addr: "s.sock".into(),
+            hook_token: "hook-cred".into(),
+            mcp_server_token: "full-token".into(),
+        };
+        let env = inherited_env(&bridge);
+        assert!(env.iter().all(|(_, v)| v != "full-token"), "{env:?}");
+        assert!(env.iter().all(|(k, _)| k != ENV_TOKEN));
+        assert!(env.contains(&(ENV_HOOK_TOKEN.into(), "hook-cred".into())));
+    }
+
+    #[test]
+    fn agent_env_drops_an_inherited_full_token() {
+        for bridge in [
+            None,
+            Some(AgentHookBridge {
+                command: "hook".into(),
+                socket_addr: "s.sock".into(),
+                hook_token: "hook-cred".into(),
+                mcp_server_token: "full-token".into(),
+            }),
+        ] {
+            let mut cmd = crate::process::command("true");
+            cmd.env(ENV_TOKEN, "outer-full-token");
+            apply_hook_bridge_env(&mut cmd, bridge.as_ref());
+            assert!(
+                cmd.as_std()
+                    .get_envs()
+                    .any(|(k, v)| k == ENV_TOKEN && v.is_none())
+            );
+        }
+    }
+
+    /// The hook command reads back exactly what the agent env provides.
+    #[tokio::test]
+    async fn hook_command_reads_the_agent_env_and_delivers_hook_events() {
+        let sink = Arc::new(CountingSink(AtomicU32::new(0)));
+        let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
+        let bridge = AgentHookBridge::new("hook".into(), session.handle());
+        let env = inherited_env(&bridge);
+        let (socket, token) = crate::agent_mcp::hook::bridge_credentials(|name| {
+            env.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
+        })
+        .expect("hook finds its credentials");
+        assert_eq!(token, session.handle().hook_token);
+
+        let req = BridgeRequest {
+            token,
+            payload: BridgePayload::HookEvent {
+                input: serde_json::json!({"hook_event_name": "SubagentStart", "agent_id": "a"}),
+            },
+        };
+        assert!(send_to_bridge(&socket, &req).await.unwrap().ok);
+        assert_eq!(sink.0.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn inherited_env_cannot_send_non_hook_payloads() {
+        let sink = Arc::new(CountingSink(AtomicU32::new(0)));
+        let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
+        let bridge = AgentHookBridge::new("hook".into(), session.handle());
+        let env = inherited_env(&bridge);
+        let socket = env
+            .iter()
+            .find(|(k, _)| k == ENV_SOCKET_ADDR)
+            .map(|(_, v)| v.clone())
+            .expect("socket env");
+
+        // Try every inherited value as a credential.
+        for (name, value) in &env {
+            let req = BridgeRequest {
+                token: value.clone(),
+                payload: BridgePayload::ScheduleWakeup {
+                    delay_seconds: Some(60),
+                    fire_at: None,
+                    prompt: "injected".into(),
+                    reason: None,
+                },
+            };
+            let resp = send_to_bridge(&socket, &req).await.unwrap();
+            assert!(!resp.ok, "{name} from the agent env scheduled a wakeup");
+        }
+        assert_eq!(sink.0.load(Ordering::SeqCst), 0);
     }
 }
