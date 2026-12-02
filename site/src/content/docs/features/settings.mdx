@@ -181,6 +181,15 @@ Claudette sets the following `CLAUDETTE_*` environment variables in every subpro
 | `CLAUDETTE_DEFAULT_BRANCH` | Default branch name | `main` |
 | `CLAUDETTE_BRANCH_NAME` | Workspace branch name | `sean/fix-auth-bug` |
 
+Agent processes (Claude Code, Codex and Antigravity chats) also get two chat-scoped variables, which commands the agent runs inherit:
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `CLAUDETTE_CHAT_SESSION_ID` | ID of the chat the agent belongs to | `5f0c9e2a-...` |
+| `CLAUDETTE_CHILD_AUTH` | Credential that lets commands in this chat register runs with Claudette. Valid only for this chat and only until Claudette quits; never stored. | 64 hex characters |
+
+For Codex chats, Claudette passes the workspace variables and these two through Codex's `shell_environment_policy.set`, so they reach Codex shell commands even when your Codex config limits which variables it inherits.
+
 These are useful in [setup scripts](/claudette/features/per-repo-settings/#setup-script), [archive scripts](/claudette/features/per-repo-settings/#archive-script), [notification commands](#notification-command), and any tools you run in the [integrated terminal](/claudette/features/integrated-terminal/).
 
 #### Shell environment
