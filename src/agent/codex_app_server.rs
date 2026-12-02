@@ -64,6 +64,9 @@ pub struct CodexAppServerOptions {
     pub mcp_config: Option<String>,
     pub workspace_env: Option<crate::env::WorkspaceEnv>,
     pub resolved_env: Option<crate::env_provider::ResolvedEnv>,
+    /// Chat identity for `claudette agent run`. Also forwarded to Codex
+    /// shell commands through `shell_environment_policy.set`.
+    pub agent_identity: Option<crate::child_run::AgentIdentity>,
     /// Short-lived control/discovery probe mode: disables plugins and
     /// project-root config discovery so probes neither leak marketplace
     /// subprocesses nor have their global model catalog overridden by an
@@ -84,6 +87,7 @@ impl Default for CodexAppServerOptions {
             mcp_config: None,
             workspace_env: None,
             resolved_env: None,
+            agent_identity: None,
             probe_mode: false,
         }
     }
@@ -148,10 +152,7 @@ impl CodexAppServerSession {
         crate::missing_cli::precheck_cwd(working_dir)?;
 
         let codex_path = super::binary::resolve_codex_path().await;
-        let args = codex_app_server_args_for_probe(options.probe_mode)
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>();
+        let args = codex_launch_args(&options);
         let built_command = build_agent_command(
             codex_path.as_os_str(),
             &args,
@@ -169,6 +170,7 @@ impl CodexAppServerSession {
         if let Some(env) = options.workspace_env.as_ref() {
             env.apply(&mut cmd);
         }
+        crate::child_run::apply_agent_identity(&mut cmd, options.agent_identity.as_ref());
 
         let mut child = cmd.spawn().map_err(|e| {
             crate::missing_cli::map_spawn_err(&e, "codex", || {
@@ -222,7 +224,13 @@ impl CodexAppServerSession {
         };
 
         session.spawn_stdout_reader(stdout);
-        let stderr_task = session.spawn_stderr_reader(stderr);
+        let stderr_task = session.spawn_stderr_reader(
+            stderr,
+            options
+                .agent_identity
+                .as_ref()
+                .map(|identity| identity.child_auth().to_string()),
+        );
         session.spawn_exit_watcher(child, stderr_task);
         let _ = session.event_tx.send(codex_command_line_event());
         if let Err(err) = session.initialize(client_version).await {
@@ -806,9 +814,12 @@ impl CodexAppServerSession {
         });
     }
 
+    /// `child_auth` is this session's credential; every line is scrubbed of
+    /// it before it is logged, matched or forwarded.
     fn spawn_stderr_reader(
         &self,
         stderr: tokio::process::ChildStderr,
+        child_auth: Option<String>,
     ) -> tokio::task::JoinHandle<()> {
         let event_tx = self.event_tx.clone();
         let pending = self.pending.clone();
@@ -826,6 +837,8 @@ impl CodexAppServerSession {
                         if line.is_empty() {
                             continue;
                         }
+                        let scrubbed = scrub_codex_stderr_line(line, child_auth.as_deref());
+                        let line = scrubbed.as_ref();
                         if codex_stderr_indicates_missing_app_server(line) {
                             fail_pending_requests(&pending, CODEX_MISSING_APP_SERVER_MESSAGE).await;
                             let _ = event_tx.send(AgentEvent::Stderr(
@@ -1742,6 +1755,38 @@ pub fn codex_app_server_args_for_probe(probe_mode: bool) -> Vec<&'static str> {
     } else {
         codex_app_server_args().to_vec()
     }
+}
+
+/// Full app-server argv. Codex hands shell commands an env built from its
+/// `shell_environment_policy`, not its own process env, so the workspace and
+/// identity vars are also passed as `-c ...set.<VAR>=` overrides (global
+/// flags, so before `app-server`). Probes get neither. The result can hold
+/// the child-run credential: the chat banner uses the static
+/// [`codex_invocation_line`] instead.
+fn codex_launch_args(options: &CodexAppServerOptions) -> Vec<String> {
+    let mut args = if options.probe_mode {
+        Vec::new()
+    } else {
+        crate::child_run::codex_shell_env_config_args(
+            options.agent_identity.as_ref(),
+            options.workspace_env.as_ref(),
+        )
+    };
+    args.extend(
+        codex_app_server_args_for_probe(options.probe_mode)
+            .into_iter()
+            .map(str::to_string),
+    );
+    args
+}
+
+/// Codex can echo its config overrides (and so the child-run credential) in
+/// errors. Applied to every stderr line before it is logged or forwarded.
+fn scrub_codex_stderr_line<'a>(
+    line: &'a str,
+    child_auth: Option<&str>,
+) -> std::borrow::Cow<'a, str> {
+    crate::child_run::redact_child_auth_text(line, child_auth)
 }
 
 pub fn build_initialize_request(id: i64, client_version: &str) -> JsonRpcRequest {
@@ -5909,6 +5954,66 @@ mod tests {
                 "expected user-facing re-auth message, got: {err}"
             ),
         }
+    }
+
+    #[test]
+    fn child_run_codex_launch_args_pass_identity_before_app_server() {
+        let identity = crate::child_run::ChildAuthRegistry::new().identity_for("chat-1");
+        let options = CodexAppServerOptions {
+            agent_identity: Some(identity.clone()),
+            ..Default::default()
+        };
+        let args = codex_launch_args(&options);
+        assert_eq!(
+            args,
+            vec![
+                "-c".to_string(),
+                "shell_environment_policy.set.CLAUDETTE_CHAT_SESSION_ID='chat-1'".to_string(),
+                "-c".to_string(),
+                format!(
+                    "shell_environment_policy.set.CLAUDETTE_CHILD_AUTH='{}'",
+                    identity.child_auth()
+                ),
+                "app-server".to_string(),
+                "--listen".to_string(),
+                "stdio://".to_string(),
+            ]
+        );
+        // The chat banner never shows the credential.
+        assert!(!codex_invocation_line().contains(identity.child_auth()));
+
+        // Probes keep their exact isolation argv and get no identity.
+        let probe = CodexAppServerOptions {
+            agent_identity: Some(identity),
+            probe_mode: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            codex_launch_args(&probe),
+            codex_app_server_args_for_probe(true)
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn child_run_codex_stderr_is_scrubbed_before_logging_or_forwarding() {
+        let secret = "f00dfeed";
+        for line in [
+            "error: invalid override shell_environment_policy.set.CLAUDETTE_CHILD_AUTH='f00dfeed'",
+            "access token could not be refreshed (env CLAUDETTE_CHILD_AUTH=f00dfeed)",
+            "warning: saw f00dfeed in config",
+        ] {
+            let scrubbed = scrub_codex_stderr_line(line, Some(secret));
+            assert!(!scrubbed.contains(secret), "{scrubbed}");
+            assert!(scrubbed.contains(crate::child_run::REDACTED), "{scrubbed}");
+        }
+        // Auth-expiry detection still sees the scrubbed line.
+        assert!(codex_stderr_indicates_auth_expiry(
+            &scrub_codex_stderr_line("access token could not be refreshed f00dfeed", Some(secret))
+        ));
+        assert_eq!(scrub_codex_stderr_line("plain", None), "plain");
     }
 
     #[test]

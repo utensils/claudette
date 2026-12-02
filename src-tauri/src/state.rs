@@ -534,6 +534,9 @@ pub struct AppState {
     /// to the local-aggregate token totals. `None` until the first
     /// Codex session of the app lifetime publishes its seed.
     pub codex_rate_limits: RwLock<Option<CodexRateLimitSnapshot>>,
+    /// In-memory credentials agent processes use to register child runs
+    /// (`claudette agent run`). Never persisted; dies with the app.
+    pub child_auth: claudette::child_run::ChildAuthRegistry,
     /// Short-lived cache for `agy -p /usage` snapshots (`(fetched_at_ms, snapshot)`).
     /// Avoids spawning `agy` on every composer usage poll tick.
     pub antigravity_usage_cache: RwLock<Option<(i64, claudette::usage::UsageSnapshot)>>,
@@ -703,6 +706,7 @@ impl AppState {
             next_tray_seq: AtomicU64::new(1),
             usage_cache: RwLock::new(None),
             codex_rate_limits: RwLock::new(codex_rate_limits),
+            child_auth: claudette::child_run::ChildAuthRegistry::new(),
             antigravity_usage_cache: RwLock::new(None),
             plugins: RwLock::new(Arc::new(plugins)),
             #[cfg(feature = "voice")]

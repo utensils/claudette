@@ -94,6 +94,10 @@ const METHODS: &[&str] = &[
     "plugin.list",
     "plugin.invoke",
     "scm.detect_provider",
+    "child_run.start",
+    "child_run.update",
+    "child_run.finish",
+    "child_run.poll",
 ];
 
 const DEFAULT_CHAT_SNAPSHOT_LIMIT: i64 = 50;
@@ -461,6 +465,10 @@ pub(crate) async fn dispatch_method(
         "plugin.list" => handle_plugin_list(app).await,
         "plugin.invoke" => handle_plugin_invoke(app, params).await,
         "scm.detect_provider" => handle_scm_detect_provider(app, params).await,
+        "child_run.start" => crate::commands::chat::child_runs::ipc_start(app, params),
+        "child_run.update" => crate::commands::chat::child_runs::ipc_update(app, params),
+        "child_run.finish" => crate::commands::chat::child_runs::ipc_finish(app, params),
+        "child_run.poll" => crate::commands::chat::child_runs::ipc_poll(app, params),
         other => Err(format!("Unknown method: {other}")),
     }
 }
@@ -1681,6 +1689,18 @@ mod tests {
             "submit_agent_approval",
             "submit_plan_approval",
             "steer_queued_chat_message",
+        ] {
+            assert!(METHODS.contains(&method), "{method} missing from METHODS");
+        }
+    }
+
+    #[test]
+    fn child_run_methods_are_advertised() {
+        for method in [
+            "child_run.start",
+            "child_run.update",
+            "child_run.finish",
+            "child_run.poll",
         ] {
             assert!(METHODS.contains(&method), "{method} missing from METHODS");
         }

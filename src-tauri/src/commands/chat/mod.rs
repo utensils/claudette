@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod checkpoint;
+pub(crate) mod child_runs;
 pub mod conclusions;
 pub mod interaction;
 pub mod lifecycle;

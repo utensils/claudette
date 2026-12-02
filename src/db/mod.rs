@@ -112,6 +112,9 @@ pub use checkpoint::{AgentActivityUpdate, WorkflowActivityResolution};
 mod chat;
 mod subagent;
 
+mod child_run;
+pub use child_run::{ChildRunWrite, NewChildRun};
+
 mod workspace;
 pub use workspace::WORKSPACE_ORDER_MODE_PREFIX;
 
