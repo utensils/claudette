@@ -110,5 +110,8 @@
   "remote_needs_repair": "{{name}} não aceita mais este dispositivo — emparelhe novamente com o token",
   "remote_cancel_reconnect": "Parar de reconectar",
   "remote_revoke_failed": "{{name}} foi removido, mas não foi possível revogar o acesso lá ({{error}}). Use \"{{reset}}\" nessa máquina para revogá-lo.",
-  "scheduler_status": "{{looping}} em loop · {{scheduled}} agendadas · {{attention}} precisam de atenção"
+  "scheduler_status": "{{looping}} em loop · {{scheduled}} agendadas · {{attention}} precisam de atenção",
+  "child_processes_title": "Processos em execução",
+  "child_processes_aria": "Processos em execução deste chat",
+  "child_processes_pid": "PID {{pid}}"
 }

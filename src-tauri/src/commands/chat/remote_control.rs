@@ -994,6 +994,7 @@ async fn ensure_remote_control_monitor(
                     },
                 );
                 crate::tray::rebuild_tray(&app);
+                super::child_processes::watch(&app, &chat_session_id, pid, None);
                 remote_turn_active = true;
                 remote_user_msg_id = Some(msg.id);
             }
