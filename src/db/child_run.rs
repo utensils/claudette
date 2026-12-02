@@ -264,6 +264,25 @@ mod tests {
     }
 
     #[test]
+    fn child_run_lost_marking_never_touches_a_final_run() {
+        let db = setup_db_with_workspace();
+        let session = db.default_session_id_for_workspace("w1").unwrap().unwrap();
+        insert(&db, "r1", &session);
+        let ChildRunWrite::Changed(done) = db
+            .finish_child_run(&session, "r1", ChildRunStatus::Completed, Some(0))
+            .unwrap()
+        else {
+            panic!("open run must finish");
+        };
+        assert_eq!(db.mark_child_run_lost("r1").unwrap(), None);
+        assert_eq!(db.list_child_runs(&session).unwrap(), vec![done]);
+        insert(&db, "r2", &session);
+        let lost = db.mark_child_run_lost("r2").unwrap().unwrap();
+        assert_eq!(lost.status, ChildRunStatus::Lost);
+        assert_eq!(db.mark_child_run_lost("r2").unwrap(), None);
+    }
+
+    #[test]
     fn child_run_writes_are_scoped_to_their_session() {
         let db = setup_db_with_workspace();
         let session = db.default_session_id_for_workspace("w1").unwrap().unwrap();
