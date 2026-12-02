@@ -168,12 +168,18 @@ pub struct ChildProcessWatch {
 }
 
 impl ChildProcessWatch {
-    /// The latest snapshot for a chat; empty when nothing is being watched.
+    /// The current snapshot for a chat; empty when nothing is being watched.
+    ///
+    /// `sampled_at` is the read time: the stored list was confirmed by every
+    /// sample since it last changed, and clients compute ages from it.
     pub fn snapshot(&self, chat_session_id: &str) -> ChildProcessSnapshot {
-        self.lock()
+        let mut snapshot = self
+            .lock()
             .get(chat_session_id)
             .map(|e| e.snapshot.clone())
-            .unwrap_or_else(|| ChildProcessSnapshot::empty(chat_session_id))
+            .unwrap_or_else(|| ChildProcessSnapshot::empty(chat_session_id));
+        snapshot.sampled_at = now_ms();
+        snapshot
     }
 
     /// Number of chats with a live sampler.
@@ -421,8 +427,29 @@ mod tests {
 
     const TICK: Duration = Duration::from_millis(10);
 
-    async fn settle() {
-        tokio::time::sleep(TICK * 8).await;
+    /// Poll until `cond` holds; generous timeout for loaded CI machines.
+    async fn until(what: &str, cond: impl Fn() -> bool) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while !cond() {
+            assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
+            tokio::time::sleep(TICK).await;
+        }
+    }
+
+    fn counting(
+        calls: &Arc<AtomicU64>,
+        pid: u32,
+        name: &'static str,
+    ) -> impl Fn(u32) -> std::io::Result<Vec<ProcessInfo>> + Send + Sync + 'static {
+        let counter = Arc::clone(calls);
+        move |root| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![info(pid, root, name, &[name])])
+        }
+    }
+
+    fn count(calls: &Arc<AtomicU64>) -> u64 {
+        calls.load(Ordering::SeqCst)
     }
 
     #[tokio::test]
@@ -432,35 +459,54 @@ mod tests {
         let calls = Arc::new(AtomicU64::new(0));
         let (log, emit) = recorder();
         let flag = Arc::clone(&active);
-        let counter = Arc::clone(&calls);
         watch.start(
             "chat",
             100,
             None,
             TICK,
-            move |root| {
-                counter.fetch_add(1, Ordering::Relaxed);
-                Ok(vec![info(101, root, "sleep", &["sleep", "9"])])
-            },
+            counting(&calls, 101, "sleep"),
             move || {
                 let flag = Arc::clone(&flag);
-                async move { flag.load(Ordering::Relaxed) }
+                async move { flag.load(Ordering::SeqCst) }
             },
             emit,
         );
-        settle().await;
-        assert!(calls.load(Ordering::Relaxed) >= 3, "sampled repeatedly");
+        until("three samples", || count(&calls) >= 3).await;
         assert_eq!(log.lock().unwrap().len(), 1, "same list is not re-emitted");
         assert_eq!(watch.snapshot("chat").processes.len(), 1);
         assert_eq!(watch.sampler_count(), 1);
 
-        active.store(false, Ordering::Relaxed);
-        settle().await;
+        active.store(false, Ordering::SeqCst);
+        until("sampler stops", || watch.sampler_count() == 0).await;
         let log = log.lock().unwrap();
         assert_eq!(log.len(), 2);
         assert!(log[1].processes.is_empty(), "final empty snapshot");
-        assert_eq!(watch.sampler_count(), 0);
         assert!(watch.snapshot("chat").processes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn snapshot_reports_read_time_not_last_change() {
+        let watch = ChildProcessWatch::default();
+        let calls = Arc::new(AtomicU64::new(0));
+        let (log, emit) = recorder();
+        watch.start(
+            "chat",
+            100,
+            None,
+            TICK,
+            counting(&calls, 101, "sleep"),
+            || async { true },
+            emit,
+        );
+        until("first emit", || !log.lock().unwrap().is_empty()).await;
+        let changed_at = log.lock().unwrap()[0].sampled_at;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let read = watch.snapshot("chat");
+        assert_eq!(read.processes.len(), 1);
+        assert!(
+            read.sampled_at >= changed_at + 20,
+            "a re-fetch must not age processes from the last change"
+        );
     }
 
     #[tokio::test]
@@ -468,55 +514,53 @@ mod tests {
         let watch = ChildProcessWatch::default();
         let old_calls = Arc::new(AtomicU64::new(0));
         let (log, emit) = recorder();
-        let counter = Arc::clone(&old_calls);
         watch.start(
             "chat",
             100,
             None,
             TICK,
-            move |root| {
-                counter.fetch_add(1, Ordering::Relaxed);
-                Ok(vec![info(101, root, "sleep", &["sleep", "9"])])
-            },
+            counting(&old_calls, 101, "sleep"),
             || async { true },
             emit,
         );
-        settle().await;
+        until("old sampler runs", || count(&old_calls) >= 1).await;
 
         // Chat restart: new agent pid, same chat session.
-        let (_, emit2) = recorder();
+        let new_calls = Arc::new(AtomicU64::new(0));
         watch.start(
             "chat",
             200,
             None,
             TICK,
-            |root| Ok(vec![info(201, root, "codex", &["codex", "exec"])]),
+            counting(&new_calls, 201, "codex"),
             || async { true },
-            emit2,
+            |_: &ChildProcessSnapshot| {},
         );
-        let frozen = old_calls.load(Ordering::Relaxed);
-        settle().await;
-        assert_eq!(
-            old_calls.load(Ordering::Relaxed),
-            frozen,
-            "old sampler stopped"
-        );
+        until("new sampler runs", || count(&new_calls) >= 1).await;
+        let frozen = count(&old_calls);
+        let seen = count(&new_calls);
+        until("new sampler keeps sampling", || {
+            count(&new_calls) >= seen + 3
+        })
+        .await;
+        assert_eq!(count(&old_calls), frozen, "old sampler stopped");
         assert_eq!(watch.sampler_count(), 1, "one sampler per chat");
         assert_eq!(watch.snapshot("chat").processes[0].pid, 201);
         // The aborted sampler never emits its clearing snapshot.
         assert!(log.lock().unwrap().iter().all(|s| !s.processes.is_empty()));
 
         // A second chat gets its own sampler.
+        let other_calls = Arc::new(AtomicU64::new(0));
         watch.start(
             "other",
             300,
             None,
             TICK,
-            |_| Ok(vec![]),
+            counting(&other_calls, 301, "sleep"),
             || async { true },
             |_: &ChildProcessSnapshot| {},
         );
-        settle().await;
+        until("second chat samples", || count(&other_calls) >= 1).await;
         assert_eq!(watch.sampler_count(), 2);
     }
 
@@ -529,16 +573,15 @@ mod tests {
             "chat",
             100,
             Some(rx),
-            Duration::from_secs(60),
+            Duration::from_secs(600),
             |root| Ok(vec![info(101, root, "sleep", &["sleep", "9"])]),
             || async { true },
             emit,
         );
-        settle().await;
+        until("first emit", || log.lock().unwrap().len() == 1).await;
         assert_eq!(watch.sampler_count(), 1);
         tx.send(AgentEvent::ProcessExited(Some(0))).unwrap();
-        settle().await;
-        assert_eq!(watch.sampler_count(), 0);
+        until("sampler stops", || watch.sampler_count() == 0).await;
         let log = log.lock().unwrap();
         assert_eq!(log.len(), 2);
         assert!(log[1].processes.is_empty());
@@ -556,7 +599,7 @@ mod tests {
             None,
             TICK,
             move |root| {
-                if counter.fetch_add(1, Ordering::Relaxed) == 0 {
+                if counter.fetch_add(1, Ordering::SeqCst) == 0 {
                     Ok(vec![info(101, root, "sleep", &["sleep", "9"])])
                 } else {
                     Err(std::io::Error::other("unreadable"))
@@ -565,7 +608,7 @@ mod tests {
             || async { true },
             emit,
         );
-        settle().await;
+        until("failed reads", || count(&calls) >= 4).await;
         assert_eq!(log.lock().unwrap().len(), 1);
         assert_eq!(watch.snapshot("chat").processes.len(), 1);
     }
