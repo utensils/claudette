@@ -22,9 +22,30 @@ pub fn pid_is_alive(pid: u32) -> bool {
     std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
+/// `ERROR_INVALID_PARAMETER`: what `OpenProcess` reports for a pid that
+/// names no process.
+#[cfg_attr(not(windows), allow(dead_code))]
+const WIN_ERROR_INVALID_PARAMETER: u32 = 87;
+
+/// Classify an `OpenProcess` failure. Only "no such process" means dead;
+/// access denied (another user's or a protected process) and anything
+/// indeterminate count as alive, so a live run is never marked `lost`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn win_alive_after_open_failure(last_error: u32) -> bool {
+    last_error != WIN_ERROR_INVALID_PARAMETER
+}
+
+/// Classify the exit-code query on an opened process: `None` when the query
+/// itself failed (indeterminate, so alive).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn win_alive_from_exit_code(exit_code: Option<u32>) -> bool {
+    const STILL_ACTIVE: u32 = 259;
+    exit_code.is_none_or(|code| code == STILL_ACTIVE)
+}
+
 #[cfg(windows)]
 pub fn pid_is_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, STILL_ACTIVE};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
@@ -35,7 +56,8 @@ pub fn pid_is_alive(pid: u32) -> bool {
     // is always closed below.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-        return false;
+        // SAFETY: reads the calling thread's last-error value.
+        return win_alive_after_open_failure(unsafe { GetLastError() });
     }
     let mut code: u32 = 0;
     // SAFETY: handle is a valid process handle; code is a writable u32.
@@ -44,7 +66,7 @@ pub fn pid_is_alive(pid: u32) -> bool {
     unsafe {
         CloseHandle(handle);
     }
-    ok != 0 && code as i32 == STILL_ACTIVE
+    win_alive_from_exit_code((ok != 0).then_some(code))
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -62,5 +84,19 @@ mod tests {
         assert!(!pid_is_alive(0));
         #[cfg(unix)]
         assert!(!pid_is_alive(u32::MAX));
+    }
+
+    #[test]
+    fn child_run_windows_liveness_treats_denied_or_unknown_as_alive() {
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        // Only "no such process" is dead.
+        assert!(!win_alive_after_open_failure(WIN_ERROR_INVALID_PARAMETER));
+        assert!(win_alive_after_open_failure(ERROR_ACCESS_DENIED));
+        assert!(win_alive_after_open_failure(0));
+        // Exit-code query: still running, failed query → alive; exited → dead.
+        assert!(win_alive_from_exit_code(Some(259)));
+        assert!(win_alive_from_exit_code(None));
+        assert!(!win_alive_from_exit_code(Some(0)));
+        assert!(!win_alive_from_exit_code(Some(1)));
     }
 }

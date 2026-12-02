@@ -11,8 +11,9 @@ mod identity;
 pub mod liveness;
 
 pub use identity::{
-    AgentIdentity, ChildAuthRegistry, ENV_CHAT_SESSION_ID, ENV_CHILD_AUTH, apply_agent_identity,
-    codex_shell_env_config_args,
+    AgentIdentity, ChildAuthRegistry, ENV_CHAT_SESSION_ID, ENV_CHILD_AUTH, REDACTED,
+    apply_agent_identity, codex_shell_env_config_args, redact_child_auth_args,
+    redact_child_auth_text,
 };
 
 use std::path::{Path, PathBuf};
@@ -36,7 +37,7 @@ pub const LOG_DIR_NAME: &str = "child-runs";
 const ERR_CREDENTIAL: &str = "child_run: invalid credential";
 const ERR_UNKNOWN_RUN: &str = "child_run: unknown run";
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct StartParams {
     pub child_auth: String,
     #[serde(default)]
@@ -47,14 +48,14 @@ pub struct StartParams {
     pub pid: u32,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct UpdateParams {
     pub child_auth: String,
     pub id: String,
     pub summary: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct FinishParams {
     pub child_auth: String,
     pub id: String,
@@ -63,11 +64,38 @@ pub struct FinishParams {
     pub exit_code: Option<i32>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct PollParams {
     pub child_auth: String,
     pub id: String,
 }
+
+/// `Debug` for the IPC param structs: every field except the credential.
+macro_rules! redacting_debug {
+    ($ty:ident { $($field:ident),* }) => {
+        impl std::fmt::Debug for $ty {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($ty))
+                    .field("child_auth", &REDACTED)
+                    $(.field(stringify!($field), &self.$field))*
+                    .finish()
+            }
+        }
+    };
+}
+redacting_debug!(StartParams {
+    name,
+    command,
+    harness,
+    pid
+});
+redacting_debug!(UpdateParams { id, summary });
+redacting_debug!(FinishParams {
+    id,
+    status,
+    exit_code
+});
+redacting_debug!(PollParams { id });
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StartResult {
@@ -112,9 +140,16 @@ impl ChildRunHost<'_> {
     /// Register a run. Returns the response and the new row to broadcast.
     pub fn start(&self, params: &StartParams) -> Result<(StartResult, ChildRun), String> {
         let session_id = self.authenticate(&params.child_auth)?;
-        let name = optional_text(params.name.as_deref(), "name", MAX_NAME_CHARS)?;
-        let harness = optional_text(params.harness.as_deref(), "harness", MAX_HARNESS_CHARS)?;
-        let command = params.command.trim();
+        // A launcher may wrap a command line that spells out its own
+        // credential (`env CLAUDETTE_CHILD_AUTH=… cmd`); never store or
+        // broadcast it.
+        let scrub = |v: &str| redact_child_auth_text(v, Some(&params.child_auth)).into_owned();
+        let name = params.name.as_deref().map(scrub);
+        let harness = params.harness.as_deref().map(scrub);
+        let command = scrub(&params.command);
+        let name = optional_text(name.as_deref(), "name", MAX_NAME_CHARS)?;
+        let harness = optional_text(harness.as_deref(), "harness", MAX_HARNESS_CHARS)?;
+        let command = command.trim();
         if command.is_empty() {
             return Err("child_run: command is required".into());
         }
@@ -163,10 +198,11 @@ impl ChildRunHost<'_> {
     /// summary for a run that already finished is ignored.
     pub fn update(&self, params: &UpdateParams) -> Result<Option<ChildRun>, String> {
         let session_id = self.authenticate(&params.child_auth)?;
-        check_len(&params.summary, "summary", MAX_SUMMARY_CHARS)?;
+        let summary = redact_child_auth_text(&params.summary, Some(&params.child_auth));
+        check_len(&summary, "summary", MAX_SUMMARY_CHARS)?;
         written(
             self.db
-                .update_child_run_summary(&session_id, &params.id, &params.summary)
+                .update_child_run_summary(&session_id, &params.id, &summary)
                 .map_err(db_err)?,
         )
     }

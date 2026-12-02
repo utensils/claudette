@@ -224,7 +224,13 @@ impl CodexAppServerSession {
         };
 
         session.spawn_stdout_reader(stdout);
-        let stderr_task = session.spawn_stderr_reader(stderr);
+        let stderr_task = session.spawn_stderr_reader(
+            stderr,
+            options
+                .agent_identity
+                .as_ref()
+                .map(|identity| identity.child_auth().to_string()),
+        );
         session.spawn_exit_watcher(child, stderr_task);
         let _ = session.event_tx.send(codex_command_line_event());
         if let Err(err) = session.initialize(client_version).await {
@@ -808,9 +814,12 @@ impl CodexAppServerSession {
         });
     }
 
+    /// `child_auth` is this session's credential; every line is scrubbed of
+    /// it before it is logged, matched or forwarded.
     fn spawn_stderr_reader(
         &self,
         stderr: tokio::process::ChildStderr,
+        child_auth: Option<String>,
     ) -> tokio::task::JoinHandle<()> {
         let event_tx = self.event_tx.clone();
         let pending = self.pending.clone();
@@ -828,6 +837,8 @@ impl CodexAppServerSession {
                         if line.is_empty() {
                             continue;
                         }
+                        let scrubbed = scrub_codex_stderr_line(line, child_auth.as_deref());
+                        let line = scrubbed.as_ref();
                         if codex_stderr_indicates_missing_app_server(line) {
                             fail_pending_requests(&pending, CODEX_MISSING_APP_SERVER_MESSAGE).await;
                             let _ = event_tx.send(AgentEvent::Stderr(
@@ -1767,6 +1778,15 @@ fn codex_launch_args(options: &CodexAppServerOptions) -> Vec<String> {
             .map(str::to_string),
     );
     args
+}
+
+/// Codex can echo its config overrides (and so the child-run credential) in
+/// errors. Applied to every stderr line before it is logged or forwarded.
+fn scrub_codex_stderr_line<'a>(
+    line: &'a str,
+    child_auth: Option<&str>,
+) -> std::borrow::Cow<'a, str> {
+    crate::child_run::redact_child_auth_text(line, child_auth)
 }
 
 pub fn build_initialize_request(id: i64, client_version: &str) -> JsonRpcRequest {
@@ -5975,6 +5995,25 @@ mod tests {
                 .map(str::to_string)
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn child_run_codex_stderr_is_scrubbed_before_logging_or_forwarding() {
+        let secret = "f00dfeed";
+        for line in [
+            "error: invalid override shell_environment_policy.set.CLAUDETTE_CHILD_AUTH='f00dfeed'",
+            "access token could not be refreshed (env CLAUDETTE_CHILD_AUTH=f00dfeed)",
+            "warning: saw f00dfeed in config",
+        ] {
+            let scrubbed = scrub_codex_stderr_line(line, Some(secret));
+            assert!(!scrubbed.contains(secret), "{scrubbed}");
+            assert!(scrubbed.contains(crate::child_run::REDACTED), "{scrubbed}");
+        }
+        // Auth-expiry detection still sees the scrubbed line.
+        assert!(codex_stderr_indicates_auth_expiry(
+            &scrub_codex_stderr_line("access token could not be refreshed f00dfeed", Some(secret))
+        ));
+        assert_eq!(scrub_codex_stderr_line("plain", None), "plain");
     }
 
     #[test]
