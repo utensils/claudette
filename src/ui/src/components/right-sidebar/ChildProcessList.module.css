@@ -48,3 +48,36 @@
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
+
+.run {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--accent-info-bg);
+  color: var(--accent-info-fg);
+  font-weight: 600;
+}
+
+.runName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.toggle {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--accent-primary);
+  font: inherit;
+  font-size: var(--caption-size);
+  cursor: pointer;
+  padding: 3px 8px;
+}
+
+.toggle:hover {
+  text-decoration: underline;
+}
