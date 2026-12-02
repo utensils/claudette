@@ -55,7 +55,7 @@ impl ChildProcess {
             pid: info.pid,
             ppid: info.ppid,
             name: info.name.clone(),
-            argv_summary: summarize_argv(&info.argv),
+            argv_summary: summarize_argv(&redact_argv(&info.argv)),
             agent_cli: classify_agent(info),
             started_at_ms: info.started_at_ms,
         }
@@ -78,6 +78,61 @@ impl ChildProcessSnapshot {
             sampled_at: now_ms(),
             processes: Vec::new(),
         }
+    }
+}
+
+/// Codex config overrides whose values are handed to the agent's shell
+/// commands (Claudette passes its child credential this way).
+const SHELL_ENV_SET_PREFIX: &str = "shell_environment_policy.set.";
+/// Env var carrying a chat's child-run credential.
+const CHILD_AUTH_VAR: &str = "CLAUDETTE_CHILD_AUTH";
+const REDACTED: &str = "…";
+
+/// Hide credentials Claudette itself puts on agent command lines:
+/// - the value of a `-c` / `--config` override whose key starts with
+///   `shell_environment_policy.set.` (`-c k=v`, `-ck=v`, `--config k=v`,
+///   `--config=k=v`) becomes `k=…`;
+/// - any other argument mentioning `shell_environment_policy.set.` (for
+///   example a whole `sh -c "codex -c …"` script) or `CLAUDETTE_CHILD_AUTH`
+///   becomes `…`.
+///
+/// Wrappers (npm `codex.js`, `nix develop --command`, bash scripts) repeat
+/// the same argv, so this applies to every process, not only agents.
+pub fn redact_argv(argv: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(argv.len());
+    let mut after_config_flag = false;
+    for arg in argv {
+        let redacted = if arg.contains(CHILD_AUTH_VAR) {
+            REDACTED.to_string()
+        } else if let Some(kv) = arg.strip_prefix("--config=") {
+            format!("--config={}", redact_override(kv))
+        } else if after_config_flag {
+            redact_override(arg)
+        } else if let Some(kv) = arg
+            .strip_prefix("-c")
+            .filter(|kv| kv.starts_with(SHELL_ENV_SET_PREFIX))
+        {
+            format!("-c{}", redact_override(kv))
+        } else if arg.contains(SHELL_ENV_SET_PREFIX) {
+            REDACTED.to_string()
+        } else {
+            arg.clone()
+        };
+        after_config_flag = arg == "-c" || arg == "--config";
+        out.push(redacted);
+    }
+    out
+}
+
+/// `key=value` with a shell-env key keeps the key and drops the value;
+/// anything else still mentioning the prefix is dropped whole.
+fn redact_override(kv: &str) -> String {
+    match kv.split_once('=') {
+        Some((key, _)) if key.trim().starts_with(SHELL_ENV_SET_PREFIX) => {
+            format!("{key}={REDACTED}")
+        }
+        _ if kv.contains(SHELL_ENV_SET_PREFIX) => REDACTED.to_string(),
+        _ => kv.to_string(),
     }
 }
 
@@ -361,6 +416,90 @@ mod tests {
         let argv = vec!["sh".into(), "-c".into(), "make\n  review\t--all".into()];
         assert_eq!(summarize_argv(&argv), "sh -c make review --all");
         assert_eq!(summarize_argv(&[]), "");
+    }
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn child_credential_never_reaches_summary() {
+        const SECRET: &str = "s3cr3t-child-token";
+        let fixtures = [
+            // Codex app-server as Claudette launches it.
+            args(&[
+                "codex",
+                "app-server",
+                "-c",
+                &format!("shell_environment_policy.set.CLAUDETTE_CHILD_AUTH='{SECRET}'"),
+                "-c",
+                &format!("shell_environment_policy.set.CLAUDETTE_CHAT_SESSION_ID={SECRET}"),
+                "--config",
+                &format!("shell_environment_policy.set.OTHER=\"{SECRET}\""),
+                &format!("--config=shell_environment_policy.set.X={SECRET}"),
+                &format!("-cshell_environment_policy.set.Y={SECRET}"),
+            ]),
+            // npm wrapper repeating the argv.
+            args(&[
+                "node",
+                "/usr/lib/node_modules/@openai/codex/bin/codex.js",
+                "app-server",
+                "-c",
+                &format!("shell_environment_policy.set.Z={SECRET}"),
+            ]),
+            // Shell wrapper holding the whole command as one string.
+            args(&[
+                "bash",
+                "-c",
+                &format!("exec codex app-server -c shell_environment_policy.set.Z='{SECRET}'"),
+            ]),
+            args(&[
+                "nix",
+                "develop",
+                "--command",
+                "env",
+                &format!("CLAUDETTE_CHILD_AUTH={SECRET}"),
+            ]),
+        ];
+        for argv in fixtures {
+            let summary = summarize_argv(&redact_argv(&argv));
+            assert!(!summary.contains(SECRET), "leaked: {summary}");
+            let child = ChildProcess::from_info(&ProcessInfo {
+                pid: 2,
+                ppid: 1,
+                name: argv[0].clone(),
+                argv: argv.clone(),
+                started_at_ms: None,
+            });
+            assert!(!child.argv_summary.contains(SECRET));
+        }
+    }
+
+    #[test]
+    fn redaction_keeps_keys_and_unrelated_args() {
+        let out = redact_argv(&args(&[
+            "codex",
+            "-c",
+            "shell_environment_policy.set.FOO=bar",
+            "-c",
+            "model=\"o3\"",
+            "--config=shell_environment_policy.inherit=core",
+            "exec",
+            "fix the -c flag",
+        ]));
+        assert_eq!(
+            out,
+            args(&[
+                "codex",
+                "-c",
+                "shell_environment_policy.set.FOO=…",
+                "-c",
+                "model=\"o3\"",
+                "--config=shell_environment_policy.inherit=core",
+                "exec",
+                "fix the -c flag",
+            ])
+        );
     }
 
     #[test]
