@@ -88,11 +88,13 @@ winreg = "0.55"
 # `PlaySoundW` for Windows notification audio (see `audio.rs`); plus
 # `OpenProcess + GetExitCodeProcess` used by `ops::workspace`'s
 # script-timeout test to assert the subtree-kill helper actually
-# terminated the root PID. Tiny — we only enable the bound submodules,
-# no extra runtime.
+# terminated the root PID; plus the Toolhelp32 snapshot `process_tree`
+# reads a process's descendants with. Tiny — we only enable the bound
+# submodules, no extra runtime.
 windows-sys = { version = "0.61", features = [
     "Win32_Media_Audio",
     "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Threading",
 ] }
 # Pure-Rust audio playback, Windows-only (macOS/Linux already shell out
@@ -106,6 +108,7 @@ rodio = { version = "0.22", default-features = false, features = ["playback", "s
 # Used by `ops::workspace` to SIGKILL the process group of a setup script
 # whose 5-minute deadline elapses, so grandchild processes (`npm install`,
 # build helpers) don't survive the kill of the immediate `sh -c` parent.
+# Also `process_tree`'s libproc / sysctl reads on macOS.
 libc = "0.2"
 
 [dev-dependencies]
