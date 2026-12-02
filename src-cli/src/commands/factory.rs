@@ -402,6 +402,10 @@ pub enum DecisionAction {
         /// Why.
         #[arg(long)]
         reason: Option<String>,
+        /// The task this decision is about (a task id of this factory); it
+        /// then shows on that task.
+        #[arg(long)]
+        task: Option<String>,
     },
 }
 
@@ -754,10 +758,12 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
                     factory,
                     text,
                     reason,
+                    task,
                 },
         } => {
             let mut params = json!({ "text": text });
             put(&mut params, "reason", reason);
+            put(&mut params, "task_id", task);
             Request::new("factory_decision_record", params).of(factory)
         }
         Action::OwnerActions { action } => match action {

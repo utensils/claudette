@@ -100,7 +100,12 @@ pub(crate) enum Call {
         factory_id: String,
         archive_workers: bool,
     },
-    TaskCreate(NewTask),
+    /// `from_agent`: the CLI ran inside an agent session, so the task is
+    /// not the owner's and does not wake the lead (D42).
+    TaskCreate {
+        task: NewTask,
+        from_agent: bool,
+    },
     TaskUpdate {
         task_id: String,
         patch: TaskPatch,
@@ -146,6 +151,7 @@ pub(crate) enum Call {
     },
     DecisionRecord {
         factory_id: String,
+        task_id: Option<String>,
         text: String,
         reason: Option<String>,
     },
@@ -199,7 +205,7 @@ impl Call {
             Self::Resume { .. } => "factory_resume",
             Self::Complete { .. } => "factory_complete",
             Self::Archive { .. } => "factory_archive",
-            Self::TaskCreate(_) => "factory_task_create",
+            Self::TaskCreate { .. } => "factory_task_create",
             Self::TaskUpdate { .. } => "factory_task_update",
             Self::TaskMove { .. } => "factory_task_move",
             Self::TaskBlock { .. } => "factory_task_block",
@@ -330,7 +336,10 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
                 factory_id: id("factory_id")?,
                 archive_workers: req(p, "archive_workers")?,
             },
-            "factory_task_create" => Call::TaskCreate(whole(p, &["factory_id", "title"])?),
+            "factory_task_create" => Call::TaskCreate {
+                task: whole(p, &["factory_id", "title"])?,
+                from_agent: from_an_agent(p),
+            },
             "factory_task_update" => Call::TaskUpdate {
                 task_id: id("task_id")?,
                 patch: req(p, "patch")?,
@@ -375,6 +384,7 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
             },
             "factory_decision_record" => Call::DecisionRecord {
                 factory_id: id("factory_id")?,
+                task_id: opt(p, "task_id")?,
                 text: id("text")?,
                 reason: opt(p, "reason")?,
             },
@@ -471,7 +481,14 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
             factory_id,
             archive_workers,
         } => to_json(manage::archive_factory_with(mh, &factory_id, archive_workers).await),
-        Call::TaskCreate(input) => to_json(manage::create_factory_task_with(mh, input)),
+        Call::TaskCreate {
+            task,
+            from_agent: true,
+        } => to_json(manage::create_factory_task_with(mh, task)),
+        Call::TaskCreate {
+            task,
+            from_agent: false,
+        } => to_json(manage::create_owner_factory_task_with(mh, task)),
         Call::TaskUpdate { task_id, patch } => {
             to_json(manage::update_factory_task_with(mh, &task_id, patch))
         }
@@ -530,11 +547,13 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
         Call::Roles { factory_id } => to_json(lead_ops::role_options_with(mh, &factory_id)),
         Call::DecisionRecord {
             factory_id,
+            task_id,
             text,
             reason,
-        } => to_json(lead_ops::record_decision_with(
+        } => to_json(lead_ops::record_task_decision_with(
             mh,
             &factory_id,
+            task_id.as_deref(),
             &text,
             reason.as_deref(),
         )),

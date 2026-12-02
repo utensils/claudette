@@ -291,8 +291,8 @@ fn reload_membership<H: FactoryHost>(host: &H) {
 }
 
 /// The lead's permission level. The lead drives the factory through MCP
-/// tools and the repository, so it runs with full access.
-pub const LEAD_PERMISSION: &str = "full";
+/// tools and the repository, so it runs with full access (D40).
+pub const LEAD_PERMISSION: &str = recipe::LEAD_PERMISSION;
 
 /// A workspace name derived from the factory name: lowercase ASCII
 /// letters and digits joined by single dashes, at most 40 characters, with
@@ -335,6 +335,7 @@ fn lead_vars(factory: &Factory, worktree_path: &str, branch: &str, base: &str) -
         branch: branch.to_string(),
         base_branch: base.to_string(),
         standing_permissions: describe_standing_permissions(&factory.permissions),
+        guidance: factory.recipe.guidance.clone(),
         ..PromptVars::default()
     }
 }
@@ -938,6 +939,23 @@ pub(crate) fn create_factory_task_with<H: FactoryHost>(
     Ok(task)
 }
 
+/// A task the owner adds (the app, or the CLI outside an agent session).
+/// Unlike the lead's own `task_create`, it wakes the lead (D42): the task
+/// is written with an `owner_task_added` note, which the next wake lists.
+/// The wake is the ordinary one, so tasks added close together share one
+/// lead turn (the debounce, then one batch since the cursor), and nothing
+/// is sent while the factory is paused or the owner has stopped the lead;
+/// the note stays pending until the factory resumes.
+pub(crate) fn create_owner_factory_task_with<H: FactoryHost>(
+    host: &H,
+    input: NewTask,
+) -> CmdResult<FactoryTask> {
+    let task = state::create_task_by_owner(&open_db(host.db_path())?, input)?;
+    host.factory_updated(&task.factory_id);
+    host.wake_lead(&task.factory_id);
+    Ok(task)
+}
+
 pub(crate) fn update_factory_task_with<H: FactoryHost>(
     host: &H,
     task_id: &str,
@@ -1077,7 +1095,8 @@ pub(crate) fn create_factory_task_inner(
     state: &AppState,
     input: NewTask,
 ) -> CmdResult<FactoryTask> {
-    create_factory_task_with(&TauriHost { app, state }, input)
+    // The app's "add task" is the owner's.
+    create_owner_factory_task_with(&TauriHost { app, state }, input)
 }
 
 pub(crate) fn update_factory_task_inner(
@@ -1125,6 +1144,25 @@ pub(crate) fn list_factory_events_page_in(
     Ok(db
         .list_factory_events_page(factory_id, after_id, limit)
         .map_err(FactoryError::from)?)
+}
+
+/// [`list_factory_events_page_in`] for one task (the task drawer): the
+/// task filter applies before the limit, so an old task's decisions and
+/// review notes are found however long the factory's log has grown.
+pub(crate) fn list_factory_task_events_page_in(
+    db: &Database,
+    factory_id: &str,
+    task_id: &str,
+    after_id: Option<i64>,
+    limit: Option<i64>,
+) -> CmdResult<Vec<FactoryEvent>> {
+    state::get_factory(db, factory_id)?;
+    let limit = limit
+        .unwrap_or(EVENTS_PAGE_DEFAULT)
+        .clamp(1, EVENTS_PAGE_MAX) as u32;
+    Ok(journal::list_task_events_page(
+        db, factory_id, task_id, after_id, limit,
+    )?)
 }
 
 pub(crate) fn get_factory_usage_in(db: &Database, factory_id: &str) -> CmdResult<FactoryUsage> {
@@ -1296,9 +1334,14 @@ pub async fn list_factory_events_page(
     factory_id: String,
     after_id: Option<i64>,
     limit: Option<i64>,
+    task_id: Option<String>,
     state: State<'_, AppState>,
 ) -> CmdResult<Vec<FactoryEvent>> {
-    list_factory_events_page_in(&open_db(&state.db_path)?, &factory_id, after_id, limit)
+    let db = open_db(&state.db_path)?;
+    match task_id.as_deref() {
+        Some(task) => list_factory_task_events_page_in(&db, &factory_id, task, after_id, limit),
+        None => list_factory_events_page_in(&db, &factory_id, after_id, limit),
+    }
 }
 
 #[tauri::command]

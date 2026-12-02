@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use claudette::db::Database;
 use claudette::factory::recipe::{RecipeTemplate, default_recipe, save_recipe_templates};
 use claudette::factory::runs::{RunOutcome, list_runs, settle_run};
-use claudette::factory::{FactoryError, journal};
+use claudette::factory::{FactoryError, journal, orchestration};
 use claudette::git;
 use claudette::model::{
     FactoryEventKind, FactoryStatus, MembershipRole, Recipe, RecipeRole, Repository,
@@ -1371,4 +1371,202 @@ fn every_host_states_its_membership() {
     let src: String = include_str!("../manage.rs").split_whitespace().collect();
     assert!(src.contains("fnmembership(&self)->Option<&Membership>;"));
     assert!(!src.contains("fnmembership(&self)->Option<&Membership>{None"));
+}
+
+// ----- T17: guidance, owner-added tasks, the lead's level -----
+
+#[tokio::test]
+async fn the_lead_brief_carries_the_recipes_guidance_when_it_has_any() {
+    let fx = fixture().await;
+    let brief = |host: &TestHost| host.sent.lock().unwrap()[0].1.clone();
+    let (host, _) = created(&fx, "With guidance", &[]).await;
+    let text = brief(&host);
+    assert!(
+        text.contains(&format!(
+            "### Recipe guidance\n\n{}",
+            default_recipe().guidance
+        )),
+        "{text}"
+    );
+
+    let mut silent = default_recipe();
+    silent.guidance = String::new();
+    let host = fx.host();
+    create_factory_with(
+        &host,
+        CreateFactoryInput {
+            recipe: Some(silent),
+            ..fx.input("Without guidance")
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!brief(&host).contains("### Recipe guidance"));
+}
+
+#[tokio::test]
+async fn a_task_the_owner_adds_wakes_the_lead_and_a_plain_create_does_not() {
+    let fx = fixture().await;
+    let (host, factory) = created(&fx, "F", &[]).await;
+    let new = |title: &str| NewTask {
+        factory_id: factory.id.clone(),
+        ..task(title)
+    };
+    let woken = |h: &TestHost| h.woken.lock().unwrap().clone();
+    let before = woken(&host).len();
+
+    // What the lead's `task_create` tool and an agent's CLI call use.
+    create_factory_task_with(&host, new("the lead's")).unwrap();
+    assert_eq!(woken(&host).len(), before);
+    assert_eq!(
+        orchestration::pending_wake(&fx.db(), &factory.id).unwrap(),
+        None
+    );
+
+    let added = create_owner_factory_task_with(&host, new("the owner's")).unwrap();
+    assert_eq!(woken(&host)[before..].to_vec(), vec![factory.id.clone()]);
+    let batch = orchestration::pending_wake(&fx.db(), &factory.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(batch.items.len(), 1);
+    assert!(orchestration::format_wake_message(&batch).contains(&added.id));
+
+    // A refused task wakes nobody.
+    assert!(create_owner_factory_task_with(&host, new(" ")).is_err());
+    assert_eq!(woken(&host).len(), before + 1);
+}
+
+fn recipe_with_lead_permission(permission: &str) -> Recipe {
+    let mut recipe = default_recipe();
+    recipe
+        .roles
+        .iter_mut()
+        .find(|r| r.kind == RoleKind::Lead)
+        .unwrap()
+        .permission = permission.into();
+    recipe
+}
+
+/// D40: a recipe that gives the lead less than `full` never creates a
+/// workspace, and one in `.claudette.json` is dropped with a warning.
+#[tokio::test]
+async fn a_lead_below_full_is_refused_at_creation_and_dropped_from_the_repo_config() {
+    let fx = fixture().await;
+    let host = fx.host();
+    let err = create_factory_with(
+        &host,
+        CreateFactoryInput {
+            recipe: Some(recipe_with_lead_permission("standard")),
+            ..fx.input("F")
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, codes::RECIPE_INVALID, "{err}");
+    assert!(err.message.contains("always runs at"), "{err}");
+    assert!(host.created().is_empty());
+    assert!(fx.db().list_factories().unwrap().is_empty());
+    assert_eq!(
+        validate_factory_recipe_inner(&recipe_with_lead_permission("standard")),
+        vec![RecipeIssue::LeadPermissionNotFull {
+            role: "lead".into(),
+            permission: "standard".into()
+        }]
+    );
+
+    std::fs::write(
+        std::path::Path::new(&fx.repo.path).join(".claudette.json"),
+        serde_json::json!({"factory": {"recipe": recipe_with_lead_permission("readonly")}})
+            .to_string(),
+    )
+    .unwrap();
+    let config = claudette::config::load_config(std::path::Path::new(&fx.repo.path))
+        .unwrap()
+        .unwrap();
+    assert!(
+        config
+            .warnings
+            .iter()
+            .any(|w| w.contains("factory.recipe") && w.contains("always runs at")),
+        "{:?}",
+        config.warnings
+    );
+    let got = recipe_for_new_factory_in(&fx.db(), &fx.repo.id).unwrap();
+    assert_eq!(
+        (got.source, got.recipe, got.issues),
+        (RecipeSource::Default, default_recipe(), vec![])
+    );
+
+    // Explicit `full` and an unset level are the same thing.
+    let host = fx.host();
+    create_factory_with(
+        &host,
+        CreateFactoryInput {
+            recipe: Some(recipe_with_lead_permission("full")),
+            ..fx.input("Full")
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(host.sent.lock().unwrap()[0].3, LEAD_PERMISSION);
+}
+
+/// The task drawer's read: the task filter applies before the page limit,
+/// and review-group notes come back with the task's own events.
+#[tokio::test]
+async fn a_tasks_events_page_survives_a_long_log_of_other_tasks() {
+    let fx = fixture().await;
+    let (_host, factory) = created(&fx, "F", &["mine", "other"]).await;
+    let db = fx.db();
+    let tasks = state::list_tasks(&db, &factory.id).unwrap();
+    let (mine, other) = (&tasks[0], &tasks[1]);
+    let decision =
+        journal::record_decision(&db, &factory.id, Some(&mine.id), "Use commas").unwrap();
+    let group = claudette::factory::review_merge::ReviewGroup {
+        group_id: "g1".into(),
+        factory_id: factory.id.clone(),
+        task_id: Some(mine.id.clone()),
+        role_id: "review".into(),
+        members: vec!["m1".into(), "m2".into()],
+        sealed_at: String::new(),
+    };
+    claudette::factory::review_merge::seal_group(&db, &group).unwrap();
+    for i in 0..600 {
+        journal::record_lesson(&db, &factory.id, Some(&other.id), &format!("l{i}")).unwrap();
+    }
+    let newest = list_factory_events_page_in(&db, &factory.id, None, Some(10_000)).unwrap();
+    assert_eq!(newest.len(), EVENTS_PAGE_MAX as usize);
+    assert!(newest.iter().all(|e| e.id != decision.id));
+
+    let page =
+        list_factory_task_events_page_in(&db, &factory.id, &mine.id, None, Some(10_000)).unwrap();
+    assert!(page.iter().any(|e| e.id == decision.id));
+    assert!(
+        page.iter().any(|e| e
+            .data
+            .as_ref()
+            .is_some_and(|d| d["event"] == claudette::factory::review_merge::REVIEW_GROUP)),
+        "{page:?}"
+    );
+    assert!(
+        page.iter()
+            .all(|e| e.task_id.as_deref() == Some(mine.id.as_str()))
+    );
+    // The `list_factory_events` command: unfiltered as before, filtered
+    // with `task_id`.
+    let all = super::super::list_factory_events_in(&db, &factory.id, None).unwrap();
+    assert!(all.iter().all(|e| e.id != decision.id));
+    let ids = |events: &[claudette::model::FactoryEvent]| -> Vec<i64> {
+        events.iter().map(|e| e.id).collect()
+    };
+    assert_eq!(
+        ids(&super::super::list_factory_events_in(&db, &factory.id, Some(&mine.id)).unwrap()),
+        ids(&page)
+    );
+    assert_eq!(
+        list_factory_task_events_page_in(&db, "nope", &mine.id, None, None)
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
 }

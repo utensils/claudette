@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::db::Database;
 use crate::factory::FactoryError;
-use crate::factory::approval::{self, TaskApproval};
+use crate::factory::approval;
 use crate::factory::runs;
 use crate::factory::state::{self, NewTask, TaskPatch};
 use crate::model::{
@@ -85,14 +85,10 @@ pub mod codes {
     pub const NO_ACTIVE_RUN: &str = "no_active_run";
     /// The tool name is not a factory tool.
     pub const UNKNOWN_TOOL: &str = "unknown_tool";
-    /// A move to `done` without the owner's approval (D32).
+    /// A move to `done` without the owner's approval (D32). Also a
+    /// `FactoryError` code, so it is not in [`ALL`].
     pub const APPROVAL_REQUIRED: &str = crate::factory::approval::APPROVAL_REQUIRED;
-    pub const ALL: &[&str] = &[
-        NOT_A_FACTORY_LEAD,
-        NO_ACTIVE_RUN,
-        UNKNOWN_TOOL,
-        APPROVAL_REQUIRED,
-    ];
+    pub const ALL: &[&str] = &[NOT_A_FACTORY_LEAD, NO_ACTIVE_RUN, UNKNOWN_TOOL];
 }
 
 /// A refused tool call, returned to the agent as `{code, message}`.
@@ -317,6 +313,7 @@ struct RunIdArgs {
 struct DecisionArgs {
     text: String,
     reason: Option<String>,
+    task_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -417,6 +414,8 @@ pub enum FactoryCall {
     },
     DecisionRecord {
         factory_id: String,
+        /// The task the decision is about, if any; a task of the factory.
+        task_id: Option<String>,
         text: String,
         reason: Option<String>,
     },
@@ -579,8 +578,12 @@ pub fn authorize(
         }
         DECISION_RECORD => {
             let a: DecisionArgs = parse(tool, args)?;
+            if let Some(task_id) = &a.task_id {
+                owned_task(db, &factory, task_id)?;
+            }
             FactoryCall::DecisionRecord {
                 factory_id,
+                task_id: a.task_id,
                 text: a.text,
                 reason: a.reason,
             }
@@ -610,36 +613,14 @@ pub fn authorize(
 
 /// D32: an agent moves a task to `done` only with the owner's approval of
 /// its current round in `awaiting_approval`. The CLI and the UI are the
-/// owner's own surfaces and do not come through here.
+/// owner's own surfaces and do not come through here. This early check
+/// gives the refusal before anything runs; the move itself checks again
+/// inside its write transaction (`state::move_task_for_agent`), because
+/// the owner can withdraw an approval in between.
 fn require_approval(db: &Database, factory: &Factory, task_id: &str) -> ToolResult<()> {
-    match approval::task_approval(db, &factory.id, task_id)? {
-        TaskApproval::Approved => Ok(()),
-        TaskApproval::Pending(open) => {
-            let ids: Vec<String> = open.iter().map(i64::to_string).collect();
-            Err(ToolError::new(
-                codes::APPROVAL_REQUIRED,
-                format!(
-                    "task {task_id} waits on the owner: owner action {} is still open. End your \
-                     turn; move the task to done after the owner completes it",
-                    ids.join(", ")
-                ),
-            ))
-        }
-        TaskApproval::ChangesRequested { .. } => Err(ToolError::new(
-            codes::APPROVAL_REQUIRED,
-            format!(
-                "the owner requested changes on task {task_id} (the note is in factory_status): \
-                 move the task back to in_flight, address the note, and ask for approval again"
-            ),
-        )),
-        TaskApproval::NotRequested => Err(ToolError::new(
-            codes::APPROVAL_REQUIRED,
-            format!(
-                "only the owner can approve task {task_id}: with the task in awaiting_approval, \
-                 add an owner action with owner_action_add and task_id {task_id}, end your turn, \
-                 and move the task to done after the owner completes it"
-            ),
-        )),
+    match approval::task_approval(db, &factory.id, task_id)?.refusal(task_id) {
+        None => Ok(()),
+        Some(message) => Err(ToolError::new(codes::APPROVAL_REQUIRED, message)),
     }
 }
 

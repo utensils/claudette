@@ -33,6 +33,8 @@ pub const LEAD_WOKEN: &str = "lead_woken";
 pub const RUN_NEEDS_ATTENTION: &str = "run_needs_attention";
 /// `data.event` of the note written when a run stops needing attention.
 pub const RUN_ATTENTION_CLEARED: &str = "run_attention_cleared";
+/// `data.event` of the note written when the owner adds a task (D42).
+pub const OWNER_TASK_ADDED: &str = "owner_task_added";
 /// The longest report summary a wake line carries, in characters.
 pub const WAKE_SUMMARY_CHARS: usize = 200;
 /// The most items one wake message lists; the rest go in the next one.
@@ -374,8 +376,8 @@ pub struct WakeBatch {
 }
 
 /// The items since the factory's wake cursor: settled runs, attention
-/// changes, review-group results and the owner's answers on tasks (D37),
-/// oldest first, lead runs left out. `None` when there are none.
+/// changes, review-group results, the owner's answers on tasks (D37) and
+/// the tasks the owner added (D42), oldest first, lead runs left out. `None` when there are none.
 /// Events about lead runs still move the cursor.
 pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>> {
     let cursor = db.factory_wake_cursor(factory_id, LEAD_WOKEN)?;
@@ -386,6 +388,7 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
             RUN_NEEDS_ATTENTION,
             RUN_ATTENTION_CLEARED,
             OWNER_CHANGES_REQUESTED,
+            OWNER_TASK_ADDED,
             super::review_merge::REVIEW_GROUP_RESOLVED,
         ],
         WAKE_BATCH_LIMIT,
@@ -414,6 +417,9 @@ fn wake_item(
     groups: &super::review_merge::GroupIndex,
     event: &FactoryEvent,
 ) -> Result<Option<WakeItem>> {
+    if event.kind == FactoryEventKind::Note && note_key(event) == Some(OWNER_TASK_ADDED) {
+        return owner_task_item(db, event);
+    }
     if let Some(item) = owner_wake_item(db, event)? {
         return Ok(Some(item));
     }
@@ -566,6 +572,27 @@ fn group_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
         outcome,
         summary,
         detail: Some(super::review_merge::tallies_of_note(data)),
+    }))
+}
+
+/// A task the owner added to the board (D42). The line carries the task
+/// id, because the title is cut.
+fn owner_task_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
+    let Some(task_id) = event.task_id.as_deref() else {
+        return Ok(None);
+    };
+    let title = db
+        .get_factory_task(task_id)?
+        .and_then(|t: FactoryTask| one_line_cut(&t.title, WAKE_TITLE_CHARS))
+        .unwrap_or_default();
+    Ok(Some(WakeItem {
+        event_id: event.id,
+        run_id: String::new(),
+        role: "owner".to_string(),
+        task_title: format!("{task_id} to the backlog"),
+        outcome: "added task".to_string(),
+        summary: Some(title).filter(|t| !t.is_empty()),
+        detail: None,
     }))
 }
 

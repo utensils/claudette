@@ -30,6 +30,11 @@ use crate::slash_commands::SlashCommand;
 /// reviewers run under; the others are the app's ordinary levels.
 pub const ALLOWED_PERMISSIONS: &[&str] = crate::permissions::KNOWN_LEVELS;
 
+/// The permission level every lead runs at (D40). The lead drives the
+/// factory through MCP tools and the repository, unattended, so a recipe
+/// cannot give it less: [`validate_recipe`] reports a lead role that tries.
+pub const LEAD_PERMISSION: &str = "full";
+
 /// App setting holding the recipe templates, as a JSON `Vec<RecipeTemplate>`.
 pub const RECIPE_TEMPLATES_SETTING_KEY: &str = "factory_recipe_templates";
 
@@ -109,6 +114,9 @@ pub enum RecipeIssue {
     UnknownBuiltin { role: String, name: String },
     /// `timeout_minutes` is 0.
     ZeroTimeout { role: String },
+    /// A lead role sets a permission other than [`LEAD_PERMISSION`] (D40).
+    /// Reported instead of `UnknownPermission` for a lead role.
+    LeadPermissionNotFull { role: String, permission: String },
 }
 
 impl fmt::Display for RecipeIssue {
@@ -134,6 +142,11 @@ impl fmt::Display for RecipeIssue {
                 write!(f, "role {role:?} names unknown built-in brief {name:?}")
             }
             Self::ZeroTimeout { role } => write!(f, "role {role:?} has a timeout of 0 minutes"),
+            Self::LeadPermissionNotFull { role, permission } => write!(
+                f,
+                "lead role {role:?} has permission {permission:?}; the lead always runs at \
+                 {LEAD_PERMISSION:?} (leave it unset)"
+            ),
         }
     }
 }
@@ -189,6 +202,9 @@ pub struct PromptVars {
     /// What the factory allows a run to do with branches and pull requests,
     /// in plain sentences. Empty means [`DEFAULT_STANDING_PERMISSIONS`].
     pub standing_permissions: String,
+    /// The recipe's guidance on choosing between roles, for the lead's
+    /// brief. Shown in the context block only; not a template variable.
+    pub guidance: String,
 }
 
 /// Standing permissions shown when the caller supplies none: the safe
@@ -446,7 +462,16 @@ pub fn validate_recipe(recipe: &Recipe) -> Vec<RecipeIssue> {
             issues.push(RecipeIssue::MissingMerge { role: id() });
         }
         // Empty means "the kind's default", which is always allowed.
-        if !role.permission.trim().is_empty()
+        if role.kind == RoleKind::Lead {
+            // The lead drives the factory unattended: its factory tools are
+            // not pre-approved below `full`, and it merges and runs git.
+            if !role.permission.trim().is_empty() && role.permission != LEAD_PERMISSION {
+                issues.push(RecipeIssue::LeadPermissionNotFull {
+                    role: id(),
+                    permission: role.permission.clone(),
+                });
+            }
+        } else if !role.permission.trim().is_empty()
             && !ALLOWED_PERMISSIONS.contains(&role.permission.as_str())
         {
             issues.push(RecipeIssue::UnknownPermission {
@@ -828,6 +853,7 @@ fn context_block(vars: &PromptVars, include_findings: bool) -> String {
         "Already decided",
         &bullet_list(&vars.decided, |d| format!("- {d}")),
     );
+    section("Recipe guidance", &vars.guidance);
     if include_findings {
         section(
             "Blocking findings",
@@ -931,6 +957,7 @@ mod tests {
             risks: vec!["double refunds".into()],
             decided: vec!["Refunds are full only".into()],
             standing_permissions: String::new(),
+            guidance: String::new(),
         }
     }
 
@@ -1778,5 +1805,76 @@ mod tests {
             load_recipe_templates(&db),
             Err(RecipeError::Settings(_))
         ));
+    }
+
+    // ----- the lead: guidance and permission (D40) -----
+
+    #[test]
+    fn the_context_block_carries_the_guidance_only_when_there_is_some() {
+        let resolved = resolve_role(&lead_only(), "lead").unwrap();
+        let with = PromptVars {
+            guidance: "Send auth work to the risky role.\n".into(),
+            ..vars()
+        };
+        let text = render_prompt(&resolved, &with, &skills(&[])).unwrap().text;
+        assert!(
+            text.contains("### Recipe guidance\n\nSend auth work to the risky role.\n\n### "),
+            "{text}"
+        );
+        for empty in ["", "  \n"] {
+            let without = PromptVars {
+                guidance: empty.into(),
+                ..vars()
+            };
+            let text = render_prompt(&resolved, &without, &skills(&[]))
+                .unwrap()
+                .text;
+            assert!(!text.contains("### Recipe guidance"), "{empty:?}");
+        }
+        // Not a template variable: a prompt naming it is told so.
+        assert!(!PROMPT_VARIABLES.contains(&"guidance"));
+    }
+
+    #[test]
+    fn validate_refuses_a_lead_permission_other_than_full() {
+        let lead_with = |permission: &str| Recipe {
+            roles: vec![RecipeRole {
+                permission: permission.into(),
+                ..role("lead", RoleKind::Lead)
+            }],
+            guidance: String::new(),
+        };
+        // One issue per problem: a lead never also gets `UnknownPermission`.
+        for bad in ["standard", "readonly", "review", "bypassPermissions"] {
+            assert_eq!(
+                validate_recipe(&lead_with(bad)),
+                vec![RecipeIssue::LeadPermissionNotFull {
+                    role: "lead".into(),
+                    permission: bad.into()
+                }],
+                "{bad}"
+            );
+        }
+        for ok in ["", "  ", LEAD_PERMISSION] {
+            assert_eq!(validate_recipe(&lead_with(ok)), vec![], "{ok:?}");
+        }
+        assert_eq!(validate_recipe(&default_recipe()), vec![]);
+        let issue = RecipeIssue::LeadPermissionNotFull {
+            role: "lead".into(),
+            permission: "standard".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&issue).unwrap(),
+            serde_json::json!({
+                "issue": "lead_permission_not_full",
+                "role": "lead",
+                "permission": "standard"
+            })
+        );
+        assert_eq!(
+            issue.to_string(),
+            "lead role \"lead\" has permission \"standard\"; the lead always runs at \"full\" \
+             (leave it unset)"
+        );
     }
 }

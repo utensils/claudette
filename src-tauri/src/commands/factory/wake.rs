@@ -36,7 +36,7 @@ use claudette::model::{RoleKind, SessionStatus};
 
 use super::host::{Host, SendSpec, TauriHost};
 use super::orchestrator::{
-    OrchResult, OrchestratorError, codes, db_ok, open, permission_for, send_spec, send_spec_for_run,
+    OrchResult, OrchestratorError, codes, db_ok, open, send_spec, send_spec_for_run,
 };
 
 /// One factory's delivery state.
@@ -180,7 +180,8 @@ pub(crate) async fn deliver_with(host: &Host, factory_id: &str) -> OrchResult<De
 }
 
 /// The lead's send settings: from its unsettled lead run, else the recipe's
-/// lead role, at `full` unless the run says otherwise.
+/// lead role. Without a run the level is always the lead's (`full`, D40),
+/// whatever the stored recipe says.
 fn lead_send_spec(
     db: &claudette::db::Database,
     factory: &claudette::model::Factory,
@@ -191,22 +192,46 @@ fn lead_send_spec(
     {
         return Ok(send_spec_for_run(&run));
     }
-    let lead = factory
-        .recipe
+    Ok(no_run_lead_spec(&factory.recipe))
+}
+
+/// The lead's send settings when it has no lead run to read them from.
+fn no_run_lead_spec(recipe: &claudette::model::Recipe) -> SendSpec {
+    let agent = recipe
         .roles
         .iter()
         .find(|r| r.kind == RoleKind::Lead)
-        .and_then(|r| recipe::resolve_role(&factory.recipe, &r.id).ok());
-    Ok(match lead {
-        Some(role) => send_spec(
-            &role.agents.first().cloned().unwrap_or_default(),
-            permission_for(&role),
-        ),
-        None => SendSpec {
-            permission: "full".into(),
-            backend_id: None,
-            model: None,
-            effort: None,
-        },
-    })
+        .and_then(|r| recipe::resolve_role(recipe, &r.id).ok())
+        .and_then(|role| role.agents.first().cloned())
+        .unwrap_or_default();
+    send_spec(&agent, super::manage::LEAD_PERMISSION.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use claudette::model::{Recipe, RecipeAgent, RecipeRole};
+
+    /// D40: a stored recipe whose lead role names a lower level (written
+    /// before validation refused it) still wakes the lead at `full`.
+    #[test]
+    fn the_no_run_fallback_sends_at_the_lead_level_whatever_the_recipe_says() {
+        let recipe = Recipe {
+            roles: vec![RecipeRole {
+                id: "lead".into(),
+                kind: RoleKind::Lead,
+                agents: vec![RecipeAgent {
+                    model: Some("m".into()),
+                    ..Default::default()
+                }],
+                permission: "standard".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let spec = no_run_lead_spec(&recipe);
+        assert_eq!(spec.permission, "full");
+        assert_eq!(spec.model.as_deref(), Some("m"));
+        assert_eq!(no_run_lead_spec(&Recipe::default()).permission, "full");
+    }
 }

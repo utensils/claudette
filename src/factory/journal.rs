@@ -77,6 +77,22 @@ pub fn list_open_owner_actions(db: &Database, factory_id: &str) -> Result<Vec<Fa
     Ok(db.list_open_factory_owner_actions(factory_id)?)
 }
 
+/// One page of the events on one task of `factory_id`, in append order:
+/// its stage changes, decisions, owner actions, change requests and
+/// review-group notes. The task filter applies before the limit, so the
+/// page is the task's own newest `limit` events (or, with `after_id`, the
+/// first `limit` after it) however long the factory's log is. A task of
+/// another factory has no events here.
+pub fn list_task_events_page(
+    db: &Database,
+    factory_id: &str,
+    task_id: &str,
+    after_id: Option<i64>,
+    limit: u32,
+) -> Result<Vec<FactoryEvent>> {
+    Ok(db.list_factory_task_events_page(factory_id, task_id, after_id, limit)?)
+}
+
 /// Record a lesson learned.
 pub fn record_lesson(
     db: &Database,
@@ -132,6 +148,43 @@ mod tests {
             Err(FactoryError::NotFound { .. })
         ));
         assert_eq!(db.get_factory(&f.id).unwrap().unwrap().next_decision_seq, 1);
+    }
+
+    /// The task drawer's read: a task's decision is still returned after
+    /// 600 newer events on other tasks (the unfiltered page holds 500).
+    #[test]
+    fn a_tasks_events_are_filtered_before_the_page_limit() {
+        let (db, f) = db_with_factory();
+        let other_factory = crate::factory::state::create_factory(&db, new_factory("w3")).unwrap();
+        let (mine, other) = (add_task(&db, &f, "mine"), add_task(&db, &f, "other"));
+        let decision = record_decision(&db, &f.id, Some(&mine.id), "Use commas").unwrap();
+        for i in 0..600 {
+            record_lesson(&db, &f.id, Some(&other.id), &format!("l{i}")).unwrap();
+        }
+        let page = |task: &str, after, limit| {
+            list_task_events_page(&db, &f.id, task, after, limit)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.id)
+                .collect::<Vec<_>>()
+        };
+        let unfiltered = db.list_factory_events_page(&f.id, None, 500).unwrap();
+        assert!(unfiltered.iter().all(|e| e.id != decision.id));
+        assert_eq!(page(&mine.id, None, 500), [decision.id]);
+
+        // Same cursor and limit semantics as the factory page.
+        let later = record_lesson(&db, &f.id, Some(&mine.id), "later").unwrap();
+        assert_eq!(page(&mine.id, None, 500), [decision.id, later.id]);
+        assert_eq!(page(&mine.id, None, 1), [later.id], "the newest");
+        assert_eq!(page(&mine.id, Some(decision.id), 500), [later.id]);
+        assert_eq!(page(&mine.id, Some(0), 1), [decision.id], "the first after");
+        assert_eq!(page(&other.id, None, 500).len(), 500);
+        // Scoped to the factory named.
+        assert!(
+            list_task_events_page(&db, &other_factory.id, &mine.id, None, 500)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

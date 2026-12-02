@@ -13,6 +13,7 @@ use crate::model::{
 };
 
 use super::leases::normalize_repo_path;
+use super::orchestration::OWNER_TASK_ADDED;
 use super::outcome::{
     AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, SettingsOutcome, StageMoveOutcome,
     WorkspaceProblem,
@@ -423,6 +424,25 @@ pub fn validate_new_task(new: &NewTask) -> Result<()> {
 /// Create a task in `backlog`, ordered after every existing task. Refused
 /// on a completed or archived factory.
 pub fn create_task(db: &Database, new: NewTask) -> Result<FactoryTask> {
+    Ok(db.insert_factory_task(&new_task_row(db, new)?)?)
+}
+
+/// [`create_task`] for a task the owner adds (the app or the CLI, never the
+/// lead's own `task_create`): in the same transaction it writes a note
+/// tagged [`OWNER_TASK_ADDED`] on the task, which the lead's next wake
+/// lists (D42). The caller schedules the wake.
+pub fn create_task_by_owner(db: &Database, new: NewTask) -> Result<FactoryTask> {
+    let row = new_task_row(db, new)?;
+    let body = format!("Owner added task: {}", row.title);
+    Ok(db.insert_factory_task_noted(
+        &row,
+        &body,
+        &serde_json::json!({ "event": OWNER_TASK_ADDED }),
+    )?)
+}
+
+/// The validated row [`create_task`] stores.
+fn new_task_row(db: &Database, new: NewTask) -> Result<FactoryTask> {
     let factory = get_factory(db, &new.factory_id)?;
     // A completed factory cannot be resumed, so a task added to it could
     // never run.
@@ -459,7 +479,7 @@ pub fn create_task(db: &Database, new: NewTask) -> Result<FactoryTask> {
         created_at: String::new(),
         updated_at: String::new(),
     };
-    Ok(db.insert_factory_task(&task)?)
+    Ok(task)
 }
 
 /// Apply a [`TaskPatch`]. Dependencies are validated (and cycles refused)
@@ -529,6 +549,31 @@ pub fn move_task(
     to: TaskStage,
     reason: Option<&str>,
 ) -> Result<FactoryTask> {
+    move_task_inner(db, task_id, to, reason, false)
+}
+
+/// [`move_task`] as an agent makes it (the lead's `task_update` tool): a
+/// move to `done` also needs the owner's approval of the task's current
+/// round (D32, D38), read inside the same transaction as the stage change,
+/// so an approval the owner withdrew a moment ago never finishes the task.
+/// Refused with `ApprovalRequired`, writing nothing. Other moves are
+/// [`move_task`]. The owner's own surfaces (app, CLI) call [`move_task`].
+pub fn move_task_for_agent(
+    db: &Database,
+    task_id: &str,
+    to: TaskStage,
+    reason: Option<&str>,
+) -> Result<FactoryTask> {
+    move_task_inner(db, task_id, to, reason, to == TaskStage::Done)
+}
+
+fn move_task_inner(
+    db: &Database,
+    task_id: &str,
+    to: TaskStage,
+    reason: Option<&str>,
+    require_approval: bool,
+) -> Result<FactoryTask> {
     let task = get_task(db, task_id)?;
     let from = task.stage;
     if !is_legal_stage_move(from, to) {
@@ -546,6 +591,7 @@ pub fn move_task(
         to,
         require_deps,
         refuse_if_active_run,
+        require_approval,
         reason,
     )? {
         StageMoveOutcome::Moved(task) => Ok(task),
@@ -561,6 +607,10 @@ pub fn move_task(
         StageMoveOutcome::ActiveRun(run_id) => Err(FactoryError::TaskHasActiveRun {
             task_id: task_id.to_string(),
             run_id,
+        }),
+        StageMoveOutcome::ApprovalRequired(approval) => Err(FactoryError::ApprovalRequired {
+            task_id: task_id.to_string(),
+            approval,
         }),
         StageMoveOutcome::NotFound => Err(FactoryError::not_found("task", task_id)),
     }
@@ -1006,6 +1056,7 @@ mod tests {
                 TaskStage::Backlog,
                 TaskStage::InFlight,
                 true,
+                false,
                 false,
                 None,
             )

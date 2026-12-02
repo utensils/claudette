@@ -274,7 +274,7 @@ async fn every_lead_tool_runs_its_documented_example_on_the_callers_factory() {
     assert_eq!(str_of(&status, "factory_id"), fx.a.id);
 
     let roles = fx.call(lead, t::ROLES, example(t::ROLES)).await.unwrap();
-    let ids: Vec<&str> = roles
+    let ids: Vec<&str> = roles["roles"]
         .as_array()
         .unwrap()
         .iter()
@@ -283,6 +283,24 @@ async fn every_lead_tool_runs_its_documented_example_on_the_callers_factory() {
     assert!(
         ids.contains(&"implement-routine") && !ids.contains(&"lead"),
         "{ids:?}"
+    );
+    // The tool also carries the recipe's guidance, as it stands now.
+    assert_eq!(str_of(&roles, "guidance"), default_recipe().guidance);
+    let mut recipe = fx.a.recipe.clone();
+    recipe.guidance = "Send auth work to implement-risky.".into();
+    manage::update_factory_settings_with(
+        &fx.manager,
+        &fx.a.id,
+        fstate::FactorySettingsPatch {
+            recipe: Some(recipe),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let roles = fx.call(lead, t::ROLES, example(t::ROLES)).await.unwrap();
+    assert_eq!(
+        str_of(&roles, "guidance"),
+        "Send auth work to implement-risky."
     );
 
     let created = fx
@@ -817,4 +835,237 @@ async fn a_second_review_round_surfaces_review_in_progress_to_the_lead() {
         .await
         .unwrap_err();
     assert_eq!(err.code, "review_in_progress", "{}", err.message);
+}
+
+// ----- T17: approval withdrawn between authorization and the move -----
+
+/// The reported race, step by step: the call is authorized while the round
+/// stands approved, the owner's "Request changes" commits, then the call
+/// runs. The move reads the round again inside its own transaction, so it
+/// is refused and nothing the call carried is written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn done_authorized_before_a_change_request_is_refused_and_writes_nothing() {
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    let a1 = fx.tasks(&fx.a)[0].clone();
+    for stage in ["in_flight", "in_review", "awaiting_approval"] {
+        let args = json!({ "task_id": a1.id, "stage": stage });
+        fx.call(lead, t::TASK_UPDATE, args).await.unwrap();
+    }
+    let ask = fx
+        .call(
+            lead,
+            t::OWNER_ACTION_ADD,
+            json!({ "text": "approve a1", "task_id": a1.id }),
+        )
+        .await
+        .unwrap();
+    manage::complete_factory_owner_action_with(
+        &fx.manager,
+        &fx.a.id,
+        ask["action_id"].as_i64().unwrap(),
+        Some("approved"),
+    )
+    .unwrap();
+
+    let args = json!({
+        "task_id": a1.id,
+        "stage": "done",
+        "spec": "changed",
+        "pr_number": 7,
+        "blocked_reason": "waiting",
+    });
+    let call = t::authorize(&fx.db(), lead, t::TASK_UPDATE, args).unwrap();
+    crate::commands::factory::insights::request_factory_task_changes_with(
+        &fx.manager,
+        &fx.a.id,
+        &a1.id,
+        "add tests",
+    )
+    .unwrap();
+    let before = (fx.events(&fx.a), fx.tasks(&fx.a)[0].clone());
+    let err = execute(&fx.host, &fx.manager, call).await.unwrap_err();
+    assert_eq!(err.code, codes::APPROVAL_REQUIRED, "{err}");
+    assert!(err.message.contains("requested changes"), "{err}");
+    assert!(!err.message.contains("already applied"), "{err}");
+    let after = fx.tasks(&fx.a)[0].clone();
+    assert_eq!(after.stage, TaskStage::AwaitingApproval);
+    assert_eq!(
+        (fx.events(&fx.a), after),
+        before,
+        "the spec, link and blocked flag of a refused done are not written"
+    );
+}
+
+// ----- T17: decisions on a task -----
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_decision_is_stored_on_the_task_it_names_and_never_on_another_factorys() {
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    let a1 = fx.tasks(&fx.a)[0].clone();
+    let b1 = fx.tasks(&fx.b)[0].clone();
+    let recorded = fx
+        .call(
+            lead,
+            t::DECISION_RECORD,
+            json!({ "text": "Use commas", "reason": "default", "task_id": a1.id }),
+        )
+        .await
+        .unwrap();
+    let event = fx
+        .db()
+        .list_factory_events(&fx.a.id)
+        .unwrap()
+        .into_iter()
+        .find(|e| Some(e.id) == recorded["event_id"].as_i64())
+        .unwrap();
+    assert_eq!(event.kind, FactoryEventKind::Decision);
+    assert_eq!(event.task_id.as_deref(), Some(a1.id.as_str()));
+
+    let before = fx.snapshot();
+    let err = fx
+        .call(
+            lead,
+            t::DECISION_RECORD,
+            json!({ "text": "x", "task_id": b1.id }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "not_found", "{err}");
+    assert_eq!(fx.snapshot(), before);
+}
+
+// ----- T17: an owner-added task wakes the lead (D42) -----
+
+fn owner_task(fx: &Fx, f: &Factory, title: &str) -> FactoryTask {
+    manage::create_owner_factory_task_with(
+        &fx.manager,
+        NewTask {
+            factory_id: f.id.clone(),
+            title: title.into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+}
+
+fn lead_sends(fx: &Fx, lead: &str) -> Vec<String> {
+    fx.fake
+        .sends()
+        .into_iter()
+        .filter(|(session, _, _)| session == lead)
+        .map(|(_, prompt, _)| prompt)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tasks_the_owner_adds_reach_the_lead_in_one_message_and_its_own_do_not() {
+    use crate::commands::factory::wake::{self, Delivery};
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    // The lead's own task_create: no wake, nothing pending.
+    fx.call(lead, t::TASK_CREATE, example(t::TASK_CREATE))
+        .await
+        .unwrap();
+    assert_eq!(fx.woken(), 0);
+    assert_eq!(
+        wake::deliver_with(&fx.host, &fx.a.id).await.unwrap(),
+        Delivery::Nothing
+    );
+
+    // Two tasks added close together: two wake requests (which the
+    // debounce in `enqueue` folds into one delivery) and one message.
+    let one = owner_task(&fx, &fx.a, "Export CSV");
+    let two = owner_task(&fx, &fx.a, "Import CSV");
+    assert_eq!(fx.woken(), 2);
+    assert_eq!(
+        wake::deliver_with(&fx.host, &fx.a.id).await.unwrap(),
+        Delivery::Sent
+    );
+    let sends = lead_sends(&fx, lead);
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    assert!(
+        sends[0].contains(&one.id) && sends[0].contains(&two.id),
+        "{}",
+        sends[0]
+    );
+    assert_eq!(
+        wake::deliver_with(&fx.host, &fx.a.id).await.unwrap(),
+        Delivery::Nothing
+    );
+    assert!(lead_sends(&fx, &fx.lead_b).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_owner_task_on_a_paused_or_held_factory_is_not_sent_until_it_may_be() {
+    use crate::commands::factory::wake::{self, Delivery};
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    fstate::pause_factory(&fx.db(), &fx.a.id).unwrap();
+    let task = owner_task(&fx, &fx.a, "Export CSV");
+    assert_eq!(
+        wake::deliver_with(&fx.host, &fx.a.id).await.unwrap(),
+        Delivery::NotAllowed
+    );
+    assert!(lead_sends(&fx, lead).is_empty());
+
+    // Resumed, but the owner had stopped the lead: still held.
+    fstate::resume_factory(&fx.db(), &fx.a.id).unwrap();
+    claudette::factory::lead_hold::hold_wakes(&fx.db(), &fx.a).unwrap();
+    assert_eq!(
+        wake::deliver_with(&fx.host, &fx.a.id).await.unwrap(),
+        Delivery::Held
+    );
+    assert!(lead_sends(&fx, lead).is_empty());
+
+    claudette::factory::lead_hold::release_wakes(&fx.db(), &fx.a, "resume").unwrap();
+    assert_eq!(
+        wake::deliver_with(&fx.host, &fx.a.id).await.unwrap(),
+        Delivery::Sent
+    );
+    assert!(lead_sends(&fx, lead)[0].contains(&task.id));
+}
+
+/// An approved done carrying other fields: the move goes first, and the
+/// rest of the call still lands on the finished task.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approved_done_applies_everything_else_the_call_carries() {
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    let a1 = fx.tasks(&fx.a)[0].clone();
+    for stage in ["in_flight", "in_review", "awaiting_approval"] {
+        let args = json!({ "task_id": a1.id, "stage": stage });
+        fx.call(lead, t::TASK_UPDATE, args).await.unwrap();
+    }
+    let ask = fx
+        .call(
+            lead,
+            t::OWNER_ACTION_ADD,
+            json!({ "text": "approve a1", "task_id": a1.id }),
+        )
+        .await
+        .unwrap();
+    manage::complete_factory_owner_action_with(
+        &fx.manager,
+        &fx.a.id,
+        ask["action_id"].as_i64().unwrap(),
+        None,
+    )
+    .unwrap();
+    let args = json!({
+        "task_id": a1.id,
+        "stage": "done",
+        "spec": "final spec",
+        "pr_number": 7,
+        "blocked_reason": "note",
+    });
+    let line = fx.call(lead, t::TASK_UPDATE, args).await.unwrap();
+    assert_eq!(line["stage"], "done");
+    let now = fx.tasks(&fx.a)[0].clone();
+    assert_eq!(
+        (now.stage, now.spec.as_str(), now.pr_number),
+        (TaskStage::Done, "final spec", Some(7))
+    );
+    assert_eq!(now.blocked_reason.as_deref(), Some("note"));
 }

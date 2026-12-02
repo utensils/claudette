@@ -691,3 +691,31 @@ fn error_codes_do_not_collide_with_core_codes() {
     let v: Value = serde_json::from_str(&err.to_json_string()).unwrap();
     assert_eq!(v, json!({ "code": "no_active_run", "message": "m" }));
 }
+
+#[test]
+fn a_decision_may_name_a_task_of_the_callers_factory_only() {
+    let fx = fx();
+    let args = |task: &FactoryTask| json!({ "text": "Use commas", "task_id": task.id });
+    assert_eq!(
+        authorize(&fx.db, LEAD_A, DECISION_RECORD, args(&fx.a1)).unwrap(),
+        FactoryCall::DecisionRecord {
+            factory_id: fx.a.id.clone(),
+            task_id: Some(fx.a1.id.clone()),
+            text: "Use commas".into(),
+            reason: None,
+        }
+    );
+    // Another factory's task reads exactly like a missing one.
+    for (args, id) in [
+        (args(&fx.b1), fx.b1.id.as_str()),
+        (json!({ "text": "x", "task_id": "nope" }), "nope"),
+    ] {
+        let err = authorize(&fx.db, LEAD_A, DECISION_RECORD, args).unwrap_err();
+        assert_eq!(err.code, "not_found", "{err}");
+        assert!(err.message.contains(id), "{err}");
+    }
+    assert!(matches!(
+        authorize(&fx.db, LEAD_A, DECISION_RECORD, json!({ "text": "x" })).unwrap(),
+        FactoryCall::DecisionRecord { task_id: None, .. }
+    ));
+}

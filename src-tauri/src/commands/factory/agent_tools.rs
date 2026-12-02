@@ -238,17 +238,25 @@ async fn execute<M: ManageHost>(
         FactoryCall::RunReport { factory_id, run_id } => {
             value(lead_ops::run_report_with(manager, &factory_id, &run_id).map_err(command)?)
         }
+        // The tool also carries the recipe's guidance; the CLI's
+        // `factory roles` output keeps its shape (a plain list).
         FactoryCall::Roles { factory_id } => {
-            value(lead_ops::role_options_with(manager, &factory_id).map_err(command)?)
+            value(lead_ops::role_menu_with(manager, &factory_id).map_err(command)?)
         }
         FactoryCall::DecisionRecord {
             factory_id,
+            task_id,
             text,
             reason,
         } => {
-            let event =
-                lead_ops::record_decision_with(manager, &factory_id, &text, reason.as_deref())
-                    .map_err(command)?;
+            let event = lead_ops::record_task_decision_with(
+                manager,
+                &factory_id,
+                task_id.as_deref(),
+                &text,
+                reason.as_deref(),
+            )
+            .map_err(command)?;
             Ok(json!({
                 "decision": event.seq.map(|n| format!("D{n}")),
                 "event_id": event.id,
@@ -294,6 +302,10 @@ async fn execute<M: ManageHost>(
 
 /// `task_update`: definition, links, blocked, stage, in that order. Stops
 /// at the first error, whose message then says what was already applied.
+///
+/// A move to `done` goes first instead: it is the one part that needs the
+/// owner's approval, checked inside the move's own transaction, and a
+/// refused move must leave nothing of the call behind.
 fn task_update<M: ManageHost>(
     manager: &M,
     factory_id: &str,
@@ -312,6 +324,17 @@ fn task_update<M: ManageHost>(
         }
         err
     };
+    let move_to = |(to, reason): (TaskStage, Option<String>)| {
+        lead_ops::move_task_for_agent_with(manager, factory_id, task_id, to, reason.as_deref())
+    };
+    let (finish, stage) = match stage {
+        Some((TaskStage::Done, reason)) => (Some((TaskStage::Done, reason)), None),
+        other => (None, other),
+    };
+    if let Some(done) = finish {
+        last = Some(move_to(done).map_err(|e| partial(e, &applied))?);
+        applied.push("stage");
+    }
     if let Some(patch) = patch {
         last = Some(
             manage::update_factory_task_with(manager, task_id, patch)
@@ -339,11 +362,8 @@ fn task_update<M: ManageHost>(
         );
         applied.push("blocked");
     }
-    if let Some((to, reason)) = stage {
-        last = Some(
-            lead_ops::move_task_with(manager, factory_id, task_id, to, reason.as_deref())
-                .map_err(|e| partial(e, &applied))?,
-        );
+    if let Some(stage) = stage {
+        last = Some(move_to(stage).map_err(|e| partial(e, &applied))?);
     }
     // `authorize` refuses an update that changes nothing.
     last.map(|task| task_line(&task))
