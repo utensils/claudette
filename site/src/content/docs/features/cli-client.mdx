@@ -9,6 +9,7 @@ Most subcommands require the desktop app to be running. If it isn't, they exit w
 
 - `claudette completion <shell>` is purely local — it generates a clap-driven completion script and writes it to stdout, no IPC at all.
 - `claudette version` always prints the CLI's own version, then attempts to query the GUI for its version on top — if the GUI isn't reachable it prints a "GUI not reachable" note instead of erroring out.
+- `claudette agent run` and `claudette agent report` wrap a script's own commands, so they never fail because Claudette is unavailable: `agent run` falls back to running the command plainly, and `agent report` does nothing. See [Tracking agent runs from scripts](#tracking-agent-runs-from-scripts).
 
 ## Installation
 
@@ -83,8 +84,9 @@ claudette version                      # GUI app + protocol version
 Output formats vary by subcommand:
 
 - **Table by default, JSON with `--json`**: `workspace list`, `repo list`, `pr list`, `plugin list` — these have a human-readable table renderer; pass `--json` to get the raw JSON for scripting.
-- **Always JSON**: every other IPC-backed command (`capabilities`, `chat *`, `workspace create`, `workspace archive`, `pr show`, `plugin invoke`, `rpc`, etc.) returns JSON straight from the GUI, regardless of `--json`.
+- **Always JSON**: every other IPC-backed command except `agent` (`capabilities`, `chat *`, `workspace create`, `workspace archive`, `pr show`, `plugin invoke`, `rpc`, etc.) returns JSON straight from the GUI, regardless of `--json`.
 - **Plain text**: `version` prints two human-readable lines (CLI version + GUI version when reachable). `completion <shell>` writes the generated shell-completion script to stdout.
+- **The wrapped command's output only**: `agent run` adds nothing to stdout or stderr, and `agent report` prints nothing on success.
 
 ## Workspaces
 
@@ -262,6 +264,41 @@ claudette routine delete weekday-prs                            # Delete by id o
 
 `routine create` accepts literal prompts, `@file` prompts, and `-` for stdin, matching `chat send`. See [Agent Scheduling](/claudette/features/agent-scheduling/) for the cron semantics.
 
+## Tracking agent runs from scripts
+
+A chat's agent often shells out to other agents: a review script that runs `claude -p`, `codex exec` and `cursor-agent` for many minutes shows up in the chat as a single Bash command. Wrap each of those commands in `claudette agent run` and Claudette records it as a child run of the chat, with its command, the agent CLI it runs, its output log and how it ended.
+
+```sh
+claudette agent run [--name <label>] -- <command> [args…]
+claudette agent report [--id <run-id>] <summary…>
+```
+
+Example `review.sh`, run by the chat's agent:
+
+```sh
+#!/bin/sh
+set -e
+claudette agent run --name "claude review" -- claude -p "Review the diff on this branch" > claude.md
+claudette agent run --name "codex review" -- codex exec "Review the diff on this branch" > codex.md
+```
+
+Inside a wrapped command, report a one-line summary for its run (the run id comes from `CLAUDETTE_CHILD_RUN_ID`):
+
+```sh
+claudette agent report "3 blocking findings, 5 nits"
+```
+
+How `agent run` behaves:
+
+- **Transparent.** stdin, stdout and stderr pass through byte for byte, so redirects and pipes see exactly the command's output. The exit code is the command's; a command killed by a signal exits with 128 + the signal number, as in a shell.
+- **Tracked only inside a chat.** Tracking needs the chat identity Claudette gives its agent processes (`CLAUDETTE_CHAT_SESSION_ID` and `CLAUDETTE_CHILD_AUTH`, inherited by their shell commands) and a running desktop app. Without them (a plain terminal, CI, the integrated terminal, an older Claudette, or more than 64 open runs in one chat) the command just runs, with no extra output.
+- **Log.** stdout and stderr are also copied to `child-runs/<run-id>.log` in the Claudette data directory. The log keeps the newest 16 MiB.
+- **Stopping.** The launcher checks every 2 seconds whether Claudette asked the run to stop. If so it sends SIGTERM to the command and every process it started, waits up to 5 seconds for them to exit, sends SIGKILL to any that remain (on Windows, `taskkill /T /F` on the command's process tree), and records the run as stopped.
+- **Signals.** SIGINT, SIGTERM and SIGHUP sent to the launcher are passed on to the command, and the launcher waits for it to exit. The command stays in the launcher's process group, so anything that stops the whole group (Ctrl+C in a terminal, a tool timeout) reaches it too.
+- **Labels.** `--name` is shown for the run. The agent CLI (`claude`, `codex`, `agy`, `gemini`, `cursor-agent`, `copilot`) is detected from the command. Long names and commands are shortened to fit.
+
+`agent report` exits 0 in every case. Outside a tracked run it does nothing; if Claudette rejects the summary it prints a one-line note on stderr.
+
 ## Escape hatch: raw RPC
 
 For methods that don't have a typed subcommand yet:
@@ -278,6 +315,8 @@ Use `claudette capabilities` to see the full method list.
 | Variable | Purpose |
 |---|---|
 | `CLAUDETTE_WORKSPACE_ID` | Default `--workspace` for `pr` and `plugin invoke` |
+| `CLAUDETTE_CHAT_SESSION_ID`, `CLAUDETTE_CHILD_AUTH` | Set by Claudette on its agent processes; `agent run` and `agent report` use them to attribute runs to the chat |
+| `CLAUDETTE_CHILD_RUN_ID` | Set by `agent run` on the wrapped command; the default `--id` for `agent report` |
 
 ## See also
 
