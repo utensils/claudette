@@ -37,10 +37,14 @@ When Codex workers ask questions or request approval, each request has its own c
 
 While the selected chat has a running turn or a background task, **Tasks** shows a **Running processes** section: every process the agent has started, refreshed about every three seconds. This includes the shells behind its commands and anything those start, such as a `make review` that runs `claude -p` or `codex exec`. Each row shows the process name, a shortened command line (hover for the full summary and PID), and how long it has been running. Children are indented under their parent. Agent CLIs that Claudette recognises (Claude, Codex, Antigravity, Gemini, Cursor Agent, Copilot) get a label.
 
-The list reflects what is running right now and is not saved. It disappears when the agent goes idle, and it is empty when nothing has been started. Agent-managed helpers, such as a Claude session's MCP servers, are listed too. It works for Claude Code, Codex, and Antigravity chats.
+The list reflects what is running right now and is not saved. It disappears when the agent goes idle, and it is empty when nothing has been started. It works for Claude Code, Codex, and Antigravity chats. When an agent CLI or a [launched agent](#launched-agents) is running, the list shows only those, what they started, and the processes that started them; other processes, such as a Claude session's MCP servers, are collapsed behind **Show all processes**.
 
 - **Windows:** command lines are not read, so rows show the program name only, and agent CLIs started through Node (for example `node codex.js`) are not labelled.
 - **Shared desktops:** paired clients see the process names and agent labels but never the command lines, which can contain secrets. A standalone server does not report running processes yet.
+
+## Launched Agents
+
+Scripts can register the agents they start with `claudette agent run`. Those runs appear under **Launched agents** with their status, exit code, latest summary and log path, and a **Stop** button while they run. See [Nested Agents](/claudette/features/nested-agents/) for the launcher, the stop behaviour and an example.
 
 ## Sibling Sessions
 
