@@ -2482,6 +2482,10 @@ pub async fn send_chat_message(
         }
     }
     drop(agents);
+    let exited = ps_for_remote_control_reenable
+        .as_ref()
+        .map(|ps| ps.subscribe());
+    super::child_processes::watch(&app, &chat_session_id, spawned_pid, exited);
 
     if let Some((rx, controls, generation)) = child_events {
         super::subagents::observe_process(

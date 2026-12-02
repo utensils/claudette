@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod checkpoint;
+pub mod child_processes;
 pub mod conclusions;
 pub mod interaction;
 pub mod lifecycle;

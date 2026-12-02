@@ -36,6 +36,7 @@ pub mod plugin;
 pub mod plugin_runtime;
 pub mod process;
 pub mod process_tree;
+pub mod process_watch;
 pub mod rpc;
 pub mod scheduling;
 pub mod scheduling_calendar;

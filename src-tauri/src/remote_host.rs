@@ -28,6 +28,8 @@ const FORWARDED_EVENTS: &[&str] = &[
     "subagent-run-updated",
     "subagent-control-resolved",
     "subagent-runs-invalidated",
+    // argv is stripped in `outbound_envelope`.
+    claudette::process_watch::EVENT_NAME,
     "agent-permission-prompt",
     "agent-background-task",
     "agent-task-output",
@@ -115,6 +117,9 @@ fn outbound_envelope(name: &str, raw_payload: &str) -> Option<Value> {
         && let Some(id) = obj.get("chat_session_id").cloned()
     {
         obj.entry("session_id").or_insert(id);
+    }
+    if name == claudette::process_watch::EVENT_NAME {
+        claudette::process_watch::redact_for_remote(&mut payload);
     }
     Some(json!({ "event": name, "payload": payload }))
 }
@@ -220,6 +225,12 @@ impl RpcHost for TauriRpcHost {
                 )
                 .await?;
                 Ok(json!(null))
+            }
+            "list_chat_child_processes" => {
+                let watch = app.state::<claudette::process_watch::ChildProcessWatch>();
+                let mut value = to_value(watch.snapshot(&chat_session_param(&params)?))?;
+                claudette::process_watch::redact_for_remote(&mut value);
+                Ok(value)
             }
             "spawn_pty" => self.spawn_pty(&params).await,
             "write_pty" => {
@@ -351,6 +362,18 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn outbound_envelope_strips_child_process_argv() {
+        let env = outbound_envelope(
+            claudette::process_watch::EVENT_NAME,
+            r#"{"chat_session_id":"c","sampled_at":1,"processes":[{"pid":2,"ppid":1,"name":"claude","argv_summary":"claude -p --key=secret","agent_cli":"claude","started_at_ms":null}]}"#,
+        )
+        .unwrap();
+        assert!(!env.to_string().contains("secret"));
+        assert!(env["payload"]["processes"][0].get("argv_summary").is_none());
+        assert_eq!(env["payload"]["processes"][0]["agent_cli"], "claude");
     }
 
     #[test]
