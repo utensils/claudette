@@ -132,7 +132,9 @@ fn review_report(approve: bool, summary: &str) -> serde_json::Value {
             "path": "src/checkout/limiter.rs",
             "line": 88,
             "scenario": "Two requests in the same millisecond both pass the limit.",
-            "fix": "Take the slot inside the transaction."
+            "fix": "Take the slot inside the transaction.",
+            "priority": "P1",
+            "category": "correctness"
         }])
     };
     serde_json::json!({
@@ -141,6 +143,59 @@ fn review_report(approve: bool, summary: &str) -> serde_json::Value {
         "nits": ["Name the constant."],
         "risksChecked": [{"risk": "concurrency", "status": "checked"}],
         "summary": summary,
+    })
+}
+
+/// The second panel member's report: the same race, plus a finding the
+/// merge drops.
+fn second_review_report() -> serde_json::Value {
+    serde_json::json!({
+        "verdict": "changes_requested",
+        "blocking": [
+            {
+                "path": "src/checkout/limiter.rs",
+                "line": 90,
+                "scenario": "Concurrent requests can both take the last slot.",
+                "fix": "Lock before reading the count.",
+                "priority": "P2",
+                "category": "reliability"
+            },
+            {
+                "path": "src/checkout/limiter.rs",
+                "line": 12,
+                "scenario": "The window constant might be too small.",
+                "fix": "Consider raising it.",
+                "priority": "P3",
+                "category": "design"
+            }
+        ],
+        "nits": ["Name the constant."],
+        "risksChecked": [{"risk": "concurrency", "status": "checked"}],
+        "summary": "The limiter can over-admit.",
+    })
+}
+
+/// The consolidated report of the seeded panel: one finding both reviewers
+/// raised, one dropped. `ids` are the merging note's finding ids, in order.
+fn merged_review_report(ids: &[String]) -> serde_json::Value {
+    serde_json::json!({
+        "verdict": "changes_requested",
+        "blocking": [{
+            "path": "src/checkout/limiter.rs",
+            "line": 88,
+            "scenario": "Two requests in the same millisecond both pass the limit.",
+            "fix": "Take the slot inside the transaction.",
+            "priority": "P1",
+            "category": "correctness",
+            "sources": [ids[0], ids[1]]
+        }],
+        "dropped": [{
+            "source": ids[2],
+            "reason": "Names no concrete failure."
+        }],
+        "nits": ["Name the constant."],
+        "risksChecked": [{"risk": "concurrency", "status": "checked"}],
+        "summary": "Changes requested: one race in the limiter. 2 of 2 reviewers reported.",
     })
 }
 
@@ -775,7 +830,7 @@ fn seed_active(s: &mut Seeder) -> SeedResult<Factory> {
         antigravity(),
         (w7, &r2),
         156,
-        End::Done(190, completed(review_report(true, "Looks right."))),
+        End::Done(190, completed(second_review_report())),
         Some(members[1].clone()),
     )?;
     review_merge::record_fallback(s.db, &fb, &codex(), "Codex is signed out", None).map_err(err)?;
@@ -788,15 +843,25 @@ fn seed_active(s: &mut Seeder) -> SeedResult<Factory> {
             MergeStart::Started(run) => *run,
             _ => return Err("the review group did not start its merge".into()),
         };
+    let merge_ids: Vec<String> = review_merge::planned_merge_inputs(s.db, &merge)
+        .map_err(err)?
+        .0
+        .sources
+        .iter()
+        .map(|source| source.id.clone())
+        .collect();
+    if merge_ids.len() != 3 {
+        return Err(format!(
+            "the seeded panel has {} findings, not 3",
+            merge_ids.len()
+        ));
+    }
     let rm = s.session(w7, "Review · Review (merge)")?;
     s.started(
         &merge,
         (w7, &rm),
         192,
-        End::Done(
-            200,
-            completed(review_report(false, "Merged: one blocking race.")),
-        ),
+        End::Done(200, completed(merged_review_report(&merge_ids))),
         &anthropic("sonnet"),
     )?;
     s.run(
@@ -1236,7 +1301,19 @@ mod tests {
         }
         let backends: HashSet<_> = runs.iter().filter_map(|r| r.backend_id.clone()).collect();
         assert_eq!(backends.len(), 3, "{backends:?}");
-        assert!(runs.iter().any(|r| r.role_kind == RoleKind::MergeReview));
+        // The merged report passes the accounting check: it settles
+        // completed with its sourced finding and its dropped one.
+        let merge = runs
+            .iter()
+            .find(|r| r.role_kind == RoleKind::MergeReview)
+            .expect("a merge run");
+        assert_eq!(merge.status, RunStatus::Completed, "{:?}", merge.error);
+        let report = merge.report.as_ref().expect("a merged report");
+        assert_eq!(
+            report["blocking"][0]["raisedBy"].as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(report["dropped"].as_array().unwrap().len(), 1);
         assert_eq!(review_merge::groups(&db, &f.id).unwrap().len(), 1);
         assert!(
             review_merge::unresolved_groups(&db, &f.id)
