@@ -37,6 +37,7 @@ use crate::model::{
 pub const FACTORY_STATUS: &str = "factory_status";
 pub const TASK_CREATE: &str = "task_create";
 pub const TASK_UPDATE: &str = "task_update";
+pub const TASK_RESTART: &str = "task_restart";
 pub const RUN_SPAWN: &str = "run_spawn";
 pub const RUN_RESUME: &str = "run_resume";
 pub const RUN_STOP: &str = "run_stop";
@@ -55,6 +56,7 @@ pub const LEAD_TOOLS: &[&str] = &[
     FACTORY_STATUS,
     TASK_CREATE,
     TASK_UPDATE,
+    TASK_RESTART,
     RUN_SPAWN,
     RUN_RESUME,
     RUN_STOP,
@@ -244,6 +246,13 @@ struct TaskCreateArgs {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct TaskRestartArgs {
+    task_id: String,
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TaskUpdateArgs {
     task_id: String,
     title: Option<String>,
@@ -378,6 +387,11 @@ pub enum FactoryCall {
         /// `Some(Some(reason))` blocks, `Some(None)` clears.
         blocked: Option<Option<String>>,
         stage: Option<(TaskStage, Option<String>)>,
+    },
+    TaskRestart {
+        factory_id: String,
+        task_id: String,
+        reason: String,
     },
     RunSpawn {
         factory_id: String,
@@ -526,6 +540,16 @@ pub fn authorize(
             }
         }
         TASK_UPDATE => task_update(db, &factory, parse(tool, args)?)?,
+        TASK_RESTART => {
+            let a: TaskRestartArgs = parse(tool, args)?;
+            owned_task(db, &factory, &a.task_id)?;
+            crate::factory::task_restart::clean_reason(&a.reason)?;
+            FactoryCall::TaskRestart {
+                factory_id,
+                task_id: a.task_id,
+                reason: a.reason,
+            }
+        }
         RUN_SPAWN => {
             let a: RunSpawnArgs = parse(tool, args)?;
             owned_task(db, &factory, &a.task_id)?;

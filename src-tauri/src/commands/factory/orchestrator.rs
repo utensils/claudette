@@ -431,9 +431,10 @@ pub(super) fn unrecoverable(
     };
     let start_over = match attached {
         Some(ws) => format!(
-            "To start the task again from the base branch, without the earlier work, ask the \
-             owner to delete its workspace `{}`: the task then has none, and an implement run \
-             gets a fresh one.",
+            "To start the task again from the base branch, without the earlier work, call \
+             `task_restart` with the reason (the workspace and its branch are kept, detached), \
+             or ask the owner to delete its workspace `{}`: the task then has none, and an \
+             implement run gets a fresh one.",
             ws.name
         ),
         None => "An implement run for the task gets a fresh workspace from the base branch, \
@@ -493,7 +494,8 @@ pub(super) fn after_restore(
 }
 
 /// The task's workspace `ws_id` as a run finds it, with the restore lock
-/// taken. Nothing is released.
+/// taken. Nothing is released. Refused (`stage_conflict`) when the task
+/// was started over while this call waited for the lock.
 pub(super) async fn work_workspace(
     host: &Host,
     task: &FactoryTask,
@@ -513,6 +515,8 @@ pub(super) async fn work_workspace(
                 None,
             )
         })?;
+    // Under the lock: a `task_restart` that held it detached the workspace.
+    still_attached(host, task, ws_id)?;
     let found = match ws.status {
         WorkspaceStatus::Archived => WorkWorkspace::Archived(ws),
         WorkspaceStatus::Active if ws.worktree_path.is_some() => WorkWorkspace::Usable(ws),
@@ -528,6 +532,24 @@ pub(super) async fn work_workspace(
         }
     };
     Ok((found, lock))
+}
+
+/// Refuse the run when, read again under the restore lock, the task's
+/// workspace is no longer `ws_id`: the task was started over (or its
+/// workspace deleted) while this spawn waited for the lock.
+fn still_attached(host: &Host, task: &FactoryTask, ws_id: &str) -> OrchResult<()> {
+    let now = fstate::get_task(&open(host)?, &task.id)?;
+    if now.workspace_id.as_deref() == Some(ws_id) {
+        return Ok(());
+    }
+    Err(OrchestratorError::new(
+        "stage_conflict",
+        format!(
+            "task {} changed while the run was starting (it was started over, or its workspace \
+             was deleted); read factory_status and try again",
+            task.id
+        ),
+    ))
 }
 
 /// The workspace ready to run in, and whether this call restored it. An
@@ -622,16 +644,18 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
     // session rather than creating a second one. An archived one is
     // restored, or the run is refused; only a task with no workspace gets a
     // fresh one, created after the plan.
-    let (existing, was_restored) = match task.workspace_id.as_deref() {
-        None => (None, false),
+    // The restore lock is kept until the run is planned: a `task_restart`
+    // of this task (which takes the same lock) then either ran before the
+    // look below, or finds the planned run and is refused.
+    let (existing, was_restored, restore_lock) = match task.workspace_id.as_deref() {
+        None => (None, false, None),
         Some(ws_id) => {
             let (found, restore_lock) = work_workspace(host, &task, ws_id, "implement run").await?;
             if matches!(found, WorkWorkspace::Archived(_)) {
                 ensure_plannable(host, RoleKind::Implement, &factory, &task)?;
             }
             let (ws, was_restored) = restored(host, &task, found, "implement run").await?;
-            drop(restore_lock);
-            (Some(ws), was_restored)
+            (Some(ws), was_restored, Some(restore_lock))
         }
     };
     let noting = existing.as_ref().map(|ws| after_restore(was_restored, ws));
@@ -660,6 +684,7 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
         )
         .map_err(noted)?
     };
+    drop(restore_lock);
 
     let mut left_behind = None;
     let result = async {

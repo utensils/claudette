@@ -289,6 +289,19 @@ fn task_commands() {
         )
     );
     assert_eq!(
+        shape(&["task", "restart", "f1", "t1", "--reason", "branch gone"]),
+        (
+            "factory_task_restart",
+            json!({ "task_id": "t1", "reason": "branch gone" }),
+            f("f1"),
+            Render::Json
+        )
+    );
+    assert!(
+        Cli::try_parse_from(["factory", "task", "restart", "f1", "t1"]).is_err(),
+        "a restart needs its reason"
+    );
+    assert_eq!(
         shape(&["task", "unblock", "f1", "t1"]),
         (
             "factory_task_block",
@@ -897,6 +910,7 @@ fn owner_only_commands_are_refused_in_an_agent_session_and_allowed_outside() {
         &["task", "add", "f1", "T"],
         &["task", "update", "t1", "--title", "T"],
         &["task", "move", "f1", "t1", "awaiting_approval"],
+        &["task", "restart", "f1", "t1", "--reason", "r"],
         &["run", "spawn", "f1", "t1", "implement-routine"],
         &["review", "spawn", "f1", "t1"],
         &["decision", "add", "f1", "D"],

@@ -70,6 +70,9 @@ pub(crate) struct FakeHost {
     pub worktree_base: Mutex<Option<PathBuf>>,
     /// How long a send takes, to widen race windows.
     pub send_delay: Mutex<Duration>,
+    /// How long every database open through this host blocks its thread,
+    /// to widen the windows between the orchestrator's steps.
+    pub db_open_delay: Mutex<Duration>,
     pub on_create_workspace: Mutex<Option<Hook>>,
     /// Runs at the start of every send, before the session goes live.
     pub on_send: Mutex<Option<Hook>>,
@@ -107,6 +110,7 @@ impl FakeHost {
             create_workspace_delay: Mutex::new(Duration::ZERO),
             worktree_base: Mutex::default(),
             send_delay: Mutex::new(Duration::ZERO),
+            db_open_delay: Mutex::new(Duration::ZERO),
             on_create_workspace: Mutex::default(),
             on_send: Mutex::default(),
             on_stop: Mutex::default(),
@@ -184,6 +188,10 @@ impl FactoryHost for FakeHost {
             + 1;
         if *self.fail_db_open_at.lock().unwrap() == Some(n) {
             return &self.bad_db_path;
+        }
+        let delay = *self.db_open_delay.lock().unwrap();
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
         }
         &self.db_path
     }

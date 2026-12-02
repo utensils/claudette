@@ -380,6 +380,9 @@ export interface FactoryStatusSnapshot {
   /** The owner stopped the lead; wakes wait until the owner messages the
    *  lead or resumes the factory. Absent from older backends. */
   lead_wakes_held?: boolean;
+  /** Spend reached the budget: no run starts and the lead is not woken
+   *  until the budget is raised or cleared. Absent from older backends. */
+  budget_wakes_held?: boolean;
 }
 
 /** A problem `validate_factory_recipe` found; tagged by `issue`, no message. */

@@ -17,11 +17,13 @@ use super::Database;
 
 // The guarded, all-or-none operations the `crate::factory` service layer is
 // built on, kept in a child module so this file stays raw CRUD.
+mod budget_ops;
 #[cfg(debug_assertions)]
 mod dev_seed_ops;
 mod insights_ops;
 mod ops;
 mod orchestration_ops;
+mod restart_ops;
 
 /// How many events `list_factory_events` returns: the most recent ones.
 pub const DEFAULT_FACTORY_EVENT_LIMIT: u32 = 500;

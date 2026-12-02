@@ -315,29 +315,10 @@ impl Database {
         body: &str,
         data: &serde_json::Value,
     ) -> rusqlite::Result<bool> {
-        let (seal_key, merging_key, resolved_key) = keys;
+        let (seal_key, _, _) = keys;
         retry_on_busy(|| {
             let tx = self.conn.unchecked_transaction()?;
-            let open: bool = tx.query_row(
-                "SELECT EXISTS(
-                   SELECT 1 FROM factory_events s
-                    WHERE s.factory_id = ?1 AND s.task_id = ?2 AND s.kind = 'note'
-                      AND json_extract(s.data_json, '$.event') = ?3
-                      AND NOT EXISTS (
-                        SELECT 1 FROM factory_events r
-                         WHERE r.run_id = s.run_id AND r.kind = 'note'
-                           AND json_extract(r.data_json, '$.event') = ?5)
-                      AND NOT EXISTS (
-                        SELECT 1 FROM factory_events m
-                          JOIN factory_runs mr
-                            ON mr.id = json_extract(m.data_json, '$.merge_run_id')
-                         WHERE m.run_id = s.run_id AND m.kind = 'note'
-                           AND json_extract(m.data_json, '$.event') = ?4
-                           AND mr.status NOT IN ('queued', 'running', 'needs_attention')))",
-                params![factory_id, task_id, seal_key, merging_key, resolved_key],
-                |r| r.get(0),
-            )?;
-            if open {
+            if open_review_group_in(&tx, factory_id, task_id, keys)? {
                 return Ok(false);
             }
             insert_event_in(
@@ -443,6 +424,37 @@ impl Database {
             stmt.query_map(params![factory_id, event_key], read_event)?,
         )
     }
+}
+
+/// Whether the task has an open review group: one sealed (`keys.0`) with
+/// no resolved note (`keys.2`), and either no merging note (`keys.1`) or
+/// one whose merge run is still unsettled.
+pub(super) fn open_review_group_in(
+    conn: &rusqlite::Connection,
+    factory_id: &str,
+    task_id: &str,
+    keys: (&str, &str, &str),
+) -> rusqlite::Result<bool> {
+    let (seal_key, merging_key, resolved_key) = keys;
+    conn.query_row(
+        "SELECT EXISTS(
+           SELECT 1 FROM factory_events s
+            WHERE s.factory_id = ?1 AND s.task_id = ?2 AND s.kind = 'note'
+              AND json_extract(s.data_json, '$.event') = ?3
+              AND NOT EXISTS (
+                SELECT 1 FROM factory_events r
+                 WHERE r.run_id = s.run_id AND r.kind = 'note'
+                   AND json_extract(r.data_json, '$.event') = ?5)
+              AND NOT EXISTS (
+                SELECT 1 FROM factory_events m
+                  JOIN factory_runs mr
+                    ON mr.id = json_extract(m.data_json, '$.merge_run_id')
+                 WHERE m.run_id = s.run_id AND m.kind = 'note'
+                   AND json_extract(m.data_json, '$.event') = ?4
+                   AND mr.status NOT IN ('queued', 'running', 'needs_attention')))",
+        params![factory_id, task_id, seal_key, merging_key, resolved_key],
+        |r| r.get(0),
+    )
 }
 
 fn latest_note_key(

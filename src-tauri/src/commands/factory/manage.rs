@@ -903,8 +903,15 @@ pub(crate) fn update_factory_settings_with<H: FactoryHost>(
             return Err(recipe_issues_error(&issues));
         }
     }
+    // A raised or cleared budget ends the budget hold (D44): deliver what
+    // waited, now rather than at the supervisor's next tick. With the
+    // budget still reached the delivery holds again.
+    let budget_changed = patch.budget_usd.is_some();
     let factory = state::update_factory_settings(&open_db(host.db_path())?, factory_id, patch)?;
     host.factory_updated(factory_id);
+    if budget_changed {
+        host.wake_lead(factory_id);
+    }
     Ok(factory)
 }
 

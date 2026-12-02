@@ -49,6 +49,8 @@
     "spend_estimated": "{{amount}} gesch.",
     "capacity": "Worker",
     "wakes_held": "Lead von dir gestoppt; Weckrufe angehalten, bis du dem Lead schreibst oder fortsetzt.",
+    "budget_held": "Budget erreicht ({{spent}} von {{budget}}). Es startet keine neue Arbeit und der Lead wird nicht mehr geweckt. Zum Fortsetzen das Budget im Terminal erhöhen:",
+    "budget_held_clear": "oder aufheben mit",
     "agents_idle": "Keine Agenten aktiv"
   },
   "blocked": {
@@ -68,6 +70,7 @@
     "open_board": "Board von {{name}} öffnen"
   },
   "owner": {
+    "budget_held": "Budget erreicht ({{spent}} von {{budget}}): Der Lead wird nicht geweckt, hier geht nichts weiter, bis du das Budget erhöhst oder aufhebst:",
     "aria": "Aufgaben für dich",
     "title_one": "{{count}} Sache braucht dich",
     "title_other": "{{count}} Sachen brauchen dich",

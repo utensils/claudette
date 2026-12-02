@@ -31,6 +31,7 @@ const SPEC_METHODS: &[&str] = &[
     "factory_task_update",
     "factory_task_move",
     "factory_task_block",
+    "factory_task_restart",
     "factory_task_link",
     "factory_backlog_reorder",
     "factory_run_spawn",
@@ -294,6 +295,10 @@ fn sample(fx: &Fx, method: &str) -> (Value, &'static [&'static str]) {
             json!({ "factory_id": f, "task_id": t }),
             &["factory_id", "task_id"],
         ),
+        "factory_task_restart" => (
+            json!({ "factory_id": f, "task_id": t, "reason": "start again" }),
+            &["factory_id", "task_id", "reason"],
+        ),
         "factory_backlog_reorder" => (
             json!({ "factory_id": f, "task_ids": [t] }),
             &["factory_id", "task_ids"],
@@ -473,6 +478,18 @@ async fn every_method_dispatches_to_its_layer() {
         .unwrap();
     assert!(v["blocked_reason"].is_null(), "no reason unblocks");
     ok("factory_task_block");
+
+    // Nothing to start over on a backlog task with no workspace: only the
+    // restart layer answers this.
+    let err = fx
+        .call(
+            "factory_task_restart",
+            json!({ "factory_id": f, "task_id": t3, "reason": "again" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "task_restart_refused", "{err}");
+    ok("factory_task_restart");
 
     let v = fx
         .call("factory_task_link", json!({ "factory_id": f, "task_id": t3, "pr_number": 7, "issue_url": "https://x/issues/3" }))
@@ -882,6 +899,7 @@ required_params! {
     params_task_update => "factory_task_update",
     params_task_move => "factory_task_move",
     params_task_block => "factory_task_block",
+    params_task_restart => "factory_task_restart",
     params_task_link => "factory_task_link",
     params_backlog_reorder => "factory_backlog_reorder",
     params_run_spawn => "factory_run_spawn",
@@ -1127,6 +1145,10 @@ async fn an_agent_caller_keeps_everything_else() {
         (
             "factory_owner_action_add",
             json!({ "factory_id": f, "text": "approve" }),
+        ),
+        (
+            "factory_task_restart",
+            json!({ "factory_id": f, "task_id": t, "reason": "again" }),
         ),
         ("factory_list", json!({})),
     ] {

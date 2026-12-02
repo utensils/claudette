@@ -4,6 +4,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import { completeFactoryOwnerAction } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
 import type { EventLine, FactoryTask } from "../../types/factory";
+import { BudgetHeldNote } from "./BudgetHeldNote";
 import styles from "./FactoryView.module.css";
 
 interface OwnerActionsProps {
@@ -16,7 +17,8 @@ const NO_TASKS: FactoryTask[] = [];
 
 /**
  * Things only the owner can do, pinned above the columns. Renders nothing
- * when there are none. An action on a task names the task; a task's open
+ * when there are none, unless spend reached the budget: that is said here
+ * even after its owner action was marked done. An action on a task names the task; a task's open
  * approval ask says that completing it approves that task (D32).
  */
 export function OwnerActions({ factoryId, actions, total }: OwnerActionsProps) {
@@ -34,7 +36,8 @@ export function OwnerActions({ factoryId, actions, total }: OwnerActionsProps) {
     }
   }
 
-  if (actions.length === 0) return null;
+  const budgetHeld = snapshot?.budget_wakes_held === true;
+  if (actions.length === 0 && !budgetHeld) return null;
 
   const done = async (action: EventLine) => {
     setBusy(action.event_id);
@@ -52,47 +55,50 @@ export function OwnerActions({ factoryId, actions, total }: OwnerActionsProps) {
 
   return (
     <section className={styles.ownerStrip} aria-label={t("owner.aria")}>
-      <h3 className={styles.ownerTitle}>{t("owner.title", { count: total })}</h3>
-      <ul className={styles.ownerList}>
-        {actions.map((action) => (
-          <li key={action.event_id} className={styles.ownerItem}>
-            <span className={styles.ownerText}>
-              {action.summary}
-              {approvalFor.has(action.event_id) ? (
-                <span className={styles.ownerTask} data-approves="">
-                  {t("owner.approves", { title: approvalFor.get(action.event_id) })}
-                </span>
-              ) : (
-                action.task_id && (
-                  <span className={styles.ownerTask}>
-                    {t("owner.task", { title: titles.get(action.task_id) ?? action.task_id })}
+      {total > 0 && <h3 className={styles.ownerTitle}>{t("owner.title", { count: total })}</h3>}
+      <BudgetHeldNote snapshot={snapshot} where="owner" />
+      {actions.length > 0 && (
+        <ul className={styles.ownerList}>
+          {actions.map((action) => (
+            <li key={action.event_id} className={styles.ownerItem}>
+              <span className={styles.ownerText}>
+                {action.summary}
+                {approvalFor.has(action.event_id) ? (
+                  <span className={styles.ownerTask} data-approves="">
+                    {t("owner.approves", { title: approvalFor.get(action.event_id) })}
                   </span>
-                )
-              )}
-            </span>
-            <input
-              className={styles.noteInput}
-              value={notes[action.event_id] ?? ""}
-              onChange={(e) => setNotes((n) => ({ ...n, [action.event_id]: e.target.value }))}
-              placeholder={t("owner.note_placeholder")}
-              aria-label={t("owner.note_aria", { action: action.summary })}
-            />
-            <button
-              type="button"
-              className={styles.btn}
-              disabled={busy === action.event_id}
-              onClick={() => void done(action)}
-            >
-              {t("owner.done")}
-            </button>
-            {errors[action.event_id] && (
-              <span className={styles.inlineError} role="alert">
-                {errors[action.event_id]}
+                ) : (
+                  action.task_id && (
+                    <span className={styles.ownerTask}>
+                      {t("owner.task", { title: titles.get(action.task_id) ?? action.task_id })}
+                    </span>
+                  )
+                )}
               </span>
-            )}
-          </li>
-        ))}
-      </ul>
+              <input
+                className={styles.noteInput}
+                value={notes[action.event_id] ?? ""}
+                onChange={(e) => setNotes((n) => ({ ...n, [action.event_id]: e.target.value }))}
+                placeholder={t("owner.note_placeholder")}
+                aria-label={t("owner.note_aria", { action: action.summary })}
+              />
+              <button
+                type="button"
+                className={styles.btn}
+                disabled={busy === action.event_id}
+                onClick={() => void done(action)}
+              >
+                {t("owner.done")}
+              </button>
+              {errors[action.event_id] && (
+                <span className={styles.inlineError} role="alert">
+                  {errors[action.event_id]}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {total > actions.length && (
         <p className={styles.columnNote}>{t("owner.showing", { shown: actions.length, total })}</p>
       )}

@@ -20,6 +20,9 @@ pub const CHANGES_REQUESTED_REASON: &str = "changes requested";
 /// `data.reason` (and body) of an approval action closed because its task
 /// left `awaiting_approval` by a stage move.
 pub const LEFT_AWAITING_APPROVAL_REASON: &str = "task left awaiting approval";
+/// `data.reason` (and body) of a `budget_reached` action closed because the
+/// owner raised or cleared the budget (D44).
+pub const BUDGET_RAISED_REASON: &str = "budget raised or cleared";
 /// `data.event` of the system note recording that closure.
 pub const APPROVAL_ACTIONS_CLOSED: &str = "approval_actions_closed";
 
@@ -29,7 +32,7 @@ pub const APPROVAL_ACTIONS_CLOSED: &str = "approval_actions_closed";
 pub fn is_system_closure(reason: Option<&str>) -> bool {
     matches!(
         reason,
-        Some(CHANGES_REQUESTED_REASON | LEFT_AWAITING_APPROVAL_REASON)
+        Some(CHANGES_REQUESTED_REASON | LEFT_AWAITING_APPROVAL_REASON | BUDGET_RAISED_REASON)
     )
 }
 

@@ -20,7 +20,7 @@ Choose **New factory** from a project's context menu (right-click the project in
 
 - **Name** and **goal.** The name appears in the sidebar and names the lead workspace.
 - **Initial tasks** (optional), one title per line. They land in the backlog.
-- **Worker limit** and **budget** (optional). New work stops starting when spend reaches the budget.
+- **Worker limit** and **budget** (optional). When spend reaches the budget, new work stops starting and the lead is no longer woken (see [When the budget is reached](#when-the-budget-is-reached)).
 - **Standing permissions**, all off by default: push branches, open pull requests, mark pull requests ready, and merge after approval. For anything left off, the lead asks you first.
 - **Recipe**: where it came from (the project's `.claudette.json`, your recipe templates, or the built-in default) and a summary of each role with its agents and permission. **Customize recipe** opens the [recipe editor](#editing-a-recipe) for this one factory. If the recipe has problems, they are listed and **Create factory** stays disabled until they are fixed.
 
@@ -48,9 +48,9 @@ Repositories that declare required workspace inputs cannot host a factory yet: c
 
 Selecting a factory's lead workspace opens its **board**. The header has four tabs: **Board** (the default), **Tracks** and **Dashboard** (see [Tracks](#tracks) and [Dashboard](#dashboard)), and **Lead chat**, which is the ordinary chat with the lead. Use the Left and Right arrow keys to move between tabs. Switching tabs keeps the chat running, and a tab you have opened keeps its place (zoom, scroll, open panels) while you look at another; the choice is not remembered after a restart. A worker's workspace keeps its normal view, with a one-line breadcrumb above the chat (`factory › task`); the factory name takes you back to the board.
 
-**Header.** The factory's name and status (active, paused, completed, archived), how many agents are running (the lead is not counted, so a factory with only its lead working says **No agents running**), tasks done out of total, spend, and worker capacity (running workers out of the limit). Spend shows a dash while the total is zero, and "est." when part of it is an estimate. **Pause** stops new work from starting and **Resume** lets it start again. When new work is not starting, a line under the header says why: the factory is not active, every worker slot is in use, or the budget has been reached.
+**Header.** The factory's name and status (active, paused, completed, archived), how many agents are running (the lead is not counted, so a factory with only its lead working says **No agents running**), tasks done out of total, spend, and worker capacity (running workers out of the limit). Spend shows a dash while the total is zero, and "est." when part of it is an estimate. **Pause** stops new work from starting and **Resume** lets it start again. When new work is not starting, a line under the header says why: the factory is not active, every worker slot is in use, or the budget has been reached. At the budget the line also says that the lead is not being woken and gives the command that raises the budget.
 
-**Owner actions.** Things only you can do, such as approving a pull request or deciding something, stay pinned above the columns. Each has a **Done** button and an optional note. The strip is hidden when nothing is open.
+**Owner actions.** Things only you can do, such as approving a pull request or deciding something, stay pinned above the columns. Each has a **Done** button and an optional note. The strip is hidden when nothing is open, except at the budget: while the budget holds the lead it says so here too, even after you marked its owner action done.
 
 **Columns.** Backlog, In flight, In review, Awaiting approval and Done, each with a count. A card shows the task title, then as they apply: a **Blocked** marker with the reason, **Risky**, **Stalled** (in flight or in review with nobody working on it), the number of fix rounds, the latest review verdict, one chip per active agent (role, backend and model, and whether it is running, queued or needs you), the pull request link, and how long ago the task last changed. A card awaiting your approval also has the approval buttons (see [Approvals](#approvals)). Click an agent chip to open that agent's workspace and session. The Done column lists the newest 50 tasks and says how many there are in all.
 
@@ -91,6 +91,26 @@ A factory is one unit in the sidebar. The lead workspace is the parent row, show
 
 After creation you can change a factory's name, goal, worker limit, budget (or clear it), standing permissions and recipe. Each change is checked the same way as at creation, and a changed recipe must pass the same checks. An archived factory's settings cannot change. Each change writes a note to the factory's log naming which settings changed, but not their values.
 
+### When the budget is reached
+
+The budget is a limit on what the factory spends, in US dollars. Spend is what its runs have cost so far, the figure in the header. A factory with no budget is never limited. Once spend is at or over the budget:
+
+- **No new run starts.** A worker, review, fix round or merge the lead asks for is refused. Agents already running carry on to the end of their turn, so spend can end a little over the budget.
+- **The lead is no longer woken.** Every wake is a lead turn, and a lead turn costs money, so finished runs, your approvals and change requests, and tasks you add stay pending instead of being sent.
+- **One last message still goes out.** The first time there is something to tell the lead after the budget is reached, it is sent with a closing line: the budget is reached, no run can be planned, nothing more will arrive until you raise the budget, so record where things stand and stop. That costs one lead turn. It is sent once for each budget amount, also across a restart. Like any wake it waits while the factory is paused, the lead is stopped, or the lead is busy. If it cannot be sent it is tried up to three times.
+- **You are told.** An owner action "Budget reached" opens as soon as the hold starts, once for each budget amount, and the header and the owner strip say that the lead is not being woken.
+
+To continue, raise the budget above what has been spent, or clear it, from a terminal:
+
+```bash
+claudette factory settings <factory> --budget 50
+claudette factory settings <factory> --clear-budget
+```
+
+Everything that was held is then delivered to the lead in one message. A new amount that is still at or under the spend keeps the hold, and allows one more last message for that amount. Raising or clearing the budget so that spend is under it also closes the open "Budget reached" owner action for you, with the note "budget raised or cleared". A budget raised while a message to the lead is on its way out sends an ordinary message, not the last one.
+
+You can still type to the lead in its chat while the budget holds it. That turn runs and spends like any other; the budget stops Claudette from starting turns, not you.
+
 The status controls are:
 
 | Action | From | Effect |
@@ -120,6 +140,7 @@ The lead drives its factory through tools on Claudette's built-in MCP server (`c
 | `review_spawn` | Starts the review of a task's change. |
 | `run_resume` | Starts the fix round on a worker's run, with the review's blocking findings. |
 | `run_stop` | Stops a worker's or reviewer's run. The lead cannot stop its own run; that ends with the factory. |
+| `task_restart` | Starts a task over from the base branch, with a reason; see [Starting a task over](#starting-a-task-over). Only while the factory is active. |
 | `run_report` | Reads the report a run submitted (never its transcript). |
 | `decision_record` | Records a numbered decision (D1, D2, ...) with its reason. A decision about one task can name it, and then also shows in that task's side panel. |
 | `owner_action_add` | Adds something only you can do, such as an approval, to your list. An approval request names its task. |
@@ -138,6 +159,7 @@ The lead does not poll. Whenever a run finishes or starts or stops needing atten
 - If the lead's session no longer exists, Claudette opens one owner action saying so and keeps the messages pending.
 - Pressing Stop in the lead's session holds its messages. The factory log records it, and the board's header says **Lead stopped by you; wakes held until you message the lead or resume**. The hold ends when you send the lead a message from the app, or with the `claudette` CLI in your own terminal, or when you resume the factory. A message through Claude Remote Control, a scheduled send, a monitor or an agent's shell does not end it, and a restart keeps it.
 - **Adding a task wakes the lead.** When you add a task to an active factory, from the board or with `claudette factory task add` in your own terminal, the lead gets a line `Owner added task <id> to the backlog: <title>` and takes one turn to look at it, which uses tokens like any other turn. Tasks you add close together arrive in one message, so they cost one turn, not one each. A task the lead creates itself does not wake it.
+- A factory whose spend has reached its budget is not woken, apart from one last message; see [When the budget is reached](#when-the-budget-is-reached).
 - A paused, completed or archived factory holds its messages, including the line for a task you added meanwhile. They go out after you resume it.
 - Pending messages survive a restart and are delivered when Claudette starts.
 
@@ -158,7 +180,7 @@ When the lead starts a worker on a task, Claudette:
 3. Creates a workspace named `<factory>-<task>`, for example `login-factory-add-login`, and runs the repository's setup script. Workspace names allow only letters, digits and hyphens. A repository that requires [inputs](/claudette/features/required-inputs/) cannot get worker workspaces yet.
 4. Sends the brief as the first message, with the role's backend, model, effort and permission.
 
-If a step fails, the run is recorded as failed with the reason, its claims are released, and the lead is told. Anything already created (a workspace or a session) is left for you to inspect. If an earlier run already created the task's workspace, a retry reuses it with a new session instead of creating another. If that workspace was archived, it is restored first: the same workspace on the same branch. This is the one rule for implement runs, fix rounds and reviews, and a run that could not start anyway (wrong stage, paused factory, worker limit, budget) restores nothing. A task gets a fresh workspace from the base branch only when it has none. That is also how to start a task over when its workspace cannot be restored: delete the workspace, and the task's next implement run gets a fresh one.
+If a step fails, the run is recorded as failed with the reason, its claims are released, and the lead is told. Anything already created (a workspace or a session) is left for you to inspect. If an earlier run already created the task's workspace, a retry reuses it with a new session instead of creating another. If that workspace was archived, it is restored first: the same workspace on the same branch. This is the one rule for implement runs, fix rounds and reviews, and a run that could not start anyway (wrong stage, paused factory, worker limit, budget) restores nothing. A task gets a fresh workspace from the base branch only when it has none. To give a task a fresh workspace on purpose, start it over (see [Starting a task over](#starting-a-task-over)).
 
 ### Reviews
 
@@ -166,7 +188,44 @@ A reviewer always gets a **new** session tab in the worker's workspace, named af
 
 ### Fix rounds
 
-When a review requests changes, the lead starts a fix round on the worker's run with the blocking findings. If the worker's session is still open and idle, the findings go into that session. Otherwise a new `Fix · <task>` session in the same workspace gets the resume brief with the findings. If the workspace was archived, the fix round restores it first (the same workspace on the same branch, without running the setup script again) and a new session there gets the resume brief. A worktree that was still on disk, because it had uncommitted or untracked files when it was archived, is taken back as it is. If the workspace cannot be restored, because it or its branch was deleted or something else is where its worktree goes, the fix round is refused with `workspace_unrecoverable` and nothing is started from the base branch; the message says whether the earlier work is lost and names the workspace to delete to start over. A review or an implement run of a task whose workspace was archived restores it, or is refused, in the same way. The fix round keeps the worker's backend and model, and the card moves back to In flight.
+When a review requests changes, the lead starts a fix round on the worker's run with the blocking findings. If the worker's session is still open and idle, the findings go into that session. Otherwise a new `Fix · <task>` session in the same workspace gets the resume brief with the findings. If the workspace was archived, the fix round restores it first (the same workspace on the same branch, without running the setup script again) and a new session there gets the resume brief. A worktree that was still on disk, because it had uncommitted or untracked files when it was archived, is taken back as it is. If the workspace cannot be restored, because it or its branch was deleted or something else is where its worktree goes, the fix round is refused with `workspace_unrecoverable` and nothing is started from the base branch; the message says whether the earlier work is lost and how to start the task over. A review or an implement run of a task whose workspace was archived restores it, or is refused, in the same way. The fix round keeps the worker's backend and model, and the card moves back to In flight.
+
+### Starting a task over
+
+A task keeps its workspace, so every later run continues the earlier work. When that work cannot be continued (its branch is gone and a run was refused with `workspace_unrecoverable`), or is not worth continuing, the task can be started over: the lead calls `task_restart` with a reason, or you run
+
+```bash
+claudette factory task restart <factory> <task> --reason "<why>"
+```
+
+In one step the task's link to its workspace is cleared, the task returns to Backlog (an open approval request for it is closed, as when a task is moved out of Awaiting approval), and a numbered decision records the reason, the old workspace and its branch. The decision shows in the task's side panel and in the factory's decisions. The task's next implement run then gets a fresh workspace from the base branch, under a name of its own.
+
+**Nothing is deleted.** No git command runs. What happens to the old workspace depends on how it was:
+
+| Old workspace | After the restart |
+|---|---|
+| Active | Archived the way you archive a workspace: its agents are stopped and its worktree is removed (a worktree with uncommitted or untracked files stays on disk); the workspace and its branch are kept, whatever "delete branch on archive" says, and the repository's archive script runs only if it is set to run without asking. If archiving fails, the restart still stands, the workspace stays active, and an owner action names it and says why. |
+| Archived | Left exactly as it is, with its branch. |
+| Archived, with a worktree still on disk (it had uncommitted or untracked files) | Left exactly as it is; the files stay on disk. |
+| Already deleted | Nothing to keep. The task returns to Backlog. |
+
+Restarting a task whose old workspace is active archives that workspace, and archiving stops every agent and chat running in it, including a chat of your own that you left open there. A run of the task itself cannot be among them, because a restart is refused while one is unfinished. If another run has taken the workspace up in the meantime, it is left active and not archived.
+
+The old workspace is an ordinary workspace afterwards: restore it to look at the work, or delete it, as you like.
+
+A restart is refused, changing nothing:
+
+- while any run on the task has not finished (`task_has_active_run`): stop it first;
+- while the task's review round is still open, that is, its reviewers' reports are being merged (`task_restart_refused`);
+- for a task that is Done (`task_restart_refused`);
+- for a task in Backlog that has no workspace, since there is nothing to start over (`task_restart_refused`);
+- unless the factory is active (`factory_not_active`);
+- for a task of another factory (`not_found`);
+- from an agent, for a task you have approved (`task_restart_refused`). Only you can start an approved task over, from your own terminal.
+
+The message of a `task_restart_refused` error says which of these it was.
+
+The lead is told to use it only when work cannot be used, never to get away from review findings. There is no limit on how often a task is started over; each time is a decision in the log.
 
 ### Reports and the reminder
 

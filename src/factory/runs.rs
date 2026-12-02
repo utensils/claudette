@@ -322,10 +322,9 @@ pub fn plan_run_as(db: &Database, req: PlanRun, run_id: String) -> Result<Factor
         PlanRunOutcome::LeaseHeld(conflict) => Err(FactoryError::LeaseHeld(conflict)),
         PlanRunOutcome::Refused(decision) => {
             if decision.blocked_by == Some(SpawnBlock::OverBudget) {
-                let body = format!(
-                    "Budget reached: ${:.2} spent of ${:.2}. Raise the budget or stop the factory.",
+                let body = super::budget_hold::owner_action_body(
                     decision.spent_usd,
-                    decision.budget_usd.unwrap_or_default()
+                    decision.budget_usd.unwrap_or_default(),
                 );
                 db.add_owner_action_once(&factory_id, BUDGET_REACHED, &body)?;
             }
