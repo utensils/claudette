@@ -12,7 +12,7 @@ pub mod liveness;
 
 pub use identity::{
     AgentIdentity, ChildAuthRegistry, ENV_CHAT_SESSION_ID, ENV_CHILD_AUTH, REDACTED,
-    apply_agent_identity, codex_shell_env_config_args, codex_thread_shell_env_policy,
+    apply_agent_identity, codex_shell_env_config_args, codex_thread_shell_env_entries,
     redact_child_auth_args, redact_child_auth_text,
 };
 
