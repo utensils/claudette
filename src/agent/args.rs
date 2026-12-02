@@ -12,7 +12,7 @@ use super::types::FileAttachment;
 ///     (multi-line system prompts, JSON schemas, agent definitions).
 pub(crate) const REDACTED_VALUE_FLAGS: &[&str] = &[
     "--mcp-config",           // inline JSON, may carry tokens
-    "--settings",             // inline JSON, hook bridge socket+token
+    "--settings",             // inline JSON, hook command (bridge creds come from env)
     "--append-system-prompt", // potentially huge user prompt
     "--system-prompt",        // twin of --append-system-prompt
     "--agents",               // inline JSON, agent definitions
