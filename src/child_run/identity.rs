@@ -47,7 +47,8 @@ impl AgentIdentity {
     }
 
     /// The credential itself. Callers must only place it in a child's env
-    /// (or Codex's shell env override), never in a log or message.
+    /// (or a Codex thread's shell env override), never in argv, a log or a
+    /// message.
     pub fn child_auth(&self) -> &str {
         &self.child_auth
     }
@@ -78,26 +79,21 @@ pub fn apply_agent_identity(cmd: &mut tokio::process::Command, identity: Option<
 }
 
 /// `-c shell_environment_policy.set.<VAR>=<value>` pairs for the Codex
-/// app-server. Codex builds shell-command env from its policy, not from its
-/// own process env (`inherit = "core"` drops everything else), and `set`
-/// entries apply regardless of `inherit` and the default excludes. Place the
-/// result before the `app-server` subcommand.
+/// app-server, carrying the non-secret workspace vars. Codex builds
+/// shell-command env from its policy, not from its own process env
+/// (`inherit = "core"` drops everything else), and `set` entries apply
+/// regardless of `inherit` and the default excludes. Place the result before
+/// the `app-server` subcommand.
 ///
-/// The returned args contain the credential: never log them or put them in
-/// the invocation banner.
-pub fn codex_shell_env_config_args(
-    identity: Option<&AgentIdentity>,
-    workspace_env: Option<&WorkspaceEnv>,
-) -> Vec<String> {
-    let mut vars: Vec<(&str, &str)> = Vec::new();
-    if let Some(env) = workspace_env {
-        vars.extend(env.vars());
-    }
-    if let Some(identity) = identity {
-        vars.extend(identity.vars());
-    }
-    let mut args = Vec::with_capacity(vars.len() * 2);
-    for (key, value) in vars {
+/// The identity vars are deliberately not here: argv is readable by every
+/// local user (`ps`), so they travel in each thread's `config` instead
+/// ([`codex_thread_shell_env_entries`]).
+pub fn codex_shell_env_config_args(workspace_env: Option<&WorkspaceEnv>) -> Vec<String> {
+    let Some(env) = workspace_env else {
+        return Vec::new();
+    };
+    let mut args = Vec::new();
+    for (key, value) in env.vars() {
         args.push("-c".to_string());
         args.push(format!(
             "shell_environment_policy.set.{key}={}",
@@ -105,6 +101,34 @@ pub fn codex_shell_env_config_args(
         ));
     }
     args
+}
+
+/// Entries for the `config` of a Codex `thread/start` or `thread/resume`
+/// request: one dotted `shell_environment_policy.set.<VAR>` key per identity
+/// var. Dotted keys matter: in codex-cli 0.172.0 a nested
+/// `{"shell_environment_policy": {"set": {...}}}` replaces the `set` table
+/// from the argv `-c` overrides, dropping the workspace vars, while dotted
+/// keys merge into it. Codex does not persist the override, so every start
+/// and resume must send it again. Empty without an identity.
+///
+/// The result holds the credential: never log it.
+pub fn codex_thread_shell_env_entries(
+    identity: Option<&AgentIdentity>,
+) -> Vec<(String, serde_json::Value)> {
+    identity
+        .map(|identity| {
+            identity
+                .vars()
+                .into_iter()
+                .map(|(k, v)| {
+                    (
+                        format!("shell_environment_policy.set.{k}"),
+                        serde_json::Value::String(v.to_string()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Codex parses `-c` values as TOML (falling back to a raw string when that
@@ -311,8 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn child_run_codex_overrides_set_identity_and_workspace_vars() {
-        let identity = ChildAuthRegistry::new().identity_for("chat-a");
+    fn child_run_codex_argv_overrides_carry_workspace_vars_only() {
         let ws = WorkspaceEnv {
             workspace_name: "it's".into(),
             workspace_id: "w1".into(),
@@ -321,22 +344,10 @@ mod tests {
             default_branch: "main".into(),
             branch_name: "feat/x".into(),
         };
-        let args = codex_shell_env_config_args(Some(&identity), Some(&ws));
-        assert_eq!(args.len(), 16);
+        let args = codex_shell_env_config_args(Some(&ws));
+        assert_eq!(args.len(), 12);
         assert!(args.iter().step_by(2).all(|a| a == "-c"));
         let values: Vec<&str> = args.iter().skip(1).step_by(2).map(String::as_str).collect();
-        assert!(
-            values.contains(&"shell_environment_policy.set.CLAUDETTE_CHAT_SESSION_ID='chat-a'")
-        );
-        assert!(
-            values.contains(
-                &format!(
-                    "shell_environment_policy.set.CLAUDETTE_CHILD_AUTH='{}'",
-                    identity.child_auth()
-                )
-                .as_str()
-            )
-        );
         // Backslashes survive a literal string untouched.
         assert!(
             values.contains(
@@ -347,8 +358,33 @@ mod tests {
         assert!(
             values.contains(&r#"shell_environment_policy.set.CLAUDETTE_WORKSPACE_NAME="it's""#)
         );
+        // The identity vars never reach argv.
+        assert!(
+            values
+                .iter()
+                .all(|v| !v.contains(ENV_CHILD_AUTH) && !v.contains(ENV_CHAT_SESSION_ID))
+        );
 
-        assert!(codex_shell_env_config_args(None, None).is_empty());
+        assert!(codex_shell_env_config_args(None).is_empty());
+    }
+
+    #[test]
+    fn child_run_codex_thread_entries_are_dotted_identity_vars() {
+        let identity = ChildAuthRegistry::new().identity_for("chat-a");
+        assert_eq!(
+            codex_thread_shell_env_entries(Some(&identity)),
+            vec![
+                (
+                    format!("shell_environment_policy.set.{ENV_CHAT_SESSION_ID}"),
+                    serde_json::json!("chat-a")
+                ),
+                (
+                    format!("shell_environment_policy.set.{ENV_CHILD_AUTH}"),
+                    serde_json::json!(identity.child_auth())
+                ),
+            ]
+        );
+        assert!(codex_thread_shell_env_entries(None).is_empty());
     }
 
     #[test]
@@ -372,10 +408,20 @@ mod tests {
         // An empty secret redacts nothing extra.
         assert_eq!(redact_child_auth_text("a", Some("")), "a");
 
+        // Codex argv no longer carries the credential, but an older
+        // Claudette (or a user's own wrapper) may still launch it this way.
         let identity = ChildAuthRegistry::new().identity_for("chat-a");
-        let mut argv = vec!["codex".to_string()];
-        argv.extend(codex_shell_env_config_args(Some(&identity), None));
-        argv.push("app-server".into());
+        let argv: Vec<String> = vec![
+            "codex".into(),
+            "-c".into(),
+            "shell_environment_policy.set.CLAUDETTE_CHAT_SESSION_ID='chat-a'".into(),
+            "-c".into(),
+            format!(
+                "shell_environment_policy.set.CLAUDETTE_CHILD_AUTH='{}'",
+                identity.child_auth()
+            ),
+            "app-server".into(),
+        ];
         let redacted = redact_child_auth_args(&argv);
         assert!(redacted.iter().all(|a| !a.contains(identity.child_auth())));
         assert!(

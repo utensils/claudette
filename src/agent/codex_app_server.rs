@@ -65,7 +65,8 @@ pub struct CodexAppServerOptions {
     pub workspace_env: Option<crate::env::WorkspaceEnv>,
     pub resolved_env: Option<crate::env_provider::ResolvedEnv>,
     /// Chat identity for `claudette agent run`. Also forwarded to Codex
-    /// shell commands through `shell_environment_policy.set`.
+    /// shell commands through `shell_environment_policy.set` in each
+    /// thread's `config` (never argv, which other local users can read).
     pub agent_identity: Option<crate::child_run::AgentIdentity>,
     /// Short-lived control/discovery probe mode: disables plugins and
     /// project-root config discovery so probes neither leak marketplace
@@ -125,6 +126,8 @@ pub struct CodexAppServerSession {
     resume_thread_id: Option<String>,
     custom_instructions: Option<String>,
     mcp_config: Option<String>,
+    /// Sent with every `thread/start`/`thread/resume`; `None` for probes.
+    agent_identity: Option<crate::child_run::AgentIdentity>,
     thread_id: Arc<tokio::sync::Mutex<Option<String>>>,
     active_turn_id: Arc<tokio::sync::Mutex<Option<String>>>,
     /// True only for an explicit `/compact` turn started through
@@ -199,6 +202,10 @@ impl CodexAppServerSession {
         // snapshots without harm — the cache always reflects whichever
         // value arrived last.
         let (rate_limits_tx, _) = broadcast::channel(16);
+        let agent_identity = options.agent_identity.filter(|_| !options.probe_mode);
+        let child_auth = agent_identity
+            .as_ref()
+            .map(|identity| identity.child_auth().to_string());
         let session = Self {
             pid,
             stdin: Some(Arc::new(tokio::sync::Mutex::new(stdin))),
@@ -217,6 +224,7 @@ impl CodexAppServerSession {
             resume_thread_id: options.resume_thread_id,
             custom_instructions: options.custom_instructions,
             mcp_config: options.mcp_config,
+            agent_identity,
             thread_id: Arc::new(tokio::sync::Mutex::new(None)),
             active_turn_id: Arc::new(tokio::sync::Mutex::new(None)),
             manual_compaction_in_flight: Arc::new(AtomicBool::new(false)),
@@ -224,13 +232,7 @@ impl CodexAppServerSession {
         };
 
         session.spawn_stdout_reader(stdout);
-        let stderr_task = session.spawn_stderr_reader(
-            stderr,
-            options
-                .agent_identity
-                .as_ref()
-                .map(|identity| identity.child_auth().to_string()),
-        );
+        let stderr_task = session.spawn_stderr_reader(stderr, child_auth);
         session.spawn_exit_watcher(child, stderr_task);
         let _ = session.event_tx.send(codex_command_line_event());
         if let Err(err) = session.initialize(client_version).await {
@@ -297,6 +299,7 @@ impl CodexAppServerSession {
             resume_thread_id: None,
             custom_instructions: None,
             mcp_config: None,
+            agent_identity: None,
             thread_id: Arc::new(tokio::sync::Mutex::new(None)),
             active_turn_id: Arc::new(tokio::sync::Mutex::new(None)),
             manual_compaction_in_flight: Arc::new(AtomicBool::new(false)),
@@ -665,6 +668,7 @@ impl CodexAppServerSession {
             reasoning_effort: self.reasoning_effort.as_deref(),
             custom_instructions: self.custom_instructions.as_deref(),
             mcp_config: self.mcp_config.as_deref(),
+            agent_identity: self.agent_identity.as_ref(),
         }
     }
 
@@ -728,9 +732,12 @@ impl CodexAppServerSession {
                     self.auth_expired.store(true, Ordering::SeqCst);
                     return Err(CODEX_AUTH_EXPIRED_MESSAGE.to_string());
                 }
-                Err(format!(
-                    "Codex app-server `{}` failed: {}",
-                    request.method, error.error.message
+                Err(codex_request_error_message(
+                    &request.method,
+                    &error.error.message,
+                    self.agent_identity
+                        .as_ref()
+                        .map(crate::child_run::AgentIdentity::child_auth),
                 ))
             }
         }
@@ -1203,12 +1210,24 @@ pub enum JsonRpcMessage {
     Error(JsonRpcError),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct JsonRpcRequest {
     pub id: JsonRpcId,
     pub method: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<Value>,
+}
+
+/// Omits `params`: a `thread/start`/`thread/resume` request carries the
+/// child-run credential in its `config`.
+impl std::fmt::Debug for JsonRpcRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JsonRpcRequest")
+            .field("id", &self.id)
+            .field("method", &self.method)
+            .field("params", &self.params.as_ref().map(|_| "<omitted>"))
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1758,19 +1777,16 @@ pub fn codex_app_server_args_for_probe(probe_mode: bool) -> Vec<&'static str> {
 }
 
 /// Full app-server argv. Codex hands shell commands an env built from its
-/// `shell_environment_policy`, not its own process env, so the workspace and
-/// identity vars are also passed as `-c ...set.<VAR>=` overrides (global
-/// flags, so before `app-server`). Probes get neither. The result can hold
-/// the child-run credential: the chat banner uses the static
-/// [`codex_invocation_line`] instead.
+/// `shell_environment_policy`, not its own process env, so the workspace
+/// vars are also passed as `-c ...set.<VAR>=` overrides (global flags, so
+/// before `app-server`). The identity vars, which include the child-run
+/// credential, go in each thread's `config` instead, because argv is visible
+/// to other local users. Probes get neither.
 fn codex_launch_args(options: &CodexAppServerOptions) -> Vec<String> {
     let mut args = if options.probe_mode {
         Vec::new()
     } else {
-        crate::child_run::codex_shell_env_config_args(
-            options.agent_identity.as_ref(),
-            options.workspace_env.as_ref(),
-        )
+        crate::child_run::codex_shell_env_config_args(options.workspace_env.as_ref())
     };
     args.extend(
         codex_app_server_args_for_probe(options.probe_mode)
@@ -1787,6 +1803,13 @@ fn scrub_codex_stderr_line<'a>(
     child_auth: Option<&str>,
 ) -> std::borrow::Cow<'a, str> {
     crate::child_run::redact_child_auth_text(line, child_auth)
+}
+
+/// A failed request's error. Codex can echo a thread's config (and so the
+/// child-run credential) in a `thread/start`/`thread/resume` error.
+fn codex_request_error_message(method: &str, message: &str, child_auth: Option<&str>) -> String {
+    let message = crate::child_run::redact_child_auth_text(message, child_auth);
+    format!("Codex app-server `{method}` failed: {message}")
 }
 
 pub fn build_initialize_request(id: i64, client_version: &str) -> JsonRpcRequest {
@@ -1822,12 +1845,14 @@ pub struct CodexThreadRequestParams<'a> {
     pub reasoning_effort: Option<&'a str>,
     pub custom_instructions: Option<&'a str>,
     pub mcp_config: Option<&'a str>,
+    /// Sent as `shell_environment_policy.set` in the thread `config`.
+    pub agent_identity: Option<&'a crate::child_run::AgentIdentity>,
 }
 
 pub fn build_thread_start_request(id: i64, params: CodexThreadRequestParams<'_>) -> JsonRpcRequest {
     let mapping = params.permission_level.mapping();
     let service_tier = params.fast_mode.then_some("priority");
-    let config = codex_thread_config(params.reasoning_effort, params.mcp_config);
+    let config = codex_thread_config(&params);
     JsonRpcRequest {
         id: JsonRpcId::Integer(id),
         method: "thread/start".to_string(),
@@ -1853,7 +1878,7 @@ pub fn build_thread_resume_request(
 ) -> JsonRpcRequest {
     let mapping = params.permission_level.mapping();
     let service_tier = params.fast_mode.then_some("priority");
-    let config = codex_thread_config(params.reasoning_effort, params.mcp_config);
+    let config = codex_thread_config(&params);
     JsonRpcRequest {
         id: JsonRpcId::Integer(id),
         method: "thread/resume".to_string(),
@@ -1872,14 +1897,22 @@ pub fn build_thread_resume_request(
     }
 }
 
-fn codex_thread_config(reasoning_effort: Option<&str>, mcp_config: Option<&str>) -> Option<Value> {
+fn codex_thread_config(params: &CodexThreadRequestParams<'_>) -> Option<Value> {
     let mut config = serde_json::Map::new();
-    if let Some(effort) = reasoning_effort {
+    if let Some(effort) = params.reasoning_effort {
         config.insert("model_reasoning_effort".to_string(), json!(effort));
     }
-    if let Some(servers) = mcp_config.and_then(codex_mcp_servers_from_claude_config) {
+    if let Some(servers) = params
+        .mcp_config
+        .and_then(codex_mcp_servers_from_claude_config)
+    {
         config.insert("mcp_servers".to_string(), servers);
     }
+    // Dotted keys, not a nested `shell_environment_policy` object: nested
+    // would replace the argv `-c ...set.*` workspace vars.
+    config.extend(crate::child_run::codex_thread_shell_env_entries(
+        params.agent_identity,
+    ));
     (!config.is_empty()).then_some(Value::Object(config))
 }
 
@@ -4024,6 +4057,7 @@ mod tests {
                 reasoning_effort: Some("high"),
                 custom_instructions: Some("Follow repo instructions."),
                 mcp_config: None,
+                agent_identity: None,
             },
         );
         let value = serde_json::to_value(request).unwrap();
@@ -4050,6 +4084,7 @@ mod tests {
                 mcp_config: Some(
                     r#"{"mcpServers":{"claudette":{"type":"stdio","command":"/app","args":["--agent-mcp"],"env":{"CLAUDETTE_AGENT_MCP_TOKEN":"secret"}}}}"#,
                 ),
+                agent_identity: None,
             },
         );
         let value = serde_json::to_value(request).unwrap();
@@ -4086,6 +4121,7 @@ mod tests {
                 mcp_config: Some(
                     r#"{"mcpServers":{"datadog":{"type":"http","url":"https://mcp.us3.datadoghq.com/api/unstable/mcp-server/mcp","headers":{"DD_API_KEY":"secret"}},"legacy-remote":{"url":"https://example.com/mcp"},"malformed":"not-an-object","puppeteer":{"command":"npx","args":["-y","@modelcontextprotocol/server-puppeteer"]}}}"#,
                 ),
+                agent_identity: None,
             },
         );
         let value = serde_json::to_value(request).unwrap();
@@ -4109,6 +4145,7 @@ mod tests {
                 reasoning_effort: None,
                 custom_instructions: None,
                 mcp_config: Some(r#"{"mcpServers":{"remote":{"url":"https://example.com/mcp"}}}"#),
+                agent_identity: None,
             },
         );
         let value = serde_json::to_value(request).unwrap();
@@ -4129,6 +4166,7 @@ mod tests {
                 reasoning_effort: Some("xhigh"),
                 custom_instructions: Some("Use the repo conventions."),
                 mcp_config: None,
+                agent_identity: None,
             },
         );
         let value = serde_json::to_value(request).unwrap();
@@ -5957,28 +5995,40 @@ mod tests {
     }
 
     #[test]
-    fn child_run_codex_launch_args_pass_identity_before_app_server() {
+    fn child_run_codex_launch_args_never_carry_identity() {
+        // Intentional change (FU-1): the identity vars used to ride in argv
+        // as `-c shell_environment_policy.set.*`, readable by any local user
+        // via `ps`. They now go in each thread's `config`.
         let identity = crate::child_run::ChildAuthRegistry::new().identity_for("chat-1");
+        let ws = crate::env::WorkspaceEnv {
+            workspace_name: "ws".into(),
+            workspace_id: "w1".into(),
+            workspace_path: "/wt".into(),
+            root_path: "/repo".into(),
+            default_branch: "main".into(),
+            branch_name: "feat/x".into(),
+        };
         let options = CodexAppServerOptions {
             agent_identity: Some(identity.clone()),
+            workspace_env: Some(ws),
             ..Default::default()
         };
         let args = codex_launch_args(&options);
+        for arg in &args {
+            assert!(!arg.contains(identity.child_auth()), "{arg}");
+            assert!(!arg.contains(crate::child_run::ENV_CHILD_AUTH), "{arg}");
+            assert!(
+                !arg.contains(crate::child_run::ENV_CHAT_SESSION_ID),
+                "{arg}"
+            );
+        }
+        // Workspace vars stay as global flags before the subcommand.
+        assert_eq!(args.len(), 12 + 3);
         assert_eq!(
-            args,
-            vec![
-                "-c".to_string(),
-                "shell_environment_policy.set.CLAUDETTE_CHAT_SESSION_ID='chat-1'".to_string(),
-                "-c".to_string(),
-                format!(
-                    "shell_environment_policy.set.CLAUDETTE_CHILD_AUTH='{}'",
-                    identity.child_auth()
-                ),
-                "app-server".to_string(),
-                "--listen".to_string(),
-                "stdio://".to_string(),
-            ]
+            args[1],
+            "shell_environment_policy.set.CLAUDETTE_WORKSPACE_NAME='ws'"
         );
+        assert_eq!(&args[12..], &["app-server", "--listen", "stdio://"]);
         // The chat banner never shows the credential.
         assert!(!codex_invocation_line().contains(identity.child_auth()));
 
@@ -5994,6 +6044,94 @@ mod tests {
                 .into_iter()
                 .map(str::to_string)
                 .collect::<Vec<_>>()
+        );
+    }
+
+    fn child_run_thread_params<'a>(
+        identity: Option<&'a crate::child_run::AgentIdentity>,
+    ) -> CodexThreadRequestParams<'a> {
+        CodexThreadRequestParams {
+            model: Some("gpt-5.4"),
+            cwd: Path::new("/tmp/work"),
+            permission_level: CodexPermissionLevel::Readonly,
+            fast_mode: false,
+            reasoning_effort: Some("high"),
+            custom_instructions: None,
+            mcp_config: Some(r#"{"mcpServers":{"claudette":{"command":"/app"}}}"#),
+            agent_identity: identity,
+        }
+    }
+
+    #[test]
+    fn child_run_thread_start_and_resume_carry_identity_in_config() {
+        let identity = crate::child_run::ChildAuthRegistry::new().identity_for("chat-1");
+        let params = child_run_thread_params(Some(&identity));
+        for request in [
+            build_thread_start_request(1, params),
+            build_thread_resume_request(2, "thread-existing", params),
+        ] {
+            let value = serde_json::to_value(&request).unwrap();
+            let config = &value["params"]["config"];
+            assert_eq!(
+                config["shell_environment_policy.set.CLAUDETTE_CHAT_SESSION_ID"], "chat-1",
+                "{}",
+                request.method
+            );
+            assert_eq!(
+                config["shell_environment_policy.set.CLAUDETTE_CHILD_AUTH"],
+                identity.child_auth()
+            );
+            // Coexists with the other per-thread overrides.
+            assert_eq!(config["model_reasoning_effort"], "high");
+            assert_eq!(config["mcp_servers"]["claudette"]["command"], "/app");
+            // Dotted keys only: a nested `shell_environment_policy` object
+            // would replace the argv workspace vars' `set` table in Codex.
+            assert!(config.get("shell_environment_policy").is_none());
+            assert_eq!(config.as_object().unwrap().len(), 4);
+        }
+    }
+
+    #[test]
+    fn child_run_thread_requests_without_identity_send_no_shell_env_policy() {
+        let params = child_run_thread_params(None);
+        for request in [
+            build_thread_start_request(1, params),
+            build_thread_resume_request(2, "thread-existing", params),
+        ] {
+            let value = serde_json::to_value(&request).unwrap();
+            let config = value["params"]["config"].as_object().unwrap();
+            assert!(
+                config
+                    .keys()
+                    .all(|k| !k.starts_with("shell_environment_policy"))
+            );
+            assert!(!value.to_string().contains("CLAUDETTE_CHILD_AUTH"));
+        }
+    }
+
+    #[test]
+    fn child_run_codex_request_debug_omits_params() {
+        let identity = crate::child_run::ChildAuthRegistry::new().identity_for("chat-1");
+        let request = build_thread_start_request(1, child_run_thread_params(Some(&identity)));
+        let debug = format!("{request:?}");
+        assert!(!debug.contains(identity.child_auth()), "{debug}");
+        assert!(debug.contains("thread/start"), "{debug}");
+    }
+
+    #[test]
+    fn child_run_codex_request_errors_are_scrubbed() {
+        let secret = "f00dfeed";
+        let message = codex_request_error_message(
+            "thread/start",
+            "invalid config: shell_environment_policy.set.CLAUDETTE_CHILD_AUTH = \"f00dfeed\"",
+            Some(secret),
+        );
+        assert!(!message.contains(secret), "{message}");
+        assert!(message.starts_with("Codex app-server `thread/start` failed: "));
+        assert!(message.contains(crate::child_run::REDACTED));
+        assert_eq!(
+            codex_request_error_message("turn/start", "boom", None),
+            "Codex app-server `turn/start` failed: boom"
         );
     }
 
