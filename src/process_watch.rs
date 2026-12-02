@@ -113,7 +113,7 @@ pub fn redact_argv(argv: &[String]) -> Vec<String> {
             .filter(|kv| kv.starts_with(SHELL_ENV_SET_PREFIX))
         {
             format!("-c{}", redact_override(kv))
-        } else if false {
+        } else if arg.contains(SHELL_ENV_SET_PREFIX) {
             REDACTED.to_string()
         } else {
             arg.clone()
