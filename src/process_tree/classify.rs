@@ -7,6 +7,8 @@ use super::AgentCli;
 ///
 /// `program` is the executable (path or bare name); `args` are the
 /// arguments after it, as passed to `Command::new(program).args(args)`.
+/// A full argv (with argv\[0\] repeating the program) is accepted too:
+/// a leading arg with the same basename as `program` is skipped.
 /// Matches the executable's basename, or, when the executable is a script
 /// runtime (node, bun, deno, python), the script it runs: either a known
 /// npm package path or the script's basename.
@@ -16,6 +18,10 @@ pub fn classify_argv(program: &str, args: &[String]) -> Option<AgentCli> {
         return Some(cli);
     }
     let runtime = Runtime::of(&base)?;
+    let args = match args.split_first() {
+        Some((first, rest)) if stem(first) == base => rest,
+        _ => args,
+    };
     let script = runtime.script_arg(args)?;
     by_package_path(script).or_else(|| by_name(&stem(script)))
 }
@@ -190,6 +196,24 @@ mod tests {
             Some(AgentCli::CursorAgent)
         );
         assert_eq!(c(&["python", "-m", "codex"]), Some(AgentCli::Codex));
+    }
+
+    #[test]
+    fn full_argv_with_argv0_repeated() {
+        let full = |argv: &[&str]| {
+            let all: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+            classify_argv(argv[0], &all)
+        };
+        assert_eq!(
+            full(&["node", "/x/node_modules/@openai/codex/bin/codex.js"]),
+            Some(AgentCli::Codex)
+        );
+        assert_eq!(
+            full(&["/usr/bin/python3", "/opt/bin/gemini"]),
+            Some(AgentCli::Gemini)
+        );
+        assert_eq!(full(&["claude", "-p"]), Some(AgentCli::Claude));
+        assert_eq!(full(&["node", "server.js"]), None);
     }
 
     #[test]
