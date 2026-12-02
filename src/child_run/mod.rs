@@ -211,9 +211,9 @@ impl ChildRunHost<'_> {
 
     /// Close the run. Finishing a run the launcher already finished is a
     /// no-op success, so a launcher retrying after a lost response is safe.
-    /// A run the host marked `lost` (an inference from a failed liveness
-    /// probe) takes the launcher's status, since the launcher was evidently
-    /// still there to report it.
+    /// A run this app run marked `lost` (an inference from a failed
+    /// liveness probe) takes the launcher's status, since the launcher was
+    /// evidently still there to report it.
     pub fn finish(&self, params: &FinishParams) -> Result<Option<ChildRun>, String> {
         let session_id = self.authenticate(&params.child_auth)?;
         let status = ChildRunStatus::parse(&params.status)
@@ -226,7 +226,13 @@ impl ChildRunHost<'_> {
             .is_some_and(|row| row.status == ChildRunStatus::Lost);
         let row = written(
             self.db
-                .finish_child_run(&session_id, &params.id, status, params.exit_code)
+                .finish_child_run(
+                    &session_id,
+                    &params.id,
+                    self.registry.instance_id(),
+                    status,
+                    params.exit_code,
+                )
                 .map_err(db_err)?,
         )?;
         if was_lost && row.is_some() {

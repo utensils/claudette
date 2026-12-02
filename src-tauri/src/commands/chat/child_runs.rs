@@ -34,14 +34,14 @@ pub async fn list_child_runs(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<ChildRun>, String> {
-    list_reconciled(&app, &state, &session_id)
+    reconcile(&app, &state, &session_id)?;
+    open(&state)?
+        .list_child_runs(&session_id)
+        .map_err(|e| e.to_string())
 }
 
-fn list_reconciled(
-    app: &AppHandle,
-    state: &AppState,
-    session_id: &str,
-) -> Result<Vec<ChildRun>, String> {
+/// Mark this chat's abandoned open runs `lost` and broadcast them.
+fn reconcile(app: &AppHandle, state: &AppState, session_id: &str) -> Result<(), String> {
     let db = open(state)?;
     let lost = child_run::reconcile_lost(
         &db,
@@ -51,42 +51,31 @@ fn list_reconciled(
     )
     .map_err(|e| e.to_string())?;
     emit_all(app, lost);
-    db.list_child_runs(session_id).map_err(|e| e.to_string())
+    Ok(())
 }
 
-/// `list_child_runs` for a paired remote client: same rows, with `command`
-/// reduced to its program name and no `log_path`.
+/// `list_child_runs` for a paired remote client: same rows (lost runs
+/// reconciled first), with `command` reduced to its program name and no
+/// `log_path`.
 pub(crate) fn remote_list(app: &AppHandle, session_id: &str) -> Result<Value, String> {
     let state = app.state::<AppState>();
-    let rows = list_reconciled(app, &state, session_id)?;
-    Ok(child_run::remote::rows_for_remote(&rows))
+    reconcile(app, &state, session_id)?;
+    child_run::remote::list(&open(&state)?, session_id).map_err(|e| e.to_string())
 }
 
 /// `request_child_run_stop` for a paired remote client. Remote clients name
 /// the chat they control (as `stop_agent` does) and may only stop a run in
-/// that chat.
+/// that chat. The local event carries the full row; `remote_host` redacts
+/// it on the way out.
 pub(crate) fn remote_request_stop(
     app: &AppHandle,
     session_id: &str,
     id: &str,
 ) -> Result<Value, String> {
     let state = app.state::<AppState>();
-    let write = open(&state)?
-        .request_child_run_stop_in_session(session_id, id)
-        .map_err(|e| e.to_string())?;
-    stop_outcome(app, write)?;
+    let changed = child_run::remote::request_stop(&open(&state)?, session_id, id)?;
+    emit_all(app, changed);
     Ok(Value::Null)
-}
-
-fn stop_outcome(app: &AppHandle, write: ChildRunWrite) -> Result<(), String> {
-    match write {
-        ChildRunWrite::Changed(row) => {
-            emit_all(app, [row]);
-            Ok(())
-        }
-        ChildRunWrite::Unchanged(_) => Ok(()),
-        ChildRunWrite::NotFound => Err("Unknown child run".into()),
-    }
 }
 
 /// Ask a run's launcher to stop its child. Claudette never signals the
@@ -97,10 +86,17 @@ pub async fn request_child_run_stop(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let write = open(&state)?
+    match open(&state)?
         .request_child_run_stop(&id)
-        .map_err(|e| e.to_string())?;
-    stop_outcome(&app, write)
+        .map_err(|e| e.to_string())?
+    {
+        ChildRunWrite::Changed(row) => {
+            emit_all(&app, [row]);
+            Ok(())
+        }
+        ChildRunWrite::Unchanged(_) => Ok(()),
+        ChildRunWrite::NotFound => Err("Unknown child run".into()),
+    }
 }
 
 /// Startup sweep: every open run belongs to an earlier app run, whose
