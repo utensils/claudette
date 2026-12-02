@@ -30,6 +30,13 @@ pub(super) fn list_all() -> io::Result<Vec<ProcessInfo>> {
     Ok(out)
 }
 
+/// Start time of one process, read from `/proc/<pid>/stat` with the same
+/// arithmetic as [`list_all`].
+pub(super) fn start_time_ms(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_stat(pid, &stat, Clock::read())?.started_at_ms
+}
+
 /// `/proc/<pid>/cmdline` split on NUL; empty when unreadable.
 pub(super) fn read_argv(pid: u32) -> Vec<String> {
     let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline")) else {
