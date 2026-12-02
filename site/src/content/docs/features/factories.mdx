@@ -30,11 +30,11 @@ Creating the factory opens its lead workspace on the board. Errors from the back
 
 You create a factory in a repository by giving it a name and a goal. Optionally you also give it an initial backlog (one task per title), a worker limit, a budget in US dollars, and standing permissions. Claudette then:
 
-1. **Picks the recipe.** It uses the recipe you supply. Otherwise it takes the `factory.recipe` in the repository's `.claudette.json`, then the first app-level recipe template, then the built-in default recipe. A recipe with problems (no lead role, a role with no agents, an unknown permission, and so on) is refused with the list of problems, and nothing is created.
+1. **Picks the recipe.** It uses the recipe you supply. Otherwise it takes the `factory.recipe` in the repository's `.claudette.json`, then the first app-level recipe template, then the built-in default recipe. A recipe with problems (no lead role, a role with no agents, an unknown permission, a lead role set to a permission other than `full`, and so on) is refused with the list of problems, and nothing is created.
 2. **Checks everything else before creating anything.** The name must not be empty, the worker limit must be at least 1, the budget must be zero or more, and each initial task needs a title. Initial tasks cannot depend on each other yet; add dependencies after creation. The lead's brief is also rendered once, so a recipe naming a skill or command the repository does not have is refused here.
 3. **Creates the lead workspace.** Its name comes from the factory name (`Release Train` becomes `release-train-lead`), and Claudette never auto-renames its branch. The repository's setup script runs as it does for any new workspace. If the script fails, the factory is still created, with an owner action asking you to check the workspace's terminal.
 4. **Writes the factory.** It records the factory, its tasks (in backlog, in the order given) and the lead's run.
-5. **Sends the lead brief.** The brief is the first message in the lead workspace's chat. It uses the lead role's backend, model and effort (the app defaults when the role leaves them out), with full permission.
+5. **Sends the lead brief.** The brief is the first message in the lead workspace's chat. It uses the lead role's backend, model and effort (the app defaults when the role leaves them out), with full permission. If the recipe has guidance on choosing between roles, the brief includes it under **Recipe guidance**.
 
 The factory, its tasks and the lead's run are written together, so a factory never exists without its lead. If anything in steps 3 and 4 fails, Claudette removes the lead workspace, its worktree and its branch, and no factory is left behind. If only the brief fails to send, the factory stays. Its lead run is marked failed, and an owner action reads "Lead brief could not be sent: ..." so you can fix the backend and message the lead yourself.
 
@@ -56,7 +56,7 @@ Selecting a factory's lead workspace opens its **board**. The header has four ta
 
 - **Cards do not move between columns.** The lead moves them. You decide the order of the backlog: drag a backlog card, or focus its title and press Alt+Up or Alt+Down, or use the arrow buttons on the card.
 - **New task** in the Backlog column opens a short form: title, spec, acceptance criteria (one per line) and risk. A completed or archived factory takes no new tasks, so its board has no **New task**.
-- **Details.** Click a card to open a side panel with the spec, acceptance criteria, what is out of scope, dependencies, hot files, each run's outcome with the summary from its report, and the decisions that touch the task. Backlog tasks can be edited there; tasks in other stages are read-only. A finished task stays openable after its workspace is archived. Press Escape to close the panel.
+- **Details.** Click a card to open a side panel with the spec, acceptance criteria, what is out of scope, dependencies, hot files, each run's outcome with the summary from its report, and the decisions that touch the task (read for that task alone, so they stay listed however long the factory's log grows). Backlog tasks can be edited there; tasks in other stages are read-only. A finished task stays openable after its workspace is archived. Press Escape to close the panel.
 - **Empty and error states.** A new factory with no tasks says so and still offers **New task**. If the board cannot be loaded, the error is shown with a **Retry** button.
 
 ### Tasks and stages
@@ -112,13 +112,13 @@ The lead drives its factory through tools on Claudette's built-in MCP server (`c
 | `factory_status` | Reads the board: every stage with its tasks, the active runs, your open owner actions, recent decisions and spend. |
 | `task_create` | Adds a task to the backlog with its spec, acceptance bullets, risk, dependencies and hot files. |
 | `task_update` | Edits a task, links its issue or pull request, marks it blocked or clears that, or moves it to another stage. Moving a task to Done needs your approval (see [Approvals](#approvals)). |
-| `roles` | Lists the roles the recipe offers, with who runs each and your note on when to pick it. |
+| `roles` | Lists the roles the recipe offers, with who runs each and your note on when to pick it, plus the recipe's current guidance on choosing between them. Guidance you edit later reaches the lead the next time it calls this tool. |
 | `run_spawn` | Starts a worker on a task with a role. It returns as soon as the run has started; it does not wait for the worker. |
 | `review_spawn` | Starts the review of a task's change. |
 | `run_resume` | Starts the fix round on a worker's run, with the review's blocking findings. |
 | `run_stop` | Stops a worker's or reviewer's run. The lead cannot stop its own run; that ends with the factory. |
 | `run_report` | Reads the report a run submitted (never its transcript). |
-| `decision_record` | Records a numbered decision (D1, D2, ...) with its reason. |
+| `decision_record` | Records a numbered decision (D1, D2, ...) with its reason. A decision about one task can name it, and then also shows in that task's side panel. |
 | `owner_action_add` | Adds something only you can do, such as an approval, to your list. An approval request names its task. |
 | `lesson_record` | Records a lesson learned and the rule that follows from it. |
 
@@ -134,7 +134,8 @@ The lead does not poll. Whenever a run finishes or starts or stops needing atten
 - Each line is a single line, with long errors and titles cut short, and one message lists at most 20 items; the rest follow in the next message.
 - If the lead's session no longer exists, Claudette opens one owner action saying so and keeps the messages pending.
 - Pressing Stop in the lead's session holds its messages. The factory log records it, and the board's header says **Lead stopped by you; wakes held until you message the lead or resume**. The hold ends when you send the lead a message from the app, or with the `claudette` CLI in your own terminal, or when you resume the factory. A message through Claude Remote Control, a scheduled send, a monitor or an agent's shell does not end it, and a restart keeps it.
-- A paused, completed or archived factory holds its messages. They go out after you resume it.
+- **Adding a task wakes the lead.** When you add a task to an active factory, from the board or with `claudette factory task add` in your own terminal, the lead gets a line `Owner added task <id> to the backlog: <title>` and takes one turn to look at it, which uses tokens like any other turn. Tasks you add close together arrive in one message, so they cost one turn, not one each. A task the lead creates itself does not wake it.
+- A paused, completed or archived factory holds its messages, including the line for a task you added meanwhile. They go out after you resume it.
 - Pending messages survive a restart and are delivered when Claudette starts.
 
 ## Workers and reviewers
@@ -247,11 +248,13 @@ A task in Awaiting approval without an open request from the lead shows no butto
 
 Moving a task out of awaiting approval (back to work, or straight to done) closes its open approval requests, with a note in the factory log, so the owner actions list keeps no stale requests.
 
-**Only you finish a task.** The lead can move a task to Done only after you have completed an owner action it opened for that task since the task last reached Awaiting approval, and while no other such action is still open. A task sent back for more work needs your approval again. Otherwise the move is refused with `approval_required`, and the lead is told to ask you and wait. An approval you completed for a different task does not count. Cards do not move by hand on the board; moving a task with the CLI (`claudette factory task move`, owner-only for `done`) is not gated by this check. Merging after your approval is a standing permission; it does not let the lead skip the approval.
+**Only you finish a task.** The lead can move a task to Done only after you have completed an owner action it opened for that task since the task last reached Awaiting approval, and while no other such action is still open. A task sent back for more work needs your approval again. Otherwise the move is refused with `approval_required`, and the lead is told to ask you and wait. An approval you completed for a different task does not count. Cards do not move by hand on the board; moving a task with the CLI (`claudette factory task move`, owner-only for `done`) is not gated by this check. The approval is checked again at the moment the task moves: if you click **Request changes** just as the lead finishes the task, either your request arrives first and the move is refused, or the task is already Done and your request is refused, never both. Merging after your approval is a standing permission; it does not let the lead skip the approval.
 
 ## Recipes
 
-A factory carries a **recipe**: a list of roles (lead, implement, review, and so on), each naming which backends and models do that kind of work, how they are briefed, what permission they run with, and a plain-language note telling the lead when to use it. A review role can name several agents to fan out to, plus one that merges their findings into a single list.
+A factory carries a **recipe**: a list of roles (lead, implement, review, and so on), each naming which backends and models do that kind of work, how they are briefed, what permission they run with, and a plain-language note telling the lead when to use it. The recipe's overall guidance on choosing between roles goes into the lead's first brief and is returned by the lead's `roles` tool. A review role can name several agents to fan out to, plus one that merges their findings into a single list.
+
+The **lead always runs with the `full` permission**. It drives the factory unattended: its factory tools are not pre-approved at lower levels, and it runs git and, if you allow it, merges. A recipe whose lead role names any other permission is reported as a problem: a new factory is not created from it, a settings change with it is refused, and a `factory.recipe` in `.claudette.json` with it is ignored with a warning. Leave the lead's permission unset or set it to `full`.
 
 ### Editing a recipe
 

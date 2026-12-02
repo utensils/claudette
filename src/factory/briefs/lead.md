@@ -22,7 +22,9 @@ The factory's state lives in the app, not in your context. You drive it through 
 
 - `factory_status`: tasks, runs and owner actions, compactly. Read it first in every session and
   after any context reset; it is the source of truth.
-- `roles`: the roles the factory's recipe offers, with who runs each and when to pick it.
+- `roles`: the roles the factory's recipe offers, with who runs each and when to pick it, and the
+  owner's current guidance on choosing between them. Your first brief carries that guidance too,
+  under "Recipe guidance"; the owner may change it later.
 - `task_create` and `task_update`: write a task's spec and acceptance bullets, set its risk, hot
   files and dependencies, and move it between stages.
 - `run_spawn`: start a run for a task and a role from the factory's recipe. The app creates the
@@ -33,7 +35,8 @@ The factory's state lives in the app, not in your context. You drive it through 
 - `review_spawn`: start the review of a task's change with the recipe's review role. When the role
   has several reviewers, the app also starts a merge run that combines their reports.
 - `run_report`: the validated report a run submitted. Read reports, never transcripts.
-- `decision_record`: record a numbered decision (D1, D2, ...) with its reason.
+- `decision_record`: record a numbered decision (D1, D2, ...) with its reason. Pass `task_id` when
+  the decision is about one task, so it shows on that task.
 - `owner_action_add`: add something only the owner can do to their running list. Pass the task's
   `task_id` when you ask for a task's approval.
 - `lesson_record`: record a lesson, when something went wrong in a way a rule could have prevented.
@@ -163,7 +166,12 @@ read the work and wants more before approving; the line may be cut, and the full
 any approval of that round. Move the task back to in flight, have the note addressed (a fix run, or
 the worker resumed with it), verify again, then move it to awaiting approval and ask for approval
 anew. "Owner approved <task>" means you may move it to done; "Owner completed action <id> on <task>"
-is not an approval.
+is not an approval. If the owner withdraws an approval just as you finish the task, the move to done
+is refused with `approval_required`: treat it as a change request.
+
+**Owner added a task.** A wake line "Owner added task <id> to the backlog: <title>" means the owner
+put new work on the board. Read it in `factory_status`, complete its spec and acceptance if they are
+thin, and schedule it like any other backlog task.
 
 ## Your own conduct
 

@@ -80,6 +80,25 @@ pub(crate) fn move_task_with<H: FactoryHost>(
     Ok(task)
 }
 
+/// [`move_task_with`] as the lead's `task_update` tool makes it: a move to
+/// `done` is refused with `approval_required` unless the owner approved the
+/// task's current round, checked in the same transaction as the move
+/// (`state::move_task_for_agent`). The CLI and the app call
+/// [`move_task_with`]: they are the owner's (D32).
+pub(crate) fn move_task_for_agent_with<H: FactoryHost>(
+    host: &H,
+    factory_id: &str,
+    task_id: &str,
+    to: TaskStage,
+    reason: Option<&str>,
+) -> CmdResult<FactoryTask> {
+    let db = open(host.db_path())?;
+    scoped_task(&db, factory_id, task_id)?;
+    let task = state::move_task_for_agent(&db, task_id, to, reason)?;
+    host.factory_updated(factory_id);
+    Ok(task)
+}
+
 /// Flag a task as blocked with `reason`, or clear the flag with `None`.
 pub(crate) fn set_task_blocked_with<H: FactoryHost>(
     host: &H,
@@ -167,13 +186,26 @@ pub(crate) fn record_decision_with<H: FactoryHost>(
     text: &str,
     reason: Option<&str>,
 ) -> CmdResult<FactoryEvent> {
+    record_task_decision_with(host, factory_id, None, text, reason)
+}
+
+/// [`record_decision_with`], tied to a task of the factory when `task_id`
+/// is given: the event carries it, so the task's drawer lists the decision.
+/// Core refuses a task of another factory with `not_found`.
+pub(crate) fn record_task_decision_with<H: FactoryHost>(
+    host: &H,
+    factory_id: &str,
+    task_id: Option<&str>,
+    text: &str,
+    reason: Option<&str>,
+) -> CmdResult<FactoryEvent> {
     let text = non_empty(text)?;
     let body = match reason.map(str::trim).filter(|r| !r.is_empty()) {
         Some(r) => format!("{text}\n\nReason: {r}"),
         None => text.to_string(),
     };
     let db = open(host.db_path())?;
-    let event = journal::record_decision(&db, factory_id, None, &body)?;
+    let event = journal::record_decision(&db, factory_id, task_id, &body)?;
     host.factory_updated(factory_id);
     Ok(event)
 }
@@ -258,6 +290,23 @@ pub(crate) fn role_options_with<H: FactoryHost>(
 ) -> CmdResult<Vec<RoleOption>> {
     let db = open(host.db_path())?;
     Ok(list_role_options(&factory(&db, factory_id)?.recipe))
+}
+
+/// What the lead's `roles` tool returns: the role menu and the factory's
+/// current guidance on choosing between them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct RoleMenu {
+    pub guidance: String,
+    pub roles: Vec<RoleOption>,
+}
+
+pub(crate) fn role_menu_with<H: FactoryHost>(host: &H, factory_id: &str) -> CmdResult<RoleMenu> {
+    let db = open(host.db_path())?;
+    let recipe = factory(&db, factory_id)?.recipe;
+    Ok(RoleMenu {
+        roles: list_role_options(&recipe),
+        guidance: recipe.guidance,
+    })
 }
 
 /// The factory's runs, oldest first; with `task_id`, only that task's.

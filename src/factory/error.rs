@@ -111,6 +111,12 @@ pub enum FactoryError {
         task_id: String,
         stage: TaskStage,
     },
+    /// An agent moved a task to `done` without the owner's approval of its
+    /// current round (D32, D38), as read inside the move's transaction.
+    ApprovalRequired {
+        task_id: String,
+        approval: super::approval::TaskApproval,
+    },
     /// The task has an unsettled run.
     TaskHasActiveRun {
         task_id: String,
@@ -179,6 +185,7 @@ impl FactoryError {
             Self::FactoryHasActiveRuns { .. } => "factory_has_active_runs",
             Self::LeadWorkspaceInUse { .. } => "lead_workspace_in_use",
             Self::NotAwaitingApproval { .. } => "not_awaiting_approval",
+            Self::ApprovalRequired { .. } => super::approval::APPROVAL_REQUIRED,
         }
     }
 
@@ -209,6 +216,7 @@ impl FactoryError {
         "factory_has_active_runs",
         "lead_workspace_in_use",
         "not_awaiting_approval",
+        "approval_required",
     ];
 
     pub fn to_body(&self) -> FactoryErrorBody {
@@ -331,6 +339,11 @@ impl std::fmt::Display for FactoryError {
                 f,
                 "task {task_id} is {stage}, not awaiting approval: changes can only be requested on a task awaiting your approval"
             ),
+            Self::ApprovalRequired { task_id, approval } => f.write_str(
+                &approval
+                    .refusal(task_id)
+                    .unwrap_or_else(|| format!("task {task_id} needs the owner's approval")),
+            ),
             Self::TaskHasActiveRun { task_id, run_id } => {
                 write!(f, "task {task_id} has an unsettled run {run_id}")
             }
@@ -438,6 +451,7 @@ mod tests {
                 "factory_has_active_runs",
                 "lead_workspace_in_use",
                 "not_awaiting_approval",
+                "approval_required",
             ]
         );
         let mut codes = FactoryError::CODES.to_vec();

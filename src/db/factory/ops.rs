@@ -17,6 +17,7 @@ use super::{
     read_event, read_factory, read_run, read_task, to_json,
 };
 use crate::db::{Database, retry_on_busy};
+use crate::factory::approval::{ROUND_NOTE_KEYS, TaskApproval, approval_from_events};
 use crate::factory::outcome::{
     AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, OwnerActionOutcome, PlanRunOutcome,
     RunPlan, RunTransitionOutcome, SettingsOutcome, StageMoveOutcome, StartRunOutcome,
@@ -685,6 +686,16 @@ impl Database {
     /// stored stage is no longer `from`; if `require_deps_done` and any
     /// dependency is not `done` (a missing one counts as unmet); or if
     /// `refuse_if_active_run` and a run on the task is unsettled.
+    ///
+    /// With `require_approval` (an agent's move to `done`, D32) it is also
+    /// refused unless the owner approved the task's current round. The
+    /// round is read inside this write transaction (`BEGIN IMMEDIATE`: the
+    /// write lock is held from the first read), so an owner's change
+    /// request either committed before and is seen here, or waits for this
+    /// commit and then finds the task no longer `awaiting_approval`. A busy
+    /// database is retried from the top, re-reading the round; when it
+    /// stays busy the error is returned and nothing is written.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn set_task_stage_checked(
         &self,
         task_id: &str,
@@ -692,6 +703,7 @@ impl Database {
         to: TaskStage,
         require_deps_done: bool,
         refuse_if_active_run: bool,
+        require_approval: bool,
         reason: Option<&str>,
     ) -> rusqlite::Result<StageMoveOutcome> {
         retry_on_busy(|| {
@@ -711,11 +723,78 @@ impl Database {
             if refuse_if_active_run && let Some(run_id) = active_run_on_task(&tx, task_id)? {
                 return Ok(StageMoveOutcome::ActiveRun(run_id));
             }
+            if require_approval {
+                // On `self.conn`, the transaction's own connection.
+                let events =
+                    self.list_factory_timeline_events(&current.factory_id, ROUND_NOTE_KEYS)?;
+                let approval = approval_from_events(&events, task_id);
+                if approval != TaskApproval::Approved {
+                    return Ok(StageMoveOutcome::ApprovalRequired(approval));
+                }
+            }
             let Some(moved) = move_stage_in(&tx, task_id, from, to, None, reason)? else {
                 return Ok(StageMoveOutcome::StageChanged(current));
             };
             tx.commit()?;
             Ok(StageMoveOutcome::Moved(moved))
+        })
+    }
+
+    /// [`Database::list_factory_events_page`] for one task: only events of
+    /// `factory_id` whose `task_id` is `task_id`, filtered before the limit,
+    /// so a long log of other tasks' events never pushes them out. Same
+    /// order and cursor: with `after_id` the first `limit` events after it,
+    /// without it the last `limit`, ascending by id either way.
+    pub(crate) fn list_factory_task_events_page(
+        &self,
+        factory_id: &str,
+        task_id: &str,
+        after_id: Option<i64>,
+        limit: u32,
+    ) -> rusqlite::Result<Vec<FactoryEvent>> {
+        let sql = match after_id {
+            Some(_) => format!(
+                "SELECT {EVENT_COLUMNS} FROM factory_events
+                 WHERE factory_id = ?1 AND task_id = ?2 AND id > ?3 ORDER BY id LIMIT ?4"
+            ),
+            None => format!(
+                "SELECT {EVENT_COLUMNS} FROM (
+                    SELECT {EVENT_COLUMNS} FROM factory_events
+                    WHERE factory_id = ?1 AND task_id = ?2 AND ?3 IS NULL
+                    ORDER BY id DESC LIMIT ?4
+                 ) ORDER BY id"
+            ),
+        };
+        let mut stmt = self.conn.prepare(&sql)?;
+        collect_known(
+            "factory_events",
+            stmt.query_map(params![factory_id, task_id, after_id, limit], read_event)?,
+        )
+    }
+
+    /// Insert a task and a `note` event on it (`body`, `data`) in one
+    /// transaction; returns the stored task.
+    pub(crate) fn insert_factory_task_noted(
+        &self,
+        task: &FactoryTask,
+        body: &str,
+        data: &serde_json::Value,
+    ) -> rusqlite::Result<FactoryTask> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            // On `self.conn`, the transaction's own connection.
+            let stored = self.insert_factory_task(task)?;
+            insert_event_in(
+                &tx,
+                &stored.factory_id,
+                Some(&stored.id),
+                None,
+                FactoryEventKind::Note,
+                body,
+                Some(data),
+            )?;
+            tx.commit()?;
+            Ok(stored)
         })
     }
 

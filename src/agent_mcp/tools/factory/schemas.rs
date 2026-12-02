@@ -116,7 +116,8 @@ pub fn definitions() -> Vec<ToolDef> {
                           blocked_reason or clear that with unblock, or move it with stage. They \
                           apply in that order; on an error the message says what was applied. \
                           Moving to done is refused (approval_required) until the owner has \
-                          completed an owner action for the task and none for it is open.",
+                          completed an owner action for the task and none for it is open; a \
+                          move to done applies first, so a refused one changes nothing.",
             input_schema: object(
                 json!({
                     "task_id": { "type": "string", "description": TASK_ID_DESC },
@@ -256,19 +257,22 @@ pub fn definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: ROLES,
-            description: "The roles your factory's recipe offers for run_spawn and review_spawn, \
-                          with who runs each and the owner's guidance on when to pick it.",
+            description: "The roles your factory's recipe offers for run_spawn and review_spawn \
+                          (`roles`: who runs each and when to pick it) and the owner's current \
+                          `guidance` on choosing between them.",
             input_schema: object(json!({}), &[]),
             example: json!({}),
         },
         ToolDef {
             name: DECISION_RECORD,
             description: "Record a numbered decision (D1, D2, ...) for your factory, with its \
-                          reason. Returns its number.",
+                          reason. Pass task_id when the decision is about one task, so it shows \
+                          on that task. Returns its number.",
             input_schema: object(
                 json!({
                     "text": { "type": "string", "description": "The decision." },
                     "reason": { "type": "string", "description": "Why." },
+                    "task_id": { "type": "string", "description": "The task this decision is about, if it is about one." },
                 }),
                 &["text"],
             ),

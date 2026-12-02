@@ -730,3 +730,49 @@ fn only_a_bounded_https_pr_url_becomes_the_tasks_link() {
     assert_eq!(task.pr_url, None);
     assert_eq!(events_of(&db, &f, PR_URL_REJECTED), 1);
 }
+
+// ----- owner-added tasks (D42) -----
+
+#[test]
+fn a_task_the_owner_adds_is_pending_for_the_lead_and_the_leads_own_is_not() {
+    use crate::factory::state::{NewTask, create_task, create_task_by_owner};
+    let (db, f) = db_with_factory();
+    let new = |title: &str| NewTask {
+        factory_id: f.id.clone(),
+        title: title.into(),
+        ..Default::default()
+    };
+    // What the lead's `task_create` tool calls.
+    create_task(&db, new("the lead's own")).unwrap();
+    assert_eq!(pending_wake(&db, &f.id).unwrap(), None);
+
+    let one = create_task_by_owner(&db, new("Export orders as CSV")).unwrap();
+    let two = create_task_by_owner(&db, new("Second")).unwrap();
+    let batch = pending_wake(&db, &f.id).unwrap().unwrap();
+    assert_eq!(batch.items.len(), 2, "one batch names both");
+    let message = format_wake_message(&batch);
+    assert!(
+        message.contains(&format!(
+            "- Owner added task {} to the backlog: Export orders as CSV\n",
+            one.id
+        )),
+        "{message}"
+    );
+    assert!(message.contains(&two.id), "{message}");
+
+    // The note is on the task, and told once.
+    let note = db
+        .list_factory_events(&f.id)
+        .unwrap()
+        .into_iter()
+        .find(|e| note_key(e) == Some(OWNER_TASK_ADDED))
+        .unwrap();
+    assert_eq!(note.task_id.as_deref(), Some(one.id.as_str()));
+    assert!(advance_wake(&db, &batch).unwrap());
+    assert_eq!(pending_wake(&db, &f.id).unwrap(), None);
+
+    // A refused task writes no note.
+    let events = db.list_factory_events(&f.id).unwrap().len();
+    assert!(create_task_by_owner(&db, new("  ")).is_err());
+    assert_eq!(db.list_factory_events(&f.id).unwrap().len(), events);
+}

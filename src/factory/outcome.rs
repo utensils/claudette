@@ -45,6 +45,9 @@ pub(crate) enum StageMoveOutcome {
     DependenciesUnmet(Vec<String>),
     /// Refused: this run on the task is unsettled; nothing written.
     ActiveRun(String),
+    /// Refused: the owner's approval was required and, read inside the
+    /// move's transaction, the round stands like this; nothing written.
+    ApprovalRequired(super::approval::TaskApproval),
     NotFound,
 }
 

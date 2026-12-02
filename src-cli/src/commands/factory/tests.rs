@@ -440,6 +440,15 @@ fn journal_commands() {
         )
     );
     assert_eq!(
+        shape(&["decision", "add", "f1", "Use cookies", "--task", "t1"]),
+        (
+            "factory_decision_record",
+            json!({ "text": "Use cookies", "task_id": "t1" }),
+            f("f1"),
+            Render::Json
+        )
+    );
+    assert_eq!(
         shape(&["owner-action", "add", "f1", "Approve deploy"]),
         (
             "factory_owner_action_add",

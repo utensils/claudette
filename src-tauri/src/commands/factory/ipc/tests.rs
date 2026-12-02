@@ -1177,3 +1177,123 @@ async fn the_owner_can_request_changes_over_ipc() {
     assert!(calls.contains(&format!("factory_updated {f}")), "{calls:?}");
     assert!(calls.contains(&format!("wake_lead {f}")), "{calls:?}");
 }
+
+// ----- T17 -----
+
+/// D42: `factory task add` from the owner's shell wakes the lead; the same
+/// command inside an agent session (the lead's own shell) does not.
+#[tokio::test]
+async fn a_task_added_over_ipc_wakes_the_lead_unless_an_agent_added_it() {
+    let fx = fx();
+    let f = fx.factory.id.clone();
+    let wakes = |fx: &Fx| {
+        fx.rec
+            .calls()
+            .iter()
+            .filter(|c| c.starts_with("wake_lead"))
+            .count()
+    };
+    let pending = |fx: &Fx| {
+        claudette::factory::orchestration::pending_wake(
+            &Database::open(&fx.rec.db_path).unwrap(),
+            &fx.factory.id,
+        )
+        .unwrap()
+        .map_or(0, |b| b.items.len())
+    };
+
+    fx.call(
+        "factory_task_create",
+        json!({ "factory_id": f, "title": "by the lead", CALLER_PARAM: "lead-session" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!((wakes(&fx), pending(&fx)), (0, 0));
+
+    let v = fx
+        .call(
+            "factory_task_create",
+            json!({ "factory_id": f, "title": "by the owner" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(v["title"], "by the owner");
+    assert_eq!((wakes(&fx), pending(&fx)), (1, 1));
+}
+
+#[tokio::test]
+async fn a_decision_over_ipc_may_name_a_task_of_its_factory() {
+    let fx = fx();
+    let f = fx.factory.id.clone();
+    let v = fx
+        .call(
+            "factory_decision_record",
+            json!({ "factory_id": f, "text": "Use cookies", "task_id": fx.t1.id }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(v["task_id"], json!(fx.t1.id));
+    assert_eq!(v["seq"], 1);
+    let before = fx.events();
+    let err = fx
+        .call(
+            "factory_decision_record",
+            json!({ "factory_id": f, "text": "x", "task_id": "nope" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "not_found", "{err}");
+    assert_eq!(fx.events(), before);
+
+    // A real task of ANOTHER factory is refused the same way, and nothing
+    // is written to either factory.
+    let db = Database::open(&fx.rec.db_path).unwrap();
+    db.insert_workspace(&workspace("lead-2")).unwrap();
+    let other = state::create_factory(
+        &db,
+        NewFactory {
+            repository_id: "r1".into(),
+            lead_workspace_id: "lead-2".into(),
+            lead_session_id: None,
+            name: "Other".into(),
+            goal: "Ship".into(),
+            recipe: default_recipe(),
+            permissions: Default::default(),
+            max_workers: 3,
+            budget_usd: None,
+        },
+    )
+    .unwrap();
+    let foreign = state::create_task(
+        &db,
+        NewTask {
+            factory_id: other.id.clone(),
+            title: "theirs".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let other_events = db.list_factory_events(&other.id).unwrap().len();
+    let err = fx
+        .call(
+            "factory_decision_record",
+            json!({ "factory_id": f, "text": "x", "task_id": foreign.id }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "not_found", "{err}");
+    assert_eq!(fx.events(), before);
+    assert_eq!(
+        db.list_factory_events(&other.id).unwrap().len(),
+        other_events
+    );
+    // Without a task it is a factory-level decision, as before.
+    let v = fx
+        .call(
+            "factory_decision_record",
+            json!({ "factory_id": f, "text": "Another" }),
+        )
+        .await
+        .unwrap();
+    assert!(v["task_id"].is_null());
+}
