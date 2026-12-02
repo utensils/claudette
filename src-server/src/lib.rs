@@ -471,4 +471,5 @@ mod tests {
     }
 }
 
+mod child_runs;
 mod subagents;

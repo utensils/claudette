@@ -34,16 +34,59 @@ pub async fn list_child_runs(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<ChildRun>, String> {
-    let db = open(&state)?;
+    list_reconciled(&app, &state, &session_id)
+}
+
+fn list_reconciled(
+    app: &AppHandle,
+    state: &AppState,
+    session_id: &str,
+) -> Result<Vec<ChildRun>, String> {
+    let db = open(state)?;
     let lost = child_run::reconcile_lost(
         &db,
         state.child_auth.instance_id(),
-        Some(&session_id),
+        Some(session_id),
         child_run::liveness::pid_is_alive,
     )
     .map_err(|e| e.to_string())?;
-    emit_all(&app, lost);
-    db.list_child_runs(&session_id).map_err(|e| e.to_string())
+    emit_all(app, lost);
+    db.list_child_runs(session_id).map_err(|e| e.to_string())
+}
+
+/// `list_child_runs` for a paired remote client: same rows, with `command`
+/// reduced to its program name and no `log_path`.
+pub(crate) fn remote_list(app: &AppHandle, session_id: &str) -> Result<Value, String> {
+    let state = app.state::<AppState>();
+    let rows = list_reconciled(app, &state, session_id)?;
+    Ok(child_run::remote::rows_for_remote(&rows))
+}
+
+/// `request_child_run_stop` for a paired remote client. Remote clients name
+/// the chat they control (as `stop_agent` does) and may only stop a run in
+/// that chat.
+pub(crate) fn remote_request_stop(
+    app: &AppHandle,
+    session_id: &str,
+    id: &str,
+) -> Result<Value, String> {
+    let state = app.state::<AppState>();
+    let write = open(&state)?
+        .request_child_run_stop_in_session(session_id, id)
+        .map_err(|e| e.to_string())?;
+    stop_outcome(app, write)?;
+    Ok(Value::Null)
+}
+
+fn stop_outcome(app: &AppHandle, write: ChildRunWrite) -> Result<(), String> {
+    match write {
+        ChildRunWrite::Changed(row) => {
+            emit_all(app, [row]);
+            Ok(())
+        }
+        ChildRunWrite::Unchanged(_) => Ok(()),
+        ChildRunWrite::NotFound => Err("Unknown child run".into()),
+    }
 }
 
 /// Ask a run's launcher to stop its child. Claudette never signals the
@@ -54,24 +97,23 @@ pub async fn request_child_run_stop(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    match open(&state)?
+    let write = open(&state)?
         .request_child_run_stop(&id)
-        .map_err(|e| e.to_string())?
-    {
-        ChildRunWrite::Changed(row) => {
-            emit_all(&app, [row]);
-            Ok(())
-        }
-        ChildRunWrite::Unchanged(_) => Ok(()),
-        ChildRunWrite::NotFound => Err("Unknown child run".into()),
-    }
+        .map_err(|e| e.to_string())?;
+    stop_outcome(&app, write)
 }
 
 /// Startup sweep: every open run belongs to an earlier app run, whose
-/// credentials are gone, so none can be finished any more.
+/// credentials are gone, so none can be finished any more. Also removes
+/// logs whose rows are gone (a delete whose own cleanup failed, or a
+/// build without it).
 pub(crate) fn reconcile_on_start(app: &AppHandle) {
     let state = app.state::<AppState>();
     let result = open(&state).and_then(|db| {
+        child_run::logs::sweep_orphan_logs_best_effort(
+            &db,
+            &child_run::log_dir_for_db(&state.db_path),
+        );
         child_run::reconcile_lost(
             &db,
             state.child_auth.instance_id(),

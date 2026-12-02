@@ -1,7 +1,9 @@
 //! Storage for launcher-registered child runs. Every launcher write is scoped
-//! by `(id, session_id)` and by `status='running'` in a single statement, so a
-//! run in another chat is indistinguishable from a missing one and a final run
-//! can never be reopened.
+//! by `(id, session_id)` and by the statuses it may leave, in a single
+//! statement, so a run in another chat is indistinguishable from a missing
+//! one and a final run can never be reopened. The one move out of a final
+//! state is a launcher finish on a `lost` run: `lost` is only the host's
+//! inference, and the launcher's own report is better evidence.
 
 use crate::model::{ChildRun, ChildRunStatus};
 use rusqlite::{OptionalExtension, Row, params};
@@ -143,8 +145,10 @@ impl Database {
         self.classify(session_id, id, changed)
     }
 
-    /// Close an open run. `status` must be a launcher-final status; the
-    /// caller validates that before reaching storage.
+    /// Close an open run, or correct one the host marked `lost` while its
+    /// launcher was in fact still alive. `status` must be a launcher-final
+    /// status; the caller validates that before reaching storage. Runs the
+    /// launcher already finished are never changed.
     pub fn finish_child_run(
         &self,
         session_id: &str,
@@ -159,7 +163,7 @@ impl Database {
             .query_row(
                 &format!(
                     "UPDATE child_runs SET status=?3, exit_code=?4, updated_at=?5, finished_at=?5
-                     WHERE id=?1 AND session_id=?2 AND status='running' RETURNING {COLUMNS}"
+                     WHERE id=?1 AND session_id=?2 AND status IN ('running','lost') RETURNING {COLUMNS}"
                 ),
                 params![id, session_id, status.as_str(), exit_code, now],
                 read,
@@ -186,14 +190,29 @@ impl Database {
     /// User-initiated stop request from the GUI. Only an open run that has
     /// not already been asked to stop changes.
     pub fn request_child_run_stop(&self, id: &str) -> rusqlite::Result<ChildRunWrite> {
+        self.request_stop(id, None)
+    }
+
+    /// [`Self::request_child_run_stop`] for a paired remote client, which
+    /// names the chat it controls: a run in another chat is `NotFound`.
+    pub fn request_child_run_stop_in_session(
+        &self,
+        session_id: &str,
+        id: &str,
+    ) -> rusqlite::Result<ChildRunWrite> {
+        self.request_stop(id, Some(session_id))
+    }
+
+    fn request_stop(&self, id: &str, session_id: Option<&str>) -> rusqlite::Result<ChildRunWrite> {
         let changed = self
             .conn
             .query_row(
                 &format!(
                     "UPDATE child_runs SET stop_requested=1, updated_at=?2
-                     WHERE id=?1 AND status='running' AND stop_requested=0 RETURNING {COLUMNS}"
+                     WHERE id=?1 AND (?3 IS NULL OR session_id=?3)
+                       AND status='running' AND stop_requested=0 RETURNING {COLUMNS}"
                 ),
-                params![id, now()],
+                params![id, now(), session_id],
                 read,
             )
             .optional()?;
@@ -202,13 +221,48 @@ impl Database {
             None => self
                 .conn
                 .query_row(
-                    &format!("SELECT {COLUMNS} FROM child_runs WHERE id=?1"),
-                    [id],
+                    &format!(
+                        "SELECT {COLUMNS} FROM child_runs WHERE id=?1 AND (?2 IS NULL OR session_id=?2)"
+                    ),
+                    params![id, session_id],
                     read,
                 )
                 .optional()?
                 .map_or(ChildRunWrite::NotFound, ChildRunWrite::Unchanged),
         })
+    }
+
+    /// Every run id, for the orphan-log sweep.
+    pub fn child_run_ids(&self) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM child_runs")?;
+        stmt.query_map([], |r| r.get(0))?.collect()
+    }
+
+    /// Run ids of one chat, for removing its logs.
+    pub fn child_run_ids_for_session(&self, session_id: &str) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM child_runs WHERE session_id=?1")?;
+        stmt.query_map([session_id], |r| r.get(0))?.collect()
+    }
+
+    /// `<data dir>/child-runs` for this database file; `None` in memory.
+    fn child_run_log_dir(&self) -> Option<std::path::PathBuf> {
+        let path = self.conn.path().filter(|p| !p.is_empty())?;
+        Some(crate::child_run::log_dir_for_db(std::path::Path::new(path)))
+    }
+
+    /// After a delete that may have cascaded through `child_runs`, remove
+    /// the log files whose rows are now gone. Best-effort, like the other
+    /// post-delete housekeeping: a failure is logged and retried by the next
+    /// startup sweep, and never fails the delete.
+    pub(crate) fn sweep_child_run_logs_after_delete(&self, rows_deleted: usize) {
+        if rows_deleted == 0 {
+            return;
+        }
+        if let Some(dir) = self.child_run_log_dir() {
+            crate::child_run::logs::sweep_orphan_logs_best_effort(self, &dir);
+        }
     }
 
     fn classify(
@@ -304,5 +358,39 @@ mod tests {
             .unwrap();
         assert_eq!(row.status, ChildRunStatus::Running);
         assert_eq!(row.summary, None);
+    }
+
+    #[test]
+    fn child_run_session_scoped_stop_request_ignores_other_chats() {
+        let db = setup_db_with_workspace();
+        let session = db.default_session_id_for_workspace("w1").unwrap().unwrap();
+        let other = db.create_chat_session("w1").unwrap().id;
+        insert(&db, "r1", &session);
+        assert_eq!(
+            db.request_child_run_stop_in_session(&other, "r1").unwrap(),
+            ChildRunWrite::NotFound
+        );
+        assert!(
+            !db.get_child_run_in_session(&session, "r1")
+                .unwrap()
+                .unwrap()
+                .stop_requested
+        );
+        let ChildRunWrite::Changed(row) = db
+            .request_child_run_stop_in_session(&session, "r1")
+            .unwrap()
+        else {
+            panic!("the owning chat may stop its run");
+        };
+        assert!(row.stop_requested);
+        assert!(matches!(
+            db.request_child_run_stop_in_session(&session, "r1")
+                .unwrap(),
+            ChildRunWrite::Unchanged(_)
+        ));
+        assert!(matches!(
+            db.request_child_run_stop_in_session(&other, "r1").unwrap(),
+            ChildRunWrite::NotFound
+        ));
     }
 }

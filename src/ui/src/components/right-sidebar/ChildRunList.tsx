@@ -40,7 +40,7 @@ function StopButton({ run, label }: { run: ChildRun; label: string }) {
         onClick={() => {
           setPending(true);
           setError(null);
-          requestChildRunStop(run.id)
+          requestChildRunStop(run.id, run.session_id)
             .catch((err: unknown) => setError(String(err)))
             .finally(() => setPending(false));
         }}
@@ -103,7 +103,7 @@ function ChildRunRow({ run, now }: { run: ChildRun; now: number }) {
         {elapsed !== null && <span className={styles.elapsed}>{formatProcessAge(elapsed)}</span>}
       </div>
       {run.summary && <div className={styles.summary}>{run.summary}</div>}
-      <LogPath path={run.log_path} />
+      {run.log_path && <LogPath path={run.log_path} />}
       {run.status === "running" && <StopButton run={run} label={label} />}
     </div>
   );
@@ -111,8 +111,7 @@ function ChildRunRow({ run, now }: { run: ChildRun; now: number }) {
 
 /** "Launched agents" section of the Tasks panel: runs a chat's scripts
  * registered with `claudette agent run`. Renders nothing when there are
- * none. Paired remote hosts do not expose child runs yet, so a remote chat
- * never has any. */
+ * none. A remote chat's runs come from its paired host, without log paths. */
 export function ChildRunList() {
   useChildRunSync();
   const { t } = useTranslation("sidebar");
