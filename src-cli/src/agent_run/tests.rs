@@ -491,3 +491,30 @@ fn agent_run_copy_writes_output_before_summarizing_it() {
     copy.handle.join().unwrap();
     assert_eq!(*sink.0.lock().unwrap(), b"{\"type\":\"turn.started\"}\n");
 }
+
+#[test]
+fn agent_run_summary_redacts_the_credential_before_any_truncation() {
+    let auth = "f00dfeed".repeat(8);
+    // The credential starts just before char 400, where a pre-redaction
+    // cap would cut it and leave a prefix no exact-match scrub finds.
+    for secret in [auth.clone(), format!("CLAUDETTE_CHILD_AUTH={auth}")] {
+        let text = format!("{}{secret} trailing", "y".repeat(390));
+        let line = json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "session_id": "s",
+            "result": text,
+        });
+        let mut s = summary::Summarizer::new(None);
+        s.push(format!("{line}\n").as_bytes());
+        let summary = s.summary().expect("result summary");
+        let sent = update_params(&auth, "r", &summary);
+        let sent = sent["summary"].as_str().unwrap();
+        assert!(
+            !sent.contains(&auth[..8]),
+            "credential prefix leaked: {sent}"
+        );
+        assert!(sent.chars().count() <= MAX_SUMMARY_CHARS);
+    }
+}
