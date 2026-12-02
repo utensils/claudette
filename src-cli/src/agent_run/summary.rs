@@ -30,9 +30,6 @@ pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 pub const MIN_UPDATE_INTERVAL: Duration = Duration::from_secs(5);
 /// Most distinct tool-call ids remembered for de-duplication.
 const MAX_TRACKED_IDS: usize = 100_000;
-/// Longest activity or final-message text kept before the GUI's own limit.
-const MAX_PART_CHARS: usize = 400;
-
 /// Splits a byte stream into lines across chunk boundaries. A line longer
 /// than [`MAX_LINE_BYTES`] is dropped whole and the splitter resumes at the
 /// next newline.
@@ -577,14 +574,16 @@ fn first_line(text: &str) -> Option<String> {
         .filter(|l| !l.is_empty())
 }
 
-/// Control characters become spaces, and the text is capped well under the
-/// GUI's summary limit so the tool-call count always fits.
+/// Control characters become spaces. No length cap here: the summary is
+/// redacted and then truncated as a whole when it is sent
+/// (`text::scrub_and_truncate`). Cutting first could leave a prefix of the
+/// credential that the exact-match redaction no longer recognises.
 fn clean(text: &str) -> String {
-    let one_line: String = text
-        .chars()
+    text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    super::text::truncate_chars(one_line.trim(), MAX_PART_CHARS).into_owned()
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 #[cfg(test)]
