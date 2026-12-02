@@ -50,10 +50,15 @@ export function doneTasks(snapshot: FactoryStatusSnapshot): number {
   return snapshot.stages.find((c) => c.stage === "done")?.total ?? 0;
 }
 
-/** Runs that count as "agents running": working or waiting on a person. */
+/**
+ * Runs that count as "agents running": working or waiting on a person. The
+ * lead's own run is not one of them (as in Tracks and the dashboard): it is
+ * unsettled for as long as the factory lives, so a factory with only its
+ * lead is idle.
+ */
 export function runningAgents(snapshot: FactoryStatusSnapshot): number {
   return snapshot.active_runs.filter(
-    (r) => r.status === "running" || r.status === "needs_attention",
+    (r) => r.role_kind !== "lead" && (r.status === "running" || r.status === "needs_attention"),
   ).length;
 }
 

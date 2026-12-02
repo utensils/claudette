@@ -78,6 +78,9 @@ export function fakeValidate(recipe: Recipe): RecipeIssue[] {
       issues.push({ issue: "multiple_agents_on_non_review_role", role: r.id, count: r.agents.length });
     }
     if (r.timeout_minutes === 0) issues.push({ issue: "zero_timeout", role: r.id });
+    if (r.kind === "lead" && r.permission !== "" && r.permission !== "full") {
+      issues.push({ issue: "lead_permission_not_full", role: r.id });
+    }
   }
   return issues;
 }

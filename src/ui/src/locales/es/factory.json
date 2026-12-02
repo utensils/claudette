@@ -48,7 +48,8 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}} est.",
     "capacity": "workers",
-    "wakes_held": "Detuviste al lead; los avisos quedan retenidos hasta que le escribas o reanudes."
+    "wakes_held": "Detuviste al lead; los avisos quedan retenidos hasta que le escribas o reanudes.",
+    "agents_idle": "Ningún agente en ejecución"
   },
   "blocked": {
     "not_active": "El trabajo nuevo no empieza: la fábrica está {{status}}.",
@@ -190,7 +191,8 @@
     "error_budget": "El presupuesto debe ser un número mayor que 0.",
     "error_no_project": "Elige un proyecto.",
     "submit": "Crear fábrica",
-    "creating": "Creando…"
+    "creating": "Creando…",
+    "issue_lead_permission_not_full": "Rol {{role}}: el líder siempre se ejecuta con acceso total."
   },
   "duration": {
     "h_m": "{{h}} h {{m}} min",
@@ -314,5 +316,52 @@
     "send": "Enviar",
     "changes_requested": "Pediste cambios: {{note}}",
     "you_asked_for_changes": "Cambios pedidos por ti"
+  },
+  "report": {
+    "details_worker": "Detalles del informe · Comprobaciones ({{checks}})",
+    "details_review": "Detalles del informe · Bloqueantes ({{blocking}}) · Detalles menores ({{nits}})",
+    "checks": "Comprobaciones ({{n}})",
+    "check_passed": "superada",
+    "check_failed": "fallida",
+    "unverified": "Sin verificar ({{n}})",
+    "decisions": "Decisiones tomadas ({{n}})",
+    "blocking": "Hallazgos bloqueantes ({{n}})",
+    "nits": "Detalles menores ({{n}})",
+    "risks": "Riesgos comprobados ({{n}})",
+    "scenario": "Escenario:",
+    "fix": "Corrección:",
+    "priority": "Prioridad {{priority}}",
+    "raised_by_of": "Señalado por {{n}} de {{total}}: {{labels}}",
+    "raised_by": "Señalado por {{n}}: {{labels}}",
+    "sources": "De los hallazgos",
+    "dropped": "Descartados ({{n}})",
+    "dropped_hint": "Hallazgos que la consolidación dejó fuera, cada uno con su motivo. Quedan registrados.",
+    "dropped_reason": "Motivo:"
+  },
+  "round": {
+    "title": "Ronda de revisión",
+    "reviewers_one": "{{count}} revisor",
+    "reviewers_other": "{{count}} revisores",
+    "state_pending": "Los revisores siguen trabajando",
+    "state_merging": "Se están consolidando los informes",
+    "state_merged": "Consolidada",
+    "state_merge_failed": "La consolidación no terminó; valen los informes de los revisores",
+    "state_single": "Un revisor informó; su informe es el resultado",
+    "state_failed": "Ningún revisor informó",
+    "state_merge_refused": "Sin consolidar: {{reason}}",
+    "state_abandoned": "No comenzó: {{reason}}",
+    "consolidated": "Resultado consolidado",
+    "members": "Informes de los revisores",
+    "member_label": "Revisor {{label}}",
+    "fallback_for": "sustituto de {{label}}",
+    "member_result": "resultado de la ronda",
+    "member_not_started": "No comenzó: {{reason}}",
+    "reason_unknown": "sin motivo registrado"
+  },
+  "panel": {
+    "reviewers_one": "{{count}} revisor",
+    "reviewers_other": "{{count}} revisores",
+    "harnesses_one": "{{count}} harness",
+    "harnesses_other": "{{count}} harness"
   }
 }

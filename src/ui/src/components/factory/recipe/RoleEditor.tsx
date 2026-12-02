@@ -6,11 +6,14 @@ import type { PromptPreview } from "../../../types/factoryRecipe";
 import type { Model } from "../../chat/modelRegistry";
 import { AgentRow } from "./AgentRow";
 import { PromptSourceEditor } from "./PromptSourceEditor";
+import { ReviewPanelSection } from "./ReviewPanelSection";
 import {
+  LEAD_PERMISSION,
   ROLE_PERMISSIONS,
   defaultPermission,
   emptyAgent,
   isReviewKind,
+  leadPermissionOk,
   newMerge,
   parseTimeout,
   type IssueField,
@@ -163,36 +166,34 @@ export function RoleEditor({
         </div>
       )}
 
-      <div className={styles.block}>
-        <h4 className={styles.blockTitle}>{t("role.agents")}</h4>
-        <p className={styles.hint}>{t(mayFanOut ? "role.agents_hint_review" : "role.agents_hint")}</p>
-        {role.agents.map((agent, i) => (
-          <AgentRow
-            key={i}
-            agent={agent}
-            label={agentLabel(i)}
-            field={`${f}.agents.${i}`}
-            registry={registry}
-            onChange={(next) => setAgents(role.agents.map((a, j) => (j === i ? next : a)))}
-            onRemove={
-              role.agents.length > 1 || mayFanOut
-                ? () => setAgents(role.agents.filter((_, j) => j !== i))
-                : undefined
-            }
-          />
-        ))}
-        {mayFanOut && (
-          <button
-            type="button"
-            className={styles.btn}
-            data-field={`${f}.agents.add`}
-            onClick={() => setAgents([...role.agents, emptyAgent()])}
-          >
-            {t("role.add_agent")}
-          </button>
-        )}
-        <Messages items={messages.agents} />
-      </div>
+      {mayFanOut ? (
+        <ReviewPanelSection
+          role={role}
+          onChange={onChange}
+          registry={registry}
+          issues={messages.agents}
+          agentLabel={agentLabel}
+        />
+      ) : (
+        <div className={styles.block}>
+          <h4 className={styles.blockTitle}>{t("role.agents")}</h4>
+          <p className={styles.hint}>{t("role.agents_hint")}</p>
+          {role.agents.map((agent, i) => (
+            <AgentRow
+              key={i}
+              agent={agent}
+              label={agentLabel(i)}
+              field={`${f}.agents.${i}`}
+              registry={registry}
+              onChange={(next) => setAgents(role.agents.map((a, j) => (j === i ? next : a)))}
+              onRemove={
+                role.agents.length > 1 ? () => setAgents(role.agents.filter((_, j) => j !== i)) : undefined
+              }
+            />
+          ))}
+          <Messages items={messages.agents} />
+        </div>
+      )}
 
       {!lead && (
         <div className={styles.block}>
@@ -283,6 +284,23 @@ export function RoleEditor({
                 {t("role.permission_review")}
               </div>
               <p className={styles.hint}>{t("role.permission_review_hint")}</p>
+            </>
+          ) : lead ? (
+            <>
+              <div className={styles.fixedValue} data-field={`${f}.permission`}>
+                {t("role.permission_lead")}
+              </div>
+              <p className={styles.hint}>{t("role.permission_lead_hint")}</p>
+              {!leadPermissionOk(role.permission) && (
+                <button
+                  type="button"
+                  className={styles.btn}
+                  data-field={`${f}.permission.fix`}
+                  onClick={() => onChange({ ...role, permission: LEAD_PERMISSION })}
+                >
+                  {t("role.permission_lead_fix", { level: role.permission })}
+                </button>
+              )}
             </>
           ) : (
             <select

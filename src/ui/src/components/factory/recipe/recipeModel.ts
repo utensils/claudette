@@ -34,6 +34,14 @@ export function emptyPrompt(): PromptSource {
   return { skill: null, command: null, inline: null, builtin: null, append: null };
 }
 
+/** The only level a lead runs at (D40); a recipe that names another fails validation. */
+export const LEAD_PERMISSION = "full";
+
+/** Whether a lead role's stored permission is one core accepts: unset (the default, full) or full. */
+export function leadPermissionOk(permission: string): boolean {
+  return permission === "" || permission === LEAD_PERMISSION;
+}
+
 /** The level a role of this kind runs at when its recipe names none (`recipe::default_permission`). */
 export function defaultPermission(kind: RoleKind): "review" | "full" {
   return isReviewKind(kind) ? "review" : "full";
@@ -254,6 +262,142 @@ export function effortLevels(agent: RecipeAgent, registry: readonly Model[]) {
   return getReasoningLevels(entry.id, reasoningVariantForModel(entry));
 }
 
+// ----- review panel: one reviewer per agent harness -----
+
+/** The harness of the curated Claude Code models, which carry none (`getHarnessForModel`). */
+export const CLAUDE_CODE_HARNESS = "claude_code";
+
+const backendOf = (m: Model) => m.providerId ?? "anthropic";
+const harnessOf = (m: Model) => m.runtimeHarness ?? CLAUDE_CODE_HARNESS;
+
+/**
+ * The harness an agent runs on, from the registry: its backend's, where "app
+ * default" means `defaultBackendId`. `null` when the registry does not list
+ * that backend, so the harness is not known.
+ */
+export function agentHarness(
+  agent: RecipeAgent,
+  registry: readonly Model[],
+  defaultBackendId: string,
+): string | null {
+  const backend = agent.backend_id || (agent.model ? "anthropic" : defaultBackendId);
+  const entry = registry.find((m) => backendOf(m) === backend);
+  return entry ? harnessOf(entry) : null;
+}
+
+export interface HarnessChoice {
+  harness: string;
+  /** The reviewer the one-step setup adds for this harness. */
+  agent: RecipeAgent;
+}
+
+/**
+ * One reviewer per distinct harness the registry offers, in the model
+ * picker's order. Several backends can share a harness (every backend that
+ * runs through Claude Code does), and those count once. The model is the
+ * first one the picker lists for the harness outside its "More" list: the
+ * picker leads with a backend's current, strongest models.
+ */
+export function harnessChoices(registry: readonly Model[]): HarnessChoice[] {
+  const byHarness = new Map<string, Model>();
+  for (const m of registry) {
+    const harness = harnessOf(m);
+    const have = byHarness.get(harness);
+    if (!have || (have.legacy && !m.legacy)) byHarness.set(harness, m);
+  }
+  return [...byHarness.entries()].map(([harness, m]) => ({
+    harness,
+    agent: { backend_id: backendOf(m), model: m.id, effort: null },
+  }));
+}
+
+export type PerHarnessBlock = "one_harness" | "all_covered";
+
+export interface PerHarnessPlan {
+  /** The role after "Add a reviewer for each agent harness". */
+  role: RecipeRole;
+  /** How many reviewers it adds. */
+  added: number;
+  /** Why the action has nothing to do, if it has not. */
+  blocked: PerHarnessBlock | null;
+  /** The harnesses the registry offers. */
+  harnesses: string[];
+}
+
+/**
+ * "Add a reviewer for each agent harness": the role with one more reviewer
+ * for every harness none of its reviewers runs on yet, and a merge step.
+ * Reviewers already there are kept as they are and in place. With a single
+ * harness there is no second kind of reviewer to add (`one_harness`).
+ */
+export function addReviewerPerHarness(
+  role: RecipeRole,
+  registry: readonly Model[],
+  defaultBackendId: string,
+): PerHarnessPlan {
+  const choices = harnessChoices(registry);
+  const harnesses = choices.map((c) => c.harness);
+  if (choices.length < 2) return { role, added: 0, blocked: "one_harness", harnesses };
+  const covered = new Set(role.agents.map((a) => agentHarness(a, registry, defaultBackendId)));
+  const missing = choices.filter((c) => !covered.has(c.harness));
+  const agents = [...role.agents, ...missing.map((c) => c.agent)];
+  const merge = role.merge ?? (agents.length > 1 ? newMerge() : null);
+  if (missing.length === 0 && merge === role.merge) {
+    return { role, added: 0, blocked: "all_covered", harnesses };
+  }
+  return { role: { ...role, agents, merge }, added: missing.length, blocked: null, harnesses };
+}
+
+/** Backend and model as two reviewers must differ in to be independent reads. */
+function sameReadKey(agent: RecipeAgent, defaultBackendId: string): string {
+  if (!agent.backend_id && !agent.model) return "";
+  return `${agent.backend_id || (agent.model ? "anthropic" : defaultBackendId)}${SEP}${agent.model ?? ""}`;
+}
+
+export interface ReviewPanelState {
+  reviewers: number;
+  /** Distinct harnesses among the reviewers; reviewers whose harness is not known count as one more. */
+  harnesses: number;
+  /** The harness of each reviewer, in order; `null` when not known. */
+  harnessOf: (string | null)[];
+  /** Groups of reviewers (1-based positions) on the same backend and model. */
+  sameRead: number[][];
+}
+
+/** What the line under a review role's agents says, and which reviewers are not independent reads. */
+export function reviewPanelState(
+  role: RecipeRole,
+  registry: readonly Model[],
+  defaultBackendId: string,
+): ReviewPanelState {
+  const harnessOfAgent = role.agents.map((a) => agentHarness(a, registry, defaultBackendId));
+  const known = new Set(harnessOfAgent.filter((h): h is string => h !== null));
+  const byRead = new Map<string, number[]>();
+  role.agents.forEach((a, i) => {
+    const key = sameReadKey(a, defaultBackendId);
+    byRead.set(key, [...(byRead.get(key) ?? []), i + 1]);
+  });
+  return {
+    reviewers: role.agents.length,
+    harnesses: known.size + (harnessOfAgent.includes(null) ? 1 : 0),
+    harnessOf: harnessOfAgent,
+    sameRead: [...byRead.values()].filter((group) => group.length > 1),
+  };
+}
+
+/** "Backend · model" of an agent as the model picker names it; `appDefault` for an unset agent. */
+export function agentDisplay(
+  agent: RecipeAgent,
+  options: readonly ModelOption[],
+  appDefault: string,
+): string {
+  const key = agentKey(agent);
+  if (key === "") return appDefault;
+  const option = options.find((o) => o.key === key);
+  if (option) return `${option.group} · ${option.label}`;
+  return [agent.backend_id, agent.model].filter(Boolean).join(" / ");
+}
+
 // ----- issues -----
 
 export type IssueField = "recipe" | "id" | "agents" | "merge" | "permission" | "prompt" | "timeout";
@@ -274,6 +418,7 @@ export function issueTargets(
     case "missing_merge":
       return { role: issue.role, fields: ["merge"] };
     case "unknown_permission":
+    case "lead_permission_not_full":
       return { role: issue.role, fields: ["permission"] };
     case "zero_timeout":
       return { role: issue.role, fields: ["timeout"] };

@@ -71,6 +71,16 @@ describe("board helpers", () => {
     expect(runningAgents(snap)).toBe(2);
   });
 
+  it("does not count the lead's own run as an agent running", () => {
+    const lead = makeRunSummary("lead", null, { role: "lead", role_kind: "lead" });
+    expect(runningAgents(makeSnapshot({}, { active_runs: [lead] }))).toBe(0);
+    expect(
+      runningAgents(
+        makeSnapshot({}, { active_runs: [lead, makeRunSummary("a", "t"), makeRunSummary("b", "t")] }),
+      ),
+    ).toBe(2);
+  });
+
   it("always yields the five stages in order, even when the backend omits an empty one", () => {
     const snap = makeSnapshot({ done: [makeSummary("d")] });
     snap.stages = snap.stages.filter((c) => c.stage === "done");

@@ -48,7 +48,8 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}}(推定)",
     "capacity": "ワーカー",
-    "wakes_held": "リードを停止しました。リードにメッセージを送るか再開するまで、通知は保留されます。"
+    "wakes_held": "リードを停止しました。リードにメッセージを送るか再開するまで、通知は保留されます。",
+    "agents_idle": "実行中のエージェントはありません"
   },
   "blocked": {
     "not_active": "新しい作業は開始されません: ファクトリーは{{status}}です。",
@@ -190,7 +191,8 @@
     "error_budget": "予算は 0 より大きい数値にしてください。",
     "error_no_project": "プロジェクトを選択してください。",
     "submit": "ファクトリーを作成",
-    "creating": "作成中…"
+    "creating": "作成中…",
+    "issue_lead_permission_not_full": "ロール {{role}}: リードは常にフルアクセスで実行されます。"
   },
   "duration": {
     "h_m": "{{h}}時間{{m}}分",
@@ -314,5 +316,52 @@
     "send": "送信",
     "changes_requested": "変更を依頼済み: {{note}}",
     "you_asked_for_changes": "あなたが変更を依頼"
+  },
+  "report": {
+    "details_worker": "レポートの詳細 · チェック ({{checks}})",
+    "details_review": "レポートの詳細 · ブロッキング ({{blocking}}) · 軽微な指摘 ({{nits}})",
+    "checks": "チェック ({{n}})",
+    "check_passed": "成功",
+    "check_failed": "失敗",
+    "unverified": "未検証 ({{n}})",
+    "decisions": "行った判断 ({{n}})",
+    "blocking": "ブロッキングの指摘 ({{n}})",
+    "nits": "軽微な指摘 ({{n}})",
+    "risks": "確認したリスク ({{n}})",
+    "scenario": "シナリオ:",
+    "fix": "修正:",
+    "priority": "優先度 {{priority}}",
+    "raised_by_of": "{{total}} 人中 {{n}} 人が指摘: {{labels}}",
+    "raised_by": "{{n}} 人が指摘: {{labels}}",
+    "sources": "元の指摘",
+    "dropped": "除外 ({{n}})",
+    "dropped_hint": "統合で外された指摘と、その理由です。記録には残ります。",
+    "dropped_reason": "除外の理由:"
+  },
+  "round": {
+    "title": "レビューラウンド",
+    "reviewers_one": "レビュアー {{count}} 人",
+    "reviewers_other": "レビュアー {{count}} 人",
+    "state_pending": "レビュアーが作業中です",
+    "state_merging": "レポートを統合しています",
+    "state_merged": "統合済み",
+    "state_merge_failed": "統合は完了しませんでした。各レビュアーのレポートが有効です",
+    "state_single": "1 人のレビュアーが報告しました。そのレポートが結果です",
+    "state_failed": "報告したレビュアーはいません",
+    "state_merge_refused": "統合されませんでした: {{reason}}",
+    "state_abandoned": "開始されませんでした: {{reason}}",
+    "consolidated": "統合結果",
+    "members": "各レビュアーのレポート",
+    "member_label": "レビュアー {{label}}",
+    "fallback_for": "{{label}} の代替",
+    "member_result": "ラウンドの結果",
+    "member_not_started": "開始されませんでした: {{reason}}",
+    "reason_unknown": "理由の記録なし"
+  },
+  "panel": {
+    "reviewers_one": "レビュアー {{count}} 人",
+    "reviewers_other": "レビュアー {{count}} 人",
+    "harnesses_one": "{{count}} 個のハーネス",
+    "harnesses_other": "{{count}} 個のハーネス"
   }
 }

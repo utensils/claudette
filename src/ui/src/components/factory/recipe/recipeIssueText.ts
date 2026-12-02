@@ -23,6 +23,8 @@ export function recipeIssueText(issue: RecipeIssue, t: TFunction<"factory">): st
         role: issue.role,
         permission: issue.permission,
       });
+    case "lead_permission_not_full":
+      return t("create.issue_lead_permission_not_full", { role: issue.role });
     case "unknown_builtin":
       return t("create.issue_unknown_builtin", { role: issue.role, name: issue.name });
     case "zero_timeout":

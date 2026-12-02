@@ -187,14 +187,69 @@ export interface WorkerReport {
   summary: string;
 }
 
+export const FINDING_PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
+export type FindingPriority = (typeof FINDING_PRIORITIES)[number];
+
+/** One blocking finding of a reviewer report. Core omits the optional
+ *  fields when empty, and reports stored before they existed lack them. */
+export interface ReviewFinding {
+  path: string;
+  line?: number | null;
+  scenario: string;
+  fix: string;
+  priority?: FindingPriority;
+  /** One of pr-review's categories; free text to the UI. */
+  category?: string;
+  /** Consolidated (`merge_review`) reports only: the reviewers' labels. */
+  raisedBy?: string[];
+  /** Consolidated reports only: member finding ids, `<reviewer label>-<n>`. */
+  sources?: string[];
+}
+
+/** A member finding a consolidated report left out, and why. */
+export interface DroppedFinding {
+  source: string;
+  reason: string;
+}
+
 /** Wire shape of SSK's reviewer report schema (note camelCase `risksChecked`). */
 export interface ReviewerReport {
   verdict: "approve" | "changes_requested";
-  blocking: { path: string; line: number | null; scenario: string; fix: string }[];
+  blocking: ReviewFinding[];
   nits: string[];
   risksChecked: { risk: string; status: string }[];
   summary: string;
+  /** Consolidated reports only. */
+  dropped?: DroppedFinding[];
 }
+
+// ---------------------------------------------------------------------------
+// Review groups. A review round with several reviewers is recorded in the
+// event log as `note` events (`src/factory/review_merge.rs`); `data.event`
+// says which. The drawer joins runs to their round through these ids.
+// ---------------------------------------------------------------------------
+
+/** `data.event` of the note that seals a group with its member run ids. */
+export const REVIEW_GROUP_NOTE = "review_group";
+/** `data.event` of the note written with the group's merge run. */
+export const REVIEW_GROUP_MERGING_NOTE = "review_group_merging";
+/** `data.event` of the note that resolves a group without a merge run. */
+export const REVIEW_GROUP_RESOLVED_NOTE = "review_group_resolved";
+/** `data.event` of the note for a sealed member that never got a run. */
+export const REVIEW_MEMBER_UNPLANNED_NOTE = "review_member_unplanned";
+
+/** One reviewer's result as a group note stores it (Rust `Tally`). */
+export interface ReviewTally {
+  label: string;
+  run_id: string;
+  /** The run's status, or why it never started. */
+  status: string;
+  verdict?: string | null;
+  blocking?: number | null;
+  fallback_from?: string | null;
+}
+
+export type ReviewGroupOutcome = "single" | "failed" | "merge_refused" | "abandoned";
 
 /** Mirrors Rust `TurnUsage`; named apart from the chat store's `TurnUsage`. */
 export interface TurnUsageRecord {
@@ -335,6 +390,7 @@ export type RecipeIssue =
   | { issue: "multiple_agents_on_non_review_role"; role: string; count: number }
   | { issue: "missing_merge"; role: string }
   | { issue: "unknown_permission"; role: string; permission: string }
+  | { issue: "lead_permission_not_full"; role: string }
   | { issue: "unknown_builtin"; role: string; name: string }
   | { issue: "zero_timeout"; role: string };
 

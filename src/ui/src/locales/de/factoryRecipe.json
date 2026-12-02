@@ -49,7 +49,10 @@
     "timeout": "Zeitlimit (Minuten)",
     "timeout_placeholder": "Standard",
     "timeout_hint": "Leer lassen für den Standard dieser Rollenart.",
-    "prompt": "Prompt"
+    "prompt": "Prompt",
+    "permission_lead": "Vollzugriff",
+    "permission_lead_hint": "Der Lead läuft immer mit Vollzugriff: Er legt Worktrees an, startet die anderen Agenten und führt git aus. Eine niedrigere Stufe würde die Fabrik blockieren.",
+    "permission_lead_fix": "Auf Vollzugriff setzen (derzeit: {{level}})"
   },
   "agent": {
     "model": "Backend und Modell",
@@ -62,7 +65,8 @@
     "label_numbered": "Agent {{n}} für {{role}}",
     "label_fallback": "Ersatz-Agent {{n}} für {{role}}",
     "label_merge": "Merge-Agent für {{role}}",
-    "default_model": "Standardmodell"
+    "default_model": "Standardmodell",
+    "harness": "Läuft auf {{harness}}"
   },
   "prompt": {
     "source": "Prompt-Quelle",
@@ -158,5 +162,21 @@
     "customize": "Rezept anpassen",
     "hide": "Rezept-Editor ausblenden",
     "edited": "Das Rezept wurde für diese Fabrik angepasst und wird beim Erstellen verwendet."
+  },
+  "harness": {
+    "claude_code": "Claude Code",
+    "codex_app_server": "Codex",
+    "antigravity_acp": "Antigravity",
+    "unknown": "einem unbekannten Harness"
+  },
+  "panel": {
+    "add_each": "Für jeden Agent-Harness einen Reviewer hinzufügen",
+    "add_each_hint": "Fügt für jeden Agent-Harness, der noch keinen hat, einen Reviewer mit dem führenden Modell dieses Harness hinzu, dazu den Zusammenführungsschritt. Vorhandene Reviewer bleiben erhalten.",
+    "blocked_one_harness": "Es ist nur ein Agent-Harness verfügbar ({{harness}}), daher gibt es keine zweite Art von Reviewer. Aktiviere in den Einstellungen ein weiteres Backend, um dies zu nutzen.",
+    "blocked_all_covered": "Jeder verfügbare Agent-Harness hat hier bereits einen Reviewer.",
+    "state": "{{reviewers}} auf {{harnesses}}; ihre Berichte führt {{merge}} zusammen",
+    "state_single": "{{reviewers}} auf {{harnesses}}",
+    "state_no_merge": "{{reviewers}} auf {{harnesses}}; noch kein Zusammenführungsschritt für ihre Berichte",
+    "same_read": "Die Reviewer {{reviewers}} nutzen dasselbe Backend und Modell und sind daher keine unabhängigen Lesarten der Änderung."
   }
 }

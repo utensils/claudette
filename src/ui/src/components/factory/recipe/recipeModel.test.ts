@@ -1,18 +1,24 @@
 import "../../../i18n";
 import { describe, expect, it } from "vitest";
-import type { Recipe, RecipeIssue } from "../../../types/factory";
-import { MODELS } from "../../chat/modelRegistry";
+import type { Recipe, RecipeAgent, RecipeIssue, RecipeMerge } from "../../../types/factory";
+import { MODELS, buildModelRegistry, type BackendRegistrySource } from "../../chat/modelRegistry";
 import {
+  addReviewerPerHarness,
+  agentDisplay,
+  agentHarness,
   agentKey,
   applyModelOption,
   claudetteJson,
   cloneRecipe,
+  harnessChoices,
   issueTargets,
   issuesForField,
+  leadPermissionOk,
   modelOptions,
   newRole,
   parseTimeout,
   promptMode,
+  reviewPanelState,
   sameRecipe,
   setPromptMode,
   setPromptValue,
@@ -20,7 +26,7 @@ import {
 } from "./recipeModel";
 import fixtureText from "./claudetteJson.fixture.json?raw";
 import { fixtureRecipe } from "./recipeFixture";
-import { emptyPromptSource, makeRecipe, roleOf } from "./recipeTestKit";
+import { emptyPromptSource, makeRecipe, makeRole, roleOf } from "./recipeTestKit";
 
 describe("promptMode", () => {
   it("follows core's precedence: inline, skill, command, builtin", () => {
@@ -89,6 +95,130 @@ describe("roles", () => {
     expect(parseTimeout("0")).toBe(0);
     expect(parseTimeout("2.9")).toBe(2);
     expect(parseTimeout("abc")).toBeNull();
+  });
+});
+
+describe("review panel: one reviewer per agent harness", () => {
+  const backend = (id: string, kind: string, models: string[]): BackendRegistrySource => ({
+    id,
+    label: id,
+    kind,
+    enabled: true,
+    capabilities: { thinking: true, effort: true, fast_mode: false },
+    manual_models: [],
+    discovered_models: models.map((m) => ({ id: m, label: m.toUpperCase(), context_window_tokens: 200_000 })),
+  });
+  // Claude Code (curated + an Ollama backend that runs through it), Codex and Antigravity.
+  const three = buildModelRegistry(
+    true,
+    [
+      backend("ollama", "ollama", ["llama-4"]),
+      backend("codex", "codex_native", ["gpt-6", "gpt-5"]),
+      backend("agy", "antigravity", ["gem-3"]),
+    ],
+    true,
+  );
+  const app: RecipeAgent = { backend_id: null, model: null, effort: null };
+  const review = (agents: RecipeAgent[] = [app], merge: RecipeMerge | null = null) =>
+    makeRole({ id: "review", kind: "review", agents, merge });
+
+  it("knows an agent's harness from its backend, and an app-default agent's from the default backend", () => {
+    expect(agentHarness({ backend_id: "codex", model: "gpt-6", effort: null }, three, "anthropic")).toBe("codex_app_server");
+    expect(agentHarness({ backend_id: "codex", model: null, effort: null }, three, "anthropic")).toBe("codex_app_server");
+    expect(agentHarness({ backend_id: "ollama", model: "llama-4", effort: null }, three, "anthropic")).toBe("claude_code");
+    expect(agentHarness({ backend_id: null, model: "opus", effort: null }, three, "codex")).toBe("claude_code");
+    expect(agentHarness(app, three, "anthropic")).toBe("claude_code");
+    expect(agentHarness(app, three, "codex")).toBe("codex_app_server");
+    expect(agentHarness({ backend_id: "gone", model: "m", effort: null }, three, "anthropic")).toBeNull();
+  });
+
+  it("offers one reviewer per distinct harness, not per backend, on the picker's leading model", () => {
+    expect(harnessChoices(three)).toEqual([
+      { harness: "claude_code", agent: { backend_id: "anthropic", model: MODELS[0].id, effort: null } },
+      { harness: "codex_app_server", agent: { backend_id: "codex", model: "gpt-6", effort: null } },
+      { harness: "antigravity_acp", agent: { backend_id: "agy", model: "gem-3", effort: null } },
+    ]);
+    expect(harnessChoices(MODELS).map((c) => c.harness)).toEqual(["claude_code"]);
+  });
+
+  it("adds a reviewer for each harness without one, keeps the reviewers already there, and ensures the merge step", () => {
+    // The one app-default reviewer already covers Claude Code.
+    const plan = addReviewerPerHarness(review(), three, "anthropic");
+    expect(plan.blocked).toBeNull();
+    expect(plan.added).toBe(2);
+    expect(plan.role.agents).toEqual([
+      app,
+      { backend_id: "codex", model: "gpt-6", effort: null },
+      { backend_id: "agy", model: "gem-3", effort: null },
+    ]);
+    expect(plan.role.merge).toEqual({ agent: app, prompt: emptyPromptSource });
+
+    // A reviewer with its own model and effort is kept as is; its harness is not added twice.
+    const mine = { backend_id: "codex", model: "gpt-5", effort: "high" };
+    const merge = { agent: { backend_id: "anthropic", model: "opus", effort: null }, prompt: emptyPromptSource };
+    const kept = addReviewerPerHarness(review([mine], merge), three, "anthropic");
+    expect(kept.role.agents[0]).toBe(mine);
+    expect(kept.role.agents.map((a) => a.backend_id)).toEqual(["codex", "anthropic", "agy"]);
+    expect(kept.role.merge).toBe(merge);
+  });
+
+  it("the default backend decides which harness an app-default reviewer covers", () => {
+    const plan = addReviewerPerHarness(review(), three, "codex");
+    expect(plan.role.agents.map((a) => a.backend_id)).toEqual([null, "anthropic", "agy"]);
+  });
+
+  it("has nothing to do with one harness, or once every harness has a reviewer and the merge step exists", () => {
+    const one = addReviewerPerHarness(review(), MODELS, "anthropic");
+    expect([one.blocked, one.added, one.harnesses]).toEqual(["one_harness", 0, ["claude_code"]]);
+    expect(one.role.merge).toBeNull();
+
+    const full = addReviewerPerHarness(review(), three, "anthropic").role;
+    expect(addReviewerPerHarness(full, three, "anthropic").blocked).toBe("all_covered");
+    // Every harness covered but no merge step: the action still adds it.
+    const noMerge = addReviewerPerHarness({ ...full, merge: null }, three, "anthropic");
+    expect([noMerge.blocked, noMerge.added]).toEqual([null, 0]);
+    expect(noMerge.role.merge).not.toBeNull();
+  });
+
+  it("counts reviewers and distinct harnesses, and names reviewers on the same backend and model", () => {
+    const codex = { backend_id: "codex", model: "gpt-6", effort: null };
+    const state = reviewPanelState(
+      review([app, codex, { ...codex, effort: "high" }, { backend_id: "ollama", model: "llama-4", effort: null }]),
+      three,
+      "anthropic",
+    );
+    expect(state.reviewers).toBe(4);
+    expect(state.harnesses).toBe(2);
+    expect(state.harnessOf).toEqual(["claude_code", "codex_app_server", "codex_app_server", "claude_code"]);
+    // Effort alone does not make two reviewers independent; a different backend on the same harness does.
+    expect(state.sameRead).toEqual([[2, 3]]);
+
+    expect(reviewPanelState(review([app, app]), three, "anthropic").sameRead).toEqual([[1, 2]]);
+    const unknown = reviewPanelState(review([app, { backend_id: "gone", model: "m", effort: null }]), three, "anthropic");
+    expect([unknown.harnesses, unknown.harnessOf]).toEqual([2, ["claude_code", null]]);
+  });
+
+  it("names an agent as the model picker does", () => {
+    const options = modelOptions(three, "Default model");
+    expect(agentDisplay(app, options, "App default")).toBe("App default");
+    expect(agentDisplay({ backend_id: "codex", model: "gpt-6", effort: null }, options, "x")).toBe("Codex · GPT-6");
+    expect(agentDisplay({ backend_id: "codex", model: null, effort: null }, options, "x")).toBe("Codex · Default model");
+    expect(agentDisplay({ backend_id: "gone", model: "m", effort: null }, options, "x")).toBe("gone / m");
+  });
+});
+
+describe("lead permission (D40)", () => {
+  it("accepts unset or full, nothing else", () => {
+    expect(leadPermissionOk("")).toBe(true);
+    expect(leadPermissionOk("full")).toBe(true);
+    for (const p of ["standard", "readonly", "review", "root"]) expect(leadPermissionOk(p), p).toBe(false);
+  });
+
+  it("puts core's refusal of another level at the lead's permission field", () => {
+    expect(issueTargets({ issue: "lead_permission_not_full", role: "lead" }, makeRecipe())).toEqual({
+      role: "lead",
+      fields: ["permission"],
+    });
   });
 });
 

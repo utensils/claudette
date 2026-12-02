@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   getFactory: vi.fn(),
   listFactoryTasks: vi.fn(),
   listFactoryRuns: vi.fn(),
-  listFactoryEvents: vi.fn(),
+  listFactoryTaskEvents: vi.fn(),
   reorderFactoryBacklog: vi.fn(),
   createFactoryTask: vi.fn(),
   updateFactoryTask: vi.fn(),
@@ -94,7 +94,7 @@ describe("FactoryBoard", () => {
     mocks.getFactory.mockResolvedValue(makeFactory("f1"));
     mocks.listFactoryTasks.mockResolvedValue([]);
     mocks.listFactoryRuns.mockResolvedValue([]);
-    mocks.listFactoryEvents.mockResolvedValue([]);
+    mocks.listFactoryTaskEvents.mockResolvedValue([]);
     mocks.reorderFactoryBacklog.mockResolvedValue(undefined);
     mocks.openUrl.mockResolvedValue(undefined);
     useAppStore.setState({
@@ -367,7 +367,7 @@ describe("FactoryBoard", () => {
         ],
       },
     });
-    mocks.listFactoryEvents.mockResolvedValue([
+    mocks.listFactoryTaskEvents.mockResolvedValue([
       { id: 1, factory_id: "f1", task_id: "a", run_id: null, kind: "decision", seq: 3, body: "Use a drawer", data: null, created_at: "2026-11-25T00:00:00Z" },
       { id: 2, factory_id: "f1", task_id: "z", run_id: null, kind: "decision", seq: 4, body: "Unrelated", data: null, created_at: "2026-11-25T00:00:00Z" },
       { id: 3, factory_id: "f1", task_id: "a", run_id: null, kind: "note", seq: null, body: "not a decision", data: null, created_at: "2026-11-25T00:00:00Z" },

@@ -49,7 +49,10 @@
     "timeout": "超时(分钟)",
     "timeout_placeholder": "默认",
     "timeout_hint": "留空则使用此类角色的默认值。",
-    "prompt": "提示词"
+    "prompt": "提示词",
+    "permission_lead": "完全访问",
+    "permission_lead_hint": "负责人始终以完全访问权限运行:它要创建工作树、启动其他代理并运行 git,更低的级别会让工厂停滞。",
+    "permission_lead_fix": "设为完全访问(当前:{{level}})"
   },
   "agent": {
     "model": "后端和模型",
@@ -62,7 +65,8 @@
     "label_numbered": "{{role}} 的智能体 {{n}}",
     "label_fallback": "{{role}} 的备用智能体 {{n}}",
     "label_merge": "{{role}} 的合并智能体",
-    "default_model": "默认模型"
+    "default_model": "默认模型",
+    "harness": "运行于 {{harness}}"
   },
   "prompt": {
     "source": "提示词来源",
@@ -158,5 +162,21 @@
     "customize": "自定义配方",
     "hide": "隐藏配方编辑器",
     "edited": "已为此工厂编辑配方,创建时将使用该配方。"
+  },
+  "harness": {
+    "claude_code": "Claude Code",
+    "codex_app_server": "Codex",
+    "antigravity_acp": "Antigravity",
+    "unknown": "未知的运行框架"
+  },
+  "panel": {
+    "add_each": "为每个代理运行框架添加一位评审者",
+    "add_each_hint": "为每个尚无评审者的代理运行框架添加一位评审者(使用该框架的主力模型),并补上合并步骤。已有的评审者保持不变。",
+    "blocked_one_harness": "只有一个可用的代理运行框架({{harness}}),因此没有第二种评审者可添加。请在设置中启用其他后端后再使用。",
+    "blocked_all_covered": "每个可用的代理运行框架在这里都已有评审者。",
+    "state": "{{reviewers}},分布在 {{harnesses}} 上;报告由 {{merge}} 合并",
+    "state_single": "{{reviewers}},分布在 {{harnesses}} 上",
+    "state_no_merge": "{{reviewers}},分布在 {{harnesses}} 上;尚无合并步骤来合并报告",
+    "same_read": "评审者 {{reviewers}} 使用相同的后端和模型,因此不是对变更的独立审阅。"
   }
 }

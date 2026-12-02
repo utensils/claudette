@@ -49,7 +49,10 @@
     "timeout": "Tempo limite (minutos)",
     "timeout_placeholder": "Padrão",
     "timeout_hint": "Deixe vazio para usar o padrão deste tipo de papel.",
-    "prompt": "Prompt"
+    "prompt": "Prompt",
+    "permission_lead": "Acesso total",
+    "permission_lead_hint": "O líder sempre é executado com acesso total: ele cria worktrees, inicia os outros agentes e executa git, então um nível menor travaria a fábrica.",
+    "permission_lead_fix": "Definir como acesso total (agora: {{level}})"
   },
   "agent": {
     "model": "Backend e modelo",
@@ -62,7 +65,8 @@
     "label_numbered": "Agente {{n}} de {{role}}",
     "label_fallback": "Agente reserva {{n}} de {{role}}",
     "label_merge": "Agente de união de {{role}}",
-    "default_model": "Modelo padrão"
+    "default_model": "Modelo padrão",
+    "harness": "Executa em {{harness}}"
   },
   "prompt": {
     "source": "Origem do prompt",
@@ -158,5 +162,21 @@
     "customize": "Personalizar a receita",
     "hide": "Ocultar o editor de receita",
     "edited": "A receita foi editada para esta fábrica e será usada quando você a criar."
+  },
+  "harness": {
+    "claude_code": "Claude Code",
+    "codex_app_server": "Codex",
+    "antigravity_acp": "Antigravity",
+    "unknown": "um harness desconhecido"
+  },
+  "panel": {
+    "add_each": "Adicionar um revisor para cada harness de agente",
+    "add_each_hint": "Adiciona um revisor para cada harness de agente que ainda não tem nenhum, com o modelo principal desse harness, e a etapa de mesclagem. Os revisores que já estão aqui são mantidos.",
+    "blocked_one_harness": "Só há um harness de agente disponível ({{harness}}), então não há um segundo tipo de revisor para adicionar. Ative outro backend nas Configurações para usar isto.",
+    "blocked_all_covered": "Todos os harness de agente disponíveis já têm um revisor aqui.",
+    "state": "{{reviewers}} em {{harnesses}}; os relatórios são consolidados por {{merge}}",
+    "state_single": "{{reviewers}} em {{harnesses}}",
+    "state_no_merge": "{{reviewers}} em {{harnesses}}; ainda não há etapa de mesclagem para consolidar os relatórios",
+    "same_read": "Os revisores {{reviewers}} usam o mesmo backend e modelo, então não são leituras independentes da alteração."
   }
 }

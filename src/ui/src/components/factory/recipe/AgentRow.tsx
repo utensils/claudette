@@ -22,6 +22,12 @@ interface AgentRowProps {
   label: string;
   /** `data-field` prefix, e.g. `review.agents.1`. */
   field: string;
+  /**
+   * A line saying which harness the agent runs on ("Runs on Codex"). The
+   * select's group heading is not visible once a model is chosen, so a
+   * review panel passes this to show at a glance that its reviewers differ.
+   */
+  harness?: string;
 }
 
 /**
@@ -31,7 +37,7 @@ interface AgentRowProps {
  * no longer lists stays selectable, marked unavailable, rather than being
  * dropped.
  */
-export function AgentRow({ agent, onChange, onRemove, registry, label, field }: AgentRowProps) {
+export function AgentRow({ agent, onChange, onRemove, registry, label, field, harness }: AgentRowProps) {
   const { t } = useTranslation("factoryRecipe");
   const id = useId();
   const options = useMemo(() => modelOptions(registry, t("agent.default_model")), [registry, t]);
@@ -74,6 +80,11 @@ export function AgentRow({ agent, onChange, onRemove, registry, label, field }: 
             </option>
           )}
         </select>
+        {harness && (
+          <p className={styles.hint} data-field={`${field}.harness`}>
+            {harness}
+          </p>
+        )}
       </div>
       <div className={styles.agentField}>
         <label className={styles.fieldLabel} htmlFor={`${id}-effort`}>
