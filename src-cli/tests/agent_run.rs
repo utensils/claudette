@@ -1001,6 +1001,47 @@ fn agent_run_codex_json_summaries_are_throttled_and_end_with_the_answer() {
 }
 
 #[test]
+fn agent_run_hung_update_does_not_hold_the_output_or_the_exit() {
+    let env = Env::new("hungupdate");
+    let log_path = env.log_path.clone();
+    env.serve(Box::new(move |method, _| match method {
+        "child_run.start" => Ok(json!({"id": RUN_ID, "log_path": log_path.to_string_lossy()})),
+        "child_run.update" => {
+            std::thread::sleep(Duration::from_secs(60));
+            Ok(json!({}))
+        }
+        _ => Ok(json!({})),
+    }));
+    let fixture = env.dir.join("claude.jsonl");
+    std::fs::write(&fixture, CLAUDE_FIXTURE).unwrap();
+    // The first summary goes out (and hangs) while the command still runs;
+    // the final one, after it changed, must then be skipped.
+    let script = format!(
+        "head -n 5 {f}; sleep 1.5; tail -n +6 {f}; exit 4",
+        f = fixture.display()
+    );
+    let started = Instant::now();
+    let out = env.run(true, &["agent", "run", "--", "sh", "-c", &script]);
+    let took = started.elapsed();
+    assert_eq!(out.stdout, CLAUDE_FIXTURE.as_bytes(), "stdout changed");
+    assert_eq!(out.status.code(), Some(4));
+    let finish = env.request("child_run.finish");
+    assert_eq!(finish.params["exit_code"], 4);
+    let updates = env
+        .methods()
+        .iter()
+        .filter(|m| *m == "child_run.update")
+        .count();
+    assert_eq!(updates, 1, "{:?}", env.methods());
+    // ~1.5 s of work, the in-flight update's 3 s bound, then finish: one
+    // more 3 s bound here would mean the final update waited on a hung GUI.
+    assert!(
+        took < Duration::from_secs(7),
+        "launcher waited on updates: {took:?}"
+    );
+}
+
+#[test]
 fn agent_run_plain_text_output_sends_no_summaries() {
     let env = Env::new("sumtext");
     env.serve_accepting();
