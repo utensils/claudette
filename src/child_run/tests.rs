@@ -335,9 +335,88 @@ fn child_run_reconcile_marks_abandoned_runs_lost() {
         status(&finished.id, &f.session_b),
         ChildRunStatus::Completed
     );
-    // A late finish for a lost run is an idempotent no-op.
-    assert_eq!(f.finish(&f.session_a, &dead.id, "completed").unwrap(), None);
-    assert_eq!(status(&dead.id, &f.session_a), ChildRunStatus::Lost);
+    // `lost` was an inference: the launcher's own late finish wins
+    // (`child_run_late_finish_corrects_a_lost_run`).
+    assert!(
+        f.finish(&f.session_a, &dead.id, "completed")
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(status(&dead.id, &f.session_a), ChildRunStatus::Completed);
+}
+
+#[test]
+fn child_run_late_finish_corrects_a_lost_run() {
+    let f = Fixture::new();
+    for final_status in [
+        ChildRunStatus::Completed,
+        ChildRunStatus::Failed,
+        ChildRunStatus::Stopped,
+    ] {
+        let run = f.start(&f.session_a);
+        let lost = f.db.mark_child_run_lost(&run.id).unwrap().unwrap();
+        assert_eq!(lost.status, ChildRunStatus::Lost);
+
+        // Another chat's credential still can't see it.
+        let foreign = f.host().finish(&FinishParams {
+            child_auth: f.auth(&f.session_b),
+            id: run.id.clone(),
+            status: final_status.as_str().into(),
+            exit_code: Some(3),
+        });
+        assert_eq!(foreign, Err(ERR_UNKNOWN_RUN.to_string()));
+
+        let done = f
+            .host()
+            .finish(&FinishParams {
+                child_auth: f.auth(&f.session_a),
+                id: run.id.clone(),
+                status: final_status.as_str().into(),
+                exit_code: Some(3),
+            })
+            .unwrap()
+            .expect("a lost run takes the launcher's status, and is emitted");
+        assert_eq!(done.status, final_status);
+        assert_eq!(done.exit_code, Some(3));
+        assert!(done.finished_at.is_some());
+        assert!(done.updated_at >= lost.updated_at);
+
+        // Once the launcher has reported, the row is final for good: no
+        // second finish, no lost marking, no reopening.
+        assert_eq!(f.finish(&f.session_a, &run.id, "failed").unwrap(), None);
+        assert_eq!(f.db.mark_child_run_lost(&run.id).unwrap(), None);
+        assert_eq!(
+            f.db.get_child_run_in_session(&f.session_a, &run.id)
+                .unwrap()
+                .unwrap(),
+            done
+        );
+    }
+    // `lost` itself is still not a status a launcher may send.
+    let run = f.start(&f.session_a);
+    assert!(f.finish(&f.session_a, &run.id, "lost").is_err());
+
+    // A run lost because an earlier app run ended stays lost: its launcher's
+    // credential died with that app run, so a report now can't be its own.
+    let earlier = f.start(&f.session_a);
+    f.db.conn()
+        .execute(
+            "UPDATE child_runs SET observer_id='earlier-app-run' WHERE id=?1",
+            [&earlier.id],
+        )
+        .unwrap();
+    f.db.mark_child_run_lost(&earlier.id).unwrap().unwrap();
+    assert_eq!(
+        f.finish(&f.session_a, &earlier.id, "completed").unwrap(),
+        None
+    );
+    assert_eq!(
+        f.db.get_child_run_in_session(&f.session_a, &earlier.id)
+            .unwrap()
+            .unwrap()
+            .status,
+        ChildRunStatus::Lost
+    );
 }
 
 #[test]

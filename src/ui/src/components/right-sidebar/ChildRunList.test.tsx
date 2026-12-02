@@ -114,10 +114,28 @@ describe("ChildRunList", () => {
     const root = render(<ChildRunList />);
     const stop = [...container.querySelectorAll("button")].find((b) => b.textContent === "Stop");
     await act(async () => stop?.click());
-    expect(requestChildRunStop).toHaveBeenCalledWith("r1");
+    expect(requestChildRunStop).toHaveBeenCalledWith("r1", "chat");
     act(() => useAppStore.getState().mergeChildRunRows(null, [makeRun({ stop_requested: true, updated_at: new Date(Date.now() + 1000).toISOString() })]));
     const button = [...container.querySelectorAll("button")].find((b) => b.textContent === "Stopping…");
     expect(button?.disabled).toBe(true);
+    act(() => root.unmount());
+  });
+
+  it("shows a remote run without a log path and stops it through its chat", async () => {
+    requestChildRunStop.mockResolvedValue(null);
+    const { log_path: _omitted, ...remote } = makeRun({ command: "codex" });
+    useAppStore.setState({
+      workspaces: [{ id: "ws", remote_connection_id: "conn-1" } as never],
+      childRuns: { [subagentSessionKey("conn-1", "chat")]: [remote] },
+    });
+    const root = render(<ChildRunList />);
+    const text = container.textContent ?? "";
+    expect(text).toContain("codex review");
+    expect(text).not.toContain("child-runs");
+    expect(container.querySelector('[aria-label="Copy log path"]')).toBeNull();
+    const stop = [...container.querySelectorAll("button")].find((b) => b.textContent === "Stop");
+    await act(async () => stop?.click());
+    expect(requestChildRunStop).toHaveBeenCalledWith("r1", "chat");
     act(() => root.unmount());
   });
 
