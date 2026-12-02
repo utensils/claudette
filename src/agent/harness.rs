@@ -78,6 +78,8 @@ pub struct PersistentSessionStart<'a> {
     pub settings: &'a AgentSettings,
     pub workspace_env: Option<&'a WorkspaceEnv>,
     pub resolved_env: Option<&'a ResolvedEnv>,
+    /// Chat identity for `claudette agent run`; `None` clears inherited vars.
+    pub agent_identity: Option<&'a crate::child_run::AgentIdentity>,
 }
 
 /// Adapter for the existing Claude Code stream-json process protocol.
@@ -99,6 +101,7 @@ impl ClaudeCodeHarness {
             params.settings,
             params.workspace_env,
             params.resolved_env,
+            params.agent_identity,
         )
         .await
     }
