@@ -49,7 +49,10 @@
     "timeout": "Délai (minutes)",
     "timeout_placeholder": "Par défaut",
     "timeout_hint": "Laissez vide pour le délai par défaut de ce type de rôle.",
-    "prompt": "Prompt"
+    "prompt": "Prompt",
+    "permission_lead": "Accès complet",
+    "permission_lead_hint": "Le lead s'exécute toujours avec un accès complet : il crée des worktrees, lance les autres agents et exécute git ; un niveau inférieur bloquerait la fabrique.",
+    "permission_lead_fix": "Passer en accès complet (actuellement : {{level}})"
   },
   "agent": {
     "model": "Backend et modèle",
@@ -62,7 +65,8 @@
     "label_numbered": "Agent {{n}} de {{role}}",
     "label_fallback": "Agent de secours {{n}} de {{role}}",
     "label_merge": "Agent de fusion de {{role}}",
-    "default_model": "Modèle par défaut"
+    "default_model": "Modèle par défaut",
+    "harness": "S'exécute sur {{harness}}"
   },
   "prompt": {
     "source": "Source du prompt",
@@ -158,5 +162,21 @@
     "customize": "Personnaliser la recette",
     "hide": "Masquer l'éditeur de recette",
     "edited": "La recette est modifiée pour cette fabrique et sera utilisée à sa création."
+  },
+  "harness": {
+    "claude_code": "Claude Code",
+    "codex_app_server": "Codex",
+    "antigravity_acp": "Antigravity",
+    "unknown": "un harness inconnu"
+  },
+  "panel": {
+    "add_each": "Ajouter un relecteur pour chaque harness d'agent",
+    "add_each_hint": "Ajoute un relecteur pour chaque harness d'agent qui n'en a pas encore, avec le modèle principal de ce harness, ainsi que l'étape de fusion. Les relecteurs déjà présents sont conservés.",
+    "blocked_one_harness": "Un seul harness d'agent est disponible ({{harness}}) ; il n'y a donc pas de second type de relecteur à ajouter. Activez un autre backend dans les Réglages pour utiliser cette action.",
+    "blocked_all_covered": "Chaque harness d'agent disponible a déjà un relecteur ici.",
+    "state": "{{reviewers}} sur {{harnesses}} ; leurs rapports sont consolidés par {{merge}}",
+    "state_single": "{{reviewers}} sur {{harnesses}}",
+    "state_no_merge": "{{reviewers}} sur {{harnesses}} ; pas encore d'étape de fusion pour consolider leurs rapports",
+    "same_read": "Les relecteurs {{reviewers}} utilisent le même backend et le même modèle : ce ne sont pas des lectures indépendantes du changement."
   }
 }

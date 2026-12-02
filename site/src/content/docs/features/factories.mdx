@@ -48,7 +48,7 @@ Repositories that declare required workspace inputs cannot host a factory yet: c
 
 Selecting a factory's lead workspace opens its **board**. The header has four tabs: **Board** (the default), **Tracks** and **Dashboard** (see [Tracks](#tracks) and [Dashboard](#dashboard)), and **Lead chat**, which is the ordinary chat with the lead. Use the Left and Right arrow keys to move between tabs. Switching tabs keeps the chat running, and a tab you have opened keeps its place (zoom, scroll, open panels) while you look at another; the choice is not remembered after a restart. A worker's workspace keeps its normal view, with a one-line breadcrumb above the chat (`factory › task`); the factory name takes you back to the board.
 
-**Header.** The factory's name and status (active, paused, completed, archived), how many agents are running, tasks done out of total, spend, and worker capacity (running workers out of the limit). Spend shows a dash while the total is zero, and "est." when part of it is an estimate. **Pause** stops new work from starting and **Resume** lets it start again. When new work is not starting, a line under the header says why: the factory is not active, every worker slot is in use, or the budget has been reached.
+**Header.** The factory's name and status (active, paused, completed, archived), how many agents are running (the lead is not counted, so a factory with only its lead working says **No agents running**), tasks done out of total, spend, and worker capacity (running workers out of the limit). Spend shows a dash while the total is zero, and "est." when part of it is an estimate. **Pause** stops new work from starting and **Resume** lets it start again. When new work is not starting, a line under the header says why: the factory is not active, every worker slot is in use, or the budget has been reached.
 
 **Owner actions.** Things only you can do, such as approving a pull request or deciding something, stay pinned above the columns. Each has a **Done** button and an optional note. The strip is hidden when nothing is open.
 
@@ -56,7 +56,10 @@ Selecting a factory's lead workspace opens its **board**. The header has four ta
 
 - **Cards do not move between columns.** The lead moves them. You decide the order of the backlog: drag a backlog card, or focus its title and press Alt+Up or Alt+Down, or use the arrow buttons on the card.
 - **New task** in the Backlog column opens a short form: title, spec, acceptance criteria (one per line) and risk. A completed or archived factory takes no new tasks, so its board has no **New task**.
-- **Details.** Click a card to open a side panel with the spec, acceptance criteria, what is out of scope, dependencies, hot files, each run's outcome with the summary from its report, and the decisions that touch the task (read for that task alone, so they stay listed however long the factory's log grows). Backlog tasks can be edited there; tasks in other stages are read-only. A finished task stays openable after its workspace is archived. Press Escape to close the panel.
+- **Details.** Click a card to open a side panel with the spec, acceptance criteria, what is out of scope, dependencies, hot files, the run history, and the decisions that touch the task. Backlog tasks can be edited there; tasks in other stages are read-only. A finished task stays openable after its workspace is archived. Press Escape to close the panel.
+  - **Run history.** Each run shows who ran it, how it ended and the summary from its report. **Report details** under the summary is collapsed until you open it. For a worker it lists the checks it ran with each result, what it could not verify, and the decisions it took. For a reviewer it lists the blocking findings (priority, category, `path:line`, the scenario and the fix), nits, and the risks it checked.
+  - **Review rounds.** A review with several reviewers is one entry: the consolidated result first, then each reviewer's own run and report under it. A consolidated finding says who raised it, for example "Raised by 2 of 3", counted against the whole panel, including a reviewer that failed. **Dropped** lists the findings the consolidation left out, each with the reviewer's original finding and the reason it was dropped. A reviewer that failed or never started is still listed.
+  - **Decisions.** The list updates while the panel is open, so a decision the lead records for the task appears without reopening it. They are read for that task alone, so they stay listed however long the factory's log grows.
 - **Empty and error states.** A new factory with no tasks says so and still offers **New task**. If the board cannot be loaded, the error is shown with a **Retry** button.
 
 ### Tasks and stages
@@ -266,10 +269,10 @@ At the top is **Guidance for the lead**, standing advice the lead reads along wi
 |-------|--------------|
 | Name | The label shown on the board and in the sidebar. The role's id is fixed once the role exists. |
 | Use when | One sentence the lead reads to decide whether to pick this role. The lead role has none. |
-| Agents | Which backend and model does the work, and its effort. The choices are the models the chat composer's model picker offers, including the backends you have enabled, and **App default** uses the app's default backend and model. A role other than a review role has exactly one agent. A review role can have several; they all review the same change. |
+| Agents | Which backend and model does the work, and its effort. The choices are the models the chat composer's model picker offers, including the backends you have enabled, and **App default** uses the app's default backend and model. A role other than a review role has exactly one agent. A review role can have several; they all review the same change (see [A review panel in one step](#a-review-panel-in-one-step)). |
 | Fallback agents | Tried in order when the agent above is not available. |
 | Merge step | Only for review roles. With more than one reviewer, a merge agent and a merge prompt combine their reviews into the one report the lead sees. Several reviewers without a merge step is a problem the editor reports. |
-| Permission level | **Read-only**, **Standard** or **Full**, or the default for the kind of role. A review role is fixed at **Review** (see [Review permission](#review-permission)). |
+| Permission level | **Read-only**, **Standard** or **Full**, or the default for the kind of role. A review role is fixed at **Review** (see [Review permission](#review-permission)). The lead is fixed at **Full access**: it creates worktrees, starts the other agents and runs git, and a recipe that gives it another level is refused. If a stored recipe has the lead at another level, the editor shows the problem with a **Set to Full access** button. |
 | Timeout | Minutes before a run is stopped as timed out. Leave it empty for the default. |
 | Prompt | Where the brief comes from: the role's built-in default, a named built-in brief, a skill, a slash command, or text you write. **Append** adds text after it; `builtin:name` appends a built-in brief. |
 
@@ -287,6 +290,17 @@ Under **Templates and sharing**:
 - **Apply** puts a template into the editor, and **Reset to default** puts in the built-in recipe. Neither changes the factory until you save.
 - **Copy as .claudette.json** copies the recipe as the `factory` key of a `.claudette.json`, ready to commit so every new factory in the project starts from it. See [Per-repo settings](/claudette/features/per-repo-settings/#factory). From the command line, `claudette factory settings --recipe-file` sets a factory's recipe from a JSON file.
 - The editor says where the recipe came from when it still matches what a new factory in the project would get.
+
+#### A review panel in one step
+
+In a review role, **Add a reviewer for each agent harness** fills the role with one reviewer per agent harness your enabled backends offer (Claude Code, Codex, Antigravity), so the same change is read by different agents. It works like this:
+
+- Several backends can run on one harness; every backend that runs through Claude Code counts as Claude Code. The harness gets one reviewer, on the first current model the model picker lists for it.
+- Reviewers already in the role are kept as they are, and a harness that already has a reviewer gets no second one. An **App default** reviewer counts for the harness of the app's default backend.
+- The merge step is added if the role has none. Pick its agent and prompt as for any merge step.
+- With only one harness available the button is disabled and says so; enable another backend in Settings to use it.
+
+Each reviewer row says which harness it runs on. Under the list, one line sums up the panel, for example "3 reviewers on 3 harnesses; their reports are consolidated by Claude Code · Opus 5.5". If two reviewers use the same backend and model, a hint says they are not independent reads of the change; it does not block saving.
 
 ## Tracks
 

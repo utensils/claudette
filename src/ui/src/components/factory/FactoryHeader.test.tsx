@@ -61,6 +61,7 @@ async function render(snapshot?: FactoryStatusSnapshot, u?: FactoryUsage, tab: F
 }
 
 const stats = () => container.querySelector("ul")?.textContent ?? "";
+const stat = (name: string) => container.querySelector(`[data-stat="${name}"]`)?.textContent ?? "";
 
 describe("FactoryHeader", () => {
   beforeEach(() => {
@@ -88,11 +89,20 @@ describe("FactoryHeader", () => {
     snap.spend.max_workers = 4;
     await render(snap);
 
+    // One worker runs; the lead's own run is not an agent running. The exact
+    // text, so the count cannot pass on the "2 / 4" beside it.
+    expect(stat("agents")).toBe('1 header.agents_running{"count":1}');
     const text = stats();
-    expect(text).toContain("2");
     expect(text).toContain("2 / 4");
     expect(text).toContain("1 / 4");
     expect(text).toContain("header.spend_none");
+  });
+
+  it("shows an idle state, not a count, when the lead is the only unsettled run", async () => {
+    await render(
+      makeSnapshot({}, { active_runs: [makeRunSummary("lead", null, { role: "lead", role_kind: "lead" })] }),
+    );
+    expect(stat("agents")).toBe("header.agents_idle");
   });
 
   it("marks spend estimated when any part of it is, and plain when none is", async () => {

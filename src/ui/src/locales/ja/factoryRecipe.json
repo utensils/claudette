@@ -49,7 +49,10 @@
     "timeout": "タイムアウト(分)",
     "timeout_placeholder": "既定",
     "timeout_hint": "空欄にすると、この種類のロールの既定値になります。",
-    "prompt": "プロンプト"
+    "prompt": "プロンプト",
+    "permission_lead": "フルアクセス",
+    "permission_lead_hint": "リードは常にフルアクセスで実行されます。ワークツリーの作成、他のエージェントの起動、git の実行を行うため、これより低いレベルではファクトリーが止まります。",
+    "permission_lead_fix": "フルアクセスに設定 (現在: {{level}})"
   },
   "agent": {
     "model": "バックエンドとモデル",
@@ -62,7 +65,8 @@
     "label_numbered": "{{role}} のエージェント {{n}}",
     "label_fallback": "{{role}} の予備エージェント {{n}}",
     "label_merge": "{{role}} の統合エージェント",
-    "default_model": "既定のモデル"
+    "default_model": "既定のモデル",
+    "harness": "{{harness}} で実行"
   },
   "prompt": {
     "source": "プロンプトの取得元",
@@ -158,5 +162,21 @@
     "customize": "レシピをカスタマイズ",
     "hide": "レシピエディターを隠す",
     "edited": "このファクトリー用にレシピを編集しました。作成時にこのレシピが使われます。"
+  },
+  "harness": {
+    "claude_code": "Claude Code",
+    "codex_app_server": "Codex",
+    "antigravity_acp": "Antigravity",
+    "unknown": "不明なハーネス"
+  },
+  "panel": {
+    "add_each": "エージェントハーネスごとにレビュアーを追加",
+    "add_each_hint": "まだレビュアーのいないエージェントハーネスごとに、そのハーネスの主要モデルでレビュアーを 1 人追加し、統合ステップも用意します。既にいるレビュアーはそのまま残ります。",
+    "blocked_one_harness": "利用できるエージェントハーネスが 1 つ ({{harness}}) だけなので、追加できる別の種類のレビュアーがありません。使うには、設定で別のバックエンドを有効にしてください。",
+    "blocked_all_covered": "利用できるすべてのエージェントハーネスに、既にレビュアーがいます。",
+    "state": "{{harnesses}}に{{reviewers}}。レポートは {{merge}} が統合します",
+    "state_single": "{{harnesses}}に{{reviewers}}",
+    "state_no_merge": "{{harnesses}}に{{reviewers}}。レポートを統合する統合ステップがまだありません",
+    "same_read": "レビュアー {{reviewers}} は同じバックエンドとモデルを使っているため、変更を独立に読んだことにはなりません。"
   }
 }

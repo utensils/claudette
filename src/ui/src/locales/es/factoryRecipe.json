@@ -49,7 +49,10 @@
     "timeout": "Tiempo límite (minutos)",
     "timeout_placeholder": "Predeterminado",
     "timeout_hint": "Déjalo vacío para usar el valor predeterminado de este tipo de rol.",
-    "prompt": "Prompt"
+    "prompt": "Prompt",
+    "permission_lead": "Acceso total",
+    "permission_lead_hint": "El líder siempre se ejecuta con acceso total: crea worktrees, inicia a los demás agentes y ejecuta git, así que un nivel inferior detendría la fábrica.",
+    "permission_lead_fix": "Cambiar a acceso total (ahora: {{level}})"
   },
   "agent": {
     "model": "Backend y modelo",
@@ -62,7 +65,8 @@
     "label_numbered": "Agente {{n}} de {{role}}",
     "label_fallback": "Agente de respaldo {{n}} de {{role}}",
     "label_merge": "Agente de unión de {{role}}",
-    "default_model": "Modelo predeterminado"
+    "default_model": "Modelo predeterminado",
+    "harness": "Se ejecuta en {{harness}}"
   },
   "prompt": {
     "source": "Origen del prompt",
@@ -158,5 +162,21 @@
     "customize": "Personalizar la receta",
     "hide": "Ocultar el editor de recetas",
     "edited": "La receta se ha editado para esta fábrica y se usará al crearla."
+  },
+  "harness": {
+    "claude_code": "Claude Code",
+    "codex_app_server": "Codex",
+    "antigravity_acp": "Antigravity",
+    "unknown": "un harness desconocido"
+  },
+  "panel": {
+    "add_each": "Añadir un revisor por cada harness de agente",
+    "add_each_hint": "Añade un revisor por cada harness de agente que aún no tenga ninguno, con el modelo principal de ese harness, y el paso de fusión. Los revisores que ya están se conservan.",
+    "blocked_one_harness": "Solo hay un harness de agente disponible ({{harness}}), así que no hay un segundo tipo de revisor que añadir. Activa otro backend en Ajustes para usar esto.",
+    "blocked_all_covered": "Todos los harness de agente disponibles ya tienen un revisor aquí.",
+    "state": "{{reviewers}} en {{harnesses}}; {{merge}} consolida sus informes",
+    "state_single": "{{reviewers}} en {{harnesses}}",
+    "state_no_merge": "{{reviewers}} en {{harnesses}}; aún no hay paso de fusión que consolide sus informes",
+    "same_read": "Los revisores {{reviewers}} usan el mismo backend y modelo, así que no son lecturas independientes del cambio."
   }
 }

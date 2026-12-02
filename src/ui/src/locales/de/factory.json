@@ -48,7 +48,8 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}} gesch.",
     "capacity": "Worker",
-    "wakes_held": "Lead von dir gestoppt; Weckrufe angehalten, bis du dem Lead schreibst oder fortsetzt."
+    "wakes_held": "Lead von dir gestoppt; Weckrufe angehalten, bis du dem Lead schreibst oder fortsetzt.",
+    "agents_idle": "Keine Agenten aktiv"
   },
   "blocked": {
     "not_active": "Neue Arbeit startet nicht: Die Fabrik ist {{status}}.",
@@ -190,7 +191,8 @@
     "error_budget": "Das Budget muss eine Zahl über 0 sein.",
     "error_no_project": "Wähle ein Projekt.",
     "submit": "Fabrik erstellen",
-    "creating": "Wird erstellt…"
+    "creating": "Wird erstellt…",
+    "issue_lead_permission_not_full": "Rolle {{role}}: Der Lead läuft immer mit Vollzugriff."
   },
   "duration": {
     "h_m": "{{h}} Std. {{m}} Min.",
@@ -314,5 +316,52 @@
     "send": "Senden",
     "changes_requested": "Du hast Änderungen angefordert: {{note}}",
     "you_asked_for_changes": "Von dir angeforderte Änderungen"
+  },
+  "report": {
+    "details_worker": "Berichtsdetails · Prüfungen ({{checks}})",
+    "details_review": "Berichtsdetails · Blockierend ({{blocking}}) · Kleinigkeiten ({{nits}})",
+    "checks": "Prüfungen ({{n}})",
+    "check_passed": "bestanden",
+    "check_failed": "fehlgeschlagen",
+    "unverified": "Nicht überprüft ({{n}})",
+    "decisions": "Getroffene Entscheidungen ({{n}})",
+    "blocking": "Blockierende Befunde ({{n}})",
+    "nits": "Kleinigkeiten ({{n}})",
+    "risks": "Geprüfte Risiken ({{n}})",
+    "scenario": "Szenario:",
+    "fix": "Behebung:",
+    "priority": "Priorität {{priority}}",
+    "raised_by_of": "Gemeldet von {{n}} von {{total}}: {{labels}}",
+    "raised_by": "Gemeldet von {{n}}: {{labels}}",
+    "sources": "Aus den Befunden",
+    "dropped": "Verworfen ({{n}})",
+    "dropped_hint": "Befunde, die die Zusammenführung ausgelassen hat, jeweils mit Begründung. Sie bleiben dokumentiert.",
+    "dropped_reason": "Grund:"
+  },
+  "round": {
+    "title": "Review-Runde",
+    "reviewers_one": "{{count}} Reviewer",
+    "reviewers_other": "{{count}} Reviewer",
+    "state_pending": "Die Reviewer arbeiten noch",
+    "state_merging": "Die Berichte werden zusammengeführt",
+    "state_merged": "Zusammengeführt",
+    "state_merge_failed": "Zusammenführung nicht abgeschlossen; es gelten die Berichte der Reviewer",
+    "state_single": "Ein Reviewer hat berichtet; sein Bericht ist das Ergebnis",
+    "state_failed": "Kein Reviewer hat berichtet",
+    "state_merge_refused": "Nicht zusammengeführt: {{reason}}",
+    "state_abandoned": "Nicht gestartet: {{reason}}",
+    "consolidated": "Zusammengeführtes Ergebnis",
+    "members": "Berichte der Reviewer",
+    "member_label": "Reviewer {{label}}",
+    "fallback_for": "Ersatz für {{label}}",
+    "member_result": "Ergebnis der Runde",
+    "member_not_started": "Nicht gestartet: {{reason}}",
+    "reason_unknown": "kein Grund vermerkt"
+  },
+  "panel": {
+    "reviewers_one": "{{count}} Reviewer",
+    "reviewers_other": "{{count}} Reviewer",
+    "harnesses_one": "{{count}} Harness",
+    "harnesses_other": "{{count}} Harnesses"
   }
 }

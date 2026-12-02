@@ -211,6 +211,102 @@ describe("RecipeEditor", () => {
       expect(roleOf(seen.recipe, "review").agents.map((a) => a.model)).toEqual(["sonnet", null]);
     });
 
+    describe("review panel in one step", () => {
+      const antigravity = () => codex({ id: "agy", label: "Antigravity", kind: "antigravity", discovered_models: [{ id: "gem", label: "Gem", context_window_tokens: 1_000_000, discovered: true }] });
+      const threeHarnesses = () =>
+        useAppStore.setState({
+          agentBackends: [codex(), antigravity()],
+          alternativeBackendsEnabled: true,
+          codexEnabled: true,
+          defaultAgentBackendId: "anthropic",
+        });
+
+      it("adds a reviewer for each agent harness and the merge step, and says what the panel is", async () => {
+        threeHarnesses();
+        await mount();
+        expect(mustField("review.agents.state", container).textContent).toBe("1 reviewer on 1 harness");
+        expect(mustField("review.agents.0.harness", container).textContent).toBe("Runs on Claude Code");
+
+        await click(mustField("review.agents.add_each", container));
+        await settle();
+
+        const review = roleOf(seen.recipe, "review");
+        // The app-default reviewer already there is kept and covers Claude Code.
+        expect(review.agents).toEqual([
+          { backend_id: null, model: null, effort: null },
+          { backend_id: "codex", model: "gpt-x", effort: null },
+          { backend_id: "agy", model: "gem", effort: null },
+        ]);
+        expect(review.merge).not.toBeNull();
+        expect([0, 1, 2].map((i) => mustField(`review.agents.${i}.harness`, container).textContent)).toEqual([
+          "Runs on Claude Code",
+          "Runs on Codex",
+          "Runs on Antigravity",
+        ]);
+        expect(mustField("review.agents.state", container).textContent).toBe(
+          "3 reviewers on 3 harnesses; their reports are consolidated by App default",
+        );
+        expect(field("review.agents.same_read", container)).toBeNull();
+        // The result is a recipe the backend accepts as is.
+        expect(seen.live?.issues).toEqual([]);
+        // Nothing left to add: the action says so instead of adding duplicates.
+        const again = mustField<HTMLButtonElement>("review.agents.add_each", container);
+        expect(again.disabled).toBe(true);
+        expect(mustField("review.agents.add_each_hint", container).textContent).toContain("already has a reviewer");
+        expect(again.getAttribute("aria-describedby")).toBe(mustField("review.agents.add_each_hint", container).id);
+      });
+
+      it("names the merge agent in the state line once one is picked", async () => {
+        threeHarnesses();
+        await mount();
+        await click(mustField("review.agents.add_each", container));
+        await setSelect(mustField<HTMLSelectElement>("review.merge.agent.model", container), "anthropic::opus");
+        expect(mustField("review.agents.state", container).textContent).toContain("consolidated by Claude Code · Opus 5.5");
+      });
+
+      it("is disabled, with the reason, when only one harness is available", async () => {
+        await mount();
+        const button = mustField<HTMLButtonElement>("review.agents.add_each", container);
+        expect(button.disabled).toBe(true);
+        expect(mustField("review.agents.add_each_hint", container).textContent).toContain(
+          "Only one agent harness is available (Claude Code)",
+        );
+        await click(button);
+        expect(roleOf(seen.recipe, "review").agents).toHaveLength(1);
+      });
+
+      it("hints, without blocking, that two reviewers on the same backend and model are not independent", async () => {
+        const recipe = makeRecipe();
+        const same = { backend_id: "anthropic", model: "opus", effort: null };
+        Object.assign(roleOf(recipe, "review"), {
+          agents: [same, { ...same, effort: "high" }, { backend_id: "anthropic", model: "sonnet", effort: null }],
+          merge: { agent: { backend_id: null, model: null, effort: null }, prompt: { skill: null, command: null, inline: null, builtin: null, append: null } },
+        });
+        await mount(recipe);
+        const hint = mustField("review.agents.same_read", container);
+        expect(hint.textContent).toBe(
+          "Reviewers 1, 2 use the same backend and model, so they are not independent reads of the change.",
+        );
+        expect(hint.getAttribute("role")).toBeNull();
+        expect(seen.live?.ok).toBe(true);
+        expect(mustField("review.agents.state", container).textContent).toContain("3 reviewers on 1 harness;");
+      });
+
+      it("says when several reviewers have no merge step yet", async () => {
+        await mount();
+        await click(mustField("review.agents.add", container));
+        expect(mustField("review.agents.state", container).textContent).toBe(
+          "2 reviewers on 1 harness; no merge step yet to consolidate their reports",
+        );
+      });
+
+      it("shows no harness line on roles that are not a review panel", async () => {
+        await mount();
+        expect(field("implement-routine.agents.0.harness", container)).toBeNull();
+        expect(field("implement-routine.agents.add_each", container)).toBeNull();
+      });
+    });
+
     it("adds and removes fallback agents", async () => {
       await mount();
       await click(mustField("implement-routine.fallback.add", container));
@@ -319,6 +415,41 @@ describe("RecipeEditor", () => {
       expect(container.textContent).toContain("Reviewers always run at the review level");
       await setText(mustField<HTMLInputElement>("review.timeout", container), "15");
       expect(roleOf(seen.recipe, "review").permission).toBe("");
+    });
+
+    it("shows the lead's level as fixed at full access, with the reason and no select (D40)", async () => {
+      await mount();
+      const fixed = mustField("lead.permission", container);
+      expect(fixed.tagName).not.toBe("SELECT");
+      expect(fixed.textContent).toBe("Full access");
+      expect(fixed.parentElement?.textContent).toContain("The lead always runs with full access");
+      expect(field("lead.permission.fix", container)).toBeNull();
+      expect(roleOf(seen.recipe, "lead").permission).toBe("full");
+    });
+
+    it("a lead stored at another level shows the backend's refusal and one click sets it to full", async () => {
+      const recipe = makeRecipe();
+      roleOf(recipe, "lead").permission = "standard";
+      await mount(recipe);
+      const block = () => mustField("lead.permission", container).parentElement!;
+      expect(block().textContent).toContain("Role lead is the lead, which always runs with full access.");
+      expect(seen.live?.ok).toBe(false);
+
+      await click(mustField("lead.permission.fix", container));
+      await settle();
+      expect(roleOf(seen.recipe, "lead").permission).toBe("full");
+      expect(block().querySelector('[role="alert"]')).toBeNull();
+      expect(field("lead.permission.fix", container)).toBeNull();
+      expect(seen.live?.ok).toBe(true);
+    });
+
+    it("leaves a lead with no level set as it is: unset already means full", async () => {
+      const recipe = makeRecipe();
+      roleOf(recipe, "lead").permission = "";
+      await mount(recipe);
+      expect(mustField("lead.permission", container).textContent).toBe("Full access");
+      expect(field("lead.permission.fix", container)).toBeNull();
+      expect(roleOf(seen.recipe, "lead").permission).toBe("");
     });
 
     it("adds roles with unique ids, removes them, and keeps the lead", async () => {
@@ -477,7 +608,16 @@ describe("RecipeEditor", () => {
   });
 
   it("refuses edits when read-only", async () => {
-    await mount(makeRecipe(), true);
-    expect(container.querySelector("fieldset")!.disabled).toBe(true);
+    const recipe = makeRecipe();
+    roleOf(recipe, "lead").permission = "standard";
+    useAppStore.setState({ agentBackends: [codex()], alternativeBackendsEnabled: true, codexEnabled: true });
+    await mount(recipe, true);
+    const fieldset = container.querySelector("fieldset")!;
+    expect(fieldset.disabled).toBe(true);
+    // The one-step actions sit inside the disabled fieldset, which is what stops a
+    // read-only recipe being changed through them (the browser disables its controls).
+    for (const name of ["review.agents.add_each", "lead.permission.fix"]) {
+      expect(fieldset.contains(mustField(name, container)), name).toBe(true);
+    }
   });
 });

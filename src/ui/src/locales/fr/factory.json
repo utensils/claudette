@@ -48,7 +48,8 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}} est.",
     "capacity": "workers",
-    "wakes_held": "Lead arrêté par vous ; réveils suspendus jusqu'à ce que vous lui écriviez ou repreniez."
+    "wakes_held": "Lead arrêté par vous ; réveils suspendus jusqu'à ce que vous lui écriviez ou repreniez.",
+    "agents_idle": "Aucun agent en cours"
   },
   "blocked": {
     "not_active": "Le nouveau travail ne démarre pas : la fabrique est {{status}}.",
@@ -190,7 +191,8 @@
     "error_budget": "Le budget doit être un nombre supérieur à 0.",
     "error_no_project": "Choisissez un projet.",
     "submit": "Créer la fabrique",
-    "creating": "Création…"
+    "creating": "Création…",
+    "issue_lead_permission_not_full": "Rôle {{role}} : le lead s'exécute toujours avec un accès complet."
   },
   "duration": {
     "h_m": "{{h}} h {{m}} min",
@@ -314,5 +316,52 @@
     "send": "Envoyer",
     "changes_requested": "Vous avez demandé des modifications : {{note}}",
     "you_asked_for_changes": "Modifications demandées par vous"
+  },
+  "report": {
+    "details_worker": "Détails du rapport · Vérifications ({{checks}})",
+    "details_review": "Détails du rapport · Bloquants ({{blocking}}) · Détails mineurs ({{nits}})",
+    "checks": "Vérifications ({{n}})",
+    "check_passed": "réussie",
+    "check_failed": "échouée",
+    "unverified": "Non vérifié ({{n}})",
+    "decisions": "Décisions prises ({{n}})",
+    "blocking": "Constats bloquants ({{n}})",
+    "nits": "Détails mineurs ({{n}})",
+    "risks": "Risques vérifiés ({{n}})",
+    "scenario": "Scénario :",
+    "fix": "Correction :",
+    "priority": "Priorité {{priority}}",
+    "raised_by_of": "Signalé par {{n}} sur {{total}} : {{labels}}",
+    "raised_by": "Signalé par {{n}} : {{labels}}",
+    "sources": "Issu des constats",
+    "dropped": "Écartés ({{n}})",
+    "dropped_hint": "Constats que la consolidation a laissés de côté, chacun avec sa raison. Ils restent consignés.",
+    "dropped_reason": "Raison :"
+  },
+  "round": {
+    "title": "Tour de revue",
+    "reviewers_one": "{{count}} relecteur",
+    "reviewers_other": "{{count}} relecteurs",
+    "state_pending": "Les relecteurs travaillent encore",
+    "state_merging": "Les rapports sont en cours de consolidation",
+    "state_merged": "Consolidé",
+    "state_merge_failed": "La consolidation n'a pas abouti ; les rapports des relecteurs font foi",
+    "state_single": "Un relecteur a rendu son rapport ; c'est le résultat",
+    "state_failed": "Aucun relecteur n'a rendu de rapport",
+    "state_merge_refused": "Non consolidé : {{reason}}",
+    "state_abandoned": "Non démarré : {{reason}}",
+    "consolidated": "Résultat consolidé",
+    "members": "Rapports des relecteurs",
+    "member_label": "Relecteur {{label}}",
+    "fallback_for": "remplace {{label}}",
+    "member_result": "résultat du tour",
+    "member_not_started": "Non démarré : {{reason}}",
+    "reason_unknown": "aucune raison consignée"
+  },
+  "panel": {
+    "reviewers_one": "{{count}} relecteur",
+    "reviewers_other": "{{count}} relecteurs",
+    "harnesses_one": "{{count}} harness",
+    "harnesses_other": "{{count}} harness"
   }
 }

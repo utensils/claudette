@@ -49,7 +49,10 @@
     "timeout": "Timeout (minutes)",
     "timeout_placeholder": "Default",
     "timeout_hint": "Leave empty for the default for this kind of role.",
-    "prompt": "Prompt"
+    "prompt": "Prompt",
+    "permission_lead": "Full access",
+    "permission_lead_hint": "The lead always runs with full access: it creates worktrees, starts the other agents and runs git, so a lower level would stall the factory.",
+    "permission_lead_fix": "Set to Full access (now: {{level}})"
   },
   "agent": {
     "model": "Backend and model",
@@ -62,7 +65,8 @@
     "label_numbered": "{{role}} agent {{n}}",
     "label_fallback": "{{role}} fallback agent {{n}}",
     "label_merge": "{{role}} merge agent",
-    "default_model": "Default model"
+    "default_model": "Default model",
+    "harness": "Runs on {{harness}}"
   },
   "prompt": {
     "source": "Prompt source",
@@ -158,5 +162,21 @@
     "customize": "Customize recipe",
     "hide": "Hide recipe editor",
     "edited": "The recipe is edited for this factory and will be used when you create it."
+  },
+  "harness": {
+    "claude_code": "Claude Code",
+    "codex_app_server": "Codex",
+    "antigravity_acp": "Antigravity",
+    "unknown": "an unknown harness"
+  },
+  "panel": {
+    "add_each": "Add a reviewer for each agent harness",
+    "add_each_hint": "Adds one reviewer for every agent harness that has none yet, each on that harness's leading model, and the merge step. Reviewers already here are kept.",
+    "blocked_one_harness": "Only one agent harness is available ({{harness}}), so there is no second kind of reviewer to add. Enable another backend in Settings to use this.",
+    "blocked_all_covered": "Every available agent harness already has a reviewer here.",
+    "state": "{{reviewers}} on {{harnesses}}; their reports are consolidated by {{merge}}",
+    "state_single": "{{reviewers}} on {{harnesses}}",
+    "state_no_merge": "{{reviewers}} on {{harnesses}}; no merge step yet to consolidate their reports",
+    "same_read": "Reviewers {{reviewers}} use the same backend and model, so they are not independent reads of the change."
   }
 }

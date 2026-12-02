@@ -48,7 +48,8 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}}(估算)",
     "capacity": "工作者",
-    "wakes_held": "你已停止负责人；在你给负责人发消息或恢复之前，唤醒会被暂缓。"
+    "wakes_held": "你已停止负责人；在你给负责人发消息或恢复之前，唤醒会被暂缓。",
+    "agents_idle": "没有正在运行的代理"
   },
   "blocked": {
     "not_active": "新工作不会开始:工厂当前为{{status}}。",
@@ -190,7 +191,8 @@
     "error_budget": "预算必须是大于 0 的数字。",
     "error_no_project": "请选择一个项目。",
     "submit": "创建工厂",
-    "creating": "正在创建…"
+    "creating": "正在创建…",
+    "issue_lead_permission_not_full": "角色 {{role}}:负责人始终以完全访问权限运行。"
   },
   "duration": {
     "h_m": "{{h}} 小时 {{m}} 分钟",
@@ -314,5 +316,52 @@
     "send": "发送",
     "changes_requested": "你已要求修改：{{note}}",
     "you_asked_for_changes": "你要求的修改"
+  },
+  "report": {
+    "details_worker": "报告详情 · 检查 ({{checks}})",
+    "details_review": "报告详情 · 阻塞问题 ({{blocking}}) · 小问题 ({{nits}})",
+    "checks": "检查 ({{n}})",
+    "check_passed": "通过",
+    "check_failed": "失败",
+    "unverified": "未验证 ({{n}})",
+    "decisions": "已做的决定 ({{n}})",
+    "blocking": "阻塞问题 ({{n}})",
+    "nits": "小问题 ({{n}})",
+    "risks": "已检查的风险 ({{n}})",
+    "scenario": "场景:",
+    "fix": "修复:",
+    "priority": "优先级 {{priority}}",
+    "raised_by_of": "{{total}} 位中有 {{n}} 位提出:{{labels}}",
+    "raised_by": "{{n}} 位提出:{{labels}}",
+    "sources": "来源问题",
+    "dropped": "已舍弃 ({{n}})",
+    "dropped_hint": "合并时舍弃的问题及其原因。它们仍保留在记录中。",
+    "dropped_reason": "舍弃原因:"
+  },
+  "round": {
+    "title": "评审轮次",
+    "reviewers_one": "{{count}} 位评审者",
+    "reviewers_other": "{{count}} 位评审者",
+    "state_pending": "评审者仍在工作",
+    "state_merging": "正在合并报告",
+    "state_merged": "已合并",
+    "state_merge_failed": "合并未完成;以各评审者的报告为准",
+    "state_single": "一位评审者提交了报告;该报告即为结果",
+    "state_failed": "没有评审者提交报告",
+    "state_merge_refused": "未合并:{{reason}}",
+    "state_abandoned": "未开始:{{reason}}",
+    "consolidated": "合并结果",
+    "members": "各评审者的报告",
+    "member_label": "评审者 {{label}}",
+    "fallback_for": "替代 {{label}}",
+    "member_result": "本轮结果",
+    "member_not_started": "未开始:{{reason}}",
+    "reason_unknown": "未记录原因"
+  },
+  "panel": {
+    "reviewers_one": "{{count}} 位评审者",
+    "reviewers_other": "{{count}} 位评审者",
+    "harnesses_one": "{{count}} 个运行框架",
+    "harnesses_other": "{{count}} 个运行框架"
   }
 }

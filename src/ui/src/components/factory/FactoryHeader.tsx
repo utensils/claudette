@@ -49,6 +49,7 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
 
   const status = snapshot?.status ?? factory.status;
   const spend = snapshot?.spend;
+  const agents = snapshot ? runningAgents(snapshot) : 0;
 
   const toggle = async () => {
     setPending(true);
@@ -106,8 +107,14 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
       </div>
       {snapshot && spend && (
         <ul className={styles.stats} aria-label={t("header.stats_aria")}>
-          <li className={styles.stat}>
-            <strong>{runningAgents(snapshot)}</strong> {t("header.agents_running", { count: runningAgents(snapshot) })}
+          <li className={styles.stat} data-stat="agents">
+            {agents === 0 ? (
+              t("header.agents_idle")
+            ) : (
+              <>
+                <strong>{agents}</strong> {t("header.agents_running", { count: agents })}
+              </>
+            )}
           </li>
           <li className={styles.stat}>
             <strong>

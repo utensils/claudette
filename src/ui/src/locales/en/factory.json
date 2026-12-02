@@ -48,7 +48,8 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}} est.",
     "capacity": "workers",
-    "wakes_held": "Lead stopped by you; wakes held until you message the lead or resume."
+    "wakes_held": "Lead stopped by you; wakes held until you message the lead or resume.",
+    "agents_idle": "No agents running"
   },
   "blocked": {
     "not_active": "New work is not starting: the factory is {{status}}.",
@@ -190,7 +191,8 @@
     "error_budget": "The budget must be a number above 0.",
     "error_no_project": "Pick a project.",
     "submit": "Create factory",
-    "creating": "Creating…"
+    "creating": "Creating…",
+    "issue_lead_permission_not_full": "Role {{role}} is the lead, which always runs with full access."
   },
   "duration": {
     "h_m": "{{h}} h {{m}} min",
@@ -314,5 +316,52 @@
     "send": "Send",
     "changes_requested": "You asked for changes: {{note}}",
     "you_asked_for_changes": "Changes requested by you"
+  },
+  "report": {
+    "details_worker": "Report details · Checks ({{checks}})",
+    "details_review": "Report details · Blocking ({{blocking}}) · Nits ({{nits}})",
+    "checks": "Checks ({{n}})",
+    "check_passed": "passed",
+    "check_failed": "failed",
+    "unverified": "Not verified ({{n}})",
+    "decisions": "Decisions taken ({{n}})",
+    "blocking": "Blocking findings ({{n}})",
+    "nits": "Nits ({{n}})",
+    "risks": "Risks checked ({{n}})",
+    "scenario": "Scenario:",
+    "fix": "Fix:",
+    "priority": "Priority {{priority}}",
+    "raised_by_of": "Raised by {{n}} of {{total}}: {{labels}}",
+    "raised_by": "Raised by {{n}}: {{labels}}",
+    "sources": "From findings",
+    "dropped": "Dropped ({{n}})",
+    "dropped_hint": "Findings the consolidation left out, each with its reason. They stay on the record.",
+    "dropped_reason": "Why dropped:"
+  },
+  "round": {
+    "title": "Review round",
+    "reviewers_one": "{{count}} reviewer",
+    "reviewers_other": "{{count}} reviewers",
+    "state_pending": "Reviewers are still working",
+    "state_merging": "Reports are being consolidated",
+    "state_merged": "Consolidated",
+    "state_merge_failed": "Consolidation did not finish; the reviewers' reports stand",
+    "state_single": "One reviewer reported; its report is the result",
+    "state_failed": "No reviewer reported",
+    "state_merge_refused": "Not consolidated: {{reason}}",
+    "state_abandoned": "Did not start: {{reason}}",
+    "consolidated": "Consolidated result",
+    "members": "Reviewers' reports",
+    "member_label": "Reviewer {{label}}",
+    "fallback_for": "fallback for {{label}}",
+    "member_result": "the round's result",
+    "member_not_started": "Did not start: {{reason}}",
+    "reason_unknown": "no reason recorded"
+  },
+  "panel": {
+    "reviewers_one": "{{count}} reviewer",
+    "reviewers_other": "{{count}} reviewers",
+    "harnesses_one": "{{count}} harness",
+    "harnesses_other": "{{count}} harnesses"
   }
 }

@@ -112,16 +112,48 @@ export function completeFactoryOwnerAction(
   });
 }
 
+/**
+ * One page of a factory's events, ascending. With `afterId`, the first
+ * `limit` events after it; without, the newest `limit`. `taskId` keeps only
+ * that task's events, applied before the limit.
+ */
 export function listFactoryEventsPage(
   factoryId: string,
   afterId?: number | null,
   limit?: number | null,
+  taskId?: string | null,
 ): Promise<FactoryEvent[]> {
   return invoke("list_factory_events_page", {
     factoryId,
     afterId: afterId ?? null,
     limit: limit ?? null,
+    taskId: taskId ?? null,
   });
+}
+
+/** Events asked for at a time by `listFactoryTaskEvents` (the command's cap). */
+export const TASK_EVENTS_PAGE = 500;
+
+/**
+ * Every event of one task after `afterId` (default: from the first), oldest
+ * first, however many pages that takes. Event ids start at 1, so paging
+ * from 0 starts at the beginning; a null `afterId` would instead ask the
+ * command for the newest page only. A backend without the task filter
+ * returns the factory's events, so callers still narrow by `task_id`.
+ */
+export async function listFactoryTaskEvents(
+  factoryId: string,
+  taskId: string,
+  afterId = 0,
+): Promise<FactoryEvent[]> {
+  const out: FactoryEvent[] = [];
+  let last = afterId;
+  for (;;) {
+    const page = await listFactoryEventsPage(factoryId, last, TASK_EVENTS_PAGE, taskId);
+    out.push(...page);
+    if (page.length < TASK_EVENTS_PAGE) return out;
+    last = page[page.length - 1].id;
+  }
 }
 
 export function getFactoryUsage(factoryId: string): Promise<FactoryUsage> {
