@@ -672,8 +672,8 @@ mod tests {
     };
     use super::discovery::{
         codex_models_from_debug_catalog, codex_native_models_from_app_server,
-        ensure_codex_native_authenticated, filter_openai_models, models_from_openai_shape,
-        openai_api_url,
+        ensure_codex_native_authenticated, filter_openai_models, is_official_openai_base,
+        models_from_openai_shape, openai_api_url,
     };
     use super::gateway::{
         anthropic_sse_body, gateway_auth_matches, gateway_route_requires_auth, route_path,
@@ -2292,7 +2292,7 @@ mod tests {
             }),
             400_000,
         );
-        let ids = filter_openai_models(models)
+        let ids = filter_openai_models(models, true)
             .into_iter()
             .map(|model| model.id)
             .collect::<Vec<_>>();
@@ -2300,10 +2300,158 @@ mod tests {
     }
 
     #[test]
-    fn built_in_discovery_backends_do_not_keep_manual_model_seeds() {
+    fn openai_compatible_endpoint_keeps_other_vendors_models() {
+        // Regression: a custom base URL used to be filtered with OpenAI's own
+        // `gpt-`/`o*`/`codex` prefix allowlist, hiding every other vendor's
+        // model the endpoint served.
+        let models = models_from_openai_shape(
+            &json!({
+                "data": [
+                    {"id": "gpt-5.5"},
+                    {"id": "claude-sonnet-4-5"},
+                    {"id": "deepseek/deepseek-chat"},
+                    {"id": "moonshotai/kimi-k2"},
+                    {"id": "x-ai/grok-4"},
+                    {"id": "x-ai/grok-4"},
+                    {"id": "perplexity/sonar-deep-research"},
+                    {"id": "text-embedding-3-large"},
+                    {"id": "nomic-embed-text"},
+                    {"id": "whisper-1"},
+                    {"id": "cohere/rerank-v3.5"},
+                    {"id": "gpt-image-1"}
+                ]
+            }),
+            400_000,
+        );
+        let ids = filter_openai_models(models, false)
+            .into_iter()
+            .map(|model| model.id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            vec![
+                "claude-sonnet-4-5",
+                "deepseek/deepseek-chat",
+                "gpt-5.5",
+                "moonshotai/kimi-k2",
+                "perplexity/sonar-deep-research",
+                "x-ai/grok-4",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_api_openai_com_counts_as_the_official_openai_base() {
+        assert!(is_official_openai_base(None));
+        assert!(is_official_openai_base(Some("")));
+        assert!(is_official_openai_base(Some("https://api.openai.com")));
+        assert!(is_official_openai_base(Some("https://API.OpenAI.com/v1/")));
+
+        assert!(!is_official_openai_base(Some("https://example.com/v1")));
+        assert!(!is_official_openai_base(Some(
+            "https://openrouter.ai/api/v1"
+        )));
+        assert!(!is_official_openai_base(Some("http://localhost:4000")));
+        // A host that merely contains the official name is still a proxy.
+        assert!(!is_official_openai_base(Some(
+            "https://api.openai.com.example.com/v1"
+        )));
+        assert!(!is_official_openai_base(Some("example.com/v1")));
+    }
+
+    #[test]
+    fn openai_shape_uses_the_context_window_an_endpoint_reports() {
+        let models = models_from_openai_shape(
+            &json!({
+                "data": [
+                    {"id": "plain"},
+                    {"id": "openrouter-style", "context_length": 128_000},
+                    {"id": "groq-style", "context_window": 131_072},
+                    {"id": "vllm-style", "max_model_len": 32_768},
+                    {"id": "zero", "context_length": 0},
+                    {"id": "not-a-number", "context_length": "big"}
+                ]
+            }),
+            400_000,
+        );
+        let windows = models
+            .iter()
+            .map(|model| (model.id.as_str(), model.context_window_tokens))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            windows,
+            vec![
+                ("plain", 400_000),
+                ("openrouter-style", 128_000),
+                ("groq-style", 131_072),
+                ("vllm-style", 32_768),
+                ("zero", 400_000),
+                ("not-a-number", 400_000),
+            ]
+        );
+    }
+
+    #[test]
+    fn openai_api_keeps_custom_model_ids_across_normalize_and_discovery() {
+        // The OpenAI API card accepts custom model ids for compatible
+        // endpoints whose `/v1/models` is incomplete. They used to be wiped
+        // on every load and every refresh.
         let mut openai = AgentBackendConfig::builtin_openai_api();
-        openai.manual_models = vec![model("any-future-model")];
-        let normalized = normalize_backend(openai);
+        openai.manual_models = vec![model("team-private-model"), model("gpt-5.5")];
+        let mut openai = normalize_backend(openai);
+        assert_eq!(openai.manual_models.len(), 2);
+
+        apply_discovered_models(&mut openai, vec![model("gpt-5.5"), model("gpt-5.4")]);
+        assert_eq!(
+            openai
+                .manual_models
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["team-private-model"],
+            "a custom id the endpoint now reports is dropped; the rest survive",
+        );
+        assert_eq!(openai.discovered_models.len(), 2);
+
+        // A custom id may be the card's default model and must stay it.
+        openai.default_model = Some("team-private-model".to_string());
+        apply_discovered_models(&mut openai, vec![model("gpt-5.5")]);
+        assert_eq!(openai.default_model.as_deref(), Some("team-private-model"));
+    }
+
+    #[test]
+    fn discovery_defaults_to_the_first_model_left_in_the_picker() {
+        let mut openai = AgentBackendConfig::builtin_openai_api();
+        openai.hidden_models = vec!["abliterated-flash".to_string(), "auto".to_string()];
+        apply_discovered_models(
+            &mut openai,
+            vec![
+                model("abliterated-flash"),
+                model("auto"),
+                model("claude-opus-5"),
+            ],
+        );
+        assert_eq!(openai.default_model.as_deref(), Some("claude-opus-5"));
+
+        // With every model unchecked there is nothing better than the first.
+        let mut all_hidden = AgentBackendConfig::builtin_openai_api();
+        all_hidden.hidden_models = vec!["a".to_string(), "b".to_string()];
+        apply_discovered_models(&mut all_hidden, vec![model("a"), model("b")]);
+        assert_eq!(all_hidden.default_model.as_deref(), Some("a"));
+
+        // An existing, still-reported default is never moved.
+        let mut kept = AgentBackendConfig::builtin_openai_api();
+        kept.default_model = Some("b".to_string());
+        kept.hidden_models = vec!["b".to_string()];
+        apply_discovered_models(&mut kept, vec![model("a"), model("b")]);
+        assert_eq!(kept.default_model.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn built_in_discovery_backends_do_not_keep_manual_model_seeds() {
+        let mut codex = AgentBackendConfig::builtin_codex_subscription();
+        codex.manual_models = vec![model("any-future-model")];
+        let normalized = normalize_backend(codex);
         assert!(normalized.manual_models.is_empty());
 
         let mut custom = AgentBackendConfig::builtin_openai_api();
@@ -2667,7 +2815,7 @@ data: [DONE]
 
     #[test]
     fn apply_discovered_models_clears_manual_for_ollama_card() {
-        // Auto-detected backends (Ollama, cloud OpenAI, Codex)
+        // Auto-detected backends (Ollama, Codex, Antigravity)
         // replace manual entries on a successful discovery pass so the
         // picker mirrors the server's live model list.
         let mut ollama = AgentBackendConfig::builtin_ollama();

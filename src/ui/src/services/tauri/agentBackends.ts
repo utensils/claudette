@@ -57,6 +57,10 @@ export interface AgentBackendConfig {
   /** User override for which runtime harness handles this backend.
    *  `undefined` means use the kind's default — see `defaultHarnessForKind`. */
   runtime_harness?: AgentBackendRuntimeHarness | null;
+  /** Model ids the user unchecked, to keep them out of the chat model
+   *  picker. Empty or absent lists every model. The Rust side omits the
+   *  key when the list is empty, so treat `undefined` and `[]` identically. */
+  hidden_models?: string[];
 }
 
 export interface AgentBackendListResponse {

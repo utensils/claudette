@@ -1,0 +1,367 @@
+.panel {
+  margin-top: var(--space-4);
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.title {
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.count {
+  color: var(--text-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.box {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  background-color: var(--chat-input-bg);
+  overflow: hidden;
+}
+
+/* ── Toolbar: filter on the left, view and bulk actions on the right ── */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--divider);
+}
+
+.searchIcon {
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.search {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 28px;
+  margin-left: var(--space-1);
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  padding: 0;
+}
+
+.search::placeholder {
+  color: var(--text-dim);
+}
+
+/* Kept together so a narrow card wraps the whole group under the filter
+ * instead of orphaning one button. */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.toolbarRule {
+  width: 1px;
+  height: 16px;
+  margin: 0 var(--space-1);
+  background: var(--divider);
+  flex-shrink: 0;
+}
+
+.textBtn {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.textBtn:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.textBtn:focus-visible,
+.addBtn:focus-visible,
+.addSubmit:focus-visible,
+.remove:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(var(--accent-primary-rgb), 0.45);
+}
+
+.textBtn:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.textBtn[aria-pressed="true"] {
+  background: var(--selected-bg);
+  color: var(--accent-primary);
+}
+
+/* ── Rows ── */
+
+/* About nine rows tall: enough to scan, short enough that a catalog of
+ * hundreds scrolls inside the card instead of stretching the page. */
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-1);
+  max-height: 296px;
+  overflow-y: auto;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+  scrollbar-width: thin;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.item:hover {
+  background: var(--hover-bg-subtle);
+}
+
+.row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  position: relative;
+}
+
+.rowOff {
+  color: var(--text-dim);
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The native input stays in the tree for keyboard and assistive tech, laid
+ * invisibly over a drawn box: a pseudo-element check on the input itself
+ * does not paint in every webview Claudette ships on. */
+.checkInput {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.checkBox {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-right: var(--space-1);
+  display: grid;
+  place-content: center;
+  border: 1.5px solid var(--text-dim);
+  border-radius: var(--radius-sm);
+  color: transparent;
+}
+
+.checkInput:checked + .checkBox {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--app-bg);
+}
+
+.item:hover .checkInput:not(:checked):not(:disabled) + .checkBox {
+  border-color: var(--text-muted);
+}
+
+.checkInput:focus-visible + .checkBox {
+  box-shadow: 0 0 0 2px rgba(var(--accent-primary-rgb), 0.45);
+}
+
+/* The default model is always listed: on, and not the user's to turn off
+ * here, so it reads as a neutral "locked on" rather than a live choice. */
+.checkInput:disabled {
+  cursor: default;
+}
+
+.checkInput:disabled + .checkBox {
+  border-color: var(--text-dim);
+  background: var(--text-dim);
+}
+
+.badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--hover-bg);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.badgeCustom {
+  background: var(--accent-bg);
+  color: var(--accent-primary);
+}
+
+.context {
+  flex-shrink: 0;
+  min-width: 44px;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.remove {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin-right: var(--space-1);
+  display: grid;
+  place-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.remove:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.empty {
+  padding: var(--space-6) var(--space-4);
+  color: var(--text-dim);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* ── Footer: add a model id the endpoint doesn't report ── */
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 38px;
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--divider);
+}
+
+.addBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.addBtn:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.footerHint {
+  margin-left: auto;
+  padding-right: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.addForm {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.addInput {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--app-bg);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.addInput:focus {
+  border-color: var(--text-dim);
+}
+
+.addInput::placeholder {
+  color: var(--text-dim);
+}
+
+.addSubmit {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  background: var(--selected-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.addSubmit:hover:not(:disabled) {
+  background: var(--hover-bg);
+}
+
+.addSubmit:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

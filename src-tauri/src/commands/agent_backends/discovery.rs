@@ -1,7 +1,7 @@
 //! Per-backend model-list discovery + connectivity checks. Talks to:
 //!
 //! - Ollama's /api/tags
-//! - Cloud OpenAI's /v1/models
+//! - Cloud OpenAI's /v1/models (and OpenAI-compatible endpoints' model lists)
 //! - Custom Anthropic gateways' /v1/models
 //! - The Codex CLI (`codex debug models` + `codex login status`) for the
 //!   subscription-auth catalog
@@ -181,10 +181,10 @@ async fn discover_openai_api_models(
         .json::<Value>()
         .await
         .map_err(|e| format!("Invalid OpenAI model response: {e}"))?;
-    Ok(filter_openai_models(models_from_openai_shape(
-        &value,
-        backend.context_window_default,
-    )))
+    Ok(filter_openai_models(
+        models_from_openai_shape(&value, backend.context_window_default),
+        is_official_openai_base(backend.base_url.as_deref()),
+    ))
 }
 
 pub(super) async fn discover_codex_models() -> Result<Vec<AgentBackendModel>, String> {
@@ -456,15 +456,42 @@ async fn test_antigravity_connectivity(
     result
 }
 
-pub(super) fn filter_openai_models(models: Vec<AgentBackendModel>) -> Vec<AgentBackendModel> {
+pub(super) fn filter_openai_models(
+    models: Vec<AgentBackendModel>,
+    official_openai: bool,
+) -> Vec<AgentBackendModel> {
+    // api.openai.com lists every modality under one catalog, so only its
+    // text families are kept. Any other base URL is an OpenAI-compatible
+    // endpoint (LiteLLM, OpenRouter, a company proxy, ...) whose ids follow
+    // no naming scheme we can allowlist: keep everything except ids that
+    // name a non-chat modality.
     let mut seen = HashSet::new();
     let mut filtered: Vec<_> = models
         .into_iter()
-        .filter(|model| is_openai_text_model(&model.id))
+        .filter(|model| {
+            if official_openai {
+                is_openai_text_model(&model.id)
+            } else {
+                is_compatible_endpoint_chat_model(&model.id)
+            }
+        })
         .filter(|model| seen.insert(model.id.clone()))
         .collect();
     filtered.sort_by(|a, b| a.id.cmp(&b.id));
     filtered
+}
+
+/// True when `base_url` is OpenAI's own API (or unset, which defaults to
+/// it). Anything else, including an unparseable URL, is treated as an
+/// OpenAI-compatible endpoint that may serve other vendors' models.
+pub(super) fn is_official_openai_base(base_url: Option<&str>) -> bool {
+    let Some(base) = base_url.map(str::trim).filter(|base| !base.is_empty()) else {
+        return true;
+    };
+    reqwest::Url::parse(base)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+        .is_some_and(|host| host == "api.openai.com")
 }
 
 fn is_openai_text_model(id: &str) -> bool {
@@ -492,6 +519,28 @@ fn is_openai_text_model(id: &str) -> bool {
         || id.starts_with("codex")
 }
 
+/// Modality filter for OpenAI-compatible endpoints. Deliberately narrower
+/// than [`is_openai_text_model`]'s exclusions: no vendor prefix allowlist,
+/// and no `search` needle, which would also drop every `*-deep-research`
+/// chat model. A wrongly hidden id can still be added as a custom model id.
+fn is_compatible_endpoint_chat_model(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    let excluded = [
+        "audio",
+        "dall-e",
+        "embed",
+        "image",
+        "moderation",
+        "realtime",
+        "rerank",
+        "speech",
+        "transcribe",
+        "tts",
+        "whisper",
+    ];
+    !excluded.iter().any(|needle| id.contains(needle))
+}
+
 pub(super) fn models_from_openai_shape(
     value: &Value,
     default_context: u32,
@@ -501,14 +550,30 @@ pub(super) fn models_from_openai_shape(
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|model| model.get("id").and_then(Value::as_str))
-        .map(|id| AgentBackendModel {
-            id: id.to_string(),
-            label: id.to_string(),
-            context_window_tokens: default_context,
-            discovered: true,
+        .filter_map(|model| {
+            let id = model.get("id").and_then(Value::as_str)?;
+            Some(AgentBackendModel {
+                id: id.to_string(),
+                label: id.to_string(),
+                context_window_tokens: reported_context_window(model).unwrap_or(default_context),
+                discovered: true,
+            })
         })
         .collect()
+}
+
+/// Context window a compatible endpoint reports alongside the model id.
+/// OpenAI's own `/v1/models` carries none, but aggregators do, under
+/// different names: OpenRouter `context_length`, Groq `context_window`,
+/// vLLM `max_model_len`. Using it keeps the context meter and the gateway's
+/// pre-flight size check honest for models far smaller than the card's
+/// default window.
+fn reported_context_window(model: &Value) -> Option<u32> {
+    ["context_length", "context_window", "max_model_len"]
+        .iter()
+        .find_map(|key| model.get(key).and_then(Value::as_u64))
+        .and_then(|tokens| u32::try_from(tokens).ok())
+        .filter(|tokens| *tokens > 0)
 }
 
 pub(super) fn openai_api_url(base: &str, path: &str) -> String {
