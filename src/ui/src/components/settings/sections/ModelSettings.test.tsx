@@ -62,7 +62,7 @@ const serviceMocks = vi.hoisted(() => ({
   refreshAgentBackendModels: vi.fn(() => Promise.resolve([])),
   resetAgentSession: vi.fn(() => Promise.resolve()),
   testAgentBackend: vi.fn(() =>
-    Promise.resolve({ ok: true, message: "OK", backends: [] }),
+    Promise.resolve({ ok: true, message: "OK", backends: [] as AgentBackendConfig[] }),
   ),
   launchCodexLogin: vi.fn(() => Promise.resolve()),
   launchAntigravityLogin: vi.fn(() => Promise.resolve()),
@@ -374,6 +374,238 @@ describe("ModelSettings", () => {
     expect(serviceMocks.saveAgentBackend).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "openai-api", hidden_models: ["grok-4"] }),
     );
+  });
+
+  it("offers a protocol choice for a compatible endpoint and saves an override", async () => {
+    const openai = backend({
+      id: "openai-api",
+      label: "OpenAI API",
+      kind: "openai_api",
+      base_url: "https://example.com/v1",
+      default_model: null,
+      model_discovery: true,
+      detected_api_protocol: "anthropic_messages",
+    });
+    appStore.agentBackends = [openai];
+    serviceMocks.listAgentBackends.mockResolvedValue({
+      backends: [openai],
+      default_backend_id: "anthropic",
+      warnings: [],
+    });
+    serviceMocks.saveAgentBackend.mockClear();
+
+    const container = await renderModelSettings();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const select = Array.from(container.querySelectorAll("select")).find((candidate) =>
+      Array.from(candidate.options).some((option) => option.value === "anthropic_messages"),
+    ) as HTMLSelectElement;
+    expect(select, "protocol select is rendered").toBeDefined();
+    // Auto-detect is the default, and names what was detected.
+    expect(select.value).toBe("");
+    expect(select.options[0].textContent).toBe("models_backend_protocol_auto_detected");
+    expect(Array.from(select.options).map((option) => option.value)).toEqual([
+      "",
+      "anthropic_messages",
+      "openai_responses",
+    ]);
+
+    // The card is headed "API endpoint". Its summary line carries the
+    // endpoint's name (renamable in place) and the protocol, in place of
+    // the raw kind.
+    expect(container.textContent).toContain("models_backend_api_endpoint");
+    expect(container.textContent).toContain(" · models_backend_protocol_anthropic · ");
+    expect(container.textContent).not.toContain("openai_api · ");
+    const title = container.querySelector<HTMLButtonElement>(
+      'button[title="models_backend_rename"]',
+    );
+    expect(title?.textContent).toBe("OpenAI API");
+
+    await act(async () => {
+      select.value = "openai_responses";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(serviceMocks.saveAgentBackend).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "openai-api", api_protocol: "openai_responses" }),
+    );
+
+    // Renaming from the title saves the new name with the card.
+    await act(async () => {
+      title?.click();
+    });
+    const nameInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="models_backend_rename"]',
+    ) as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        nameInput,
+        "Work gateway",
+      );
+      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      nameInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(serviceMocks.saveAgentBackend).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "openai-api", label: "Work gateway" }),
+    );
+  });
+
+  it("keeps the protocol field for OpenAI's own API, fixed to Responses, and off other cards", async () => {
+    const openai = backend({
+      id: "openai-api",
+      label: "OpenAI API",
+      kind: "openai_api",
+      base_url: "https://api.openai.com",
+      default_model: null,
+      model_discovery: true,
+      // Left over from when the card pointed at another endpoint.
+      api_protocol: "anthropic_messages",
+    });
+    const ollama = backend({
+      id: "ollama",
+      label: "Ollama",
+      kind: "ollama",
+      base_url: "http://localhost:11434",
+      default_model: null,
+      model_discovery: true,
+    });
+    appStore.agentBackends = [openai, ollama];
+    serviceMocks.listAgentBackends.mockResolvedValue({
+      backends: [openai, ollama],
+      default_backend_id: "anthropic",
+      warnings: [],
+    });
+
+    const container = await renderModelSettings();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // The field is always on the card, so the form never reflows while a
+    // Base URL is typed. For OpenAI's own API it is fixed: disabled, on
+    // auto, and not showing the stale choice as if it applied.
+    const protocolSelects = Array.from(container.querySelectorAll("select")).filter(
+      (candidate) =>
+        Array.from(candidate.options).some((option) => option.value === "anthropic_messages"),
+    );
+    expect(protocolSelects).toHaveLength(1);
+    expect(protocolSelects[0].disabled).toBe(true);
+    expect(protocolSelects[0].value).toBe("");
+    expect(protocolSelects[0].options[0].textContent).toBe(
+      "models_backend_protocol_auto_detected",
+    );
+    expect(container.textContent).toContain("OpenAI API · models_backend_protocol_openai · ");
+    // OpenAI's own API is an endpoint like any other: same heading, with
+    // "OpenAI API" as its name. Exactly one card (not Ollama's) gets it.
+    expect(container.textContent).toContain("models_backend_api_endpoint");
+    const names = container.querySelectorAll('button[title="models_backend_rename"]');
+    expect(names).toHaveLength(1);
+    expect(names[0].textContent).toBe("OpenAI API");
+    expect(container.textContent).not.toContain("openai_api · ");
+    // Other cards keep their own title and kind line.
+    expect(container.textContent).toContain("Ollama");
+    expect(container.textContent).toContain("ollama · ");
+  });
+
+  it("lets the protocol be picked before a Base URL is entered", async () => {
+    const openai = backend({
+      id: "openai-api",
+      label: "OpenAI API",
+      kind: "openai_api",
+      base_url: null,
+      default_model: null,
+      model_discovery: true,
+    });
+    appStore.agentBackends = [openai];
+    serviceMocks.listAgentBackends.mockResolvedValue({
+      backends: [openai],
+      default_backend_id: "anthropic",
+      warnings: [],
+    });
+    serviceMocks.saveAgentBackend.mockClear();
+
+    const container = await renderModelSettings();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const select = Array.from(container.querySelectorAll("select")).find((candidate) =>
+      Array.from(candidate.options).some((option) => option.value === "anthropic_messages"),
+    ) as HTMLSelectElement;
+    expect(select.disabled).toBe(false);
+    // Nothing has been detected for a card with no endpoint yet.
+    expect(select.options[0].textContent).toBe("models_backend_protocol_auto");
+    // The empty field names the default it falls back to.
+    expect(
+      container.querySelector('input[placeholder="https://api.openai.com"]'),
+    ).not.toBeNull();
+
+    await act(async () => {
+      select.value = "anthropic_messages";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(serviceMocks.saveAgentBackend).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "openai-api", api_protocol: "anthropic_messages" }),
+    );
+  });
+
+  it("shows a failed test as an error on the card", async () => {
+    const openai = backend({
+      id: "openai-api",
+      label: "OpenAI API",
+      kind: "openai_api",
+      base_url: "https://example.com/v1",
+      default_model: null,
+      model_discovery: true,
+    });
+    appStore.agentBackends = [openai];
+    serviceMocks.listAgentBackends.mockResolvedValue({
+      backends: [openai],
+      default_backend_id: "anthropic",
+      warnings: [],
+    });
+    serviceMocks.saveAgentBackend.mockResolvedValue([openai]);
+    serviceMocks.testAgentBackend.mockResolvedValueOnce({
+      ok: false,
+      message: "OpenAI API rejected the API key. Check the key and test again.",
+      backends: [openai],
+    });
+
+    const container = await renderModelSettings();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const testButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "models_backend_test",
+    ) as HTMLButtonElement;
+    await act(async () => {
+      testButton.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("rejected the API key");
   });
 
   it("leaves other discovery cards' model chips as plain labels", async () => {

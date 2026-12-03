@@ -10,7 +10,8 @@ use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
 use claudette::agent_backend::{
-    AgentBackendConfig, AgentBackendKind, AgentBackendModel, AgentBackendRuntimeHarness,
+    AgentBackendApiProtocol, AgentBackendConfig, AgentBackendKind, AgentBackendModel,
+    AgentBackendRuntimeHarness,
 };
 use claudette::db::Database;
 use claudette::plugin::load_secure_secret;
@@ -621,6 +622,7 @@ pub(super) fn normalize_backend(mut backend: AgentBackendConfig) -> AgentBackend
     if backend.label.trim().is_empty() {
         backend.label = backend.id.clone();
     }
+    super::endpoint_label::apply_automatic_label(&mut backend);
     if backend.context_window_default == 0 {
         backend.context_window_default = 64_000;
     }
@@ -677,6 +679,13 @@ pub(super) fn runtime_hash(
     config.enabled.hash(&mut hasher);
     config.default_model.hash(&mut hasher);
     config.model_discovery.hash(&mut hasher);
+    // Switching an endpoint between the gateway and Anthropic Messages
+    // changes the whole runtime env, so it must force a respawn. Hashed
+    // only when it is not the default, so every existing runtime hash
+    // (and with it every live session) is left untouched.
+    if config.effective_api_protocol() == AgentBackendApiProtocol::AnthropicMessages {
+        "anthropic_messages".hash(&mut hasher);
+    }
     model.hash(&mut hasher);
     secret.unwrap_or("").hash(&mut hasher);
     // Fingerprint the per-model context windows so a fresh discovery that

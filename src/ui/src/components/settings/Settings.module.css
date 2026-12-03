@@ -2339,6 +2339,12 @@
   max-width: 760px;
 }
 
+/* Four fields (the API endpoint card): two even pairs instead of three
+ * across with one orphaned on the next row. */
+.backendFormPairs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .backendField {
   display: flex;
   flex-direction: column;

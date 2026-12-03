@@ -46,7 +46,7 @@ Claudette splits providers into two architectural categories:
 
 **Native harnesses** (`CodexNative`, `Antigravity`) — Claudette speaks to a purpose-built subprocess instead of spawning `claude`. Codex uses `codex app-server --listen stdio://`, and Antigravity uses `agy acp` (Agent Client Protocol JSON-RPC 2.0 over stdio).
 
-> **Heads up if you ever configure a custom OpenAI endpoint**: Claudette posts to `/v1/responses`, not `/v1/chat/completions`. Providers that only implement Chat Completions won't work behind the gateway.
+> **Heads up if you configure a custom OpenAI endpoint**: the gateway posts to `/v1/responses`, not `/v1/chat/completions`. An endpoint that exposes Anthropic's `/v1/messages` instead skips the gateway entirely: the OpenAI API card [detects it](/claudette/features/providers/openai-codex/#protocol) and lets Claude Code talk to it directly. Providers that only implement Chat Completions won't work.
 
 ## Capability matrix
 

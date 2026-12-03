@@ -36,6 +36,16 @@ import {
 } from "../codexBackendMigration";
 import { shouldShowBackendTestButton } from "../agentBackendStartupRefresh";
 import { BackendModelList } from "../BackendModelList";
+import { EditableBackendName } from "../EditableBackendName";
+import {
+  DEFAULT_OPENAI_API_LABEL,
+  OPENAI_API_BASE_URL,
+  apiProtocolFromValue,
+  apiProtocolValue,
+  detectedApiProtocol,
+  protocolIsSelectable,
+  showsApiProtocol,
+} from "../backendApiProtocol";
 import { backendModelRows, supportsModelCuration } from "../backendModelSelection";
 import { ClaudeCodeAuthSetting } from "../../auth/ClaudeCodeAuthSetting";
 import styles from "../Settings.module.css";
@@ -840,7 +850,14 @@ function BackendCard({
       }
       const count = refreshed ? countBackendModels(refreshed) : parseModelCount(result.message);
       setStatusModelCount(count);
-      setStatus(result.message);
+      if (result.ok) {
+        setStatus(result.message);
+      } else {
+        // A failed test (for example a key the endpoint refused) is an
+        // error to act on, not a passing status line.
+        setStatus(null);
+        setCardError(result.message);
+      }
     } catch (e) {
       setCardError(formatBackendError(e, draft));
     } finally {
@@ -864,6 +881,57 @@ function BackendCard({
     });
   };
 
+  // An endpoint other than OpenAI's own may speak either protocol, so the
+  // card says which one it found and lets the user force one.
+  const endpointCard = draft.kind === "openai_api";
+  // The Protocol field is always on the card so the form does not reflow
+  // while a Base URL is typed. It is locked only once the URL names
+  // OpenAI's own API, which speaks OpenAI Responses and nothing else; with
+  // no URL yet, the protocol can be picked first.
+  const protocolIsChoice = protocolIsSelectable(draft);
+  const detectedProtocol = showsApiProtocol(draft)
+    ? detectedApiProtocol(draft)
+    : protocolIsChoice
+      ? null
+      : "openai_responses";
+  const protocolLabel = (protocol: "anthropic_messages" | "openai_responses") =>
+    t(
+      protocol === "anthropic_messages"
+        ? "models_backend_protocol_anthropic"
+        : "models_backend_protocol_openai",
+    );
+  const effectiveProtocol = !endpointCard
+    ? null
+    : protocolIsChoice
+      ? (draft.api_protocol ?? detectedProtocol)
+      : detectedProtocol;
+  const protocolField = endpointCard && (
+    <label className={styles.backendField}>
+      <span className={styles.backendFieldLabel}>{t("models_backend_protocol")}</span>
+      <select
+        className={styles.select}
+        // A choice left over from another Base URL does not apply to
+        // OpenAI's own API, so it is not shown as if it did.
+        value={protocolIsChoice ? apiProtocolValue(draft) : ""}
+        disabled={!protocolIsChoice}
+        title={protocolIsChoice ? undefined : t("models_backend_protocol_openai_only")}
+        onChange={(e) =>
+          setDraft({ ...draft, api_protocol: apiProtocolFromValue(e.target.value) })
+        }
+      >
+        <option value="">
+          {detectedProtocol
+            ? t("models_backend_protocol_auto_detected", {
+                protocol: protocolLabel(detectedProtocol),
+              })
+            : t("models_backend_protocol_auto")}
+        </option>
+        <option value="anthropic_messages">{protocolLabel("anthropic_messages")}</option>
+        <option value="openai_responses">{protocolLabel("openai_responses")}</option>
+      </select>
+    </label>
+  );
+
   const secretField = showSecret && (
     <label className={styles.backendField}>
       <span className={styles.backendFieldLabel}>{t("models_backend_secret")}</span>
@@ -880,9 +948,28 @@ function BackendCard({
   return (
     <div className={styles.settingRow}>
       <div className={styles.settingInfo}>
-        <div className={styles.settingLabel}>{draft.label}</div>
+        {/* This card reaches whatever endpoint its Base URL names, OpenAI's
+            or not, so it is headed by what it is. The endpoint's own name
+            ("OpenAI API", or one taken from the host) sits in the summary
+            line, renamable in place, and heads its models in the chat
+            model picker. */}
+        <div className={styles.settingLabel}>
+          {endpointCard ? t("models_backend_api_endpoint") : draft.label}
+        </div>
         <div className={styles.settingDescription}>
-          {draft.kind} · {displayModelCount} models
+          {endpointCard ? (
+            <>
+              <EditableBackendName
+                label={draft.label}
+                fallback={DEFAULT_OPENAI_API_LABEL}
+                onCommit={(label) => setDraft({ ...draft, label })}
+              />
+              {effectiveProtocol ? ` · ${protocolLabel(effectiveProtocol)}` : ""}
+            </>
+          ) : (
+            draft.kind
+          )}
+          {" "}· {displayModelCount} models
           {saving ? ` · ${t("models_backend_status_saving")}` : ""}
           {status ? ` · ${status}` : ""}
         </div>
@@ -891,18 +978,28 @@ function BackendCard({
             {cardError}
           </div>
         )}
-        <div className={styles.backendForm}>
+        <div
+          className={
+            endpointCard
+              ? `${styles.backendForm} ${styles.backendFormPairs}`
+              : styles.backendForm
+          }
+        >
           {showBaseUrl && (
             <label className={styles.backendField}>
               <span className={styles.backendFieldLabel}>{t("models_backend_base_url")}</span>
               <input
                 className={styles.input}
                 value={draft.base_url ?? ""}
-                placeholder={t("models_backend_base_url")}
+                // Left empty, this card talks to OpenAI's own API; say so
+                // rather than leaving the default invisible.
+                placeholder={endpointCard ? OPENAI_API_BASE_URL : t("models_backend_base_url")}
                 onChange={(e) => setDraft({ ...draft, base_url: e.target.value || null })}
               />
             </label>
           )}
+          {curatesModels && secretField}
+          {protocolField}
           {discoveryBackend || modelOptions.length > 0 ? (
             // `SearchableSelect` renders a `<button>` trigger and a
             // popover containing more buttons. Nesting interactive
@@ -941,7 +1038,6 @@ function BackendCard({
               />
             </label>
           )}
-          {curatesModels && secretField}
         </div>
         {curatesModels && (
           <BackendModelList

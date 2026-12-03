@@ -40,6 +40,15 @@ export type AgentBackendRuntimeHarness =
   | "codex_app_server"
   | "antigravity_acp";
 
+/**
+ * Wire protocol an `openai_api` endpoint is spoken to with. Mirrors the
+ * Rust `AgentBackendApiProtocol` enum.
+ *
+ *  - `openai_responses` — `/v1/responses`, through Claudette's gateway.
+ *  - `anthropic_messages` — `/v1/messages`, by Claude Code directly.
+ */
+export type AgentBackendApiProtocol = "openai_responses" | "anthropic_messages";
+
 export interface AgentBackendConfig {
   id: string;
   label: string;
@@ -61,6 +70,12 @@ export interface AgentBackendConfig {
    *  picker. Empty or absent lists every model. The Rust side omits the
    *  key when the list is empty, so treat `undefined` and `[]` identically. */
   hidden_models?: string[];
+  /** The user's protocol choice for the endpoint. Absent or `null` means
+   *  auto-detect. Only meaningful for `openai_api`. */
+  api_protocol?: AgentBackendApiProtocol | null;
+  /** What the backend's last probe of the endpoint found. Read-only here:
+   *  the Rust side owns it and ignores whatever the form sends back. */
+  detected_api_protocol?: AgentBackendApiProtocol | null;
 }
 
 export interface AgentBackendListResponse {
