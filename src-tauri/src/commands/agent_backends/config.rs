@@ -23,6 +23,7 @@ use super::codex_gate::{
     codex_backend_hidden_by_gate, default_backends_for_gate, is_codex_gate_backend_id,
     native_codex_enabled,
 };
+use super::gateway_translate::is_claude_code_model_alias;
 
 pub(super) const SETTINGS_KEY: &str = "agent_backends_config";
 pub(super) const SECRET_BUCKET: &str = "agentBackendSecrets";
@@ -558,15 +559,14 @@ pub(super) fn select_backend_for_request(
     model: Option<&str>,
     default_backend_id: Option<&str>,
 ) -> Result<AgentBackendConfig, String> {
-    let requested = backend_id
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .unwrap_or("anthropic");
+    let explicit = backend_id.map(str::trim).filter(|id| !id.is_empty());
+    let requested = explicit.unwrap_or("anthropic");
     let requested = backend_request_alias(backends, requested);
     let should_infer = requested == "anthropic" || backend_id.is_none();
     if should_infer
         && let Some(model) = model.map(str::trim).filter(|model| !model.is_empty())
-        && let Some(backend) = infer_backend_for_model(backends, model, default_backend_id)
+        && let Some(backend) =
+            infer_backend_for_model(backends, model, default_backend_id, explicit.is_some())
     {
         return Ok(backend.clone());
     }
@@ -587,11 +587,27 @@ pub(super) fn backend_request_alias(backends: &[AgentBackendConfig], requested: 
     }
 }
 
+/// Guess the backend for a request that named the model but not (really)
+/// the backend: a caller with no backend at all, or the "anthropic" the
+/// frontend falls back to for sessions saved before providers were recorded.
+///
+/// A model Claude Code itself owns (`opus`, `sonnet`, `claude-*`, ...) is
+/// the exception. Other backends can report the very same ids — an
+/// OpenAI-compatible endpoint that proxies Claude lists `claude-fable-5-2` —
+/// and matching on the id alone would silently move a Claude Code session
+/// onto that endpoint. So such a model leaves Anthropic only when the caller
+/// named no backend *and* the user made the other backend their default;
+/// an explicit "anthropic" always means Anthropic.
 fn infer_backend_for_model<'a>(
     backends: &'a [AgentBackendConfig],
     model: &str,
     default_backend_id: Option<&str>,
+    explicit_anthropic: bool,
 ) -> Option<&'a AgentBackendConfig> {
+    let claude_code_model = is_claude_code_model_alias(model);
+    if claude_code_model && explicit_anthropic {
+        return None;
+    }
     let mut candidates = backends.iter().filter(|backend| {
         backend.enabled
             && backend.kind != AgentBackendKind::Anthropic
@@ -604,6 +620,9 @@ fn infer_backend_for_model<'a>(
             .find(|backend| backend.id == default_backend_id)
     {
         return Some(default_match);
+    }
+    if claude_code_model {
+        return None;
     }
     candidates.next()
 }

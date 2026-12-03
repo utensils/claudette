@@ -2060,6 +2060,61 @@ mod tests {
     }
 
     #[test]
+    fn claude_code_selection_is_not_hijacked_by_an_endpoint_listing_the_same_model() {
+        // Regression (#1054): once the OpenAI API card listed every model a
+        // compatible endpoint reports, an endpoint proxying Claude put
+        // `claude-fable-5-2` in its list. Picking Fable 5.2 under Claude Code
+        // sends backend "anthropic", and the model-id inference moved the
+        // session onto the OpenAI card's gateway.
+        let anthropic = AgentBackendConfig::builtin_anthropic();
+        let mut openai = AgentBackendConfig::builtin_openai_api();
+        openai.enabled = true;
+        openai.default_model = Some("opus".to_string());
+        openai.discovered_models = vec![
+            model("claude-fable-5-2"),
+            model("claude-opus-5[1m]"),
+            model("sonnet"),
+            model("glm-5.3"),
+        ];
+        let backends = vec![anthropic, openai];
+        let select = |backend: Option<&str>, model: &str, default: Option<&str>| {
+            select_backend_for_request(&backends, backend, Some(model), default)
+                .expect("a backend resolves")
+                .id
+        };
+
+        // An explicit Claude Code choice always stays on Anthropic, even
+        // when the endpoint is the default backend.
+        for id in ["claude-fable-5-2", "claude-opus-5[1m]", "sonnet", "opus"] {
+            assert_eq!(select(Some("anthropic"), id, None), "anthropic", "{id}");
+            assert_eq!(
+                select(Some("anthropic"), id, Some("openai-api")),
+                "anthropic",
+                "{id} with the endpoint as default backend",
+            );
+        }
+        // An explicit choice of the endpoint still reaches the endpoint.
+        assert_eq!(
+            select(Some("openai-api"), "claude-fable-5-2", None),
+            "openai-api"
+        );
+        // No backend named: a Claude Code model is Anthropic's unless the
+        // user made the endpoint their default backend.
+        assert_eq!(select(None, "claude-fable-5-2", None), "anthropic");
+        assert_eq!(
+            select(None, "claude-fable-5-2", Some("anthropic")),
+            "anthropic"
+        );
+        assert_eq!(
+            select(None, "claude-fable-5-2", Some("openai-api")),
+            "openai-api"
+        );
+        // Models Claude Code does not own keep inferring as before.
+        assert_eq!(select(Some("anthropic"), "glm-5.3", None), "openai-api");
+        assert_eq!(select(None, "glm-5.3", None), "openai-api");
+    }
+
+    #[test]
     fn backend_defaults_resolve_openai_default_model_for_empty_request() {
         let db = Database::open_in_memory().expect("test db should open");
         db.set_app_setting("alternative_backends_enabled", "true")
