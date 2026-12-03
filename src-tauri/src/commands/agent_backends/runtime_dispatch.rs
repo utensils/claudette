@@ -18,6 +18,9 @@ use claudette::plugin::load_secure_secret;
 
 use crate::state::AppState;
 
+use super::api_protocol::{
+    build_anthropic_messages_runtime, detect_api_protocol_if_unknown, uses_anthropic_messages,
+};
 use super::codex_auth::load_codex_auth_material;
 use super::codex_gate::{
     alternative_backends_enabled, ensure_backend_allowed_by_gate,
@@ -116,6 +119,23 @@ async fn build_claude_code_runtime(
     } else {
         load_secure_secret(SECRET_BUCKET, &backend.id)?
     };
+    if backend.kind == AgentBackendKind::OpenAiApi {
+        // The card's endpoint may speak Anthropic Messages, which Claude
+        // Code uses natively: then there is nothing to translate and the
+        // gateway is skipped. See `api_protocol`.
+        if let Some(secret) = secret.as_deref()
+            && detect_api_protocol_if_unknown(backend, secret).await
+            && let Ok(db) = Database::open(&state.db_path)
+            && let Ok(mut all) = load_backend_configs(&db)
+            && let Some(slot) = all.iter_mut().find(|item| item.id == backend.id)
+        {
+            slot.detected_api_protocol = backend.detected_api_protocol;
+            let _ = save_backend_configs(&db, &all);
+        }
+        if uses_anthropic_messages(backend) {
+            return build_anthropic_messages_runtime(backend, model, secret);
+        }
+    }
     if backend.kind.needs_gateway() {
         return build_claude_code_gateway_runtime(state, backend, model, secret).await;
     }

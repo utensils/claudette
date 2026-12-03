@@ -73,6 +73,21 @@ pub enum AgentBackendRuntimeHarness {
     AntigravityAcp,
 }
 
+/// The wire protocol an HTTP endpoint is spoken to with. Only meaningful
+/// for [`AgentBackendKind::OpenAiApi`], whose card can be pointed at any
+/// compatible endpoint: some implement OpenAI's Responses API, others
+/// expose Anthropic's Messages API (often for every model they serve),
+/// which Claude Code speaks natively.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentBackendApiProtocol {
+    /// `POST /v1/responses`, reached through Claudette's translating gateway.
+    #[serde(rename = "openai_responses")]
+    OpenAiResponses,
+    /// `POST /v1/messages`, reached by Claude Code directly.
+    AnthropicMessages,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentBackendCapabilities {
     pub thinking: bool,
@@ -167,6 +182,15 @@ pub struct AgentBackendConfig {
     /// written by older builds loading without a migration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_models: Vec<String>,
+    /// The user's protocol choice for this endpoint. `None` means
+    /// auto-detect, which falls back to [`Self::detected_api_protocol`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_protocol: Option<AgentBackendApiProtocol>,
+    /// What the last probe of the endpoint found. Owned by the backend:
+    /// a value arriving from the frontend is never trusted, and a base
+    /// URL change discards it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_api_protocol: Option<AgentBackendApiProtocol>,
 }
 
 impl AgentBackendConfig {
@@ -181,6 +205,22 @@ impl AgentBackendConfig {
             Some(harness) if self.kind.available_harnesses().contains(&harness) => harness,
             _ => self.kind.default_harness(),
         }
+    }
+}
+
+impl AgentBackendConfig {
+    /// The protocol this backend's endpoint is spoken to with: the user's
+    /// choice, else what detection found, else OpenAI Responses (the only
+    /// protocol the card spoke before detection existed). Always
+    /// `OpenAiResponses` for kinds other than `OpenAiApi`, which have no
+    /// such choice.
+    pub fn effective_api_protocol(&self) -> AgentBackendApiProtocol {
+        if self.kind != AgentBackendKind::OpenAiApi {
+            return AgentBackendApiProtocol::OpenAiResponses;
+        }
+        self.api_protocol
+            .or(self.detected_api_protocol)
+            .unwrap_or(AgentBackendApiProtocol::OpenAiResponses)
     }
 }
 
@@ -202,6 +242,8 @@ impl AgentBackendConfig {
             has_secret: false,
             runtime_harness: None,
             hidden_models: Vec::new(),
+            api_protocol: None,
+            detected_api_protocol: None,
         }
     }
 
@@ -229,6 +271,8 @@ impl AgentBackendConfig {
             has_secret: false,
             runtime_harness: None,
             hidden_models: Vec::new(),
+            api_protocol: None,
+            detected_api_protocol: None,
         }
     }
 
@@ -249,6 +293,8 @@ impl AgentBackendConfig {
             has_secret: false,
             runtime_harness: None,
             hidden_models: Vec::new(),
+            api_protocol: None,
+            detected_api_protocol: None,
         }
     }
 
@@ -269,6 +315,8 @@ impl AgentBackendConfig {
             has_secret: false,
             runtime_harness: None,
             hidden_models: Vec::new(),
+            api_protocol: None,
+            detected_api_protocol: None,
         }
     }
 
@@ -315,6 +363,8 @@ impl AgentBackendConfig {
             has_secret: false,
             runtime_harness: None,
             hidden_models: Vec::new(),
+            api_protocol: None,
+            detected_api_protocol: None,
         }
     }
 
@@ -354,6 +404,8 @@ impl AgentBackendConfig {
             has_secret: false,
             runtime_harness: None,
             hidden_models: Vec::new(),
+            api_protocol: None,
+            detected_api_protocol: None,
         }
     }
 }
@@ -709,6 +761,38 @@ mod tests {
             saved["hidden_models"],
             serde_json::json!(["deepseek-chat", "kimi-k2"])
         );
+    }
+
+    #[test]
+    fn api_protocol_defaults_to_responses_and_prefers_the_users_choice() {
+        use AgentBackendApiProtocol::{AnthropicMessages, OpenAiResponses};
+
+        // A config written before these fields existed has neither key,
+        // and keeps the one protocol the card spoke then.
+        let stored = serde_json::to_value(AgentBackendConfig::builtin_openai_api()).unwrap();
+        assert!(stored.get("api_protocol").is_none());
+        assert!(stored.get("detected_api_protocol").is_none());
+        let mut backend: AgentBackendConfig = serde_json::from_value(stored).unwrap();
+        assert_eq!(backend.effective_api_protocol(), OpenAiResponses);
+
+        backend.detected_api_protocol = Some(AnthropicMessages);
+        assert_eq!(backend.effective_api_protocol(), AnthropicMessages);
+
+        // The user's choice beats detection, in both directions.
+        backend.api_protocol = Some(OpenAiResponses);
+        assert_eq!(backend.effective_api_protocol(), OpenAiResponses);
+        backend.detected_api_protocol = Some(OpenAiResponses);
+        backend.api_protocol = Some(AnthropicMessages);
+        assert_eq!(backend.effective_api_protocol(), AnthropicMessages);
+
+        let saved = serde_json::to_value(&backend).unwrap();
+        assert_eq!(saved["api_protocol"], "anthropic_messages");
+        assert_eq!(saved["detected_api_protocol"], "openai_responses");
+
+        // Other kinds have no protocol choice, whatever a stored blob says.
+        let mut ollama = AgentBackendConfig::builtin_ollama();
+        ollama.api_protocol = Some(AnthropicMessages);
+        assert_eq!(ollama.effective_api_protocol(), OpenAiResponses);
     }
 
     #[test]

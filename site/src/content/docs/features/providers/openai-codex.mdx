@@ -19,7 +19,7 @@ For Codex, make sure **Settings > Models > Codex** is on. Claudette auto-enables
 For users who specifically want `gpt-*` or OpenAI reasoning models, who have prepaid OpenAI credit they'd rather use instead of Claude quota, or who reach other vendors' models through an [OpenAI-compatible endpoint](#openai-compatible-endpoints).
 
 1. Get an API key from [platform.openai.com](https://platform.openai.com/).
-2. In **Settings > Models**, find the `openai-api` backend.
+2. In **Settings > Models**, find the **API endpoint** card named "OpenAI API".
 3. Paste the key into the **API key** field and save.
 4. Click **Test** — Claudette validates the key against `/v1/models`.
 5. Click **Refresh models** — Claudette queries the OpenAI `/v1/models` endpoint and populates the model list.
@@ -41,7 +41,32 @@ What **Refresh models** keeps depends on the host:
 
 When the endpoint reports a context window with a model (`context_length`, `context_window`, or `max_model_len`), Claudette uses it for the context meter instead of the card's default.
 
-The endpoint must implement the Responses API. Claudette posts to `/v1/responses`, not `/v1/chat/completions`, so a model the endpoint lists but only serves through Chat Completions shows up in the picker and then fails on the first turn.
+### Protocol
+
+"OpenAI-compatible" endpoints differ in what they implement, so the card has a **Protocol** field. Once the Base URL names `api.openai.com` it is fixed to OpenAI Responses, the only protocol OpenAI's own API speaks. Otherwise, including while the Base URL is still empty, it is a choice between:
+
+| Protocol | How a turn reaches the endpoint |
+|---|---|
+| **Anthropic Messages** | Claude Code talks to the endpoint's `/v1/messages` route directly. Nothing is translated, so tool calls and streaming behave as they do against Anthropic. Many aggregators expose this route for every model they serve, not just Claude models. |
+| **OpenAI Responses** | Claudette's local gateway translates Claude Code's requests to the endpoint's `/v1/responses` route. |
+
+**Auto-detect** is the default for those endpoints. On **Test** and **Refresh models** (and on the first message, for a card set up before this field existed) Claudette sends one empty request to the endpoint's `/v1/messages` route. If the reply is in Anthropic's format, it uses Anthropic Messages; otherwise it uses OpenAI Responses. The request has no model and no messages, so it cannot start a generation. The field then shows what was found, for example **Auto-detect (Anthropic Messages)**. Changing the Base URL discards the result until the next Test or Refresh.
+
+An empty Base URL means OpenAI's own API (the field shows `https://api.openai.com` as its placeholder), so a protocol picked before the URL is typed takes effect once a different endpoint is entered.
+
+Pick a protocol explicitly to override detection, for instance when an endpoint offers both and you want the other one.
+
+For Anthropic Messages the Base URL may be entered with or without a trailing `/v1`. Either way, Claude Code is given the root.
+
+An endpoint that implements neither route, only `/v1/chat/completions`, is not supported: its models show up in the picker and then fail on the first turn.
+
+### Name and key check
+
+The card is headed **API endpoint**: it reaches whatever endpoint its Base URL names, which may not be OpenAI's and may not even be spoken to with an OpenAI protocol.
+
+The line under the heading starts with the endpoint's name. For `api.openai.com` that is "OpenAI API". For any other Base URL it is taken from the host, for example `openrouter.ai`, and follows the Base URL when you change it. The name is the group heading for the endpoint's models in the chat model picker. To use your own name, click it, type, and press Enter (Escape cancels). A name you chose is kept when the Base URL changes. Clearing it brings the automatic name back.
+
+**Test** reports when the endpoint refuses the API key. Many endpoints list their models without authentication, so a successful model refresh alone does not mean the key is valid.
 
 ### Choosing which models appear in the picker
 
@@ -135,6 +160,8 @@ The separate `CustomOpenAi` backend kind, for adding more than one, exists in th
 **Test fails on OpenAI API** — the API key is invalid or rate-limited. Re-paste it; check the dashboard at `platform.openai.com/usage`.
 
 **Codex fails to start** — confirm `codex --version` works from the same shell environment and run `codex login` again.
+
+**Every model on a compatible endpoint fails with "There's an issue with the selected model"** — the endpoint returned 404 for the route Claudette used. Click **Test** so the card re-detects the protocol, or set **Protocol** by hand. If the endpoint only implements `/v1/chat/completions`, it cannot be used.
 
 **A compatible endpoint's model is missing after Refresh models** — its id contains one of the non-chat markers listed under [OpenAI-compatible endpoints](#openai-compatible-endpoints), or the endpoint does not report it. Add it with **Add model ID** under the model list.
 

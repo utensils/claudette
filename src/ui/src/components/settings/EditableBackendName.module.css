@@ -1,0 +1,38 @@
+/* Lives inside a card's summary line, so it takes that line's typography
+ * and only adds the rename affordance. No icon: one that appears on hover
+ * would either leave a gap in the line at rest or shift it on hover. */
+.title {
+  max-width: 100%;
+  margin: 0 calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  cursor: text;
+}
+
+.title:hover,
+.title:focus-visible {
+  outline: none;
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.input {
+  width: min(100%, 260px);
+  margin: 0 calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  border: none;
+  border-radius: var(--radius-sm);
+  outline: 1px solid var(--text-dim);
+  background: var(--chat-input-bg);
+  color: var(--text-primary);
+  font: inherit;
+}

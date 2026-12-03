@@ -28,11 +28,13 @@ struct CodexLoginComplete {
     error: Option<String>,
 }
 
+mod api_protocol;
 mod auto_detect;
 mod codex_auth;
 mod codex_gate;
 mod config;
 mod discovery;
+mod endpoint_label;
 mod gateway;
 mod gateway_translate;
 mod runtime_dispatch;
@@ -179,10 +181,15 @@ pub async fn save_agent_backend(
         return Err("The built-in Claude Code backend cannot be overwritten".to_string());
     }
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    let backend = normalize_backend(backend);
+    let mut backend = normalize_backend(backend);
     ensure_backend_allowed_by_gate(&db, &backend)?;
     persist_backend_auto_detect_opt_out(&db, &backend)?;
     let mut backends = load_backend_configs(&db)?;
+    api_protocol::carry_detected_api_protocol(
+        backends.iter().find(|b| b.id == backend.id),
+        &mut backend,
+    );
+    endpoint_label::follow_base_url(backends.iter().find(|b| b.id == backend.id), &mut backend);
     if let Some(existing) = backends.iter_mut().find(|b| b.id == backend.id) {
         *existing = backend;
     } else {
@@ -278,6 +285,7 @@ pub async fn refresh_agent_backend_models(
     ensure_backend_allowed_by_gate(&db, &backends[idx])?;
     let discovered = discover_models(&backends[idx]).await?;
     apply_discovered_models(&mut backends[idx], discovered);
+    api_protocol::refresh_detected_api_protocol(&mut backends[idx]).await;
     save_backend_configs(&db, &backends)?;
     load_backend_configs(&db)
 }
@@ -297,6 +305,15 @@ pub async fn test_agent_backend(
         if let Some(idx) = backends.iter().position(|item| item.id == backend_id) {
             let discovered = discover_models(&backends[idx]).await?;
             apply_discovered_models(&mut backends[idx], discovered);
+            if api_protocol::refresh_detected_api_protocol(&mut backends[idx]).await {
+                // Listing models is often public, so it proves nothing
+                // about the key; the endpoint's own refusal does.
+                status.ok = false;
+                status.message = format!(
+                    "{} rejected the API key. Check the key and test again.",
+                    backends[idx].label
+                );
+            }
             save_backend_configs(&db, &backends)?;
             status.backends = Some(load_backend_configs(&db)?);
         }
