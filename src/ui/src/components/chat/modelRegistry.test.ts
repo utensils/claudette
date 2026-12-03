@@ -7,6 +7,8 @@ import {
   getHarnessForModel,
   is1mContextModel,
   get1mFallback,
+  pickerBackendModels,
+  type BackendRegistrySource,
 } from "./modelRegistry";
 
 /** Ids whose 1M window is native, so they carry no `[1m]` suffix to key off. */
@@ -204,11 +206,14 @@ describe("modelRegistry", () => {
     });
 
     it("exposes discovered backend models and prefers them over manual fallbacks", () => {
+      // `custom_openai`, not `openai_api`: on the OpenAI API card manual
+      // entries are user-entered custom ids that list alongside discovered
+      // models (see `pickerBackendModels` below), not fallbacks.
       const registry = buildModelRegistry(true, [
         {
           id: "openai-api",
           label: "OpenAI API",
-          kind: "openai_api",
+          kind: "custom_openai",
           enabled: true,
           capabilities: {
             thinking: false,
@@ -562,6 +567,135 @@ describe("modelRegistry", () => {
         .toBeUndefined();
       expect(findProviderQualifiedModel(registry, undefined, "codex-native"))
         .toBeUndefined();
+    });
+  });
+
+  describe("pickerBackendModels", () => {
+    const model = (id: string) => ({ id, label: id, context_window_tokens: 128_000 });
+    const compatible = (
+      overrides: Partial<BackendRegistrySource> = {},
+    ): BackendRegistrySource => ({
+      id: "openai-api",
+      label: "OpenAI API",
+      kind: "openai_api",
+      enabled: true,
+      capabilities: { thinking: false, effort: false, fast_mode: false },
+      manual_models: [],
+      discovered_models: [
+        model("claude-sonnet-4-5"),
+        model("deepseek/deepseek-chat"),
+        model("gpt-5.5"),
+        model("moonshotai/kimi-k2"),
+        model("x-ai/grok-4"),
+      ],
+      ...overrides,
+    });
+    const ids = (backend: BackendRegistrySource) =>
+      pickerBackendModels(backend).map((entry) => entry.id);
+
+    it("lists every discovered model when nothing is unchecked", () => {
+      expect(ids(compatible())).toHaveLength(5);
+      expect(ids(compatible({ hidden_models: [] }))).toHaveLength(5);
+    });
+
+    it("leaves out exactly the unchecked models", () => {
+      expect(ids(compatible({ hidden_models: ["gpt-5.5"] }))).toEqual([
+        "claude-sonnet-4-5",
+        "deepseek/deepseek-chat",
+        "moonshotai/kimi-k2",
+        "x-ai/grok-4",
+      ]);
+    });
+
+    it("keeps the card's default model listed even when it is unchecked", () => {
+      const everything = compatible().discovered_models.map((entry) => entry.id);
+      expect(
+        ids(compatible({ hidden_models: everything, default_model: "gpt-5.5" })),
+      ).toEqual(["gpt-5.5"]);
+      expect(ids(compatible({ hidden_models: everything }))).toEqual([]);
+    });
+
+    it("lists a model the endpoint starts reporting later", () => {
+      const before = compatible({ hidden_models: ["gpt-5.5"] });
+      const after = {
+        ...before,
+        discovered_models: [...before.discovered_models, model("qwen4-max")],
+      };
+      expect(ids(after)).toContain("qwen4-max");
+    });
+
+    it("lists OpenAI API custom ids alongside discovered models, unless unchecked", () => {
+      const manual_models = [model("team-private-model")];
+      expect(ids(compatible({ manual_models }))).toEqual([
+        "claude-sonnet-4-5",
+        "deepseek/deepseek-chat",
+        "gpt-5.5",
+        "moonshotai/kimi-k2",
+        "x-ai/grok-4",
+        "team-private-model",
+      ]);
+      expect(
+        ids(compatible({ manual_models, hidden_models: ["team-private-model"] })),
+      ).toHaveLength(5);
+      // Before any refresh, the custom ids are all there is.
+      expect(ids(compatible({ manual_models, discovered_models: [] }))).toEqual([
+        "team-private-model",
+      ]);
+    });
+
+    it("still lets discovery replace the seeded fallbacks of other kinds", () => {
+      const seeded = compatible({
+        id: "codex",
+        kind: "codex_native",
+        manual_models: [model("gpt-6.2-sol")],
+        discovered_models: [model("gpt-6.2-astra")],
+      });
+      expect(ids(seeded)).toEqual(["gpt-6.2-astra"]);
+      expect(ids({ ...seeded, discovered_models: [] })).toEqual(["gpt-6.2-sol"]);
+    });
+
+    it("feeds the registry: unchecked models leave the picker, slash-bearing ids stay addressable", () => {
+      const registry = buildModelRegistry(true, [
+        compatible({
+          manual_models: [model("team-private-model")],
+          hidden_models: ["claude-sonnet-4-5", "gpt-5.5", "moonshotai/kimi-k2", "x-ai/grok-4"],
+        }),
+      ]);
+      const listed = registry
+        .filter((entry) => entry.providerId === "openai-api")
+        .map((entry) => entry.id)
+        .sort();
+      expect(listed).toEqual(["deepseek/deepseek-chat", "team-private-model"]);
+      expect(
+        findProviderQualifiedModel(registry, "deepseek/deepseek-chat", "openai-api")
+          ?.providerQualifiedId,
+      ).toBe("openai-api/deepseek/deepseek-chat");
+      expect(findProviderQualifiedModel(registry, "gpt-5.5", "openai-api")).toBeUndefined();
+    });
+
+    it("never demotes a hand-picked or custom model behind the More disclosure", () => {
+      const discovered_models = [
+        model("gpt-5.5"),
+        model("gpt-5.4"),
+        model("gpt-5.2"),
+        model("gpt-4o"),
+      ];
+      const legacyIds = (backend: BackendRegistrySource) =>
+        buildModelRegistry(true, [backend])
+          .filter((entry) => entry.providerId === "openai-api" && entry.legacy)
+          .map((entry) => entry.id)
+          .sort();
+
+      // Untouched: only the two newest version bands stay primary.
+      expect(legacyIds(compatible({ discovered_models }))).toEqual(["gpt-4o", "gpt-5.2"]);
+      // Narrowed: what is left was chosen, so nothing is demoted.
+      expect(
+        legacyIds(compatible({ discovered_models, hidden_models: ["gpt-5.2"] })),
+      ).toEqual([]);
+      // A custom id is chosen too, while the untouched discovered models still rank.
+      expect(
+        legacyIds(compatible({ discovered_models, manual_models: [model("gpt-3.5-private")] })),
+      ).toEqual(["gpt-4o", "gpt-5.2"]);
     });
   });
 });

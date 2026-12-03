@@ -126,24 +126,38 @@ pub(super) fn backend_models_signature(backend: &AgentBackendConfig) -> Vec<(Str
     entries
 }
 
+/// Kinds whose manual entries are seeded fallbacks rather than something
+/// the user typed: a successful discovery pass replaces them, because the
+/// picker is supposed to mirror the provider's own list and stale seeds
+/// only confuse it.
+///
+/// `OpenAiApi` is deliberately absent. Its card accepts custom model ids
+/// for OpenAI-compatible endpoints whose `/v1/models` is incomplete, and
+/// those must survive a refresh.
+pub(super) fn discovery_replaces_manual_models(kind: AgentBackendKind) -> bool {
+    matches!(
+        kind,
+        AgentBackendKind::Ollama
+            | AgentBackendKind::CodexSubscription
+            | AgentBackendKind::CodexNative
+            | AgentBackendKind::Antigravity
+    )
+}
+
 pub(super) fn apply_discovered_models(
     backend: &mut AgentBackendConfig,
     discovered: Vec<AgentBackendModel>,
 ) {
-    // Kinds where a successful discovery pass replaces manual entries:
-    // Ollama / cloud OpenAI / Codex auto-detect the server's
-    // own model list and the picker is supposed to mirror that source of
-    // truth — leaving stale manual rows behind confuses the UI.
-    let clears_manual = matches!(
-        backend.kind,
-        AgentBackendKind::Ollama
-            | AgentBackendKind::OpenAiApi
-            | AgentBackendKind::CodexSubscription
-            | AgentBackendKind::CodexNative
-            | AgentBackendKind::Antigravity
-    );
-    if clears_manual && !discovered.is_empty() {
-        backend.manual_models.clear();
+    if !discovered.is_empty() {
+        if discovery_replaces_manual_models(backend.kind) {
+            backend.manual_models.clear();
+        } else if backend.kind == AgentBackendKind::OpenAiApi {
+            // A custom id the endpoint now reports itself is no longer
+            // custom; keeping both would list the model twice.
+            backend
+                .manual_models
+                .retain(|manual| !discovered.iter().any(|found| found.id == manual.id));
+        }
     }
     if !discovered.is_empty()
         && !backend.default_model.as_deref().is_some_and(|model| {
@@ -151,7 +165,14 @@ pub(super) fn apply_discovered_models(
                 || backend.manual_models.iter().any(|m| m.id == model)
         })
     {
-        backend.default_model = discovered.first().map(|model| model.id.clone());
+        // Prefer a model the user left checked: the default also answers
+        // Claude Code's background requests for its own model aliases, so it
+        // should not land on one they deliberately took out of the picker.
+        backend.default_model = discovered
+            .iter()
+            .find(|model| !backend.hidden_models.contains(&model.id))
+            .or_else(|| discovered.first())
+            .map(|model| model.id.clone());
     }
     backend.discovered_models = discovered;
 }
@@ -631,10 +652,9 @@ pub(super) fn normalize_backend(mut backend: AgentBackendConfig) -> AgentBackend
 }
 
 fn clear_manual_models_for_discovery_backend(backend: &mut AgentBackendConfig) {
-    if matches!(
-        backend.kind,
-        AgentBackendKind::OpenAiApi | AgentBackendKind::CodexSubscription
-    ) {
+    // Not `OpenAiApi`: its manual entries are user-entered custom model
+    // ids (see `discovery_replaces_manual_models`).
+    if backend.kind == AgentBackendKind::CodexSubscription {
         backend.manual_models.clear();
     }
 }

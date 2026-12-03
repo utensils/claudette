@@ -158,6 +158,15 @@ pub struct AgentBackendConfig {
     /// configs forward-compatible without a migration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_harness: Option<AgentBackendRuntimeHarness>,
+    /// Model ids the user unchecked in Settings, to keep them out of the
+    /// chat model picker. Empty lists every model, and a model the backend
+    /// starts reporting later is listed until it is unchecked too. Only the
+    /// picker reads this; model resolution still accepts any id the backend
+    /// reports, so an endpoint with hundreds of models can be narrowed
+    /// without making the rest unusable. `serde(default)` keeps configs
+    /// written by older builds loading without a migration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_models: Vec<String>,
 }
 
 impl AgentBackendConfig {
@@ -192,6 +201,7 @@ impl AgentBackendConfig {
             model_discovery: false,
             has_secret: false,
             runtime_harness: None,
+            hidden_models: Vec::new(),
         }
     }
 
@@ -218,6 +228,7 @@ impl AgentBackendConfig {
             model_discovery: true,
             has_secret: false,
             runtime_harness: None,
+            hidden_models: Vec::new(),
         }
     }
 
@@ -237,6 +248,7 @@ impl AgentBackendConfig {
             model_discovery: true,
             has_secret: false,
             runtime_harness: None,
+            hidden_models: Vec::new(),
         }
     }
 
@@ -256,6 +268,7 @@ impl AgentBackendConfig {
             model_discovery: true,
             has_secret: false,
             runtime_harness: None,
+            hidden_models: Vec::new(),
         }
     }
 
@@ -301,6 +314,7 @@ impl AgentBackendConfig {
             model_discovery: true,
             has_secret: false,
             runtime_harness: None,
+            hidden_models: Vec::new(),
         }
     }
 
@@ -339,6 +353,7 @@ impl AgentBackendConfig {
             model_discovery: true,
             has_secret: false,
             runtime_harness: None,
+            hidden_models: Vec::new(),
         }
     }
 }
@@ -673,6 +688,27 @@ mod tests {
                 backend.kind,
             );
         }
+    }
+
+    #[test]
+    fn hidden_models_round_trip_and_default_to_empty_for_older_configs() {
+        // A config written before `hidden_models` existed has no such key.
+        let mut stored = serde_json::to_value(AgentBackendConfig::builtin_openai_api()).unwrap();
+        assert!(
+            stored.get("hidden_models").is_none(),
+            "an empty list must not be written, so older builds see an unchanged shape",
+        );
+        let loaded: AgentBackendConfig = serde_json::from_value(stored.clone()).unwrap();
+        assert!(loaded.hidden_models.is_empty());
+
+        stored["hidden_models"] = serde_json::json!(["deepseek-chat", "kimi-k2"]);
+        let loaded: AgentBackendConfig = serde_json::from_value(stored).unwrap();
+        assert_eq!(loaded.hidden_models, vec!["deepseek-chat", "kimi-k2"]);
+        let saved = serde_json::to_value(&loaded).unwrap();
+        assert_eq!(
+            saved["hidden_models"],
+            serde_json::json!(["deepseek-chat", "kimi-k2"])
+        );
     }
 
     #[test]

@@ -35,6 +35,8 @@ import {
   resolveCodexBackendMigrationModel,
 } from "../codexBackendMigration";
 import { shouldShowBackendTestButton } from "../agentBackendStartupRefresh";
+import { BackendModelList } from "../BackendModelList";
+import { backendModelRows, supportsModelCuration } from "../backendModelSelection";
 import { ClaudeCodeAuthSetting } from "../../auth/ClaudeCodeAuthSetting";
 import styles from "../Settings.module.css";
 
@@ -710,7 +712,13 @@ function BackendCard({
 
   const discoveredModels = dedupeBackendModels(draft.discovered_models);
   const manualModels = dedupeBackendModels(draft.manual_models);
-  const modelOptions = dedupeBackendModels([...discoveredModels, ...manualModels]);
+  // The OpenAI API card doubles as the OpenAI-compatible endpoint card. Its
+  // catalog can be huge, so it gets a checklist (`BackendModelList`) instead
+  // of the read-only chips, and its default is chosen among the checked rows.
+  const curatesModels = supportsModelCuration(draft);
+  const modelOptions = curatesModels
+    ? backendModelRows(draft).filter((row) => row.selected)
+    : dedupeBackendModels([...discoveredModels, ...manualModels]);
   const manualModelText = manualModels.map((m) => m.id).join(", ");
   const discoveryBackend = isDiscoveryBackend(draft);
   const usesCodexCliAuth = draft.kind === "codex_subscription" || draft.kind === "codex_native";
@@ -856,6 +864,19 @@ function BackendCard({
     });
   };
 
+  const secretField = showSecret && (
+    <label className={styles.backendField}>
+      <span className={styles.backendFieldLabel}>{t("models_backend_secret")}</span>
+      <input
+        className={styles.input}
+        type="password"
+        value={secret}
+        placeholder={draft.has_secret ? t("models_backend_secret_saved") : t("models_backend_secret")}
+        onChange={(e) => setSecret(e.target.value)}
+      />
+    </label>
+  );
+
   return (
     <div className={styles.settingRow}>
       <div className={styles.settingInfo}>
@@ -920,7 +941,15 @@ function BackendCard({
               />
             </label>
           )}
+          {curatesModels && secretField}
         </div>
+        {curatesModels && (
+          <BackendModelList
+            backend={draft}
+            onChange={(patch) => setDraft({ ...draft, ...patch })}
+          />
+        )}
+        {!curatesModels && (
         <div className={styles.backendForm}>
           {discoveryBackend && (
             // Expandable `<button>` headers don't belong inside a
@@ -958,19 +987,9 @@ function BackendCard({
               />
             </label>
           )}
-          {showSecret && (
-            <label className={styles.backendField}>
-              <span className={styles.backendFieldLabel}>{t("models_backend_secret")}</span>
-              <input
-                className={styles.input}
-                type="password"
-                value={secret}
-                placeholder={draft.has_secret ? t("models_backend_secret_saved") : t("models_backend_secret")}
-                onChange={(e) => setSecret(e.target.value)}
-              />
-            </label>
-          )}
+          {secretField}
         </div>
+        )}
       </div>
       <div className={styles.settingControl}>
         <div className={styles.backendActions}>

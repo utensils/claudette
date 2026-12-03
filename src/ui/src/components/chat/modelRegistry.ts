@@ -139,6 +139,11 @@ export interface BackendRegistrySource {
   };
   manual_models: BackendRegistryModel[];
   discovered_models: BackendRegistryModel[];
+  /** The backend card's default model. Always listed, hidden or not. */
+  default_model?: string | null;
+  /** Model ids the user unchecked in Settings. Empty / undefined lists
+   *  every model. Mirror of `AgentBackendConfig.hidden_models`. */
+  hidden_models?: readonly string[];
   /** Persisted runtime override. When undefined / null, the kind's
    *  default applies. Mirror of `AgentBackendConfig.runtime_harness`. */
   runtime_harness?: string | null;
@@ -305,19 +310,73 @@ export function buildModelRegistry(
       alternativeBackendsEnabled,
       codexEnabled,
     )) continue;
-    const backendModels =
-      backend.discovered_models.length > 0
-        ? backend.discovered_models
-        : backend.manual_models;
     const target = models ??= [...MODELS];
-    collectFlatBackendModels(backend, backendModels, target);
+    collectFlatBackendModels(backend, resolvePickerModels(backend), target);
   }
   return models ?? MODELS;
 }
 
+type PickerModels = {
+  models: readonly BackendRegistryModel[];
+  /** Ids the user chose by hand (left checked in a narrowed list, or typed
+   *  as a custom id). These are never demoted behind the "More" disclosure. */
+  chosenIds: ReadonlySet<string>;
+};
+
+const NO_CHOSEN_IDS: ReadonlySet<string> = new Set();
+
+function resolvePickerModels(backend: BackendRegistrySource): PickerModels {
+  const discovered = backend.discovered_models;
+  const custom = backend.kind === "openai_api" ? backend.manual_models : [];
+  if (discovered.length === 0 && custom.length === 0) {
+    return { models: backend.manual_models, chosenIds: NO_CHOSEN_IDS };
+  }
+  const hidden = new Set(backend.hidden_models ?? []);
+  const candidates = [...discovered, ...custom];
+  const listed =
+    hidden.size === 0
+      ? candidates
+      : candidates.filter(
+          (model) => !hidden.has(model.id) || model.id === backend.default_model,
+        );
+  const narrowed = listed.length < candidates.length;
+  if (!narrowed && custom.length === 0) {
+    return { models: listed, chosenIds: NO_CHOSEN_IDS };
+  }
+  return {
+    models: listed,
+    chosenIds: new Set((narrowed ? listed : custom).map((model) => model.id)),
+  };
+}
+
+/**
+ * The models a backend contributes to the picker, before ranking.
+ *
+ * - **Discovery wins over seeds.** With nothing discovered, the manual
+ *   entries stand in (seeded fallbacks, or a card that was never refreshed).
+ * - **Unchecked models are left out.** An OpenAI-compatible endpoint can
+ *   report hundreds of models; the ones the user unchecked in Settings
+ *   (`hidden_models`) are dropped. A model the backend starts reporting
+ *   later is listed until it is unchecked too.
+ * - **The default model always shows**, so the id a new session resolves to
+ *   is never missing from the picker.
+ * - **Custom ids list alongside discovered ones.** On `openai_api` the
+ *   manual entries are ids the user typed because the endpoint doesn't
+ *   report them, so they are added to the discovered models instead of
+ *   being replaced by them.
+ *
+ * This only decides what is *listed*. The Rust resolver still accepts any id
+ * the backend reports, checked or not.
+ */
+export function pickerBackendModels(
+  backend: BackendRegistrySource,
+): readonly BackendRegistryModel[] {
+  return resolvePickerModels(backend).models;
+}
+
 function collectFlatBackendModels(
   backend: BackendRegistrySource,
-  backendModels: readonly BackendRegistryModel[],
+  { models: backendModels, chosenIds }: PickerModels,
   target: Model[],
 ): void {
   const rankedModels = rankBackendModels(backendModels);
@@ -331,7 +390,10 @@ function collectFlatBackendModels(
     seen.add(model.id);
     const isNativeCodex = backend.kind === "codex_native";
     const providerDisplayLabel = isNativeCodex ? "Codex" : backend.label;
-    const isOlderBackendVersion = entry.parsed
+    // A model the user picked by hand stays in the primary list however
+    // old its version band looks: hiding it behind "More" would undo the
+    // choice.
+    const isOlderBackendVersion = entry.parsed && !chosenIds.has(model.id)
       ? !primaryVersions.get(entry.parsed.prefix)?.has(entry.parsed.versionKey)
       : false;
     target.push({

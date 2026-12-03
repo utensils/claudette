@@ -25,7 +25,8 @@ use super::codex_gate::{
 };
 use super::config::{
     SECRET_BUCKET, backend_models_contain, backend_models_signature, backend_request_alias,
-    load_backend_configs, runtime_hash, save_backend_configs, select_backend_for_request,
+    discovery_replaces_manual_models, load_backend_configs, runtime_hash, save_backend_configs,
+    select_backend_for_request,
 };
 use super::discovery::discover_models;
 
@@ -345,7 +346,12 @@ async fn hydrate_gateway_models_for_runtime(
 
     let discovered = discover_models(backend).await?;
     if !discovered.is_empty() {
-        backend.manual_models.clear();
+        // OpenAI API manual entries are user-entered custom model ids and
+        // must outlive a re-discovery, or selecting one would fail the
+        // "not reported by the backend" check below.
+        if discovery_replaces_manual_models(backend.kind) {
+            backend.manual_models.clear();
+        }
         backend.discovered_models = discovered;
     }
 

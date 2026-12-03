@@ -321,6 +321,92 @@ describe("ModelSettings", () => {
     ).not.toBeNull();
   });
 
+  it("gives the OpenAI API card a model checklist that saves what is unchecked", async () => {
+    const openai = backend({
+      id: "openai-api",
+      label: "OpenAI API",
+      kind: "openai_api",
+      base_url: "https://example.com/v1",
+      default_model: "claude-sonnet-4-5",
+      model_discovery: true,
+      discovered_models: ["claude-sonnet-4-5", "deepseek-chat", "grok-4"].map((id) => ({
+        id,
+        label: id,
+        context_window_tokens: 128_000,
+        discovered: true,
+      })),
+    });
+    appStore.agentBackends = [openai];
+    serviceMocks.listAgentBackends.mockResolvedValue({
+      backends: [openai],
+      default_backend_id: "anthropic",
+      warnings: [],
+    });
+    serviceMocks.saveAgentBackend.mockClear();
+
+    const container = await renderModelSettings();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const boxes = Array.from(
+      container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+    );
+    expect(boxes.map((box) => box.checked)).toEqual([true, true, true]);
+    // The checklist replaces the read-only chips and the comma-separated
+    // manual-models field on this card.
+    expect(container.textContent).not.toContain("models_backend_discovered_models");
+    expect(container.textContent).not.toContain("models_backend_manual_models");
+    expect(container.textContent).toContain("models_backend_list_add");
+    // The API key field is still there.
+    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+
+    await act(async () => {
+      boxes[2].click();
+    });
+    expect(boxes[2].checked).toBe(false);
+    expect(boxes[0].checked && boxes[1].checked).toBe(true);
+    // The card autosaves its draft on a short debounce.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(serviceMocks.saveAgentBackend).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "openai-api", hidden_models: ["grok-4"] }),
+    );
+  });
+
+  it("leaves other discovery cards' model chips as plain labels", async () => {
+    const ollama = backend({
+      id: "ollama",
+      label: "Ollama",
+      kind: "ollama",
+      default_model: null,
+      model_discovery: true,
+      discovered_models: [
+        { id: "qwen3-coder", label: "qwen3-coder", context_window_tokens: 64_000, discovered: true },
+      ],
+    });
+    appStore.agentBackends = [ollama];
+    serviceMocks.listAgentBackends.mockResolvedValue({
+      backends: [ollama],
+      default_backend_id: "anthropic",
+      warnings: [],
+    });
+
+    const container = await renderModelSettings();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("models_backend_discovered_models");
+    expect(container.textContent).toContain("qwen3-coder");
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    expect(container.textContent).not.toContain("models_backend_list_add");
+    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+  });
+
   it("honors the Claude auth focus target from the Models provider section", async () => {
     appStore.settingsFocus = "claude-auth";
     await renderModelSettings();

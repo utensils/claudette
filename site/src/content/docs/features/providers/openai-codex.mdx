@@ -16,7 +16,7 @@ For Codex, make sure **Settings > Models > Codex** is on. Claudette auto-enables
 
 ## OpenAI API
 
-For users who specifically want `gpt-*` or OpenAI reasoning models, or who have prepaid OpenAI credit they'd rather use instead of Claude quota.
+For users who specifically want `gpt-*` or OpenAI reasoning models, who have prepaid OpenAI credit they'd rather use instead of Claude quota, or who reach other vendors' models through an [OpenAI-compatible endpoint](#openai-compatible-endpoints).
 
 1. Get an API key from [platform.openai.com](https://platform.openai.com/).
 2. In **Settings > Models**, find the `openai-api` backend.
@@ -27,6 +27,41 @@ For users who specifically want `gpt-*` or OpenAI reasoning models, or who have 
 7. Toggle **Enabled** on.
 
 The OpenAI API provider appears in the chat header picker alongside Claude.
+
+### OpenAI-compatible endpoints
+
+The **Base URL** field accepts any endpoint that speaks the OpenAI API, such as a LiteLLM or OpenRouter proxy or a company gateway: enter its root (`https://example.com`) or its `/v1` path (`https://example.com/v1`) along with that endpoint's API key.
+
+What **Refresh models** keeps depends on the host:
+
+| Base URL | Models listed |
+|---|---|
+| `api.openai.com` (the default) | OpenAI's text models only: ids starting with `gpt-`, `o1`, `o3`, `o4`, or `codex`. |
+| Anything else | Every model the endpoint reports, from any vendor (Claude, DeepSeek, Kimi, Grok, ...), minus ids that name a non-chat modality (`embed`, `whisper`, `tts`, `image`, `audio`, `rerank`, `moderation`, and similar). |
+
+When the endpoint reports a context window with a model (`context_length`, `context_window`, or `max_model_len`), Claudette uses it for the context meter instead of the card's default.
+
+The endpoint must implement the Responses API. Claudette posts to `/v1/responses`, not `/v1/chat/completions`, so a model the endpoint lists but only serves through Chat Completions shows up in the picker and then fails on the first turn.
+
+### Choosing which models appear in the picker
+
+An aggregator can report hundreds of models. The card's **Models** list shows every one of them with a checkbox, all checked to begin with. Uncheck a model to take it out of the chat model picker and the global **Default model** dropdown; the line above the list shows how many are in the picker.
+
+- **Filter** narrows the list as you type. **Select all** and **Select none** act on the rows currently shown, so filtering to `claude` and choosing **Select none** unchecks just those.
+- **Selected only** shows the checked rows, to review what is in the picker.
+- The card's default model is marked **Default** and stays checked: it is always in the picker. Pick a different default first if you want to remove it.
+- A model the endpoint starts reporting later is checked until you uncheck it.
+- Models you leave checked are never tucked under the picker's **More** disclosure.
+
+Unchecking only affects what is listed. The card's **Default model** dropdown offers the checked models.
+
+When the endpoint reports a context window that differs from the card's default, the row shows it on the right (for example `262K` or `1M`).
+
+### Custom model IDs
+
+If the endpoint serves a model it does not report in `/v1/models`, click **Add model ID** under the list, type the id, and press Enter. Typing a comma also adds it, so a pasted comma-separated list goes in at once. Added models appear at the top of the same list marked **Custom**, checked, with a remove button.
+
+Custom ids can be set as the card's default model and are kept when you refresh. An id the endpoint starts reporting later stops being custom automatically, since it is then a discovered model.
 
 ## Codex
 
@@ -91,13 +126,17 @@ The old `codex-subscription` backend routed ChatGPT subscription auth through Cl
 
 ## Custom OpenAI-shaped endpoints
 
-The `CustomOpenAi` backend kind exists in the data model but is not yet exposed in the Settings panel. When that flow lands, the same OpenAI gateway path will work for providers that implement `/v1/responses`. Providers that only ship `/v1/chat/completions` will not work behind the gateway until they add the Responses API.
+To use one today, point the built-in OpenAI API card at it: see [OpenAI-compatible endpoints](#openai-compatible-endpoints). That gives you one such endpoint at a time.
+
+The separate `CustomOpenAi` backend kind, for adding more than one, exists in the data model but is not yet exposed in the Settings panel. When that flow lands, it will use the same OpenAI gateway path. Either way, providers that only ship `/v1/chat/completions` will not work behind the gateway until they add the Responses API.
 
 ## Troubleshooting
 
 **Test fails on OpenAI API** — the API key is invalid or rate-limited. Re-paste it; check the dashboard at `platform.openai.com/usage`.
 
 **Codex fails to start** — confirm `codex --version` works from the same shell environment and run `codex login` again.
+
+**A compatible endpoint's model is missing after Refresh models** — its id contains one of the non-chat markers listed under [OpenAI-compatible endpoints](#openai-compatible-endpoints), or the endpoint does not report it. Add it with **Add model ID** under the model list.
 
 **Agent immediately errors with no model** — set a default model in **Settings > Models** for the selected backend.
 
