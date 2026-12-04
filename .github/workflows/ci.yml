@@ -10,7 +10,54 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -Dwarnings
 
+# A new push to a PR cancels that PR's in-flight run. Pushes to main each
+# get their own group (keyed by SHA), so they are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Decides whether a PR touches the app at all. A PR that only changes the
+  # docs site (site/**, built by deploy-site.yml) skips the app jobs below.
+  #
+  # The gating is done with job-level `if:` rather than workflow-level
+  # `paths-ignore`: `Format` and `Test` are required checks, and a workflow
+  # that never starts leaves them pending forever, while a job skipped by
+  # `if:` reports as passing. Each gated job also runs when this job did not
+  # succeed (`!cancelled()` plus the result check), so a broken filter fails
+  # open instead of silently skipping required checks.
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: filter
+        name: Classify changed files
+        run: |
+          # --no-renames: a file moved from src/ into site/ must count as an
+          # app change (its deletion side), not a site-only one.
+          files="$(git diff --no-renames --name-only "origin/${{ github.base_ref }}...HEAD")"
+          printf 'Changed files:\n%s\n' "$files"
+
+          app=false
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+              site/*|.github/workflows/deploy-site.yml) ;;
+              *) app=true; echo "App change: $f"; break ;;
+            esac
+          done <<< "$files"
+
+          # An empty diff is unexpected; run everything rather than nothing.
+          [ -n "$files" ] || app=true
+
+          echo "app=$app" | tee -a "$GITHUB_OUTPUT"
+
   migration-guard:
     name: Migration guard
     runs-on: ubuntu-latest
@@ -42,6 +89,8 @@ jobs:
 
   fmt:
     name: Format
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -52,6 +101,8 @@ jobs:
 
   cargo-version-sync:
     name: Cargo Version Sync
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -60,6 +111,8 @@ jobs:
 
   updater-manifest:
     name: Updater Manifest
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -67,6 +120,8 @@ jobs:
 
   clippy:
     name: Lint
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -78,6 +133,8 @@ jobs:
 
   desktop-tauri-check:
     name: Desktop Tauri Check
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -112,6 +169,8 @@ jobs:
 
   mobile:
     name: Mobile (macOS)
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -127,6 +186,8 @@ jobs:
 
   test:
     name: Test
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -147,6 +208,8 @@ jobs:
 
   frontend:
     name: Frontend
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
     runs-on: ubuntu-latest
     defaults:
       run:
