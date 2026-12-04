@@ -158,7 +158,7 @@ export function RepoSettings({ repoId }: RepoSettingsProps) {
         }
       })
       .catch(() => setMcpServers([]));
-  }, [repoId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [repoId]);  
 
   const prevModal = useRef(activeModal);
   useEffect(() => {

@@ -17,7 +17,9 @@ use super::args::{
     native_scheduling_disallow, permission_mode,
 };
 use super::binary::resolve_claude_path;
-use super::environment::{apply_teammate_command_override, build_agent_command};
+use super::environment::{
+    apply_artifact_opt_in, apply_teammate_command_override, build_agent_command,
+};
 use super::process::{AgentEvent, TurnHandle};
 use super::types::{ControlResponsePayload, FileAttachment, StreamEvent, parse_stream_line};
 
@@ -121,6 +123,8 @@ impl PersistentSession {
             );
             cmd.env(crate::agent_mcp::server::ENV_TOKEN, &bridge.token);
         }
+
+        apply_artifact_opt_in(&mut cmd);
 
         apply_teammate_command_override(&mut cmd, settings.team_agent_session_tabs_enabled);
 
