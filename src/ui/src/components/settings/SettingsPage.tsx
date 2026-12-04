@@ -49,9 +49,6 @@ const RepoSettings = lazy(() =>
 const ExperimentalSettings = lazy(() =>
   import("./sections/ExperimentalSettings").then((m) => ({ default: m.ExperimentalSettings })),
 );
-const UsageSettings = lazy(() =>
-  import("./sections/UsageSettings").then((m) => ({ default: m.UsageSettings })),
-);
 const PluginsSettings = lazy(() =>
   import("./sections/PluginsSettings").then((m) => ({ default: m.PluginsSettings })),
 );
@@ -93,7 +90,6 @@ function SectionContent({ section }: { section: string | null }) {
   if (!section || section === "general") return <GeneralSettings />;
   if (section === "apps") return <AppsSettings />;
   if (section === "models") return <ModelSettings />;
-  if (section === "usage") return <UsageSettings />;
   if (section === "appearance") return <AppearanceSettings />;
   if (section === "notifications") return <NotificationsSettings />;
   if (section === "automation") return <AutomationSettings />;

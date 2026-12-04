@@ -2,7 +2,7 @@ mod session_startup;
 use session_startup::SessionStartup;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -534,6 +534,14 @@ pub struct AppState {
     /// to the local-aggregate token totals. `None` until the first
     /// Codex session of the app lifetime publishes its seed.
     pub codex_rate_limits: RwLock<Option<CodexRateLimitSnapshot>>,
+    /// Millis timestamp of the last successful Codex rate-limits probe
+    /// (0 = none this run). The snapshot loaded from SQLite at launch can
+    /// be days old, so the Usage panel re-probes when this is older than
+    /// the usage TTL.
+    pub codex_rate_limits_probed_at_ms: AtomicI64,
+    /// Serializes Codex rate-limit probes so concurrent Usage panel
+    /// requests share one `codex app-server` spawn instead of racing.
+    pub codex_probe_lock: tokio::sync::Mutex<()>,
     /// Short-lived cache for `agy -p /usage` snapshots (`(fetched_at_ms, snapshot)`).
     /// Avoids spawning `agy` on every composer usage poll tick.
     pub antigravity_usage_cache: RwLock<Option<(i64, claudette::usage::UsageSnapshot)>>,
@@ -703,6 +711,8 @@ impl AppState {
             next_tray_seq: AtomicU64::new(1),
             usage_cache: RwLock::new(None),
             codex_rate_limits: RwLock::new(codex_rate_limits),
+            codex_rate_limits_probed_at_ms: AtomicI64::new(0),
+            codex_probe_lock: tokio::sync::Mutex::new(()),
             antigravity_usage_cache: RwLock::new(None),
             plugins: RwLock::new(Arc::new(plugins)),
             #[cfg(feature = "voice")]

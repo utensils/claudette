@@ -1,7 +1,8 @@
 import { type RefObject, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { UsageBucket, UsageSnapshot } from "../../../types/usage";
+import type { UsageSnapshot } from "../../../types/usage";
+import { UsageBucketList } from "../../usage/UsageBucketList";
 import styles from "./UsagePopover.module.css";
 
 interface UsagePopoverProps {
@@ -11,40 +12,6 @@ interface UsagePopoverProps {
   /** Key of the bucket the compact indicator is currently surfacing —
    *  highlighted in the list so the user can match the chip to a row. */
   activeBucketKey?: string;
-}
-
-function bandColor(pct: number): string {
-  if (pct >= 0.85) return "var(--status-stopped)";
-  if (pct >= 0.6) return "var(--context-meter-warn)";
-  return "var(--accent-primary)";
-}
-
-function bucketRow(bucket: UsageBucket, isActive: boolean) {
-  const pct = bucket.is_bounded ? Math.min(bucket.utilization, 1.0) : 0;
-  const color = bucket.is_bounded ? bandColor(pct) : "var(--accent-primary)";
-  const fillStyle = bucket.is_bounded
-    ? { width: `${pct * 100}%`, background: color }
-    : { width: "100%", background: color, opacity: 0.25 };
-
-  return (
-    <li
-      key={bucket.key}
-      className={`${styles.bucket} ${isActive ? styles.active : ""}`}
-    >
-      <div className={styles.bucketHead}>
-        <span className={styles.bucketLabel}>{bucket.label}</span>
-        <span className={styles.bucketPct} style={{ color }}>
-          {bucket.primary_text}
-        </span>
-      </div>
-      <div className={styles.bucketBar}>
-        <div className={styles.bucketBarFill} style={fillStyle} />
-      </div>
-      {bucket.secondary_text && (
-        <span className={styles.bucketReset}>{bucket.secondary_text}</span>
-      )}
-    </li>
-  );
 }
 
 export function UsagePopover({
@@ -91,11 +58,10 @@ export function UsagePopover({
         <span className={styles.tier}>{snapshot.source_label}</span>
       </div>
 
-      {snapshot.buckets.length > 0 ? (
-        <ul className={styles.bucketList}>
-          {snapshot.buckets.map((b) => bucketRow(b, b.key === activeBucketKey))}
-        </ul>
-      ) : null}
+      <UsageBucketList
+        buckets={snapshot.buckets}
+        activeBucketKey={activeBucketKey}
+      />
 
       {snapshot.note && <div className={styles.footnote}>{snapshot.note}</div>}
     </div>

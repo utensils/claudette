@@ -195,7 +195,6 @@ pub fn snapshot_from_rate_limits(
         buckets,
         note,
         fetched_at_ms,
-        experimental_disabled: false,
     }
 }
 

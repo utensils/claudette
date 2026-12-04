@@ -228,7 +228,6 @@ pub fn snapshot_from_locals(
         buckets,
         note,
         fetched_at_ms,
-        experimental_disabled: false,
     }
 }
 

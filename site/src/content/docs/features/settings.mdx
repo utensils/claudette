@@ -44,7 +44,7 @@ Default values applied to all new agent sessions. Per-workspace overrides are av
 | Agent providers | Show Antigravity, Ollama, OpenAI API, and custom providers in Settings > Models and the chat model picker. Codex, Antigravity, and Ollama are auto-enabled when detected unless manually disabled. | On |
 | Codex | Show `codex app-server --listen stdio://` support and seed Codex models into the picker. Independent from Agent providers. | On |
 | Default backend | Provider used for new chats. | `anthropic` |
-| Claude Code | Checks local Claude Code sign-in state with the official CLI. The refresh button performs an authenticated CLI validation request; sign-in runs `claude auth login`, streams progress back into Claudette, and accepts the pasted browser code when Claude Code asks for one. Used by chat and Usage-panel auth failures. | — |
+| Claude Code | Checks local Claude Code sign-in state with the official CLI. The refresh button performs an authenticated CLI validation request; sign-in runs `claude auth login`, streams progress back into Claudette, and accepts the pasted browser code when Claude Code asks for one. Used by chat and Usage panel auth failures. | — |
 | Agent backend cards | Enable, test, authenticate, and refresh model lists for built-in providers such as Claude Code, Codex, Antigravity, Ollama, and OpenAI API. | Provider-specific |
 | OpenAI API: endpoint name | The card is headed **API endpoint**; the line below it starts with the endpoint's name: "OpenAI API" for `api.openai.com`, otherwise taken from the Base URL's host. Click the name to rename it; it is also the group heading in the chat model picker. | `OpenAI API`, or the endpoint host |
 | OpenAI API: Protocol | Fixed to OpenAI Responses once the Base URL names `api.openai.com`. Otherwise **Auto-detect** checks whether the endpoint speaks Anthropic Messages (used directly by Claude Code) and otherwise uses OpenAI Responses through the gateway. Choose one to override. See [Protocol](/claudette/features/providers/openai-codex/#protocol). | Auto-detect |
@@ -57,7 +57,7 @@ See [Agent Configuration](/claudette/features/agent-configuration/) for detailed
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| Claude Code Usage | Surface Claude Pro / Max subscription quotas (5-hour session, weekly all-model, weekly Sonnet/Opus, extra usage) in the composer's usage meter. The meter itself is always visible for Codex / Antigravity / OpenAI / OpenRouter / Ollama sessions (driven by live quotas where available or local-aggregate token totals); this toggle only controls whether Claude-family sessions surface real subscription buckets versus a greyed-out click-to-enable affordance. Confirmation dialog warns about Anthropic ToS on enable. | Off |
+| Claudette MCP | Let agents interact with you through Claudette's own UI: ask questions, request approval or feedback on a plan or decision, and present a conclusion of completed work, each shown as an interactive card in chat. Works across agent backends. | Off |
 
 **Claude Code Plugins** and **Community** are their own settings sections (visible by default in the Settings sidebar) rather than flat toggle lists — see [Community Registry & Trust](/claudette/features/community-registry-trust/) for the Community section. Claude Remote Control is reached from the chat composer's overflow menu, not Settings. Legacy Experimental off values for these graduated features are ignored after upgrading and no longer hide their surfaces.
 

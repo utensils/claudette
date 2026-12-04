@@ -400,8 +400,25 @@ async fn resolve_token(
     let oauth = &creds.claude_ai_oauth;
 
     let (token, rt, expires) = if oauth.expires_at <= now + 60_000 {
-        // Token expired — refresh.
-        let refreshed = refresh_token(&oauth.refresh_token).await?;
+        // Token expired — refresh. A refresh token the endpoint already
+        // rejected (4xx) is not retried: usage reads run on every Claude meter
+        // refresh, and hammering the token endpoint with a dead token
+        // helps nobody. Signing in again stores a new token, which lifts
+        // this immediately.
+        if let Some(message) = rejected_refresh_message(&oauth.refresh_token) {
+            return Err(message);
+        }
+        let refreshed = match refresh_token(&oauth.refresh_token).await {
+            Ok(refreshed) => refreshed,
+            Err(err) => {
+                // Only a 4xx is a verdict on the token; network errors
+                // and 5xx stay retryable.
+                if err.starts_with("Token refresh failed (4") {
+                    remember_rejected_refresh(&oauth.refresh_token, &err);
+                }
+                return Err(err);
+            }
+        };
         let new_expires = now + refreshed.expires_in.unwrap_or(3600) * 1000;
         let new_refresh = refreshed
             .refresh_token
@@ -434,6 +451,23 @@ async fn resolve_token(
     });
 
     Ok((token, sub_type, tier))
+}
+
+/// The keychain refresh token the token endpoint last rejected with a
+/// 4xx, and the error it returned. See `resolve_token`.
+static REJECTED_REFRESH: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+fn rejected_refresh_message(refresh_token: &str) -> Option<String> {
+    let guard = REJECTED_REFRESH.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .filter(|(token, _)| token == refresh_token)
+        .map(|(_, message)| message.clone())
+}
+
+fn remember_rejected_refresh(refresh_token: &str, error: &str) {
+    let mut guard = REJECTED_REFRESH.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some((refresh_token.to_string(), error.to_string()));
 }
 
 // ---------------------------------------------------------------------------
@@ -572,7 +606,6 @@ pub fn snapshot_from_usage(
             "Burn-rate weighted: the indicator surfaces whichever limit you'll hit first at your current pace.",
         )),
         fetched_at_ms,
-        experimental_disabled: false,
     }
 }
 
@@ -950,6 +983,16 @@ mod tests {
         assert!((snap.buckets[0].utilization - 0.42).abs() < 0.001);
         assert!(snap.buckets[0].is_bounded);
         assert!(!snap.buckets[0].exhausted);
-        assert!(!snap.experimental_disabled);
+    }
+
+    #[test]
+    fn rejected_refresh_token_is_remembered_per_token() {
+        remember_rejected_refresh("dead-token", "Token refresh failed (400): invalid_grant");
+        assert_eq!(
+            rejected_refresh_message("dead-token").as_deref(),
+            Some("Token refresh failed (400): invalid_grant")
+        );
+        // A new login stores a different refresh token, which is tried again.
+        assert_eq!(rejected_refresh_message("fresh-token"), None);
     }
 }

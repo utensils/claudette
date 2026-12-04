@@ -18,6 +18,7 @@ import { KeyboardShortcutsModal } from "./KeyboardShortcutsModal";
 import { EnvTrustModal } from "./EnvTrustModal";
 import { RequiredInputsModal } from "./RequiredInputsModal";
 import { CreateScheduledTaskModal } from "./CreateScheduledTaskModal";
+import { UsageModal } from "../usage/UsageModal";
 
 export function ModalRouter() {
   const activeModal = useAppStore((s) => s.activeModal);
@@ -55,6 +56,8 @@ export function ModalRouter() {
       return <MissingCliModal />;
     case "keyboard-shortcuts":
       return <KeyboardShortcutsModal />;
+    case "usage":
+      return <UsageModal />;
     case "envTrust":
       return <EnvTrustModal />;
     case "requiredInputs":

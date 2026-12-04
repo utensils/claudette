@@ -271,6 +271,7 @@
   "palette_cmd_open_file_desc": "Browse and open a workspace file",
   "palette_cmd_switch_workspace": "Switch Workspace",
   "palette_cmd_open_settings": "Open Settings",
+  "palette_cmd_open_usage": "Open Usage",
   "palette_cmd_repo_settings": "Repository Settings",
   "palette_cmd_add_repository": "Add Repository",
   "palette_cmd_add_remote": "Add Remote Server",

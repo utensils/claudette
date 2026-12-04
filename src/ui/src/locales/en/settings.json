@@ -558,6 +558,13 @@
   "usage_limit_week_opus": "Current week (Opus)",
   "usage_no_data": "No usage data available yet. Usage appears after your first Claude Code interaction.",
   "usage_last_updated": "Last updated {{time}}",
+  "usage_panel_subtitle": "Subscription limits for each provider you use. Reset times are your local time.",
+  "usage_panel_refresh": "Refresh",
+  "usage_provider_claude": "Claude",
+  "usage_provider_codex": "Codex",
+  "usage_provider_antigravity": "Antigravity",
+  "usage_codex_unavailable": "No Codex plan usage yet. Sign in with codex login, or check that the Codex CLI is installed.",
+  "usage_antigravity_unavailable": "No Antigravity quota data. Requires agy 1.1.11 or newer and a signed-in account.",
   "usage_pct_used": "{{pct}}% used",
 
   "usage_insights_confirm_title": "Enable Usage Insights?",

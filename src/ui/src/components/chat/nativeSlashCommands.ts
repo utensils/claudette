@@ -14,7 +14,8 @@ import { useAppStore } from "../../stores/useAppStore";
 export type { NativeSlashKind };
 
 /** Valid section ids accepted by `/config <section>`. Mirrors the sections
- *  handled by `SettingsPage.tsx`. Unknown/empty sections fall back to `general`. */
+ *  handled by `SettingsPage.tsx`, plus `usage`, which opens the Usage panel.
+ *  Unknown/empty sections fall back to `general`. */
 export const CONFIG_SECTIONS = [
   "general",
   "models",
@@ -30,7 +31,6 @@ export type ConfigSection = (typeof CONFIG_SECTIONS)[number];
 
 export interface NativeCommandContext {
   repoId: string | null;
-  usageInsightsEnabled: boolean;
   openPluginSettings: (intent: Partial<PluginSettingsIntent>) => void;
   /** Repository metadata for the current workspace — used by review-workflow handlers. */
   repository: { name: string; path: string } | null;
@@ -51,6 +51,8 @@ export interface NativeCommandContext {
   startCodexLogin: () => Promise<void>;
   startAntigravityLogin?: () => Promise<void>;
   openUsageSettingsExternal: () => void;
+  /** Open the Usage panel (all providers' subscription quotas). */
+  openUsagePanel: () => void;
   openReleaseNotes: () => void;
 
   // -- Per-workspace state read by workspace-control commands
@@ -351,15 +353,13 @@ const configHandler: NativeHandler = {
     const validSection = (CONFIG_SECTIONS as readonly string[]).includes(lowered)
       ? (lowered as ConfigSection)
       : "general";
-    // Respect the Usage Insights experimental gate: when the user hasn't
-    // opted in, the settings sidebar hides the Usage row, so `/config usage`
-    // should land on Experimental where the toggle lives instead of silently
-    // opening the hidden page.
-    const section =
-      validSection === "usage" && !ctx.usageInsightsEnabled
-        ? "experimental"
-        : validSection;
-    ctx.openSettings(section);
+    // Usage moved out of Settings into its own panel; keep
+    // `/config usage` working by opening that panel instead.
+    if (validSection === "usage") {
+      ctx.openUsagePanel();
+    } else {
+      ctx.openSettings(validSection);
+    }
     return { kind: "handled", canonicalName: "config" };
   },
 };
@@ -369,8 +369,7 @@ const usageHandler: NativeHandler = {
   aliases: [],
   kind: "settings_route",
   execute: (ctx) => {
-    // Mirror `/config usage` — route to Experimental when the gate is off.
-    ctx.openSettings(ctx.usageInsightsEnabled ? "usage" : "experimental");
+    ctx.openUsagePanel();
     return { kind: "handled", canonicalName: "usage" };
   },
 };
@@ -431,16 +430,10 @@ const extraUsageHandler: NativeHandler = {
   aliases: [],
   kind: "settings_route",
   execute: (ctx) => {
-    if (!ctx.usageInsightsEnabled) {
-      // Gate off: do not surface the hidden panel and do not launch claude.ai.
-      // Send the user to Experimental where they can opt in first.
-      ctx.openSettings("experimental");
-      return { kind: "handled", canonicalName: "extra-usage" };
-    }
-    // Reuse the in-app usage panel (which shows extra-usage status and a
+    // Open the in-app Usage panel (which shows extra-usage status and a
     // Manage/Enable link) and deep-link to claude.ai settings so the user can
     // toggle extra usage immediately in either state.
-    ctx.openSettings("usage");
+    ctx.openUsagePanel();
     ctx.openUsageSettingsExternal();
     return { kind: "handled", canonicalName: "extra-usage" };
   },

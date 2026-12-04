@@ -44,7 +44,6 @@ export interface NativeSlashContext {
   /** Slash-command list cached for this workspace, if already fetched. */
   cachedSlashCommands: SlashCommand[] | undefined;
   setSlashCommandsCache: AppState["setSlashCommands"];
-  usageInsightsEnabled: AppState["usageInsightsEnabled"];
   openPluginSettings: AppState["openPluginSettings"];
   openSettings: AppState["openSettings"];
   appVersion: AppState["appVersion"];
@@ -73,7 +72,6 @@ export async function dispatchNativeSlash(
     repo,
     defaultBranch,
     setSlashCommandsCache,
-    usageInsightsEnabled,
     openPluginSettings,
     openSettings,
     appVersion,
@@ -242,7 +240,6 @@ export async function dispatchNativeSlash(
       const result = await nativeHandler.execute(
         {
           repoId: repo?.remote_connection_id ? null : repo?.id ?? null,
-          usageInsightsEnabled,
           openPluginSettings,
           repository: repo ? { name: repo.name, path: repo.path } : null,
           workspace: ws
@@ -264,6 +261,7 @@ export async function dispatchNativeSlash(
               console.error("Failed to open usage settings:", err),
             );
           },
+          openUsagePanel: () => useAppStore.getState().openModal("usage"),
           openReleaseNotes: () => {
             void openReleaseNotes().catch((err) =>
               console.error("Failed to open release notes:", err),
