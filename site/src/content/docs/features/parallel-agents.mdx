@@ -82,7 +82,27 @@ If you have a lot of apps installed, **Settings > Apps > Open-in menu** lets you
 
 The sidebar workspace menu's **Open in Terminal** action uses the detected terminal list too. Configure **Settings > Apps > Default terminal** to pin Ghostty, iTerm2, Alacritty, Warp, or another detected terminal; leave it on **Auto** to use the first detected terminal.
 
-Right-click any workspace in the sidebar for quick actions: rename, archive, copy the worktree path, open the worktree in your file manager, and so on.
+Right-click any workspace in the sidebar for quick actions: rename, sleep, archive, copy the worktree path, open the worktree in your file manager, and so on.
+
+## Sleeping Workspaces
+
+Put a workspace you aren't using right now to sleep to stop everything Claudette runs for it in the background, without archiving it. Right-click it in the sidebar and choose **Sleep**. A moon icon marks it in the sidebar.
+
+While a workspace sleeps:
+
+- Its agent processes are stopped, including an agent that is mid-turn. The conversation is kept, and the next message resumes it.
+- Its integrated terminals are closed. The terminal tabs stay, and fresh shells start when the workspace wakes.
+- Claudette stops polling its pull request and CI status, so CI auto-fix and archive-on-merge don't act on it.
+- Claudette stops checking its branch for external renames.
+- Its scheduled tasks are held, not disabled. A task that came due while the workspace slept fires once when it wakes.
+
+The worktree, branch, chat history, and terminal tabs are kept, and the workspace stays asleep across app restarts.
+
+To wake a workspace, open it, or right-click it and choose **Wake**. A message sent to a sleeping workspace from the CLI also wakes it. Archiving a sleeping workspace clears its sleep state, so it comes back awake if you restore it.
+
+To keep sleeping workspaces out of the sidebar, open the sidebar's filter menu and turn on **Hide sleeping**. The setting is remembered across restarts.
+
+Sleep is available for local workspaces only. Workspaces on a paired remote machine don't show the option.
 
 ## Setup and Archive Scripts
 

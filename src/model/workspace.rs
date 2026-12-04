@@ -87,4 +87,9 @@ pub struct Workspace {
     /// already coerced to strings on the way in. `None` when the repo had
     /// no inputs declared (the common case).
     pub input_values: Option<std::collections::HashMap<String, String>>,
+    /// User-set "sleep" flag (`workspaces.sleeping`). A sleeping workspace
+    /// is still `Active` and keeps its worktree, but background work for it
+    /// (agent processes, terminals, SCM polling, branch reconcile, scheduled
+    /// tasks) is stopped or skipped until the user opens it again.
+    pub sleeping: bool,
 }

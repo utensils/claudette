@@ -119,6 +119,11 @@ export interface TerminalSlice {
     leafId: TerminalPaneNodeId,
     error: string | null,
   ) => void;
+  /** Forget a leaf's PTY while keeping the pane. Used before closing the
+   *  PTYs of a sleeping workspace, so the `pty-exit` handler (which closes
+   *  the pane, and the tab with its last pane) no longer matches it and the
+   *  tab survives to respawn a shell on wake. */
+  detachPanePty: (tabId: number, leafId: TerminalPaneNodeId) => void;
 }
 
 export const createTerminalSlice: StateCreator<
@@ -397,6 +402,25 @@ export const createTerminalSlice: StateCreator<
       const rewrite = (n: TerminalPaneNode): TerminalPaneNode => {
         if (n.kind === "leaf") {
           return n.id === leafId ? { ...n, ptyId, spawnError: null } : n;
+        }
+        const l = rewrite(n.children[0]);
+        const r = rewrite(n.children[1]);
+        if (l === n.children[0] && r === n.children[1]) return n;
+        return { ...n, children: [l, r] };
+      };
+      const next = rewrite(tree);
+      if (next === tree) return {};
+      return { terminalPaneTrees: { ...s.terminalPaneTrees, [tabId]: next } };
+    }),
+  detachPanePty: (tabId, leafId) =>
+    set((s) => {
+      const tree = s.terminalPaneTrees[tabId];
+      if (!tree) return {};
+      const rewrite = (n: TerminalPaneNode): TerminalPaneNode => {
+        if (n.kind === "leaf") {
+          return n.id === leafId && n.ptyId != null
+            ? { ...n, ptyId: undefined }
+            : n;
         }
         const l = rewrite(n.children[0]);
         const r = rewrite(n.children[1]);

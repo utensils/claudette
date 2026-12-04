@@ -8,6 +8,8 @@ import type { ContextMenuItem } from "../shared/ContextMenu";
 const labels: WorkspaceContextMenuLabels = {
   renameWorkspace: "Rename Workspace…",
   markAsUnread: "Mark as Unread",
+  sleepWorkspace: "Sleep",
+  wakeWorkspace: "Wake",
   openInFileManager: "Open in File Manager",
   openInTerminal: "Open in Terminal",
   copyWorkingDirectory: "Copy Working Directory",
@@ -33,6 +35,66 @@ function itemLabels(items: ContextMenuItem[]) {
 }
 
 describe("buildWorkspaceContextMenuItems", () => {
+  it("offers Sleep on an awake active local workspace", () => {
+    const noop = vi.fn();
+    const sleep = vi.fn();
+    const items = actionable(
+      buildWorkspaceContextMenuItems(
+        { status: "Active", worktreePath: "/tmp/workspace", remote: false },
+        labels,
+        { markAsUnread: noop, sleep, wake: noop },
+      ),
+    );
+
+    expect(itemLabels(items).slice(0, 3)).toEqual([
+      "Rename Workspace…",
+      "Mark as Unread",
+      "Sleep",
+    ]);
+    items.find((item) => item.label === "Sleep")?.onSelect();
+    expect(sleep).toHaveBeenCalledOnce();
+  });
+
+  it("offers Wake instead of Sleep on a sleeping workspace", () => {
+    const noop = vi.fn();
+    const wake = vi.fn();
+    const items = actionable(
+      buildWorkspaceContextMenuItems(
+        {
+          status: "Active",
+          worktreePath: "/tmp/workspace",
+          remote: false,
+          sleeping: true,
+        },
+        labels,
+        { markAsUnread: noop, sleep: noop, wake },
+      ),
+    );
+
+    expect(itemLabels(items)).toContain("Wake");
+    expect(itemLabels(items)).not.toContain("Sleep");
+    items.find((item) => item.label === "Wake")?.onSelect();
+    expect(wake).toHaveBeenCalledOnce();
+  });
+
+  it("omits Sleep for archived workspaces and rows without a worktree", () => {
+    const noop = vi.fn();
+    const callbacks = { markAsUnread: noop, sleep: noop, wake: noop };
+    const archived = buildWorkspaceContextMenuItems(
+      { status: "Archived", worktreePath: null, remote: false },
+      labels,
+      callbacks,
+    );
+    const noWorktree = buildWorkspaceContextMenuItems(
+      { status: "Active", worktreePath: null, remote: false },
+      labels,
+      callbacks,
+    );
+
+    expect(itemLabels(archived)).not.toContain("Sleep");
+    expect(itemLabels(noWorktree)).not.toContain("Sleep");
+  });
+
   it("builds active local workspace actions", () => {
     const noop = vi.fn();
     const items = buildWorkspaceContextMenuItems(

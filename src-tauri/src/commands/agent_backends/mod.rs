@@ -779,6 +779,7 @@ mod tests {
             created_at: "2026-05-22T00:00:00.000Z".to_string(),
             sort_order: 0,
             input_values: None,
+            sleeping: false,
         };
 
         assert_eq!(codex_login_worktree_path(&workspace), None);

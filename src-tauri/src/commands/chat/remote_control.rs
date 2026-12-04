@@ -1379,6 +1379,7 @@ mod tests {
             created_at: "2026-05-08T00:00:00Z".to_string(),
             sort_order: 0,
             input_values: None,
+            sleeping: false,
         }
     }
 

@@ -24,6 +24,11 @@ export interface Workspace {
   /** Values supplied at workspace-create time for the repo's declared
    *  `required_inputs`. Null when the repo had no inputs declared. */
   input_values: Record<string, string> | null;
+  /** User-set sleep flag. A sleeping workspace runs nothing in the
+   *  background (agents, terminals, SCM polling) until it is opened again.
+   *  Optional because a paired server from an older release omits it;
+   *  absent means awake. */
+  sleeping?: boolean;
   /** Non-null when this workspace belongs to a remote connection. */
   remote_connection_id: string | null;
 }

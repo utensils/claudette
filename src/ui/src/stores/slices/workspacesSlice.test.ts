@@ -173,6 +173,60 @@ describe("workspacesSlice.addWorkspace", () => {
   });
 });
 
+describe("workspacesSlice sleep", () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      workspaces: [],
+      selectedWorkspaceId: null,
+      workspaceEnvironment: {},
+    });
+  });
+
+  it("wakes a sleeping local workspace when it is selected", () => {
+    useAppStore.getState().addWorkspace(makeWorkspace({ sleeping: true }));
+
+    useAppStore.getState().selectWorkspace("ws-1");
+
+    expect(useAppStore.getState().workspaces[0].sleeping).toBe(false);
+  });
+
+  it("leaves a remote workspace's sleep flag to its server", () => {
+    useAppStore.getState().addWorkspace(
+      makeWorkspace({ sleeping: true, remote_connection_id: "remote-1" }),
+    );
+
+    useAppStore.getState().selectWorkspace("ws-1");
+
+    expect(useAppStore.getState().workspaces[0].sleeping).toBe(true);
+  });
+
+  it("takes the incoming agent_status when a workspace falls asleep", () => {
+    useAppStore
+      .getState()
+      .addWorkspace(makeWorkspace({ agent_status: "Running" }));
+
+    useAppStore
+      .getState()
+      .addWorkspace(makeWorkspace({ sleeping: true, agent_status: "Idle" }));
+
+    const [ws] = useAppStore.getState().workspaces;
+    expect(ws.sleeping).toBe(true);
+    expect(ws.agent_status).toBe("Idle");
+  });
+
+  it("keeps the live agent_status on an unrelated refresh of a sleeping row", () => {
+    useAppStore
+      .getState()
+      .addWorkspace(makeWorkspace({ sleeping: true, agent_status: "Running" }));
+
+    useAppStore
+      .getState()
+      .addWorkspace(makeWorkspace({ sleeping: true, agent_status: "Idle" }));
+
+    expect(useAppStore.getState().workspaces[0].agent_status).toBe("Running");
+  });
+});
+
 describe("workspacesSlice rightSidebarTabByWorkspace", () => {
   beforeEach(() => {
     useAppStore.setState({
