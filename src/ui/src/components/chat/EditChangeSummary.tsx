@@ -138,7 +138,7 @@ export function TurnEditSummaryCard({
     };
   // grammarsReady isn't used directly but its presence in the dep array
   // causes the prewarm to re-run once plugin grammars finish loading.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+   
   }, [expandedFile, previewByFile, summary.files, grammarsReady]);
 
   const toggleFile = (file: EditFileStat) => {

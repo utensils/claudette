@@ -109,7 +109,7 @@ export function useGitGutter(
     // Bail for symlinks or hard-disabled gutters (agent-managed tabs) —
     // see the doc comments on `isSymlink` / `skipGutter` above.
     if (isSymlink || skipGutter) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
+       
       setHead(null);
       collectionRef.current?.clear();
       return;
@@ -119,7 +119,7 @@ export function useGitGutter(
     // We snapshot `buffer.length` at run time so we don't fire per
     // keystroke (`buffer` is intentionally not in the deps array).
     if (buffer.length > GUTTER_MAX_BYTES) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
+       
       setHead(null);
       collectionRef.current?.clear();
       return;

@@ -18,6 +18,37 @@ pub(crate) fn apply_teammate_command_override(cmd: &mut Command, enabled: bool) 
     }
 }
 
+const CLAUDE_CODE_ARTIFACT: &str = "CLAUDE_CODE_ARTIFACT";
+
+/// Opt Claude Code into its artifact tools (`Artifact`, `ArtifactComments`,
+/// `ArtifactData` and the `claude-artifacts` MCP server).
+///
+/// Claude Code turns these off by default for SDK/headless entrypoints
+/// (`claude -p`), which is how Claudette runs every agent. The CLI logs
+/// `Artifacts MCP server not added: artifact_tool_off (sdk_default_off)` and
+/// the agent tells the user it cannot publish an HTML artifact. Setting
+/// `CLAUDE_CODE_ARTIFACT=1` restores the interactive default.
+///
+/// A value the user already chose wins: one set on the command (workspace
+/// env providers, the captured shell env) or inherited from Claudette's own
+/// process, so `CLAUDE_CODE_ARTIFACT=0` still turns the tools off. The CLI
+/// ignores the opt-in for third-party providers, so custom backends are
+/// unaffected.
+pub(crate) fn apply_artifact_opt_in(cmd: &mut Command) {
+    let inherited = std::env::var_os(CLAUDE_CODE_ARTIFACT);
+    apply_artifact_opt_in_with(cmd, inherited.as_deref());
+}
+
+fn apply_artifact_opt_in_with(cmd: &mut Command, inherited: Option<&OsStr>) {
+    let set_on_command = cmd
+        .as_std()
+        .get_envs()
+        .any(|(key, _)| key == OsStr::new(CLAUDE_CODE_ARTIFACT));
+    if !set_on_command && inherited.is_none() {
+        cmd.env(CLAUDE_CODE_ARTIFACT, "1");
+    }
+}
+
 /// Apply workspace provider env to Claude Code without letting provider PATH
 /// output break the CLI wrapper itself. Providers keep precedence, but the
 /// app's enriched PATH is appended so `/usr/bin/env bash` and other system
@@ -164,6 +195,48 @@ mod tests {
             super::CLAUDE_CODE_TEAMMATE_COMMAND,
             "CLAUDE_CODE_TEAMMATE_COMMAND"
         );
+    }
+
+    fn artifact_env(cmd: &tokio::process::Command) -> Option<Option<std::ffi::OsString>> {
+        cmd.as_std()
+            .get_envs()
+            .find(|(key, _)| *key == OsStr::new("CLAUDE_CODE_ARTIFACT"))
+            .map(|(_, value)| value.map(|v| v.to_os_string()))
+    }
+
+    #[test]
+    fn artifact_opt_in_enables_when_unset() {
+        let mut cmd = crate::process::command("claude");
+        super::apply_artifact_opt_in_with(&mut cmd, None);
+        assert_eq!(artifact_env(&cmd), Some(Some("1".into())));
+    }
+
+    #[test]
+    fn artifact_opt_in_keeps_value_set_on_command() {
+        let mut cmd = crate::process::command("claude");
+        cmd.env("CLAUDE_CODE_ARTIFACT", "0");
+        super::apply_artifact_opt_in_with(&mut cmd, None);
+        assert_eq!(artifact_env(&cmd), Some(Some("0".into())));
+    }
+
+    #[test]
+    fn artifact_opt_in_keeps_explicit_removal_on_command() {
+        let mut cmd = crate::process::command("claude");
+        cmd.env_remove("CLAUDE_CODE_ARTIFACT");
+        super::apply_artifact_opt_in_with(&mut cmd, None);
+        assert_eq!(artifact_env(&cmd), Some(None));
+    }
+
+    #[test]
+    fn artifact_opt_in_keeps_inherited_value() {
+        let mut cmd = crate::process::command("claude");
+        super::apply_artifact_opt_in_with(&mut cmd, Some(OsStr::new("0")));
+        assert_eq!(artifact_env(&cmd), None);
+    }
+
+    #[test]
+    fn artifact_env_var_name_matches_claude_code() {
+        assert_eq!(super::CLAUDE_CODE_ARTIFACT, "CLAUDE_CODE_ARTIFACT");
     }
 
     #[tokio::test]

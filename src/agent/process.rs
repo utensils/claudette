@@ -11,7 +11,9 @@ use crate::process::sanitize_claude_subprocess_env;
 use super::AgentSettings;
 use super::args::{build_claude_args, build_stdin_message};
 use super::binary::resolve_claude_path;
-use super::environment::{apply_teammate_command_override, build_agent_command};
+use super::environment::{
+    apply_artifact_opt_in, apply_teammate_command_override, build_agent_command,
+};
 use super::types::{FileAttachment, StreamEvent, parse_stream_line};
 
 /// Events emitted by an agent turn (stream events + process lifecycle).
@@ -127,6 +129,8 @@ pub async fn run_turn(
         );
         cmd.env(crate::agent_mcp::server::ENV_TOKEN, &bridge.token);
     }
+
+    apply_artifact_opt_in(&mut cmd);
 
     apply_teammate_command_override(&mut cmd, settings.team_agent_session_tabs_enabled);
 

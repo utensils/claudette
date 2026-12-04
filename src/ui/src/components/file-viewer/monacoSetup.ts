@@ -37,7 +37,7 @@ import { installMonacoContextViewFix } from "../../utils/monacoContextViewFix";
 // worker for; everything else (the bare editor, plain-text, languages
 // without a dedicated service) goes through `editor.worker`.
 declare global {
-  // eslint-disable-next-line no-var
+   
   var MonacoEnvironment: monaco.Environment | undefined;
 }
 
