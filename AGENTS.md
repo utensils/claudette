@@ -156,6 +156,8 @@ If a change is intentionally undocumented (a debug-only flag, an internal env va
 
 Only `Format` and `Test` are required, and the check is not strict (a PR need not be up to date with `main`). Treat every red check as blocking anyway.
 
+A PR that changes only `site/**` skips every job above except `Migration guard`; the docs site is built by `deploy-site.yml` instead. The `Detect changes` job decides this, and the app jobs are gated with job-level `if:` (not workflow `paths`) so skipped required checks still report as passing. If you add a CI job that exercises the app, give it the same `needs: changes` and `if:` as the others. Pushes to `main` always run everything.
+
 **Not covered by CI** — run these yourself, or say in the PR why you couldn't:
 
 - `claudette-tauri` tests are never run, and the crate is not linted
