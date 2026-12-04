@@ -13,7 +13,7 @@ For agent traffic — the bulk of what Claudette does — credentials are off-li
 - Claudette **strips inherited subscription tokens** from spawned subprocess environments so they can't leak into the agent.
 - Your Claude Code credentials live where the official CLI puts them: macOS Keychain entry **`Claude Code-credentials`**, or `~/.claude/.credentials.json` on Linux.
 
-There is one exception: the **Usage panel**. To surface your subscription type, rate-limit tier, and current consumption, Claudette reads the OAuth tokens from the keychain / credentials file, refreshes them when expired, and calls Anthropic's usage API directly. Tokens never leave the local process boundary except as the standard `Authorization` header on those requests. This runs when you open the Usage panel or when a Claude session's composer usage meter refreshes.
+There is one exception: the **Usage panel**. To surface your subscription type, rate-limit tier, and current consumption, Claudette reads the OAuth tokens from the keychain / credentials file and calls Anthropic's usage API directly. It never refreshes or rewrites them: when the stored access token has expired, the Usage panel says so and updates after your next Claude Code turn renews it. Tokens never leave the local process boundary except as the standard `Authorization` header on those requests. This runs when you open the Usage panel or when a Claude session's composer usage meter refreshes.
 
 If you sign in or out of Claude Code outside Claudette, Claudette picks it up automatically the next time it spawns an agent (and the next time the Usage panel refreshes).
 

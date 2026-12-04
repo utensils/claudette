@@ -35,7 +35,7 @@ The Usage panel lists a card per provider you use:
 
 **Refresh** at the top of the panel re-reads Codex and Antigravity immediately; Claude data still honours its 5-minute cache. The panel never polls: Codex and Antigravity are only queried when you open it or press **Refresh**, because each read starts their CLI.
 
-The Claude card needs a Pro or Max plan with standard login. Env-var auth tokens like `CLAUDE_CODE_OAUTH_TOKEN` lack the OAuth scopes the usage API needs. When the Claude Code credentials are missing or expired, the card shows the same sign-in flow as **Settings > Models**. To read usage, Claudette reads the Claude Code OAuth tokens from the keychain / `.credentials.json`, refreshes them when expired, and calls the usage API that the Claude Code CLI uses. This endpoint is not part of Anthropic's documented public API; see [Anthropic's Consumer Terms](https://www.anthropic.com/legal/consumer-terms).
+The Claude card needs a Pro or Max plan with standard login. Env-var auth tokens like `CLAUDE_CODE_OAUTH_TOKEN` lack the OAuth scopes the usage API needs. When the Claude Code credentials are missing or expired, the card shows the same sign-in flow as **Settings > Models**. To read usage, Claudette reads the Claude Code OAuth tokens from the keychain / `.credentials.json` and calls the usage API that the Claude Code CLI uses. Claudette never refreshes or rewrites those tokens, so it can't sign the `claude` CLI out; if the stored access token has expired, the card says so and updates after your next Claude Code turn renews it. This endpoint is not part of Anthropic's documented public API; see [Anthropic's Consumer Terms](https://www.anthropic.com/legal/consumer-terms).
 
 To manage extra usage on the Anthropic-hosted dashboard:
 
