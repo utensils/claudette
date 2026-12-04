@@ -42,3 +42,4 @@ pub mod updater;
 pub mod usage;
 pub mod voice;
 pub mod workspace;
+pub mod workspace_sleep;

@@ -88,6 +88,7 @@ fn make_workspace(repo_id: &str, worktree: &str) -> Workspace {
         created_at: "2026-01-01 00:00:00".into(),
         sort_order: 0,
         input_values: None,
+        sleeping: false,
     }
 }
 

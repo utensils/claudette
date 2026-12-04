@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { useAppStore } from "./useAppStore";
 import type { TerminalTab } from "../types/terminal";
+import { findLeafByPtyId } from "./terminalPaneTree";
 
 const WS = "workspace-panes";
 
@@ -167,6 +168,32 @@ describe("pane slice: setPanePtyId / setPaneSpawnError", () => {
     if (tree.kind !== "leaf") throw new Error("expected leaf");
     expect(tree.ptyId).toBeUndefined();
     expect(tree.spawnError).toBe("no shell");
+  });
+});
+
+describe("pane slice: detachPanePty", () => {
+  beforeEach(resetStore);
+
+  it("forgets the leaf's ptyId but keeps the pane and tab", () => {
+    useAppStore.getState().addTerminalTab(WS, makeTab(10));
+    const rootLeaf = useAppStore.getState().ensurePaneTree(10);
+    useAppStore.getState().setPanePtyId(10, rootLeaf, 42);
+
+    useAppStore.getState().detachPanePty(10, rootLeaf);
+
+    const tree = useAppStore.getState().terminalPaneTrees[10];
+    if (tree.kind !== "leaf") throw new Error("expected leaf");
+    expect(tree.id).toBe(rootLeaf);
+    expect(tree.ptyId).toBeUndefined();
+    expect(findLeafByPtyId(tree, 42)).toBeNull();
+    expect(useAppStore.getState().terminalTabs[WS]).toHaveLength(1);
+  });
+
+  it("is a no-op for a leaf with no PTY", () => {
+    const rootLeaf = useAppStore.getState().ensurePaneTree(1);
+    const before = useAppStore.getState().terminalPaneTrees;
+    useAppStore.getState().detachPanePty(1, rootLeaf);
+    expect(useAppStore.getState().terminalPaneTrees).toBe(before);
   });
 });
 

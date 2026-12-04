@@ -71,6 +71,7 @@ fn make_workspace(id: &str, repo_id: &str) -> Workspace {
         created_at: String::new(),
         sort_order: 0,
         input_values: None,
+        sleeping: false,
     }
 }
 

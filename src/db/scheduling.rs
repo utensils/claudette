@@ -190,6 +190,7 @@ impl Database {
                AND t.next_fire_at IS NOT NULL
                AND t.next_fire_at <= ?1
                AND w.status = 'active'
+               AND w.sleeping = 0
                AND w.worktree_path IS NOT NULL
                AND TRIM(w.worktree_path) <> ''
              ORDER BY t.next_fire_at, t.created_at",
@@ -207,6 +208,7 @@ impl Database {
                  WHERE t.enabled = 1
                    AND t.next_fire_at IS NOT NULL
                    AND w.status = 'active'
+                   AND w.sleeping = 0
                    AND w.worktree_path IS NOT NULL
                    AND TRIM(w.worktree_path) <> ''
                  ORDER BY t.next_fire_at
@@ -843,6 +845,48 @@ mod tests {
         );
         db.delete_agent_scheduled_task(&task.id).unwrap();
         assert_eq!(db.mark_agent_scheduled_task_fired(&task, now).unwrap(), 0);
+    }
+
+    #[test]
+    fn due_tasks_hold_sleeping_workspace_rows_without_disabling_them() {
+        let db = Database::open_in_memory().unwrap();
+        let repo = make_repo("repo", "/tmp/repo", "repo");
+        db.insert_repository(&repo).unwrap();
+        let mut ws = make_workspace("ws", &repo.id, "work");
+        ws.worktree_path = Some("/tmp/repo-ws".into());
+        db.insert_workspace(&ws).unwrap();
+        let session = db.create_chat_session(&ws.id).unwrap();
+        let now = Utc::now();
+        let wakeup = db
+            .create_agent_wakeup(
+                &ScheduleTarget::Session(session.id.clone()),
+                now - chrono::Duration::minutes(1),
+                "check",
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(db.set_workspace_sleeping("ws", true).unwrap());
+
+        // Asleep: not due, and not the scheduler's next deadline (a past
+        // deadline would spin the scheduler loop at its 250ms floor).
+        assert!(db.due_agent_scheduled_tasks(now).unwrap().is_empty());
+        assert!(db.next_agent_schedule_fire_at().unwrap().is_none());
+        // ...and not disabled either: sleep only holds the task.
+        let disabled = db
+            .disable_due_agent_scheduled_tasks_without_worktrees(now, "workspace_unavailable", "x")
+            .unwrap();
+        assert_eq!(disabled, 0);
+        let held = db.get_agent_scheduled_task(&wakeup.id).unwrap().unwrap();
+        assert!(held.enabled);
+        assert!(held.next_fire_at.is_some());
+
+        // Waking makes the held task due again.
+        assert!(db.set_workspace_sleeping("ws", false).unwrap());
+        let due = db.due_agent_scheduled_tasks(now).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].id, wakeup.id);
     }
 
     #[test]

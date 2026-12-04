@@ -1642,18 +1642,24 @@ fn parse_ci_auto_fix_cooldown_seconds(raw: Option<String>) -> u64 {
         .unwrap_or(CI_AUTO_FIX_COOLDOWN_DEFAULT_SECONDS)
 }
 
+/// Whether the background SCM loop should poll this workspace at all. A
+/// sleeping workspace is skipped entirely, which also keeps archive-on-merge
+/// and CI auto-fix (both driven off this loop's results) from acting on it.
+fn is_scm_pollable(ws: &claudette::model::Workspace) -> bool {
+    ws.status == claudette::model::WorkspaceStatus::Active
+        && !ws.sleeping
+        && ws
+            .worktree_path
+            .as_deref()
+            .is_some_and(|path| !path.trim().is_empty())
+}
+
 fn load_scm_poll_settings_snapshot(db: &Database) -> ScmPollSettingsSnapshot {
     let active_workspaces: Vec<claudette::model::Workspace> = db
         .list_workspaces()
         .unwrap_or_default()
         .into_iter()
-        .filter(|ws| {
-            ws.status == claudette::model::WorkspaceStatus::Active
-                && ws
-                    .worktree_path
-                    .as_deref()
-                    .is_some_and(|path| !path.trim().is_empty())
-        })
+        .filter(is_scm_pollable)
         .collect();
     let workspace_created_at: HashMap<String, String> = active_workspaces
         .iter()
@@ -2809,7 +2815,35 @@ mod tests {
             created_at: String::new(),
             sort_order: 0,
             input_values: None,
+            sleeping: false,
         }
+    }
+
+    #[test]
+    fn scm_poll_skips_sleeping_workspaces() {
+        let mut ws = fixture_workspace("w1", "r1", "feature/x");
+        ws.worktree_path = Some("/tmp/w1".into());
+        assert!(is_scm_pollable(&ws));
+
+        ws.sleeping = true;
+        assert!(!is_scm_pollable(&ws));
+
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&fixture_repo("r1", "/tmp/repo1"))
+            .unwrap();
+        let mut awake = fixture_workspace("awake", "r1", "a");
+        awake.worktree_path = Some("/tmp/awake".into());
+        let mut asleep = fixture_workspace("asleep", "r1", "b");
+        asleep.worktree_path = Some("/tmp/asleep".into());
+        db.insert_workspace(&awake).unwrap();
+        db.insert_workspace(&asleep).unwrap();
+        db.set_workspace_sleeping("asleep", true).unwrap();
+
+        let snapshot = load_scm_poll_settings_snapshot(&db);
+        assert_eq!(
+            snapshot.workspace_ids,
+            vec![("awake".to_string(), "r1".to_string())]
+        );
     }
 
     #[tokio::test]

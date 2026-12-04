@@ -1151,6 +1151,11 @@ pub async fn send_chat_message(
         .as_ref()
         .ok_or("Workspace has no worktree")?
         .clone();
+    // A turn starting in a sleeping workspace (a CLI or remote send) wakes
+    // it, so the flag never claims "asleep" while an agent runs there.
+    if ws.sleeping {
+        crate::commands::workspace_sleep::wake_workspace_inner(&workspace_id, &app, &state).await?;
+    }
 
     // Save user message to DB. Use the frontend-provided ID so optimistic
     // UI state (attachments keyed by message ID) stays consistent.

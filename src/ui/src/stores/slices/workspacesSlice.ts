@@ -1,5 +1,5 @@
 import type { StateCreator } from "zustand";
-import { notifyWorkspaceSelected } from "../../services/tauri";
+import { notifyWorkspaceSelected, wakeWorkspace } from "../../services/tauri";
 import type { Workspace } from "../../types";
 import { prewarmWorkspaceFiles } from "../../utils/workspaceFileCache";
 import type { AppState } from "../useAppStore";
@@ -91,6 +91,15 @@ export function findPendingPlaceholderForCreatedWorkspace(args: {
 
 function notifyBackendSelection(workspaceId: string | null) {
   notifyWorkspaceSelected(workspaceId).catch(() => {});
+}
+
+/** Opening a workspace wakes it. Fire-and-forget like the selection
+ *  notify: the store flips `sleeping` optimistically, and a failed wake only
+ *  leaves the backend loops skipping a workspace the user is looking at. */
+function wakeBackendWorkspace(workspaceId: string) {
+  wakeWorkspace(workspaceId).catch((err) => {
+    console.warn(`[sleep] failed to wake workspace ${workspaceId}:`, err);
+  });
 }
 
 function prewarmWorkspaceSelection(
@@ -523,7 +532,11 @@ export const createWorkspacesSlice: StateCreator<
       }
       const merged = [...s.workspaces];
       const existing = merged[idx];
-      const statusChanged = existing.status !== ws.status;
+      // Falling asleep stops the agent backend-side too, so the incoming
+      // synthetic Idle wins for that transition as well.
+      const statusChanged =
+        existing.status !== ws.status ||
+        (ws.sleeping === true && existing.sleeping !== true);
       merged[idx] = statusChanged
         ? { ...existing, ...ws }
         : { ...existing, ...ws, agent_status: existing.agent_status };
@@ -677,6 +690,12 @@ export const createWorkspacesSlice: StateCreator<
       };
       if (id) {
         const incoming = s.workspaces.find((w) => w.id === id);
+        if (incoming?.sleeping && !incoming.remote_connection_id) {
+          wakeBackendWorkspace(id);
+          updates.workspaces = s.workspaces.map((w) =>
+            w.id === id ? { ...w, sleeping: false } : w,
+          );
+        }
         if (incoming) {
           updates.workspaceEnvironment = {
             ...s.workspaceEnvironment,

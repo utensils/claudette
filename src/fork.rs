@@ -251,6 +251,7 @@ async fn fork_after_worktree(
         // to the UI render the new fork at the right sidebar position.
         sort_order: 0,
         input_values: source_ws.input_values.clone(),
+        sleeping: false,
     };
     db.insert_workspace(&new_ws)?;
     if let Some(o) = db.lookup_workspace_sort_order(&new_ws.id)? {
@@ -653,6 +654,7 @@ mod tests {
             created_at: String::new(),
             sort_order: 0,
             input_values: None,
+            sleeping: false,
         }
     }
 
@@ -1206,6 +1208,7 @@ mod tests {
             created_at: String::new(),
             sort_order: 0,
             input_values: None,
+            sleeping: false,
         };
         db.insert_workspace(&source_ws).unwrap();
 

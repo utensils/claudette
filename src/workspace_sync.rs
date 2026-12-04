@@ -55,7 +55,10 @@ pub async fn reconcile_all_workspace_branches(
     let sem = Arc::new(Semaphore::new(RECONCILE_GIT_PROBE_CONCURRENCY));
     let probe_futures: Vec<_> = workspaces
         .iter()
-        .filter(|ws| ws.status == WorkspaceStatus::Active)
+        // Sleeping workspaces are skipped: the user asked for no background
+        // git work against them. Selecting one wakes it, and selection runs
+        // `reconcile_single_workspace_branch`, so drift catches up then.
+        .filter(|ws| ws.status == WorkspaceStatus::Active && !ws.sleeping)
         .filter_map(|ws| {
             ws.worktree_path.as_ref().map(|wt_path| {
                 let id = ws.id.clone();
@@ -195,6 +198,7 @@ mod tests {
             created_at: String::new(),
             sort_order: 0,
             input_values: None,
+            sleeping: false,
         }
     }
 
@@ -260,6 +264,31 @@ mod tests {
             .find(|w| w.id == "w1")
             .unwrap();
         assert_eq!(ws.branch_name, "user/renamed-branch");
+    }
+
+    #[tokio::test]
+    async fn reconcile_all_skips_sleeping_workspaces() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_git_repo(repo_dir.path(), "claudette/original");
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let db_path = db_dir.path().join("test.db");
+        let db = Database::open(&db_path).unwrap();
+        db.insert_repository(&make_repo("r1", repo_dir.path()))
+            .unwrap();
+        db.insert_workspace(&make_ws("w1", "r1", "claudette/original", repo_dir.path()))
+            .unwrap();
+        db.set_workspace_sleeping("w1", true).unwrap();
+        drop(db);
+
+        rename_branch(repo_dir.path(), "user/renamed-branch");
+        let updates = reconcile_all_workspace_branches(&db_path).await.unwrap();
+        assert!(updates.is_empty(), "sleeping workspace must not be probed");
+
+        // The stored branch is untouched until the workspace wakes.
+        let db = Database::open(&db_path).unwrap();
+        let ws = db.list_workspaces().unwrap().remove(0);
+        assert_eq!(ws.branch_name, "claudette/original");
     }
 
     #[tokio::test]
