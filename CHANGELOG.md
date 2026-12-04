@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.30.0](https://github.com/utensils/claudette/compare/v0.29.0...v0.30.0) (2026-12-04)
+
+
+### Features
+
+* **agents:** track subagent progress across Claude, Codex and Antigravity ([#1044](https://github.com/utensils/claudette/issues/1044)) ([9e9f906](https://github.com/utensils/claudette/commit/9e9f90611450471129b335652f2ae822a56348d8))
+* **i18n:** add French (fr) translation ([#1045](https://github.com/utensils/claudette/issues/1045)) ([3479d59](https://github.com/utensils/claudette/commit/3479d596a46cd15f06fda9b0faad7595a352eca5))
+* **models:** seed Codex with GPT-6.2 Sol / Astra ([#1051](https://github.com/utensils/claudette/issues/1051)) ([c654f6b](https://github.com/utensils/claudette/commit/c654f6be6734a1a6761c3a6fe04e8f263d806c46))
+* **models:** support OpenAI-compatible endpoints on the OpenAI API card ([#1054](https://github.com/utensils/claudette/issues/1054)) ([070fa5e](https://github.com/utensils/claudette/commit/070fa5eea03bb0e34757135f50aca266ad4aa7fd))
+* **models:** talk Anthropic Messages to compatible endpoints that offer it ([#1058](https://github.com/utensils/claudette/issues/1058)) ([8f6897d](https://github.com/utensils/claudette/commit/8f6897d07e34b90ee5976b0641fa3d7a84a90d58))
+* **usage:** Usage panel with Claude, Codex and Antigravity limits ([#1062](https://github.com/utensils/claudette/issues/1062)) ([6f8f7c9](https://github.com/utensils/claudette/commit/6f8f7c9c3494cd82a87f119bbd8438f22380dea5))
+
+
+### Bug Fixes
+
+* **agents:** let Claude Code agents publish HTML artifacts ([#1061](https://github.com/utensils/claudette/issues/1061)) ([9b0b3cd](https://github.com/utensils/claudette/commit/9b0b3cdb2e7a78a077622189d625da06692f3c02))
+* **agents:** stop saved allow rules widening restricted Claude sessions ([#1050](https://github.com/utensils/claudette/issues/1050)) ([dd74411](https://github.com/utensils/claudette/commit/dd74411c726030e683884b264f9bdd42bb9ad54b))
+* **i18n:** escape Trans values and finish [#1045](https://github.com/utensils/claudette/issues/1045) follow-ups ([#1047](https://github.com/utensils/claudette/issues/1047)) ([e708492](https://github.com/utensils/claudette/commit/e70849228be0f6b1b60ddbd28ba99b4bb55ec243))
+* **models:** keep Claude Code selections off endpoints that list the same model id ([#1056](https://github.com/utensils/claudette/issues/1056)) ([eb27b46](https://github.com/utensils/claudette/commit/eb27b468072c37788f35a2e895fa7349c484a8dc))
+* pin Claude permission mode and stop orphan heal failing open ([#1049](https://github.com/utensils/claudette/issues/1049)) ([12d43db](https://github.com/utensils/claudette/commit/12d43db1df8f0463761161b4214ecf9736120558))
+* **usage:** price models from llm-prices instead of a hand-kept table ([#1035](https://github.com/utensils/claudette/issues/1035)) ([40cb9b9](https://github.com/utensils/claudette/commit/40cb9b96ca7f73af388798bffea13881be0eec55))
+
 ## [0.29.0](https://github.com/utensils/claudette/compare/v0.28.0...v0.29.0) (2026-11-24)
 
 
