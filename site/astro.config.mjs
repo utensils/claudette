@@ -15,7 +15,7 @@ export default defineConfig({
     starlight({
       title: 'Claudette',
       description:
-        'A beautiful desktop orchestrator for parallel Claude Code agents.',
+        'A beautiful desktop orchestrator for parallel Claude Code, Codex, and Antigravity agents.',
       logo: {
         src: './src/assets/hero-mascot.png',
         replacesTitle: false,
