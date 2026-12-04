@@ -7,8 +7,12 @@
 //! database directly; the GUI owns all writes so its tray rebuilds,
 //! notifications, and event subscribers stay consistent. If the GUI
 //! isn't running the CLI exits with a clear "open the desktop app
-//! first" message rather than silently degrading.
+//! first" message rather than silently degrading. The exception is
+//! `agent run` (and `agent report`), which wrap a script's own commands:
+//! they fall back to plain execution so Claudette being unavailable never
+//! fails the script.
 
+mod agent_run;
 mod batch;
 mod commands;
 mod discovery;
@@ -18,7 +22,8 @@ mod output;
 use clap::{CommandFactory, Parser, Subcommand};
 
 use crate::commands::{
-    batch as batch_cmd, capabilities, chat, plugin, pr, repo, routine, rpc, version, workspace,
+    agent, batch as batch_cmd, capabilities, chat, plugin, pr, repo, routine, rpc, version,
+    workspace,
 };
 
 #[derive(Parser)]
@@ -114,6 +119,13 @@ enum Command {
         action: routine::Action,
     },
 
+    /// Track commands an agent runs (reviewers, sub-agents, long
+    /// scripts) as child runs of its chat.
+    Agent {
+        #[command(subcommand)]
+        action: agent::Action,
+    },
+
     /// Generate shell completion script for the named shell.
     /// Pipe to your shell's completion file:
     ///   `claudette completion zsh > ~/.zsh/completions/_claudette`
@@ -137,6 +149,8 @@ async fn main() {
         Command::Plugin { action } => plugin::run(action, cli.json).await,
         Command::Pr { action } => pr::run(action, cli.json).await,
         Command::Routine { action } => routine::run(action, cli.json).await,
+        // Exits with the wrapped command's code, never the `error:` path.
+        Command::Agent { action } => std::process::exit(agent::run(action).await),
         Command::Completion { shell } => {
             let mut cmd = Cli::command();
             let bin_name = cmd.get_name().to_string();

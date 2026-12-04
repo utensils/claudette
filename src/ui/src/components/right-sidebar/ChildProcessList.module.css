@@ -1,0 +1,83 @@
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: var(--caption-size);
+  line-height: 18px;
+  color: var(--text-muted);
+}
+
+.row:hover {
+  background: var(--hover-bg);
+}
+
+.agent {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(var(--accent-primary-rgb), 0.15);
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.name {
+  flex-shrink: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.argv {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+}
+
+.age {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.run {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--accent-info-bg);
+  color: var(--accent-info-fg);
+  font-weight: 600;
+}
+
+.runName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.toggle {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--accent-primary);
+  font: inherit;
+  font-size: var(--caption-size);
+  cursor: pointer;
+  padding: 3px 8px;
+}
+
+.toggle:hover {
+  text-decoration: underline;
+}

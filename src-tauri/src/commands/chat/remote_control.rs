@@ -612,6 +612,7 @@ async fn ensure_persistent_session_for_remote_control(
         settings: &agent_settings,
         workspace_env: Some(&ws_env),
         resolved_env: Some(&resolved_env),
+        agent_identity: Some(&state.child_auth.identity_for(&chat_session_id)),
     })
     .await
     .map_err(|err| crate::missing_cli::handle_err(app, &err).unwrap_or(err))?;
@@ -993,6 +994,7 @@ async fn ensure_remote_control_monitor(
                     },
                 );
                 crate::tray::rebuild_tray(&app);
+                super::child_processes::watch(&app, &chat_session_id, pid, None);
                 remote_turn_active = true;
                 remote_user_msg_id = Some(msg.id);
             }

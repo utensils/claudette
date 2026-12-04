@@ -10,6 +10,9 @@ import type {
 import type { WorkspaceTaskHistoryResult } from "../../hooks/useWorkspaceTaskHistory";
 import { useActiveTaskScroll } from "../../hooks/useActiveTaskScroll";
 import { SubagentDetails, SubagentStatus } from "./SubagentDetails";
+import { ChildProcessList } from "./ChildProcessList";
+import { ChildRunList } from "./ChildRunList";
+import { useHasChildWork } from "../../hooks/useHasChildWork";
 import { BoundedScrollPane } from "../shared/BoundedScrollPane";
 import styles from "./TaskList.module.css";
 
@@ -215,7 +218,8 @@ export const TaskList = memo(function TaskList({
   const hasHistory = sessions.length > 0;
   const hasSubagents = subagents.length > 0;
   const hasSiblings = siblings.length > 0;
-  const isEmpty = !hasCurrent && !hasHistory && !hasSubagents && !hasSiblings;
+  const hasChildWork = useHasChildWork();
+  const isEmpty = !hasCurrent && !hasHistory && !hasSubagents && !hasSiblings && !hasChildWork;
 
   return (
     <div className={styles.container}>
@@ -245,6 +249,8 @@ export const TaskList = memo(function TaskList({
           </section>
         )}
 
+        <ChildRunList />
+        <ChildProcessList />
         {hasSubagents &&
           subagents.map((run) => <SubagentSection key={run.id} run={run} />)}
 

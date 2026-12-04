@@ -1,0 +1,132 @@
+//! macOS process listing via libproc and `sysctl(KERN_PROCARGS2)`.
+
+use std::ffi::CStr;
+use std::io;
+use std::mem;
+
+use super::ProcessInfo;
+use super::procargs::parse_procargs2;
+
+/// Every process this user can see: pid, ppid, name and start time. argv
+/// is left empty; [`read_argv`] fills it for the processes that matter.
+pub(super) fn list_all() -> io::Result<Vec<ProcessInfo>> {
+    let pids = list_pids()?;
+    Ok(pids.into_iter().filter_map(bsd_info).collect())
+}
+
+/// Start time of one process, from the same `proc_pidinfo` record as
+/// [`list_all`].
+pub(super) fn start_time_ms(pid: u32) -> Option<u64> {
+    let pid = libc::pid_t::try_from(pid).ok()?;
+    bsd_info(pid)?.started_at_ms
+}
+
+fn list_pids() -> io::Result<Vec<libc::pid_t>> {
+    // SAFETY: a null buffer asks only for the current count.
+    let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if n <= 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Headroom for processes spawned between the two calls.
+    let cap = n as usize + 64;
+    let mut pids: Vec<libc::pid_t> = vec![0; cap];
+    let bytes = (cap * mem::size_of::<libc::pid_t>()) as libc::c_int;
+    // SAFETY: `pids` holds `bytes` bytes of writable pid_t storage.
+    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    if n < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    pids.truncate((n as usize).min(cap));
+    pids.retain(|&p| p > 0);
+    Ok(pids)
+}
+
+fn bsd_info(pid: libc::pid_t) -> Option<ProcessInfo> {
+    // SAFETY: proc_bsdinfo is plain old data; all-zero is a valid value.
+    let mut info: libc::proc_bsdinfo = unsafe { mem::zeroed() };
+    let size = mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: `info` is `size` bytes of writable storage.
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    // Exited, or not ours to inspect.
+    if got != size {
+        return None;
+    }
+    let name = c_chars(&info.pbi_name)
+        .filter(|s| !s.is_empty())
+        .or_else(|| c_chars(&info.pbi_comm))
+        .unwrap_or_default();
+    let started_at_ms = (info.pbi_start_tvsec > 0)
+        .then(|| info.pbi_start_tvsec * 1000 + info.pbi_start_tvusec / 1000);
+    Some(ProcessInfo {
+        pid: info.pbi_pid,
+        ppid: info.pbi_ppid,
+        name,
+        argv: Vec::new(),
+        started_at_ms,
+    })
+}
+
+fn c_chars(chars: &[libc::c_char]) -> Option<String> {
+    // SAFETY: c_char and u8 have the same size and alignment.
+    let bytes: &[u8] = unsafe { std::slice::from_raw_parts(chars.as_ptr().cast(), chars.len()) };
+    CStr::from_bytes_until_nul(bytes)
+        .ok()
+        .map(|s| s.to_string_lossy().into_owned())
+}
+
+/// argv for `pid`, or empty when the kernel refuses (other user, zombie,
+/// exited). Never includes the environment block.
+pub(super) fn read_argv(pid: u32) -> Vec<String> {
+    let Ok(pid) = libc::c_int::try_from(pid) else {
+        return Vec::new();
+    };
+    let Some(max) = arg_max() else {
+        return Vec::new();
+    };
+    let mut buf = vec![0u8; max];
+    let mut size = buf.len();
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    // SAFETY: `buf` has `size` writable bytes; the kernel writes at most
+    // that many and stores the real length back into `size`.
+    let rc = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            mib.len() as libc::c_uint,
+            buf.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return Vec::new();
+    }
+    buf.truncate(size.min(buf.len()));
+    parse_procargs2(&buf)
+}
+
+fn arg_max() -> Option<usize> {
+    let mut max: libc::c_int = 0;
+    let mut size = mem::size_of::<libc::c_int>();
+    let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
+    // SAFETY: `max` is a writable c_int and `size` says so.
+    let rc = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            mib.len() as libc::c_uint,
+            (&mut max as *mut libc::c_int).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (rc == 0 && max > 0).then_some(max as usize)
+}

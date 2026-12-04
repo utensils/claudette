@@ -136,6 +136,8 @@ Other chat inspection and control commands:
 | `claudette chat steer <session-id> <prompt\|@file\|->` | Steer the queued message for a running session |
 | `claudette chat stop <session-id>` | Stop the live agent process |
 | `claudette chat reset <session-id>` | Reset the live agent session |
+| `claudette agent run [--name N] -- <cmd…>` | Run a command as a tracked child run of the current chat (plain exec outside a chat) |
+| `claudette agent report [--id ID] <summary>` | Post a one-line summary for the current tracked run |
 
 Snapshots and attachment lists intentionally omit large base64 bodies so they stay under the IPC response cap. Fetch full bodies only with `attachment-data`.
 

@@ -585,6 +585,7 @@ impl Database {
         tx.commit()?;
         self.gc_orphan_blobs_after_delete(file_rows);
         self.best_effort_incremental_vacuum_after_delete(file_rows + deleted);
+        self.sweep_child_run_logs_after_delete(deleted);
         Ok(())
     }
 
@@ -687,6 +688,7 @@ impl Database {
         let deleted = tx.execute("DELETE FROM repositories WHERE id = ?1", params![id])?;
         tx.commit()?;
         self.best_effort_incremental_vacuum_after_delete(deleted);
+        self.sweep_child_run_logs_after_delete(deleted);
         Ok(())
     }
 
@@ -778,6 +780,7 @@ impl Database {
             .execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
         self.gc_orphan_blobs_after_delete(file_rows);
         self.best_effort_incremental_vacuum_after_delete(file_rows + deleted);
+        self.sweep_child_run_logs_after_delete(deleted);
         Ok(())
     }
 }

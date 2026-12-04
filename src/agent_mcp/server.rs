@@ -31,7 +31,13 @@ use crate::agent_mcp::tools::send_to_user::{
 use crate::agent_mcp::tools::{interaction, progress};
 
 pub const ENV_SOCKET_ADDR: &str = "CLAUDETTE_MCP_SOCKET";
+/// Full bridge token. Set only in the MCP server's `--mcp-config` env block,
+/// never on the agent process env (every Bash child would inherit it).
 pub const ENV_TOKEN: &str = "CLAUDETTE_MCP_TOKEN";
+/// Hook-only bridge credential, set on the agent process env so Claude Code
+/// hook commands can post `HookEvent`s. The bridge rejects it for anything
+/// else.
+pub const ENV_HOOK_TOKEN: &str = "CLAUDETTE_HOOK_TOKEN";
 /// Set to `"true"` by the parent when the experimental "Claudette MCP" feature
 /// is on. The grandchild has no DB access, so this env var is how it learns
 /// whether to advertise + accept the interaction tools (`ask_user`,
@@ -51,7 +57,7 @@ pub const SERVER_NAME: &str = "claudette";
 /// Run the stdio MCP server until stdin EOFs.
 ///
 /// Reads `CLAUDETTE_MCP_SOCKET` and `CLAUDETTE_MCP_TOKEN` from the environment
-/// to know how to talk back to the parent. If either is missing, returns an
+/// (set by the `--mcp-config` env block) to know how to talk back to the parent. If either is missing, returns an
 /// error immediately so a misconfigured spawn fails loud.
 pub async fn run_stdio() -> io::Result<()> {
     let socket_addr = std::env::var(ENV_SOCKET_ADDR)

@@ -1,5 +1,7 @@
 import { createSubagentControlsSlice, type SubagentControlsSlice } from "./slices/subagentControlsSlice";
 import { createSubagentRunsSlice, type SubagentRunsSlice } from "./slices/subagentRunsSlice";
+import { createChildProcessesSlice, type ChildProcessesSlice } from "./slices/childProcessesSlice";
+import { createChildRunsSlice, type ChildRunsSlice } from "./slices/childRunsSlice";
 import { create } from "zustand";
 import { setRemoteRoutingResolver } from "../services/tauri/remoteRouting";
 import {
@@ -108,6 +110,8 @@ export type AppState = RepositoriesSlice &
   ChatSlice &
   SubagentControlsSlice &
   SubagentRunsSlice &
+  ChildProcessesSlice &
+  ChildRunsSlice &
   AgentInteractionSlice &
   CheckpointsSlice &
   NotificationsSlice &
@@ -134,6 +138,8 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createChatSlice(...a),
   ...createSubagentControlsSlice(...a),
   ...createSubagentRunsSlice(...a),
+  ...createChildProcessesSlice(...a),
+  ...createChildRunsSlice(...a),
   ...createAgentInteractionSlice(...a),
   ...createCheckpointsSlice(...a),
   ...createNotificationsSlice(...a),
