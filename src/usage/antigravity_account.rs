@@ -282,7 +282,6 @@ pub fn parse_usage_envelope(value: &Value, now_ms: i64) -> Option<UsageSnapshot>
         buckets,
         note,
         fetched_at_ms: now_ms,
-        experimental_disabled: false,
     })
 }
 

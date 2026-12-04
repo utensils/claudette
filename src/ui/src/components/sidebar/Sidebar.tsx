@@ -25,6 +25,7 @@ import { RepoIcon } from "../shared/RepoIcon";
 import { WorkspaceEnvSpinner } from "./WorkspaceEnvSpinner";
 import { WorkspaceScmLinkIcon } from "./WorkspaceScmLinkIcon";
 import { HelpMenu } from "./HelpMenu";
+import { UsageFooterButton } from "./UsageFooterButton";
 import { UpdateBanner } from "../layout/UpdateBanner";
 import { ContextMenu, type ContextMenuItem } from "../shared/ContextMenu";
 import { useTabDragReorder } from "../../hooks/useTabDragReorder";
@@ -1336,6 +1337,7 @@ export const Sidebar = memo(function Sidebar() {
           <Globe size={16} />
         </button>
         <ShareButton openModal={openModal} />
+        <UsageFooterButton className={styles.footerBtn} />
         <HelpMenu
           buttonClassName={styles.footerBtn}
           triggerLabel={t("help_menu_trigger")}

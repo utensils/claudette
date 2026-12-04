@@ -2,9 +2,9 @@
 //!
 //! This is the original 839-line `src-tauri/src/usage.rs`, moved into
 //! the lib crate so the Tauri side can compose it with other usage
-//! sources. The behavior is identical to pre-refactor: read the OAuth
-//! credentials from the platform keychain / credentials file, refresh
-//! when expiring, and call `https://api.anthropic.com/api/oauth/usage`.
+//! sources. It reads the OAuth credentials from the platform keychain /
+//! credentials file and calls `https://api.anthropic.com/api/oauth/usage`.
+//! It never refreshes or writes credentials: the `claude` CLI owns them.
 //!
 //! Requires a Pro/Max subscription token in the keychain. API-key-only
 //! installs (CLAUDE_CODE_OAUTH_TOKEN) intentionally return
@@ -34,19 +34,6 @@ pub struct OAuthCredentials {
     pub expires_at: u64,
     pub subscription_type: Option<String>,
     pub rate_limit_tier: Option<String>,
-}
-
-// ---------------------------------------------------------------------------
-// Token refresh response
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Deserialize)]
-pub struct TokenRefreshResponse {
-    pub access_token: String,
-    #[serde(default)]
-    pub refresh_token: Option<String>,
-    #[serde(default)]
-    pub expires_in: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -123,10 +110,7 @@ const USAGE_ERROR_BACKOFF_MS: u64 = 2 * 60 * 1000;
 // Constants
 // ---------------------------------------------------------------------------
 
-const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-const OAUTH_SCOPES: &str = "user:inference user:profile user:sessions:claude_code";
 const ANTHROPIC_BETA: &str = "oauth-2025-04-20";
 
 fn now_millis() -> u64 {
@@ -183,6 +167,12 @@ fn claude_code_user_agent() -> String {
 /// (CLAUDE_CODE_OAUTH_TOKEN) instead of keychain. The usage API requires
 /// full OAuth scopes that env-var tokens don't have.
 const ENV_AUTH_ERROR: &str = "ENV_AUTH:";
+
+/// Returned when the stored Claude Code access token has expired. Worded
+/// to stay clear of the frontend's auth-error patterns: the login is fine,
+/// the CLI just hasn't renewed it yet.
+const TOKEN_EXPIRED_ERROR: &str = "Claude Code's access token has expired. \
+     Usage updates after your next Claude Code turn renews it.";
 
 #[cfg(target_os = "macos")]
 async fn read_credentials_platform() -> Result<CredentialFile, String> {
@@ -251,42 +241,6 @@ fn http_client() -> &'static reqwest::Client {
 }
 
 // ---------------------------------------------------------------------------
-// Token refresh
-// ---------------------------------------------------------------------------
-
-async fn refresh_token(refresh_token: &str) -> Result<TokenRefreshResponse, String> {
-    let client = http_client();
-    let resp = client
-        .post(TOKEN_URL)
-        .json(&serde_json::json!({
-            "grant_type": "refresh_token",
-            "refresh_token": refresh_token,
-            "client_id": CLIENT_ID,
-            "scope": OAUTH_SCOPES,
-        }))
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| format!("Token refresh request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        let hint = if body.contains("invalid_grant") || body.contains("not found or invalid") {
-            " — Your refresh token has expired or been revoked. \
-             Run `claude auth login` in a terminal to re-authenticate."
-        } else {
-            ""
-        };
-        return Err(format!("Token refresh failed ({status}): {body}{hint}"));
-    }
-
-    resp.json()
-        .await
-        .map_err(|e| format!("Failed to parse refresh response: {e}"))
-}
-
-// ---------------------------------------------------------------------------
 // Usage API fetch
 // ---------------------------------------------------------------------------
 
@@ -330,7 +284,7 @@ async fn fetch_usage(access_token: &str) -> Result<UsageData, String> {
 
 /// Resolve an access token, trying in order:
 /// 1. In-memory cache (if token not expired)
-/// 2. Platform keychain / credentials file (with refresh if expired)
+/// 2. Platform keychain / credentials file (error if expired; see below)
 ///
 /// Note: CLAUDE_CODE_OAUTH_TOKEN env var is intentionally NOT used here.
 /// Those tokens only have `user:inference` scope and cannot access the
@@ -354,66 +308,22 @@ async fn resolve_token(
         }
     }
 
-    // 2. If we have a cached refresh token (possibly rotated), try it first
-    //    before falling back to re-reading from keychain.
-    let cached_refresh = {
-        let cached = cache.read().await;
-        cached
-            .as_ref()
-            .filter(|e| !e.refresh_token.is_empty())
-            .map(|e| {
-                (
-                    e.refresh_token.clone(),
-                    e.subscription_type.clone(),
-                    e.rate_limit_tier.clone(),
-                )
-            })
-    };
-
-    if let Some((rt, sub_type, tier)) = cached_refresh
-        && let Ok(refreshed) = refresh_token(&rt).await
-    {
-        let new_expires = now + refreshed.expires_in.unwrap_or(3600) * 1000;
-        let new_refresh = refreshed.refresh_token.unwrap_or(rt);
-        let mut w = cache.write().await;
-        // Preserve cached usage data across token refreshes so stale-data
-        // fallback still works if the subsequent API call fails.
-        let (prev_usage, prev_fetched) = w
-            .as_ref()
-            .map(|e| (e.last_usage.clone(), e.last_usage_fetched_at))
-            .unwrap_or((None, 0));
-        *w = Some(UsageCacheEntry {
-            access_token: refreshed.access_token.clone(),
-            refresh_token: new_refresh,
-            token_expires_at: new_expires,
-            subscription_type: sub_type.clone(),
-            rate_limit_tier: tier.clone(),
-            last_usage: prev_usage,
-            last_usage_fetched_at: prev_fetched,
-        });
-        return Ok((refreshed.access_token, sub_type, tier));
-    }
-    // Cached refresh token failed or absent — fall through to keychain.
-
-    // 3. Read from platform keychain / credentials file.
+    // 2. Read from platform keychain / credentials file.
     let creds = read_credentials_platform().await?;
     let oauth = &creds.claude_ai_oauth;
 
-    let (token, rt, expires) = if oauth.expires_at <= now + 60_000 {
-        // Token expired — refresh.
-        let refreshed = refresh_token(&oauth.refresh_token).await?;
-        let new_expires = now + refreshed.expires_in.unwrap_or(3600) * 1000;
-        let new_refresh = refreshed
-            .refresh_token
-            .unwrap_or_else(|| oauth.refresh_token.clone());
-        (refreshed.access_token, new_refresh, new_expires)
-    } else {
-        (
-            oauth.access_token.clone(),
-            oauth.refresh_token.clone(),
-            oauth.expires_at,
-        )
-    };
+    // An expired token is reported, not refreshed. Claudette never writes
+    // credentials back, so refreshing here would leave the `claude` CLI
+    // holding a refresh token the server may already have rotated out,
+    // signing it out. The CLI renews the token on its next run.
+    if oauth.expires_at <= now + 60_000 {
+        return Err(TOKEN_EXPIRED_ERROR.to_string());
+    }
+    let (token, rt, expires) = (
+        oauth.access_token.clone(),
+        oauth.refresh_token.clone(),
+        oauth.expires_at,
+    );
 
     let sub_type = oauth.subscription_type.clone();
     let tier = oauth.rate_limit_tier.clone();
@@ -572,7 +482,6 @@ pub fn snapshot_from_usage(
             "Burn-rate weighted: the indicator surfaces whichever limit you'll hit first at your current pace.",
         )),
         fetched_at_ms,
-        experimental_disabled: false,
     }
 }
 
@@ -730,33 +639,6 @@ mod tests {
         assert!(data.five_hour.is_none());
         assert!(data.seven_day.is_none());
         assert!(data.extra_usage.is_none());
-    }
-
-    // -- Token refresh response parsing --------------------------------------
-
-    #[test]
-    fn parse_token_refresh_response() {
-        let json = r#"{
-            "access_token": "new-tok",
-            "token_type": "bearer",
-            "expires_in": 3600,
-            "scope": "user:inference user:profile",
-            "refresh_token": "new-ref"
-        }"#;
-        let resp: TokenRefreshResponse = serde_json::from_str(json).unwrap();
-        assert_eq!(resp.access_token, "new-tok");
-        assert_eq!(resp.refresh_token.as_deref(), Some("new-ref"));
-        assert_eq!(resp.expires_in, Some(3600));
-    }
-
-    #[test]
-    fn parse_token_refresh_response_minimal() {
-        // refresh_token and expires_in may be absent.
-        let json = r#"{"access_token": "tok"}"#;
-        let resp: TokenRefreshResponse = serde_json::from_str(json).unwrap();
-        assert_eq!(resp.access_token, "tok");
-        assert_eq!(resp.refresh_token, None);
-        assert_eq!(resp.expires_in, None);
     }
 
     // -- Cache TTL (sync tests using tokio::runtime::Runtime) ----------------
@@ -950,6 +832,5 @@ mod tests {
         assert!((snap.buckets[0].utilization - 0.42).abs() < 0.001);
         assert!(snap.buckets[0].is_bounded);
         assert!(!snap.buckets[0].exhausted);
-        assert!(!snap.experimental_disabled);
     }
 }

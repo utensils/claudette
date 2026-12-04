@@ -1,0 +1,64 @@
+.bucketList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.bucket {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.bucket.active {
+  background: var(--hover-bg);
+  border-color: var(--sidebar-border);
+}
+
+.bucketHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.bucketLabel {
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+}
+
+.bucketPct {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.bucketBar {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--divider);
+  overflow: hidden;
+}
+
+.bucketBarFill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  transition: width 400ms var(--ease-out-quick), background var(--transition-fast);
+}
+
+.bucketReset {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+  letter-spacing: 0.02em;
+}

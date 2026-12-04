@@ -7,10 +7,92 @@ use claudette::agent::{CodexAppServerOptions, CodexAppServerSession};
 use claudette::agent_backend::{AgentBackendConfig, AgentBackendKind};
 use claudette::db::Database;
 use claudette::usage::{
-    UsageSnapshot, anthropic_oauth, antigravity_account, codex_account, local_aggregate, openrouter,
+    AccountUsageProvider, UsageSnapshot, anthropic_oauth, antigravity_account, codex_account,
+    local_aggregate, openrouter,
 };
+use std::sync::atomic::Ordering;
 
 const ANTIGRAVITY_USAGE_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
+/// How long a Usage-panel Codex probe stays fresh before the panel
+/// spawns another short-lived app-server to re-read plan quotas.
+const CODEX_USAGE_PROBE_TTL_MS: i64 = 5 * 60 * 1000;
+
+/// Account-level usage for the Usage panel, independent of the active
+/// chat session. Returns `None` when the provider has nothing to report
+/// (CLI missing, signed out, or an `agy` build too old for `/usage`);
+/// the panel renders that as "unavailable".
+///
+/// `force_refresh` bypasses the 5-minute caches. Codex and Antigravity
+/// are probed by spawning their CLIs, so this is only called when the
+/// panel opens or the user presses refresh, never on a timer.
+#[tauri::command]
+pub async fn get_account_usage(
+    state: State<'_, AppState>,
+    provider: AccountUsageProvider,
+    force_refresh: bool,
+) -> Result<Option<UsageSnapshot>, String> {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    match provider {
+        AccountUsageProvider::Codex => {
+            {
+                // One probe at a time; a caller that waited on the lock
+                // re-checks freshness so it reuses the probe it waited for.
+                let _probe = state.codex_probe_lock.lock().await;
+                let probed_at = state.codex_rate_limits_probed_at_ms.load(Ordering::SeqCst);
+                let needs_probe = if force_refresh {
+                    probed_at < now_ms
+                } else {
+                    now_ms.saturating_sub(probed_at) >= CODEX_USAGE_PROBE_TTL_MS
+                };
+                if needs_probe && refresh_codex_rate_limits(&state, None).await {
+                    state
+                        .codex_rate_limits_probed_at_ms
+                        .store(chrono::Utc::now().timestamp_millis(), Ordering::SeqCst);
+                }
+            }
+            let probed_at = state.codex_rate_limits_probed_at_ms.load(Ordering::SeqCst);
+            let snapshot = state.codex_rate_limits.read().await.clone();
+            Ok(snapshot.map(|snapshot| {
+                let mut usage = codex_account::snapshot_from_rate_limits(
+                    AgentBackendKind::CodexNative,
+                    &snapshot,
+                    "Codex",
+                    now_ms,
+                );
+                // Report when the quotas were actually read. 0 means the
+                // snapshot predates this run (SQLite seed, probe failed);
+                // the panel then omits "Last updated".
+                usage.fetched_at_ms = probed_at;
+                usage
+            }))
+        }
+        AccountUsageProvider::Antigravity => {
+            Ok(antigravity_snapshot(&state, now_ms, force_refresh).await)
+        }
+    }
+}
+
+/// Live Antigravity quota snapshot via `agy -p /usage`, cached for
+/// [`ANTIGRAVITY_USAGE_CACHE_TTL_MS`] unless `force_refresh` is set.
+async fn antigravity_snapshot(
+    state: &AppState,
+    now_ms: i64,
+    force_refresh: bool,
+) -> Option<UsageSnapshot> {
+    if !force_refresh
+        && let Some((fetched_at_ms, cached)) = state.antigravity_usage_cache.read().await.as_ref()
+        && now_ms.saturating_sub(*fetched_at_ms) < ANTIGRAVITY_USAGE_CACHE_TTL_MS
+    {
+        return Some(cached.clone());
+    }
+    match antigravity_account::fetch_usage_snapshot(now_ms).await {
+        Ok(Some(snapshot)) => {
+            *state.antigravity_usage_cache.write().await = Some((now_ms, snapshot.clone()));
+            Some(snapshot)
+        }
+        _ => None,
+    }
+}
 
 #[tauri::command]
 pub async fn get_claude_code_usage(state: State<'_, AppState>) -> Result<ClaudeCodeUsage, String> {
@@ -18,8 +100,7 @@ pub async fn get_claude_code_usage(state: State<'_, AppState>) -> Result<ClaudeC
 }
 
 /// Per-session usage snapshot. Dispatches to the right source based on
-/// the backend's kind and whether the user has opted in to the
-/// experimental Anthropic OAuth Usage API.
+/// the backend's kind.
 ///
 /// The frontend passes the active backend config (kind, base_url, id,
 /// default_model) rather than letting Rust look it up — the active
@@ -34,31 +115,35 @@ pub async fn get_session_usage(
     workspace_id: String,
     chat_session_id: String,
     backend: AgentBackendConfig,
-    usage_insights_enabled: bool,
 ) -> Result<UsageSnapshot, String> {
     let now_ms = chrono::Utc::now().timestamp_millis();
 
-    // Anthropic-family backends (subscription OAuth lives behind the
-    // experimental gate). When the gate is off, return the disabled-state
-    // stub so the frontend renders the indicator in greyed mode without
-    // leaking any per-session token data the user hasn't asked for.
+    // Anthropic-family backends read Claude Pro/Max subscription quotas
+    // from the Anthropic OAuth Usage API. API-key and env-token sessions
+    // have no OAuth credentials for it, so a failure falls through to
+    // the local-aggregate meter below instead of leaving it blank.
     //
     // OpenAI / Custom OpenAI / Ollama also default to the
     // `claude_code` harness for gateway translation, but they go to the
     // local-aggregate branch below — the meter shows tokens recorded
-    // by Claudette, not Anthropic OAuth quotas, so no gate applies.
+    // by Claudette, not Anthropic OAuth quotas.
     if is_claude_family(&backend.kind) {
-        if !usage_insights_enabled {
-            return Ok(UsageSnapshot::experimental_stub(backend.kind, now_ms));
+        match anthropic_oauth::get_usage(&state.usage_cache).await {
+            Ok(usage) => {
+                return Ok(anthropic_oauth::snapshot_from_usage(
+                    &usage,
+                    backend.kind,
+                    now_ms,
+                ));
+            }
+            Err(err) => {
+                tracing::debug!(
+                    target: "claudette::usage",
+                    error = %err,
+                    "Claude subscription usage unavailable; falling back to local aggregate",
+                );
+            }
         }
-        return match anthropic_oauth::get_usage(&state.usage_cache).await {
-            Ok(usage) => Ok(anthropic_oauth::snapshot_from_usage(
-                &usage,
-                backend.kind,
-                now_ms,
-            )),
-            Err(e) => Err(e),
-        };
     }
 
     // Codex (Native or Subscription): prefer the live `account/rateLimits`
@@ -82,16 +167,10 @@ pub async fn get_session_usage(
         }
     }
 
-    if backend.kind == AgentBackendKind::Antigravity {
-        if let Some((fetched_at_ms, cached)) = state.antigravity_usage_cache.read().await.as_ref()
-            && now_ms.saturating_sub(*fetched_at_ms) < ANTIGRAVITY_USAGE_CACHE_TTL_MS
-        {
-            return Ok(cached.clone());
-        }
-        if let Ok(Some(snapshot)) = antigravity_account::fetch_usage_snapshot(now_ms).await {
-            *state.antigravity_usage_cache.write().await = Some((now_ms, snapshot.clone()));
-            return Ok(snapshot);
-        }
+    if backend.kind == AgentBackendKind::Antigravity
+        && let Some(snapshot) = antigravity_snapshot(&state, now_ms, false).await
+    {
+        return Ok(snapshot);
     }
 
     // Non-Claude path: every backend gets the local-aggregate baseline,
@@ -195,7 +274,19 @@ pub async fn prefetch_codex_rate_limits(
     ) {
         return Ok(());
     }
+    if refresh_codex_rate_limits(&state, backend.default_model.clone()).await {
+        state
+            .codex_rate_limits_probed_at_ms
+            .store(chrono::Utc::now().timestamp_millis(), Ordering::SeqCst);
+    }
+    Ok(())
+}
 
+/// Spawn a probe-mode Codex app-server, read `account/rateLimits`, store
+/// the result in `AppState.codex_rate_limits` and SQLite, and stop the
+/// process. Best-effort: failures are logged and leave the cache as is.
+/// Returns whether fresh quotas were stored.
+async fn refresh_codex_rate_limits(state: &AppState, model: Option<String>) -> bool {
     let cwd = std::env::current_dir()
         .ok()
         .filter(|path| path.exists())
@@ -206,7 +297,7 @@ pub async fn prefetch_codex_rate_limits(
         &cwd,
         env!("CARGO_PKG_VERSION"),
         CodexAppServerOptions {
-            model: backend.default_model.clone(),
+            model,
             probe_mode: true,
             ..Default::default()
         },
@@ -220,7 +311,7 @@ pub async fn prefetch_codex_rate_limits(
                 error = %err,
                 "Codex rate-limits prefetch failed at session start (auth not ready?)",
             );
-            return Ok(());
+            return false;
         }
     };
 
@@ -262,6 +353,7 @@ pub async fn prefetch_codex_rate_limits(
             // `prefetchCodexRateLimits(backend).then(() => fetchOnce())`),
             // so the cached snapshot surfaces on the next IPC call
             // without needing a separate broadcast.
+            true
         }
         Err(err) => {
             tracing::debug!(
@@ -269,10 +361,9 @@ pub async fn prefetch_codex_rate_limits(
                 error = %err,
                 "Codex rate-limits prefetch RPC failed; meter falls back to local aggregate",
             );
+            false
         }
     }
-
-    Ok(())
 }
 
 #[tauri::command]

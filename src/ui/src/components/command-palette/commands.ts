@@ -540,6 +540,14 @@ export function buildCommands(ctx: CommandContext): Command[] {
     keywords: ["preferences", "config", "options"],
     execute: () => { ctx.openSettings(); ctx.close(); },
   });
+  cmds.push({
+    id: "open-usage",
+    name: i18n.t("palette_cmd_open_usage"),
+    category: "settings",
+    icon: Gauge,
+    keywords: ["usage", "limits", "quota", "plan", "codex", "antigravity", "claude"],
+    execute: () => { ctx.openModal("usage"); ctx.close(); },
+  });
   if (ctx.currentRepoId) {
     cmds.push({
       id: "repo-settings",

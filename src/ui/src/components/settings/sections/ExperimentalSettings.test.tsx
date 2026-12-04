@@ -5,17 +5,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const appStore = vi.hoisted(() => ({
-  usageInsightsEnabled: false,
-  setUsageInsightsEnabled: vi.fn((next: boolean) => {
-    appStore.usageInsightsEnabled = next;
+  claudetteMcpEnabled: false,
+  setClaudetteMcpEnabled: vi.fn((next: boolean) => {
+    appStore.claudetteMcpEnabled = next;
   }),
-  settingsFocus: null as string | null,
-  clearSettingsFocus: vi.fn(),
 }));
 
 const serviceMocks = vi.hoisted(() => ({
   setAppSetting: vi.fn(() => Promise.resolve()),
-  openUrl: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("../../../stores/useAppStore", () => ({
@@ -25,19 +22,10 @@ vi.mock("../../../stores/useAppStore", () => ({
 
 vi.mock("../../../services/tauri", () => ({
   setAppSetting: serviceMocks.setAppSetting,
-  openUrl: serviceMocks.openUrl,
 }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
-}));
-
-// Modal renders a portal — for the test we just need its children to be
-// in the DOM so we can find/click the confirm button.
-vi.mock("../../modals/Modal", () => ({
-  Modal: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="modal">{children}</div>
-  ),
 }));
 
 import { ExperimentalSettings } from "./ExperimentalSettings";
@@ -60,30 +48,9 @@ async function renderSettings(): Promise<HTMLElement> {
   return container;
 }
 
-function findUsageToggle(container: HTMLElement): HTMLButtonElement {
-  const toggle = container.querySelector(
-    'button[aria-label="experimental_claude_code_usage_aria"]',
-  );
-  if (!toggle) throw new Error("Claude Code Usage toggle not found");
-  return toggle as HTMLButtonElement;
-}
-
-function findConfirmButton(container: HTMLElement): HTMLButtonElement | null {
-  const modal = container.querySelector('[data-testid="modal"]');
-  if (!modal) return null;
-  const buttons = Array.from(modal.querySelectorAll("button"));
-  return (
-    buttons.find(
-      (b) => b.textContent?.trim() === "usage_insights_confirm_enable",
-    ) ?? null
-  );
-}
-
 beforeEach(() => {
-  appStore.usageInsightsEnabled = false;
-  appStore.settingsFocus = null;
-  appStore.setUsageInsightsEnabled.mockClear();
-  appStore.clearSettingsFocus.mockClear();
+  appStore.claudetteMcpEnabled = false;
+  appStore.setClaudetteMcpEnabled.mockClear();
   serviceMocks.setAppSetting.mockClear();
   serviceMocks.setAppSetting.mockResolvedValue(undefined);
 });
@@ -99,67 +66,30 @@ afterEach(async () => {
   }
 });
 
-describe("ExperimentalSettings — Usage Insights consent gate", () => {
-  it("opens the confirmation modal on OFF→ON without persisting", async () => {
-    const container = await renderSettings();
-
-    await act(async () => {
-      findUsageToggle(container).click();
-    });
-
-    expect(container.querySelector('[data-testid="modal"]')).not.toBeNull();
-    expect(serviceMocks.setAppSetting).not.toHaveBeenCalled();
-    expect(appStore.setUsageInsightsEnabled).not.toHaveBeenCalled();
-  });
-
-  it("persists usage_insights_enabled=true after the user confirms", async () => {
-    const container = await renderSettings();
-
-    await act(async () => {
-      findUsageToggle(container).click();
-    });
-
-    const confirm = findConfirmButton(container);
-    expect(confirm).not.toBeNull();
-
-    await act(async () => {
-      confirm!.click();
-      await Promise.resolve();
-    });
-
-    expect(serviceMocks.setAppSetting).toHaveBeenCalledWith(
-      "usage_insights_enabled",
-      "true",
-    );
-    expect(container.querySelector('[data-testid="modal"]')).toBeNull();
-  });
-
-  it("disables without prompting when already ON", async () => {
-    appStore.usageInsightsEnabled = true;
-    const container = await renderSettings();
-
-    await act(async () => {
-      findUsageToggle(container).click();
-      await Promise.resolve();
-    });
-
-    expect(container.querySelector('[data-testid="modal"]')).toBeNull();
-    expect(serviceMocks.setAppSetting).toHaveBeenCalledWith(
-      "usage_insights_enabled",
-      "false",
-    );
-  });
-  it("renders the usage + Claudette MCP toggles (not the removed OpenRouter one)", async () => {
+describe("ExperimentalSettings", () => {
+  it("renders only the Claudette MCP toggle (usage graduated out of Experimental)", async () => {
     const container = await renderSettings();
     const labels = Array.from(
       container.querySelectorAll('[role="switch"]'),
     ).map((s) => s.getAttribute("aria-label"));
 
-    // Exactly the two experimental toggles, in render order — the long-removed
-    // OpenRouter balance toggle must not reappear.
-    expect(labels).toEqual([
-      "experimental_claude_code_usage_aria",
-      "experimental_claudette_mcp_aria",
-    ]);
+    expect(labels).toEqual(["experimental_claudette_mcp_aria"]);
+  });
+
+  it("persists the Claudette MCP toggle", async () => {
+    const container = await renderSettings();
+    const toggle = container.querySelector(
+      'button[aria-label="experimental_claudette_mcp_aria"]',
+    ) as HTMLButtonElement;
+
+    await act(async () => {
+      toggle.click();
+      await Promise.resolve();
+    });
+
+    expect(serviceMocks.setAppSetting).toHaveBeenCalledWith(
+      "claudette_mcp_enabled",
+      "true",
+    );
   });
 });

@@ -31,9 +31,7 @@ use crate::agent_backend::AgentBackendKind;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageSnapshot {
     /// Provider this snapshot represents. The frontend uses this to pick
-    /// styling / footnotes and to detect whether the indicator should
-    /// be rendered in its disabled state (Anthropic family with the
-    /// experimental flag off — see `kind` field on the stub variant).
+    /// styling / footnotes.
     pub provider_kind: AgentBackendKind,
     /// Short label shown in the popover header. Examples: `"Max"`,
     /// `"Codex Plus"`, `"OpenRouter credits"`, `"Local"`.
@@ -48,11 +46,6 @@ pub struct UsageSnapshot {
     /// uses it to age out stale snapshots when switching sessions
     /// rapidly.
     pub fetched_at_ms: i64,
-    /// True when this snapshot is the "experimental gate is off" stub
-    /// for an Anthropic-family backend. The frontend renders the
-    /// indicator in disabled (greyed) mode and `buckets` is empty.
-    #[serde(default)]
-    pub experimental_disabled: bool,
 }
 
 /// One row in the popover's bucket list. Shape is intentionally
@@ -85,33 +78,42 @@ pub struct UsageBucket {
     pub exhausted: bool,
 }
 
-impl UsageSnapshot {
-    /// Stub used when the active session is on an Anthropic-family backend
-    /// but the user has not opted in to the experimental Anthropic OAuth
-    /// Usage API. The frontend reads `experimental_disabled` and renders
-    /// the indicator greyed out with a click-to-open-settings affordance.
-    pub fn experimental_stub(provider_kind: AgentBackendKind, fetched_at_ms: i64) -> Self {
-        Self {
-            provider_kind,
-            source_label: String::from("Claude Code Usage off"),
-            buckets: Vec::new(),
-            note: Some(String::from(
-                "Enable Claude Code Usage in Settings → Experimental to surface subscription limits.",
-            )),
-            fetched_at_ms,
-            experimental_disabled: true,
-        }
-    }
+/// Account-level usage sources the Usage panel can query independently
+/// of the active chat session. Claude is not listed: the panel reads the
+/// richer `ClaudeCodeUsage` shape through `get_claude_code_usage`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountUsageProvider {
+    Codex,
+    Antigravity,
 }
 
 // -- Backwards-compat re-exports ----------------------------------------
 //
-// The legacy ClaudeCodeUsage shape from `anthropic_oauth` is still
-// consumed by `useUsageInsightsPoller` (global 5-min poller that runs
-// regardless of the active session). Re-export the types it uses at the
+// The ClaudeCodeUsage shape from `anthropic_oauth` is still consumed by
+// the Usage panel's Claude card (plan tier, extra usage) through
+// `get_claude_code_usage`. Re-export the types it uses at the
 // module root so existing callers can keep `claudette::usage::{...}`
 // imports unchanged through the refactor.
 pub use anthropic_oauth::{
-    ClaudeCodeUsage, CredentialFile, ExtraUsage, OAuthCredentials, TokenRefreshResponse,
-    UsageCacheEntry, UsageData, UsageLimit, get_usage, warm_user_agent_cache_sync,
+    ClaudeCodeUsage, CredentialFile, ExtraUsage, OAuthCredentials, UsageCacheEntry, UsageData,
+    UsageLimit, get_usage, warm_user_agent_cache_sync,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::AccountUsageProvider;
+
+    #[test]
+    fn account_usage_provider_uses_snake_case_wire_names() {
+        // The frontend invokes `get_account_usage` with these literals.
+        assert_eq!(
+            serde_json::to_string(&AccountUsageProvider::Codex).unwrap(),
+            "\"codex\""
+        );
+        assert_eq!(
+            serde_json::from_str::<AccountUsageProvider>("\"antigravity\"").unwrap(),
+            AccountUsageProvider::Antigravity
+        );
+    }
+}

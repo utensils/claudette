@@ -42,6 +42,7 @@
   "status_archived": "Archiviert",
   "new_workspace": "Neuer Workspace",
   "settings": "Einstellungen",
+  "usage_button": "Nutzung",
   "help_open_docs": "Claudette-Dokumentation öffnen",
   "help_menu_trigger": "Hilfe & Ressourcen",
   "jump_to_project": "Zu Projekt {{number}} springen",

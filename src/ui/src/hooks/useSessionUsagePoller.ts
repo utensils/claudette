@@ -1,10 +1,8 @@
-import i18n from "../i18n";
 import { useEffect, useRef } from "react";
 
 import type { AgentBackendConfig } from "../services/tauri/agentBackends";
 import { getSessionUsage, prefetchCodexRateLimits } from "../services/tauri";
 import { useAppStore } from "../stores/useAppStore";
-import type { UsageSnapshot } from "../types/usage";
 import type { UsageIndicatorMode } from "../components/chat/composer/usageIndicatorMode";
 
 interface SessionUsagePollerArgs {
@@ -12,7 +10,6 @@ interface SessionUsagePollerArgs {
   sessionId: string | null;
   backend: AgentBackendConfig | null;
   mode: UsageIndicatorMode;
-  usageInsightsEnabled: boolean;
 }
 
 const REFRESH_INTERVAL_MS = 5 * 60_000; // 5 minutes — fallback cadence
@@ -35,18 +32,12 @@ const REFRESH_INTERVAL_MS = 5 * 60_000; // 5 minutes — fallback cadence
  * Each `(workspaceId, sessionId)` switch evicts the prior session's
  * snapshot so the popover never flashes stale data from a sibling
  * tab — both on switch and on unmount.
- *
- * When `mode === "disabled"` (Claude-family backend with the experimental
- * Claude Code Usage flag off), we write a local stub snapshot into the
- * store instead of leaving any prior active snapshot in place. The
- * popover then reflects the disabled state correctly.
  */
 export function useSessionUsagePoller({
   workspaceId,
   sessionId,
   backend,
   mode,
-  usageInsightsEnabled,
 }: SessionUsagePollerArgs) {
   const setSessionUsage = useAppStore((s) => s.setSessionUsage);
   const clearSessionUsage = useAppStore((s) => s.clearSessionUsage);
@@ -94,24 +85,6 @@ export function useSessionUsagePoller({
       return;
     }
 
-    if (mode === "disabled") {
-      // Claude-family backend, experimental flag off. Surface the
-      // disabled stub so the popover reflects "off" rather than
-      // showing a stale active snapshot from before the user toggled
-      // the flag (or from when the session was on a different
-      // backend).
-      const stub: UsageSnapshot = {
-        provider_kind: backend.kind,
-        source_label: i18n.t("modals:usage_disabled_label"),
-        buckets: [],
-        note: i18n.t("modals:usage_disabled_note"),
-        fetched_at_ms: Date.now(),
-        experimental_disabled: true,
-      };
-      setSessionUsage(sessionId, stub);
-      return;
-    }
-
     // Synchronous placeholder on real backend transitions so the
     // indicator renders the new backend's chrome immediately instead
     // of disappearing for the ~50-200ms it takes the IPC + DB
@@ -128,7 +101,6 @@ export function useSessionUsagePoller({
         buckets: [],
         note: null,
         fetched_at_ms: Date.now(),
-        experimental_disabled: false,
       });
     }
 
@@ -145,14 +117,13 @@ export function useSessionUsagePoller({
             workspaceId,
             chatSessionId: sessionId,
             backend,
-            usageInsightsEnabled,
           });
           if (cancelled) return;
           setSessionUsage(sessionId, snapshot);
           lastFetchAt = Date.now();
         } catch {
-          // Settings UI surfaces auth/error states for the gated path;
-          // the indicator stays empty until the next poll cycle.
+          // The Usage panel surfaces auth/error states; the indicator
+          // keeps its last snapshot until the next poll cycle.
         } finally {
           inFlight = null;
         }
@@ -245,7 +216,6 @@ export function useSessionUsagePoller({
     sessionId,
     backend,
     mode,
-    usageInsightsEnabled,
     completedTurnCount,
     setSessionUsage,
     clearSessionUsage,

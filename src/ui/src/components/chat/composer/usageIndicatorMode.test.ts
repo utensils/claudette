@@ -38,40 +38,20 @@ function makeBackend(
 
 describe("resolveIndicatorMode", () => {
   it("hides when no backend is loaded", () => {
-    expect(resolveIndicatorMode(null, true)).toBe("hidden");
-    expect(resolveIndicatorMode(undefined, false)).toBe("hidden");
+    expect(resolveIndicatorMode(null)).toBe("hidden");
+    expect(resolveIndicatorMode(undefined)).toBe("hidden");
   });
 
-  it("Claude-family kinds: disabled when flag off, active when on", () => {
-    // Only kinds whose auth source IS Anthropic OAuth. Codex
-    // Subscription is intentionally NOT here even though its default
-    // harness is `claude_code` — its auth lives in the Codex CLI
-    // ecosystem, not Anthropic's, so the Anthropic Usage API has
-    // nothing to say about it.
-    const claudeKinds: AgentBackendKind[] = [
-      "anthropic",
-      "custom_anthropic",
-    ];
-    for (const kind of claudeKinds) {
-      const backend = makeBackend(kind);
-      expect(resolveIndicatorMode(backend, false)).toBe("disabled");
-      expect(resolveIndicatorMode(backend, true)).toBe("active");
+  it("Claude-family kinds are active with no opt-in", () => {
+    // Claude Code Usage graduated out of Experimental: Anthropic and
+    // Custom Anthropic sessions render the live meter directly.
+    for (const kind of ["anthropic", "custom_anthropic"] as AgentBackendKind[]) {
+      expect(resolveIndicatorMode(makeBackend(kind))).toBe("active");
     }
   });
 
-  it("Codex Subscription: always active, ignores experimental flag", () => {
-    // Codex Subscription uses Codex CLI auth (not Anthropic OAuth),
-    // so the experimental Claude Code Usage gate has no business
-    // applying to it. Both flag states render the live local-aggregate
-    // meter. Regression for the user-reported bug where the indicator
-    // showed "Claude Code Usage off" while on Codex / GPT-5.5.
-    const backend = makeBackend("codex_subscription");
-    expect(resolveIndicatorMode(backend, false)).toBe("active");
-    expect(resolveIndicatorMode(backend, true)).toBe("active");
-  });
-
-  it("non-Claude kinds with default harness: always active", () => {
-    const alwaysActive: AgentBackendKind[] = [
+  it("every supported non-Claude kind is active", () => {
+    const kinds: AgentBackendKind[] = [
       "codex_native",
       "codex_subscription",
       "antigravity",
@@ -79,38 +59,22 @@ describe("resolveIndicatorMode", () => {
       "custom_openai",
       "ollama",
     ];
-    for (const kind of alwaysActive) {
-      const backend = makeBackend(kind);
-      expect(resolveIndicatorMode(backend, false)).toBe("active");
-      expect(resolveIndicatorMode(backend, true)).toBe("active");
+    for (const kind of kinds) {
+      expect(resolveIndicatorMode(makeBackend(kind))).toBe("active");
     }
   });
 
-  it("harness override doesn't change the gating decision", () => {
-    // Ollama pinned back to the Claude CLI gateway still uses local-
-    // aggregate data (Claudette's own per-turn token counts) — no OAuth
-    // credential is at stake, so the experimental flag doesn't apply.
-    const backend = makeBackend("ollama", "claude_code");
-    expect(resolveIndicatorMode(backend, false)).toBe("active");
-    expect(resolveIndicatorMode(backend, true)).toBe("active");
+  it("a harness override doesn't change the decision", () => {
+    expect(resolveIndicatorMode(makeBackend("ollama", "claude_code"))).toBe(
+      "active",
+    );
   });
 
-  it("OpenAI / OpenRouter on default harness: always active", () => {
-    // OpenAI / Custom OpenAI default to `claude_code` for gateway
-    // translation, but the meter still runs on local-aggregate data
-    // (no OAuth Usage API call). Experimental flag must not gate it.
-    const openai = makeBackend("openai_api");
-    expect(resolveIndicatorMode(openai, false)).toBe("active");
-    expect(resolveIndicatorMode(openai, true)).toBe("active");
-
-    const openrouter = makeBackend("custom_openai");
-    expect(resolveIndicatorMode(openrouter, false)).toBe("active");
-    expect(resolveIndicatorMode(openrouter, true)).toBe("active");
-  });
-
-  it("Codex Native ignores the experimental flag", () => {
-    const backend = makeBackend("codex_native");
-    expect(resolveIndicatorMode(backend, false)).toBe("active");
-    expect(resolveIndicatorMode(backend, true)).toBe("active");
+  it("hides for an unknown backend kind", () => {
+    const backend = {
+      ...makeBackend("anthropic"),
+      kind: "from_the_future" as AgentBackendKind,
+    };
+    expect(resolveIndicatorMode(backend)).toBe("hidden");
   });
 });

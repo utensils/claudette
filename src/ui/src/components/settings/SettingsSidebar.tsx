@@ -8,7 +8,6 @@ import {
   FileCode,
   GitBranch,
   FlaskConical,
-  BarChart3,
   Puzzle,
   Bookmark,
   Globe,
@@ -57,7 +56,6 @@ export function SettingsSidebar() {
   const setSettingsSection = useAppStore((s) => s.setSettingsSection);
   const closeSettings = useAppStore((s) => s.closeSettings);
   const repositories = useAppStore((s) => s.repositories);
-  const usageInsightsEnabled = useAppStore((s) => s.usageInsightsEnabled);
 
   const sectionLabel = (id: string) => {
     if (id === "general") return t("settings:nav_general");
@@ -105,18 +103,6 @@ export function SettingsSidebar() {
           {sectionLabel(s.id)}
         </button>
       ))}
-
-      {usageInsightsEnabled && (
-        <button
-          className={
-            settingsSection === "usage" ? styles.navItemActive : styles.navItem
-          }
-          onClick={() => setSettingsSection("usage")}
-        >
-          <BarChart3 size={14} />
-          {t("settings:nav_usage")}
-        </button>
-      )}
 
       <div className={styles.groupLabel}>{t("settings:group_more")}</div>
       <button

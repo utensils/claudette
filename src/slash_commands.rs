@@ -116,7 +116,7 @@ pub fn native_command_registry() -> Vec<SlashCommand> {
     });
     commands.push(SlashCommand {
         name: "usage".to_string(),
-        description: "Open the Claude Code usage panel".to_string(),
+        description: "Open the usage panel".to_string(),
         source: "builtin".to_string(),
         aliases: Vec::new(),
         argument_hint: None,

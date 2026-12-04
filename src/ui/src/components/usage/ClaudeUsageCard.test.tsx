@@ -16,12 +16,12 @@ const serviceMocks = vi.hoisted(() => ({
   cancelClaudeAuthLogin: vi.fn(() => Promise.resolve()),
 }));
 
-vi.mock("../../../stores/useAppStore", () => ({
+vi.mock("../../stores/useAppStore", () => ({
   useAppStore: <T,>(selector: (state: typeof appStore) => T): T =>
     selector(appStore),
 }));
 
-vi.mock("../../../services/tauri", () => serviceMocks);
+vi.mock("../../services/tauri", () => serviceMocks);
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
@@ -34,7 +34,7 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-import { UsageSettings } from "./UsageSettings";
+import { ClaudeUsageCard, claudeUsageBuckets } from "./ClaudeUsageCard";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -42,14 +42,14 @@ import { UsageSettings } from "./UsageSettings";
 const mountedRoots: Root[] = [];
 const mountedContainers: HTMLElement[] = [];
 
-async function renderUsageSettings(): Promise<HTMLElement> {
+async function renderCard(): Promise<HTMLElement> {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   mountedRoots.push(root);
   mountedContainers.push(container);
   await act(async () => {
-    root.render(<UsageSettings />);
+    root.render(<ClaudeUsageCard />);
   });
   await act(async () => {
     await Promise.resolve();
@@ -57,7 +57,7 @@ async function renderUsageSettings(): Promise<HTMLElement> {
   return container;
 }
 
-describe("UsageSettings auth failures", () => {
+describe("ClaudeUsageCard auth failures", () => {
   beforeEach(() => {
     appStore.claudeCodeUsage = null;
     appStore.setClaudeCodeUsage.mockClear();
@@ -81,9 +81,44 @@ describe("UsageSettings auth failures", () => {
       new Error("Token refresh failed: HTTP 401"),
     );
 
-    const container = await renderUsageSettings();
+    const container = await renderCard();
 
     expect(container.textContent).toContain("auth_panel_title");
     expect(container.textContent).toContain("Token refresh failed: HTTP 401");
+  });
+});
+
+describe("claudeUsageBuckets", () => {
+  it("maps present limits to bounded buckets in display order", () => {
+    const buckets = claudeUsageBuckets(
+      {
+        subscription_type: "max",
+        rate_limit_tier: null,
+        fetched_at: 0,
+        usage: {
+          five_hour: { utilization: 42.7, resets_at: "2999-01-01T00:00:00Z" },
+          seven_day: null,
+          seven_day_sonnet: null,
+          seven_day_opus: { utilization: 100, resets_at: "2999-01-01T00:00:00Z" },
+          extra_usage: null,
+        },
+      },
+      {
+        session: "usage_limit_session",
+        weekAll: "usage_limit_week_all",
+        weekSonnet: "usage_limit_week_sonnet",
+        weekOpus: "usage_limit_week_opus",
+        pctUsed: (pct) => `usage_pct_used:${pct}`,
+      },
+    );
+    expect(buckets.map((b) => b.key)).toEqual(["session_5h", "week_opus"]);
+    expect(buckets[0]).toMatchObject({
+      label: "usage_limit_session",
+      primary_text: "usage_pct_used:42",
+      is_bounded: true,
+      exhausted: false,
+    });
+    expect(buckets[0].utilization).toBeCloseTo(0.427);
+    expect(buckets[1].exhausted).toBe(true);
   });
 });

@@ -271,6 +271,7 @@
   "palette_cmd_open_file_desc": "Parcourir et ouvrir un fichier de l'espace de travail",
   "palette_cmd_switch_workspace": "Changer d'espace de travail",
   "palette_cmd_open_settings": "Ouvrir les réglages",
+  "palette_cmd_open_usage": "Ouvrir l'utilisation",
   "palette_cmd_repo_settings": "Réglages du dépôt",
   "palette_cmd_add_repository": "Ajouter un dépôt",
   "palette_cmd_add_remote": "Ajouter un serveur distant",

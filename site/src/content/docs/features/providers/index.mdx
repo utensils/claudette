@@ -93,7 +93,7 @@ Per-session model selection is persisted in `app_settings` as `model:<session_id
 
 - The Anthropic-compatible providers should accept the full Claude Code request shape; not all proxies and self-hosted gateways implement everything (especially the `system` prompt format and tool-use protocol). If a provider silently drops fields, agents may behave oddly.
 - Gateway providers translate tool calls and vision payloads, but lossy edge cases exist around streaming partial messages. Test on a small turn before running long agent sessions on a new provider.
-- The Usage panel ([Settings > Usage](/claudette/features/usage-and-metrics/)) only reads Anthropic subscription telemetry. Token consumption on other providers is whatever the upstream reports, not visible inside Claudette.
+- The [Usage panel](/claudette/features/usage-and-metrics/#usage-panel) reads subscription limits for Claude, Codex, and Antigravity. Other providers show Claudette's local per-turn token totals in the composer meter; their upstream billing is not visible inside Claudette.
 
 ## See also
 

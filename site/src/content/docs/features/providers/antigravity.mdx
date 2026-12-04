@@ -56,7 +56,7 @@ When sign-in finishes, Claudette automatically tears down any stale `agy acp` su
 
 ## Usage quota indicator
 
-When an Antigravity model is selected, the composer's usage meter is always active. For `agy >= 1.1.11`, Claudette queries `agy -p /usage --output-format json` (cached for 5 minutes) to display live Antigravity quota windows and reset times, falling back gracefully to Claudette's local per-session token aggregate if quota polling is unavailable or signed out.
+When an Antigravity model is selected, the composer's usage meter is always active. For `agy >= 1.1.11`, Claudette queries `agy -p /usage --output-format json` (cached for 5 minutes) to display live Antigravity quota windows and reset times, falling back gracefully to Claudette's local per-session token aggregate if quota polling is unavailable or signed out. The same quotas appear in the [Usage panel](/claudette/features/usage-and-metrics/#usage-panel) whenever Antigravity is enabled.
 
 ## Troubleshooting
 

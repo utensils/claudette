@@ -15,10 +15,9 @@ import type {
 import type { AppState } from "../useAppStore";
 
 export interface SystemSlice {
-  // Claude Code Usage (legacy Anthropic OAuth poller — global per-account
-  // payload from `get_claude_code_usage`). Kept for the existing
-  // `useUsageInsightsPoller` so the settings page can keep surfacing the
-  // raw API shape even when the indicator is rendering a `UsageSnapshot`.
+  // Claude Code subscription usage (global per-account payload from
+  // `get_claude_code_usage`). Read by the Usage panel's Claude card, which
+  // needs the raw API shape (plan tier, extra usage).
   claudeCodeUsage: ClaudeCodeUsage | null;
   setClaudeCodeUsage: (usage: ClaudeCodeUsage | null) => void;
 

@@ -70,8 +70,6 @@ export interface SettingsSlice {
   setProjectViewIssuesPrsEnabled: (enabled: boolean) => void;
 
   // Experimental
-  usageInsightsEnabled: boolean;
-  setUsageInsightsEnabled: (enabled: boolean) => void;
   /** Experimental "Claudette MCP": agent-initiated interaction tools
    *  (ask_user / request_review / present_conclusion). Off by default. */
   claudetteMcpEnabled: boolean;
@@ -196,8 +194,6 @@ export const createSettingsSlice: StateCreator<
   projectViewIssuesPrsEnabled: false,
   setProjectViewIssuesPrsEnabled: (enabled) =>
     set({ projectViewIssuesPrsEnabled: enabled }),
-  usageInsightsEnabled: false,
-  setUsageInsightsEnabled: (enabled) => set({ usageInsightsEnabled: enabled }),
   claudetteMcpEnabled: false,
   setClaudetteMcpEnabled: (enabled) => set({ claudetteMcpEnabled: enabled }),
   disable1mContext: false,

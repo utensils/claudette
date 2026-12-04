@@ -42,6 +42,7 @@
   "status_archived": "Archivado",
   "new_workspace": "Nuevo espacio de trabajo",
   "settings": "Configuración",
+  "usage_button": "Uso",
   "help_menu_trigger": "Ayuda y recursos",
   "jump_to_project": "Ir al proyecto {{number}}",
   "jump_to_workspace": "Ir al espacio de trabajo {{number}}",
