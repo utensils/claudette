@@ -324,5 +324,9 @@
   "new_chat_no_matches": "Keine Treffer",
 
   "tool_meta_lines_one": "{{count}} Zeile",
-  "tool_meta_lines_other": "{{count}} Zeilen"
+  "tool_meta_lines_other": "{{count}} Zeilen",
+
+  "pinned_prompts_group_aria": "Angeheftete Prompts",
+  "pinned_prompts_more_aria_one": "{{count}} weiterer angehefteter Prompt",
+  "pinned_prompts_more_aria_other": "{{count}} weitere angeheftete Prompts"
 }

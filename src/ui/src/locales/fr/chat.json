@@ -566,5 +566,9 @@
   "new_chat_no_matches": "Aucun résultat",
 
   "tool_meta_lines_one": "{{count}} ligne",
-  "tool_meta_lines_other": "{{count}} lignes"
+  "tool_meta_lines_other": "{{count}} lignes",
+
+  "pinned_prompts_group_aria": "Prompts épinglés",
+  "pinned_prompts_more_aria_one": "{{count}} autre prompt épinglé",
+  "pinned_prompts_more_aria_other": "{{count}} autres prompts épinglés"
 }

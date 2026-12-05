@@ -564,5 +564,9 @@
   "new_chat_no_matches": "Nothing matches",
 
   "tool_meta_lines_one": "{{count}} line",
-  "tool_meta_lines_other": "{{count}} lines"
+  "tool_meta_lines_other": "{{count}} lines",
+
+  "pinned_prompts_group_aria": "Pinned prompts",
+  "pinned_prompts_more_aria_one": "{{count}} more pinned prompt",
+  "pinned_prompts_more_aria_other": "{{count}} more pinned prompts"
 }

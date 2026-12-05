@@ -248,5 +248,8 @@
   "new_chat_agent_settings": "代理设置…",
   "new_chat_no_matches": "没有匹配项",
 
-  "tool_meta_lines_other": "{{count}} 行"
+  "tool_meta_lines_other": "{{count}} 行",
+
+  "pinned_prompts_group_aria": "置顶提示词",
+  "pinned_prompts_more_aria_other": "另外 {{count}} 个置顶提示词"
 }

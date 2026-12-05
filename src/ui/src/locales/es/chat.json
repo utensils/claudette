@@ -252,5 +252,9 @@
   "new_chat_no_matches": "Sin coincidencias",
 
   "tool_meta_lines_one": "{{count}} línea",
-  "tool_meta_lines_other": "{{count}} líneas"
+  "tool_meta_lines_other": "{{count}} líneas",
+
+  "pinned_prompts_group_aria": "Prompts fijados",
+  "pinned_prompts_more_aria_one": "{{count}} prompt fijado más",
+  "pinned_prompts_more_aria_other": "{{count}} prompts fijados más"
 }

@@ -252,5 +252,9 @@
   "new_chat_no_matches": "Nada encontrado",
 
   "tool_meta_lines_one": "{{count}} linha",
-  "tool_meta_lines_other": "{{count}} linhas"
+  "tool_meta_lines_other": "{{count}} linhas",
+
+  "pinned_prompts_group_aria": "Prompts fixados",
+  "pinned_prompts_more_aria_one": "Mais {{count}} prompt fixado",
+  "pinned_prompts_more_aria_other": "Mais {{count}} prompts fixados"
 }
