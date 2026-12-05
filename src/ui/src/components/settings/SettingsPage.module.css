@@ -1,0 +1,18 @@
+.page {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.pageWide {
+  max-width: 1040px;
+  margin: 0 auto;
+}
+
+.eyebrow {
+  display: block;
+  margin: 0 0 var(--space-1);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-caption-weight);
+  color: var(--text-muted);
+}

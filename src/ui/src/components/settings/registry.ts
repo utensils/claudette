@@ -7,10 +7,10 @@
 // Defaults live here as the exact strings the section code treats as "unset"
 // (the value a fresh install behaves as). Each default is pinned against the
 // section's own constant in `registry.test.ts`.
-import {
-  TERMINAL_FONT_SIZE_DEFAULT,
-  UI_FONT_SIZE_DEFAULT,
-} from "../../utils/fontSettings";
+// Pinned against `utils/fontSettings` by registry.test.ts. Not imported here so
+// the registry stays free of the i18n and store modules that file pulls in.
+const UI_FONT_SIZE_DEFAULT = 13;
+const TERMINAL_FONT_SIZE_DEFAULT = 11;
 
 export type SettingsGroupId = "agents" | "workspaces" | "interface" | "system";
 
@@ -180,7 +180,7 @@ export interface SettingDef {
    */
   resettable?: boolean;
   /** Store/DOM syncing after the stored keys were reset. */
-  afterReset?: (fx: ResetEffects) => void | Promise<void>;
+  afterReset?: (fx: ResetEffects) => void | Promise<unknown>;
 }
 
 /** Side effects a reset needs beyond writing the app-setting keys. */
@@ -583,6 +583,14 @@ export async function resetSetting(def: SettingDef, deps: ResetDeps): Promise<vo
 // ---- Search ----------------------------------------------------------------
 
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
+
+/**
+ * Registry keys are data, so they can't be checked against the typed i18n
+ * resources at compile time; `registry.test.ts` pins that each one resolves.
+ */
+export function asTranslate(t: unknown): Translate {
+  return t as Translate;
+}
 
 export interface SearchResultRow {
   def: SettingDef;

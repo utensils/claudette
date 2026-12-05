@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import styles from "../Settings.module.css";
 import { PinnedPromptsManager } from "./PinnedPromptsManager";
 
-export function PinnedPromptsSettings() {
+export function PinnedPromptsSettings({ repoId = null }: { repoId?: string | null }) {
   const { t } = useTranslation("settings");
   return (
     <div>
@@ -10,7 +10,7 @@ export function PinnedPromptsSettings() {
       <p className={styles.fieldHint} style={{ marginBottom: 24 }}>
         {t("pinned_prompts_global_description")}
       </p>
-      <PinnedPromptsManager scope={{ kind: "global" }} />
+      <PinnedPromptsManager scope={repoId ? { kind: "repo", repoId } : { kind: "global" }} />
     </div>
   );
 }

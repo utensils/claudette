@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import en from "../../locales/en/settings.json";
 import { useAppStore } from "../../stores/useAppStore";
+import { TERMINAL_FONT_SIZE_DEFAULT, UI_FONT_SIZE_DEFAULT } from "../../utils/fontSettings";
 import {
   REGISTRY_KEYS,
   SETTINGS,
@@ -224,6 +225,8 @@ describe("registry defaults match the sections", () => {
   });
 
   it("appearance (settings slice)", () => {
+    expect(defaultOf("ui_font_size")).toBe(String(UI_FONT_SIZE_DEFAULT));
+    expect(defaultOf("terminal_font_size")).toBe(String(TERMINAL_FONT_SIZE_DEFAULT));
     expect(String(store().uiFontSize)).toBe(defaultOf("ui_font_size"));
     expect(String(store().terminalFontSize)).toBe(defaultOf("terminal_font_size"));
     expect(store().toolDisplayMode).toBe(defaultOf("tool_display_mode"));

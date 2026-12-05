@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getAppSections } from "./SettingsSidebar";
+import { getAppSections, navSectionIds } from "./SettingsSidebar";
 
 describe("getAppSections", () => {
   it("always shows the Plugins (Claudette) section", () => {
@@ -35,25 +35,48 @@ describe("getAppSections", () => {
     expect(getAppSections().map((s) => s.id)).toContain("help");
   });
 
-  it("places the Automation and Editor sections between Notifications and Git", () => {
-    // The Editor section is where the git-gutter base preference lives
-    // — it must sit alongside the other "how the app behaves" settings,
-    // not be hidden under Plugins / Experimental.
-    const ids = getAppSections().map((section) => section.id);
-    const automationIdx = ids.indexOf("automation");
-    const editorIdx = ids.indexOf("editor");
-    const notificationsIdx = ids.indexOf("notifications");
-    const gitIdx = ids.indexOf("git");
-    expect(automationIdx).toBeGreaterThan(-1);
-    expect(editorIdx).toBeGreaterThan(-1);
-    expect(notificationsIdx).toBeLessThan(automationIdx);
-    expect(automationIdx).toBeLessThan(editorIdx);
-    expect(editorIdx).toBeLessThan(gitIdx);
+  it("keeps Experimental reachable (it moved from More into Agents)", () => {
+    expect(getAppSections().map((s) => s.id)).toContain("experimental");
   });
 
   it("does not show a standalone Workspace Apps section", () => {
     expect(
       getAppSections().map((section) => section.id),
     ).not.toContain("workspace-apps");
+  });
+});
+
+describe("nav grouping", () => {
+  it("lists every section once, group by group", () => {
+    const ids = getAppSections().map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual([
+      ...navSectionIds("agents"),
+      ...navSectionIds("workspaces"),
+      ...navSectionIds("interface"),
+      ...navSectionIds("system"),
+    ]);
+  });
+
+  it("places Automation in Agents and Editor with the other Interface sections", () => {
+    // The Editor section is where the git-gutter base preference lives. It
+    // sits with Appearance, Keyboard and Notifications now that Settings is
+    // grouped, rather than between Notifications and Git as in the flat list.
+    expect(navSectionIds("agents")).toContain("automation");
+    expect(navSectionIds("interface")).toEqual([
+      "appearance",
+      "editor",
+      "keyboard",
+      "notifications",
+    ]);
+    expect(navSectionIds("workspaces")).toContain("git");
+  });
+
+  it("splits the old Models page into providers and new chat defaults", () => {
+    expect(navSectionIds("agents").slice(0, 3)).toEqual([
+      "models",
+      "new-chat-defaults",
+      "pinned-prompts",
+    ]);
   });
 });
