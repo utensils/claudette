@@ -42,6 +42,8 @@ import type {
   FileStatus,
   GitFileLayer,
 } from "../../types";
+import { useModelRegistry } from "./useModelRegistry";
+import { sessionTabModelLabel } from "./sessionTabModel";
 import { TabShell, type NavDirection, type TabDragProps, type TabShellBaseProps } from "./TabShell";
 import { useSessionTabActions } from "./useSessionTabActions";
 import { useTabContextMenu } from "./useTabContextMenu";
@@ -605,6 +607,10 @@ function SessionTab({ session, onRename, ...shell }: TabProps) {
   const loadWorkspaceClaudeFlags = useAppStore(
     (s) => s.loadWorkspaceClaudeFlags,
   );
+  const selectedModel = useAppStore((s) => s.selectedModel[session.id]);
+  const selectedProvider = useAppStore((s) => s.selectedModelProvider[session.id]);
+  const registry = useModelRegistry();
+  const modelLabel = sessionTabModelLabel(registry, selectedModel, selectedProvider);
 
   useEffect(() => {
     if (editing) {
@@ -677,8 +683,18 @@ function SessionTab({ session, onRename, ...shell }: TabProps) {
           maxLength={60}
         />
       ) : (
-        <span className={styles.name} title={session.name}>
+        <span
+          className={styles.name}
+          title={modelLabel ? `${session.name} · ${modelLabel}` : session.name}
+        >
           {session.name}
+        </span>
+      )}
+      {/* Supplementary: kept out of the tab's accessible name, which stays
+          the session name; the title above carries it for hover. */}
+      {modelLabel && !editing && (
+        <span className={styles.modelLabel} aria-hidden="true">
+          {modelLabel}
         </span>
       )}
     </TabShell>
