@@ -331,7 +331,7 @@ export function ChatInputArea({
   }, [chatInputPrefill, setChatInputPrefill]);
 
   // "Commit…" in the right rail adds to the draft instead of replacing it.
-  useComposerAppend(setChatInput, textareaRef);
+  useComposerAppend(setChatInput, setComposerMode, textareaRef);
 
   const refreshSlashCommands = useCallback(() => {
     listSlashCommands(projectPath, selectedWorkspaceId)

@@ -32,18 +32,28 @@ afterEach(() => {
   useAppStore.setState({ chatInputAppend: null });
 });
 
-function Composer({ initial }: { initial: string }) {
+function Composer({
+  initial,
+  initialMode = "prompt",
+}: {
+  initial: string;
+  initialMode?: "prompt" | "shell";
+}) {
   const [text, setText] = useState(initial);
+  const [mode, setMode] = useState<"prompt" | "shell">(initialMode);
   const ref = useRef<HTMLTextAreaElement>(null);
-  useComposerAppend(setText, ref);
-  return <textarea ref={ref} value={text} readOnly />;
+  useComposerAppend(setText, setMode, ref);
+  return <textarea ref={ref} value={text} data-mode={mode} readOnly />;
 }
 
-async function mount(initial: string): Promise<HTMLTextAreaElement> {
+async function mount(
+  initial: string,
+  initialMode: "prompt" | "shell" = "prompt",
+): Promise<HTMLTextAreaElement> {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
-  await act(async () => root!.render(<Composer initial={initial} />));
+  await act(async () => root!.render(<Composer initial={initial} initialMode={initialMode} />));
   return container.querySelector("textarea")!;
 }
 
@@ -62,6 +72,25 @@ describe("useComposerAppend", () => {
     await act(async () => {
       useAppStore.getState().setChatInputAppend("Commit the changes.");
     });
+    expect(ta.value).toBe("Commit the changes.");
+  });
+
+  it("returns a shell-mode composer to prompt mode, keeping the draft as text", async () => {
+    const ta = await mount("git status", "shell");
+    expect(ta.dataset.mode).toBe("shell");
+    await act(async () => {
+      useAppStore.getState().setChatInputAppend("Commit the changes.");
+    });
+    expect(ta.dataset.mode).toBe("prompt");
+    expect(ta.value).toBe("git status\n\nCommit the changes.");
+  });
+
+  it("leaves shell mode when the shell draft is empty", async () => {
+    const ta = await mount("", "shell");
+    await act(async () => {
+      useAppStore.getState().setChatInputAppend("Commit the changes.");
+    });
+    expect(ta.dataset.mode).toBe("prompt");
     expect(ta.value).toBe("Commit the changes.");
   });
 });
