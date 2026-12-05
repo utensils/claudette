@@ -110,6 +110,18 @@ const THEMEABLE_VARS = [
   "font-sans",
   "font-mono",
   "font-display",
+  // UI refresh tokens. Default-dark values are literals in :root; every
+  // other built-in theme derives them from its own palette (see the
+  // derived rule after :root in theme.css). User themes may set them.
+  "accent-text",
+  "focus-ring",
+  "surface-raised",
+  "surface-overlay",
+  "border-subtle",
+  "edge-highlight",
+  "data-highlight",
+  "data-base",
+  "data-track",
 ];
 
 // Read-only re-export for the parity test (utils/themeTokenParity.test.ts).

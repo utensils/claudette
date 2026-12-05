@@ -31,7 +31,7 @@ export const BUILTIN_THEME_META: BuiltinThemeMeta[] = [
     name: "Default Light",
     description: "Cream paper with deep coral accents",
     colorScheme: "light",
-    accentPreview: "#c45a35",
+    accentPreview: "#b4502d",
   },
   {
     id: "brink",

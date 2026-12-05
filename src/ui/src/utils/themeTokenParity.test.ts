@@ -61,7 +61,7 @@ const NON_THEMEABLE_ROOT_TOKENS = new Set<string>([
   "scrollbar-size", "scrollbar-edge-inset", "scrollbar-thumb", "scrollbar-thumb-hover",
   "workspace-header-h", "tab-bar-h",
   "space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-8", "space-10", "space-12", "space-16",
-  "transition-fast", "transition-normal", "transition-slow", "ease-out-quick",
+  "transition-fast", "transition-normal", "transition-slow", "ease-out-quick", "pulse-step",
   "sidebar-width",
   "radius-xs", "radius-sm", "radius-md", "radius-lg", "radius-xl", "radius-pill", "border-radius",
   // Typography ramp (sizes/weights/lines and composite role tokens)
@@ -75,6 +75,19 @@ const NON_THEMEABLE_ROOT_TOKENS = new Set<string>([
   "body-size", "body-weight", "body-line",
   "caption-size", "caption-weight", "caption-line",
   "code-size", "code-weight", "code-line",
+  // Refresh type scale (size / line-height / weight per style, plus tracking).
+  "type-micro-size", "type-micro-lh", "type-micro-weight",
+  "type-caption-size", "type-caption-lh", "type-caption-weight",
+  "type-body-size", "type-body-lh", "type-body-weight",
+  "type-body-strong-size", "type-body-strong-lh", "type-body-strong-weight",
+  "type-title-size", "type-title-lh", "type-title-weight",
+  "type-title-lg-size", "type-title-lg-lh", "type-title-lg-weight",
+  "type-metric-size", "type-metric-lh", "type-metric-weight",
+  "type-code-size", "type-code-lh", "type-code-weight",
+  "type-meta-size", "type-meta-lh", "type-meta-weight",
+  "type-wordmark-size", "type-wordmark-lh", "type-wordmark-weight",
+  "type-pixel-moment-size", "type-pixel-moment-lh", "type-pixel-moment-weight",
+  "type-title-lg-tracking", "type-metric-tracking", "type-wordmark-tracking",
   // Internal brand-invariant palettes (consumed by components, not user-themeable).
   // Themes can still tune these if they need to via CSS — but we don't
   // promise they're user-JSON-overridable.
@@ -160,5 +173,49 @@ describe("theme token parity", () => {
       offenders,
       "per-theme blocks must not introduce tokens that aren't declared in :root first",
     ).toEqual([]);
+  });
+
+  it("the derived refresh rule only re-derives :root tokens, with no literal colours", () => {
+    const css = readThemeCss();
+    const rootTokens = collectDeclarations(ruleBody(css, ":root"));
+    const selector = ':root:where(:not([data-theme="default-dark"]))';
+    const body = ruleBody(css, selector);
+    const derived = collectDeclarations(body);
+    // The refresh tokens that default-dark pins as literals must be
+    // re-derived for every other theme, or default-dark's hexes leak.
+    for (const token of [
+      "accent-text", "focus-ring", "surface-raised", "surface-overlay",
+      "border-subtle", "data-base", "data-track",
+    ]) {
+      expect(derived.has(token), `derived rule must set --${token}`).toBe(true);
+    }
+    for (const token of derived) {
+      expect(rootTokens.has(token), `--${token} must also be declared in :root`).toBe(true);
+    }
+    // Derivations only: no hex / rgb literals that would pin one palette.
+    expect(body.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+  });
+
+  it("default-light pins the design-system values for the refresh tokens", () => {
+    const body = ruleBody(readThemeCss(), '[data-theme="default-light"]');
+    const decl = (token: string) =>
+      body.match(new RegExp(`--${token}:\\s*([^;]+);`))?.[1].trim();
+    // Hex digits are written without the leading "#" so this file stays
+    // clean under scripts/check-css-tokens.mjs (colour literals belong in
+    // theme.css only).
+    const hex: Record<string, string> = {
+      "accent-primary": "b4502d",
+      "accent-dim": "a04828",
+      "accent-text": "a04828",
+      "text-dim": "746c64",
+      "focus-ring": "a04828",
+      "surface-raised": "ffffff",
+      "border-subtle": "ebe3d9",
+    };
+    for (const [token, digits] of Object.entries(hex)) {
+      expect(decl(token), `--${token}`).toBe(`#${digits}`);
+    }
+    expect(decl("accent-primary-rgb")).toBe("180, 80, 45");
+    expect(decl("selected-bg")?.replace(/\s+/g, "")).toMatch(/^rgba\(180,80,45,0\.08\)$/);
   });
 });

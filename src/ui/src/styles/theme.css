@@ -77,6 +77,9 @@
   /* Text color to pair with an --accent-primary background. Dark text on
      our bright/medium accents; light themes override below. */
   --on-accent:           #1c1815;
+  /* Coral TEXT (links, inline coral words). --accent-primary is a fill
+     colour and is too low-contrast as small text; use this instead. */
+  --accent-text:         #f0956e;
 
   /* ---- Purple accent (empty-state cards) ---- */
   --purple-bg:           rgba(139, 92, 246, 0.08);
@@ -101,6 +104,25 @@
   --terminal-tab-bg:     #2a2520;
   --terminal-tab-active-bg: #3d3832;
 
+  /* ---- Elevation surfaces (refresh) ----
+     Level 0 app-bg · level 1 sidebar-bg · level 2 surface-raised (cards,
+     stat tiles; with border-subtle + edge-highlight) · level 3
+     surface-overlay (menus, popovers, modals; with shadow-md/-lg).
+
+     PER-THEME DERIVATION. Every [data-theme] block targets the same
+     element as this rule (<html>), and a custom property's var()
+     references resolve against the computed values on the element
+     where the declaration applies. So a var()/color-mix() formula
+     declared here re-resolves with each theme's own --sidebar-bg /
+     --text-primary, while a literal hex here would leak into every
+     theme that doesn't override it. The literals below are the exact
+     default-dark values; the "derived refresh tokens" rule right after
+     this block swaps them for formulas on every other data-theme, and
+     a theme block can still hand-tune any of them (it wins by order). */
+  --surface-raised:      #2f2924;
+  --surface-overlay:     #38312b;
+  --border-subtle:       #332d28;
+
   /* ---- Foreground / text ramp ---- */
   --text-primary:        #f0ebe5;
   --text-muted:          #b8afa5;
@@ -113,6 +135,8 @@
   --hover-bg-subtle:     rgba(240, 235, 229, 0.04);
   --selected-bg:         rgba(224, 120, 80, 0.10);
   --divider:             #3d3832;
+  /* 2px solid focus outline (offset 2px) for the refresh primitives. */
+  --focus-ring:          #f0956e;
   --scrollbar-size:      8px;
   --scrollbar-edge-inset: 8px;
   --scrollbar-thumb:     var(--hover-bg);
@@ -271,6 +295,13 @@
   --ultrathink-indigo-shimmer:  rgb(195,180,230);
   --ultrathink-violet-shimmer:  rgb(230,180,210);
 
+  /* ---- Data viz (refresh) ----
+     Charts use neutral data-base marks on a data-track, with exactly one
+     data-highlight mark (today, the current repo, the top bar). */
+  --data-highlight:      var(--accent-primary);
+  --data-base:           #8a7f74;
+  --data-track:          #38312b;
+
   /* ---- Diff ---- */
   --diff-added-bg:       rgba(60, 180, 90, 0.12);
   --diff-removed-bg:     rgba(220, 60, 60, 0.12);
@@ -320,6 +351,9 @@
   --shadow-card-hover:
     0 8px 24px rgba(0, 0, 0, 0.4),
     0 0 0 1px rgba(224, 120, 80, 0.15);
+  /* Top lip on surface-raised so cards read as lifted without a drop
+     shadow. Derived from the text colour, so it tracks every theme. */
+  --edge-highlight: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 4%, transparent);
 
   /* ---- Radii ---- */
   --radius-xs:  3px;   /* tags, inline code */
@@ -360,6 +394,8 @@
   --transition-normal: 0.2s  ease;
   --transition-slow:   0.3s  ease;
   --ease-out-quick:    cubic-bezier(0.22, 1, 0.36, 1);
+  /* One step of the AgentStatus pixel pulse (8 steps per loop). */
+  --pulse-step:        140ms;
 
   /* ---- Layout ---- */
   --sidebar-width: 260px;
@@ -399,9 +435,56 @@
   --caption-size: var(--fs-sm); --caption-weight: var(--fw-regular); --caption-line: var(--lh-snug);
   --code-size: 12.5px; --code-weight: var(--fw-regular); --code-line: 1.5;
 
+  /* ---- Type scale (refresh) ----
+     The design-system styles. Use these and nothing in between; the
+     floor is 11px. Family per group: sans for Interface, mono (with
+     tabular-nums) for Data, display for Brand moments only.
+     Each style is -size / -lh / -weight. The older --fs-* / --caption-*
+     tokens above keep their values for existing call sites. */
+  /* Interface (sans) */
+  --type-micro-size:        11px;   --type-micro-lh:        14px; --type-micro-weight:        500;
+  --type-caption-size:      12px;   --type-caption-lh:      16px; --type-caption-weight:      500;
+  --type-body-size:         13px;   --type-body-lh:         20px; --type-body-weight:         400;
+  --type-body-strong-size:  13px;   --type-body-strong-lh:  20px; --type-body-strong-weight:  500;
+  --type-title-size:        15px;   --type-title-lh:        22px; --type-title-weight:        600;
+  --type-title-lg-size:     22px;   --type-title-lg-lh:     28px; --type-title-lg-weight:     600;
+  --type-title-lg-tracking: -0.01em;
+  /* Data (mono) */
+  --type-metric-size:       28px;   --type-metric-lh:       32px; --type-metric-weight:       500;
+  --type-metric-tracking:   -0.02em;
+  --type-code-size:         12.5px; --type-code-lh:         20px; --type-code-weight:         400;
+  --type-meta-size:         11.5px; --type-meta-lh:         16px; --type-meta-weight:         400;
+  /* Brand (display) */
+  --type-wordmark-size:     20px;   --type-wordmark-lh:     20px; --type-wordmark-weight:     700;
+  --type-wordmark-tracking: 0.04em;
+  --type-pixel-moment-size: 14px;   --type-pixel-moment-lh: 16px; --type-pixel-moment-weight: 400;
+
   /* ---- Window chrome / scheme ---- */
   --color-scheme: dark;
   color-scheme: var(--color-scheme);
+}
+
+/* ============================================================
+   Derived refresh tokens for every built-in theme except
+   default-dark (whose exact values live in the main block above).
+   Same element as every theme block, so these formulas resolve
+   against the active theme's own palette (see the "PER-THEME
+   DERIVATION" note above). :where() keeps the specificity at a
+   single pseudo-class, equal to a theme block, so a theme block
+   further down that sets one of these tokens wins by source order.
+   Dark-oriented formulas; light themes override the surfaces and
+   edge in their own blocks.
+   User JSON / Base16 themes sit on a built-in baseline attribute and
+   inherit that baseline's values unless they set these tokens.
+   ============================================================ */
+:root:where(:not([data-theme="default-dark"])) {
+  --accent-text:     color-mix(in srgb, var(--accent-primary) 75%, var(--text-primary));
+  --focus-ring:      var(--accent-text);
+  --surface-raised:  color-mix(in srgb, var(--sidebar-bg) 95%, var(--text-primary));
+  --surface-overlay: color-mix(in srgb, var(--sidebar-bg) 90%, var(--text-primary));
+  --border-subtle:   color-mix(in srgb, var(--divider) 50%, var(--sidebar-bg));
+  --data-base:       color-mix(in srgb, var(--text-dim) 85%, var(--app-bg));
+  --data-track:      color-mix(in srgb, var(--divider) 70%, var(--app-bg));
 }
 
 /* ============================================================
@@ -409,12 +492,15 @@
    ============================================================ */
 [data-theme="default-light"] {
   --color-scheme: light;
-  --accent-primary: #c45a35;
-  --accent-primary-rgb: 196, 90, 53;
+  /* #b4502d (was #c45a35) passes AA on cream (4.83:1 on app-bg). The
+     accent-derived literals below track it. */
+  --accent-primary: #b4502d;
+  --accent-primary-rgb: 180, 80, 45;
   --accent-dim: #a04828;
-  --accent-bg: rgba(196, 90, 53, 0.08);
-  --accent-bg-strong: rgba(196, 90, 53, 0.14);
-  --accent-glow: 0 0 8px rgba(196, 90, 53, 0.15);
+  --accent-bg: rgba(180, 80, 45, 0.08);
+  --accent-bg-strong: rgba(180, 80, 45, 0.14);
+  --accent-glow: 0 0 8px rgba(180, 80, 45, 0.15);
+  --accent-text: #a04828;
   /* Dark accent needs light foreground for on-accent text. */
   --on-accent: #fff8f0;
 
@@ -429,16 +515,23 @@
 
   --text-primary: #2a2520;
   --text-muted:   #686058;
-  --text-dim:     #908880;
+  --text-dim:     #746c64;
   --text-faint:   #b8afa5;
   --text-separator: #ddd5cc;
 
   --hover-bg: rgba(42, 37, 32, 0.06);
   --hover-bg-subtle: rgba(42, 37, 32, 0.04);
-  --selected-bg: rgba(196, 90, 53, 0.08);
+  --selected-bg: rgba(180, 80, 45, 0.08);
   --divider: #ddd5cc;
+  --focus-ring: #a04828;
 
-  --status-running: #c45a35;
+  --surface-raised:  #ffffff;
+  --surface-overlay: #ffffff;
+  --border-subtle:   #ebe3d9;
+  --data-base:       #8f8173;
+  --data-track:      #ebe3d9;
+
+  --status-running: #b4502d;
   --status-stopped: #c42020;
   --badge-done: #1a7f37;
   --badge-plan: #6848a8;
@@ -459,8 +552,8 @@
   --diff-line-number: #b8afa5;
 
   --chat-user-bg: rgba(42, 37, 32, 0.04);
-  --chat-system-bg: rgba(196, 90, 53, 0.05);
-  --toolbar-active: rgba(196, 90, 53, 0.10);
+  --chat-system-bg: rgba(180, 80, 45, 0.05);
+  --toolbar-active: rgba(180, 80, 45, 0.10);
 
   /* Cursor inherits from :root (derived from --accent-primary). Selection
      uses a lighter alpha on cream paper for legibility. */
@@ -478,7 +571,8 @@
   --shadow-lg: 0 8px 24px rgba(42, 37, 32, 0.12);
   --shadow-card-hover:
     0 8px 24px rgba(42, 37, 32, 0.12),
-    0 0 0 1px rgba(196, 90, 53, 0.20);
+    0 0 0 1px rgba(180, 80, 45, 0.20);
+  --edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.6);
 }
 
 /* ============================================================
@@ -754,6 +848,12 @@
   --sidebar-border: #dfdad9;
   --chat-input-bg: #fffaf3;
   --chat-header-bg: #fffaf3;
+
+  /* Light theme: raised/overlay surfaces lift toward white (as in
+     default-light) instead of the dark-oriented derived formula. */
+  --surface-raised:  color-mix(in srgb, var(--app-bg) 40%, #ffffff);
+  --surface-overlay: color-mix(in srgb, var(--app-bg) 40%, #ffffff);
+  --edge-highlight:  inset 0 1px 0 rgba(255, 255, 255, 0.6);
   --chat-user-bg: #f2e9e1;
   --terminal-bg: #faf4ed;
   --terminal-tab-bg: #fffaf3;
@@ -934,6 +1034,12 @@
   --sidebar-border: #ddd6c1;
   --chat-input-bg: #eee8d5;
   --chat-header-bg: #eee8d5;
+
+  /* Light theme: raised/overlay surfaces lift toward white (as in
+     default-light) instead of the dark-oriented derived formula. */
+  --surface-raised:  color-mix(in srgb, var(--app-bg) 40%, #ffffff);
+  --surface-overlay: color-mix(in srgb, var(--app-bg) 40%, #ffffff);
+  --edge-highlight:  inset 0 1px 0 rgba(255, 255, 255, 0.6);
   --chat-user-bg: #ddd6c1;
   --terminal-bg: #fdf6e3;
   --terminal-tab-bg: #eee8d5;
@@ -1447,6 +1553,19 @@ select:disabled {
 @keyframes spin {
   from { transform: rotate(0deg); }
   to   { transform: rotate(360deg); }
+}
+
+/* Refresh keyframes. Shared by components/ui primitives and any module
+   that wants them (reference by name with :global() from CSS modules).
+   Local copies in other modules stay until their owners migrate. */
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.4; }
 }
 
 /* Window drag regions for custom titlebar (Overlay mode) */
