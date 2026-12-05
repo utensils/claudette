@@ -114,6 +114,6 @@
   "scheduler_status": "循环中 {{looping}} · 已计划 {{scheduled}} · 需要处理 {{attention}}",
   "repo_running_count_one": "{{count}} 个代理正在运行",
   "repo_running_count_other": "{{count}} 个代理正在运行",
-  "repo_attention_count_one": "{{count}} 个工作区需要你处理",
-  "repo_attention_count_other": "{{count}} 个工作区需要你处理"
+  "repo_attention_count_one": "{{count}} 个工作区待查看",
+  "repo_attention_count_other": "{{count}} 个工作区待查看"
 }

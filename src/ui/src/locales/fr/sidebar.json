@@ -120,6 +120,6 @@
   "remote_invalid_workspace": "Le serveur distant a renvoyé un espace de travail invalide",
   "repo_running_count_one": "{{count}} agent en cours",
   "repo_running_count_other": "{{count}} agents en cours",
-  "repo_attention_count_one": "{{count}} espace de travail a besoin de vous",
-  "repo_attention_count_other": "{{count}} espaces de travail ont besoin de vous"
+  "repo_attention_count_one": "{{count}} espace de travail à consulter",
+  "repo_attention_count_other": "{{count}} espaces de travail à consulter"
 }

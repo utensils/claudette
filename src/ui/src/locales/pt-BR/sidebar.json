@@ -114,6 +114,6 @@
   "scheduler_status": "{{looping}} em loop · {{scheduled}} agendadas · {{attention}} precisam de atenção",
   "repo_running_count_one": "{{count}} agente em execução",
   "repo_running_count_other": "{{count}} agentes em execução",
-  "repo_attention_count_one": "{{count}} workspace precisa de você",
-  "repo_attention_count_other": "{{count}} workspaces precisam de você"
+  "repo_attention_count_one": "{{count}} workspace para conferir",
+  "repo_attention_count_other": "{{count}} workspaces para conferir"
 }

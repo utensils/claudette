@@ -120,6 +120,6 @@
   "remote_invalid_workspace": "Remote server returned an invalid workspace",
   "repo_running_count_one": "{{count}} agent running",
   "repo_running_count_other": "{{count}} agents running",
-  "repo_attention_count_one": "{{count}} workspace needs you",
-  "repo_attention_count_other": "{{count}} workspaces need you"
+  "repo_attention_count_one": "{{count}} workspace to check",
+  "repo_attention_count_other": "{{count}} workspaces to check"
 }

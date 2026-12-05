@@ -5,9 +5,10 @@ import { repoAttention } from "./workspaceRowState";
 import rowStyles from "./WorkspaceRow.module.css";
 
 /**
- * Mono count of a repo's workspaces that need the user, for the repo group
- * header. Dim until one of them is waiting on a question, then
- * `--badge-ask`. Renders nothing when nobody needs you.
+ * Mono count of a repo's workspaces with a row badge (a question, a plan
+ * to review, or an unread completion), for the repo group header; the
+ * label says "to check" because it is not only questions. Dim until one
+ * is waiting on a question, then `--badge-ask`. Renders nothing at zero.
  */
 export const RepoAttentionCount = memo(function RepoAttentionCount({
   repositoryId,

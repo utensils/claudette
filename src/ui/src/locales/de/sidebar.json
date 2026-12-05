@@ -116,6 +116,6 @@
   "scheduler_status": "{{looping}} in Schleife · {{scheduled}} geplant · {{attention}} brauchen Aufmerksamkeit",
   "repo_running_count_one": "{{count}} Agent läuft",
   "repo_running_count_other": "{{count}} Agenten laufen",
-  "repo_attention_count_one": "{{count}} Workspace braucht dich",
-  "repo_attention_count_other": "{{count}} Workspaces brauchen dich"
+  "repo_attention_count_one": "{{count}} Workspace zu prüfen",
+  "repo_attention_count_other": "{{count}} Workspaces zu prüfen"
 }

@@ -114,6 +114,6 @@
   "scheduler_status": "{{looping}} en bucle · {{scheduled}} programadas · {{attention}} requieren atención",
   "repo_running_count_one": "{{count}} agente en ejecución",
   "repo_running_count_other": "{{count}} agentes en ejecución",
-  "repo_attention_count_one": "{{count}} espacio de trabajo te necesita",
-  "repo_attention_count_other": "{{count}} espacios de trabajo te necesitan"
+  "repo_attention_count_one": "{{count}} espacio de trabajo por revisar",
+  "repo_attention_count_other": "{{count}} espacios de trabajo por revisar"
 }
