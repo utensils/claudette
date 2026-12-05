@@ -7,13 +7,13 @@ import type {
   PinnedPromptToggleOverrides,
 } from "../../../services/tauri";
 import { mergePinnedPrompts } from "../../../stores/slices/pinnedPromptsSlice";
+import { MAX_PINNED_PROMPT_PILLS } from "../../chat/pinnedPromptPills";
 
 /**
  * How many pinned prompts show as pills above the composer; the rest sit under
- * "More". The composer's bar currently shows every prompt, so this mirrors the
- * design's contract rather than a shared constant.
+ * "More". Shared with the composer's pill bar so both agree on the slots.
  */
-export const PILL_COUNT = 5;
+export const PILL_COUNT = MAX_PINNED_PROMPT_PILLS;
 
 export type PromptBehaviour = "insert" | "send" | "new-chat";
 
