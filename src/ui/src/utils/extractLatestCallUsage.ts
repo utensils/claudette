@@ -14,7 +14,7 @@ import { parseCompactionSentinel } from "./compactionSentinel";
  *   populated — Phase 1's bridge writes these from `message_delta.usage`.
  * - **COMPACTION sentinel** (`role === "System"`, content starts with
  *   `COMPACTION:`) — persisted by the Tauri bridge on a `compact_boundary`
- *   event. On workspace reload this is used to drop the ContextMeter to the
+ *   event. On workspace reload this is used to drop the context meter to the
  *   post-compaction baseline (`postTokens` surfaced as `cacheReadTokens`).
  *   After compaction the summary becomes the cached context, so it will be
  *   read as `cache_read_tokens` on the next API call — mapping it here keeps
@@ -23,7 +23,7 @@ import { parseCompactionSentinel } from "./compactionSentinel";
  *   because `computeMeterState` hides the meter entirely if either field is
  *   non-finite — zeros are explicit "known to be reset" values.
  *
- * Used by the ContextMeter's reconstructed-path hydration.
+ * Used by the context meter's (SegmentedMeter) reconstructed-path hydration.
  */
 export function extractLatestCallUsage(
   messages: ChatMessage[],

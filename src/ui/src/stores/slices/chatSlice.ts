@@ -90,7 +90,7 @@ export interface CompletedTurn {
  * Lives as its own slice (`latestTurnUsage`) rather than being derived from
  * `completedTurns` because `finalizeTurn` early-returns for tool-free turns
  * — so a Q&A turn without tool calls doesn't add a CompletedTurn but should
- * still refresh the ContextMeter for that session. The shape matches the
+ * still refresh the context meter (SegmentedMeter) for that session. The shape matches the
  * `result.usage` block the CLI emits on every turn end.
  */
 export interface TurnUsage {
@@ -127,7 +127,7 @@ export interface ChatSlice {
   completedTurns: Record<string, CompletedTurn[]>;
   /** Latest `result.usage` values per chat session — kept in sync with every
    *  turn end, including tool-free turns that don't produce a CompletedTurn.
-   *  The ContextMeter reads from here so it reflects the latest turn even
+   *  The context meter (SegmentedMeter) reads from here so it reflects the latest turn even
    *  when the timeline doesn't record one. */
   latestTurnUsage: Record<string, TurnUsage>;
   setLatestTurnUsage: (sessionId: string, usage: TurnUsage) => void;

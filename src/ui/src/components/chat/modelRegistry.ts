@@ -29,7 +29,7 @@ export type Model = {
   readonly supportsEffort?: boolean;
   readonly supportsFastMode?: boolean;
   /** Maximum total tokens this model can hold across input + cache + output.
-   *  Used by the ContextMeter to compute utilization as a percentage. */
+   *  Used by the context meter (SegmentedMeter) to compute utilization as a percentage. */
   readonly contextWindowTokens: number;
 };
 
