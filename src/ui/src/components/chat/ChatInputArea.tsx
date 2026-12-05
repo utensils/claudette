@@ -30,6 +30,7 @@ import {
 import { COMPOSER_MIN_HEIGHT, useComposerResize } from "./composer/useComposerResize";
 import { useComposerVoice } from "./composer/useComposerVoice";
 import { usePinnedPromptLaunch } from "./composer/usePinnedPromptLaunch";
+import { useComposerAppend } from "./composer/useComposerAppend";
 import { ResizeHandle } from "../layout/ResizeHandle";
 import { AttachMenu } from "./AttachMenu";
 import { FileMentionPicker, matchFiles } from "./FileMentionPicker";
@@ -328,6 +329,9 @@ export function ChatInputArea({
       });
     }
   }, [chatInputPrefill, setChatInputPrefill]);
+
+  // "Commit…" in the right rail adds to the draft instead of replacing it.
+  useComposerAppend(setChatInput, textareaRef);
 
   const refreshSlashCommands = useCallback(() => {
     listSlashCommands(projectPath, selectedWorkspaceId)

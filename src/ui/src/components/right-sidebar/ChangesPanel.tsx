@@ -351,7 +351,8 @@ function ChangesSummary({
     // session dismisses an active diff view) before prefilling it.
     store.clearActiveFileTab(workspaceId);
     store.selectSession(workspaceId, activeSessionId);
-    store.setChatInputPrefill(t("rail_changes_commit_prompt"));
+    // Appended, so a draft in the composer is kept.
+    store.setChatInputAppend(t("rail_changes_commit_prompt"));
   };
 
   return (

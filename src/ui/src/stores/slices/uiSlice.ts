@@ -170,6 +170,11 @@ export interface UiSlice {
   // Chat input prefill (e.g. after rollback)
   chatInputPrefill: string | null;
   setChatInputPrefill: (text: string | null) => void;
+  /** Text to add to the composer without replacing a draft (the right
+   *  rail's "Commit…"): appended on a new paragraph when the composer
+   *  already holds text. Consumed and cleared by the composer. */
+  chatInputAppend: string | null;
+  setChatInputAppend: (text: string | null) => void;
   pendingAttachmentsPrefill: AttachmentInput[] | null;
   setPendingAttachmentsPrefill: (atts: AttachmentInput[] | null) => void;
 }
@@ -457,6 +462,8 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   // Chat input prefill
   chatInputPrefill: null,
   setChatInputPrefill: (text) => set({ chatInputPrefill: text }),
+  chatInputAppend: null,
+  setChatInputAppend: (text) => set({ chatInputAppend: text }),
   pendingAttachmentsPrefill: null,
   setPendingAttachmentsPrefill: (atts) =>
     set({ pendingAttachmentsPrefill: atts }),
