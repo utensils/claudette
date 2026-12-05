@@ -296,13 +296,13 @@ export function SessionTabs({ workspaceId }: Props) {
     [workspaceId, closeFileTab, setPendingClosePaths],
   );
 
-  // The "+" button opens the new-chat menu; closing it returns focus to
-  // the button so keyboard users land where they started.
+  // The "+" button opens the new-chat menu. MenuSurface returns focus to
+  // whatever had it on open; WebKit doesn't focus a clicked button, so the
+  // click focuses it first and the menu hands focus back to it on close.
   const [newChatMenuOpen, setNewChatMenuOpen] = useState(false);
   const addBtnRef = useRef<HTMLButtonElement | null>(null);
   const closeNewChatMenu = useCallback(() => {
     setNewChatMenuOpen(false);
-    addBtnRef.current?.focus();
   }, []);
 
   const { creating, handleCreate, handleArchive, closeEntries } =
@@ -517,7 +517,10 @@ export function SessionTabs({ workspaceId }: Props) {
         ref={addBtnRef}
         type="button"
         className={`${styles.addBtn} ${newChatMenuOpen ? styles.addBtnOpen : ""}`}
-        onClick={() => setNewChatMenuOpen((open) => !open)}
+        onClick={(e) => {
+          e.currentTarget.focus();
+          setNewChatMenuOpen((open) => !open);
+        }}
         {...tooltipAttributes(t("session_new"), "global.new-tab", keybindings, isMac, "bottom")}
         aria-label={t("session_new")}
         aria-haspopup="menu"

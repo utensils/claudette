@@ -142,11 +142,14 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
     setPosition(clampMenuToViewport(fixed.x, fixed.y, MENU_WIDTH, height, vw, vh));
   }, [anchorRef]);
 
+  // MenuSurface (a child, so its effects run first) remembers the "+"
+  // button as the opener and focuses the first item; the filter then takes
+  // focus so typing narrows the list straight away.
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
-  // Outside click and Escape close the menu.
+  // Outside click closes the menu (Escape is handled by MenuSurface).
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
@@ -155,19 +158,8 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
       if (anchorRef.current?.contains(target)) return;
       onClose();
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
     window.addEventListener("mousedown", onDown, true);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("mousedown", onDown, true);
-      window.removeEventListener("keydown", onKey, true);
-    };
+    return () => window.removeEventListener("mousedown", onDown, true);
   }, [anchorRef, onClose]);
 
   const runOpener = (id: NewChatOpenerId) => {
@@ -247,6 +239,9 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
       ref={menuRef}
       aria-label={t("new_chat_menu_aria")}
       className={styles.menu}
+      onClose={onClose}
+      focusOnOpen
+      restoreFocus
       style={{
         left: position?.x ?? 0,
         top: position?.y ?? 0,

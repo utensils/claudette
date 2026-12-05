@@ -305,9 +305,12 @@ describe("SessionTabs", () => {
       "button[aria-label='session_new']",
     )!;
     await click(addBtn);
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
+    const filter = document.querySelector<HTMLInputElement>(
+      '[data-testid="new-chat-menu"] input',
+    )!;
+    // The filter takes focus on open; Escape from it closes the menu.
+    expect(document.activeElement).toBe(filter);
+    await keyDown(filter, "Escape");
     expect(document.querySelector('[data-testid="new-chat-menu"]')).toBeNull();
     expect(document.activeElement).toBe(addBtn);
     expect(createChatSessionMock).not.toHaveBeenCalled();
