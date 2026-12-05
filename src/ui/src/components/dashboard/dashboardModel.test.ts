@@ -3,6 +3,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import { syncSessionAttention } from "../../stores/slices/agentInteractionSlice";
 import type { ChatSession } from "../../types/chat";
 import type { Workspace } from "../../types/workspace";
+import { subagentSessionKey } from "../../types/subagent";
 import { workspaceRowBadge } from "../sidebar/workspaceRowState";
 import {
   attentionFlagsByWorkspace,
@@ -99,6 +100,38 @@ describe("deriveNeedsYou", () => {
       { kind: "plan", workspaceId: "w2", sessionId: "s2", summary: "Add a child_runs table" },
     ]);
     expect(planSummary(null)).toBe("");
+  });
+
+  it("lists a session whose sub-agent waits for approval, once, keyed by connection", () => {
+    const control = { tool_use_id: "t", tool_name: "Bash", input: {} };
+    const items = deriveNeedsYou({
+      workspaces: [{ id: "w1", remote_connection_id: null }, { id: "w2", remote_connection_id: "c1" }],
+      sessionsByWorkspace: { w1: [{ id: "s1" }, { id: "s1b" }], w2: [{ id: "s2" }] },
+      agentQuestions: {},
+      agentApprovals: { s1b: {} },
+      planApprovals: {},
+      subagentControls: {
+        [subagentSessionKey(null, "s1")]: [control, { ...control, tool_use_id: "t2" }],
+        [subagentSessionKey(null, "s1b")]: [control],
+        [subagentSessionKey("c1", "s2")]: [control],
+        // A resolved control leaves an empty list behind.
+        [subagentSessionKey(null, "s2")]: [],
+      },
+    });
+    expect(items).toEqual([
+      { kind: "approval", workspaceId: "w1", sessionId: "s1", summary: "" },
+      { kind: "approval", workspaceId: "w1", sessionId: "s1b", summary: "" },
+      { kind: "approval", workspaceId: "w2", sessionId: "s2", summary: "" },
+    ]);
+    expect(
+      deriveNeedsYou({
+        ...input,
+        agentQuestions: {},
+        agentApprovals: {},
+        planApprovals: {},
+        subagentControls: { [subagentSessionKey(null, "s1")]: [] },
+      }),
+    ).toEqual([]);
   });
 
   it("is empty when nothing is pending", () => {

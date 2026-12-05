@@ -5,6 +5,7 @@
 import type { AgentStatus } from "../../types/workspace";
 import type { SessionAttentionKind } from "../../types/chat";
 import { agentStatusState, type AgentStatusState } from "../../utils/agentStatusState";
+import { subagentSessionKey } from "../../types/subagent";
 import { workspaceRowBadge } from "../sidebar/workspaceRowState";
 
 /** Status filter chips, left to right. `review` = done + plan. */
@@ -85,12 +86,15 @@ export interface NeedsYouSession {
 }
 
 export interface NeedsYouInput {
-  /** Active workspaces in display order. */
-  workspaces: readonly { id: string }[];
+  /** Active workspaces in display order. `remote_connection_id` keys the
+   *  sub-agent controls of a remote workspace's sessions. */
+  workspaces: readonly { id: string; remote_connection_id?: string | null }[];
   sessionsByWorkspace: Record<string, readonly NeedsYouSession[] | undefined>;
   agentQuestions: Record<string, { questions: readonly { question: string }[] } | undefined>;
   agentApprovals: Record<string, unknown>;
   planApprovals: Record<string, { planContent?: string | null } | undefined>;
+  /** Pending sub-agent approvals, keyed by `subagentSessionKey`. */
+  subagentControls?: Record<string, readonly unknown[] | undefined>;
 }
 
 /** First meaningful line of a markdown plan, without heading or list marks. */
@@ -104,8 +108,10 @@ export function planSummary(content: string | null | undefined): string {
 
 /**
  * One row per pending question, tool approval and plan approval in an
- * active workspace, in workspace order. The header's "need you" count and
- * the queue both come from this list, so they always agree.
+ * active workspace, in workspace order. A session whose sub-agent waits
+ * for approval gets one approval row (the store counts it as needing you
+ * too), merged with the session's own tool approval: the queue keys rows
+ * by kind and session, and its action opens that session either way.
  */
 export function deriveNeedsYou(input: NeedsYouInput): NeedsYouItem[] {
   const items: NeedsYouItem[] = [];
@@ -120,7 +126,10 @@ export function deriveNeedsYou(input: NeedsYouInput): NeedsYouItem[] {
           summary: q.questions[0]?.question ?? "",
         });
       }
-      if (input.agentApprovals[session.id]) {
+      const key = subagentSessionKey(ws.remote_connection_id ?? null, session.id);
+      // A resolved control leaves an empty list behind, so test the length.
+      const childWaiting = (input.subagentControls?.[key]?.length ?? 0) > 0;
+      if (input.agentApprovals[session.id] || childWaiting) {
         items.push({ kind: "approval", workspaceId: ws.id, sessionId: session.id, summary: "" });
       }
       const plan = input.planApprovals[session.id];

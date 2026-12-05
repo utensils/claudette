@@ -57,6 +57,7 @@ export function Dashboard() {
   const agentQuestions = useAppStore((s) => s.agentQuestions);
   const planApprovals = useAppStore((s) => s.planApprovals);
   const agentApprovals = useAppStore((s) => s.agentApprovals);
+  const subagentControls = useAppStore((s) => s.subagentControls);
   const unreadCompletions = useAppStore((s) => s.unreadCompletions);
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
   const openModal = useAppStore((s) => s.openModal);
@@ -118,8 +119,9 @@ export function Dashboard() {
       agentQuestions,
       agentApprovals,
       planApprovals,
+      subagentControls,
     }),
-    [activeWorkspaces, sessionsByWorkspace, agentQuestions, agentApprovals, planApprovals],
+    [activeWorkspaces, sessionsByWorkspace, agentQuestions, agentApprovals, planApprovals, subagentControls],
   );
   const needsYouItems = useMemo(() => deriveNeedsYou(needsYouInput), [needsYouInput]);
   const attention = useMemo(() => attentionFlagsByWorkspace(needsYouInput), [needsYouInput]);
