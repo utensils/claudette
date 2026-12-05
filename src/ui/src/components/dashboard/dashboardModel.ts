@@ -3,7 +3,10 @@
 // rule is unit-tested in dashboardModel.test.ts.
 
 import type { AgentStatus } from "../../types/workspace";
+import type { SessionAttentionKind } from "../../types/chat";
 import { agentStatusState, type AgentStatusState } from "../../utils/agentStatusState";
+import { subagentSessionKey } from "../../types/subagent";
+import { workspaceRowBadge } from "../sidebar/workspaceRowState";
 
 /** Status filter chips, left to right. `review` = done + plan. */
 export const STATUS_FILTERS = ["all", "running", "needs-you", "review", "failed", "idle"] as const;
@@ -73,13 +76,25 @@ export interface NeedsYouItem {
   summary: string;
 }
 
+/** The session fields the queue and the card glyph read. */
+export interface NeedsYouSession {
+  id: string;
+  /** Written by the store (`syncSessionAttention` and the agent stream);
+   *  the sidebar row and the session tab read the same two fields. */
+  needs_attention?: boolean;
+  attention_kind?: SessionAttentionKind | null;
+}
+
 export interface NeedsYouInput {
-  /** Active workspaces in display order. */
-  workspaces: readonly { id: string }[];
-  sessionsByWorkspace: Record<string, readonly { id: string }[] | undefined>;
+  /** Active workspaces in display order. `remote_connection_id` keys the
+   *  sub-agent controls of a remote workspace's sessions. */
+  workspaces: readonly { id: string; remote_connection_id?: string | null }[];
+  sessionsByWorkspace: Record<string, readonly NeedsYouSession[] | undefined>;
   agentQuestions: Record<string, { questions: readonly { question: string }[] } | undefined>;
   agentApprovals: Record<string, unknown>;
   planApprovals: Record<string, { planContent?: string | null } | undefined>;
+  /** Pending sub-agent approvals, keyed by `subagentSessionKey`. */
+  subagentControls?: Record<string, readonly unknown[] | undefined>;
 }
 
 /** First meaningful line of a markdown plan, without heading or list marks. */
@@ -93,8 +108,10 @@ export function planSummary(content: string | null | undefined): string {
 
 /**
  * One row per pending question, tool approval and plan approval in an
- * active workspace, in workspace order. The header's "need you" count and
- * the queue both come from this list, so they always agree.
+ * active workspace, in workspace order. A session whose sub-agent waits
+ * for approval gets one approval row (the store counts it as needing you
+ * too), merged with the session's own tool approval: the queue keys rows
+ * by kind and session, and its action opens that session either way.
  */
 export function deriveNeedsYou(input: NeedsYouInput): NeedsYouItem[] {
   const items: NeedsYouItem[] = [];
@@ -109,7 +126,10 @@ export function deriveNeedsYou(input: NeedsYouInput): NeedsYouItem[] {
           summary: q.questions[0]?.question ?? "",
         });
       }
-      if (input.agentApprovals[session.id]) {
+      const key = subagentSessionKey(ws.remote_connection_id ?? null, session.id);
+      // A resolved control leaves an empty list behind, so test the length.
+      const childWaiting = (input.subagentControls?.[key]?.length ?? 0) > 0;
+      if (input.agentApprovals[session.id] || childWaiting) {
         items.push({ kind: "approval", workspaceId: ws.id, sessionId: session.id, summary: "" });
       }
       const plan = input.planApprovals[session.id];
@@ -126,14 +146,26 @@ export function deriveNeedsYou(input: NeedsYouInput): NeedsYouItem[] {
   return items;
 }
 
-/** Per-workspace attention flags, derived from the same maps as the queue. */
+/**
+ * Per-workspace attention flags for the card glyph. Read from the sessions'
+ * `needs_attention` / `attention_kind` through the sidebar row's own
+ * `workspaceRowBadge`, so a card always shows what its sidebar row shows:
+ * a session holding both a plan and a question reads as its stored kind
+ * (Plan), a question in any session outranks a plan in another, and a
+ * sub-agent waiting for approval counts because the store folds pending
+ * sub-agent controls into `needs_attention`.
+ */
 export function attentionFlagsByWorkspace(input: NeedsYouInput): Map<string, WorkspaceAttentionFlags> {
   const flags = new Map<string, WorkspaceAttentionFlags>();
-  for (const item of deriveNeedsYou(input)) {
-    const f = flags.get(item.workspaceId) ?? { question: false, plan: false };
-    if (item.kind === "plan") f.plan = true;
-    else f.question = true;
-    flags.set(item.workspaceId, f);
+  for (const ws of input.workspaces) {
+    const sessions = (input.sessionsByWorkspace[ws.id] ?? []).map((s) => ({
+      needs_attention: s.needs_attention ?? false,
+      attention_kind: s.attention_kind ?? null,
+    }));
+    // Unread completions and busy state are the card's own concern.
+    const badge = workspaceRowBadge(sessions, false, undefined);
+    if (badge === "ask") flags.set(ws.id, { question: true, plan: false });
+    else if (badge === "plan") flags.set(ws.id, { question: false, plan: true });
   }
   return flags;
 }

@@ -21,6 +21,7 @@ import {
 import { tooltipAttributes } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import { SessionStatusIcon, type SessionStatusKind } from "../shared/SessionStatusIcon";
+import { agentStatusState, type AgentStatusState } from "../../utils/agentStatusState";
 import { DangerousFlagBadge } from "./DangerousFlagBadge";
 import { hasDangerousFlag } from "../../stores/slices/workspaceClaudeFlagsSlice";
 import { AttachmentContextMenu } from "./AttachmentContextMenu";
@@ -61,12 +62,27 @@ interface Props {
   workspaceId: string;
 }
 
+// Glyph state → SessionStatusIcon's vocabulary (the inverse of
+// `agentStatusStateFromKind`).
+const KIND_FOR_STATE: Record<AgentStatusState, SessionStatusKind["kind"]> = {
+  running: "running",
+  "needs-you": "ask",
+  plan: "plan",
+  done: "unread",
+  stopped: "stopped",
+  idle: "idle",
+};
+
+// The same derivation as the sidebar row and dashboard card, so a stopped
+// or errored session reads "stopped" here too. No unread completion: that
+// is tracked per workspace, not per tab.
 function statusFor(session: ChatSession): SessionStatusKind {
-  if (session.needs_attention) {
-    return session.attention_kind === "Plan" ? { kind: "plan" } : { kind: "ask" };
-  }
-  if (session.agent_status === "Running") return { kind: "running" };
-  return { kind: "idle" };
+  const state = agentStatusState({
+    agentStatus: session.agent_status,
+    needsAttention: session.needs_attention,
+    attentionKind: session.attention_kind,
+  });
+  return { kind: KIND_FOR_STATE[state] };
 }
 
 // Stable empty array so the selector doesn't return a new `[]` each call when

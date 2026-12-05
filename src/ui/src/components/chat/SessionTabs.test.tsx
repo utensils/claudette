@@ -192,6 +192,24 @@ describe("SessionTabs", () => {
     ]);
   });
 
+  it("draws each session's status glyph with the shared agent status rule", async () => {
+    const sessions = [
+      makeSession("stopped", { agent_status: "Stopped" }),
+      makeSession("running", { agent_status: "Running" }),
+      makeSession("idle", { agent_status: "Idle" }),
+      makeSession("bg", { agent_status: "IdleWithBackground" }),
+      makeSession("plan", { agent_status: "Running", needs_attention: true, attention_kind: "Plan" }),
+      makeSession("ask", { agent_status: "Stopped", needs_attention: true, attention_kind: "Ask" }),
+    ];
+    listChatSessionsMock.mockResolvedValue(sessions);
+    seedStore(sessions, "idle");
+    const container = await renderTabs();
+    const states = tabs(container)
+      .slice(0, 6)
+      .map((t) => t.querySelector("[data-state]")?.getAttribute("data-state"));
+    expect(states).toEqual(["stopped", "running", "idle", "idle", "plan", "needs-you"]);
+  });
+
   it("navigates between tabs with arrow keys, Home, and End", async () => {
     const container = await renderTabs();
     await keyDown(tabs(container)[0], "ArrowRight");

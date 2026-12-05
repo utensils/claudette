@@ -57,6 +57,7 @@ export function Dashboard() {
   const agentQuestions = useAppStore((s) => s.agentQuestions);
   const planApprovals = useAppStore((s) => s.planApprovals);
   const agentApprovals = useAppStore((s) => s.agentApprovals);
+  const subagentControls = useAppStore((s) => s.subagentControls);
   const unreadCompletions = useAppStore((s) => s.unreadCompletions);
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
   const openModal = useAppStore((s) => s.openModal);
@@ -108,8 +109,9 @@ export function Dashboard() {
 
   const costs = useWorkspaceCosts(workspaceIdsKey, range);
 
-  // One derivation feeds the header count, the queue and the card glyphs,
-  // so the three never disagree about what needs the user.
+  // The queue lists every pending item from the store's maps; the card
+  // glyphs (and so the header count) read the sessions' attention fields
+  // through the sidebar row's rule, so a card never disagrees with its row.
   const needsYouInput = useMemo(
     () => ({
       workspaces: activeWorkspaces,
@@ -117,8 +119,9 @@ export function Dashboard() {
       agentQuestions,
       agentApprovals,
       planApprovals,
+      subagentControls,
     }),
-    [activeWorkspaces, sessionsByWorkspace, agentQuestions, agentApprovals, planApprovals],
+    [activeWorkspaces, sessionsByWorkspace, agentQuestions, agentApprovals, planApprovals, subagentControls],
   );
   const needsYouItems = useMemo(() => deriveNeedsYou(needsYouInput), [needsYouInput]);
   const attention = useMemo(() => attentionFlagsByWorkspace(needsYouInput), [needsYouInput]);
@@ -397,7 +400,7 @@ export function Dashboard() {
               onAddRepository={handleAddRepository}
               creating={creating}
             />
-            <AnalyticsSection />
+            <RangedAnalytics ready={metricsReady} />
           </div>
         </BoundedScrollPane>
       </div>
@@ -433,9 +436,21 @@ export function Dashboard() {
             registry={registry}
             onOpen={handleOpen}
           />
-          <AnalyticsSection />
+          <RangedAnalytics ready={metricsReady} />
         </div>
       </BoundedScrollPane>
+    </div>
+  );
+}
+
+/// The analytics section, gated on the same `ready` flag as StatsStrip:
+/// until the picked range answers, its panels are held as a placeholder
+/// instead of showing the previous range's data. It stays mounted so the
+/// section's open/collapsed state survives a range switch.
+function RangedAnalytics({ ready }: { ready: boolean }) {
+  return (
+    <div className={ready ? undefined : styles.analyticsPending} aria-busy={ready ? undefined : true}>
+      <AnalyticsSection />
     </div>
   );
 }

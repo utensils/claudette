@@ -30,8 +30,9 @@ export function formatWorkspaceTotals(
 /**
  * Fetch one workspace's chat count, token and cost totals for the header.
  *
- * Refetches when the workspace changes and when its agent stops running
- * (a turn just finished and added usage); never per streamed message.
+ * Fetches when the workspace is selected, busy or not, and again when its
+ * agent stops running (a turn just finished and added usage); never when
+ * a turn starts and never per streamed message.
  * A late response for a workspace the user has left is dropped, and a
  * rejected call (an older backend without the command) yields null so the
  * header simply hides the line.
@@ -49,8 +50,18 @@ export function useWorkspaceUsageTotals(
     totals: WorkspaceUsageTotals | null;
   } | null>(null);
 
+  // Bumped when this workspace's agent goes from busy to idle: a turn just
+  // finished and added usage. Becoming busy changes nothing, so selecting
+  // an already-running workspace still loads its totals right away.
+  const [turnEnd, setTurnEnd] = useState({ workspaceId, busy, count: 0 });
+  if (turnEnd.workspaceId !== workspaceId || turnEnd.busy !== busy) {
+    const settled = turnEnd.workspaceId === workspaceId && turnEnd.busy && !busy;
+    setTurnEnd({ workspaceId, busy, count: turnEnd.count + (settled ? 1 : 0) });
+  }
+  const turnEndCount = turnEnd.count;
+
   useEffect(() => {
-    if (!workspaceId || busy) return;
+    if (!workspaceId) return;
     let cancelled = false;
     getWorkspaceUsageTotals([workspaceId])
       .then((byId) => {
@@ -64,7 +75,7 @@ export function useWorkspaceUsageTotals(
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, busy]);
+  }, [workspaceId, turnEndCount]);
 
   // Never show the previous workspace's totals while the new fetch runs.
   return result && result.workspaceId === workspaceId ? result.totals : null;
