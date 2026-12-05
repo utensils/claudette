@@ -50,6 +50,29 @@ describe("layout header alignment", () => {
     expect(css).toMatch(/min-height:\s*var\(--workspace-header-h\)/);
   });
 
+  it("WorkspacePanelHeader's two-line title block fits inside --workspace-header-h", () => {
+    // The chat header stacks the workspace name over `repo / branch › base`.
+    // PanelHeader is only a min-height, so a title block taller than the
+    // token minus PanelHeader's vertical padding would grow the chat header
+    // past the right sidebar's Row 1 and break the alignment silently.
+    const theme = readCss("styles/theme.css");
+    const panel = readCss("components/shared/PanelHeader.module.css");
+    const header = readCss("components/shared/WorkspacePanelHeader.module.css");
+    const px = (re: RegExp, css: string): number => {
+      const m = css.match(re);
+      if (!m) throw new Error(`no match for ${re}`);
+      return Number(m[1]);
+    };
+    const headerH = px(/--workspace-header-h\s*:\s*(\d+)px/, theme);
+    const padY = px(/\.header\s*\{[^}]*padding:\s*(\d+)px\s+\d+px/s, panel);
+    const metaLh = px(/--type-meta-lh\s*:\s*(\d+)px/, theme);
+    const titleLh = px(/\.title\s*\{[^}]*line-height:\s*(\d+)px/s, header);
+    expect(header).toMatch(
+      /\.branchInfo\s*\{[^}]*line-height:\s*var\(--type-meta-lh\)/s,
+    );
+    expect(titleLh + metaLh + 2 * padY).toBeLessThanOrEqual(headerH);
+  });
+
   it("PrStatusBanner pins to --workspace-header-h (matches Row 1)", () => {
     const css = readCss("components/right-sidebar/PrStatusBanner.module.css");
     expect(css).toMatch(/min-height:\s*var\(--workspace-header-h\)/);

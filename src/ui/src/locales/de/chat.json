@@ -303,5 +303,9 @@
   "agents_stopped": "{{count}} gestoppt",
   "agents_queued": "{{count}} wartend",
   "task_progress_count": "{{completed}}/{{total}} Aufgaben",
-  "tab_rename_failed": "Umbenennen fehlgeschlagen: {{error}}"
+  "tab_rename_failed": "Umbenennen fehlgeschlagen: {{error}}",
+
+  "header_totals_chats_one": "{{count}} Chat",
+  "header_totals_chats_other": "{{count}} Chats",
+  "header_totals_tokens": "{{tokens}} tok"
 }

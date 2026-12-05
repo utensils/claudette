@@ -229,5 +229,8 @@
   "agents_stopped": "{{count}} 个已停止",
   "agents_queued": "{{count}} 个排队中",
   "task_progress_count": "{{completed}}/{{total}} 个任务",
-  "tab_rename_failed": "重命名失败：{{error}}"
+  "tab_rename_failed": "重命名失败：{{error}}",
+
+  "header_totals_chats_other": "{{count}} 个聊天",
+  "header_totals_tokens": "{{tokens}} 令牌"
 }

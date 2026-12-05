@@ -545,5 +545,9 @@
   "task_state_stopped": "arrêté",
 
   "mermaid_failed": "Échec du rendu du diagramme Mermaid",
-  "mermaid_rendering": "Rendu du diagramme…"
+  "mermaid_rendering": "Rendu du diagramme…",
+
+  "header_totals_chats_one": "{{count}} chat",
+  "header_totals_chats_other": "{{count}} chats",
+  "header_totals_tokens": "{{tokens}} tok"
 }

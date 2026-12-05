@@ -231,5 +231,9 @@
   "agents_stopped": "{{count}} detenidos",
   "agents_queued": "{{count}} en cola",
   "task_progress_count": "{{completed}}/{{total}} tareas",
-  "tab_rename_failed": "No se pudo renombrar: {{error}}"
+  "tab_rename_failed": "No se pudo renombrar: {{error}}",
+
+  "header_totals_chats_one": "{{count}} chat",
+  "header_totals_chats_other": "{{count}} chats",
+  "header_totals_tokens": "{{tokens}} tok"
 }
