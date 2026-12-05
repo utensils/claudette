@@ -140,6 +140,23 @@ describe("deriveNeedsYou", () => {
     ).toEqual([]);
   });
 
+  it("feeds the card flags from the same list", () => {
+    // The attention fields the store writes alongside the pending maps.
+    const flags = attentionFlagsByWorkspace({
+      ...input,
+      sessionsByWorkspace: {
+        w1: [
+          { id: "s1", needs_attention: true, attention_kind: "Ask" },
+          { id: "s1b", needs_attention: true, attention_kind: "Ask" },
+        ],
+        w2: [{ id: "s2", needs_attention: true, attention_kind: "Plan" }],
+        w3: [{ id: "s3" }],
+      },
+    });
+    expect(flags.get("w1")).toEqual({ question: true, plan: false });
+    expect(flags.get("w2")).toEqual({ question: false, plan: true });
+    expect(flags.has("w3")).toBe(false);
+  });
 });
 
 // --- One status derivation for the sidebar row and the dashboard card ---

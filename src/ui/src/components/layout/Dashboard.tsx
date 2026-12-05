@@ -400,7 +400,7 @@ export function Dashboard() {
               onAddRepository={handleAddRepository}
               creating={creating}
             />
-            <AnalyticsSection />
+            <RangedAnalytics ready={metricsReady} />
           </div>
         </BoundedScrollPane>
       </div>
@@ -436,9 +436,21 @@ export function Dashboard() {
             registry={registry}
             onOpen={handleOpen}
           />
-          <AnalyticsSection />
+          <RangedAnalytics ready={metricsReady} />
         </div>
       </BoundedScrollPane>
+    </div>
+  );
+}
+
+/// The analytics section, gated on the same `ready` flag as StatsStrip:
+/// until the picked range answers, its panels are held as a placeholder
+/// instead of showing the previous range's data. It stays mounted so the
+/// section's open/collapsed state survives a range switch.
+function RangedAnalytics({ ready }: { ready: boolean }) {
+  return (
+    <div className={ready ? undefined : styles.analyticsPending} aria-busy={ready ? undefined : true}>
+      <AnalyticsSection />
     </div>
   );
 }

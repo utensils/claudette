@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const metricsCalls = vi.hoisted(() => ({ resolveDashboard: [] as Array<(v: unknown) => void> }));
@@ -203,5 +205,36 @@ describe("Dashboard global view", () => {
       metricsCalls.resolveDashboard.at(-1)?.({ sessionsToday: 7 } as unknown as DashboardMetrics);
     });
     expect(container.querySelector("section[aria-busy=true]")).toBeNull();
+  });
+
+  it("holds the analytics panels on the same ready flag as the tiles", async () => {
+    const { container } = await renderUi(<Dashboard />);
+    const header = () => container.querySelector<HTMLButtonElement>("#dashboard-analytics");
+    expect(header()?.closest("[aria-busy=true]")).not.toBeNull();
+    // The pending rule hides `wrapper > section > :not(:first-child)`, so
+    // the header must stay the section's first child, directly inside it.
+    const section = header()?.parentElement;
+    expect(section?.tagName).toBe("SECTION");
+    expect(section?.firstElementChild).toBe(header());
+    expect(section?.parentElement?.getAttribute("aria-busy")).toBe("true");
+
+    await actUi(() => {
+      metricsCalls.resolveDashboard.at(-1)?.({ sessionsToday: 7 } as unknown as DashboardMetrics);
+    });
+    expect(header()?.closest("[aria-busy]")).toBeNull();
+
+    // A range switch holds the panels again without resetting the section.
+    await actUi(() => header()?.click());
+    expect(header()?.getAttribute("aria-expanded")).toBe("false");
+    await actUi(() => useAppStore.getState().setDashboardRange("7d"));
+    expect(header()?.closest("[aria-busy=true]")).not.toBeNull();
+    expect(header()?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("hides only the pending analytics panels, not the section header", () => {
+    const css = readFileSync(join(__dirname, "Dashboard.module.css"), "utf8");
+    expect(css).toMatch(
+      /\.analyticsPending > section > :not\(:first-child\)\s*{\s*visibility: hidden;\s*}/,
+    );
   });
 });

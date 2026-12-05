@@ -228,3 +228,11 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Until the picked range's metrics answer, the analytics store still holds
+   the previous range: keep the section header (it already names the new
+   range) and hold the panels' space without showing their stale numbers.
+   The section stays mounted so its collapsed state survives a range switch. */
+.analyticsPending > section > :not(:first-child) {
+  visibility: hidden;
+}
