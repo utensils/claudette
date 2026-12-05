@@ -29,11 +29,18 @@ The removed version on the left, the added version on the right. Corresponding c
 
 The **right sidebar** (`⌘/Ctrl + D` to toggle) displays a list of all files that have been changed in the current workspace. Click any file to jump to its diff.
 
+The top of the **Changes** tab sums the workspace's churn against the base branch (`vs main +120 −45`) and offers two actions:
+
+- **Commit…** puts a commit request in the active chat's composer so you can review it and send it to the agent.
+- **Review diff** opens the diff of the first changed file.
+
+Each row shows the status letter (**A** added in green, **M** modified in amber, **D** deleted in red), the file name, its folder, and its added and removed line counts.
+
 When the agent edits files, the chat timeline also shows a compact change summary: live edit tool calls include the file path plus added/removed line counts, and the completed turn ends with a collapsible per-file summary card. Click the "N files changed" header to expand the file list, then click any file row to see a lightweight inline diff preview. Open the diff panel for a full review.
 
 ## Change Groups
 
-The changed files list organizes files into collapsible sections, one per git layer:
+The changed files list organizes files into collapsible sections, one per git layer. **Staged**, **Unstaged** and **Untracked** sit under **Uncommitted**; **Committed** and the branch's commit history sit under **Committed on this branch**:
 
 - **Committed** — files changed on this branch compared to the base branch
 - **Staged** — files added to the git index (`git add`)
