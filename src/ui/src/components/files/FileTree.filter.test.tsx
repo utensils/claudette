@@ -22,8 +22,7 @@ const entries: FileEntry[] = [
 let root: Root | null = null;
 let container: HTMLElement | null = null;
 
-function render(query: string) {
-  const filtered = filterFileEntries(entries, query);
+function render(query: string, filtered = filterFileEntries(entries, query)) {
   return (
     <FileTree
       workspaceId={WS}
@@ -82,5 +81,23 @@ describe("FileTree with the Files filter", () => {
 
     await act(async () => root!.render(render("")));
     expect(rowNames()).toEqual(before);
+  });
+
+  it("lets a folder be collapsed while filtering, without touching the stored expansion", async () => {
+    const filtered = filterFileEntries(entries, "button");
+    await act(async () => root!.render(render("button", filtered)));
+    expect(rowNames().some((n) => n.includes("Button.tsx"))).toBe(true);
+
+    const uiRow = Array.from(container!.querySelectorAll<HTMLElement>('[role="treeitem"]')).find(
+      (el) => el.textContent?.trim() === "ui",
+    );
+    expect(uiRow).toBeDefined();
+    await act(async () => uiRow!.click());
+    expect(rowNames().some((n) => n.includes("Button.tsx"))).toBe(false);
+    expect(useAppStore.getState().allFilesExpandedDirsByWorkspace[WS]).toEqual({ "src/": true });
+
+    // Expanding it again shows the match.
+    await act(async () => uiRow!.click());
+    expect(rowNames().some((n) => n.includes("Button.tsx"))).toBe(true);
   });
 });

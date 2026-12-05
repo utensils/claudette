@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -62,11 +63,20 @@ interface FileTreeProps {
   onRenameCancel: () => void;
   /** While the Files filter is active: the folders to show expanded (the
    *  ancestors of every match), used instead of the stored expansion. The
-   *  stored state is left alone, so clearing the filter restores it. */
+   *  stored state is left alone, so clearing the filter restores it.
+   *  Folders toggled while filtering apply on top of it until the filter
+   *  changes. */
   expandedOverride?: Record<string, boolean> | null;
 }
 
 const EMPTY_EXPANDED: Record<string, boolean> = {};
+
+/** Folders the user toggled while a filter was active, tied to the
+ *  override they were made against so a new filter starts fresh. */
+interface FilterExpansionEdits {
+  base: Record<string, boolean> | null;
+  edits: Record<string, boolean>;
+}
 
 export const FileTree = memo(function FileTree({
   workspaceId,
@@ -88,7 +98,21 @@ export const FileTree = memo(function FileTree({
   const storedExpanded = useAppStore(
     (s) => s.allFilesExpandedDirsByWorkspace[workspaceId] ?? EMPTY_EXPANDED,
   );
-  const expanded = expandedOverride ?? storedExpanded;
+  const [filterEdits, setFilterEdits] = useState<FilterExpansionEdits>({
+    base: null,
+    edits: EMPTY_EXPANDED,
+  });
+  const currentFilterEdits =
+    expandedOverride && filterEdits.base === expandedOverride ? filterEdits.edits : null;
+  const expanded = useMemo(
+    () =>
+      expandedOverride
+        ? currentFilterEdits
+          ? { ...expandedOverride, ...currentFilterEdits }
+          : expandedOverride
+        : storedExpanded,
+    [expandedOverride, currentFilterEdits, storedExpanded],
+  );
   const selected = useAppStore(
     (s) => s.allFilesSelectedPathByWorkspace[workspaceId] ?? null,
   );
@@ -99,13 +123,33 @@ export const FileTree = memo(function FileTree({
   // call sites read like the previous (workspace-implicit) API. Stable
   // identities across renders keep the keyboard-handler useCallback
   // memoization meaningful.
+  // While filtering, expanding or collapsing a folder changes only the
+  // filtered view, so a manual collapse wins over the override and the
+  // stored expansion is still restored when the filter clears.
+  const setFilterExpanded = useCallback(
+    (path: string, exp: boolean) =>
+      setFilterEdits((prev) => ({
+        base: expandedOverride,
+        edits: {
+          ...(prev.base === expandedOverride ? prev.edits : EMPTY_EXPANDED),
+          [path]: exp,
+        },
+      })),
+    [expandedOverride],
+  );
   const toggleDir = useCallback(
-    (path: string) => toggleDirAction(workspaceId, path),
-    [toggleDirAction, workspaceId],
+    (path: string) =>
+      expandedOverride
+        ? setFilterExpanded(path, !expanded[path])
+        : toggleDirAction(workspaceId, path),
+    [expandedOverride, expanded, setFilterExpanded, toggleDirAction, workspaceId],
   );
   const setExpanded = useCallback(
-    (path: string, exp: boolean) => setExpandedAction(workspaceId, path, exp),
-    [setExpandedAction, workspaceId],
+    (path: string, exp: boolean) =>
+      expandedOverride
+        ? setFilterExpanded(path, exp)
+        : setExpandedAction(workspaceId, path, exp),
+    [expandedOverride, setFilterExpanded, setExpandedAction, workspaceId],
   );
   const setSelected = useCallback(
     (path: string | null) => setSelectedAction(workspaceId, path),
