@@ -573,5 +573,9 @@
   "composer_stop": "Stop",
   "composer_queue": "Queue",
   "composer_queue_tooltip": "Queue this message for when the agent finishes",
-  "composer_context_chip": "{{percent}}% context"
+  "composer_context_chip": "{{percent}}% context",
+
+  "rail_tab_agents": "Agents",
+  "rail_processes_title": "Processes",
+  "rail_process_open": "Open in the terminal"
 }

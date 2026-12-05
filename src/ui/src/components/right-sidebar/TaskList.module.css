@@ -285,17 +285,16 @@
   color: var(--text-dim);
 }
 
+/* Status glyph + muted label; the AgentStatus glyph carries the colour. */
 .agentStatus {
   flex: 0 0 auto;
-  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
   text-transform: none;
   font-size: var(--caption-size);
 }
-
-.agentStatus[data-status="running"] { color: var(--accent-primary); }
-.agentStatus[data-status="needs_approval"] { color: var(--tool-task); }
-.agentStatus[data-status="failed"] { color: var(--accent-error); }
-.agentStatus[data-status="completed"] { color: var(--accent-success); }
 
 .linkedSession {
   display: block;

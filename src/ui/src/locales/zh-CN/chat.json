@@ -256,5 +256,9 @@
   "composer_stop": "停止",
   "composer_queue": "排队",
   "composer_queue_tooltip": "将此消息排队，待代理完成后发送",
-  "composer_context_chip": "上下文 {{percent}}%"
+  "composer_context_chip": "上下文 {{percent}}%",
+
+  "rail_tab_agents": "代理",
+  "rail_processes_title": "进程",
+  "rail_process_open": "在终端中打开"
 }

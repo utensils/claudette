@@ -34,7 +34,7 @@ import {
   AttachmentContextMenu,
   type AttachmentContextMenuItem,
 } from "../chat/AttachmentContextMenu";
-import { TaskList } from "./TaskList";
+import { AgentsPanel } from "./AgentsPanel";
 import { ChangesPanel } from "./ChangesPanel";
 import { PrStatusBanner } from "./PrStatusBanner";
 import { FilesPanel } from "../files/FilesPanel";
@@ -87,6 +87,7 @@ function pruneDiffResultCache(activeWorkspaceIds: Set<string>): void {
 
 export const RightSidebar = memo(function RightSidebar() {
   const { t } = useTranslation();
+  const { t: tChat } = useTranslation("chat");
   const selectedWorkspaceId = useAppStore((s) => s.selectedWorkspaceId);
   const workspaces = useAppStore((s) => s.workspaces);
   const diffFiles = useAppStore((s) => s.diffFiles);
@@ -611,7 +612,8 @@ export const RightSidebar = memo(function RightSidebar() {
           className={`${styles.tab} ${activeTab === "tasks" ? styles.tabActive : ""}`}
           onClick={() => setActiveTab("tasks")}
         >
-          {t("rs_tab_tasks")}
+          {/* Labelled "Agents"; the stored tab id stays `tasks`. */}
+          {tChat("rail_tab_agents")}
           {taskCount > 0 && (
             <span className={styles.tabBadge}>{taskCount}</span>
           )}
@@ -677,7 +679,7 @@ export const RightSidebar = memo(function RightSidebar() {
 
       {activeTab === "tasks" && (
         selectedWorkspaceId
-          ? <TaskList taskHistory={taskHistory} />
+          ? <AgentsPanel workspaceId={selectedWorkspaceId} taskHistory={taskHistory} />
           : <div className={styles.list}><div className={styles.empty}>{t("rs_no_workspace")}</div></div>
       )}
 

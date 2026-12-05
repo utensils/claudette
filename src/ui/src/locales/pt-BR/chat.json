@@ -261,5 +261,9 @@
   "composer_stop": "Parar",
   "composer_queue": "Enfileirar",
   "composer_queue_tooltip": "Enfileirar esta mensagem para quando o agente terminar",
-  "composer_context_chip": "{{percent}}% de contexto"
+  "composer_context_chip": "{{percent}}% de contexto",
+
+  "rail_tab_agents": "Agentes",
+  "rail_processes_title": "Processos",
+  "rail_process_open": "Abrir no terminal"
 }

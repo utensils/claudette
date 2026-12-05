@@ -575,5 +575,9 @@
   "composer_stop": "Arrêter",
   "composer_queue": "Mettre en file",
   "composer_queue_tooltip": "Mettre ce message en file jusqu’à la fin de l’agent",
-  "composer_context_chip": "{{percent}} % de contexte"
+  "composer_context_chip": "{{percent}} % de contexte",
+
+  "rail_tab_agents": "Agents",
+  "rail_processes_title": "Processus",
+  "rail_process_open": "Ouvrir dans le terminal"
 }

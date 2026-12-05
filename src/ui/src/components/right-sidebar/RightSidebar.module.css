@@ -30,42 +30,51 @@
   background: color-mix(in srgb, var(--sidebar-bg) 88%, transparent);
 }
 
+/* Sentence-case tabs with mono counts; the active tab is marked by
+ * primary text and a neutral underline (coral is reserved for running
+ * state and the primary action). */
 .tab {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
   padding: 6px 8px;
   background: none;
   border: none;
   border-bottom: 2px solid transparent;
-  color: var(--text-dim);
-  font-size: var(--body-size);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  font-weight: 500;
   cursor: pointer;
   transition: color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .tab:hover {
-  color: var(--text-muted);
+  color: var(--text-primary);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .tabActive {
-  color: var(--text-muted);
-  border-bottom-color: var(--accent-dim);
+  color: var(--text-primary);
+  border-bottom-color: var(--text-primary);
 }
 
 .tabBadge {
-  font-size: var(--body-size);
-  font-weight: 600;
-  background: var(--hover-bg);
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  font-variant-numeric: tabular-nums;
   color: var(--text-dim);
-  padding: 0 5px;
-  border-radius: 8px;
-  line-height: 16px;
+}
+
+.tabActive .tabBadge {
+  color: var(--text-muted);
 }
 
 .list {

@@ -333,5 +333,9 @@
   "composer_stop": "Stopp",
   "composer_queue": "Einreihen",
   "composer_queue_tooltip": "Nachricht einreihen, bis der Agent fertig ist",
-  "composer_context_chip": "{{percent}} % Kontext"
+  "composer_context_chip": "{{percent}} % Kontext",
+
+  "rail_tab_agents": "Agenten",
+  "rail_processes_title": "Prozesse",
+  "rail_process_open": "Im Terminal öffnen"
 }

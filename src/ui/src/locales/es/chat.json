@@ -261,5 +261,9 @@
   "composer_stop": "Detener",
   "composer_queue": "Poner en cola",
   "composer_queue_tooltip": "Poner este mensaje en cola hasta que el agente termine",
-  "composer_context_chip": "{{percent}} % de contexto"
+  "composer_context_chip": "{{percent}} % de contexto",
+
+  "rail_tab_agents": "Agentes",
+  "rail_processes_title": "Procesos",
+  "rail_process_open": "Abrir en la terminal"
 }
