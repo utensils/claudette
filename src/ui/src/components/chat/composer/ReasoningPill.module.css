@@ -97,7 +97,7 @@
 .divider {
   width: 1px;
   height: 12px;
-  background: rgba(var(--accent-primary-rgb), 0.3);
+  background: var(--border-subtle);
   align-self: center;
   flex-shrink: 0;
 }
@@ -181,7 +181,7 @@
 
 .menuItemActive {
   background: var(--selected-bg);
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .menuItemActive:hover {

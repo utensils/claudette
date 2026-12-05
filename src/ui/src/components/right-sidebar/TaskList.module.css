@@ -36,7 +36,7 @@
   background: var(--chat-input-bg);
   border: 1px solid var(--divider);
   border-radius: 20px;
-  color: var(--accent-primary);
+  color: var(--text-primary);
   font-size: var(--caption-size);
   font-weight: 500;
   cursor: pointer;
@@ -47,7 +47,7 @@
 
 .jumpToCurrent:hover {
   background: var(--hover-bg);
-  border-color: var(--accent-primary);
+  border-color: var(--text-dim);
 }
 
 .empty {
@@ -299,7 +299,7 @@
   display: block;
   border: 0;
   background: transparent;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   font: inherit;
   cursor: pointer;
   padding: 3px 0;
