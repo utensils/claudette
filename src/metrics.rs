@@ -102,8 +102,8 @@ pub fn analytics_metrics(db_path: &Path) -> Result<AnalyticsMetrics, rusqlite::E
 ///
 /// With a range, `repo_leaderboard` (only repos with activity in the window),
 /// `turn_histogram` (sessions started in the window) and `top_slash_commands`
-/// (commands last used in the window, with their full use count) cover that
-/// window. `heatmap` (13 weeks) and `recent_sessions_24h` keep fixed windows.
+/// (per-workspace rows last used in the window; a partial sum of `use_count`)
+/// cover that window. `heatmap` (13 weeks) and `recent_sessions_24h` keep fixed windows.
 pub fn analytics_metrics_in_range(
     db_path: &Path,
     range: Option<MetricsRange>,
@@ -233,6 +233,13 @@ fn dashboard_metrics_with(
         row.get::<_, i64>(0).map(|n| n as u32)
     })?;
 
+    // Historical (no range) churn has no upper bound, so future-dated commits
+    // (clock skew) still count; only an explicit range clamps to today.
+    let churn_upper = if range.is_some() {
+        "AND date(committed_at, 'localtime') <= date('now', 'localtime')"
+    } else {
+        ""
+    };
     let churn_sql = format!(
         "SELECT COALESCE(SUM(additions), 0), COALESCE(SUM(deletions), 0)
          FROM (
@@ -241,7 +248,7 @@ fn dashboard_metrics_with(
              SELECT additions, deletions, committed_at FROM deleted_agent_commits
          )
          WHERE date(committed_at, 'localtime') >= date('now', 'localtime', '-{churn_back} days')
-           AND date(committed_at, 'localtime') <= date('now', 'localtime')"
+           {churn_upper}"
     );
     let (additions_7d, deletions_7d): (u64, u64) = conn.query_row(&churn_sql, [], |row| {
         Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64))
@@ -697,8 +704,9 @@ fn turn_histogram(conn: &Connection, days_back: Option<i64>) -> Result<Vec<u32>,
     Ok(buckets)
 }
 
-/// With a window, a command counts (with its full `use_count`) when it was
-/// last used inside the window; per-use timestamps are not stored.
+/// With a window, only per-workspace usage rows whose `last_used_at` falls in
+/// the window are summed, so counts are a partial sum of `use_count` (an
+/// approximation: per-use timestamps are not stored).
 fn top_slash_commands(
     conn: &Connection,
     days_back: Option<i64>,
@@ -1427,26 +1435,138 @@ mod tests {
         }
     }
 
+    /// A commit dated three days in the future (clock skew).
+    fn seed_future_commit(conn: &Connection) {
+        exec(
+            conn,
+            "INSERT INTO agent_commits (commit_hash, workspace_id, repository_id, additions, deletions, files_changed, committed_at)
+             VALUES ('cfuture', 'ws1', 'r', 5, 5, 1, datetime('now', '+3 days'))",
+        );
+    }
+
     #[test]
-    fn dashboard_range_omitted_matches_historical_windows() {
+    fn dashboard_range_omitted_pins_historical_windows() {
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         seed_all_aged(&conn);
+        seed_future_commit(&conn);
         let m = dashboard_metrics(&path).unwrap();
-        // Historical windows: today / 7d churn / 30d everything else.
+        assert_eq!(m.active_sessions, 0);
         assert_eq!(m.sessions_today, 1);
+        // `= today` excludes the future commit.
         assert_eq!(m.commits_today, 1);
-        assert_eq!((m.additions_7d, m.deletions_7d), (20, 2));
+        // 7d churn has no upper bound: ages 0 and 3 plus the future commit.
+        assert_eq!((m.additions_7d, m.deletions_7d), (25, 7));
         assert!((m.cost_30d_usd - 3.0).abs() < 1e-6);
         assert_eq!(m.total_input_tokens_30d, 300);
         assert_eq!(m.total_output_tokens_30d, 150);
-        // sessions 0,1,2 within 30d; success flags 0,1,0
+        // sessions at ages 0,3,15 within 30d; completed_ok flags 0,1,0
         assert!((m.success_rate_30d - 1.0 / 3.0).abs() < 1e-5);
-        let none = dashboard_metrics_in_range(&path, None).unwrap();
+        assert_eq!(m.commits_daily_14d.len(), 14);
+        assert_eq!(m.cost_daily_30d.len(), 30);
+        assert_eq!(m.tokens_daily_30d.len(), 30);
         assert_eq!(
             serde_json::to_value(&m).unwrap(),
-            serde_json::to_value(&none).unwrap()
+            serde_json::to_value(dashboard_metrics_in_range(&path, None).unwrap()).unwrap()
         );
+    }
+
+    #[test]
+    fn analytics_range_omitted_pins_lifetime_output() {
+        let (_dir, path) = setup_db();
+        let conn = Connection::open(&path).unwrap();
+        seed_all_aged(&conn);
+        seed_future_commit(&conn);
+        exec(
+            &conn,
+            "INSERT INTO slash_command_usage (workspace_id, command_name, use_count, last_used_at)
+             VALUES ('ws1', 'recent', 4, datetime('now')),
+                    ('ws1', 'stale', 9, datetime('now','-40 days'))",
+        );
+        let a = analytics_metrics(&path).unwrap();
+        assert_eq!(a.repo_leaderboard.len(), 1);
+        let r = &a.repo_leaderboard[0];
+        assert_eq!(r.repository_id, "r");
+        assert_eq!(r.sessions, 4);
+        assert_eq!(r.commits, 5); // includes the future-dated commit
+        assert!((r.total_cost_usd - 4.0).abs() < 1e-6);
+        assert_eq!(r.total_input_tokens, 400);
+        assert_eq!(r.total_output_tokens, 200);
+        assert_eq!(a.turn_histogram, vec![0, 4, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            a.top_slash_commands,
+            vec![("stale".to_string(), 9), ("recent".to_string(), 4)]
+        );
+        assert_eq!(a.heatmap.len(), 91);
+        assert_eq!(
+            serde_json::to_value(&a).unwrap(),
+            serde_json::to_value(analytics_metrics_in_range(&path, None).unwrap()).unwrap()
+        );
+    }
+
+    /// Rows exactly at the window start (in) and one second before it (out),
+    /// for sessions, chat messages, commits and deleted summaries, plus a
+    /// future-dated commit that a range must exclude. Catches a wrong
+    /// `days_back` and a rolling `now - N days` window instead of local
+    /// start-of-day.
+    #[test]
+    fn range_boundaries_are_local_start_of_day() {
+        for (range, back) in [
+            (MetricsRange::Today, 0),
+            (MetricsRange::SevenDays, 6),
+            (MetricsRange::ThirtyDays, 29),
+        ] {
+            let (_dir, path) = setup_db();
+            let conn = Connection::open(&path).unwrap();
+            insert_repo(&conn, "r");
+            insert_workspace(&conn, "ws1", "r");
+            let start = format!("datetime('now','localtime','start of day','-{back} days','utc')");
+            let before = format!("datetime({start},'-1 seconds')");
+            for (tag, ts, size) in [("in", &start, 1), ("out", &before, 1000)] {
+                exec(
+                    &conn,
+                    &format!(
+                        "INSERT INTO agent_sessions (id, workspace_id, repository_id, started_at, last_message_at, ended_at, turn_count, completed_ok)
+                         VALUES ('s-{tag}', 'ws1', 'r', {ts}, {ts}, {ts}, 3, 1);
+                         INSERT INTO chat_messages (id, workspace_id, chat_session_id, role, content, cost_usd, input_tokens, output_tokens, created_at)
+                         VALUES ('m-{tag}', 'ws1', 'ws1-sess', 'assistant', 'x', {size}, {size}, {size}, {ts});
+                         INSERT INTO agent_commits (commit_hash, workspace_id, repository_id, additions, deletions, files_changed, committed_at)
+                         VALUES ('c-{tag}', 'ws1', 'r', {size}, {size}, 1, {ts});
+                         INSERT INTO deleted_workspace_summaries (id, workspace_id, workspace_name, repository_id, workspace_created_at, total_cost_usd, total_input_tokens, total_output_tokens, last_message_at)
+                         VALUES ('d-{tag}', 'gone-{tag}', 'g', 'r', datetime('now','-90 days'), {size}, {size}, {size}, {ts});"
+                    ),
+                );
+            }
+            seed_future_commit(&conn);
+            let m = dashboard_metrics_in_range(&path, Some(range)).unwrap();
+            assert_eq!(m.sessions_today, 1, "{range:?} sessions");
+            assert_eq!(m.commits_today, 1, "{range:?} commits");
+            assert_eq!((m.additions_7d, m.deletions_7d), (1, 1), "{range:?} churn");
+            // live message + deleted summary, one each inside the window
+            assert!((m.cost_30d_usd - 2.0).abs() < 1e-6, "{range:?} cost");
+            assert_eq!(m.total_input_tokens_30d, 2, "{range:?} input");
+            assert_eq!(m.total_output_tokens_30d, 2, "{range:?} output");
+            assert!((m.success_rate_30d - 1.0).abs() < 1e-6);
+
+            let a = analytics_metrics_in_range(&path, Some(range)).unwrap();
+            let r = &a.repo_leaderboard[0];
+            assert_eq!((r.sessions, r.commits), (1, 1), "{range:?} leaderboard");
+            assert_eq!(a.turn_histogram.iter().sum::<u32>(), 1, "{range:?} hist");
+
+            let t = workspace_usage_totals(
+                &path,
+                &[
+                    "ws1".to_string(),
+                    "gone-in".to_string(),
+                    "gone-out".to_string(),
+                ],
+                Some(range),
+            )
+            .unwrap();
+            assert_eq!(t["ws1"].total_tokens, 2, "{range:?} ws tokens");
+            assert_eq!(t["gone-in"].total_tokens, 2);
+            assert_eq!(t["gone-out"].total_tokens, 0);
+        }
     }
 
     #[test]

@@ -56,6 +56,7 @@ fn workspace_usage_totals_with(
          UNION
          SELECT workspace_id FROM deleted_workspace_summaries WHERE workspace_id IN ({placeholders})"
     );
+    // The IN list appears twice in `known_sql`, so bind the ids twice.
     let doubled: Vec<&dyn rusqlite::ToSql> = params.iter().chain(params.iter()).copied().collect();
     let mut known_stmt = conn.prepare(&known_sql)?;
     let known: HashSet<String> = known_stmt
