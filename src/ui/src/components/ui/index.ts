@@ -9,6 +9,8 @@ export { ToggleChip } from "./ToggleChip";
 export type { ToggleChipProps } from "./ToggleChip";
 export { FilterChip } from "./FilterChip";
 export type { FilterChipProps } from "./FilterChip";
+export { FilterChipGroup } from "./FilterChipGroup";
+export type { FilterChipGroupProps } from "./FilterChipGroup";
 export { SegmentedControl } from "./SegmentedControl";
 export type { SegmentedControlProps, SegmentedOption } from "./SegmentedControl";
 export { StatTile } from "./StatTile";
