@@ -13,6 +13,9 @@ export interface AgentStatusProps {
   size?: AgentStatusSize;
   /** Accessible name. Defaults to the localized state name ("Running", …). */
   label?: string;
+  /** Hide the glyph from assistive tech (`aria-hidden`) when a nearby
+   *  label already states the status. Default false: `role="img"`. */
+  decorative?: boolean;
   className?: string;
   title?: string;
 }
@@ -24,10 +27,12 @@ type CellIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
  *  walks this path; position in the array is the cell's step offset. */
 export const RING_ORDER: readonly CellIndex[] = [0, 1, 2, 5, 8, 7, 6, 3];
 
-/** Cells lit for each static glyph. Running lights its ring cells through
- *  the snake animation instead (see the CSS module). */
+/** Cells lit (full opacity) for each glyph; all six patterns differ, so the
+ *  states read in greyscale. Running shows its 3-cell snake (top row is
+ *  the reduced-motion freeze frame) over the dim ring; when animating,
+ *  the CSS walks the lit run around RING_ORDER. */
 export const GLYPH_CELLS: Record<AgentStatusState, readonly CellIndex[]> = {
-  running: RING_ORDER,
+  running: [0, 1, 2], // snake (frozen frame) on a dim ring
   "needs-you": [1, 3, 4, 5, 7], // plus
   plan: [0, 3, 6, 2, 5, 8], // two bars
   done: [3, 7, 5, 2], // check
@@ -61,7 +66,14 @@ const CELLS: readonly CellIndex[] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
  * distinct in greyscale. Only `running` (snake, one cell per
  * `--pulse-step`) and `needs-you` (1.6s blink) move, both in pure CSS.
  */
-export function AgentStatus({ state, size = "1x", label, className, title }: AgentStatusProps) {
+export function AgentStatus({
+  state,
+  size = "1x",
+  label,
+  decorative = false,
+  className,
+  title,
+}: AgentStatusProps) {
   const { t } = useTranslation("common");
   const lit = new Set<CellIndex>(GLYPH_CELLS[state]);
   const rootClass = [
@@ -75,8 +87,9 @@ export function AgentStatus({ state, size = "1x", label, className, title }: Age
 
   return (
     <span
-      role="img"
-      aria-label={label ?? t(LABEL_KEY[state])}
+      role={decorative ? undefined : "img"}
+      aria-label={decorative ? undefined : (label ?? t(LABEL_KEY[state]))}
+      aria-hidden={decorative || undefined}
       title={title}
       className={rootClass}
       data-state={state}
