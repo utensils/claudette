@@ -1,20 +1,97 @@
+import type { CSSProperties } from "react";
+import { useTranslation } from "react-i18next";
+import { StatTile } from "../../ui";
 import styles from "../metrics.module.css";
-import { ParallelAgents } from "./ParallelAgents";
-import { CommitsSparkline } from "./CommitsSparkline";
-import { ChurnBar } from "./ChurnBar";
-import { SuccessRing } from "./SuccessRing";
-import { CostCard } from "./CostCard";
-import { TokenUsageTile } from "./TokenUsageTile";
+import { useAppStore } from "../../../stores/useAppStore";
+import type { MetricsRange } from "../../../types/metrics";
+import { Sparkline } from "../primitives/Sparkline";
+import { formatTokens } from "../../chat/formatTokens";
+import { formatCount, formatUsd, MINUS, rangeLabelKey } from "../../dashboard/format";
 
-export function StatsStrip() {
+/**
+ * The six dashboard tiles: sessions, success, commits, churn, cost and
+ * tokens. With a range the backend answers the windowed fields for that
+ * window (despite names like `sessionsToday`), so captions name the range,
+ * never the field. The daily series keep fixed windows and say so.
+ */
+export function StatsStrip({ range }: { range: MetricsRange }) {
+  const { t } = useTranslation("dashboard");
+  const { t: tc } = useTranslation();
+  const m = useAppStore((s) => s.dashboardMetrics);
+  const period = t(rangeLabelKey(range));
+
+  const sessions = m?.sessionsToday ?? 0;
+  const active = m?.activeSessions ?? 0;
+  const success = m?.successRate30d ?? 0;
+  const commits = m?.commitsToday ?? 0;
+  const commitSeries = m?.commitsDaily14d ?? [];
+  const additions = m?.additions7d ?? 0;
+  const deletions = m?.deletions7d ?? 0;
+  const cost = m?.cost30dUsd ?? 0;
+  const costSeries = m?.costDaily30d ?? [];
+  const input = m?.totalInputTokens30d ?? 0;
+  const output = m?.totalOutputTokens30d ?? 0;
+  const tokenSeries = m?.tokensDaily30d ?? [];
+  const cacheRate = m?.cacheHitRate30d ?? 0;
+  const successPct = Math.round(Math.max(0, Math.min(1, success)) * 100);
+
   return (
-    <div className={styles.statsStrip}>
-      <ParallelAgents />
-      <CommitsSparkline />
-      <ChurnBar />
-      <SuccessRing />
-      <CostCard />
-      <TokenUsageTile />
-    </div>
+    <section className={styles.statsStrip} aria-label={tc("metrics_analytics")}>
+      <StatTile
+        caption={t("tile_sessions", { range: period })}
+        metric={formatCount(sessions)}
+        context={t("tile_sessions_context", { count: active })}
+      />
+      <StatTile
+        caption={t("tile_success", { range: period })}
+        metric={`${successPct}%`}
+        context={t("tile_success_context")}
+      >
+        <div
+          className={styles.ratioTrack}
+          role="img"
+          aria-label={tc("metrics_ring_aria", { label: `${successPct}%` })}
+        >
+          <div className={styles.ratioFill} style={{ "--p": `${successPct}%` } as CSSProperties} />
+        </div>
+      </StatTile>
+      <StatTile
+        caption={t("tile_commits", { range: period })}
+        metric={formatCount(commits)}
+        context={t("tile_commits_context", { count: commitSeries[commitSeries.length - 1] ?? 0 })}
+      >
+        <Sparkline values={commitSeries} title={tc("metrics_commits_per_day")} />
+      </StatTile>
+      <StatTile
+        caption={t("tile_churn", { range: period })}
+        metric={<span className={styles.churnAdd}>+{formatCount(additions)}</span>}
+        context={
+          <span className={styles.churnDel}>
+            {t("tile_churn_context", { deletions: `${MINUS}${formatCount(deletions)}` })}
+          </span>
+        }
+      />
+      <StatTile
+        caption={t("tile_cost", { range: period })}
+        metric={formatUsd(cost)}
+        context={t("tile_cost_context", { today: formatUsd(costSeries[costSeries.length - 1] ?? 0) })}
+      >
+        <Sparkline values={costSeries} title={tc("metrics_daily_cost")} />
+      </StatTile>
+      <StatTile
+        caption={t("tile_tokens", { range: period })}
+        metric={formatTokens(input + output)}
+        context={
+          <>
+            {t("tile_tokens_context", { input: formatTokens(input), output: formatTokens(output) })}
+            {input + output > 0
+              ? t("tile_tokens_cached", { percent: Math.round(cacheRate * 100) })
+              : null}
+          </>
+        }
+      >
+        <Sparkline values={tokenSeries} title={tc("metrics_daily_tokens")} />
+      </StatTile>
+    </section>
   );
 }

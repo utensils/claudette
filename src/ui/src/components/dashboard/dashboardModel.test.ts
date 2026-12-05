@@ -8,6 +8,7 @@ import {
   groupEntries,
   isTodayCell,
   medianBucket,
+  planSummary,
   statusBucket,
   statusFilterCounts,
   type DashboardEntry,
@@ -80,6 +81,19 @@ describe("deriveNeedsYou", () => {
       { kind: "approval", workspaceId: "w1", sessionId: "s1b", summary: "" },
       { kind: "plan", workspaceId: "w2", sessionId: "s2", summary: "" },
     ]);
+  });
+
+  it("summarizes a plan from its first meaningful line", () => {
+    const items = deriveNeedsYou({
+      ...input,
+      agentQuestions: {},
+      agentApprovals: {},
+      planApprovals: { s2: { planContent: "\n## Add a child_runs table\n- step" } },
+    });
+    expect(items).toEqual([
+      { kind: "plan", workspaceId: "w2", sessionId: "s2", summary: "Add a child_runs table" },
+    ]);
+    expect(planSummary(null)).toBe("");
   });
 
   it("is empty when nothing is pending", () => {

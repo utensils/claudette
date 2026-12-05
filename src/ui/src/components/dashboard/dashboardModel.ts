@@ -79,7 +79,16 @@ export interface NeedsYouInput {
   sessionsByWorkspace: Record<string, readonly { id: string }[] | undefined>;
   agentQuestions: Record<string, { questions: readonly { question: string }[] } | undefined>;
   agentApprovals: Record<string, unknown>;
-  planApprovals: Record<string, unknown>;
+  planApprovals: Record<string, { planContent?: string | null } | undefined>;
+}
+
+/** First meaningful line of a markdown plan, without heading or list marks. */
+export function planSummary(content: string | null | undefined): string {
+  for (const raw of (content ?? "").split("\n")) {
+    const line = raw.replace(/^\s*(#{1,6}\s+|[-*+]\s+|\d+\.\s+)/, "").trim();
+    if (line) return line.length > 160 ? `${line.slice(0, 157)}...` : line;
+  }
+  return "";
 }
 
 /**
@@ -103,8 +112,14 @@ export function deriveNeedsYou(input: NeedsYouInput): NeedsYouItem[] {
       if (input.agentApprovals[session.id]) {
         items.push({ kind: "approval", workspaceId: ws.id, sessionId: session.id, summary: "" });
       }
-      if (input.planApprovals[session.id]) {
-        items.push({ kind: "plan", workspaceId: ws.id, sessionId: session.id, summary: "" });
+      const plan = input.planApprovals[session.id];
+      if (plan) {
+        items.push({
+          kind: "plan",
+          workspaceId: ws.id,
+          sessionId: session.id,
+          summary: planSummary(plan.planContent),
+        });
       }
     }
   }
