@@ -16,12 +16,12 @@ import { SessionStatusIcon, type SessionStatusKind } from "./SessionStatusIcon";
 let root: Root | null = null;
 let container: HTMLElement | null = null;
 
-async function render(status: SessionStatusKind, size?: number) {
+async function render(status: SessionStatusKind, size?: number, decorative?: boolean) {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => {
-    root!.render(<SessionStatusIcon status={status} size={size} />);
+    root!.render(<SessionStatusIcon status={status} size={size} decorative={decorative} />);
   });
   return container;
 }
@@ -44,7 +44,7 @@ describe("SessionStatusIcon", () => {
   ];
 
   it.each(cases)("renders the %s kind as the %s pixel glyph", async (kind, state, label) => {
-    const el = await render({ kind } as SessionStatusKind);
+    const el = await render({ kind } as SessionStatusKind, undefined, false);
     const glyph = el.querySelector('[role="img"]');
     expect(glyph).not.toBeNull();
     expect(glyph!.getAttribute("data-state")).toBe(state);
@@ -54,7 +54,7 @@ describe("SessionStatusIcon", () => {
   });
 
   it("keeps the slot at the requested size and picks the glyph scale from it", async () => {
-    const small = await render({ kind: "running" }, 12);
+    const small = await render({ kind: "running" }, 12, false);
     const slot = small.firstElementChild as HTMLElement;
     expect(slot.style.width).toBe("12px");
     expect(slot.style.height).toBe("12px");
@@ -62,12 +62,20 @@ describe("SessionStatusIcon", () => {
   });
 
   it("uses 2x cells for large slots", async () => {
-    const el = await render({ kind: "idle" }, 24);
+    const el = await render({ kind: "idle" }, 24, false);
     expect(el.querySelector('[role="img"]')!.getAttribute("data-size")).toBe("2x");
   });
 
   it("defaults to a 14px slot", async () => {
     const el = await render({ kind: "idle" });
     expect((el.firstElementChild as HTMLElement).style.width).toBe("14px");
+  });
+
+  it("is aria-hidden by default so it doesn't change the surrounding tab's name", async () => {
+    const el = await render({ kind: "running" });
+    expect(el.querySelector('[role="img"]')).toBeNull();
+    const glyph = el.querySelector('[data-state="running"]')!;
+    expect(glyph.getAttribute("aria-hidden")).toBe("true");
+    expect(glyph.getAttribute("aria-label")).toBeNull();
   });
 });

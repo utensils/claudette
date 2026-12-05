@@ -474,19 +474,28 @@
    further down that sets one of these tokens wins by source order.
    Dark-oriented formulas; light themes override the surfaces and
    edge in their own blocks. Inputs are limited to tokens every theme
-   block declares (--sidebar-border, not --divider, which
-   high-contrast leaves at the default) — the parity test checks this.
-   User JSON / Base16 themes sit on a built-in baseline attribute and
-   inherit that baseline's values unless they set these tokens.
+   block declares, so no theme mixes in default-dark's value — the
+   parity test checks this.
+
+   User JSON / Base16 themes sit on the default-dark or default-light
+   baseline attribute and carry their palette as inline custom
+   properties. applyTheme() also sets data-user-theme="dark|light",
+   and the second selector below matches it at higher specificity
+   than the baseline block, so these formulas re-derive from the
+   user's palette instead of inheriting the baseline's literals. A
+   user theme that sets one of these tokens itself still wins
+   (inline style). The data-user-theme="light" rule after the theme
+   blocks lifts their surfaces toward white.
    ============================================================ */
-:root:where(:not([data-theme="default-dark"])) {
+:root:where(:not([data-theme="default-dark"])),
+:root[data-user-theme] {
   --accent-text:     color-mix(in srgb, var(--accent-primary) 75%, var(--text-primary));
   --focus-ring:      var(--accent-text);
   --surface-raised:  color-mix(in srgb, var(--sidebar-bg) 95%, var(--text-primary));
   --surface-overlay: color-mix(in srgb, var(--sidebar-bg) 90%, var(--text-primary));
-  --border-subtle:   color-mix(in srgb, var(--sidebar-border) 50%, var(--sidebar-bg));
-  --data-base:       color-mix(in srgb, var(--text-dim) 85%, var(--app-bg));
-  --data-track:      color-mix(in srgb, var(--sidebar-border) 70%, var(--app-bg));
+  --border-subtle:   color-mix(in srgb, var(--surface-raised) 95%, var(--text-primary));
+  --data-base:       color-mix(in srgb, var(--text-muted) 85%, var(--app-bg));
+  --data-track:      color-mix(in srgb, var(--surface-raised) 92%, var(--text-primary));
 }
 
 /* ============================================================
@@ -835,6 +844,8 @@
    ROSÉ PINE DAWN — light variant, cream paper, iris accent.
    ============================================================ */
 [data-theme="rose-pine-dawn"] {
+  /* Coral-text role on cream: iris darkened to pass 4.5:1. */
+  --accent-text: #6e5a8a;
   --color-scheme: light;
   --accent-primary: #907aa9;
   --accent-primary-rgb: 144, 122, 169;
@@ -926,6 +937,8 @@
    SOLARIZED DARK — blue accent on base03.
    ============================================================ */
 [data-theme="solarized-dark"] {
+  /* Blue text on base03/base02: lightened to pass 4.5:1. */
+  --accent-text: #6cb6eb;
   --accent-primary: #268bd2;
   --accent-primary-rgb: 38, 139, 210;
   --accent-dim: #1e6fa8;
@@ -1021,6 +1034,8 @@
    SOLARIZED LIGHT — identical accents on base3 ground.
    ============================================================ */
 [data-theme="solarized-light"] {
+  /* Blue text on base3/base2: darkened to pass 4.5:1. */
+  --accent-text: #1a6496;
   --color-scheme: light;
   --accent-primary: #268bd2;
   --accent-primary-rgb: 38, 139, 210;
@@ -1371,6 +1386,15 @@
   --git-gutter-modified: #87b8ed;
   --diff-removed-text: #ff8a8a;
   --diff-hunk-header:  #8adcff;
+}
+
+/* ============================================================
+   Light user themes (see the derived refresh tokens rule above):
+   raised and overlay surfaces lift toward white, as in Default Light.
+   ============================================================ */
+:root[data-user-theme="light"] {
+  --surface-raised:  color-mix(in srgb, var(--app-bg) 40%, #ffffff);
+  --surface-overlay: color-mix(in srgb, var(--app-bg) 40%, #ffffff);
 }
 
 /* ============================================================

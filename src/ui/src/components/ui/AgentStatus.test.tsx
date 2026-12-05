@@ -9,6 +9,8 @@ vi.mock("react-i18next", () => ({
 import { AgentStatus, GLYPH_CELLS, RING_ORDER, type AgentStatusState } from "./AgentStatus";
 import styles from "./AgentStatus.module.css";
 import { cleanupUi, renderUi } from "./test-render";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 afterEach(cleanupUi);
 
@@ -22,17 +24,13 @@ function litPattern(state: AgentStatusState): string {
 
 describe("AgentStatus", () => {
   it("draws six shapes that are distinct without colour", () => {
-    const shapes = new Set(
-      STATES.filter((s) => s !== "idle" && s !== "running").map(litPattern),
-    );
-    expect(shapes.size).toBe(4);
+    expect(new Set(STATES.map(litPattern)).size).toBe(6);
+    expect(litPattern("running")).toBe("###......"); // snake, frozen on the top row
     expect(litPattern("needs-you")).toBe(".#.###.#."); // plus
     expect(litPattern("plan")).toBe("#.##.##.#"); // two bars
     expect(litPattern("done")).toBe("..##.#.#."); // check
     expect(litPattern("stopped")).toBe("#.#.#.#.#"); // X
     expect(litPattern("idle")).toBe("####.####"); // ring
-    // Running and idle share the ring path but differ in motion and colour
-    // class; idle has no animated ring cells.
     expect(RING_ORDER).toEqual([0, 1, 2, 5, 8, 7, 6, 3]);
   });
 
@@ -80,5 +78,41 @@ describe("AgentStatus", () => {
   it("only the running glyph gets animated ring cells", async () => {
     const { container } = await renderUi(<AgentStatus state="idle" />);
     expect(container.querySelector(`.${styles.ring}`)).toBeNull();
+  });
+
+  it("can be decorative (aria-hidden, no role or label)", async () => {
+    const { container } = await renderUi(<AgentStatus state="done" decorative />);
+    const el = container.firstElementChild!;
+    expect(el.getAttribute("aria-hidden")).toBe("true");
+    expect(el.getAttribute("role")).toBeNull();
+    expect(el.getAttribute("aria-label")).toBeNull();
+  });
+});
+
+describe("AgentStatus motion CSS", () => {
+  const css = readFileSync(join(__dirname, "AgentStatus.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const block = (selector: string, from = 0) => {
+    const i = css.indexOf(selector, from);
+    expect(i, selector).toBeGreaterThanOrEqual(0);
+    return css.slice(css.indexOf("{", i) + 1, css.indexOf("}", i));
+  };
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+
+  it("steps the running snake once per --pulse-step, 8 steps a loop, no JS timers", () => {
+    const ring = block(".running .ring {");
+    expect(ring).toMatch(/animation:\s*agentStatusSnake\s+calc\(var\(--pulse-step\)\s*\*\s*8\)\s+step-end\s+infinite/);
+    expect(ring).toMatch(/animation-delay:\s*calc\(var\(--pulse-step\)\s*\*\s*\(var\(--ring-step\)\s*-\s*8\)\)/);
+    expect(css).toMatch(/@keyframes agentStatusSnake\s*\{/);
+  });
+
+  it("blinks needs-you every 1.6s", () => {
+    expect(block(".needsYou .on {")).toMatch(/animation:\s*agentStatusBlink\s+1\.6s/);
+  });
+
+  it("freezes running on its top row and holds needs-you steady under reduced motion", () => {
+    expect(reduced.length).toBeGreaterThan(0);
+    expect(reduced).toMatch(/\.running \.ring\s*\{[^}]*animation:\s*none/);
+    expect(reduced).toMatch(/\.running \.ring\.top\s*\{[^}]*opacity:\s*1/);
+    expect(reduced).toMatch(/\.needsYou \.on\s*\{[^}]*animation:\s*none/);
   });
 });

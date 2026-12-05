@@ -25,6 +25,7 @@ vi.stubGlobal("document", {
     style: fakeStyle,
     setAttribute: (name: string, value: string) => { attrMap.set(name, value); },
     getAttribute: (name: string) => attrMap.get(name) ?? null,
+    removeAttribute: (name: string) => { attrMap.delete(name); },
   },
   getElementById: () => null,
   createElement: () => ({ rel: "", href: "", id: "" }),
@@ -49,7 +50,12 @@ const {
   findTheme,
   detectBase16,
   convertBase16ToClaudette,
+  applyTheme,
+  USER_THEME_ATTR,
 } = await import("./theme");
+const { readFileSync } = await import("node:fs");
+const { join } = await import("node:path");
+const { evalColor, resolveTokens } = await import("./themeCssModel");
 const { DEFAULT_THEME_ID } = await import("../styles/themes");
 
 describe("applyUserFonts", () => {
@@ -459,5 +465,98 @@ describe("convertBase16ToClaudette", () => {
     }).colors;
     expect(out["accent-success"]).toBe("#b5bd68"); // base0B regardless of case
     expect(out["accent-primary"]).toBe("#b294bb"); // base0E regardless of case
+  });
+});
+
+describe("refresh tokens follow user and Base16 themes", () => {
+  const css = readFileSync(join(__dirname, "../styles/theme.css"), "utf8");
+  const REFRESH_TOKENS = [
+    "accent-text", "focus-ring", "surface-raised", "surface-overlay",
+    "border-subtle", "data-base", "data-track",
+  ];
+
+  // Resolve the tokens the way the browser would after applyTheme(): the
+  // attributes it set on <html> plus the inline custom properties.
+  function tokensAfterApply(theme: { id: string; name: string; colors: Record<string, string> }) {
+    attrMap.clear();
+    styleMap.clear();
+    applyTheme(theme);
+    const inline: Record<string, string> = {};
+    for (const [k, v] of styleMap) if (k.startsWith("--")) inline[k.slice(2)] = v;
+    const userScheme = attrMap.get(USER_THEME_ATTR) as "dark" | "light" | undefined;
+    const env = resolveTokens(css, { theme: attrMap.get("data-theme")!, userScheme, inline });
+    const hex = (value: string) => {
+      const c = evalColor(value, env);
+      return "#" + c.slice(0, 3).map((x) => Math.round(x).toString(16).padStart(2, "0")).join("");
+    };
+    return { env, hex, value: (token: string) => hex(`var(--${token})`) };
+  }
+
+  const builtin = (id: string) => {
+    const t = tokensAfterApply({ id, name: id, colors: {} });
+    return Object.fromEntries(REFRESH_TOKENS.map((k) => [k, t.value(k)]));
+  };
+
+  it("marks user themes and clears the mark for built-in themes", () => {
+    tokensAfterApply({ id: "user-nord", name: "Nord", colors: { "color-scheme": "dark" } });
+    expect(attrMap.get(USER_THEME_ATTR)).toBe("dark");
+    applyTheme({ id: DEFAULT_THEME_ID, name: "Default", colors: {} });
+    expect(attrMap.has(USER_THEME_ATTR)).toBe(false);
+  });
+
+  it("derives a dark Base16 theme's refresh tokens from its own palette", () => {
+    const nord = convertBase16ToClaudette({
+      id: "nord",
+      name: "Nord",
+      colors: {
+        base00: "#2e3440", base01: "#3b4252", base02: "#434c5e", base03: "#4c566a",
+        base04: "#d8dee9", base05: "#e5e9f0", base06: "#eceff4", base07: "#8fbcbb",
+        base08: "#bf616a", base09: "#d08770", base0A: "#ebcb8b", base0B: "#a3be8c",
+        base0C: "#88c0d0", base0D: "#81a1c1", base0E: "#b48ead", base0F: "#5e81ac",
+      },
+    });
+    const t = tokensAfterApply(nord);
+    expect(attrMap.get("data-theme")).toBe("default-dark");
+    // Same formulas as the built-in themes, fed by Nord's palette.
+    expect(t.value("surface-raised")).toBe(t.hex("color-mix(in srgb, #3b4252 95%, #e5e9f0)"));
+    expect(t.value("accent-text")).toBe(t.hex("color-mix(in srgb, #b48ead 75%, #e5e9f0)"));
+    expect(t.value("focus-ring")).toBe(t.value("accent-text"));
+    // None of them is default-dark's literal (warm brown cards, coral links).
+    const dflt = builtin("default-dark");
+    for (const token of REFRESH_TOKENS) {
+      expect(t.value(token), token).not.toBe(dflt[token]);
+    }
+  });
+
+  it("derives a light user theme's tokens from its palette, with light surfaces", () => {
+    const t = tokensAfterApply({
+      id: "user-paper",
+      name: "Paper",
+      colors: {
+        "color-scheme": "light",
+        "app-bg": "#f4f8fc",
+        "sidebar-bg": "#e8eef5",
+        "text-primary": "#1b2733",
+        "text-muted": "#4a5866",
+        "accent-primary": "#2060c0",
+      },
+    });
+    expect(attrMap.get("data-theme")).toBe("default-light");
+    expect(t.value("accent-text")).toBe(t.hex("color-mix(in srgb, #2060c0 75%, #1b2733)"));
+    expect(t.value("surface-raised")).toBe(t.hex("color-mix(in srgb, #f4f8fc 40%, #ffffff)"));
+    expect(t.value("data-base")).toBe(t.hex("color-mix(in srgb, #4a5866 85%, #f4f8fc)"));
+    const light = builtin("default-light");
+    for (const token of ["accent-text", "focus-ring", "border-subtle", "data-base", "data-track"]) {
+      expect(t.value(token), token).not.toBe(light[token]);
+    }
+  });
+
+  it("lets a user theme set a refresh token explicitly", () => {
+    const t = tokensAfterApply({
+      id: "user-explicit",
+      name: "Explicit",
+      colors: { "color-scheme": "dark", "surface-raised": "#123456" },
+    });
+    expect(t.value("surface-raised")).toBe("#123456");
   });
 });
