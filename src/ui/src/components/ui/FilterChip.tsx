@@ -1,6 +1,10 @@
-import type { ComponentPropsWithRef, ReactNode } from "react";
+import { createContext, useContext, type ComponentPropsWithRef, type ReactNode } from "react";
 import { cx } from "./cx";
 import styles from "./Chip.module.css";
+
+/** True inside a FilterChipGroup, which supplies the radio-group keyboard
+ *  pattern (roving tabindex, arrow keys). */
+export const FilterChipGroupContext = createContext(false);
 
 export interface FilterChipProps extends Omit<ComponentPropsWithRef<"button">, "onSelect"> {
   selected: boolean;
@@ -8,9 +12,11 @@ export interface FilterChipProps extends Omit<ComponentPropsWithRef<"button">, "
   /** Optional count, rendered in mono with tabular figures. */
   count?: number;
   /**
-   * `radio` (default) for one-of-many filter bars: render the chips inside
-   * an element with `role="radiogroup"`. `toggle` for independent filters
-   * (uses `aria-pressed`).
+   * `radio` for one-of-many filter bars, `toggle` (`aria-pressed`) for
+   * independent filters. Defaults to `radio` inside a `FilterChipGroup`
+   * (which provides the radio keyboard pattern) and `toggle` elsewhere.
+   * Only pass `radio` outside a FilterChipGroup if your container already
+   * implements `role="radiogroup"`, roving tabindex and arrow keys.
    */
   mode?: "radio" | "toggle";
   icon?: ReactNode;
@@ -20,7 +26,7 @@ export function FilterChip({
   selected,
   onSelect,
   count,
-  mode = "radio",
+  mode,
   icon,
   className,
   children,
@@ -28,8 +34,10 @@ export function FilterChip({
   type = "button",
   ...rest
 }: FilterChipProps) {
+  const inGroup = useContext(FilterChipGroupContext);
+  const effectiveMode = mode ?? (inGroup ? "radio" : "toggle");
   const a11y =
-    mode === "radio"
+    effectiveMode === "radio"
       ? ({ role: "radio", "aria-checked": selected } as const)
       : ({ "aria-pressed": selected } as const);
   return (

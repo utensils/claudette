@@ -38,7 +38,7 @@
 
 /* Pill radius is reserved for toolbar toggles. */
 .pill { border-radius: var(--radius-pill); }
-.tag  { border-radius: var(--radius-sm); }
+.tag  { border-radius: var(--radius-xs); }
 
 .on,
 .on:hover:not(:disabled) {
@@ -65,4 +65,11 @@
 
 .on .value {
   color: inherit;
+}
+
+.group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
 }
