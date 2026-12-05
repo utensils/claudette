@@ -273,5 +273,9 @@
   "rail_changes_commit_prompt": "Confirma los cambios actuales con un mensaje de commit claro.",
   "rail_changes_review": "Revisar diff",
   "rail_changes_uncommitted": "Sin confirmar",
-  "rail_changes_committed": "Confirmado en esta rama"
+  "rail_changes_committed": "Confirmado en esta rama",
+
+  "files_filter_placeholder": "Filtrar archivos…",
+  "files_filter_aria": "Filtrar archivos por nombre o ruta",
+  "files_filter_no_matches": "No hay archivos coincidentes"
 }

@@ -345,5 +345,9 @@
   "rail_changes_commit_prompt": "Committe die aktuellen Änderungen mit einer klaren Commit-Nachricht.",
   "rail_changes_review": "Diff prüfen",
   "rail_changes_uncommitted": "Nicht committet",
-  "rail_changes_committed": "Auf diesem Branch committet"
+  "rail_changes_committed": "Auf diesem Branch committet",
+
+  "files_filter_placeholder": "Dateien filtern…",
+  "files_filter_aria": "Dateien nach Name oder Pfad filtern",
+  "files_filter_no_matches": "Keine passenden Dateien"
 }

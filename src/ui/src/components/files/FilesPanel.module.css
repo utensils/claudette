@@ -20,3 +20,31 @@
   color: var(--diff-removed-text);
   font-size: var(--caption-size);
 }
+
+/* Files filter above the tree. */
+.filter {
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+}
+
+.filterInput {
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--chat-input-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--type-caption-size);
+  outline: none;
+}
+
+.filterInput::placeholder {
+  color: var(--text-faint);
+}
+
+.filterInput:focus-visible {
+  border-color: var(--focus-ring);
+}

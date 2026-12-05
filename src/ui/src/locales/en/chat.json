@@ -585,5 +585,9 @@
   "rail_changes_commit_prompt": "Commit the current changes with a clear commit message.",
   "rail_changes_review": "Review diff",
   "rail_changes_uncommitted": "Uncommitted",
-  "rail_changes_committed": "Committed on this branch"
+  "rail_changes_committed": "Committed on this branch",
+
+  "files_filter_placeholder": "Filter files…",
+  "files_filter_aria": "Filter files by name or path",
+  "files_filter_no_matches": "No matching files"
 }

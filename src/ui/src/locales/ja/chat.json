@@ -268,5 +268,9 @@
   "rail_changes_commit_prompt": "現在の変更を分かりやすいコミットメッセージでコミットしてください。",
   "rail_changes_review": "差分を確認",
   "rail_changes_uncommitted": "未コミット",
-  "rail_changes_committed": "このブランチでコミット済み"
+  "rail_changes_committed": "このブランチでコミット済み",
+
+  "files_filter_placeholder": "ファイルを絞り込む…",
+  "files_filter_aria": "名前またはパスでファイルを絞り込む",
+  "files_filter_no_matches": "一致するファイルはありません"
 }

@@ -60,6 +60,10 @@ interface FileTreeProps {
     newName: string,
   ) => Promise<boolean>;
   onRenameCancel: () => void;
+  /** While the Files filter is active: the folders to show expanded (the
+   *  ancestors of every match), used instead of the stored expansion. The
+   *  stored state is left alone, so clearing the filter restores it. */
+  expandedOverride?: Record<string, boolean> | null;
 }
 
 const EMPTY_EXPANDED: Record<string, boolean> = {};
@@ -78,11 +82,13 @@ export const FileTree = memo(function FileTree({
   renamingPath,
   onRenameCommit,
   onRenameCancel,
+  expandedOverride = null,
 }: FileTreeProps) {
   const { t } = useTranslation("modals");
-  const expanded = useAppStore(
+  const storedExpanded = useAppStore(
     (s) => s.allFilesExpandedDirsByWorkspace[workspaceId] ?? EMPTY_EXPANDED,
   );
+  const expanded = expandedOverride ?? storedExpanded;
   const selected = useAppStore(
     (s) => s.allFilesSelectedPathByWorkspace[workspaceId] ?? null,
   );

@@ -273,5 +273,9 @@
   "rail_changes_commit_prompt": "Faça commit das alterações atuais com uma mensagem de commit clara.",
   "rail_changes_review": "Revisar diff",
   "rail_changes_uncommitted": "Sem commit",
-  "rail_changes_committed": "Commits neste branch"
+  "rail_changes_committed": "Commits neste branch",
+
+  "files_filter_placeholder": "Filtrar arquivos…",
+  "files_filter_aria": "Filtrar arquivos por nome ou caminho",
+  "files_filter_no_matches": "Nenhum arquivo correspondente"
 }

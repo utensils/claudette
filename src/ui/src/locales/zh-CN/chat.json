@@ -268,5 +268,9 @@
   "rail_changes_commit_prompt": "用清晰的提交信息提交当前更改。",
   "rail_changes_review": "查看差异",
   "rail_changes_uncommitted": "未提交",
-  "rail_changes_committed": "此分支上已提交"
+  "rail_changes_committed": "此分支上已提交",
+
+  "files_filter_placeholder": "筛选文件…",
+  "files_filter_aria": "按名称或路径筛选文件",
+  "files_filter_no_matches": "没有匹配的文件"
 }
