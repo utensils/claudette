@@ -7,7 +7,7 @@ import type {
   PinnedPromptToggleOverrides,
 } from "../../../services/tauri";
 import { mergePinnedPrompts } from "../../../stores/slices/pinnedPromptsSlice";
-import { MAX_PINNED_PROMPT_PILLS } from "../../chat/pinnedPromptPills";
+import { MAX_PINNED_PROMPT_PILLS, pinnedPromptBehaviour } from "../../chat/pinnedPromptPills";
 
 /**
  * How many pinned prompts show as pills above the composer; the rest sit under
@@ -17,10 +17,9 @@ export const PILL_COUNT = MAX_PINNED_PROMPT_PILLS;
 
 export type PromptBehaviour = "insert" | "send" | "new-chat";
 
-export function behaviourOf(p: Pick<PinnedPrompt, "new_session" | "auto_send">): PromptBehaviour {
-  if (p.new_session) return "new-chat";
-  return p.auto_send ? "send" : "insert";
-}
+/** Same rule as the composer's pill; re-exported so the two never drift. */
+export const behaviourOf: (p: Pick<PinnedPrompt, "new_session" | "auto_send">) => PromptBehaviour =
+  pinnedPromptBehaviour;
 
 export interface PinnedListEntry {
   prompt: PinnedPrompt;

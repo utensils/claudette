@@ -113,7 +113,7 @@
   border-color: var(--status-stopped);
   max-width: min(280px, 32vw);
   font-size: var(--fs-xs);
-  animation: voice-error-fade-in 180ms ease-out;
+  animation: global(fadeUp) 180ms ease-out;
 }
 
 .voiceErrorBtn:hover {
@@ -129,11 +129,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-}
-
-@keyframes voice-error-fade-in {
-  from { opacity: 0; transform: translateY(-2px); }
-  to   { opacity: 1; transform: translateY(0); }
 }
 
 .voiceWaveform {
@@ -153,7 +148,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .voiceStatusSpinner {
+  .voiceStatusSpinner,
+  .voiceErrorBtn {
     animation: none;
   }
 }

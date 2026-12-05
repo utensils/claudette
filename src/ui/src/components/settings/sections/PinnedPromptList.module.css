@@ -7,7 +7,7 @@
 
 .head {
   padding: 10px 8px 4px;
-  font-size: 11px;
+  font-size: var(--type-micro-size);
   color: var(--text-dim);
 }
 
@@ -83,7 +83,7 @@
 }
 
 .name {
-  font-size: 13px;
+  font-size: var(--type-body-size);
   font-weight: 600;
   color: var(--text-primary);
   overflow: hidden;
@@ -92,7 +92,7 @@
 }
 
 .summary {
-  font-size: 11px;
+  font-size: var(--type-micro-size);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -103,7 +103,7 @@
   flex-shrink: 0;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: var(--type-micro-size);
   color: var(--text-dim);
 }
 

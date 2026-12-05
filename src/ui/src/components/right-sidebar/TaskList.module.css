@@ -299,9 +299,9 @@
   display: block;
   border: 0;
   background: transparent;
-  color: var(--accent-text);
+  color: var(--text-muted);
   font: inherit;
   cursor: pointer;
   padding: 3px 0;
 }
-.linkedSession:hover { text-decoration: underline; }
+.linkedSession:hover { color: var(--text-primary); text-decoration: underline; }

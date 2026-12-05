@@ -99,5 +99,9 @@
 
 .reset {
   flex: none;
-  color: var(--accent-text);
+  color: var(--text-muted);
+}
+
+.reset:hover:not(:disabled) {
+  color: var(--text-primary);
 }

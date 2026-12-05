@@ -16,7 +16,7 @@
 }
 
 .previewLabel {
-  font-size: 11px;
+  font-size: var(--type-micro-size);
   color: var(--text-dim);
   flex-shrink: 0;
 }
@@ -30,14 +30,14 @@
   border-radius: 999px;
   background: var(--chat-input-bg);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--type-caption-size);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .summary {
-  font-size: 11px;
+  font-size: var(--type-micro-size);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -65,13 +65,13 @@
 }
 
 .fieldLabel {
-  font-size: 13px;
+  font-size: var(--type-body-size);
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .hint {
-  font-size: 11px;
+  font-size: var(--type-micro-size);
   line-height: 1.4;
   color: var(--text-dim);
 }
@@ -87,7 +87,7 @@
   background: var(--chat-input-bg);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--type-body-size);
 }
 
 .input:focus,
@@ -108,7 +108,7 @@
 .textarea {
   min-height: 84px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--type-code-size);
   line-height: 1.5;
   resize: vertical;
 }
@@ -138,12 +138,12 @@
 }
 
 .overrideName {
-  font-size: 13px;
+  font-size: var(--type-body-size);
   color: var(--text-primary);
 }
 
 .error {
-  font-size: 12px;
+  font-size: var(--type-caption-size);
   color: var(--status-stopped);
 }
 
@@ -157,7 +157,7 @@
 
 .autosave {
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--type-micro-size);
   color: var(--text-dim);
 }
 
@@ -176,7 +176,7 @@
 }
 
 .confirmTitle {
-  font-size: 13px;
+  font-size: var(--type-body-size);
   font-weight: 600;
   color: var(--text-primary);
 }
