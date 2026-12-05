@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { formatElapsedSeconds } from "./chatHelpers";
-import styles from "./ChatPanel.module.css";
+import styles from "./composer/ComposerSendControls.module.css";
 
 interface VoiceMeterProps {
   elapsedSeconds: number;
