@@ -348,7 +348,7 @@ export function AppearanceSettings() {
 
       {error && <div className={styles.error}>{error}</div>}
 
-      <div className={styles.settingRow}>
+      <div className={styles.settingRow} data-setting-id="color-theme">
         <div className={styles.settingInfo}>
           <div className={styles.settingLabel}>{t("appearance_follow_system")}</div>
           <div className={styles.settingDescription}>
@@ -397,7 +397,7 @@ export function AppearanceSettings() {
         </div>
       ) : (
         <>
-          <div className={styles.settingRow}>
+          <div className={styles.settingRow} data-setting-id="dark-theme">
             <div className={styles.settingInfo}>
               <div className={styles.settingLabel}>{t("appearance_dark_theme")}</div>
               <div className={styles.settingDescription}>
@@ -418,7 +418,7 @@ export function AppearanceSettings() {
               </select>
             </div>
           </div>
-          <div className={styles.settingRow}>
+          <div className={styles.settingRow} data-setting-id="light-theme">
             <div className={styles.settingInfo}>
               <div className={styles.settingLabel}>{t("appearance_light_theme")}</div>
             </div>
@@ -531,7 +531,7 @@ export function AppearanceSettings() {
         />
       </SettingRow>
 
-      <div className={styles.settingRow}>
+      <div className={styles.settingRow} data-setting-id="interface-font">
         <div className={styles.settingInfo}>
           <div className={styles.settingLabel}>{t("appearance_interface_font")}</div>
           <div className={styles.settingDescription}>
@@ -568,7 +568,7 @@ export function AppearanceSettings() {
         </div>
       )}
 
-      <div className={styles.settingRow}>
+      <div className={styles.settingRow} data-setting-id="monospace-font">
         <div className={styles.settingInfo}>
           <div className={styles.settingLabel}>{t("appearance_monospace_font")}</div>
           <div className={styles.settingDescription}>

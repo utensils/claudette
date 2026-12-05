@@ -258,6 +258,7 @@ export function GeneralSettings() {
         </SettingRow>
 
         <SettingRow
+          id="update-channel"
           label={t("general_update_channel")}
           description={
             channelLocked ? t("general_channel_locked") : t("general_channel_nightly_hint")
@@ -280,7 +281,7 @@ export function GeneralSettings() {
           </select>
         </SettingRow>
 
-        <SettingRow label={t("general_worktree_dir")} description={t("general_worktree_desc")}>
+        <SettingRow id="worktree-base-dir" label={t("general_worktree_dir")} description={t("general_worktree_desc")}>
           <div className={styles.inlineControl}>
             <input
               className={styles.input}

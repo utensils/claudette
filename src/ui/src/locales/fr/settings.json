@@ -1016,5 +1016,8 @@
   "new_chat_defaults_section_agent": "Agent and model",
   "new_chat_defaults_section_behaviour": "Behaviour",
   "new_chat_defaults_moved_note": "Provider sign-in and model lists moved to {{providers}}. Pinned prompts live in {{pinned}}.",
-  "models_providers_desc": "Sign in to providers and choose which agent backends and models are available."
+  "models_providers_desc": "Sign in to providers and choose which agent backends and models are available.",
+
+  "models_default_thinking": "Extended thinking",
+  "models_default_thinking_desc": "Turn on extended thinking for Claude models in new chats."
 }

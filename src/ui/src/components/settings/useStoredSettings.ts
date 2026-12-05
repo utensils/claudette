@@ -83,6 +83,7 @@ export function buildResetEffects(): ResetEffects {
     setEditorMinimapEnabled: s.setEditorMinimapEnabled,
     setRevealActiveFileInTree: s.setRevealActiveFileInTree,
     setClaudetteMcpEnabled: s.setClaudetteMcpEnabled,
+    setProjectViewIssuesPrsEnabled: s.setProjectViewIssuesPrsEnabled,
     changeLanguage: (lang) => i18n.changeLanguage(lang),
   };
 }

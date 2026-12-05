@@ -175,6 +175,17 @@ export interface SettingDef {
   /** Unit appended to a number value ("px", "s"). */
   unit?: string;
   /**
+   * False when the value has no fixed default (it is derived, or "unset" means
+   * "pick for me"). The setting is searchable and shows its value but is never
+   * counted as modified.
+   */
+  tracked?: boolean;
+  /**
+   * The row only renders while another setting is on (or lives inside its
+   * row). Opening a hit highlights that setting's row instead.
+   */
+  revealedBy?: string;
+  /**
    * False when putting the default back needs more than writing the keys
    * (confirmation dialogs, cleanup). The row still shows "Modified".
    */
@@ -196,6 +207,7 @@ export interface ResetEffects {
   setEditorMinimapEnabled(enabled: boolean): void;
   setRevealActiveFileInTree(enabled: boolean): void;
   setClaudetteMcpEnabled(enabled: boolean): void;
+  setProjectViewIssuesPrsEnabled(enabled: boolean): void;
   changeLanguage(lang: string): Promise<unknown> | void;
 }
 
@@ -268,7 +280,111 @@ export const SETTINGS: readonly SettingDef[] = [
     kind: "bool",
     keys: bool("default_chrome", "false"),
   },
+  // New chat defaults: the thinking switch lives inside the default model row.
+  {
+    id: "default-thinking",
+    section: "new-chat-defaults",
+    labelKey: "models_default_thinking",
+    descKey: "models_default_thinking_desc",
+    keywords: ["extended thinking", "reasoning"],
+    kind: "bool",
+    keys: bool("default_thinking", "false"),
+    revealedBy: "default-model",
+  },
+  // Models and providers
+  {
+    id: "alternative-backends",
+    section: "models",
+    labelKey: "models_alternative_backends",
+    descKey: "models_alternative_backends_desc",
+    keywords: ["providers", "ollama", "openai", "gateway"],
+    kind: "bool",
+    keys: bool("alternative_backends_enabled", "false"),
+    resettable: false,
+  },
+  {
+    id: "codex",
+    section: "models",
+    labelKey: "models_codex",
+    descKey: "models_codex_desc",
+    keywords: ["openai", "gpt"],
+    kind: "bool",
+    keys: bool("codex_enabled", "false"),
+    resettable: false,
+  },
   // General and updates
+  {
+    id: "update-channel",
+    section: "general",
+    labelKey: "general_update_channel",
+    keywords: ["stable", "nightly", "updates"],
+    kind: "enum",
+    keys: [{ key: "update_channel", default: "stable" }],
+    optionLabelKeys: { stable: "general_channel_stable", nightly: "general_channel_nightly" },
+    // Nightly opt-in goes through a confirmation modal.
+    resettable: false,
+  },
+  {
+    id: "worktree-base-dir",
+    section: "general",
+    labelKey: "general_worktree_dir",
+    descKey: "general_worktree_desc",
+    keywords: ["workspaces folder", "path"],
+    kind: "text",
+    keys: [{ key: "worktree_base_dir", default: "" }],
+    tracked: false,
+  },
+  // Appearance
+  {
+    id: "color-theme",
+    section: "appearance",
+    labelKey: "appearance_follow_system",
+    descKey: "appearance_follow_system_desc",
+    keywords: ["theme", "dark mode", "light mode", "color theme"],
+    kind: "enum",
+    keys: [{ key: "theme_mode", default: "dark" }],
+    resettable: false,
+  },
+  {
+    id: "dark-theme",
+    section: "appearance",
+    labelKey: "appearance_dark_theme",
+    descKey: "appearance_color_theme_desc",
+    keywords: ["theme", "colors"],
+    kind: "text",
+    keys: [{ key: "theme_dark", default: "default-dark" }],
+    resettable: false,
+  },
+  {
+    id: "light-theme",
+    section: "appearance",
+    labelKey: "appearance_light_theme",
+    descKey: "appearance_color_theme_desc",
+    keywords: ["theme", "colors"],
+    kind: "text",
+    keys: [{ key: "theme_light", default: "default-light" }],
+    resettable: false,
+  },
+  {
+    id: "interface-font",
+    section: "appearance",
+    labelKey: "appearance_interface_font",
+    descKey: "appearance_interface_font_desc",
+    keywords: ["font", "typeface", "sans"],
+    kind: "text",
+    keys: [{ key: "font_family_sans", default: "" }],
+    resettable: false,
+  },
+  {
+    id: "monospace-font",
+    section: "appearance",
+    labelKey: "appearance_monospace_font",
+    descKey: "appearance_monospace_font_desc",
+    keywords: ["font", "typeface", "code", "terminal"],
+    kind: "text",
+    keys: [{ key: "font_family_mono", default: "" }],
+    resettable: false,
+  },
   {
     id: "archive-on-merge",
     section: "general",
@@ -457,6 +573,52 @@ export const SETTINGS: readonly SettingDef[] = [
     keys: bool("ci_auto_fix_enabled", "false"),
   },
   {
+    id: "branch-prefix",
+    section: "git",
+    labelKey: "git_branch_prefix",
+    descKey: "git_branch_prefix_desc",
+    keywords: ["branch name", "username", "feature/"],
+    kind: "enum",
+    keys: [{ key: "git_branch_prefix_mode", default: "username" }],
+    optionLabelKeys: {
+      username: "git_prefix_username_no_git",
+      custom: "git_prefix_custom",
+      none: "git_prefix_none",
+    },
+  },
+  {
+    id: "project-view-issues-prs",
+    section: "git",
+    labelKey: "git_project_view_issues_prs",
+    descKey: "git_project_view_issues_prs_desc",
+    keywords: ["issues", "pull requests", "overview"],
+    kind: "bool",
+    keys: bool("project_view_issues_prs_enabled", "false"),
+    afterReset: (fx) => fx.setProjectViewIssuesPrsEnabled(false),
+  },
+  {
+    id: "ci-model",
+    section: "git",
+    labelKey: "git_ci_model",
+    descKey: "git_ci_model_hint",
+    keywords: ["auto-fix model", "ci"],
+    kind: "text",
+    keys: [
+      { key: "ci_auto_fix_model", default: "" },
+      { key: "ci_auto_fix_model_provider", default: "" },
+    ],
+    revealedBy: "ci-auto-fix",
+  },
+  {
+    id: "ci-prompt",
+    section: "git",
+    labelKey: "git_ci_prompt_template",
+    keywords: ["auto-fix prompt", "ci", "template"],
+    kind: "text",
+    keys: [{ key: "ci_auto_fix_prompt", default: "" }],
+    revealedBy: "ci-auto-fix",
+  },
+  {
     id: "ci-cooldown",
     section: "git",
     labelKey: "git_ci_cooldown",
@@ -464,6 +626,19 @@ export const SETTINGS: readonly SettingDef[] = [
     kind: "number",
     unit: "s",
     keys: [{ key: "ci_auto_fix_cooldown_seconds", default: "300" }],
+    revealedBy: "ci-auto-fix",
+  },
+  // Apps
+  {
+    id: "default-terminal",
+    section: "apps",
+    labelKey: "workspace_apps_default_terminal",
+    descKey: "workspace_apps_default_terminal_desc",
+    keywords: ["open in terminal", "iterm", "ghostty", "wezterm"],
+    kind: "text",
+    keys: [{ key: "default_terminal_app_id", default: "" }],
+    // "Auto" deletes the key instead of writing a value.
+    tracked: false,
   },
   // Worktrees and storage
   {
@@ -503,6 +678,12 @@ export function findSetting(id: string): SettingDef | undefined {
   return SETTINGS.find((s) => s.id === id);
 }
 
+/** Row to highlight for a setting: its own, or the one that reveals it. */
+export function highlightTargets(settingId: string): string[] {
+  const def = findSetting(settingId);
+  return def?.revealedBy ? [settingId, def.revealedBy] : [settingId];
+}
+
 export function settingsInSection(sectionId: string): SettingDef[] {
   return SETTINGS.filter((s) => s.section === sectionId);
 }
@@ -532,6 +713,7 @@ function storedOrDefault(values: StoredValues, key: string, fallback: string): s
 
 /** True when the stored value no longer equals the default. */
 export function isModified(def: SettingDef, values: StoredValues): boolean {
+  if (def.tracked === false) return false;
   return def.keys.some(({ key, default: dflt }) => {
     const current = storedOrDefault(values, key, dflt);
     return normalize(def.kind, current) !== normalize(def.kind, dflt);
@@ -543,6 +725,7 @@ export function isKeyModified(key: string, raw: string | null | undefined): bool
   for (const def of SETTINGS) {
     const entry = def.keys.find((k) => k.key === key);
     if (!entry) continue;
+    if (def.tracked === false) return false;
     const current = raw === null || raw === undefined ? entry.default : raw;
     return normalize(def.kind, current) !== normalize(def.kind, entry.default);
   }
@@ -616,6 +799,7 @@ function haystackIncludes(haystack: string, needle: string): boolean {
 /** Display text for the current value of a setting. */
 export function formatSettingValue(def: SettingDef, values: StoredValues, t: Translate): string {
   const first = def.keys[0];
+  if (!first) return "";
   const raw = storedOrDefault(values, first.key, first.default);
   if (def.kind === "bool") return raw === "true" ? t("value_on") : t("value_off");
   if (def.optionLabelKeys) {

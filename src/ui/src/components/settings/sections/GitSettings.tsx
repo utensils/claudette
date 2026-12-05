@@ -257,7 +257,7 @@ export function GitSettings() {
 
       {error && <div className={styles.error}>{error}</div>}
 
-      <div className={styles.fieldGroup}>
+      <div className={styles.fieldGroup} data-setting-id="branch-prefix">
         <div className={styles.fieldLabel}>{t("git_branch_prefix")}</div>
         <div className={`${styles.fieldHint} ${styles.fieldHintSpacedWide}`}>
           {t("git_branch_prefix_desc")}
@@ -347,7 +347,7 @@ export function GitSettings() {
 
       {ciAutoFix && (
         <>
-          <div className={styles.fieldGroup}>
+          <div className={styles.fieldGroup} data-setting-id="ci-model">
             <div className={styles.fieldLabel}>{t("git_ci_model")}</div>
             <div className={`${styles.fieldHint} ${styles.fieldHintSpacedWide}`}>
               {t("git_ci_model_hint")}
@@ -366,7 +366,7 @@ export function GitSettings() {
             </select>
           </div>
 
-          <div className={styles.fieldGroup}>
+          <div className={styles.fieldGroup} data-setting-id="ci-prompt">
             <div className={styles.fieldLabel}>{t("git_ci_prompt_template")}</div>
             <div className={`${styles.fieldHint} ${styles.fieldHintSpacedWide}`}>
               {t("git_ci_prompt_template_hint", CI_PROMPT_TEMPLATE_VARIABLES)}
@@ -405,7 +405,7 @@ export function GitSettings() {
         {t("git_project_view_section")}
       </h3>
 
-      <div className={styles.settingRow}>
+      <div className={styles.settingRow} data-setting-id="project-view-issues-prs">
         <div className={styles.settingInfo}>
           <div className={styles.settingLabel}>
             {t("git_project_view_issues_prs")}

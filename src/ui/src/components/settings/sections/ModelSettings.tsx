@@ -620,6 +620,7 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
       {showProviders && (
         <SettingGroup>
           <SettingRow
+            id="alternative-backends"
             label={t("models_alternative_backends")}
             description={t(
               alternativeBackendsAvailable
@@ -636,6 +637,7 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
           </SettingRow>
 
           <SettingRow
+            id="codex"
             label={t("models_codex")}
             description={t(
               alternativeBackendsAvailable ? "models_codex_desc" : "models_codex_unavailable_desc",

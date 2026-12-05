@@ -61,6 +61,7 @@ function effects(): ResetEffects {
     setEditorMinimapEnabled: vi.fn(),
     setRevealActiveFileInTree: vi.fn(),
     setClaudetteMcpEnabled: vi.fn(),
+    setProjectViewIssuesPrsEnabled: vi.fn(),
     changeLanguage: vi.fn(),
   };
 }
