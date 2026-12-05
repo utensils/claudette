@@ -111,5 +111,9 @@
   "remote_needs_repair": "{{name}} ya no acepta este dispositivo: vuelve a emparejar con su token",
   "remote_cancel_reconnect": "Dejar de reconectar",
   "remote_revoke_failed": "Se quitó {{name}}, pero no se pudo revocar su acceso allí ({{error}}). Usa «{{reset}}» en esa máquina para revocarlo.",
-  "scheduler_status": "{{looping}} en bucle · {{scheduled}} programadas · {{attention}} requieren atención"
+  "scheduler_status": "{{looping}} en bucle · {{scheduled}} programadas · {{attention}} requieren atención",
+  "repo_running_count_one": "{{count}} agente en ejecución",
+  "repo_running_count_other": "{{count}} agentes en ejecución",
+  "repo_attention_count_one": "{{count}} espacio de trabajo te necesita",
+  "repo_attention_count_other": "{{count}} espacios de trabajo te necesitan"
 }

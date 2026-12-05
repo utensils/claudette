@@ -12,8 +12,8 @@ import { useAppStore } from "../../stores/useAppStore";
 import type { Workspace } from "../../types/workspace";
 import type { ChatSession } from "../../types/chat";
 import { actUi, cleanupUi, renderUi } from "../ui/test-render";
-import { WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
-import { workspaceRowBadge } from "./workspaceRowState";
+import { formatRowElapsed, WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
+import { repoAttention, workspaceRowBadge } from "./workspaceRowState";
 
 function makeWorkspace(id: string, overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -105,6 +105,32 @@ describe("workspaceRowBadge", () => {
   });
 });
 
+describe("repoAttention", () => {
+  it("counts active workspaces that need you and flags a pending question", () => {
+    const workspaces = [
+      makeWorkspace("a"),
+      makeWorkspace("b"),
+      makeWorkspace("c", { status: "Archived" }),
+      makeWorkspace("d", { repository_id: "r2" }),
+    ];
+    const sessions = {
+      a: [makeSession("sa", "a", { needs_attention: true, attention_kind: "Plan" })],
+      c: [makeSession("sc", "c", { needs_attention: true, attention_kind: "Ask" })],
+      d: [makeSession("sd", "d", { needs_attention: true, attention_kind: "Ask" })],
+    };
+    expect(repoAttention("r1", workspaces, sessions, new Set(["b"]))).toEqual({ count: 2, ask: false });
+    expect(repoAttention("r2", workspaces, sessions, new Set())).toEqual({ count: 1, ask: true });
+  });
+});
+
+describe("formatRowElapsed", () => {
+  it("stays compact", () => {
+    expect(formatRowElapsed(22)).toBe("22s");
+    expect(formatRowElapsed(4 * 60 + 12)).toBe("4m");
+    expect(formatRowElapsed(65 * 60)).toBe("1h 5m");
+  });
+});
+
 describe("WorkspaceRow", () => {
   beforeEach(() => {
     useAppStore.setState({
@@ -154,6 +180,24 @@ describe("WorkspaceRow", () => {
     );
     expect(renders.a).toBeGreaterThan(afterRun.a);
     expect(renders.b).toBe(afterRun.b);
+  });
+
+  it("draws the AgentStatus glyph for the row's state", async () => {
+    useAppStore.setState((s) => ({
+      workspaces: s.workspaces.map((w) =>
+        w.id === "b" ? { ...w, agent_status: "Running" } : w,
+      ),
+      sessionsByWorkspace: {
+        ...s.sessionsByWorkspace,
+        a: [makeSession("sa", "a", { needs_attention: true, attention_kind: "Ask" })],
+      },
+    }));
+    const renders: Record<string, number> = {};
+    const { container } = await renderUi(<>{[row("a", renders), row("b", renders)]}</>);
+    const states = Array.from(container.querySelectorAll("[data-state]")).map((el) =>
+      el.getAttribute("data-state"),
+    );
+    expect(states).toEqual(["needs-you", "running"]);
   });
 
   it("does not re-render for streamed changes to other workspaces' turns", async () => {

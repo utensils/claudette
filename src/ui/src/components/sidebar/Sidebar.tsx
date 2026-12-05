@@ -47,6 +47,7 @@ import {
 import { RemoteSections } from "./RemoteSections";
 import { JumpShortcutBadge } from "./JumpShortcutBadge";
 import { WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
+import { RepoAttentionCount } from "./RepoAttentionCount";
 import type { ChatSession } from "../../types";
 import styles from "./Sidebar.module.css";
 
@@ -733,7 +734,12 @@ export const Sidebar = memo(function Sidebar() {
                 <span className={styles.repoName}>
                   {label}
                   {runningCount > 0 && (
-                    <span className={styles.runningBadge}>{runningCount}</span>
+                    <span
+                      className={styles.runningBadge}
+                      title={t("repo_running_count", { count: runningCount })}
+                    >
+                      {runningCount}
+                    </span>
                   )}
                   <span className={styles.statusGroupCount}>{bucketWorkspaces.length}</span>
                 </span>
@@ -984,8 +990,14 @@ export const Sidebar = memo(function Sidebar() {
                   {repo.icon && <RepoIcon icon={repo.icon} className={styles.repoIcon} />}
                   <span className={styles.repoTitle}>{repo.name}</span>
                   {runningCount > 0 && (
-                    <span className={styles.runningBadge}>{runningCount}</span>
+                    <span
+                      className={styles.runningBadge}
+                      title={t("repo_running_count", { count: runningCount })}
+                    >
+                      {runningCount}
+                    </span>
                   )}
+                  <RepoAttentionCount repositoryId={repo.id} />
                 </span>
                 {!repo.path_valid && (
                   <span className={styles.invalidBadge}>!</span>

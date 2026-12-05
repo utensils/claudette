@@ -4,17 +4,16 @@ import {
   Archive,
   ChevronDown,
   ChevronRight,
-  CircleAlert,
-  CircleCheck,
-  CircleDashed,
-  CircleQuestionMark,
-  CircleStop,
   Cog,
   MessageSquare,
   Trash2,
   X,
 } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
+import { isAgentBusy } from "../../utils/agentStatus";
+import { agentStatusState } from "../../utils/agentStatusState";
+import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
+import { AgentStatus } from "../ui";
 import { interruptPtyForeground } from "../../services/tauri";
 import { resolveScmPrIcon } from "../shared/workspaceStatusIcon";
 import { tooltipForBoundHotkey } from "../../hotkeys/display";
@@ -25,6 +24,7 @@ import { WorkspaceScmLinkIcon } from "./WorkspaceScmLinkIcon";
 import { JumpShortcutBadge } from "./JumpShortcutBadge";
 import { workspaceRowBadge } from "./workspaceRowState";
 import styles from "./Sidebar.module.css";
+import rowStyles from "./WorkspaceRow.module.css";
 
 export type WorkspacePointerPhase = "down" | "move" | "up" | "cancel";
 
@@ -61,6 +61,15 @@ export interface WorkspaceRowProps {
   renaming: boolean;
   commandsExpanded: boolean;
   actions: WorkspaceRowActions;
+}
+
+/** Compact running time for the row's right edge: 22s, 4m, 1h 5m. */
+export function formatRowElapsed(secs: number): string {
+  if (secs < 60) return `${secs}s`;
+  const minutes = Math.floor(secs / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
 }
 
 function truncateCommand(cmd: string, maxLen: number): string {
@@ -108,6 +117,8 @@ export const WorkspaceRow = memo(function WorkspaceRow({
     return sessionId ? s.completedTurns[sessionId]?.length ?? 0 : 0;
   });
   const keybindings = useAppStore((s) => s.keybindings);
+  const running = isAgentBusy(agentStatus);
+  const elapsed = useWorkspaceElapsedSeconds(workspaceId, running);
 
   if (!ws) return null;
 
@@ -147,21 +158,29 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       onPointerUp={dragEnabled ? (e) => actions.onPointer("up", ws.id, e) : undefined}
       onPointerCancel={dragEnabled ? (e) => actions.onPointer("cancel", ws.id, e) : undefined}
     >
-      {badge === "done" ? (
-        <span className={styles.badgeDone} title={t("status_badge_completed_title")} aria-label={t("status_badge_completed_aria")} role="img">
-          <CircleCheck size={14} />
+      {badge ? (
+        <span
+          className={rowStyles.glyph}
+          title={
+            badge === "ask"
+              ? t("status_badge_ask_title")
+              : badge === "plan"
+                ? t("status_badge_plan_title")
+                : t("status_badge_completed_title")
+          }
+        >
+          <AgentStatus
+            state={badge === "ask" ? "needs-you" : badge === "plan" ? "plan" : "done"}
+            label={
+              badge === "ask"
+                ? t("status_badge_ask_aria")
+                : badge === "plan"
+                  ? t("status_badge_plan_aria")
+                  : t("status_badge_completed_aria")
+            }
+          />
         </span>
-      ) : badge === "plan" ? (
-        <span className={styles.badgePlan} title={t("status_badge_plan_title")} aria-label={t("status_badge_plan_aria")} role="img">
-          <CircleAlert size={14} />
-        </span>
-      ) : badge === "ask" ? (
-        <span className={styles.badgeAsk} title={t("status_badge_ask_title")} aria-label={t("status_badge_ask_aria")} role="img">
-          <CircleQuestionMark size={14} />
-        </span>
-      ) : envPreparing
-          && ws.agent_status !== "Running"
-          && ws.agent_status !== "Compacting" ? (
+      ) : envPreparing && !running ? (
         // Env-provider resolution priority: shown when this workspace
         // is currently in `preparing`, has a concrete `started_at`
         // (i.e. a `workspace_env_progress` event has actually fired
@@ -178,13 +197,15 @@ export const WorkspaceRow = memo(function WorkspaceRow({
         // up here when a different workspace is selected — covers
         // PTY spawns / new chat sessions in background workspaces.
         <WorkspaceEnvSpinner workspaceId={ws.id} />
-      ) : ws.agent_status === "Running" || ws.agent_status === "Compacting" ? (
+      ) : running ? (
         <span
-          className={styles.statusSpinner}
-          aria-hidden="true"
+          className={rowStyles.glyph}
           title={ws.agent_status === "Compacting" ? t("status_compacting") : t("status_running")}
         >
-          <span className={styles.statusSpinnerRing} />
+          <AgentStatus
+            state="running"
+            label={ws.agent_status === "Compacting" ? t("status_compacting") : t("status_running")}
+          />
         </span>
       ) : (() => {
         if (ws.status === "Archived") {
@@ -202,13 +223,13 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             </span>
           );
         }
-        return ws.agent_status === "Stopped" ? (
-          <span className={styles.statusIcon} title={t("status_stopped")}>
-            <CircleStop size={14} style={{ color: "var(--status-stopped)" }} />
-          </span>
-        ) : (
-          <span className={styles.statusIcon} title={t("status_idle")}>
-            <CircleDashed size={14} style={{ color: "var(--text-dim)" }} />
+        // Stopped and errored agents read as stopped; anything else at
+        // rest is idle.
+        const state = agentStatusState({ agentStatus: ws.agent_status });
+        const label = state === "stopped" ? t("status_stopped") : t("status_idle");
+        return (
+          <span className={rowStyles.glyph} title={label}>
+            <AgentStatus state={state} label={label} />
           </span>
         );
       })()}
@@ -285,6 +306,11 @@ export const WorkspaceRow = memo(function WorkspaceRow({
           </>
         )}
       </div>
+      {running && (
+        <span className={rowStyles.elapsed} aria-hidden="true">
+          {formatRowElapsed(elapsed)}
+        </span>
+      )}
       {turnCount > 0 && (
         <span
           className={styles.turnCountBadge}

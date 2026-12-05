@@ -1,5 +1,5 @@
 import type { ChatSession } from "../../types";
-import type { AgentStatus } from "../../types/workspace";
+import type { AgentStatus, Workspace } from "../../types/workspace";
 import { isAgentBusy } from "../../utils/agentStatus";
 
 /** The attention badge a sidebar row shows, in precedence order. */
@@ -27,4 +27,38 @@ export function workspaceRowBadge(
   if (hasPlan) return "plan";
   if (unreadCompletion && !isAgentBusy(agentStatus)) return "done";
   return null;
+}
+
+export interface RepoAttention {
+  /** Active workspaces in the repo with any attention badge. */
+  count: number;
+  /** At least one of them is waiting on a question. */
+  ask: boolean;
+}
+
+/**
+ * Count a repo's active workspaces that need the user (a question, a plan
+ * or an unread completion). Encoded as a string by the caller's selector
+ * so the repo header re-renders only when the count or the ask flag moves.
+ */
+export function repoAttention(
+  repositoryId: string,
+  workspaces: readonly Pick<Workspace, "id" | "repository_id" | "status" | "agent_status">[],
+  sessionsByWorkspace: Record<string, readonly Pick<ChatSession, "needs_attention" | "attention_kind">[] | undefined>,
+  unreadCompletions: ReadonlySet<string>,
+): RepoAttention {
+  let count = 0;
+  let ask = false;
+  for (const ws of workspaces) {
+    if (ws.repository_id !== repositoryId || ws.status !== "Active") continue;
+    const badge = workspaceRowBadge(
+      sessionsByWorkspace[ws.id],
+      unreadCompletions.has(ws.id),
+      ws.agent_status,
+    );
+    if (!badge) continue;
+    count++;
+    if (badge === "ask") ask = true;
+  }
+  return { count, ask };
 }
