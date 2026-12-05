@@ -110,18 +110,16 @@ interface Props {
 }
 
 /**
- * "Advanced" launch options on a pinned prompt: open a new tab, and/or run
- * on a specific model.
+ * The "Model" row of a pinned prompt's "Before it runs" section.
  *
- * The two are deliberately independent. Selecting a model without "new tab"
- * switches the active session's model before the prompt runs — the same
- * thing the `/model` slash command does, including its context-preserving
- * behaviour on same-harness swaps.
+ * Selecting a model switches the active session's model before the prompt
+ * runs (the same thing the `/model` slash command does, including its
+ * context-preserving behaviour on same-harness swaps). Whether the prompt
+ * opens a new chat is the separate "Runs in" control in the editor.
  */
-export function PinnedPromptLaunchControls({ disabled, value, onChange }: Props) {
+export function PinnedPromptModelPicker({ disabled, value, onChange }: Props) {
   const { t } = useTranslation("settings");
   const registry = useModelRegistry();
-  const checkboxId = useId();
   const selectId = useId();
 
   const grouped = useMemo(() => groupModels(registry), [registry]);
@@ -139,71 +137,45 @@ export function PinnedPromptLaunchControls({ disabled, value, onChange }: Props)
   const staleValue = staleOptionValue(value, selected);
 
   return (
-    <div className={styles.overridesGroup}>
-      <div className={styles.overridesLabel}>
-        {t("pinned_prompts_launch_label")}
-      </div>
-
-      <div className={styles.overrideRow}>
-        <label className={styles.autoSendLabel} htmlFor={checkboxId}>
-          <input
-            id={checkboxId}
-            type="checkbox"
-            checked={value.new_session}
-            onChange={(e) =>
-              onChange({ ...value, new_session: e.target.checked })
-            }
-            disabled={disabled}
-          />
-          {t("pinned_prompts_new_session")}
-        </label>
-      </div>
-      <div className={styles.launchHint}>
-        {t("pinned_prompts_new_session_hint")}
-      </div>
-
-      <div className={styles.overrideRow}>
-        <label className={styles.overrideName} htmlFor={selectId}>
-          {t("pinned_prompts_launch_model")}
-        </label>
-        <select
-          id={selectId}
-          className={styles.launchSelect}
-          value={staleValue ?? (selected ? optionValue(selected) : INHERIT)}
-          onChange={(e) =>
-            onChange({
-              ...value,
-              ...decodeOptionValue(registry, e.target.value, value),
-            })
-          }
-          disabled={disabled}
-        >
-          <option value={INHERIT}>
-            {t("pinned_prompts_launch_model_inherit")}
+    <>
+      <select
+        id={selectId}
+        className={styles.launchSelect}
+        aria-label={t("pinned_prompts_launch_model")}
+        value={staleValue ?? (selected ? optionValue(selected) : INHERIT)}
+        onChange={(e) =>
+          onChange({
+            ...value,
+            ...decodeOptionValue(registry, e.target.value, value),
+          })
+        }
+        disabled={disabled}
+      >
+        <option value={INHERIT}>
+          {t("pinned_prompts_launch_model_inherit")}
+        </option>
+        {staleValue && (
+          <option value={staleValue}>
+            {t("pinned_prompts_launch_model_unavailable", {
+              model: value.model,
+            })}
           </option>
-          {staleValue && (
-            <option value={staleValue}>
-              {t("pinned_prompts_launch_model_unavailable", {
-                model: value.model,
-              })}
-            </option>
-          )}
-          {grouped.map(([group, models]) => (
-            <optgroup key={group} label={group}>
-              {models.map((model) => (
-                <option key={optionValue(model)} value={optionValue(model)}>
-                  {model.label}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-      </div>
+        )}
+        {grouped.map(([group, models]) => (
+          <optgroup key={group} label={group}>
+            {models.map((model) => (
+              <option key={optionValue(model)} value={optionValue(model)}>
+                {model.label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
       {staleValue && (
         <div className={styles.launchWarning} role="status">
           {t("pinned_prompts_launch_model_unavailable_hint")}
         </div>
       )}
-    </div>
+    </>
   );
 }

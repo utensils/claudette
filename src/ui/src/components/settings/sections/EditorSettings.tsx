@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import { setAppSetting } from "../../../services/tauri";
+import { SettingRow, SettingToggle } from "../SettingRow";
+import { defaultBool, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
 
 type GutterBase = "head" | "merge_base";
@@ -82,12 +84,14 @@ export function EditorSettings() {
 
       {error && <div className={styles.error}>{error}</div>}
 
-      <div className={styles.fieldGroup}>
-        <div className={styles.fieldLabel}>{t("editor_gutter_base_label")}</div>
-        <div className={`${styles.fieldHint} ${styles.fieldHintSpacedWide}`}>
-          {t("editor_gutter_base_desc")}
-        </div>
-
+      <SettingRow
+        id="editor-gutter-base"
+        stacked
+        label={t("editor_gutter_base_label")}
+        description={t("editor_gutter_base_desc")}
+        modified={isKeyModified("editor_git_gutter_base", editorGitGutterBase)}
+        onReset={() => void handleChange("head")}
+      >
         <label className={styles.radioLabel}>
           <input
             type="radio"
@@ -119,55 +123,43 @@ export function EditorSettings() {
             </div>
           </div>
         </label>
-      </div>
+      </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("editor_minimap_label")}</div>
-          <div className={styles.settingDescription}>
-            {t("editor_minimap_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={minimapEnabled}
-            aria-label={t("editor_minimap_label")}
-            aria-disabled={pending}
-            data-checked={minimapEnabled}
-            disabled={pending}
-            onClick={handleMinimapToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+      <SettingRow
+        id="editor-minimap"
+        label={t("editor_minimap_label")}
+        description={t("editor_minimap_desc")}
+        modified={isKeyModified("editor_minimap_enabled", String(minimapEnabled))}
+        onReset={() => {
+          if (minimapEnabled !== defaultBool("editor_minimap_enabled")) void handleMinimapToggle();
+        }}
+      >
+        <SettingToggle
+          checked={minimapEnabled}
+          label={t("editor_minimap_label")}
+          disabled={pending}
+          onChange={() => void handleMinimapToggle()}
+        />
+      </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>
-            {t("editor_reveal_active_file_label")}
-          </div>
-          <div className={styles.settingDescription}>
-            {t("editor_reveal_active_file_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={revealActiveFileInTree}
-            aria-label={t("editor_reveal_active_file_label")}
-            aria-disabled={pending}
-            data-checked={revealActiveFileInTree}
-            disabled={pending}
-            onClick={handleRevealActiveFileToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+      <SettingRow
+        id="editor-reveal-active-file"
+        label={t("editor_reveal_active_file_label")}
+        description={t("editor_reveal_active_file_desc")}
+        modified={isKeyModified("editor_reveal_active_file_in_tree", String(revealActiveFileInTree))}
+        onReset={() => {
+          if (revealActiveFileInTree !== defaultBool("editor_reveal_active_file_in_tree")) {
+            void handleRevealActiveFileToggle();
+          }
+        }}
+      >
+        <SettingToggle
+          checked={revealActiveFileInTree}
+          label={t("editor_reveal_active_file_label")}
+          disabled={pending}
+          onChange={() => void handleRevealActiveFileToggle()}
+        />
+      </SettingRow>
     </div>
   );
 }

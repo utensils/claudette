@@ -19,6 +19,7 @@ export type { NativeSlashKind };
 export const CONFIG_SECTIONS = [
   "general",
   "models",
+  "new-chat-defaults",
   "usage",
   "appearance",
   "notifications",

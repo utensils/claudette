@@ -5,6 +5,11 @@ import type {
   PluginSettingsTab,
 } from "../../types/plugins";
 import type { AppState } from "../useAppStore";
+import type { MetricsRange } from "../../types/metrics";
+import type {
+  DashboardGroupBy,
+  DashboardStatusFilter,
+} from "../../components/dashboard/dashboardModel";
 
 export interface ClaudeAuthFailureState {
   messageId: string | null;
@@ -177,6 +182,23 @@ export interface UiSlice {
   setChatInputAppend: (text: string | null) => void;
   pendingAttachmentsPrefill: AttachmentInput[] | null;
   setPendingAttachmentsPrefill: (atts: AttachmentInput[] | null) => void;
+
+  // Dashboard filters. UI-only: never persisted, reset on reload.
+  /** Window for the stat tiles and analytics. */
+  dashboardRange: MetricsRange;
+  /** Search over workspace name, branch and project. */
+  dashboardQuery: string;
+  dashboardStatusFilter: DashboardStatusFilter;
+  dashboardGroupBy: DashboardGroupBy;
+  /** Collapsed workspace groups, keyed `${groupBy}:${groupKey}`. */
+  dashboardCollapsedGroups: Record<string, true>;
+  setDashboardRange: (range: MetricsRange) => void;
+  setDashboardQuery: (query: string) => void;
+  setDashboardStatusFilter: (filter: DashboardStatusFilter) => void;
+  setDashboardGroupBy: (groupBy: DashboardGroupBy) => void;
+  toggleDashboardGroupCollapsed: (key: string) => void;
+  /** Clear the search and the status filter (the empty-state action). */
+  clearDashboardFilters: () => void;
 }
 
 export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
@@ -467,4 +489,26 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   pendingAttachmentsPrefill: null,
   setPendingAttachmentsPrefill: (atts) =>
     set({ pendingAttachmentsPrefill: atts }),
+
+  // Dashboard filters
+  dashboardRange: "30d",
+  dashboardQuery: "",
+  dashboardStatusFilter: "all",
+  dashboardGroupBy: "project",
+  dashboardCollapsedGroups: {},
+  setDashboardRange: (range) => set({ dashboardRange: range }),
+  setDashboardQuery: (query) => set({ dashboardQuery: query }),
+  setDashboardStatusFilter: (filter) => set({ dashboardStatusFilter: filter }),
+  setDashboardGroupBy: (groupBy) => set({ dashboardGroupBy: groupBy }),
+  toggleDashboardGroupCollapsed: (key) =>
+    set((s) => {
+      // Absence means expanded, so the map only ever holds collapsed keys.
+      if (s.dashboardCollapsedGroups[key]) {
+        const next = { ...s.dashboardCollapsedGroups };
+        delete next[key];
+        return { dashboardCollapsedGroups: next };
+      }
+      return { dashboardCollapsedGroups: { ...s.dashboardCollapsedGroups, [key]: true } };
+    }),
+  clearDashboardFilters: () => set({ dashboardQuery: "", dashboardStatusFilter: "all" }),
 });

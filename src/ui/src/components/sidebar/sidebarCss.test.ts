@@ -39,3 +39,77 @@ describe("Sidebar.module.css invariants", () => {
     expect(css).toMatch(/\.wsItem:hover\s+\.iconBtn\s*{\s*opacity:\s*1\s*;/);
   });
 });
+
+describe("workspace row refresh rules", () => {
+  it("keeps rows at least 44px tall and ellipsizes the name and branch", () => {
+    const css = readCss("Sidebar.module.css");
+    expect(ruleBody(css, ".wsItem")).toMatch(/min-height:\s*44px\s*;/);
+    for (const selector of [".wsName", ".wsBranch"]) {
+      const body = ruleBody(css, selector);
+      expect(body).toMatch(/white-space:\s*nowrap\s*;/);
+      expect(body).toMatch(/text-overflow:\s*ellipsis\s*;/);
+    }
+  });
+
+  it("sets the name in body-strong and the branch in dim mono meta", () => {
+    const css = readCss("Sidebar.module.css");
+    const name = ruleBody(css, ".wsName");
+    expect(name).toMatch(/font-size:\s*var\(--type-body-strong-size\)/);
+    expect(name).toMatch(/font-weight:\s*var\(--type-body-strong-weight\)/);
+    const branch = ruleBody(css, ".wsBranch");
+    expect(branch).toMatch(/font-size:\s*var\(--type-meta-size\)/);
+    expect(branch).toMatch(/font-family:\s*var\(--font-mono\)/);
+    expect(branch).toMatch(/color:\s*var\(--text-dim\)/);
+  });
+
+  it("selects with the selected-bg wash and no coral bar", () => {
+    const css = readCss("Sidebar.module.css");
+    expect(ruleBody(css, ".wsSelected,\n.wsSelected:hover")).toMatch(
+      /background:\s*var\(--selected-bg\)/,
+    );
+    expect(css).not.toMatch(/\.wsSelected::before/);
+  });
+
+  it("uses sentence-case captions instead of tracked uppercase labels", () => {
+    for (const file of ["Sidebar.module.css", "HelpMenu.module.css", "WorkspaceRow.module.css"]) {
+      expect(readCss(file)).not.toMatch(/text-transform:\s*uppercase/);
+    }
+    expect(ruleBody(readCss("Sidebar.module.css"), ".title")).toMatch(
+      /font-size:\s*var\(--type-caption-size\)/,
+    );
+  });
+
+  it("keeps counts dim and mono, never coral", () => {
+    const sidebar = readCss("Sidebar.module.css");
+    for (const selector of [".runningBadge", ".statusGroupCount"]) {
+      const body = ruleBody(sidebar, selector);
+      expect(body).toMatch(/font-family:\s*var\(--font-mono\)/);
+      expect(body).toMatch(/color:\s*var\(--text-dim\)/);
+      expect(body).not.toMatch(/accent-primary/);
+    }
+    const row = readCss("WorkspaceRow.module.css");
+    expect(ruleBody(row, ".attentionCount")).toMatch(/color:\s*var\(--text-dim\)/);
+    expect(ruleBody(row, ".attentionAsk")).toMatch(/color:\s*var\(--badge-ask\)/);
+    expect(ruleBody(row, ".elapsed")).toMatch(/font-family:\s*var\(--font-mono\)/);
+    expect(ruleBody(row, ".elapsed")).toMatch(/font-size:\s*var\(--type-micro-size\)/);
+  });
+
+  it("only uses coral for running state in the sidebar modules", () => {
+    expect(readCss("Sidebar.module.css")).not.toMatch(/--accent-primary\b/);
+    expect(readCss("WorkspaceRow.module.css")).not.toMatch(/--accent-primary\b/);
+  });
+
+  it("references the global keyframes instead of local copies", () => {
+    for (const file of [
+      "Sidebar.module.css",
+      "HelpMenu.module.css",
+      "SchedulerButton.module.css",
+      "WorkspaceRow.module.css",
+    ]) {
+      expect(readCss(file)).not.toMatch(/@keyframes/);
+    }
+    expect(ruleBody(readCss("Sidebar.module.css"), ".statusSpinnerRing")).toMatch(
+      /animation:\s*global\(spin\)/,
+    );
+  });
+});

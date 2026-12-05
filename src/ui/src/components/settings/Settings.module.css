@@ -24,111 +24,6 @@
   display: block;
 }
 
-/* ── Settings sidebar ── */
-
-.sidebar {
-  width: 220px;
-  flex-shrink: 0;
-  border-right: 1px solid var(--divider);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-[data-platform="mac"] .sidebar {
-  background: color-mix(in srgb, var(--sidebar-bg) 88%, transparent);
-}
-
-/* Non-scrolling header — lives outside the scrollable nav so macOS
-   elastic-bounce scroll never moves it. On macOS the top padding
-   clears the 38px overlay title bar zone. */
-.sidebarHeader {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 10px 0 10px;
-  border-bottom: 1px solid var(--divider);
-}
-
-[data-platform="mac"] .sidebarHeader {
-  padding-top: 42px;
-}
-
-.sidebarTitle {
-  margin: 0;
-  padding: 6px 16px 0;
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--text-primary);
-  letter-spacing: -0.2px;
-}
-
-/* Scrollable nav list below the fixed header. The JS hook on
-   BoundedScrollPane handles WebKit's elastic gesture; this CSS rule
-   catches the trackpad-flick edge before the wheel listener fires. */
-.sidebarNav {
-  flex: 1;
-  overflow-y: auto;
-  overscroll-behavior-y: none;
-  padding: 8px 0 16px;
-}
-
-.backLink {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 8px 2px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  color: var(--text-dim);
-  font-size: 12px;
-  cursor: pointer;
-  border: none;
-  background: none;
-  text-align: left;
-  align-self: flex-start;
-}
-
-.backLink:hover {
-  color: var(--text-primary);
-  background: var(--hover-bg);
-}
-
-.groupLabel {
-  padding: 16px 16px 4px;
-  color: var(--text-dim);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.navItem {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 8px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--text-muted);
-  cursor: pointer;
-  border: none;
-  background: none;
-  width: calc(100% - 16px);
-  text-align: left;
-}
-
-.navItem:hover {
-  color: var(--text-primary);
-  background: var(--hover-bg);
-}
-
-.navItemActive {
-  composes: navItem;
-  color: var(--text-primary);
-  background: var(--selected-bg);
-}
-
 .repoIcon {
   flex-shrink: 0;
   width: 18px;
@@ -589,14 +484,16 @@
 
 .settingLabel {
   color: var(--text-primary);
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
 }
 
 .settingDescription {
-  color: var(--text-dim);
-  font-size: 13px;
-  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  margin-top: 2px;
 }
 
 .settingControl {
@@ -859,33 +756,35 @@
 
 .toggle {
   position: relative;
-  width: 44px;
-  height: 24px;
-  border-radius: 12px;
+  width: 36px;
+  height: 20px;
+  border-radius: var(--radius-pill);
   border: none;
   cursor: pointer;
-  transition: background 0.2s;
+  transition: background-color var(--transition-fast);
   background: var(--divider);
   padding: 0;
 }
 
+/* The accent is not spent on toggles: on is the primary text colour. */
 .toggle[data-checked="true"] {
-  background: var(--accent-primary);
+  background: var(--text-primary);
 }
 
 .toggleKnob {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: var(--sidebar-bg);
-  transition: transform 0.2s;
+  background: var(--text-dim);
+  transition: transform var(--transition-fast), background-color var(--transition-fast);
 }
 
 .toggle[data-checked="true"] .toggleKnob {
-  transform: translateX(20px);
+  transform: translateX(16px);
+  background: var(--app-bg);
 }
 
 .inlineControl {

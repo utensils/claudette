@@ -1,87 +1,76 @@
 ---
-const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + '/';
+import { Image } from 'astro:assets';
+import dashboard from '../assets/screenshots/dashboard.png';
+
+// Bars are illustrative (the first two) or a real screenshot (the third).
+// Exactly one mark per card is coral, matching the app's one-highlight rule.
 const pillars = [
   {
-    num: '01 / Parallel sessions',
-    title: 'Run Claude Code on every branch at once.',
-    desc: 'Each agent gets its own git worktree, its own session, its own terminal. Spin up an experiment without stashing — and switch between them like browser tabs.',
-    bullets: [
-      'Worktree per agent — no merge conflicts mid-conversation',
-      'Multi-session tabs per workspace',
-      'Auto-named branches from your first prompt',
+    num: '01 · Parallel sessions',
+    title: 'Every branch, its own agent.',
+    desc: 'Each agent gets its own git worktree, session and terminal. Start an experiment without stashing, and switch between them like browser tabs.',
+    label: 'Three branches, each with its own agent: one running, one asking, one done',
+    rows: [
+      { label: 'feat/usage', w: '72%', n: 'running', hl: true },
+      { label: 'fix/token', w: '40%', n: 'asks' },
+      { label: 'docs/hero', w: '100%', n: 'done' },
     ],
-    media: { caption: 'sidebar showing 3 agents on 3 branches', filename: 'parallel-agents.webm', meta: '.webm · ~8s loop', src: 'videos/parallel-agents.webm' },
-    flip: false,
   },
   {
-    num: '02 / Live context tracking',
-    title: 'See your token budget as it happens.',
-    desc: 'Claudette reads streaming usage events and shows a segmented context meter on every turn. When you’re nearing the wall, hit /compact — the timeline marks it, and history stays intact.',
-    bullets: [
-      'Per-turn token usage with input / output / cache breakdown',
-      'Compaction divider in the timeline so nothing gets lost',
-      'Per-workspace analytics — tokens, sessions, hot files',
+    num: '02 · Live context',
+    title: 'Watch the token budget as it happens.',
+    desc: 'A context meter on every turn, with input, output and cache broken out. Near the wall? Run /compact and the timeline marks it, with history intact.',
+    label: 'Sample context meter splitting a turn into input, cache and output tokens',
+    rows: [
+      { label: 'input', w: '44%', n: '88k' },
+      { label: 'cache', w: '62%', n: '124k', hl: true },
+      { label: 'output', w: '12%', n: '9.6k' },
     ],
-    media: { caption: 'composer w/ segmented meter + /compact', filename: 'context.webm', meta: '.webm · ~10s loop', src: 'videos/context.webm' },
-    flip: true,
+  },
+  {
+    num: '03 · Local metrics',
+    title: 'Know where the time and money go.',
+    desc: 'Sessions, commits, churn and cost per repository, plus a 13-week heatmap. Stored on disk in SQLite, never uploaded.',
+    shot: true,
   },
 ];
-
-const NUMBER_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
-const pillarCount = NUMBER_WORDS[pillars.length] ?? String(pillars.length);
-const eyebrow = `${pillarCount} thing${pillars.length === 1 ? '' : 's'} you won't find elsewhere`;
 ---
 
-<section class="pillars-section" id="pillars">
-  <div class="container">
-    <header class="section-head">
-      <span class="eyebrow">{eyebrow}</span>
-      <h2>Built for how you actually work with Claude Code.</h2>
-      <p>One app, multiple agents on the same repo, and real visibility into what the model is doing.</p>
-    </header>
-
-    <div class="pillars">
-      {pillars.map((p) => (
-        <article class={p.flip ? 'pillar flip' : 'pillar'}>
-          <div class="pillar-text">
-            <span class="num">{p.num}</span>
-            <h3>{p.title}</h3>
-            <p>{p.desc}</p>
-            <ul>
-              {p.bullets.map((b) => (
-                <li>
-                  <span class="check">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polyline points="20 6 9 17 4 12"/>
-                    </svg>
-                  </span>
-                  {b}
-                </li>
+<section id="features" class="pillars wrap" aria-labelledby="pillars-title">
+  <div class="section-head">
+    <h2 id="pillars-title">Built for how you actually work with agents.</h2>
+    <p>One app, many agents on the same repo, and real visibility into what each one is doing.</p>
+  </div>
+  <div class="card-grid">
+    {pillars.map((p) => (
+      <article class="card pillar">
+        <div class="pillar-viz">
+          {p.shot ? (
+            <Image
+              src={dashboard}
+              alt="Claudette dashboard with workspace metrics, repository leaderboard and activity heatmap"
+              width={640}
+              loading="lazy"
+            />
+          ) : (
+            <div class="bars" role="img" aria-label={p.label}>
+              {p.rows!.map((r) => (
+                <span class="bar-row">
+                  <span class="bar-label">{r.label}</span>
+                  <span class="bar-track"><span class:list={['bar-fill', { hl: r.hl }]} style={`width:${r.w}`}></span></span>
+                  <span class="bar-n">{r.n}</span>
+                </span>
               ))}
-            </ul>
-          </div>
-          <div class={p.media.src ? 'pillar-media bare' : 'pillar-media'}>
-            {p.media.src ? (
-              <video src={base + p.media.src} autoplay loop muted playsinline class="demo-video" />
-            ) : (
-              <Fragment>
-                <div class="demo-tab">
-                  <span class="traffic r"></span><span class="traffic y"></span><span class="traffic g"></span>
-                  <span class="tt-title">{p.media.filename}</span>
-                </div>
-                <div class="demo-body">
-                  <span class="play-pill">
-                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                    demo loop
-                  </span>
-                  <div class="demo-caption">{p.media.caption}</div>
-                  <div class="demo-meta">{p.media.meta}</div>
-                </div>
-              </Fragment>
-            )}
-          </div>
-        </article>
-      ))}
-    </div>
+              <span class="sample">Sample data</span>
+            </div>
+          )}
+        </div>
+        <div class="pillar-body">
+          <span class="pillar-num">{p.num}</span>
+          <h3>{p.title}</h3>
+          <p>{p.desc}</p>
+        </div>
+      </article>
+    ))}
   </div>
 </section>

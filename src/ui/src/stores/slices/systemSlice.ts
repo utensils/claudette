@@ -1,8 +1,6 @@
 import type { StateCreator } from "zustand";
 import {
   fileDialogCapability,
-  getAnalyticsMetrics,
-  getDashboardMetrics,
   getWorkspaceMetricsBatch,
 } from "../../services/tauri";
 import type { SlashCommand } from "../../services/tauri";
@@ -37,8 +35,6 @@ export interface SystemSlice {
   setDashboardMetrics: (metrics: DashboardMetrics | null) => void;
   setAnalyticsMetrics: (metrics: AnalyticsMetrics | null) => void;
   setWorkspaceMetrics: (metrics: Record<string, WorkspaceMetrics>) => void;
-  fetchDashboardMetrics: () => Promise<void>;
-  fetchAnalyticsMetrics: () => Promise<void>;
   fetchWorkspaceMetricsBatch: (ids: string[]) => Promise<void>;
 
   // Updater
@@ -107,22 +103,6 @@ export const createSystemSlice: StateCreator<
   setAnalyticsMetrics: (metrics) =>
     set({ analyticsMetrics: metrics, metricsError: null }),
   setWorkspaceMetrics: (metrics) => set({ workspaceMetrics: metrics }),
-  fetchDashboardMetrics: async () => {
-    try {
-      const metrics = await getDashboardMetrics();
-      set({ dashboardMetrics: metrics, metricsError: null });
-    } catch (e) {
-      set({ metricsError: String(e) });
-    }
-  },
-  fetchAnalyticsMetrics: async () => {
-    try {
-      const metrics = await getAnalyticsMetrics();
-      set({ analyticsMetrics: metrics, metricsError: null });
-    } catch (e) {
-      set({ metricsError: String(e) });
-    }
-  },
   fetchWorkspaceMetricsBatch: async (ids) => {
     if (ids.length === 0) {
       set({ workspaceMetrics: {}, metricsError: null });

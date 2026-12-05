@@ -1,0 +1,150 @@
+/* Settings navigation: level-1 surface (sidebar-bg), grouped, sentence case. */
+
+.nav {
+  width: 248px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--sidebar-border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+[data-platform="mac"] .nav {
+  background: color-mix(in srgb, var(--sidebar-bg) 88%, transparent);
+}
+
+/* Non-scrolling header, outside the scroll pane so macOS elastic scroll never
+   moves it. On macOS the top padding clears the 38px overlay title bar. */
+.header {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3) var(--space-2) var(--space-2);
+}
+
+[data-platform="mac"] .header {
+  padding-top: 42px;
+}
+
+.scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior-y: none;
+  padding: var(--space-2) var(--space-2) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.backLink {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  text-align: left;
+  cursor: pointer;
+}
+
+.backLink:hover {
+  color: var(--text-primary);
+  background: var(--hover-bg);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.groupLabel {
+  padding: 0 var(--space-3) var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-caption-weight);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:hover {
+  color: var(--text-primary);
+  background: var(--hover-bg);
+}
+
+.item:focus-visible,
+.backLink:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.itemActive {
+  composes: item;
+  color: var(--text-primary);
+  background: var(--selected-bg);
+  font-weight: var(--type-body-strong-weight);
+}
+
+.itemName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--text-muted);
+}
+
+/* Repositories sit under Workspaces, indented under their own sub-label. */
+.subLabel {
+  padding: var(--space-1) var(--space-3) 0 var(--space-3);
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-caption-weight);
+}
+
+.repoItem {
+  composes: item;
+  padding-left: var(--space-5);
+}
+
+.repoItemActive {
+  composes: itemActive;
+  padding-left: var(--space-5);
+}
+
+.repoIcon {
+  flex-shrink: 0;
+  width: 18px;
+  text-align: center;
+  color: var(--text-dim);
+}

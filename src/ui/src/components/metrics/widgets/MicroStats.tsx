@@ -33,8 +33,8 @@ export function MicroStats({ workspaceId }: MicroStatsProps) {
     parts.push(
       <span key="churn" title={t("metrics_lines_added_removed")}>
         <span className={styles.microAdd}>+{formatShort(additions)}</span>
-        <span className={styles.microSep}>/</span>
-        <span className={styles.microDel}>-{formatShort(deletions)}</span>
+        <span className={styles.microSep}> </span>
+        <span className={styles.microDel}>{"\u2212"}{formatShort(deletions)}</span>
       </span>
     );
   }

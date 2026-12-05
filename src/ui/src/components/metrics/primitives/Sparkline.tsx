@@ -5,15 +5,17 @@ interface SparklineProps {
   values: number[];
   width?: number;
   height?: number;
-  fill?: boolean;
   title?: string;
 }
 
+/**
+ * A neutral `--data-base` line with the latest point as the chart's one
+ * `--data-highlight` mark.
+ */
 export function Sparkline({
   values,
-  width = 120,
-  height = 28,
-  fill = true,
+  width = 64,
+  height = 24,
   title,
 }: SparklineProps) {
   const { t } = useTranslation();
@@ -22,36 +24,27 @@ export function Sparkline({
   }
 
   const max = Math.max(1, ...values);
-  const min = 0;
-  const stepX = values.length > 1 ? width / (values.length - 1) : width;
-
-  const points = values
-    .map((v, i) => {
-      const x = i * stepX;
-      const y = height - ((v - min) / (max - min || 1)) * (height - 2) - 1;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
-
-  const areaPoints = `0,${height} ${points} ${width},${height}`;
+  const pad = 2;
+  const stepX = values.length > 1 ? (width - pad * 2) / (values.length - 1) : 0;
+  const coords = values.map((v, i) => {
+    const x = pad + i * stepX;
+    const y = height - pad - (v / max) * (height - pad * 2);
+    return [x, y] as const;
+  });
+  const points = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const [lastX, lastY] = coords[coords.length - 1];
 
   return (
     <svg
-      className={styles.svg}
+      className={styles.sparkline}
       viewBox={`0 0 ${width} ${height}`}
-      preserveAspectRatio="none"
+      width={width}
+      height={height}
       role="img"
       aria-label={title ?? t("metrics_sparkline_aria")}
     >
-      <line
-        className={styles.axis}
-        x1={0}
-        x2={width}
-        y1={height - 0.5}
-        y2={height - 0.5}
-      />
-      {fill ? <polygon className={styles.markFill} points={areaPoints} /> : null}
       <polyline className={styles.mark} points={points} />
+      <circle className={styles.markHighlight} cx={lastX} cy={lastY} r={2.5} />
     </svg>
   );
 }
