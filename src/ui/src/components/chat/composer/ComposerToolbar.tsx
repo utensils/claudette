@@ -16,6 +16,7 @@ import {
 import { applySelectedModel } from "../applySelectedModel";
 import { applyPlanModeMountDefault, setPlanModeAndPersist } from "../planModePersistence";
 import { ToolbarPill } from "./ToolbarPill";
+import { resolveNewChatDefaultModel } from "../newChatMenuModel";
 import { ReasoningPill } from "./ReasoningPill";
 import { OverflowMenu } from "./OverflowMenu";
 import { ClaudeFlagsTooltip } from "./ClaudeFlagsTooltip";
@@ -111,8 +112,10 @@ export function ComposerToolbar({
         getAppSetting("default_chrome"),
       ]);
       if (cancelled) return;
-      const loadedModel = model ?? defModel ?? "opus";
-      const loadedProvider = provider ?? defProvider ?? "anthropic";
+      // Shared with the "+" menu's default row so its label matches.
+      const newChatDefault = resolveNewChatDefaultModel(defModel, defProvider);
+      const loadedModel = model ?? newChatDefault.model;
+      const loadedProvider = provider ?? newChatDefault.provider;
       const loadedEntry = findModelInRegistry(registryRef.current, loadedModel, loadedProvider);
       const supportsFast = loadedEntry?.supportsFastMode ?? isFastSupported(loadedModel);
       const supportsEffort = loadedEntry?.supportsEffort ?? isEffortSupported(loadedModel);

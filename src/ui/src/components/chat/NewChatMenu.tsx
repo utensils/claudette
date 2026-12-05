@@ -15,7 +15,7 @@ import {
   EMPTY_PINNED_PROMPTS,
   mergePinnedPrompts,
 } from "../../stores/slices/pinnedPromptsSlice";
-import { openWorkspaceInApp, type PinnedPrompt } from "../../services/tauri";
+import { getAppSetting, openWorkspaceInApp, type PinnedPrompt } from "../../services/tauri";
 import { getHotkeyLabel } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import { preferredPrimaryApp, splitMenuApps } from "../../utils/workspaceAppsMenu";
@@ -28,6 +28,7 @@ import {
   deriveNewChatOpeners,
   matchesNewChatFilter,
   newChatPinnedPrompts,
+  resolveNewChatDefaultModel,
   type NewChatAgentItem,
   type NewChatModelChoice,
   type NewChatOpenerId,
@@ -80,6 +81,21 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
   const registry = useModelRegistry();
   const isMac = isMacHotkeyPlatform();
 
+  // What a plain new chat opens on: the same app settings ComposerToolbar
+  // reads for a session with no stored model.
+  const [newChatDefault, setNewChatDefault] = useState<NewChatModelChoice | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([getAppSetting("default_model"), getAppSetting("default_agent_backend")])
+      .then(([model, backend]) => {
+        if (!cancelled) setNewChatDefault(resolveNewChatDefaultModel(model, backend));
+      })
+      .catch((err) => console.error("Failed to load the default model:", err));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const agents = useMemo(
     () =>
       deriveNewChatAgents({
@@ -88,8 +104,16 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
         alternativeBackendsEnabled,
         codexEnabled,
         registry,
+        newChatDefault,
       }),
-    [agentBackends, defaultAgentBackendId, alternativeBackendsEnabled, codexEnabled, registry],
+    [
+      agentBackends,
+      defaultAgentBackendId,
+      alternativeBackendsEnabled,
+      codexEnabled,
+      registry,
+      newChatDefault,
+    ],
   );
   const editorApp = useMemo(
     () => preferredPrimaryApp(splitMenuApps(detectedApps, workspaceAppsMenuShown)),

@@ -13,6 +13,7 @@ import {
 } from "../../services/tauri";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { SessionTabs } from "./SessionTabs";
+import { applySelectedModel } from "./applySelectedModel";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -27,8 +28,13 @@ vi.mock("../../services/tauri", async (importOriginal) => {
     renameChatSession: vi.fn(),
     reorderChatSessions: vi.fn(),
     readWorkspaceFileForViewer: vi.fn(),
+    getAppSetting: vi.fn().mockResolvedValue(null),
   };
 });
+
+vi.mock("./applySelectedModel", () => ({
+  applySelectedModel: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   ask: vi.fn(),
@@ -295,6 +301,59 @@ describe("SessionTabs", () => {
     expect(useAppStore.getState().selectedSessionIdByWorkspaceId[WORKSPACE_ID]).toBe("c");
     expect(tabs(container).map((t) => t.textContent)).toContain("Chat c");
     expect(document.querySelector('[data-testid="new-chat-menu"]')).toBeNull();
+  });
+
+  it("starts a chat on another backend's model from its 'New chat with' row", async () => {
+    const created = makeSession("e", { turn_count: 0 });
+    createChatSessionMock.mockResolvedValue(created);
+    const capabilities = {
+      thinking: false,
+      effort: false,
+      fast_mode: false,
+      one_m_context: false,
+      tools: true,
+      vision: false,
+    };
+    const base = {
+      base_url: null,
+      enabled: true,
+      discovered_models: [],
+      auth_ref: null,
+      capabilities,
+      context_window_default: 0,
+      model_discovery: false,
+      has_secret: false,
+      runtime_harness: null,
+    };
+    useAppStore.setState({
+      agentBackends: [
+        { ...base, id: "anthropic", label: "Claude Code", kind: "anthropic", default_model: "opus", manual_models: [] },
+        {
+          ...base,
+          id: "codex",
+          label: "Codex",
+          kind: "codex_native",
+          default_model: "gpt-5-codex",
+          manual_models: [
+            { id: "gpt-5-codex", label: "gpt-5-codex", context_window_tokens: 400_000, discovered: false },
+          ],
+        },
+      ],
+      defaultAgentBackendId: "anthropic",
+      codexEnabled: true,
+    });
+    const container = await renderTabs();
+    await click(container.querySelector<HTMLButtonElement>("button[aria-label='session_new']")!);
+    const rows = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-testid="new-chat-menu"] [role="menuitem"]'),
+    );
+    const codexRow = rows.find((r) => r.textContent?.includes("Codex"));
+    expect(codexRow).toBeDefined();
+    expect(codexRow!.getAttribute("data-default")).toBeNull();
+    await click(codexRow!);
+    expect(createChatSessionMock).toHaveBeenCalledWith(WORKSPACE_ID);
+    expect(vi.mocked(applySelectedModel)).toHaveBeenCalledWith("e", "gpt-5-codex", "codex");
+    expect(useAppStore.getState().selectedSessionIdByWorkspaceId[WORKSPACE_ID]).toBe("e");
   });
 
   it("starts the default agent with Enter in the menu filter and closes on Escape", async () => {

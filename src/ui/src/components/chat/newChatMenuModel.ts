@@ -9,6 +9,7 @@
 import type { AgentBackendConfig } from "../../services/tauri/agentBackends";
 import type { PinnedPrompt } from "../../services/tauri/pinnedPrompts";
 import {
+  findModelInRegistry,
   findProviderQualifiedModel,
   shouldExposeBackendModels,
   type Model,
@@ -39,9 +40,28 @@ export interface NewChatAgentItem {
   model: NewChatModelChoice | null;
 }
 
+/**
+ * The model a new chat opens on when nothing was chosen for it: the
+ * `default_model` / `default_agent_backend` app settings, falling back to
+ * Opus on Claude Code. ComposerToolbar uses this for a session with no
+ * stored model, so the "+" menu's default row labels the same model.
+ */
+export function resolveNewChatDefaultModel(
+  defaultModelSetting: string | null | undefined,
+  defaultBackendSetting: string | null | undefined,
+): NewChatModelChoice {
+  return {
+    model: defaultModelSetting ?? "opus",
+    provider: defaultBackendSetting ?? ANTHROPIC_ID,
+  };
+}
+
 export interface DeriveNewChatAgentsArgs {
   agentBackends: readonly AgentBackendConfig[];
   defaultAgentBackendId: string;
+  /** What a new chat opens on (`resolveNewChatDefaultModel`); labels the
+   *  default row. Null while the settings are loading: no label. */
+  newChatDefault: NewChatModelChoice | null;
   alternativeBackendsEnabled: boolean;
   codexEnabled: boolean;
   /** `buildModelRegistry` output for the same three inputs. */
@@ -99,8 +119,15 @@ export function deriveNewChatAgents({
   alternativeBackendsEnabled,
   codexEnabled,
   registry,
+  newChatDefault,
 }: DeriveNewChatAgentsArgs): NewChatAgentItem[] {
   const rows: NewChatAgentItem[] = [];
+  // The default row starts a chat with no override, so it opens on the
+  // app's default model, not the backend's own default_model.
+  const defaultModelLabel = newChatDefault
+    ? (findModelInRegistry(registry, newChatDefault.model, newChatDefault.provider)?.label ??
+      null)
+    : null;
   let defaultRow: NewChatAgentItem | null = null;
   for (const backend of agentBackends) {
     if (!isStartableBackend(backend, alternativeBackendsEnabled, codexEnabled)) continue;
@@ -113,7 +140,7 @@ export function deriveNewChatAgents({
       key: `backend:${backend.id}`,
       backendId: backend.id,
       label: backendLabel(backend),
-      modelLabel: model?.label ?? null,
+      modelLabel: isDefault ? defaultModelLabel : (model?.label ?? null),
       isDefault,
       model: isDefault || !model
         ? null
@@ -127,7 +154,7 @@ export function deriveNewChatAgents({
       key: "backend:default",
       backendId: null,
       label: null,
-      modelLabel: null,
+      modelLabel: defaultModelLabel,
       isDefault: true,
       model: null,
     },
