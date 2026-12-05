@@ -16,7 +16,8 @@ import {
   type DashboardGroupBy,
   type DashboardStatusFilter,
 } from "./dashboardModel";
-import { formatUsd, rangeProseKey } from "./format";
+import { rangeProseKey } from "./format";
+import { formatCost } from "../../utils/format";
 import { WorkspaceCard } from "./WorkspaceCard";
 import styles from "./DashboardView.module.css";
 
@@ -186,7 +187,7 @@ export function ActiveWorkspaces({ entries, repoOrder, costs, registry, onOpen }
                 )}
                 {total !== null && (
                   <span className={styles.groupCost} title={t("group_cost_title", { range: rangeText })}>
-                    {formatUsd(total)}
+                    {formatCost(total)}
                   </span>
                 )}
               </button>

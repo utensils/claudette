@@ -57,6 +57,7 @@
   "clear_filters": "清除筛选",
   "card_state_elapsed": "{{state}} · {{elapsed}}",
   "card_cost_title": "费用，{{range}}",
+  "card_micro_all_time": "全部时间",
   "analytics_range_today": "今天",
   "analytics_range_7d": "最近 7 天",
   "analytics_range_30d": "最近 30 天",

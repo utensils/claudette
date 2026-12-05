@@ -6,7 +6,8 @@ import { useAppStore } from "../../../stores/useAppStore";
 import type { MetricsRange } from "../../../types/metrics";
 import { Sparkline } from "../primitives/Sparkline";
 import { formatTokens } from "../../chat/formatTokens";
-import { formatCount, formatUsd, MINUS, rangeLabelKey } from "../../dashboard/format";
+import { rangeLabelKey } from "../../dashboard/format";
+import { MINUS, formatCost, formatCount } from "../../../utils/format";
 
 const PENDING_CAPTIONS = [
   "tile_sessions",
@@ -103,8 +104,8 @@ export function StatsStrip({ range, loading = false }: { range: MetricsRange; lo
       />
       <StatTile
         caption={t("tile_cost", { range: period })}
-        metric={formatUsd(cost)}
-        context={t("tile_cost_context", { today: formatUsd(costSeries[costSeries.length - 1] ?? 0) })}
+        metric={formatCost(cost)}
+        context={t("tile_cost_context", { today: formatCost(costSeries[costSeries.length - 1] ?? 0) })}
       >
         <Sparkline values={costSeries} title={tc("metrics_daily_cost")} />
       </StatTile>

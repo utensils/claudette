@@ -8,6 +8,7 @@ import { languageForFile } from "../../utils/languageForFile";
 import { HighlightedPlainText } from "./HighlightedPlainText";
 import type { EditFileStat, EditPreviewLine, EditSummary } from "./editActivitySummary";
 import { ScrollContext } from "./ScrollContext";
+import { MINUS } from "../../utils/format";
 import styles from "./ChatPanel.module.css";
 
 type PreviewState =
@@ -286,7 +287,7 @@ function ChangeStats({ added, removed }: { added: number; removed: number }) {
   return (
     <span className={styles.changeStats}>
       <AnimatedStat value={added} prefix="+" className={styles.changeStatsAdded} />
-      <AnimatedStat value={removed} prefix="−" className={styles.changeStatsRemoved} />
+      <AnimatedStat value={removed} prefix={MINUS} className={styles.changeStatsRemoved} />
     </span>
   );
 }
@@ -297,7 +298,7 @@ function AnimatedStat({
   className,
 }: {
   value: number;
-  prefix: "+" | "−";
+  prefix: "+" | typeof MINUS;
   className: string;
 }) {
   return (

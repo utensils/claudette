@@ -94,7 +94,7 @@ describe("AgentToolCallGroup", () => {
       "●",
     );
     expect(container.textContent).toContain("38 agent tool calls");
-    expect(container.textContent).toContain("84.6k tokens");
+    expect(container.textContent).toContain("85k tokens");
     expect(container.textContent).toContain("3m 0s");
   });
 

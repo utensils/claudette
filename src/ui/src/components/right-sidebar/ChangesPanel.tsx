@@ -12,6 +12,7 @@ import type { DiscardableLayer } from "./DiscardChangesConfirm";
 import { useAppStore, selectActiveSessionId } from "../../stores/useAppStore";
 import { Button } from "../ui";
 import { changesBaseLabel, changesChurn, splitChangePath } from "./changesSummaryModel";
+import { MINUS } from "../../utils/format";
 import styles from "./ChangesPanel.module.css";
 
 function isDiscardableLayer(layer: DiffLayer | undefined): layer is DiscardableLayer {
@@ -162,7 +163,7 @@ export function ChangesPanel({
             <span className={styles.additions}>+{file.additions}</span>
           )}
           {file.deletions != null && (
-            <span className={styles.deletions}>−{file.deletions}</span>
+            <span className={styles.deletions}>{MINUS}{file.deletions}</span>
           )}
         </span>
       )}
@@ -362,7 +363,7 @@ function ChangesSummary({
         {hasCounts && (
           <>
             <span className={styles.additions}>+{added}</span>
-            <span className={styles.deletions}>−{removed}</span>
+            <span className={styles.deletions}>{MINUS}{removed}</span>
           </>
         )}
       </div>
@@ -594,7 +595,7 @@ function CommitGroup({
                               <span className={styles.additions}>+{file.additions}</span>
                             )}
                             {file.deletions != null && (
-                              <span className={styles.deletions}>−{file.deletions}</span>
+                              <span className={styles.deletions}>{MINUS}{file.deletions}</span>
                             )}
                           </span>
                         )}
