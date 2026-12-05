@@ -8,37 +8,76 @@
 }
 
 .label {
-  color: var(--text-faint);
+  color: var(--text-dim);
   flex-shrink: 0;
   user-select: none;
-  margin-right: 2px;
+  margin: 0 2px 0 4px;
 }
 
+/* Neutral pills: coral is reserved for running state and the primary
+ * action, so a row of pins never competes with Send. */
 .pill {
   display: inline-flex;
   align-items: center;
-  border: 1px solid rgba(var(--accent-primary-rgb), 0.18);
+  height: 26px;
+  border: 1px solid var(--divider);
   border-radius: var(--radius-pill);
-  background: var(--toolbar-active);
-  color: var(--toolbar-active-text);
-  font-size: var(--fs-sm);
-  line-height: 1;
+  background: var(--hover-bg-subtle);
+  color: var(--text-primary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: 500;
   white-space: nowrap;
-  transition: filter var(--transition-fast);
+  transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 
 .pill:hover {
-  filter: brightness(1.12);
+  background: var(--hover-bg);
 }
 
 .pillAction {
   display: inline-flex;
   align-items: center;
-  padding: 4px 10px;
+  gap: 6px;
+  height: 100%;
+  padding: 0 10px;
   background: none;
   border: none;
+  border-radius: inherit;
   color: inherit;
   font: inherit;
   line-height: inherit;
   cursor: pointer;
+}
+
+.pillIcon {
+  display: inline-flex;
+  color: var(--text-muted);
+}
+
+.more {
+  height: 26px;
+  padding: 0 6px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.more:hover,
+.more[aria-expanded="true"] {
+  color: var(--text-primary);
+  background: var(--hover-bg);
+}
+
+/* Fixed above the "+N" button; PinnedPromptsBar computes left / top. */
+.overflowMenu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 220px;
+  max-width: 360px;
 }

@@ -42,9 +42,12 @@ import type {
   FileStatus,
   GitFileLayer,
 } from "../../types";
+import { useModelRegistry } from "./useModelRegistry";
+import { sessionTabModelLabel } from "./sessionTabModel";
 import { TabShell, type NavDirection, type TabDragProps, type TabShellBaseProps } from "./TabShell";
 import { useSessionTabActions } from "./useSessionTabActions";
 import { useTabContextMenu } from "./useTabContextMenu";
+import { NewChatMenu } from "./NewChatMenu";
 import styles from "./SessionTabs.module.css";
 
 // `NavEntry` and `buildWorkspaceTabNavEntries` are imported from
@@ -295,6 +298,15 @@ export function SessionTabs({ workspaceId }: Props) {
     [workspaceId, closeFileTab, setPendingClosePaths],
   );
 
+  // The "+" button opens the new-chat menu. MenuSurface returns focus to
+  // whatever had it on open; WebKit doesn't focus a clicked button, so the
+  // click focuses it first and the menu hands focus back to it on close.
+  const [newChatMenuOpen, setNewChatMenuOpen] = useState(false);
+  const addBtnRef = useRef<HTMLButtonElement | null>(null);
+  const closeNewChatMenu = useCallback(() => {
+    setNewChatMenuOpen(false);
+  }, []);
+
   const { creating, handleCreate, handleArchive, closeEntries } =
     useSessionTabActions({
       workspaceId,
@@ -504,16 +516,32 @@ export function SessionTabs({ workspaceId }: Props) {
         );
       })}
       <button
+        ref={addBtnRef}
         type="button"
-        className={styles.addBtn}
-        onClick={handleCreate}
+        className={`${styles.addBtn} ${newChatMenuOpen ? styles.addBtnOpen : ""}`}
+        onClick={(e) => {
+          e.currentTarget.focus();
+          setNewChatMenuOpen((open) => !open);
+        }}
         {...tooltipAttributes(t("session_new"), "global.new-tab", keybindings, isMac, "bottom")}
         aria-label={t("session_new")}
+        aria-haspopup="menu"
+        aria-expanded={newChatMenuOpen}
         aria-busy={creating}
         disabled={creating}
       >
         <Plus size={14} />
       </button>
+      {newChatMenuOpen && (
+        <NewChatMenu
+          workspaceId={workspaceId}
+          anchorRef={addBtnRef}
+          onClose={closeNewChatMenu}
+          onNewChat={(model) => {
+            void handleCreate(model);
+          }}
+        />
+      )}
       {contextMenu && contextMenuItems && contextMenuEntry?.kind === "file" && (
         <FilePathContextMenu
           workspaceId={workspaceId}
@@ -579,6 +607,10 @@ function SessionTab({ session, onRename, ...shell }: TabProps) {
   const loadWorkspaceClaudeFlags = useAppStore(
     (s) => s.loadWorkspaceClaudeFlags,
   );
+  const selectedModel = useAppStore((s) => s.selectedModel[session.id]);
+  const selectedProvider = useAppStore((s) => s.selectedModelProvider[session.id]);
+  const registry = useModelRegistry();
+  const modelLabel = sessionTabModelLabel(registry, selectedModel, selectedProvider);
 
   useEffect(() => {
     if (editing) {
@@ -651,8 +683,18 @@ function SessionTab({ session, onRename, ...shell }: TabProps) {
           maxLength={60}
         />
       ) : (
-        <span className={styles.name} title={session.name}>
+        <span
+          className={styles.name}
+          title={modelLabel ? `${session.name} · ${modelLabel}` : session.name}
+        >
           {session.name}
+        </span>
+      )}
+      {/* Supplementary: kept out of the tab's accessible name, which stays
+          the session name; the title above carries it for hover. */}
+      {modelLabel && !editing && (
+        <span className={styles.modelLabel} aria-hidden="true">
+          {modelLabel}
         </span>
       )}
     </TabShell>

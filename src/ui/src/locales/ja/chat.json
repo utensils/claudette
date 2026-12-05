@@ -229,5 +229,48 @@
   "agents_stopped": "{{count}} 件停止",
   "agents_queued": "{{count}} 件待機中",
   "task_progress_count": "{{completed}}/{{total}} タスク",
-  "tab_rename_failed": "名前の変更に失敗しました: {{error}}"
+  "tab_rename_failed": "名前の変更に失敗しました: {{error}}",
+
+  "header_totals_chats_other": "{{count}} 件のチャット",
+  "header_totals_tokens": "{{tokens}} トークン",
+
+  "new_chat_menu_aria": "新しいチャット",
+  "new_chat_filter_placeholder": "エージェント、プロンプト、起動先を絞り込む…",
+  "new_chat_filter_aria": "新しいチャットメニューを絞り込む",
+  "new_chat_open_group": "開く",
+  "new_chat_open_terminal": "ターミナル",
+  "new_chat_open_file": "ファイル",
+  "new_chat_open_editor": "{{app}}",
+  "new_chat_with": "新しいチャットを開始",
+  "new_chat_default_agent": "既定のエージェント",
+  "new_chat_default_suffix": "既定",
+  "new_chat_from_pinned": "ピン留めしたプロンプトから開始",
+  "new_chat_agent_settings": "エージェント設定…",
+  "new_chat_no_matches": "一致する項目はありません",
+
+  "tool_meta_lines_other": "{{count}} 行",
+
+  "pinned_prompts_group_aria": "ピン留めしたプロンプト",
+  "pinned_prompts_more_aria_other": "ほかに {{count}} 件のピン留めプロンプト",
+
+  "composer_stop": "停止",
+  "composer_queue": "キューに追加",
+  "composer_queue_tooltip": "エージェントの完了後に送るようキューに追加",
+  "composer_context_chip": "コンテキスト {{percent}}%",
+
+  "rail_tab_agents": "エージェント",
+  "rail_processes_title": "プロセス",
+  "rail_process_open": "ターミナルで開く",
+
+  "rail_changes_vs": "{{base}} との差分",
+  "rail_changes_commit": "コミット…",
+  "rail_changes_commit_title": "このチャットのエージェントに変更のコミットを依頼",
+  "rail_changes_commit_prompt": "現在の変更を分かりやすいコミットメッセージでコミットしてください。",
+  "rail_changes_review": "差分を確認",
+  "rail_changes_uncommitted": "未コミット",
+  "rail_changes_committed": "このブランチでコミット済み",
+
+  "files_filter_placeholder": "ファイルを絞り込む…",
+  "files_filter_aria": "名前またはパスでファイルを絞り込む",
+  "files_filter_no_matches": "一致するファイルはありません"
 }

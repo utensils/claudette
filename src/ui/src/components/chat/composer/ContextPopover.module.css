@@ -22,8 +22,6 @@
 .caption {
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--text-dim);
 }
 
@@ -123,8 +121,6 @@
   font-family: var(--font-mono);
   color: var(--text-dim);
   font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .footerValue {

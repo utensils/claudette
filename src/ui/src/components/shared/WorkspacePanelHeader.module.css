@@ -1,75 +1,99 @@
 /* Header chrome (drag-region, padding, traffic-light shift, no-select)
    lives in the shared `PanelHeader.module.css`. This file owns only the
-   workspace-specific breadcrumb styling: repo name, branch, base branch.
-   Keep it scoped to those concerns so future header consumers can compose
-   PanelHeader without inheriting branch typography they don't want. */
+   workspace-specific content: the title block (name over
+   `repo / branch › base`), the issue/PR link and the totals line.
 
-.branchInfo {
+   Height budget: PanelHeader pins `min-height: var(--workspace-header-h)`
+   (54px) with 10px vertical padding, leaving 34px. The two-line title
+   block is 18px + 16px = 34px, so the header (and the right sidebar's
+   row, which shares the token) stays aligned. Change both line heights
+   together with the token, never one alone. */
+
+.headerLeft {
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-size: 13px;
-  font-family: var(--font-mono);
+  gap: var(--space-3);
   min-width: 0;
 }
 
-.repoName {
-  font-weight: 600;
+.titleBlock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.title {
+  font-size: var(--type-title-size);
+  font-weight: var(--type-title-weight);
+  line-height: 18px;
   color: var(--text-primary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.branchSep {
-  color: var(--text-faint);
-}
-
-.branchIcon {
+.branchInfo {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
   color: var(--text-muted);
+}
+
+.repoName {
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.branchSep,
+.branchArrow {
+  color: var(--text-dim);
   flex-shrink: 0;
 }
 
 .branchName {
-  color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
-  flex: 1 1 auto;
-}
-
-.branchArrow {
-  color: var(--text-faint);
-  flex-shrink: 0;
+  flex: 0 1 auto;
 }
 
 .baseBranch {
-  color: var(--text-dim);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* "3 chats · 2.8M tok · $7.90" — numbers are mono, never coral. */
+.totals {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
   white-space: nowrap;
 }
 
-/* Breadcrumb wrapper: branch info + the optional issue/PR link pill. */
-.headerLeft {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
 /* "What is this workspace for" pill — the issue/PR it was created
-   against (issue #898). Accent-tinted, clickable to open the source. */
+   against (issue #898). Neutral: coral is reserved for running state. */
 .scmLink {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
   max-width: 320px;
+  height: 24px;
+  padding: 0 var(--space-2);
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--accent-primary);
-  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent-primary) 34%, transparent);
-  border-radius: 999px;
-  padding: 1px 8px;
+  font-size: var(--type-meta-size);
+  color: var(--text-primary);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   cursor: pointer;
   transition:
     background var(--transition-fast),
@@ -77,17 +101,24 @@
 }
 
 .scmLink:hover {
-  background: color-mix(in srgb, var(--accent-primary) 20%, transparent);
-  border-color: color-mix(in srgb, var(--accent-primary) 50%, transparent);
+  background: var(--hover-bg);
+}
+
+.scmLink:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 
 .scmLinkIcon {
   flex-shrink: 0;
+  color: var(--text-muted);
 }
 
 .scmLinkNumber {
   flex-shrink: 0;
-  font-weight: 600;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .scmLinkTitle {

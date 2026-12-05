@@ -14,6 +14,11 @@ import { relativizePath } from "../../hooks/toolSummary";
 import { getCachedHighlight, highlightCode } from "../../utils/highlight";
 import { HighlightedPlainText } from "./HighlightedPlainText";
 import styles from "./ChatPanel.module.css";
+import groupStyles from "./ToolCallGroup.module.css";
+import { AgentStatus } from "../ui/AgentStatus";
+import type { AgentStatusState } from "../../utils/agentStatusState";
+import { toolCallReadLines } from "./toolCallRowMeta";
+import { useTranslation } from "react-i18next";
 import { toolColor } from "./chatHelpers";
 import { CodeBlock } from "./CodeBlock";
 import { InlineEditSummary } from "./EditChangeSummary";
@@ -43,6 +48,9 @@ interface ToolActivityRowProps {
    *  header already shows the server name): drop the redundant
    *  `mcp__<server>__` prefix and display the bare tool name. */
   mcp?: boolean;
+  /** Set for rows of a grouped tool-call block: renders the row flat with
+   *  a meta column (Read line count) and this status glyph at its end. */
+  status?: AgentStatusState;
 }
 
 interface ToolDetails {
@@ -112,7 +120,9 @@ function GenericToolActivityRow({
   searchQuery,
   worktreePath,
   mcp,
+  status,
 }: ToolActivityRowProps) {
+  const { t } = useTranslation("chat");
   const expanded = useAppStore((s) => !!s.expandedToolUseIds[activity.toolUseId]);
   const toggleToolUseExpanded = useAppStore((s) => s.toggleToolUseExpanded);
   const extendedToolCallOutput = useAppStore((s) => s.extendedToolCallOutput);
@@ -124,6 +134,7 @@ function GenericToolActivityRow({
     [activity.toolName, activity.inputJson],
   );
   const summary = activitySummaryText(activity);
+  const readLines = status ? toolCallReadLines(activity) : null;
   // Inside an MCP container the server is already in the group header, so
   // show just the bare tool name (`search_datadog_dashboards`) instead of
   // the full `mcp__datadog__search_datadog_dashboards`.
@@ -186,8 +197,13 @@ function GenericToolActivityRow({
   const label = `${expanded ? "Collapse" : "Expand"} ${activity.toolName} input details`;
 
   return (
-    <div key={activity.toolUseId} className={styles.toolActivity}>
-      <div className={styles.toolHeader}>
+    <div
+      key={activity.toolUseId}
+      className={status ? `${styles.toolActivity} ${groupStyles.row}` : styles.toolActivity}
+    >
+      <div
+        className={status ? `${styles.toolHeader} ${groupStyles.rowHeader}` : styles.toolHeader}
+      >
         {extendedToolCallOutput && (
           <button
             type="button"
@@ -226,6 +242,16 @@ function GenericToolActivityRow({
               text={relativizePath(summary, worktreePath)}
               query={searchQuery}
             />
+          </span>
+        )}
+        {status && (
+          <span className={groupStyles.rowEnd}>
+            {readLines != null && (
+              <span className={groupStyles.rowMeta}>
+                {t("tool_meta_lines", { count: readLines })}
+              </span>
+            )}
+            <AgentStatus state={status} decorative={false} />
           </span>
         )}
       </div>

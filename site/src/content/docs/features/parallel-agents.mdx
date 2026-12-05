@@ -38,7 +38,20 @@ In **group-by-status** mode the same `⌘/Ctrl + 1` – `⌘/Ctrl + 9` shortcut 
 
 ### Empty-tabs view inside a workspace
 
-If you close every tab inside a workspace (chat sessions, diff tabs, file tabs), the workspace switches to a similar **No open tabs** card. Press `⌘/Ctrl + T` (or click the `+` in the tab strip) to open a fresh chat session — the workspace itself stays running, only its tabs were closed.
+If you close every tab inside a workspace (chat sessions, diff tabs, file tabs), the workspace switches to a similar **No open tabs** card. Press `⌘/Ctrl + T` to open a fresh chat session — the workspace itself stays running, only its tabs were closed.
+
+### The new chat menu
+
+The `+` at the end of the tab strip opens a menu:
+
+- **Open**: the terminal, a file (the command palette's file finder), or the workspace in your editor when one was detected.
+- **New chat with**: every enabled agent backend the model picker offers, your default first with its model and the `⌘/Ctrl + T` hint. Picking another backend starts the chat on that backend's default model.
+- **Start from a pinned prompt**: pinned prompts set to open their own chat.
+- **Agent settings…**: opens **Settings → Models**.
+
+Type to filter the menu. `Enter` runs the first match, so `+` then `Enter` still starts a plain chat with the default agent. Arrow keys move through the items and `Escape` closes the menu.
+
+Each chat tab shows the session's status glyph, its name and, once known, the model it uses.
 
 ### After creating a workspace
 

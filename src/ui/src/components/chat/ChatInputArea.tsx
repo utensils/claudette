@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, LoaderCircle, Mic, Plus, Send, Square, Terminal as TerminalIcon, X } from "lucide-react";
-import { VoiceMeter } from "./VoiceMeter";
+import { Plus, Terminal as TerminalIcon } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import { useEnvElapsedSeconds } from "../../hooks/useEnvElapsedSeconds";
 import {
@@ -19,6 +18,7 @@ import {
 import { tooltipWithHotkey } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import { ComposerAttachmentStrip } from "./composer/ComposerAttachmentStrip";
+import { ComposerSendControls } from "./composer/ComposerSendControls";
 import { ComposerToolbar } from "./composer/ComposerToolbar";
 import { ContextPopover } from "./composer/ContextPopover";
 import { SegmentedMeter } from "./composer/SegmentedMeter";
@@ -30,6 +30,7 @@ import {
 import { COMPOSER_MIN_HEIGHT, useComposerResize } from "./composer/useComposerResize";
 import { useComposerVoice } from "./composer/useComposerVoice";
 import { usePinnedPromptLaunch } from "./composer/usePinnedPromptLaunch";
+import { useComposerAppend } from "./composer/useComposerAppend";
 import { ResizeHandle } from "../layout/ResizeHandle";
 import { AttachMenu } from "./AttachMenu";
 import { FileMentionPicker, matchFiles } from "./FileMentionPicker";
@@ -221,13 +222,7 @@ export function ChatInputArea({
   // defaults active until the user customises one.
   const keybindings = useAppStore((s) => s.keybindings);
   const isMac = isMacHotkeyPlatform();
-  const {
-    voice,
-    voiceErrorOpensSettings,
-    voiceButtonLabel,
-    voiceButtonTooltip,
-    useDynamicMeter,
-  } = useComposerVoice({
+  const voiceState = useComposerVoice({
     textareaRef,
     cursorPos,
     setChatInput,
@@ -237,6 +232,7 @@ export function ChatInputArea({
     openSettings,
     t,
   });
+  const { voice } = voiceState;
   const sendButtonLabel = isRunning
     ? t("stop_agent")
     : composerMode === "shell"
@@ -333,6 +329,9 @@ export function ChatInputArea({
       });
     }
   }, [chatInputPrefill, setChatInputPrefill]);
+
+  // "Commit…" in the right rail adds to the draft instead of replacing it.
+  useComposerAppend(setChatInput, setComposerMode, textareaRef);
 
   const refreshSlashCommands = useCallback(() => {
     listSlashCommands(projectPath, selectedWorkspaceId)
@@ -827,95 +826,17 @@ export function ChatInputArea({
             onClick={() => setContextPopoverOpen((v) => !v)}
             suspended={workspaceEnvironmentPreparing}
           />
-          {voice.state === "recording" && (
-            <VoiceMeter
-              elapsedSeconds={voice.elapsedSeconds}
-              useDynamicMeter={useDynamicMeter}
-            />
-          )}
-          {voice.state === "starting" && (
-            <div className={styles.voiceStatusText} aria-live="polite">
-              <LoaderCircle
-                size={12}
-                className={styles.voiceStatusSpinner}
-                aria-hidden="true"
-              />
-              <span>{t("voice_starting")}</span>
-            </div>
-          )}
-          {voice.state === "transcribing" && (
-            <div className={styles.voiceStatusText} aria-live="polite">
-              <LoaderCircle
-                size={12}
-                className={styles.voiceStatusSpinner}
-                aria-hidden="true"
-              />
-              <span>
-                {voice.activeProvider?.name
-                  ? t("voice_transcribing_with", { provider: voice.activeProvider.name })
-                  : t("voice_transcribing")}
-              </span>
-            </div>
-          )}
-          {voice.state === "error" && voice.error && (
-            voiceErrorOpensSettings ? (
-              <button
-                type="button"
-                className={styles.voiceErrorBtn}
-                onClick={() => openSettings("plugins")}
-                title={voice.error}
-              >
-                <AlertCircle size={12} className={styles.voiceErrorIcon} aria-hidden="true" />
-                <span className={styles.voiceErrorText}>{voice.error}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={styles.voiceErrorBtn}
-                onClick={() => voice.cancel()}
-                title={`${voice.error ?? ""}\n\n${t("voice_error_dismiss_hint")}`}
-              >
-                <AlertCircle size={12} className={styles.voiceErrorIcon} aria-hidden="true" />
-                <span className={styles.voiceErrorText}>{voice.error}</span>
-              </button>
-            )
-          )}
-          <button
-            type="button"
-            className={`${styles.voiceBtn} ${voice.state === "recording" ? styles.voiceBtnRecording : ""} ${voice.state === "transcribing" || voice.state === "starting" ? styles.voiceBtnTranscribing : ""}`}
-            onClick={() => {
-              if (voice.state === "recording") voice.stop();
-              else if (
-                voice.state === "transcribing" ||
-                voice.state === "starting"
-              )
-                voice.cancel();
-              else void voice.start();
-            }}
-            disabled={isRunning || workspaceEnvironmentPreparing}
-            data-tooltip={voiceButtonTooltip}
-            aria-label={voiceButtonLabel}
-          >
-            {voice.state === "transcribing" ? (
-              <X size={16} />
-            ) : voice.state === "starting" ? (
-              <LoaderCircle size={16} className={styles.voiceStatusSpinner} />
-            ) : (
-              <Mic size={16} />
-            )}
-          </button>
-          <button
-            className={`${styles.sendBtn} ${isRunning ? styles.sendBtnStop : ""}`}
-            onClick={isRunning ? onStop : handleSend}
-            disabled={
-              workspaceEnvironmentPreparing ||
-              (!isRunning && !chatInput.trim() && pendingAttachments.length === 0)
-            }
-            data-tooltip={sendButtonTooltip}
-            aria-label={sendButtonLabel}
-          >
-            {isRunning ? <Square size={16} /> : <Send size={16} />}
-          </button>
+          <ComposerSendControls
+            voiceState={voiceState}
+            openVoiceSettings={() => openSettings("plugins")}
+            isRunning={isRunning}
+            workspaceEnvironmentPreparing={workspaceEnvironmentPreparing}
+            hasContent={!!chatInput.trim() || pendingAttachments.length > 0}
+            onSend={handleSend}
+            onStop={onStop}
+            sendButtonLabel={sendButtonLabel}
+            sendButtonTooltip={sendButtonTooltip}
+          />
           {contextPopoverOpen && !workspaceEnvironmentPreparing && (
             <ContextPopover
               sessionId={sessionId}

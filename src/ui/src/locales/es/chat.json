@@ -231,5 +231,51 @@
   "agents_stopped": "{{count}} detenidos",
   "agents_queued": "{{count}} en cola",
   "task_progress_count": "{{completed}}/{{total}} tareas",
-  "tab_rename_failed": "No se pudo renombrar: {{error}}"
+  "tab_rename_failed": "No se pudo renombrar: {{error}}",
+
+  "header_totals_chats_one": "{{count}} chat",
+  "header_totals_chats_other": "{{count}} chats",
+  "header_totals_tokens": "{{tokens}} tok",
+
+  "new_chat_menu_aria": "Nuevo chat",
+  "new_chat_filter_placeholder": "Filtrar agentes, prompts y accesos…",
+  "new_chat_filter_aria": "Filtrar el menú de nuevo chat",
+  "new_chat_open_group": "Abrir",
+  "new_chat_open_terminal": "Terminal",
+  "new_chat_open_file": "Archivo",
+  "new_chat_open_editor": "{{app}}",
+  "new_chat_with": "Nuevo chat con",
+  "new_chat_default_agent": "Agente predeterminado",
+  "new_chat_default_suffix": "predeterminado",
+  "new_chat_from_pinned": "Empezar con un prompt fijado",
+  "new_chat_agent_settings": "Ajustes de agentes…",
+  "new_chat_no_matches": "Sin coincidencias",
+
+  "tool_meta_lines_one": "{{count}} línea",
+  "tool_meta_lines_other": "{{count}} líneas",
+
+  "pinned_prompts_group_aria": "Prompts fijados",
+  "pinned_prompts_more_aria_one": "{{count}} prompt fijado más",
+  "pinned_prompts_more_aria_other": "{{count}} prompts fijados más",
+
+  "composer_stop": "Detener",
+  "composer_queue": "Poner en cola",
+  "composer_queue_tooltip": "Poner este mensaje en cola hasta que el agente termine",
+  "composer_context_chip": "{{percent}} % de contexto",
+
+  "rail_tab_agents": "Agentes",
+  "rail_processes_title": "Procesos",
+  "rail_process_open": "Abrir en la terminal",
+
+  "rail_changes_vs": "vs {{base}}",
+  "rail_changes_commit": "Confirmar…",
+  "rail_changes_commit_title": "Pedir al agente de este chat que confirme los cambios",
+  "rail_changes_commit_prompt": "Confirma los cambios actuales con un mensaje de commit claro.",
+  "rail_changes_review": "Revisar diff",
+  "rail_changes_uncommitted": "Sin confirmar",
+  "rail_changes_committed": "Confirmado en esta rama",
+
+  "files_filter_placeholder": "Filtrar archivos…",
+  "files_filter_aria": "Filtrar archivos por nombre o ruta",
+  "files_filter_no_matches": "No hay archivos coincidentes"
 }

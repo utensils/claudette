@@ -35,7 +35,7 @@ export function statusColor(status: FileStatus): string {
     return status === "Added"
       ? "var(--diff-added-text)"
       : status === "Modified"
-        ? "var(--tool-task)"
+        ? "var(--accent-warning)"
         : "var(--diff-removed-text)";
   }
   return "var(--diff-hunk-header)";

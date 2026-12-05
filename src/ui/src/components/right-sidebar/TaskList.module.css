@@ -36,7 +36,7 @@
   background: var(--chat-input-bg);
   border: 1px solid var(--divider);
   border-radius: 20px;
-  color: var(--accent-primary);
+  color: var(--text-primary);
   font-size: var(--caption-size);
   font-weight: 500;
   cursor: pointer;
@@ -47,7 +47,7 @@
 
 .jumpToCurrent:hover {
   background: var(--hover-bg);
-  border-color: var(--accent-primary);
+  border-color: var(--text-dim);
 }
 
 .empty {
@@ -72,7 +72,6 @@
   color: var(--text-dim);
   font-size: var(--caption-size);
   font-weight: 600;
-  text-transform: uppercase;
 }
 
 .sectionMeta {
@@ -285,23 +284,22 @@
   color: var(--text-dim);
 }
 
+/* Status glyph + muted label; the AgentStatus glyph carries the colour. */
 .agentStatus {
   flex: 0 0 auto;
-  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
   text-transform: none;
   font-size: var(--caption-size);
 }
-
-.agentStatus[data-status="running"] { color: var(--accent-primary); }
-.agentStatus[data-status="needs_approval"] { color: var(--tool-task); }
-.agentStatus[data-status="failed"] { color: var(--accent-error); }
-.agentStatus[data-status="completed"] { color: var(--accent-success); }
 
 .linkedSession {
   display: block;
   border: 0;
   background: transparent;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   font: inherit;
   cursor: pointer;
   padding: 3px 0;

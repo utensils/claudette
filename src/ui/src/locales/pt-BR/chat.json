@@ -231,5 +231,51 @@
   "agents_stopped": "{{count}} parados",
   "agents_queued": "{{count}} na fila",
   "task_progress_count": "{{completed}}/{{total}} tarefas",
-  "tab_rename_failed": "Falha ao renomear: {{error}}"
+  "tab_rename_failed": "Falha ao renomear: {{error}}",
+
+  "header_totals_chats_one": "{{count}} chat",
+  "header_totals_chats_other": "{{count}} chats",
+  "header_totals_tokens": "{{tokens}} tok",
+
+  "new_chat_menu_aria": "Novo chat",
+  "new_chat_filter_placeholder": "Filtrar agentes, prompts e atalhos…",
+  "new_chat_filter_aria": "Filtrar o menu de novo chat",
+  "new_chat_open_group": "Abrir",
+  "new_chat_open_terminal": "Terminal",
+  "new_chat_open_file": "Arquivo",
+  "new_chat_open_editor": "{{app}}",
+  "new_chat_with": "Novo chat com",
+  "new_chat_default_agent": "Agente padrão",
+  "new_chat_default_suffix": "padrão",
+  "new_chat_from_pinned": "Começar com um prompt fixado",
+  "new_chat_agent_settings": "Configurações de agentes…",
+  "new_chat_no_matches": "Nada encontrado",
+
+  "tool_meta_lines_one": "{{count}} linha",
+  "tool_meta_lines_other": "{{count}} linhas",
+
+  "pinned_prompts_group_aria": "Prompts fixados",
+  "pinned_prompts_more_aria_one": "Mais {{count}} prompt fixado",
+  "pinned_prompts_more_aria_other": "Mais {{count}} prompts fixados",
+
+  "composer_stop": "Parar",
+  "composer_queue": "Enfileirar",
+  "composer_queue_tooltip": "Enfileirar esta mensagem para quando o agente terminar",
+  "composer_context_chip": "{{percent}}% de contexto",
+
+  "rail_tab_agents": "Agentes",
+  "rail_processes_title": "Processos",
+  "rail_process_open": "Abrir no terminal",
+
+  "rail_changes_vs": "vs {{base}}",
+  "rail_changes_commit": "Fazer commit…",
+  "rail_changes_commit_title": "Pedir ao agente deste chat para fazer commit das alterações",
+  "rail_changes_commit_prompt": "Faça commit das alterações atuais com uma mensagem de commit clara.",
+  "rail_changes_review": "Revisar diff",
+  "rail_changes_uncommitted": "Sem commit",
+  "rail_changes_committed": "Commits neste branch",
+
+  "files_filter_placeholder": "Filtrar arquivos…",
+  "files_filter_aria": "Filtrar arquivos por nome ou caminho",
+  "files_filter_no_matches": "Nenhum arquivo correspondente"
 }

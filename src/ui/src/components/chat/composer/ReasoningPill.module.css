@@ -2,31 +2,37 @@
   position: relative;
 }
 
+/* Split pill matching the shared ToggleChip look (components/ui):
+ * hairline outline, selected wash with accent text when thinking is on,
+ * caption type. */
 .pill {
   display: inline-flex;
   align-items: center;
-  border: 1px solid transparent;
+  height: 28px;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
   background: transparent;
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 
 .pillActive {
-  background: var(--toolbar-active);
-  border-color: rgba(var(--accent-primary-rgb), 0.28);
+  background: var(--selected-bg);
+  border-color: transparent;
 }
 
 .segment {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
+  height: 100%;
+  padding: 0 10px;
   border: none;
   border-radius: 0;
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: var(--fs-base);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-caption-weight);
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -35,7 +41,7 @@
 }
 
 .pillActive .segment {
-  color: var(--toolbar-active-text);
+  color: var(--accent-text);
 }
 
 .segment:hover:not(:disabled) {
@@ -43,7 +49,8 @@
 }
 
 .pillActive .segment:hover:not(:disabled) {
-  filter: brightness(1.15);
+  color: var(--accent-text);
+  background: var(--hover-bg);
 }
 
 .segment:disabled {
@@ -90,7 +97,7 @@
 .divider {
   width: 1px;
   height: 12px;
-  background: rgba(var(--accent-primary-rgb), 0.3);
+  background: var(--border-subtle);
   align-self: center;
   flex-shrink: 0;
 }
@@ -142,8 +149,6 @@
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   user-select: none;
 }
 
@@ -176,7 +181,7 @@
 
 .menuItemActive {
   background: var(--selected-bg);
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .menuItemActive:hover {

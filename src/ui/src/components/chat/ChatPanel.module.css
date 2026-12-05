@@ -575,67 +575,15 @@
   gap: 0;
 }
 
-.turnSummary {
-  border: 1px solid var(--divider);
-  border-radius: 6px;
-  margin: 4px 0;
-  transition: border-color var(--transition-fast);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-.turnSummary:hover {
-  border-color: var(--text-faint);
-}
-
-.turnHeader {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  background: transparent;
-  font-size: 12px;
-  transition: background var(--transition-fast);
-}
-
-.turnHeader[role="button"] {
-  cursor: pointer;
-}
-
-.turnSummary:hover > .turnHeader {
-  background: var(--hover-bg-subtle);
-}
-
-.turnLabel {
-  color: var(--text-dim);
-  font-weight: 500;
-  font-size: 12px;
-}
+/* The grouped tool-call block (.turnSummary, .turnHeader, .turnLabel,
+   .turnActivities) lives in ToolCallGroup.module.css. */
 
 /* Plug2 marker on an MCP tool group header — sits between the chevron and
-   the server-name label. Accent-colored to read as a first-class transcript
-   element alongside the skill-activation marker. */
+   the server-name label. Neutral: coral is reserved for running state and
+   the primary action. */
 .mcpGroupIcon {
   flex-shrink: 0;
-  color: var(--accent-primary);
-}
-
-.turnActivities {
-  border-top: 1px solid var(--divider);
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.turnActivities .toolActivity {
-  border: none;
-  border-radius: 0;
-}
-
-.turnActivities .toolHeader {
-  padding: 2px 8px;
-  cursor: default;
+  color: var(--text-muted);
 }
 
 .turnSummaryWrapper {
@@ -645,7 +593,7 @@
   margin: 4px 0;
 }
 
-.turnSummaryWrapper > .turnSummary {
+.turnSummaryWrapper > [data-tool-group] {
   margin: 0;
 }
 
@@ -1879,182 +1827,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ultrathinkCharAnimated {
-    animation: none;
-  }
-}
-
-.sendBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent-primary);
-  border: none;
-  color: var(--app-bg);
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--transition-fast);
-  box-shadow: 0 2px 8px rgba(var(--accent-primary-rgb), 0.35);
-}
-
-.sendBtn:hover:not(:disabled) {
-  background: var(--accent-dim);
-}
-
-.sendBtn:active:not(:disabled) {
-  filter: brightness(0.95);
-}
-
-.sendBtn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-  filter: saturate(0.5);
-}
-
-.sendBtnStop {
-  background: var(--hover-bg-subtle);
-  border: 1px solid var(--divider);
-  color: var(--text-muted);
-  box-shadow: none;
-}
-
-.sendBtnStop:hover:not(:disabled) {
-  background: var(--hover-bg);
-  border-color: var(--text-dim);
-  color: var(--text-primary);
-  filter: none;
-}
-
-.sendBtnStop:active:not(:disabled) {
-  filter: brightness(0.95);
-}
-
-.voiceBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--divider);
-  background: var(--hover-bg-subtle);
-  color: var(--text-muted);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
-}
-
-.voiceBtn:hover:not(:disabled) {
-  background: var(--hover-bg);
-  border-color: rgba(var(--accent-primary-rgb), 0.45);
-  color: var(--text-primary);
-}
-
-.voiceBtn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.voiceBtnRecording {
-  background: rgba(var(--accent-primary-rgb), 0.14);
-  border-color: rgba(var(--accent-primary-rgb), 0.55);
-  color: var(--accent-primary);
-}
-
-.voiceBtnTranscribing {
-  background: var(--panel-bg);
-  border-color: var(--status-running);
-  color: var(--text-primary);
-}
-
-.voiceRecordingStatus,
-.voiceStatusText,
-.voiceErrorBtn {
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--divider);
-  background: var(--hover-bg-subtle);
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  white-space: nowrap;
-}
-
-.voiceStatusText {
-  max-width: min(300px, 38vw);
-}
-
-.voiceStatusText span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.voiceStatusSpinner {
-  flex-shrink: 0;
-  animation: voice-spin 0.9s linear infinite;
-}
-
-.voiceErrorBtn {
-  cursor: pointer;
-  color: var(--status-stopped);
-  background: color-mix(in srgb, var(--status-stopped) 8%, transparent);
-  border-color: var(--status-stopped);
-  max-width: min(280px, 32vw);
-  font-size: var(--fs-xs);
-  animation: voice-error-fade-in 180ms ease-out;
-}
-
-.voiceErrorBtn:hover {
-  background: color-mix(in srgb, var(--status-stopped) 14%, transparent);
-}
-
-.voiceErrorIcon {
-  flex-shrink: 0;
-}
-
-.voiceErrorText {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-@keyframes voice-error-fade-in {
-  from { opacity: 0; transform: translateY(-2px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-.voiceWaveform {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  width: 16px;
-  height: 14px;
-}
-
-.voiceWaveform span {
-  display: block;
-  width: 3px;
-  min-height: 4px;
-  border-radius: 2px;
-  background: var(--accent-primary);
-}
-
-@keyframes voice-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .voiceStatusSpinner {
     animation: none;
   }
 }

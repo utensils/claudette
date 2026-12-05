@@ -163,7 +163,7 @@
 /* Mid-turn "queued enable" visual state — Radio icon stays (no spinner —
  * pending ≠ enabling), accent-primary tint and reduced opacity signal
  * "armed but not yet active." Mirrors the language of `.queuedLabel` in
- * ChatPanel.module.css: a small uppercase chip in the meta column. */
+ * ChatPanel.module.css: a small sentence-case chip in the meta column. */
 .remoteGroupPending {
   color: var(--accent-primary);
 }
@@ -173,10 +173,8 @@
 }
 
 .remoteGroupPending .itemMeta {
-  text-transform: uppercase;
   font-size: var(--fs-xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
 }
 
 .remoteGroupActive .itemMeta,
