@@ -27,6 +27,7 @@ import { useAppStore } from "../../../stores/useAppStore";
 import { formatBackendError } from "../backendSettingsErrors";
 import { planAlternativeBackendDisableCleanup } from "../alternativeBackendCleanup";
 import { SearchableSelect } from "../SearchableSelect";
+import { normalizeDefaultsForModel } from "../defaultModelNormalization";
 import {
   LEGACY_CODEX_BACKEND,
   LEGACY_NATIVE_CODEX_BACKEND,
@@ -195,25 +196,18 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
     setDefaultAgentBackendId(nextBackend);
     await saveSetting("default_model", model);
     await saveSetting("default_agent_backend", nextBackend);
-    // Normalize fast mode when model changes
-    if (defaultFastMode && !(match?.supportsFastMode ?? isFastSupported(model))) {
-      setDefaultFastMode(false);
-      await saveSetting("default_fast_mode", "false");
+    // Keep effort and fast mode valid for the new model.
+    const next = normalizeDefaultsForModel(model, match, {
+      effort: defaultEffort,
+      fastMode: defaultFastMode,
+    });
+    if (next.fastMode !== defaultFastMode) {
+      setDefaultFastMode(next.fastMode);
+      await saveSetting("default_fast_mode", String(next.fastMode));
     }
-    // Normalize effort when model changes
-    if (!(match?.supportsEffort ?? isEffortSupported(model))) {
-      setDefaultEffort("auto");
-      await saveSetting("default_effort", "auto");
-    } else {
-      const normalized = normalizeReasoningLevel(
-        defaultEffort,
-        model,
-        reasoningVariantForModel(match),
-      );
-      if (normalized !== defaultEffort) {
-        setDefaultEffort(normalized);
-        await saveSetting("default_effort", normalized);
-      }
+    if (next.effort !== defaultEffort) {
+      setDefaultEffort(next.effort);
+      await saveSetting("default_effort", next.effort);
     }
   };
 
@@ -427,6 +421,12 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
             ? t("nav_models_providers")
             : t("models_title")}
       </h2>
+      {part === "providers" && (
+        <p className={styles.sectionDescription}>
+          {t("models_providers_defaults_note", { defaults: t("nav_new_chat_defaults") })}
+        </p>
+      )}
+
       {part === "defaults" && (
         <p className={styles.sectionDescription}>{t("new_chat_defaults_desc")}</p>
       )}
@@ -464,13 +464,15 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
               description={t("models_default_model_desc")}
               modified={
                 isKeyModified("default_model", defaultModel) ||
-                isKeyModified("default_agent_backend", defaultBackend)
+                isKeyModified("default_agent_backend", defaultBackend) ||
+                isKeyModified("default_thinking", String(defaultThinking))
               }
-              onReset={() =>
+              onReset={() => {
                 void handleModelChange(
                   `${defaultOf("default_agent_backend")}/${defaultOf("default_model")}`,
-                )
-              }
+                );
+                if (defaultThinking) void handleThinkingChange(defaultOf("default_thinking"));
+              }}
             >
               <div className={styles.inlineControl}>
                 <div className={styles.defaultModelPickerWrapper}>
@@ -627,6 +629,10 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
                 ? "models_alternative_backends_desc"
                 : "models_alternative_backends_unavailable_desc",
             )}
+            modified={isKeyModified("alternative_backends_enabled", String(alternativeBackendsEnabled))}
+            onReset={() => {
+              if (alternativeBackendsEnabled) void handleAlternativeBackendsToggle();
+            }}
           >
             <SettingToggle
               checked={alternativeBackendsEnabled}
@@ -642,6 +648,10 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
             description={t(
               alternativeBackendsAvailable ? "models_codex_desc" : "models_codex_unavailable_desc",
             )}
+            modified={isKeyModified("codex_enabled", String(codexEnabled))}
+            onReset={() => {
+              if (codexEnabled) void handleCodexToggle();
+            }}
           >
             <SettingToggle
               checked={codexEnabled}

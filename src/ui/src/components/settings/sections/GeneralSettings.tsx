@@ -263,6 +263,8 @@ export function GeneralSettings() {
           description={
             channelLocked ? t("general_channel_locked") : t("general_channel_nightly_hint")
           }
+          modified={isKeyModified("update_channel", updateChannel)}
+          onReset={channelLocked ? undefined : () => void handleUpdateChannelChange("stable")}
         >
           <select
             className={styles.select}

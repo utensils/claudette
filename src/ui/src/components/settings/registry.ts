@@ -197,6 +197,8 @@ export interface SettingDef {
 /** Side effects a reset needs beyond writing the app-setting keys. */
 export interface ResetEffects {
   setDefaultAgentBackendId(id: string): void;
+  /** Keep default effort and fast mode valid after the default model changed. */
+  normalizeDefaultsForModel(model: string, backendId: string): Promise<void>;
   setClaudetteTerminalEnabled(enabled: boolean): void;
   setUiFontSize(size: number): void;
   setTerminalFontSize(size: number): void;
@@ -226,7 +228,11 @@ export const SETTINGS: readonly SettingDef[] = [
       { key: "default_model", default: "opus" },
       { key: "default_agent_backend", default: "anthropic" },
     ],
-    afterReset: (fx) => fx.setDefaultAgentBackendId("anthropic"),
+    afterReset: async (fx) => {
+      fx.setDefaultAgentBackendId("anthropic");
+      // Same effort / fast mode normalisation the picker applies.
+      await fx.normalizeDefaultsForModel("opus", "anthropic");
+    },
   },
   {
     id: "default-effort",

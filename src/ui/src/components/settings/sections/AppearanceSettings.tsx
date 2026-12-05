@@ -15,7 +15,7 @@ import {
 import type { ThemeDefinition } from "../../../types/theme";
 import { FontSelect } from "../FontSelect";
 import { SettingRow, SettingToggle } from "../SettingRow";
-import { defaultBool, isKeyModified } from "../registry";
+import { defaultBool, defaultOf, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
 
 export function AppearanceSettings() {
@@ -348,44 +348,65 @@ export function AppearanceSettings() {
 
       {error && <div className={styles.error}>{error}</div>}
 
-      <div className={styles.settingRow} data-setting-id="color-theme">
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("appearance_follow_system")}</div>
-          <div className={styles.settingDescription}>
-            {t("appearance_follow_system_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={isFollowSystem}
-            aria-label={t("appearance_follow_system_aria")}
-            data-checked={isFollowSystem}
-            onClick={handleFollowSystemToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+      <SettingRow
+        id="color-theme"
+        label={t("appearance_follow_system")}
+        description={t("appearance_follow_system_desc")}
+        modified={isKeyModified("theme_mode", themeMode)}
+        onReset={() => void handleModeChange("dark")}
+      >
+        <SettingToggle
+          checked={isFollowSystem}
+          label={t("appearance_follow_system_aria")}
+          onChange={() => void handleFollowSystemToggle()}
+        />
+      </SettingRow>
 
       {themeMode !== "system" ? (
-        <div className={styles.settingRow}>
-          <div className={styles.settingInfo}>
-            <div className={styles.settingLabel}>{t("appearance_color_theme")}</div>
-            <div className={styles.settingDescription}>
-              {t("appearance_color_theme_desc")}
-            </div>
-          </div>
-          <div className={styles.settingControl}>
+        <SettingRow
+          id={themeMode === "dark" ? "dark-theme" : "light-theme"}
+          label={t("appearance_color_theme")}
+          description={t("appearance_color_theme_desc")}
+          modified={
+            themeMode === "dark"
+              ? isKeyModified("theme_dark", themeDark)
+              : isKeyModified("theme_light", themeLight)
+          }
+          onReset={() =>
+            void (themeMode === "dark"
+              ? handleDarkThemeChange(defaultOf("theme_dark"))
+              : handleLightThemeChange(defaultOf("theme_light")))
+          }
+        >
+          <select
+            className={styles.select}
+            value={themeMode === "dark" ? themeDark : themeLight}
+            onChange={(e) =>
+              themeMode === "dark"
+                ? handleDarkThemeChange(e.target.value)
+                : handleLightThemeChange(e.target.value)
+            }
+          >
+            {availableThemes.map((theme) => (
+              <option key={theme.id} value={theme.id}>
+                {theme.name}
+              </option>
+            ))}
+          </select>
+        </SettingRow>
+      ) : (
+        <>
+          <SettingRow
+            id="dark-theme"
+            label={t("appearance_dark_theme")}
+            description={t("appearance_color_theme_desc")}
+            modified={isKeyModified("theme_dark", themeDark)}
+            onReset={() => void handleDarkThemeChange(defaultOf("theme_dark"))}
+          >
             <select
               className={styles.select}
-              value={themeMode === "dark" ? themeDark : themeLight}
-              onChange={(e) =>
-                themeMode === "dark"
-                  ? handleDarkThemeChange(e.target.value)
-                  : handleLightThemeChange(e.target.value)
-              }
+              value={themeDark}
+              onChange={(e) => handleDarkThemeChange(e.target.value)}
             >
               {availableThemes.map((theme) => (
                 <option key={theme.id} value={theme.id}>
@@ -393,49 +414,25 @@ export function AppearanceSettings() {
                 </option>
               ))}
             </select>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div className={styles.settingRow} data-setting-id="dark-theme">
-            <div className={styles.settingInfo}>
-              <div className={styles.settingLabel}>{t("appearance_dark_theme")}</div>
-              <div className={styles.settingDescription}>
-                {t("appearance_color_theme_desc")}
-              </div>
-            </div>
-            <div className={styles.settingControl}>
-              <select
-                className={styles.select}
-                value={themeDark}
-                onChange={(e) => handleDarkThemeChange(e.target.value)}
-              >
-                {availableThemes.map((theme) => (
-                  <option key={theme.id} value={theme.id}>
-                    {theme.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <div className={styles.settingRow} data-setting-id="light-theme">
-            <div className={styles.settingInfo}>
-              <div className={styles.settingLabel}>{t("appearance_light_theme")}</div>
-            </div>
-            <div className={styles.settingControl}>
-              <select
-                className={styles.select}
-                value={themeLight}
-                onChange={(e) => handleLightThemeChange(e.target.value)}
-              >
-                {availableThemes.map((theme) => (
-                  <option key={theme.id} value={theme.id}>
-                    {theme.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+          </SettingRow>
+          <SettingRow
+            id="light-theme"
+            label={t("appearance_light_theme")}
+            modified={isKeyModified("theme_light", themeLight)}
+            onReset={() => void handleLightThemeChange(defaultOf("theme_light"))}
+          >
+            <select
+              className={styles.select}
+              value={themeLight}
+              onChange={(e) => handleLightThemeChange(e.target.value)}
+            >
+              {availableThemes.map((theme) => (
+                <option key={theme.id} value={theme.id}>
+                  {theme.name}
+                </option>
+              ))}
+            </select>
+          </SettingRow>
         </>
       )}
 
@@ -531,22 +528,20 @@ export function AppearanceSettings() {
         />
       </SettingRow>
 
-      <div className={styles.settingRow} data-setting-id="interface-font">
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("appearance_interface_font")}</div>
-          <div className={styles.settingDescription}>
-            {t("appearance_interface_font_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <FontSelect
-            options={sansFontOptions}
-            value={showCustomSans ? customSans : fontFamilySans}
-            isCustom={showCustomSans}
-            onChange={handleSansChange}
-          />
-        </div>
-      </div>
+      <SettingRow
+        id="interface-font"
+        label={t("appearance_interface_font")}
+        description={t("appearance_interface_font_desc")}
+        modified={isKeyModified("font_family_sans", fontFamilySans)}
+        onReset={() => void applyFontFamily("font_family_sans", "")}
+      >
+        <FontSelect
+          options={sansFontOptions}
+          value={showCustomSans ? customSans : fontFamilySans}
+          isCustom={showCustomSans}
+          onChange={handleSansChange}
+        />
+      </SettingRow>
       {showCustomSans && (
         <div className={styles.settingRow}>
           <div className={styles.settingInfo}>
@@ -568,23 +563,21 @@ export function AppearanceSettings() {
         </div>
       )}
 
-      <div className={styles.settingRow} data-setting-id="monospace-font">
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("appearance_monospace_font")}</div>
-          <div className={styles.settingDescription}>
-            {t("appearance_monospace_font_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <FontSelect
-            options={monoFontOptions}
-            value={showCustomMono ? customMono : fontFamilyMono}
-            isCustom={showCustomMono}
-            onChange={handleMonoChange}
-            kind="mono"
-          />
-        </div>
-      </div>
+      <SettingRow
+        id="monospace-font"
+        label={t("appearance_monospace_font")}
+        description={t("appearance_monospace_font_desc")}
+        modified={isKeyModified("font_family_mono", fontFamilyMono)}
+        onReset={() => void applyFontFamily("font_family_mono", "")}
+      >
+        <FontSelect
+          options={monoFontOptions}
+          value={showCustomMono ? customMono : fontFamilyMono}
+          isCustom={showCustomMono}
+          onChange={handleMonoChange}
+          kind="mono"
+        />
+      </SettingRow>
       {showCustomMono && (
         <div className={styles.settingRow}>
           <div className={styles.settingInfo}>

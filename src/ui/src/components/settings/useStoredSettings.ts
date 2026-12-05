@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import i18n from "../../i18n";
-import { listAppSettingsWithPrefix, setAppSetting } from "../../services/tauri";
+import { getAppSetting, listAppSettingsWithPrefix, setAppSetting } from "../../services/tauri";
+import { normalizeDefaultsForModel } from "./defaultModelNormalization";
 import { useAppStore } from "../../stores/useAppStore";
 import { applyUserFonts } from "../../utils/theme";
 import {
@@ -69,6 +70,15 @@ export function buildResetEffects(): ResetEffects {
   const s = useAppStore.getState();
   return {
     setDefaultAgentBackendId: s.setDefaultAgentBackendId,
+    normalizeDefaultsForModel: async (model) => {
+      // The reset target is a curated Claude model, so the capability tables
+      // answer without a registry lookup.
+      const [effort, fast] = await Promise.all([getAppSetting("default_effort"), getAppSetting("default_fast_mode")]);
+      const current = { effort: effort || "auto", fastMode: fast === "true" };
+      const next = normalizeDefaultsForModel(model, undefined, current);
+      if (next.effort !== current.effort) await setAppSetting("default_effort", next.effort);
+      if (next.fastMode !== current.fastMode) await setAppSetting("default_fast_mode", String(next.fastMode));
+    },
     setClaudetteTerminalEnabled: s.setClaudetteTerminalEnabled,
     setUiFontSize: (size) => {
       const state = useAppStore.getState();

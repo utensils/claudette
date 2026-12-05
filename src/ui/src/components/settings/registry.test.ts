@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import en from "../../locales/en/settings.json";
 import { useAppStore } from "../../stores/useAppStore";
+import { DEFAULT_LIGHT_THEME_ID, DEFAULT_THEME_ID } from "../../styles/themes";
 import { TERMINAL_FONT_SIZE_DEFAULT, UI_FONT_SIZE_DEFAULT } from "../../utils/fontSettings";
 import {
   REGISTRY_KEYS,
@@ -51,6 +52,7 @@ const LEGACY_SECTION_IDS = [
 function effects(): ResetEffects {
   return {
     setDefaultAgentBackendId: vi.fn(),
+    normalizeDefaultsForModel: vi.fn(() => Promise.resolve()),
     setClaudetteTerminalEnabled: vi.fn(),
     setUiFontSize: vi.fn(),
     setTerminalFontSize: vi.fn(),
@@ -253,6 +255,23 @@ describe("registry defaults match the sections", () => {
     expect(defaultOf("git_delete_branch_on_archive")).toBe("false");
     expect(defaultOf("ci_auto_fix_enabled")).toBe("false");
     expect(defaultOf("ci_auto_fix_cooldown_seconds")).toBe("300");
+  });
+
+  it("theme (settings slice and DEFAULT_THEME_ID)", () => {
+    expect(defaultOf("theme_mode")).toBe(store().themeMode);
+    expect(defaultOf("theme_dark")).toBe(DEFAULT_THEME_ID);
+    expect(defaultOf("theme_dark")).toBe(store().themeDark);
+    expect(defaultOf("theme_light")).toBe(DEFAULT_LIGHT_THEME_ID);
+    expect(defaultOf("theme_light")).toBe(store().themeLight);
+  });
+
+  it("update channel, project view, providers and default thinking", () => {
+    expect(defaultOf("update_channel")).toBe(store().updateChannel);
+    expect(defaultOf("project_view_issues_prs_enabled")).toBe(String(store().projectViewIssuesPrsEnabled));
+    expect(defaultOf("codex_enabled")).toBe(String(store().codexEnabled));
+    expect(defaultOf("alternative_backends_enabled")).toBe(String(store().alternativeBackendsEnabled));
+    // ModelSettings starts `defaultThinking` as false until the stored value loads.
+    expect(defaultOf("default_thinking")).toBe("false");
   });
 
   it("storage (StorageSettings retention, mirrors DEFAULT_CHECKPOINT_RETENTION_COUNT in src/snapshot.rs)", () => {
