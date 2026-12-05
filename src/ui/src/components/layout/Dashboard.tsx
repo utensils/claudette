@@ -253,7 +253,11 @@ export function Dashboard() {
   );
 
   if (scopedRepo) {
-    const scopedRunning = scopedEntries.filter((e) => e.status === "running").length;
+    // Busy counts as running even when the workspace also needs you, the
+    // same rule as the global header's count.
+    const scopedRunning = activeWorkspaces.filter(
+      (ws) => ws.repository_id === scopedRepo.id && isAgentBusy(ws.agent_status),
+    ).length;
     const costTitle = td("card_cost_title", { range: td(rangeProseKey(range)) });
     return (
       <div className={styles.dashboard}>
