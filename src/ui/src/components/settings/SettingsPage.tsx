@@ -188,6 +188,14 @@ export function SettingsPage() {
   const [query, setQuery] = useState("");
   const [modifiedOnly, setModifiedOnly] = useState(false);
   const [scope, setScope] = useState<SettingsScope>("all");
+  // Any section change (nav click, /config, a search hit) leaves search mode,
+  // so the nav never appears dead while results are still on screen.
+  const [seenSection, setSeenSection] = useState(settingsSection);
+  if (seenSection !== settingsSection) {
+    setSeenSection(settingsSection);
+    setQuery("");
+    setModifiedOnly(false);
+  }
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const clearHighlight = useCallback(() => setHighlightId(null), []);
   useRowHighlight(highlightId, clearHighlight);

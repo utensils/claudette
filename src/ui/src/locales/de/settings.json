@@ -795,5 +795,9 @@
   "pinned_prompts_unsaved_draft": "Not saved yet. It is created once it has a name and a prompt body.",
   "pinned_prompts_copy_suffix": "{{name}} copy",
   "pinned_prompts_drag": "Drag to reorder {{name}}",
-  "pinned_prompts_draft_row": "New prompt"
+  "pinned_prompts_draft_row": "New prompt",
+
+  "search_results_count_one": "{{count}} setting in {{sections}} section",
+  "search_results_count_other": "{{count}} settings in {{sections}} sections",
+  "models_providers_defaults_note": "Defaults for new chats (model, effort, plan mode) are under {{defaults}}."
 }

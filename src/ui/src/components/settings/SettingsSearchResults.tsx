@@ -52,7 +52,10 @@ export function SettingsSearchResults({
                 onClick={() => onOpen(group.sectionId, row.def.id)}
               >
                 <span className={styles.text}>
-                  <span className={styles.label}>{row.label}</span>
+                  <span className={styles.label}>
+                    {row.label}
+                    {row.modified && <span className={styles.tag}>{t("row_modified")}</span>}
+                  </span>
                   {row.description && <span className={styles.description}>{row.description}</span>}
                 </span>
                 <span className={styles.value}>{row.value}</span>

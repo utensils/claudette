@@ -49,17 +49,6 @@
   display: none;
 }
 
-.hint {
-  position: absolute;
-  right: 10px;
-  top: 8px;
-  font-family: var(--font-mono);
-  font-size: var(--type-meta-size);
-  line-height: var(--type-meta-lh);
-  color: var(--text-muted);
-  pointer-events: none;
-}
-
 .mono {
   font-family: var(--font-mono);
 }

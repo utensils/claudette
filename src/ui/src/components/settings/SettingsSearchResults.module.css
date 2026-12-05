@@ -74,6 +74,17 @@
   font-weight: var(--type-body-strong-weight);
 }
 
+.tag {
+  margin-left: var(--space-2);
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--hover-bg);
+  color: var(--text-muted);
+  font-size: var(--type-micro-size);
+  line-height: 14px;
+  font-weight: 500;
+}
+
 .description {
   color: var(--text-muted);
 }

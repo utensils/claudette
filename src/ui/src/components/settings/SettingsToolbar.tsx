@@ -13,7 +13,7 @@ interface SettingsToolbarProps {
   onModifiedOnlyChange: (next: boolean) => void;
   modifiedTotal: number;
   /** Present only on sections with per-repository storage (decision D1). */
-  /** Focus the field when Settings opens (the hint advertises the shortcut). */
+  /** Focus the field when Settings opens. */
   autoFocusSearch?: boolean;
   scope?: {
     value: SettingsScope;
@@ -21,8 +21,6 @@ interface SettingsToolbarProps {
     repoName: string;
   };
 }
-
-const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform ?? "");
 
 /** Search field, modified filter and (where it applies) the repository scope. */
 export function SettingsToolbar({
@@ -65,9 +63,6 @@ export function SettingsToolbar({
           autoComplete="off"
           spellCheck={false}
         />
-        <span className={styles.hint} aria-hidden="true">
-          {isMac ? "⌘ ," : "Ctrl ,"}
-        </span>
       </div>
       {scope && (
         <SegmentedControl<SettingsScope>

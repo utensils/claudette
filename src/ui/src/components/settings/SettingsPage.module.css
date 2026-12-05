@@ -3,6 +3,13 @@
   margin: 0 auto;
 }
 
+/* A search hit flashes its row, whatever component renders it. */
+.page :global([data-setting-id][data-highlight="true"]),
+.pageWide :global([data-setting-id][data-highlight="true"]) {
+  background: var(--selected-bg);
+  border-radius: var(--radius-md);
+}
+
 .pageWide {
   max-width: 1040px;
   margin: 0 auto;
