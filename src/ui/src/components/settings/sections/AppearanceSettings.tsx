@@ -7,12 +7,15 @@ import {
   UI_FONT_SIZE_MIN,
   UI_FONT_SIZE_MAX,
   UI_FONT_SIZE_DEFAULT,
+  TERMINAL_FONT_SIZE_DEFAULT,
   TERMINAL_FONT_SIZE_MIN,
   TERMINAL_FONT_SIZE_MAX,
   buildFontOptions,
 } from "../../../utils/fontSettings";
 import type { ThemeDefinition } from "../../../types/theme";
 import { FontSelect } from "../FontSelect";
+import { SettingRow, SettingToggle } from "../SettingRow";
+import { defaultBool, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
 
 export function AppearanceSettings() {
@@ -274,6 +277,71 @@ export function AppearanceSettings() {
       ?.platform?.toLowerCase()
       .startsWith("mac") ?? navigator.platform.startsWith("Mac");
 
+  const handleResetUiFontSize = async () => {
+    const previous = uiFontSize;
+    try {
+      setError(null);
+      setUiFontSize(UI_FONT_SIZE_DEFAULT);
+      applyUserFonts(fontFamilySans, fontFamilyMono, UI_FONT_SIZE_DEFAULT);
+      await setAppSetting("ui_font_size", String(UI_FONT_SIZE_DEFAULT));
+    } catch (e) {
+      setUiFontSize(previous);
+      setUiFontSizeStr(String(previous));
+      setError(String(e));
+    }
+  };
+
+  const handleResetTermFontSize = async () => {
+    const previous = terminalFontSize;
+    try {
+      setError(null);
+      setTerminalFontSize(TERMINAL_FONT_SIZE_DEFAULT);
+      setTermFontSize(String(TERMINAL_FONT_SIZE_DEFAULT));
+      await setAppSetting("terminal_font_size", String(TERMINAL_FONT_SIZE_DEFAULT));
+    } catch (e) {
+      setTerminalFontSize(previous);
+      setTermFontSize(String(previous));
+      setError(String(e));
+    }
+  };
+
+  const handleToolDisplayToggle = async () => {
+    const previous = toolDisplayMode;
+    const next = previous === "grouped" ? "inline" : "grouped";
+    setToolDisplayMode(next);
+    try {
+      setError(null);
+      await setAppSetting("tool_display_mode", next);
+    } catch (e) {
+      setToolDisplayMode(previous);
+      setError(String(e));
+    }
+  };
+
+  const handleExtendedOutputToggle = async () => {
+    const next = !extendedToolCallOutput;
+    setExtendedToolCallOutput(next);
+    try {
+      setError(null);
+      await setAppSetting("extended_tool_call_output", next ? "true" : "false");
+    } catch (e) {
+      setExtendedToolCallOutput(!next);
+      setError(String(e));
+    }
+  };
+
+  const handleRunningCommandsToggle = async () => {
+    const next = !showSidebarRunningCommands;
+    setShowSidebarRunningCommands(next);
+    try {
+      setError(null);
+      await setAppSetting("show_sidebar_running_commands", next ? "true" : "false");
+    } catch (e) {
+      setShowSidebarRunningCommands(!next);
+      setError(String(e));
+    }
+  };
+
   return (
     <div>
       <h2 className={styles.sectionTitle}>{t("appearance_title")}</h2>
@@ -371,141 +439,97 @@ export function AppearanceSettings() {
         </>
       )}
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("appearance_ui_font_size")}</div>
-          <div className={styles.settingDescription}>
-            {t(isMac ? "appearance_ui_font_size_desc_mac" : "appearance_ui_font_size_desc_other", {
-              min: UI_FONT_SIZE_MIN,
-              max: UI_FONT_SIZE_MAX,
-              default: UI_FONT_SIZE_DEFAULT,
-            })}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <input
-            className={styles.numberInput}
-            type="number"
-            min={UI_FONT_SIZE_MIN}
-            max={UI_FONT_SIZE_MAX}
-            value={uiFontSizeStr}
-            onChange={(e) => setUiFontSizeStr(e.target.value)}
-            onBlur={handleUiFontSizeBlur}
-          />
-        </div>
-      </div>
+      <SettingRow
+        id="ui-font-size"
+        label={t("appearance_ui_font_size")}
+        description={t(isMac ? "appearance_ui_font_size_desc_mac" : "appearance_ui_font_size_desc_other", {
+          min: UI_FONT_SIZE_MIN,
+          max: UI_FONT_SIZE_MAX,
+          default: UI_FONT_SIZE_DEFAULT,
+        })}
+        modified={isKeyModified("ui_font_size", String(uiFontSize))}
+        onReset={() => void handleResetUiFontSize()}
+      >
+        <input
+          className={styles.numberInput}
+          type="number"
+          min={UI_FONT_SIZE_MIN}
+          max={UI_FONT_SIZE_MAX}
+          value={uiFontSizeStr}
+          onChange={(e) => setUiFontSizeStr(e.target.value)}
+          onBlur={handleUiFontSizeBlur}
+        />
+      </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("appearance_terminal_font_size")}</div>
-          <div className={styles.settingDescription}>{t("appearance_terminal_font_size_desc")}</div>
-        </div>
-        <div className={styles.settingControl}>
-          <input
-            className={styles.numberInput}
-            type="number"
-            min={TERMINAL_FONT_SIZE_MIN}
-            max={TERMINAL_FONT_SIZE_MAX}
-            value={termFontSize}
-            onChange={(e) => setTermFontSize(e.target.value)}
-            onBlur={handleTermFontSizeBlur}
-          />
-        </div>
-      </div>
+      <SettingRow
+        id="terminal-font-size"
+        label={t("appearance_terminal_font_size")}
+        description={t("appearance_terminal_font_size_desc")}
+        modified={isKeyModified("terminal_font_size", String(terminalFontSize))}
+        onReset={() => void handleResetTermFontSize()}
+      >
+        <input
+          className={styles.numberInput}
+          type="number"
+          min={TERMINAL_FONT_SIZE_MIN}
+          max={TERMINAL_FONT_SIZE_MAX}
+          value={termFontSize}
+          onChange={(e) => setTermFontSize(e.target.value)}
+          onBlur={handleTermFontSizeBlur}
+        />
+      </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("appearance_group_tool_calls")}</div>
-          <div className={styles.settingDescription}>
-            {t("appearance_group_tool_calls_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={toolDisplayMode === "grouped"}
-            aria-label={t("appearance_group_tool_calls")}
-            data-checked={toolDisplayMode === "grouped"}
-            onClick={async () => {
-              const previous = toolDisplayMode;
-              const next = previous === "grouped" ? "inline" : "grouped";
-              setToolDisplayMode(next);
-              try {
-                setError(null);
-                await setAppSetting("tool_display_mode", next);
-              } catch (e) {
-                setToolDisplayMode(previous);
-                setError(String(e));
-              }
-            }}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+      <SettingRow
+        id="group-tool-calls"
+        label={t("appearance_group_tool_calls")}
+        description={t("appearance_group_tool_calls_desc")}
+        modified={isKeyModified("tool_display_mode", toolDisplayMode)}
+        onReset={() => {
+          if (toolDisplayMode !== "grouped") void handleToolDisplayToggle();
+        }}
+      >
+        <SettingToggle
+          checked={toolDisplayMode === "grouped"}
+          label={t("appearance_group_tool_calls")}
+          onChange={() => void handleToolDisplayToggle()}
+        />
+      </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("appearance_extended_tool_call_output")}</div>
-          <div className={styles.settingDescription}>
-            {t("appearance_extended_tool_call_output_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={extendedToolCallOutput}
-            aria-label={t("appearance_extended_tool_call_output")}
-            data-checked={extendedToolCallOutput}
-            onClick={async () => {
-              const next = !extendedToolCallOutput;
-              setExtendedToolCallOutput(next);
-              try {
-                setError(null);
-                await setAppSetting("extended_tool_call_output", next ? "true" : "false");
-              } catch (e) {
-                setExtendedToolCallOutput(!next);
-                setError(String(e));
-              }
-            }}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+      <SettingRow
+        id="extended-tool-output"
+        label={t("appearance_extended_tool_call_output")}
+        description={t("appearance_extended_tool_call_output_desc")}
+        modified={isKeyModified("extended_tool_call_output", String(extendedToolCallOutput))}
+        onReset={() => {
+          if (extendedToolCallOutput !== defaultBool("extended_tool_call_output")) {
+            void handleExtendedOutputToggle();
+          }
+        }}
+      >
+        <SettingToggle
+          checked={extendedToolCallOutput}
+          label={t("appearance_extended_tool_call_output")}
+          onChange={() => void handleExtendedOutputToggle()}
+        />
+      </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("appearance_show_running_commands")}</div>
-          <div className={styles.settingDescription}>
-            {t("appearance_show_running_commands_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={showSidebarRunningCommands}
-            aria-label={t("appearance_show_running_commands")}
-            data-checked={showSidebarRunningCommands}
-            onClick={async () => {
-              const next = !showSidebarRunningCommands;
-              setShowSidebarRunningCommands(next);
-              try {
-                setError(null);
-                await setAppSetting("show_sidebar_running_commands", next ? "true" : "false");
-              } catch (e) {
-                setShowSidebarRunningCommands(!next);
-                setError(String(e));
-              }
-            }}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+      <SettingRow
+        id="sidebar-running-commands"
+        label={t("appearance_show_running_commands")}
+        description={t("appearance_show_running_commands_desc")}
+        modified={isKeyModified("show_sidebar_running_commands", String(showSidebarRunningCommands))}
+        onReset={() => {
+          if (showSidebarRunningCommands !== defaultBool("show_sidebar_running_commands")) {
+            void handleRunningCommandsToggle();
+          }
+        }}
+      >
+        <SettingToggle
+          checked={showSidebarRunningCommands}
+          label={t("appearance_show_running_commands")}
+          onChange={() => void handleRunningCommandsToggle()}
+        />
+      </SettingRow>
 
       <div className={styles.settingRow}>
         <div className={styles.settingInfo}>

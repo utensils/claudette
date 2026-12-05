@@ -20,12 +20,14 @@ import {
   type WorkspaceStorageEntry,
 } from "../../../services/tauri";
 import { useOrphanBulkPurge } from "./useOrphanBulkPurge";
+import { SettingRow } from "../SettingRow";
+import { defaultOf, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
 
 // Mirrors src/snapshot.rs DEFAULT_CHECKPOINT_RETENTION_COUNT and bounds.
 // Out-of-range values are silently clamped by the backend reader; we
 // clamp here too so the UI can't display a misleading value.
-const DEFAULT_RETENTION = 50;
+const DEFAULT_RETENTION = Number(defaultOf("checkpoint_retention_count"));
 const MIN_RETENTION = 1;
 const MAX_RETENTION = 1000;
 
@@ -105,8 +107,8 @@ export function StorageSettings() {
       .catch(() => {});
   }, []);
 
-  const saveRetention = useCallback(async () => {
-    const parsed = parseStrictInteger(retentionDraft);
+  const saveRetention = useCallback(async (draftOverride?: string) => {
+    const parsed = parseStrictInteger(draftOverride ?? retentionDraft);
     if (parsed === null) {
       setRetentionError(t("checkpoint_retention_invalid"));
       return;
@@ -361,38 +363,44 @@ export function StorageSettings() {
         <div className={styles.storageError}>{error}</div>
       )}
 
-      <h3 className={styles.subsectionTitle}>
-        {t("checkpoint_retention_title")}
-      </h3>
-      <p className={styles.sectionDescription}>
-        {t("checkpoint_retention_description", { count: retention })}
-      </p>
-      <div className={styles.storageHeaderActions}>
-        <input
-          type="number"
-          min={MIN_RETENTION}
-          max={MAX_RETENTION}
-          step={1}
-          value={retentionDraft}
-          disabled={retentionSaving}
-          onChange={(e) => setRetentionDraft(e.target.value)}
-          aria-label={t("checkpoint_retention_title")}
-        />
-        <button
-          type="button"
-          className={styles.iconBtn}
-          onClick={saveRetention}
-          disabled={
-            retentionSaving ||
-            retentionDraft === String(retention) ||
-            parseStrictInteger(retentionDraft) === null
-          }
-        >
-          {retentionSaving
-            ? t("checkpoint_retention_saving")
-            : tCommon("save")}
-        </button>
-      </div>
+      <SettingRow
+        id="checkpoint-retention"
+        label={t("checkpoint_retention_title")}
+        description={t("checkpoint_retention_description", { count: retention })}
+        modified={isKeyModified("checkpoint_retention_count", String(retention))}
+        onReset={() => {
+          const dflt = defaultOf("checkpoint_retention_count");
+          setRetentionDraft(dflt);
+          void saveRetention(dflt);
+        }}
+      >
+        <div className={styles.storageHeaderActions}>
+          <input
+            type="number"
+            min={MIN_RETENTION}
+            max={MAX_RETENTION}
+            step={1}
+            value={retentionDraft}
+            disabled={retentionSaving}
+            onChange={(e) => setRetentionDraft(e.target.value)}
+            aria-label={t("checkpoint_retention_title")}
+          />
+          <button
+            type="button"
+            className={styles.iconBtn}
+            onClick={() => void saveRetention()}
+            disabled={
+              retentionSaving ||
+              retentionDraft === String(retention) ||
+              parseStrictInteger(retentionDraft) === null
+            }
+          >
+            {retentionSaving
+              ? t("checkpoint_retention_saving")
+              : tCommon("save")}
+          </button>
+        </div>
+      </SettingRow>
       {retentionError && (
         <div className={styles.storageError}>{retentionError}</div>
       )}

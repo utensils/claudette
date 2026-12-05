@@ -1,0 +1,147 @@
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-6);
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-lh);
+  font-weight: var(--type-title-weight);
+  color: var(--text-primary);
+}
+
+.card {
+  overflow: hidden;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-6);
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--divider);
+  transition: background-color var(--transition-fast);
+}
+
+/* Inside a card, rows are separated by dividers and padded to the card edge. */
+.card > .row {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 0;
+}
+
+.card > .row + .row {
+  border-top: 1px solid var(--divider);
+}
+
+.stacked {
+  align-items: stretch;
+}
+
+.info {
+  flex: 1 1 280px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-primary);
+}
+
+.tag {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--hover-bg);
+  color: var(--text-muted);
+  font-size: var(--type-micro-size);
+  line-height: 14px;
+  font-weight: 500;
+}
+
+.reset {
+  height: auto;
+  padding: 0 var(--space-1);
+  color: var(--accent-text);
+}
+
+.description {
+  color: var(--text-muted);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.control {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+.stacked .control {
+  flex: 1 1 100%;
+}
+
+/* Search lands on a row: a short wash that fades out. */
+.row[data-highlight="true"] {
+  background: var(--selected-bg);
+}
+
+.toggle {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--divider);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.toggle[data-checked="true"] {
+  background: var(--text-primary);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition: transform var(--transition-fast), background-color var(--transition-fast);
+}
+
+.toggle[data-checked="true"] .knob {
+  transform: translateX(16px);
+  background: var(--app-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row,
+  .toggle,
+  .knob {
+    transition: none;
+  }
+}

@@ -8,6 +8,8 @@ import {
 import { resolveModelSelection } from "../../chat/modelRegistry";
 import { useModelRegistry } from "../../chat/useModelRegistry";
 import { useAppStore } from "../../../stores/useAppStore";
+import { SettingRow, SettingToggle } from "../SettingRow";
+import { defaultBool, defaultOf, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
 
 type PrefixMode = "username" | "custom" | "none";
@@ -40,11 +42,13 @@ export function GitSettings() {
   const [prefixMode, setPrefixMode] = useState<PrefixMode>("username");
   const [customPrefix, setCustomPrefix] = useState("");
   const [gitUsername, setGitUsername] = useState<string | null>(null);
-  const [deleteBranch, setDeleteBranch] = useState(false);
-  const [ciAutoFix, setCiAutoFix] = useState(false);
+  const [deleteBranch, setDeleteBranch] = useState(defaultBool("git_delete_branch_on_archive"));
+  const [ciAutoFix, setCiAutoFix] = useState(defaultBool("ci_auto_fix_enabled"));
   const [ciPrompt, setCiPrompt] = useState("");
-  const [ciCooldown, setCiCooldown] = useState("300");
-  const [persistedCiCooldown, setPersistedCiCooldown] = useState("300");
+  const [ciCooldown, setCiCooldown] = useState(defaultOf("ci_auto_fix_cooldown_seconds"));
+  const [persistedCiCooldown, setPersistedCiCooldown] = useState(
+    defaultOf("ci_auto_fix_cooldown_seconds"),
+  );
   const [ciModel, setCiModel] = useState("");
   const [ciModelProvider, setCiModelProvider] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -229,6 +233,20 @@ export function GitSettings() {
     }
   };
 
+  const handleCiCooldownReset = async () => {
+    const dflt = defaultOf("ci_auto_fix_cooldown_seconds");
+    const previous = persistedCiCooldown;
+    setCiCooldown(dflt);
+    try {
+      setError(null);
+      await setAppSetting("ci_auto_fix_cooldown_seconds", dflt);
+      setPersistedCiCooldown(dflt);
+    } catch (e) {
+      setCiCooldown(previous);
+      setError(String(e));
+    }
+  };
+
   const usernameLabel = gitUsername
     ? t("git_prefix_username", { username: gitUsername })
     : t("git_prefix_username_no_git");
@@ -286,54 +304,46 @@ export function GitSettings() {
         </label>
       </div>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("git_delete_branch")}</div>
-          <div className={styles.settingDescription}>
+      <SettingRow
+        id="git-delete-branch"
+        label={t("git_delete_branch")}
+        description={
+          <>
             {t("git_delete_branch_desc")}
-          </div>
-          {deleteBranch && (
-            <div className={`${styles.settingDescription} ${styles.gitWarning}`}>
-              {t("git_delete_warning")}
-            </div>
-          )}
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={deleteBranch}
-            aria-label={t("git_delete_branch_aria")}
-            data-checked={deleteBranch}
-            onClick={handleDeleteBranchToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+            {deleteBranch && (
+              <div className={styles.gitWarning}>{t("git_delete_warning")}</div>
+            )}
+          </>
+        }
+        modified={isKeyModified("git_delete_branch_on_archive", String(deleteBranch))}
+        onReset={() => {
+          if (deleteBranch !== defaultBool("git_delete_branch_on_archive")) void handleDeleteBranchToggle();
+        }}
+      >
+        <SettingToggle
+          checked={deleteBranch}
+          label={t("git_delete_branch_aria")}
+          onChange={() => void handleDeleteBranchToggle()}
+        />
+      </SettingRow>
 
       <h3 className={styles.subsectionTitle}>{t("git_ci_automation")}</h3>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("git_ci_auto_fix")}</div>
-          <div className={styles.settingDescription}>
-            {t("git_ci_auto_fix_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={ciAutoFix}
-            aria-label={t("git_ci_auto_fix")}
-            data-checked={ciAutoFix}
-            onClick={handleCiAutoFixToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+      <SettingRow
+        id="ci-auto-fix"
+        label={t("git_ci_auto_fix")}
+        description={t("git_ci_auto_fix_desc")}
+        modified={isKeyModified("ci_auto_fix_enabled", String(ciAutoFix))}
+        onReset={() => {
+          if (ciAutoFix !== defaultBool("ci_auto_fix_enabled")) void handleCiAutoFixToggle();
+        }}
+      >
+        <SettingToggle
+          checked={ciAutoFix}
+          label={t("git_ci_auto_fix")}
+          onChange={() => void handleCiAutoFixToggle()}
+        />
+      </SettingRow>
 
       {ciAutoFix && (
         <>
@@ -371,11 +381,13 @@ export function GitSettings() {
             />
           </div>
 
-          <div className={styles.fieldGroup}>
-            <div className={styles.fieldLabel}>{t("git_ci_cooldown")}</div>
-            <div className={`${styles.fieldHint} ${styles.fieldHintSpacedWide}`}>
-              {t("git_ci_cooldown_hint")}
-            </div>
+          <SettingRow
+            id="ci-cooldown"
+            label={t("git_ci_cooldown")}
+            description={t("git_ci_cooldown_hint")}
+            modified={isKeyModified("ci_auto_fix_cooldown_seconds", persistedCiCooldown)}
+            onReset={() => void handleCiCooldownReset()}
+          >
             <input
               className={styles.input}
               type="number"
@@ -385,7 +397,7 @@ export function GitSettings() {
               onChange={(e) => setCiCooldown(e.target.value)}
               onBlur={handleCiCooldownBlur}
             />
-          </div>
+          </SettingRow>
         </>
       )}
 
