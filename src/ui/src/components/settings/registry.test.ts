@@ -255,6 +255,10 @@ describe("registry defaults match the sections", () => {
     expect(defaultOf("ci_auto_fix_cooldown_seconds")).toBe("300");
   });
 
+  it("storage (StorageSettings retention, mirrors DEFAULT_CHECKPOINT_RETENTION_COUNT in src/snapshot.rs)", () => {
+    expect(defaultOf("checkpoint_retention_count")).toBe("50");
+  });
+
   it("notifications (NotificationsSettings useState initial values)", () => {
     expect(defaultOf("sound_source")).toBe("system");
     expect(Number(defaultOf("cesp_volume")) * 100).toBe(100);

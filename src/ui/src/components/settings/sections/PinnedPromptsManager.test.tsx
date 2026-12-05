@@ -14,6 +14,8 @@ const appStore = vi.hoisted(() => ({
   setRepoPinnedPrompts: vi.fn(),
   upsertPinnedPrompt: vi.fn(),
   removePromptById: vi.fn(),
+  removePinnedPromptById: vi.fn(),
+  repositories: [] as { id: string; name: string }[],
   loadGlobalPinnedPrompts: vi.fn(() => Promise.resolve()),
   loadRepoPinnedPrompts: vi.fn(() => Promise.resolve()),
   pushSettingsOverlay: vi.fn(),
@@ -96,6 +98,34 @@ async function renderManager(): Promise<HTMLElement> {
   return container;
 }
 
+
+const MODEL_SELECT = 'select[aria-label="pinned_prompts_launch_model"]';
+
+function click(el: Element | null | undefined) {
+  if (!el) throw new Error("Expected an element to click");
+  return act(async () => {
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+}
+
+function buttonByText(container: HTMLElement, text: string): HTMLButtonElement | undefined {
+  return Array.from(container.querySelectorAll("button")).find((b) => b.textContent === text);
+}
+
+function setValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(el, value);
+  return act(async () => {
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function blur(el: Element) {
+  return act(async () => {
+    el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  });
+}
+
 describe("PinnedPromptsManager", () => {
   beforeEach(() => {
     appStore.globalPinnedPrompts = [prompt()];
@@ -104,6 +134,7 @@ describe("PinnedPromptsManager", () => {
     appStore.setRepoPinnedPrompts.mockClear();
     appStore.upsertPinnedPrompt.mockClear();
     appStore.removePromptById.mockClear();
+    appStore.removePinnedPromptById.mockClear();
     appStore.loadGlobalPinnedPrompts.mockClear();
     appStore.loadRepoPinnedPrompts.mockClear();
     appStore.pushSettingsOverlay.mockClear();
@@ -127,109 +158,73 @@ describe("PinnedPromptsManager", () => {
     }
   });
 
-  it("Escape backs out of delete confirmation to edit mode", async () => {
+  it("Escape backs out of delete confirmation to the editor", async () => {
     const container = await renderManager();
-    const editButton = container.querySelector(
-      'button[aria-label="pinned_prompts_edit_action:Ship it"]',
-    );
+    await click(container.querySelector('button[aria-label="pinned_prompts_edit_action:Ship it"]'));
+    await click(buttonByText(container, "pinned_prompts_delete_prompt"));
 
-    await act(async () => {
-      editButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-
-    const deleteButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent === "pinned_prompts_delete_prompt",
-    );
-    await act(async () => {
-      deleteButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-
-    const keepButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent === "pinned_prompts_keep",
-    );
+    const keepButton = buttonByText(container, "pinned_prompts_keep");
     expect(keepButton).toBeTruthy();
 
     await act(async () => {
-      keepButton?.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-      );
+      keepButton?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
 
     expect(container.textContent).not.toContain("pinned_prompts_keep");
-    expect(container.textContent).not.toContain(
-      "pinned_prompts_confirm_delete_title",
-    );
+    expect(container.textContent).not.toContain("pinned_prompts_confirm_delete_title");
     expect(container.textContent).toContain("pinned_prompts_delete_prompt");
+    expect(serviceMocks.deletePinnedPrompt).not.toHaveBeenCalled();
   });
 
-  it("shows the plan-mode override", async () => {
+  it("deletes only after the confirmation is accepted", async () => {
     const container = await renderManager();
-
-    const editButton = container.querySelector(
-      'button[aria-label="pinned_prompts_edit_action:Ship it"]',
-    );
-    if (!editButton) throw new Error("Expected Ship it edit button");
-    await act(async () => {
-      editButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-
-    expect(container.textContent).toContain("pinned_prompts_override_plan_mode");
+    await click(buttonByText(container, "pinned_prompts_delete_prompt"));
+    expect(serviceMocks.deletePinnedPrompt).not.toHaveBeenCalled();
+    // The confirm panel's destructive button carries the same label.
+    await click(buttonByText(container, "pinned_prompts_delete_prompt"));
+    expect(serviceMocks.deletePinnedPrompt).toHaveBeenCalledWith(1);
   });
 
-  it("summarises launch options on the collapsed row", async () => {
-    appStore.globalPinnedPrompts = [
-      prompt({ new_session: true, model: "opus", model_provider: "anthropic" }),
-    ];
+  it("shows the toolbar overrides in the editor", async () => {
     const container = await renderManager();
+    await click(container.querySelector('button[aria-label="pinned_prompts_edit_action:Ship it"]'));
 
-    expect(container.textContent).toContain(
-      "pinned_prompts_launch_summary_new_session",
-    );
-    expect(container.textContent).toContain(
-      "pinned_prompts_launch_summary_model",
-    );
+    for (const key of [
+      "pinned_prompts_override_plan_mode",
+      "pinned_prompts_override_fast_mode",
+      "pinned_prompts_override_thinking",
+      "pinned_prompts_override_chrome",
+    ]) {
+      expect(container.querySelector(`[role="radiogroup"][aria-label="${key}"]`)).not.toBeNull();
+    }
   });
 
-  it("round-trips launch options through the edit form", async () => {
-    appStore.globalPinnedPrompts = [
-      prompt({ new_session: true, model: "sonnet", model_provider: "anthropic" }),
-    ];
+  it("summarises behaviour, chat and model on the list row", async () => {
+    appStore.globalPinnedPrompts = [prompt({ new_session: true, model: "opus", model_provider: "anthropic" })];
+    const container = await renderManager();
+    const row = container.querySelector('button[aria-label="pinned_prompts_edit_action:Ship it"]');
+
+    expect(row?.textContent).toContain("pinned_prompts_summary_inserts");
+    expect(row?.textContent).toContain("pinned_prompts_summary_new_chat");
+    expect(row?.textContent).toContain("opus");
+    expect(row?.textContent).toContain("pinned_prompts_slot_pill");
+  });
+
+  it("round-trips launch options through the editor", async () => {
+    appStore.globalPinnedPrompts = [prompt({ new_session: true, model: "sonnet", model_provider: "anthropic" })];
     serviceMocks.updatePinnedPrompt.mockImplementation((..._args: unknown[]) =>
       Promise.resolve(appStore.globalPinnedPrompts[0]),
     );
     const container = await renderManager();
 
-    await act(async () => {
-      container
-        .querySelector('button[aria-label="pinned_prompts_edit_action:Ship it"]')
-        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-
     // The picker reflects the stored model...
-    const select = container.querySelector("select");
+    const select = container.querySelector<HTMLSelectElement>(MODEL_SELECT);
     if (!select) throw new Error("Expected a model picker");
     expect(select.value).toBe("sonnet");
 
-    // ...and toggling "open in a new tab" off saves that change while
-    // carrying the model through untouched, rather than silently resetting
-    // the pin to "inherit".
-    const newTabLabel = Array.from(container.querySelectorAll("label")).find(
-      (l) => l.textContent?.includes("pinned_prompts_new_session"),
-    );
-    const newTabCheckbox = newTabLabel?.querySelector<HTMLInputElement>(
-      'input[type="checkbox"]',
-    );
-    if (!newTabCheckbox) throw new Error("Expected the new-tab checkbox");
-    expect(newTabCheckbox.checked).toBe(true);
-
-    await act(async () => {
-      newTabCheckbox.click();
-    });
-    await act(async () => {
-      Array.from(container.querySelectorAll("button"))
-        .find((b) => b.textContent === "pinned_prompts_save_changes")
-        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
+    // ...and moving "Runs in" back to this chat saves at once while carrying
+    // the model through untouched, rather than resetting it to "inherit".
+    await click(buttonByText(container, "pinned_prompts_runs_this_chat"));
 
     expect(serviceMocks.updatePinnedPrompt).toHaveBeenCalledWith(
       1,
@@ -243,96 +238,50 @@ describe("PinnedPromptsManager", () => {
 
   it("keeps a model whose backend is no longer exposed, flagged as unavailable", async () => {
     // `qwen3-coder` only exists behind an Ollama backend, and the store stub
-    // has none — so the registry can't resolve it. The pin must not lose the
+    // has none, so the registry can't resolve it. The pin must not lose the
     // user's choice just because the backend is off right now.
-    appStore.globalPinnedPrompts = [
-      prompt({ model: "qwen3-coder", model_provider: "ollama" }),
-    ];
+    appStore.globalPinnedPrompts = [prompt({ model: "qwen3-coder", model_provider: "ollama" })];
     const container = await renderManager();
 
-    await act(async () => {
-      container
-        .querySelector('button[aria-label="pinned_prompts_edit_action:Ship it"]')
-        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-
-    const select = container.querySelector("select");
-    expect(select?.value).toBe("ollama/qwen3-coder");
-    expect(container.textContent).toContain(
-      "pinned_prompts_launch_model_unavailable_hint",
-    );
+    expect(container.querySelector<HTMLSelectElement>(MODEL_SELECT)?.value).toBe("ollama/qwen3-coder");
+    expect(container.textContent).toContain("pinned_prompts_launch_model_unavailable_hint");
   });
 
   it("decodes the stale option back to itself rather than to inherit", async () => {
     // The stale option's value isn't in the registry, so decoding used to
     // fall through to "inherit" and drop the pin's model. Re-selecting the
     // already-selected option doesn't fire `change` in a real browser, so
-    // this guards the decode path rather than a reachable click — but the
-    // path is one `<option>` away from being reachable, and silently
-    // discarding a stored model is the exact failure the stale entry
-    // exists to prevent.
-    appStore.globalPinnedPrompts = [
-      prompt({ model: "qwen3-coder", model_provider: "ollama" }),
-    ];
-    serviceMocks.updatePinnedPrompt.mockImplementation(() =>
-      Promise.resolve(appStore.globalPinnedPrompts[0]),
-    );
+    // this guards the decode path rather than a reachable click.
+    appStore.globalPinnedPrompts = [prompt({ model: "qwen3-coder", model_provider: "ollama" })];
+    serviceMocks.updatePinnedPrompt.mockImplementation(() => Promise.resolve(appStore.globalPinnedPrompts[0]));
     const container = await renderManager();
 
-    await act(async () => {
-      container
-        .querySelector('button[aria-label="pinned_prompts_edit_action:Ship it"]')
-        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-
-    const select = container.querySelector("select");
+    const select = container.querySelector<HTMLSelectElement>(MODEL_SELECT);
     if (!select) throw new Error("Expected a model picker");
     await act(async () => {
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
 
-    expect(container.querySelector("select")?.value).toBe("ollama/qwen3-coder");
-    expect(container.textContent).toContain(
-      "pinned_prompts_launch_model_unavailable_hint",
-    );
+    expect(container.querySelector<HTMLSelectElement>(MODEL_SELECT)?.value).toBe("ollama/qwen3-coder");
+    expect(container.textContent).toContain("pinned_prompts_launch_model_unavailable_hint");
   });
 
   it("treats moving off a stale model as a deliberate change", async () => {
     // The counterpart to the guard above: picking a live model really does
     // replace the stale one, and the phantom option disappears with it.
-    // Cancelling the edit is the recovery path if that was a mistake.
-    appStore.globalPinnedPrompts = [
-      prompt({ model: "qwen3-coder", model_provider: "ollama" }),
-    ];
-    serviceMocks.updatePinnedPrompt.mockImplementation(() =>
-      Promise.resolve(appStore.globalPinnedPrompts[0]),
-    );
+    appStore.globalPinnedPrompts = [prompt({ model: "qwen3-coder", model_provider: "ollama" })];
+    serviceMocks.updatePinnedPrompt.mockImplementation(() => Promise.resolve(appStore.globalPinnedPrompts[0]));
     const container = await renderManager();
 
-    await act(async () => {
-      container
-        .querySelector('button[aria-label="pinned_prompts_edit_action:Ship it"]')
-        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-
-    const select = container.querySelector("select");
+    const select = container.querySelector<HTMLSelectElement>(MODEL_SELECT);
     if (!select) throw new Error("Expected a model picker");
     await act(async () => {
       select.value = "opus";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
 
-    expect(container.querySelector("select")?.value).toBe("opus");
-    expect(container.textContent).not.toContain(
-      "pinned_prompts_launch_model_unavailable_hint",
-    );
-
-    await act(async () => {
-      Array.from(container.querySelectorAll("button"))
-        .find((b) => b.textContent === "pinned_prompts_save_changes")
-        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-
+    expect(container.querySelector<HTMLSelectElement>(MODEL_SELECT)?.value).toBe("opus");
+    expect(container.textContent).not.toContain("pinned_prompts_launch_model_unavailable_hint");
     expect(serviceMocks.updatePinnedPrompt).toHaveBeenCalledWith(
       1,
       "Ship it",
@@ -343,29 +292,95 @@ describe("PinnedPromptsManager", () => {
     );
   });
 
-  it("Escape cancels an active row edit without deleting the prompt", async () => {
+  it("Escape drops unsaved text without saving or deleting the prompt", async () => {
     const container = await renderManager();
-    const editButton = container.querySelector(
-      'button[aria-label="pinned_prompts_edit_action:Ship it"]',
-    );
-    if (!editButton) throw new Error("Expected Ship it edit button");
+    const textarea = container.querySelector("textarea");
+    if (!textarea) throw new Error("Expected the prompt body");
+    expect(textarea.value).toBe("Run the thing");
+
+    await setValue(textarea, "Something else");
+    expect(container.querySelector("textarea")?.value).toBe("Something else");
 
     await act(async () => {
-      editButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
 
-    const promptTextarea = container.querySelector("textarea");
-    expect(promptTextarea?.value).toBe("Run the thing");
-
-    await act(async () => {
-      promptTextarea?.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-      );
-    });
-
-    expect(container.querySelector("textarea")).toBeNull();
-    expect(container.textContent).toContain("Ship it");
-    expect(container.textContent).toContain("Run the thing");
+    expect(container.querySelector("textarea")?.value).toBe("Run the thing");
     expect(serviceMocks.deletePinnedPrompt).not.toHaveBeenCalled();
+    expect(serviceMocks.updatePinnedPrompt).not.toHaveBeenCalled();
+  });
+
+  it("saves a changed name on blur and never saves an empty one", async () => {
+    serviceMocks.updatePinnedPrompt.mockImplementation(() => Promise.resolve(appStore.globalPinnedPrompts[0]));
+    const container = await renderManager();
+    const name = container.querySelector<HTMLInputElement>('input[aria-label="pinned_prompts_display_name_label"]');
+    if (!name) throw new Error("Expected the name field");
+
+    await setValue(name, "   ");
+    await blur(name);
+    expect(serviceMocks.updatePinnedPrompt).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("pinned_prompts_error_name_required");
+
+    await setValue(name, "Ship it now");
+    await blur(name);
+    expect(serviceMocks.updatePinnedPrompt).toHaveBeenCalledWith(
+      1,
+      "Ship it now",
+      "Run the thing",
+      false,
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it("creates a new prompt once it has a name and a body", async () => {
+    serviceMocks.createPinnedPrompt.mockImplementation(() => Promise.resolve(prompt({ id: 2, display_name: "Review" })));
+    const container = await renderManager();
+    await click(buttonByText(container, "pinned_prompts_new"));
+
+    const name = container.querySelector<HTMLInputElement>('input[aria-label="pinned_prompts_display_name_label"]');
+    const body = container.querySelector("textarea");
+    if (!name || !body) throw new Error("Expected the draft editor");
+    expect(name.value).toBe("");
+    await setValue(name, "Review");
+    await blur(name);
+    expect(serviceMocks.createPinnedPrompt).not.toHaveBeenCalled();
+
+    await setValue(body, "/review");
+    await blur(body);
+    expect(serviceMocks.createPinnedPrompt).toHaveBeenCalledWith(
+      null,
+      "Review",
+      "/review",
+      false,
+      expect.anything(),
+      { new_session: false, model: null, model_provider: null },
+    );
+    expect(appStore.upsertPinnedPrompt).toHaveBeenCalled();
+  });
+
+  it("duplicates a prompt under a name that does not collide", async () => {
+    serviceMocks.createPinnedPrompt.mockImplementation(() => Promise.resolve(prompt({ id: 2 })));
+    const container = await renderManager();
+    await click(buttonByText(container, "pinned_prompts_duplicate"));
+
+    expect(serviceMocks.createPinnedPrompt).toHaveBeenCalledWith(
+      null,
+      "pinned_prompts_copy_suffix:Ship it",
+      "Run the thing",
+      false,
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it("reorders within the scope from the move buttons", async () => {
+    appStore.globalPinnedPrompts = [prompt({ id: 1 }), prompt({ id: 2, display_name: "Review" })];
+    const container = await renderManager();
+
+    const down = container.querySelector<HTMLButtonElement>('button[aria-label="pinned_prompts_move_down"]');
+    await click(down);
+
+    expect(serviceMocks.reorderPinnedPrompts).toHaveBeenCalledWith(null, [2, 1]);
   });
 });

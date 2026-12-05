@@ -105,10 +105,12 @@ const ClaudeFlagsSettings = lazy(() =>
 function SectionContent({
   section,
   scopeRepoId,
+  scopeRepoPath,
 }: {
   section: string | null;
   /** Repository chosen with the scope switch; null means all repositories. */
   scopeRepoId: string | null;
+  scopeRepoPath?: string;
 }) {
   if (!section || section === "general") return <GeneralSettings />;
   if (section === "apps") return <AppsSettings />;
@@ -127,7 +129,7 @@ function SectionContent({
   if (section === "claude-flags")
     return <ClaudeFlagsSettings scope={{ kind: "global" }} />;
   if (section === "help") return <HelpSettings />;
-  if (section === "pinned-prompts") return <PinnedPromptsSettings repoId={scopeRepoId} />;
+  if (section === "pinned-prompts") return <PinnedPromptsSettings repoId={scopeRepoId} repoPath={scopeRepoPath} />;
   if (section === "plugins") return <PluginsSettings />;
   if (section === "claude-code-plugins") return <ClaudeCodePluginsSettings />;
   if (section === "community") return <CommunitySettings />;
@@ -292,6 +294,7 @@ export function SettingsPage() {
                   <SectionContent
                     section={settingsSection}
                     scopeRepoId={scope === "repo" ? (scopeRepo?.id ?? null) : null}
+                    scopeRepoPath={scope === "repo" ? scopeRepo?.path : undefined}
                   />
                 </Suspense>
               </>
