@@ -46,7 +46,7 @@ The design-system rules every new or touched screen follows. Tokens live in `src
 - **Churn** uses `--diff-added-text` / `--diff-removed-text` and a real minus sign (−).
 - **Sentence case** for every label, button and section header. No uppercase tracked labels.
 - **Focus** on interactive primitives is a 2px `--focus-ring` outline at a 2px offset.
-- **Motion.** Only the AgentStatus pulse loops. Global keyframes `spin`, `fadeIn`, `fadeUp` and `pulse` live in `theme.css`; respect `prefers-reduced-motion`.
+- **Motion.** Only the AgentStatus pulse loops. Global keyframes `spin`, `fadeIn`, `fadeUp` and `pulse` live in `theme.css`; CSS modules hash bare animation names, so reference them as `animation: global(fadeUp) …`. Respect `prefers-reduced-motion`.
 - **New theme tokens** go in the first `:root` block, in `THEMEABLE_VARS` (`utils/theme.ts`) when they are colours, and must derive per theme (see the derived rule after `:root`). `utils/themeTokenParity.test.ts` enforces this.
 - **Fonts are bundled** (`@font-face` at the top of `theme.css`). Don't add font CDN links.
 

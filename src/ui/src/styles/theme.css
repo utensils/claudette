@@ -473,7 +473,9 @@
    single pseudo-class, equal to a theme block, so a theme block
    further down that sets one of these tokens wins by source order.
    Dark-oriented formulas; light themes override the surfaces and
-   edge in their own blocks.
+   edge in their own blocks. Inputs are limited to tokens every theme
+   block declares (--sidebar-border, not --divider, which
+   high-contrast leaves at the default) — the parity test checks this.
    User JSON / Base16 themes sit on a built-in baseline attribute and
    inherit that baseline's values unless they set these tokens.
    ============================================================ */
@@ -482,9 +484,9 @@
   --focus-ring:      var(--accent-text);
   --surface-raised:  color-mix(in srgb, var(--sidebar-bg) 95%, var(--text-primary));
   --surface-overlay: color-mix(in srgb, var(--sidebar-bg) 90%, var(--text-primary));
-  --border-subtle:   color-mix(in srgb, var(--divider) 50%, var(--sidebar-bg));
+  --border-subtle:   color-mix(in srgb, var(--sidebar-border) 50%, var(--sidebar-bg));
   --data-base:       color-mix(in srgb, var(--text-dim) 85%, var(--app-bg));
-  --data-track:      color-mix(in srgb, var(--divider) 70%, var(--app-bg));
+  --data-track:      color-mix(in srgb, var(--sidebar-border) 70%, var(--app-bg));
 }
 
 /* ============================================================
@@ -1555,8 +1557,8 @@ select:disabled {
   to   { transform: rotate(360deg); }
 }
 
-/* Refresh keyframes. Shared by components/ui primitives and any module
-   that wants them (reference by name with :global() from CSS modules).
+/* Refresh keyframes, shared app-wide. CSS modules hash bare animation
+   names, so reference these as `animation: global(fadeUp) 200ms ...`.
    Local copies in other modules stay until their owners migrate. */
 @keyframes fadeUp {
   from { opacity: 0; transform: translateY(4px); }

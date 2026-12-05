@@ -196,6 +196,27 @@ describe("theme token parity", () => {
     expect(body.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
   });
 
+  it("the derived refresh rule reads only tokens every theme block declares", () => {
+    const css = readThemeCss();
+    const body = ruleBody(css, ':root:where(:not([data-theme="default-dark"]))');
+    const derived = collectDeclarations(body);
+    const inputs = new Set<string>();
+    for (const m of body.matchAll(/var\(--([a-z0-9-]+)\)/g)) {
+      if (!derived.has(m[1])) inputs.add(m[1]);
+    }
+    expect(inputs.size).toBeGreaterThan(0);
+    // An input a theme doesn't declare falls back to default-dark's value
+    // and the derived token would mix default-dark into that theme.
+    const offenders: { theme: string; token: string }[] = [];
+    for (const m of css.matchAll(/\[data-theme="([a-z0-9-]+)"\]\s*\{/g)) {
+      const decls = collectDeclarations(ruleBody(css, `[data-theme="${m[1]}"]`));
+      for (const token of inputs) {
+        if (!decls.has(token)) offenders.push({ theme: m[1], token });
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it("default-light pins the design-system values for the refresh tokens", () => {
     const body = ruleBody(readThemeCss(), '[data-theme="default-light"]');
     const decl = (token: string) =>

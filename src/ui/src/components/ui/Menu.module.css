@@ -3,7 +3,7 @@
   flex-direction: column;
   min-width: 200px;
   padding: var(--space-1);
-  animation: fadeIn var(--transition-fast);
+  animation: global(fadeIn) var(--transition-fast);
 }
 
 .section {
