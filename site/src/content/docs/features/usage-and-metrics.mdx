@@ -63,7 +63,7 @@ A line under the title counts the agents running now and the workspaces waiting 
 | Tile | Meaning |
 |---|---|
 | Sessions | Sessions started in the range, and how many are running now. |
-| Success | Share of sessions that finished without an error. |
+| Success | Share of finished sessions that succeeded. |
 | Commits | Commits authored across all workspaces, with a 14-day sparkline. |
 | Churn | Lines added and removed across all workspaces. |
 | Cost | Spend in the range, with a 30-day sparkline and today's figure. |
@@ -91,9 +91,11 @@ When no card matches, **Clear filters** resets the search and chips. Filters, gr
 
 Each workspace card's footer shows:
 
-- Commit count and net additions / deletions on the workspace's branch.
-- Latest session turn count.
-- Total input / output / cache tokens for the latest session, when the underlying CLI emitted them.
+- Lines added and removed on the workspace's branch.
+- Commit count on the branch.
+- Input plus output tokens, when the underlying CLI emitted them.
+
+Parts with nothing to show are left out.
 
 ### Analytics
 
