@@ -1244,6 +1244,7 @@ fn main() {
             commands::metrics::get_dashboard_metrics,
             commands::metrics::get_workspace_metrics_batch,
             commands::metrics::get_analytics_metrics,
+            commands::metrics::get_workspace_usage_totals,
             // Diff
             commands::diff::load_diff_files,
             commands::diff::compute_workspace_merge_base,
