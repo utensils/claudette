@@ -1,6 +1,7 @@
 import type { TerminalTab } from "../../types/terminal";
 import type { AgentStatusState } from "../../utils/agentStatusState";
 import { isTerminalBackgroundTaskStatus } from "../../types/backgroundTaskStatus";
+import { formatElapsedCompact } from "../../utils/format";
 
 /** Sub-agent run status (`SubagentRun.status` / `AgentDetails.status`) →
  *  the AgentStatus glyph. Unknown or missing statuses read as idle. */
@@ -70,21 +71,12 @@ function processStatusState(status: string | null): AgentStatusState {
   return "running";
 }
 
-/** Compact elapsed time since `createdAt` (`45s`, `12m`, `3h 5m`, `2d`).
- *  Null when the timestamp doesn't parse. */
+/** Compact elapsed time since `createdAt` (`45s`, `12m`, `3h 5m`), in the
+ *  shared compact format. Null when the timestamp doesn't parse. */
 export function formatElapsedSince(createdAt: string, now: number): string | null {
   const start = Date.parse(createdAt);
   if (Number.isNaN(start)) return null;
-  const seconds = Math.max(0, Math.floor((now - start) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) {
-    const rest = minutes % 60;
-    return rest ? `${hours}h ${rest}m` : `${hours}h`;
-  }
-  return `${Math.floor(hours / 24)}d`;
+  return formatElapsedCompact((now - start) / 1000);
 }
 
 /** The elapsed column for a process row: only a running process has a

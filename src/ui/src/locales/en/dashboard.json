@@ -57,6 +57,7 @@
   "clear_filters": "Clear filters",
   "card_state_elapsed": "{{state}} · {{elapsed}}",
   "card_cost_title": "Cost, {{range}}",
+  "card_micro_all_time": "All time",
   "analytics_range_today": "today",
   "analytics_range_7d": "last 7 days",
   "analytics_range_30d": "last 30 days",

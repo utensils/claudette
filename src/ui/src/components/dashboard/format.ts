@@ -13,20 +13,3 @@ export function rangeProseKey(range: MetricsRange) {
       ? "analytics_range_7d"
       : "analytics_range_30d";
 }
-
-/** Real minus sign for churn and other negative figures. */
-export const MINUS = "−";
-
-/** $0.42, $58.71, $412, $1.24k. */
-export function formatUsd(n: number): string {
-  if (n >= 1000) return `$${(n / 1000).toFixed(2)}k`;
-  if (n >= 100) return `$${n.toFixed(0)}`;
-  return `$${n.toFixed(2)}`;
-}
-
-/** 412, 1.1k, 38.2k, 1.2M. */
-export function formatCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
-}

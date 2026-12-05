@@ -4,7 +4,7 @@ import styles from "../metrics.module.css";
 import { useAppStore } from "../../../stores/useAppStore";
 import { RepoIcon } from "../../shared/RepoIcon";
 import { formatTokens } from "../../chat/formatTokens";
-import { formatUsd } from "../../dashboard/format";
+import { formatCost } from "../../../utils/format";
 
 export function RepoLeaderboard() {
   const { t } = useTranslation();
@@ -56,7 +56,7 @@ export function RepoLeaderboard() {
                     <td className={styles.cellMuted}>
                       {formatTokens(row.totalInputTokens + row.totalOutputTokens)}
                     </td>
-                    <td>{formatUsd(row.totalCostUsd)}</td>
+                    <td>{formatCost(row.totalCostUsd)}</td>
                   </tr>
                 );
               })}

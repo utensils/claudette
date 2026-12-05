@@ -12,7 +12,8 @@ import { useAppStore } from "../../stores/useAppStore";
 import type { Workspace } from "../../types/workspace";
 import type { ChatSession } from "../../types/chat";
 import { actUi, cleanupUi, renderUi } from "../ui/test-render";
-import { formatRowElapsed, WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
+import { WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
+import { formatElapsedCompact } from "../../utils/format";
 import { repoAttention, workspaceRowBadge } from "./workspaceRowState";
 
 function makeWorkspace(id: string, overrides: Partial<Workspace> = {}): Workspace {
@@ -123,11 +124,11 @@ describe("repoAttention", () => {
   });
 });
 
-describe("formatRowElapsed", () => {
+describe("formatElapsedCompact", () => {
   it("stays compact", () => {
-    expect(formatRowElapsed(22)).toBe("22s");
-    expect(formatRowElapsed(4 * 60 + 12)).toBe("4m");
-    expect(formatRowElapsed(65 * 60)).toBe("1h 5m");
+    expect(formatElapsedCompact(22)).toBe("22s");
+    expect(formatElapsedCompact(4 * 60 + 12)).toBe("4m");
+    expect(formatElapsedCompact(65 * 60)).toBe("1h 5m");
   });
 });
 

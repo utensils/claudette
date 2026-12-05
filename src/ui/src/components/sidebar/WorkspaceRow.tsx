@@ -13,6 +13,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import { isAgentBusy } from "../../utils/agentStatus";
 import { agentStatusState } from "../../utils/agentStatusState";
 import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
+import { formatElapsedCompact } from "../../utils/format";
 import { AgentStatus } from "../ui";
 import { interruptPtyForeground } from "../../services/tauri";
 import { resolveScmPrIcon } from "../shared/workspaceStatusIcon";
@@ -61,15 +62,6 @@ export interface WorkspaceRowProps {
   renaming: boolean;
   commandsExpanded: boolean;
   actions: WorkspaceRowActions;
-}
-
-/** Compact running time for the row's right edge: 22s, 4m, 1h 5m. */
-export function formatRowElapsed(secs: number): string {
-  if (secs < 60) return `${secs}s`;
-  const minutes = Math.floor(secs / 60);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours}h ${minutes % 60}m`;
 }
 
 function truncateCommand(cmd: string, maxLen: number): string {
@@ -308,7 +300,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       </div>
       {running && (
         <span className={rowStyles.elapsed} aria-hidden="true">
-          {formatRowElapsed(elapsed)}
+          {formatElapsedCompact(elapsed)}
         </span>
       )}
       {turnCount > 0 && (

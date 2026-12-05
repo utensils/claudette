@@ -57,6 +57,7 @@
   "clear_filters": "絞り込みを解除",
   "card_state_elapsed": "{{state}} · {{elapsed}}",
   "card_cost_title": "コスト、{{range}}",
+  "card_micro_all_time": "全期間",
   "analytics_range_today": "今日",
   "analytics_range_7d": "過去 7 日間",
   "analytics_range_30d": "過去 30 日間",

@@ -9,8 +9,7 @@ import { RepoIcon } from "../shared/RepoIcon";
 import { MicroStats } from "../metrics";
 import { findModelInRegistry, type Model } from "../chat/modelRegistry";
 import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
-import { formatElapsedSeconds } from "../chat/chatHelpers";
-import { formatUsd } from "./format";
+import { formatCost, formatElapsedCompact } from "../../utils/format";
 import styles from "./DashboardView.module.css";
 
 /** Strip markdown syntax for a clean one-line preview. */
@@ -134,7 +133,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({
           {running
             ? td("card_state_elapsed", {
                 state: stateWord,
-                elapsed: formatElapsedSeconds(elapsed),
+                elapsed: formatElapsedCompact(elapsed),
               })
             : stateWord}
         </span>
@@ -178,11 +177,11 @@ export const WorkspaceCard = memo(function WorkspaceCard({
         <span className={styles.cardLastEmpty}>{t("dashboard_no_messages")}</span>
       )}
       <span className={styles.cardFooter}>
-        <MicroStats workspaceId={ws.id} />
+        <MicroStats workspaceId={ws.id} label={td("card_micro_all_time")} />
         {modelLabel && <span className={styles.cardModel}>{modelLabel}</span>}
         {cost !== undefined && (
           <span className={styles.cardCost} title={costTitle}>
-            {formatUsd(cost)}
+            {formatCost(cost)}
           </span>
         )}
       </span>

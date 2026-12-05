@@ -75,8 +75,8 @@ describe("formatElapsedSince", () => {
     expect(formatElapsedSince(start, at(42))).toBe("42s");
     expect(formatElapsedSince(start, at(12 * 60 + 5))).toBe("12m");
     expect(formatElapsedSince(start, at(3 * 3600 + 5 * 60))).toBe("3h 5m");
-    expect(formatElapsedSince(start, at(2 * 3600))).toBe("2h");
-    expect(formatElapsedSince(start, at(50 * 3600))).toBe("2d");
+    expect(formatElapsedSince(start, at(2 * 3600))).toBe("2h 0m");
+    expect(formatElapsedSince(start, at(50 * 3600))).toBe("50h 0m");
   });
   it("clamps clock skew to zero and rejects bad timestamps", () => {
     expect(formatElapsedSince(start, at(-5))).toBe("0s");
