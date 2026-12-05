@@ -33,6 +33,23 @@ vitest compiles with esbuild and does **not** type-check, so tests can pass whil
   - a missing loading or error state
 - **God files:** keep diffs in the frontend god files (root `AGENTS.md`) surgical. Extract a child component, hook or pure helper instead.
 
+## UI primitives and the refresh rules
+
+The design-system rules every new or touched screen follows. Tokens live in `src/styles/theme.css`; primitives live in `src/components/ui/` (import from `components/ui`).
+
+- **Use the primitives.** Don't hand-roll these:
+  - `AgentStatus`: the 3×3 pixel glyph for any agent or session state (`running`, `needs-you`, `plan`, `done`, `stopped`, `idle`). Map app state with `agentStatusState()` in `utils/agentStatusState.ts`. No spinners or circle icons for agent activity; `SessionStatusIcon` already wraps it.
+  - `Button` (`primary` / `secondary` / `ghost` / `destructive`, `sm` / `md`), `ToggleChip` (toolbar pill, `aria-pressed`), `FilterChip` (label + mono count; radio by default), `SegmentedControl` (`role="radiogroup"`, arrow keys), `Surface` (level 2 or 3), `StatTile`, and `MenuSurface` / `MenuSection` / `MenuItem` (`role="menu"`).
+- **Accent budget.** Coral (`--accent-primary`) marks only a running agent, the one primary action on screen, and the one highlighted data mark (`--data-highlight`). Coral text uses `--accent-text`. Counts, costs, captions, sparklines and churn are never coral.
+- **Elevation ladder.** 0 `--app-bg`; 1 `--sidebar-bg` + `--sidebar-border`; 2 `--surface-raised` + `--border-subtle` + `--edge-highlight` (cards, tiles); 3 `--surface-overlay` + `--border-subtle` + `--shadow-md` (menus) or `--shadow-lg` (modals). Never nest level 2 in level 2; use `--hover-bg` washes or dividers inside a card.
+- **Type tokens.** Use the `--type-<style>-size` / `-lh` / `-weight` tokens (`micro`, `caption`, `body`, `body-strong`, `title`, `title-lg`, `metric`, `code`, `meta`, `wordmark`, `pixel-moment`) and no sizes in between; 11px is the floor. Numbers, costs, tokens, branches and paths are `--font-mono` with `font-variant-numeric: tabular-nums`. `--font-display` (Silkscreen) is for brand moments only.
+- **Churn** uses `--diff-added-text` / `--diff-removed-text` and a real minus sign (−).
+- **Sentence case** for every label, button and section header. No uppercase tracked labels.
+- **Focus** on interactive primitives is a 2px `--focus-ring` outline at a 2px offset.
+- **Motion.** Only the AgentStatus pulse loops. Global keyframes `spin`, `fadeIn`, `fadeUp` and `pulse` live in `theme.css`; respect `prefers-reduced-motion`.
+- **New theme tokens** go in the first `:root` block, in `THEMEABLE_VARS` (`utils/theme.ts`) when they are colours, and must derive per theme (see the derived rule after `:root`). `utils/themeTokenParity.test.ts` enforces this.
+- **Fonts are bundled** (`@font-face` at the top of `theme.css`). Don't add font CDN links.
+
 ## Tests
 
 - Use `describe` / `it` / `expect`.
