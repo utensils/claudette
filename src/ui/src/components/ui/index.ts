@@ -17,6 +17,6 @@ export { StatTile } from "./StatTile";
 export type { StatTileProps } from "./StatTile";
 export { Surface } from "./Surface";
 export type { SurfaceLevel, SurfaceProps } from "./Surface";
-export { MenuItem, MenuSection, MenuSurface, handleMenuKeyDown } from "./Menu";
-export type { MenuItemProps, MenuSectionProps, MenuSurfaceProps } from "./Menu";
+export { MenuItem, MenuSection, MenuSurface, handleMenuKeyDown, useMenuKeyboard } from "./Menu";
+export type { MenuItemProps, MenuSectionProps, MenuSurfaceProps, UseMenuKeyboardOptions } from "./Menu";
 export { nextRovingIndex } from "./roving";

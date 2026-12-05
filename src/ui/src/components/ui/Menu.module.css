@@ -46,7 +46,13 @@
 .item:hover:not(:disabled),
 .item:focus-visible {
   background: var(--hover-bg);
-  outline: none;
+}
+
+/* Keyboard focus: the shared 2px --focus-ring. Inset offset so the ring
+   stays inside the menu's padding. */
+.item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
   box-shadow: none;
 }
 
