@@ -45,6 +45,7 @@ import type {
 import { TabShell, type NavDirection, type TabDragProps, type TabShellBaseProps } from "./TabShell";
 import { useSessionTabActions } from "./useSessionTabActions";
 import { useTabContextMenu } from "./useTabContextMenu";
+import { NewChatMenu } from "./NewChatMenu";
 import styles from "./SessionTabs.module.css";
 
 // `NavEntry` and `buildWorkspaceTabNavEntries` are imported from
@@ -295,6 +296,15 @@ export function SessionTabs({ workspaceId }: Props) {
     [workspaceId, closeFileTab, setPendingClosePaths],
   );
 
+  // The "+" button opens the new-chat menu; closing it returns focus to
+  // the button so keyboard users land where they started.
+  const [newChatMenuOpen, setNewChatMenuOpen] = useState(false);
+  const addBtnRef = useRef<HTMLButtonElement | null>(null);
+  const closeNewChatMenu = useCallback(() => {
+    setNewChatMenuOpen(false);
+    addBtnRef.current?.focus();
+  }, []);
+
   const { creating, handleCreate, handleArchive, closeEntries } =
     useSessionTabActions({
       workspaceId,
@@ -504,16 +514,29 @@ export function SessionTabs({ workspaceId }: Props) {
         );
       })}
       <button
+        ref={addBtnRef}
         type="button"
-        className={styles.addBtn}
-        onClick={handleCreate}
+        className={`${styles.addBtn} ${newChatMenuOpen ? styles.addBtnOpen : ""}`}
+        onClick={() => setNewChatMenuOpen((open) => !open)}
         {...tooltipAttributes(t("session_new"), "global.new-tab", keybindings, isMac, "bottom")}
         aria-label={t("session_new")}
+        aria-haspopup="menu"
+        aria-expanded={newChatMenuOpen}
         aria-busy={creating}
         disabled={creating}
       >
         <Plus size={14} />
       </button>
+      {newChatMenuOpen && (
+        <NewChatMenu
+          workspaceId={workspaceId}
+          anchorRef={addBtnRef}
+          onClose={closeNewChatMenu}
+          onNewChat={(model) => {
+            void handleCreate(model);
+          }}
+        />
+      )}
       {contextMenu && contextMenuItems && contextMenuEntry?.kind === "file" && (
         <FilePathContextMenu
           workspaceId={workspaceId}

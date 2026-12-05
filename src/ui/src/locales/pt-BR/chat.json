@@ -235,5 +235,19 @@
 
   "header_totals_chats_one": "{{count}} chat",
   "header_totals_chats_other": "{{count}} chats",
-  "header_totals_tokens": "{{tokens}} tok"
+  "header_totals_tokens": "{{tokens}} tok",
+
+  "new_chat_menu_aria": "Novo chat",
+  "new_chat_filter_placeholder": "Filtrar agentes, prompts e atalhos…",
+  "new_chat_filter_aria": "Filtrar o menu de novo chat",
+  "new_chat_open_group": "Abrir",
+  "new_chat_open_terminal": "Terminal",
+  "new_chat_open_file": "Arquivo",
+  "new_chat_open_editor": "{{app}}",
+  "new_chat_with": "Novo chat com",
+  "new_chat_default_agent": "Agente padrão",
+  "new_chat_default_suffix": "padrão",
+  "new_chat_from_pinned": "Começar com um prompt fixado",
+  "new_chat_agent_settings": "Configurações de agentes…",
+  "new_chat_no_matches": "Nada encontrado"
 }

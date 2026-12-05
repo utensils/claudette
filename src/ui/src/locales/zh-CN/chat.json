@@ -232,5 +232,19 @@
   "tab_rename_failed": "重命名失败：{{error}}",
 
   "header_totals_chats_other": "{{count}} 个聊天",
-  "header_totals_tokens": "{{tokens}} 令牌"
+  "header_totals_tokens": "{{tokens}} 令牌",
+
+  "new_chat_menu_aria": "新建聊天",
+  "new_chat_filter_placeholder": "筛选代理、提示词和打开方式…",
+  "new_chat_filter_aria": "筛选新建聊天菜单",
+  "new_chat_open_group": "打开",
+  "new_chat_open_terminal": "终端",
+  "new_chat_open_file": "文件",
+  "new_chat_open_editor": "{{app}}",
+  "new_chat_with": "新建聊天，使用",
+  "new_chat_default_agent": "默认代理",
+  "new_chat_default_suffix": "默认",
+  "new_chat_from_pinned": "从置顶提示词开始",
+  "new_chat_agent_settings": "代理设置…",
+  "new_chat_no_matches": "没有匹配项"
 }

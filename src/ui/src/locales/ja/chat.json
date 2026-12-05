@@ -232,5 +232,19 @@
   "tab_rename_failed": "名前の変更に失敗しました: {{error}}",
 
   "header_totals_chats_other": "{{count}} 件のチャット",
-  "header_totals_tokens": "{{tokens}} トークン"
+  "header_totals_tokens": "{{tokens}} トークン",
+
+  "new_chat_menu_aria": "新しいチャット",
+  "new_chat_filter_placeholder": "エージェント、プロンプト、起動先を絞り込む…",
+  "new_chat_filter_aria": "新しいチャットメニューを絞り込む",
+  "new_chat_open_group": "開く",
+  "new_chat_open_terminal": "ターミナル",
+  "new_chat_open_file": "ファイル",
+  "new_chat_open_editor": "{{app}}",
+  "new_chat_with": "新しいチャットを開始",
+  "new_chat_default_agent": "既定のエージェント",
+  "new_chat_default_suffix": "既定",
+  "new_chat_from_pinned": "ピン留めしたプロンプトから開始",
+  "new_chat_agent_settings": "エージェント設定…",
+  "new_chat_no_matches": "一致する項目はありません"
 }

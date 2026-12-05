@@ -275,13 +275,50 @@ describe("SessionTabs", () => {
     );
   });
 
-  it("creates a new session from the add button", async () => {
+  it("creates a new session with the default agent from the add button's menu", async () => {
     const created = makeSession("c", { turn_count: 0 });
     createChatSessionMock.mockResolvedValue(created);
     const container = await renderTabs();
-    await click(container.querySelector("button[aria-label='session_new']")!);
+    const addBtn = container.querySelector<HTMLButtonElement>(
+      "button[aria-label='session_new']",
+    )!;
+    expect(addBtn.getAttribute("aria-haspopup")).toBe("menu");
+    await click(addBtn);
+    expect(addBtn.getAttribute("aria-expanded")).toBe("true");
+    const menu = document.querySelector('[data-testid="new-chat-menu"]');
+    expect(menu).not.toBeNull();
+    // The default agent is the first "New chat with" row.
+    const defaultRow = menu!.querySelector<HTMLElement>('[role="menuitem"][data-default="true"]');
+    expect(defaultRow).not.toBeNull();
+    await click(defaultRow!);
     expect(createChatSessionMock).toHaveBeenCalledWith(WORKSPACE_ID);
     expect(useAppStore.getState().selectedSessionIdByWorkspaceId[WORKSPACE_ID]).toBe("c");
     expect(tabs(container).map((t) => t.textContent)).toContain("Chat c");
+    expect(document.querySelector('[data-testid="new-chat-menu"]')).toBeNull();
+  });
+
+  it("starts the default agent with Enter in the menu filter and closes on Escape", async () => {
+    const created = makeSession("d", { turn_count: 0 });
+    createChatSessionMock.mockResolvedValue(created);
+    const container = await renderTabs();
+    const addBtn = container.querySelector<HTMLButtonElement>(
+      "button[aria-label='session_new']",
+    )!;
+    await click(addBtn);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(document.querySelector('[data-testid="new-chat-menu"]')).toBeNull();
+    expect(document.activeElement).toBe(addBtn);
+    expect(createChatSessionMock).not.toHaveBeenCalled();
+
+    await click(addBtn);
+    const input = document.querySelector<HTMLInputElement>(
+      '[data-testid="new-chat-menu"] input',
+    )!;
+    await keyDown(input, "Enter");
+    await flushEffects();
+    expect(createChatSessionMock).toHaveBeenCalledWith(WORKSPACE_ID);
+    expect(useAppStore.getState().selectedSessionIdByWorkspaceId[WORKSPACE_ID]).toBe("d");
   });
 });

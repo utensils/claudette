@@ -202,8 +202,10 @@
   flex-shrink: 0;
 }
 
-.addBtn:hover:not(:disabled) {
+.addBtn:hover:not(:disabled),
+.addBtnOpen {
   color: var(--text-primary);
+  background: var(--hover-bg);
 }
 
 .addBtn:disabled {
