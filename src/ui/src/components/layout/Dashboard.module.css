@@ -5,26 +5,13 @@
 }
 
 /* Header chrome lives in `PanelHeader.module.css`. The classes below are
-   the *content* slotted into PanelHeader's left side: the global
-   "Dashboard" label and the project-scoped repo breadcrumb. */
-
-/* Match the workspace + project-scoped header typography (mixed-case
-   monospace, primary text color) so the three views share a consistent
-   header voice. The previous uppercase chip treatment ("DASHBOARD")
-   read as a separate visual language and made nav transitions feel
-   unsettled. */
-.dashboardTitle {
-  font-size: 13px;
-  font-family: var(--font-mono);
-  font-weight: 600;
-  color: var(--text-primary);
-}
+   the *content* slotted into PanelHeader's left side: the project-scoped
+   repo breadcrumb. The global view leaves that side empty; its title is
+   the DashboardHeader h1. */
 
 /* Project-scoped header matches the chat workspace header's typography
    (monospace, mixed case, repo name bold) so swapping between the two
-   views doesn't shuffle font metrics. The dashboard label uses the
-   same monospace 13px treatment via .dashboardTitle above — keep both
-   in sync if either changes. */
+   views doesn't shuffle font metrics. */
 .scopedHeader {
   display: flex;
   align-items: center;

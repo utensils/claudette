@@ -34,6 +34,11 @@
   background: var(--data-base);
 }
 
+/* Placeholder value while a newly picked range loads. */
+.metricPending {
+  color: var(--text-dim);
+}
+
 .churnAdd {
   color: var(--diff-added-text);
 }

@@ -186,6 +186,17 @@ export function statusFilterCounts(
   return counts;
 }
 
+/**
+ * The header's live counts, taken from the same buckets as the status
+ * chips so "3 agents running, 1 needs you" always matches the Running and
+ * Needs you chips. A busy workspace that is also asking counts as needing
+ * you, not as running; a plan waiting for review counts under To review.
+ */
+export function liveCounts(entries: readonly DashboardEntry[]): { running: number; needYou: number } {
+  const counts = statusFilterCounts(entries, "");
+  return { running: counts.running, needYou: counts["needs-you"] };
+}
+
 export function filterEntries(
   entries: readonly DashboardEntry[],
   query: string,

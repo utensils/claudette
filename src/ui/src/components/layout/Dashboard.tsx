@@ -2,7 +2,6 @@ import { useCallback, useMemo, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GitBranch, ChevronDown, ChevronRight, Archive, RotateCcw } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
-import { isAgentBusy } from "../../utils/agentStatus";
 import { RepoIcon } from "../shared/RepoIcon";
 import { PanelHeader } from "../shared/PanelHeader";
 import { PanelToggles } from "../shared/PanelToggles";
@@ -25,6 +24,7 @@ import {
   attentionFlagsByWorkspace,
   cardStatus,
   deriveNeedsYou,
+  liveCounts,
   STATUS_ORDER,
   type DashboardEntry,
 } from "../dashboard/dashboardModel";
@@ -70,7 +70,7 @@ export function Dashboard() {
 
   const [workspacesOpen, setWorkspacesOpen] = useState(true);
 
-  useRangedMetrics(range);
+  const { ready: metricsReady } = useRangedMetrics(range);
 
   const repoMap = useMemo(
     () => new Map(repositories.map((r) => [r.id, r])),
@@ -145,10 +145,8 @@ export function Dashboard() {
     return rows;
   }, [activeWorkspaces, attention, unreadCompletions, lastUsedById, repoMap]);
 
-  const runningCount = useMemo(
-    () => activeWorkspaces.filter((ws) => isAgentBusy(ws.agent_status)).length,
-    [activeWorkspaces],
-  );
+  // Same buckets as the status chips, so the live line matches them.
+  const live = useMemo(() => liveCounts(entries), [entries]);
 
   // Repo IDs ranked by most-recent activity (last message anywhere in any workspace
   // for that repo). Drives which project the welcome screen highlights as the
@@ -253,11 +251,8 @@ export function Dashboard() {
   );
 
   if (scopedRepo) {
-    // Busy counts as running even when the workspace also needs you, the
-    // same rule as the global header's count.
-    const scopedRunning = activeWorkspaces.filter(
-      (ws) => ws.repository_id === scopedRepo.id && isAgentBusy(ws.agent_status),
-    ).length;
+    // Same bucket as the global header and the Running chip.
+    const scopedRunning = liveCounts(scopedEntries).running;
     const costTitle = td("card_cost_title", { range: td(rangeProseKey(range)) });
     return (
       <div className={styles.dashboard}>
@@ -387,14 +382,14 @@ export function Dashboard() {
     return (
       <div className={styles.dashboard}>
         <PanelHeader
-          left={<span className={styles.dashboardTitle}>{t("dashboard_title")}</span>}
+          left={null}
           right={<PanelToggles />}
         />
         <BoundedScrollPane className={styles.scrollBody}>
           <div className={viewStyles.body}>
             {/* No button here: the welcome card below holds the primary. */}
             <DashboardHeader runningCount={0} needYouCount={0} />
-            <StatsStrip range={range} />
+            <StatsStrip range={range} loading={!metricsReady} />
             <WelcomeEmptyState
               repositories={localRepositories}
               recentRepoIds={recentRepoIds}
@@ -411,19 +406,21 @@ export function Dashboard() {
 
   return (
     <div className={styles.dashboard}>
+      {/* The row stays for the panel toggles and the window-drag region;
+          the title is DashboardHeader's h1, so the left side is empty. */}
       <PanelHeader
-        left={<span className={styles.dashboardTitle}>{t("dashboard_title")}</span>}
+        left={null}
         right={<PanelToggles />}
       />
       <BoundedScrollPane className={styles.scrollBody}>
         <div className={viewStyles.body}>
           <DashboardHeader
-            runningCount={runningCount}
-            needYouCount={needsYouItems.length}
+            runningCount={live.running}
+            needYouCount={live.needYou}
             onNewWorkspace={newWorkspaceRepoId ? handleNewWorkspace : undefined}
             newWorkspaceDisabled={creating}
           />
-          <StatsStrip range={range} />
+          <StatsStrip range={range} loading={!metricsReady} />
           <NeedsYouQueue
             items={needsYouItems}
             workspaceName={workspaceName}

@@ -162,9 +162,12 @@ export function ActiveWorkspaces({ entries, repoOrder, costs, registry, onOpen }
                   className={open ? styles.chevron : `${styles.chevron} ${styles.chevronClosed}`}
                 />
                 <span className={styles.groupTitle}>
-                  {groupBy === "status"
-                    ? tc(STATE_KEY[group.title as AgentStatusState])
-                    : group.title}
+                  {groupBy !== "status"
+                    ? group.title
+                    : group.title === "stopped"
+                      ? // Same word as the chip that filters to this group.
+                        t("filter_failed")
+                      : tc(STATE_KEY[group.title as AgentStatusState])}
                 </span>
                 <span className={styles.groupCount}>{group.entries.length}</span>
                 {groupBy === "project" && (

@@ -13,17 +13,24 @@ const REFRESH_MS = 30_000;
  * Keep the dashboard and analytics metrics fresh for `range`, writing them
  * through the existing setters so every metrics widget reads one copy. A
  * response for a range the user has already left is dropped.
+ *
+ * Returns whether the stored dashboard metrics answer `range` yet. Until
+ * the first response for a newly picked range lands, the store still holds
+ * the previous range's numbers, so the tiles show a placeholder instead.
  */
-export function useRangedMetrics(range: MetricsRange): void {
+export function useRangedMetrics(range: MetricsRange): { ready: boolean } {
   const setDashboardMetrics = useAppStore((s) => s.setDashboardMetrics);
   const setAnalyticsMetrics = useAppStore((s) => s.setAnalyticsMetrics);
+  const [loadedRange, setLoadedRange] = useState<MetricsRange | null>(null);
 
   useEffect(() => {
     let current = true;
     const load = () => {
       getDashboardMetrics(range)
         .then((m) => {
-          if (current) setDashboardMetrics(m);
+          if (!current) return;
+          setDashboardMetrics(m);
+          setLoadedRange(range);
         })
         .catch((e) => {
           if (current) useAppStore.setState({ metricsError: String(e) });
@@ -43,6 +50,8 @@ export function useRangedMetrics(range: MetricsRange): void {
       clearInterval(interval);
     };
   }, [range, setDashboardMetrics, setAnalyticsMetrics]);
+
+  return { ready: loadedRange === range };
 }
 
 /**

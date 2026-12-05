@@ -8,17 +8,47 @@ import { Sparkline } from "../primitives/Sparkline";
 import { formatTokens } from "../../chat/formatTokens";
 import { formatCount, formatUsd, MINUS, rangeLabelKey } from "../../dashboard/format";
 
+const PENDING_CAPTIONS = [
+  "tile_sessions",
+  "tile_success",
+  "tile_commits",
+  "tile_churn",
+  "tile_cost",
+  "tile_tokens",
+] as const;
+
 /**
  * The six dashboard tiles: sessions, success, commits, churn, cost and
  * tokens. With a range the backend answers the windowed fields for that
  * window (despite names like `sessionsToday`), so captions name the range,
  * never the field. The daily series keep fixed windows and say so.
  */
-export function StatsStrip({ range }: { range: MetricsRange }) {
+export function StatsStrip({ range, loading = false }: { range: MetricsRange; loading?: boolean }) {
   const { t } = useTranslation("dashboard");
   const { t: tc } = useTranslation();
   const m = useAppStore((s) => s.dashboardMetrics);
   const period = t(rangeLabelKey(range));
+
+  // Until the first answer for a newly picked range lands, the store still
+  // holds the previous range's numbers: never show them under the new
+  // caption. Captions stay so the strip doesn't jump.
+  if (loading) {
+    return (
+      <section className={styles.statsStrip} aria-label={tc("metrics_analytics")} aria-busy="true">
+        {PENDING_CAPTIONS.map((key) => (
+          <StatTile
+            key={key}
+            caption={t(key, { range: period })}
+            metric={
+              <span className={styles.metricPending} role="img" aria-label={tc("loading")}>
+                {"—"}
+              </span>
+            }
+          />
+        ))}
+      </section>
+    );
+  }
 
   const sessions = m?.sessionsToday ?? 0;
   const active = m?.activeSessions ?? 0;
