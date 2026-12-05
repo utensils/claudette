@@ -577,5 +577,13 @@
 
   "rail_tab_agents": "Agents",
   "rail_processes_title": "Processes",
-  "rail_process_open": "Open in the terminal"
+  "rail_process_open": "Open in the terminal",
+
+  "rail_changes_vs": "vs {{base}}",
+  "rail_changes_commit": "Commit…",
+  "rail_changes_commit_title": "Ask the agent in this chat to commit the changes",
+  "rail_changes_commit_prompt": "Commit the current changes with a clear commit message.",
+  "rail_changes_review": "Review diff",
+  "rail_changes_uncommitted": "Uncommitted",
+  "rail_changes_committed": "Committed on this branch"
 }

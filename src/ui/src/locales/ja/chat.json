@@ -260,5 +260,13 @@
 
   "rail_tab_agents": "エージェント",
   "rail_processes_title": "プロセス",
-  "rail_process_open": "ターミナルで開く"
+  "rail_process_open": "ターミナルで開く",
+
+  "rail_changes_vs": "{{base}} との差分",
+  "rail_changes_commit": "コミット…",
+  "rail_changes_commit_title": "このチャットのエージェントに変更のコミットを依頼",
+  "rail_changes_commit_prompt": "現在の変更を分かりやすいコミットメッセージでコミットしてください。",
+  "rail_changes_review": "差分を確認",
+  "rail_changes_uncommitted": "未コミット",
+  "rail_changes_committed": "このブランチでコミット済み"
 }

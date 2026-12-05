@@ -265,5 +265,13 @@
 
   "rail_tab_agents": "Agentes",
   "rail_processes_title": "Procesos",
-  "rail_process_open": "Abrir en la terminal"
+  "rail_process_open": "Abrir en la terminal",
+
+  "rail_changes_vs": "vs {{base}}",
+  "rail_changes_commit": "Confirmar…",
+  "rail_changes_commit_title": "Pedir al agente de este chat que confirme los cambios",
+  "rail_changes_commit_prompt": "Confirma los cambios actuales con un mensaje de commit claro.",
+  "rail_changes_review": "Revisar diff",
+  "rail_changes_uncommitted": "Sin confirmar",
+  "rail_changes_committed": "Confirmado en esta rama"
 }

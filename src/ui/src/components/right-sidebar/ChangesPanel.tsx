@@ -9,6 +9,9 @@ import type {
   StagedDiffFiles,
 } from "../../types/diff";
 import type { DiscardableLayer } from "./DiscardChangesConfirm";
+import { useAppStore, selectActiveSessionId } from "../../stores/useAppStore";
+import { Button } from "../ui";
+import { changesBaseLabel, changesChurn, splitChangePath } from "./changesSummaryModel";
 import styles from "./ChangesPanel.module.css";
 
 function isDiscardableLayer(layer: DiffLayer | undefined): layer is DiscardableLayer {
@@ -69,6 +72,7 @@ export function ChangesPanel({
   onDiscardContextMenu,
 }: ChangesPanelProps) {
   const { t } = useTranslation();
+  const { t: tChat } = useTranslation("chat");
 
   const statusLabel = (status: string | { Renamed: { from: string } }) => {
     if (typeof status === "string") {
@@ -86,7 +90,7 @@ export function ChangesPanel({
       return status === "Added"
         ? "var(--diff-added-text)"
         : status === "Modified"
-          ? "var(--tool-task)"
+          ? "var(--accent-warning)"
           : "var(--diff-removed-text)";
     }
     return "var(--diff-hunk-header)";
@@ -146,14 +150,19 @@ export function ChangesPanel({
       >
         {statusLabel(file.status)}
       </span>
-      <span className={styles.path}>{file.path}</span>
+      <span className={styles.path} title={file.path}>
+        <span className={styles.fileName}>{splitChangePath(file.path).name}</span>
+        {splitChangePath(file.path).dir && (
+          <span className={styles.fileDir}>{splitChangePath(file.path).dir}</span>
+        )}
+      </span>
       {(file.additions != null || file.deletions != null) && (
         <span className={styles.stats}>
           {file.additions != null && (
             <span className={styles.additions}>+{file.additions}</span>
           )}
           {file.deletions != null && (
-            <span className={styles.deletions}>-{file.deletions}</span>
+            <span className={styles.deletions}>−{file.deletions}</span>
           )}
         </span>
       )}
@@ -223,6 +232,9 @@ export function ChangesPanel({
 
   return (
     <div className={styles.list}>
+      {diffFiles.length > 0 && (
+        <ChangesSummary workspaceId={workspaceId} diffFiles={diffFiles} onOpenDiff={onOpenDiff} />
+      )}
       {diffFiles.length === 0 && diffLoading ? (
         <div className={styles.empty}>{t("rs_loading")}</div>
       ) : diffFiles.length === 0 ? (
@@ -233,11 +245,16 @@ export function ChangesPanel({
         // when the user switches workspaces — otherwise expanding
         // "Committed" in workspace A would carry into workspace B.
         <Fragment key={workspaceId ?? ""}>
+          {(diffStagedFiles!.staged.length > 0 ||
+            diffStagedFiles!.unstaged.length > 0 ||
+            diffStagedFiles!.untracked.length > 0) && (
+            <h3 className={styles.sectionTitle}>{tChat("rail_changes_uncommitted")}</h3>
+          )}
           <FileGroup
             label={t("rs_group_staged")}
             files={diffStagedFiles!.staged}
             layer="staged"
-            accentColor="var(--accent-dim)"
+            accentColor="var(--text-muted)"
             renderFileRow={renderFileRow}
             onUnstageAll={
               localGitOpsEnabled
@@ -250,7 +267,7 @@ export function ChangesPanel({
             label={t("rs_group_unstaged")}
             files={diffStagedFiles!.unstaged}
             layer="unstaged"
-            accentColor="var(--tool-task)"
+            accentColor="var(--accent-warning)"
             renderFileRow={renderFileRow}
             onStageAll={
               localGitOpsEnabled
@@ -271,6 +288,10 @@ export function ChangesPanel({
             accentColor="var(--text-dim)"
             renderFileRow={renderFileRow}
           />
+          {(diffStagedFiles!.committed.length > 0 ||
+            (commitHistory != null && commitHistory.length > 0)) && (
+            <h3 className={styles.sectionTitle}>{tChat("rail_changes_committed")}</h3>
+          )}
           <FileGroup
             label={t("rs_group_committed")}
             files={diffStagedFiles!.committed}
@@ -293,6 +314,69 @@ export function ChangesPanel({
         // Fallback: flat list (remote server without staged_files)
         diffFiles.map((file) => renderFileRow(file))
       )}
+    </div>
+  );
+}
+
+/**
+ * "vs <base> +N −M" over the change list, with "Commit…" (prefills the
+ * active chat's composer with a commit request, since the app has no
+ * commit dialog) and "Review diff" (opens the first changed file's diff).
+ */
+function ChangesSummary({
+  workspaceId,
+  diffFiles,
+  onOpenDiff,
+}: {
+  workspaceId: string | null;
+  diffFiles: DiffFile[];
+  onOpenDiff: (path: string, layer?: DiffLayer) => void;
+}) {
+  const { t } = useTranslation("chat");
+  const defaultBranch = useAppStore((s) => {
+    if (!workspaceId) return undefined;
+    const repoId = s.workspaces.find((w) => w.id === workspaceId)?.repository_id;
+    return repoId ? s.defaultBranches[repoId] : undefined;
+  });
+  const hasSession = useAppStore((s) => selectActiveSessionId(s) != null);
+  const base = changesBaseLabel(defaultBranch);
+  const { added, removed } = changesChurn(diffFiles);
+
+  const commit = () => {
+    if (!workspaceId) return;
+    const store = useAppStore.getState();
+    store.clearActiveFileTab(workspaceId);
+    store.setChatInputPrefill(t("rail_changes_commit_prompt"));
+  };
+
+  return (
+    <div className={styles.summary}>
+      <div className={styles.summaryLine}>
+        {base && <span className={styles.summaryBase}>{t("rail_changes_vs", { base })}</span>}
+        <span className={styles.additions}>+{added}</span>
+        <span className={styles.deletions}>−{removed}</span>
+      </div>
+      <div className={styles.summaryActions}>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={commit}
+          disabled={!workspaceId || !hasSession}
+          title={t("rail_changes_commit_title")}
+        >
+          {t("rail_changes_commit")}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            const first = diffFiles[0];
+            if (first) onOpenDiff(first.path);
+          }}
+        >
+          {t("rail_changes_review")}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -480,7 +564,7 @@ function CommitGroup({
                                 ? file.status === "Added"
                                   ? "var(--diff-added-text)"
                                   : file.status === "Modified"
-                                    ? "var(--tool-task)"
+                                    ? "var(--accent-warning)"
                                     : "var(--diff-removed-text)"
                                 : "var(--diff-hunk-header)",
                           }}

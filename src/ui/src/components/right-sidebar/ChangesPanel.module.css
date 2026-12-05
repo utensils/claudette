@@ -93,18 +93,39 @@
   font-size: var(--body-size);
 }
 
+/* File name, then its directory dimmed. */
 .path {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.fileName {
+  flex-shrink: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.fileDir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-dim);
+  font-size: var(--type-micro-size);
 }
 
 .stats {
   display: flex;
   gap: 6px;
-  font-size: var(--body-size);
+  font-size: var(--type-micro-size);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   margin-left: auto;
   flex-shrink: 0;
 }
@@ -115,6 +136,47 @@
 
 .deletions {
   color: var(--diff-removed-text);
+}
+
+/* "vs <base> +N −M" with Commit… / Review diff. */
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: var(--space-1);
+}
+
+.summaryLine {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  font-variant-numeric: tabular-nums;
+}
+
+.summaryBase {
+  color: var(--text-muted);
+}
+
+.summaryActions {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+/* "Uncommitted" / "Committed on this branch" headings. */
+.sectionTitle {
+  margin: var(--space-2) 0 2px;
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: 500;
 }
 
 /* File group (collapsible section) */
@@ -130,10 +192,8 @@
   width: 100%;
   padding: 4px 8px;
   color: var(--text-dim);
-  font-size: var(--body-size);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: var(--type-caption-size);
+  font-weight: 500;
   transition: color var(--transition-fast);
 }
 
@@ -155,8 +215,6 @@
   padding: 0;
   color: inherit;
   font: inherit;
-  text-transform: inherit;
-  letter-spacing: inherit;
   cursor: pointer;
   text-align: left;
 }
