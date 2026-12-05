@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import styles from "../metrics.module.css";
+import { useAppStore } from "../../../stores/useAppStore";
+import { rangeProseKey } from "../../dashboard/format";
 import { RepoLeaderboard } from "./RepoLeaderboard";
 import { SessionHeatmap } from "./SessionHeatmap";
 import { TurnHistogram } from "./TurnHistogram";
@@ -9,18 +11,26 @@ import { SlashCommandTop } from "./SlashCommandTop";
 
 export function AnalyticsSection() {
   const { t } = useTranslation();
+  const { t: td } = useTranslation("dashboard");
+  const range = useAppStore((s) => s.dashboardRange);
   const [open, setOpen] = useState(true);
 
   return (
-    <div className={styles.analyticsSection}>
+    <section className={styles.analyticsSection} aria-labelledby="dashboard-analytics">
       <button
         type="button"
+        id="dashboard-analytics"
         className={styles.analyticsHeader}
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <ChevronDown
+          size={14}
+          aria-hidden="true"
+          className={open ? styles.chevron : `${styles.chevron} ${styles.chevronClosed}`}
+        />
         <span className={styles.analyticsTitle}>{t("metrics_analytics")}</span>
+        <span className={styles.analyticsRange}>{td(rangeProseKey(range))}</span>
       </button>
       {open ? (
         <div className={styles.analyticsGrid}>
@@ -30,6 +40,6 @@ export function AnalyticsSection() {
           <SlashCommandTop />
         </div>
       ) : null}
-    </div>
+    </section>
   );
 }

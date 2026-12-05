@@ -1,0 +1,405 @@
+import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  Archive,
+  ChevronDown,
+  ChevronRight,
+  Cog,
+  MessageSquare,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useAppStore } from "../../stores/useAppStore";
+import { isAgentBusy } from "../../utils/agentStatus";
+import { agentStatusState } from "../../utils/agentStatusState";
+import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
+import { AgentStatus } from "../ui";
+import { interruptPtyForeground } from "../../services/tauri";
+import { resolveScmPrIcon } from "../shared/workspaceStatusIcon";
+import { tooltipForBoundHotkey } from "../../hotkeys/display";
+import { isMacHotkeyPlatform } from "../../hotkeys/platform";
+import type { HotkeyActionId } from "../../hotkeys/actions";
+import { WorkspaceEnvSpinner } from "./WorkspaceEnvSpinner";
+import { WorkspaceScmLinkIcon } from "./WorkspaceScmLinkIcon";
+import { JumpShortcutBadge } from "./JumpShortcutBadge";
+import { workspaceRowBadge } from "./workspaceRowState";
+import styles from "./Sidebar.module.css";
+import rowStyles from "./WorkspaceRow.module.css";
+
+export type WorkspacePointerPhase = "down" | "move" | "up" | "cancel";
+
+/**
+ * Callbacks a row needs from the sidebar. Every one takes the workspace id,
+ * so `Sidebar` can hand the same stable object to every row and `memo` holds.
+ */
+export interface WorkspaceRowActions {
+  onClick: (workspaceId: string, dragEnabled: boolean) => void;
+  onContextMenu: (workspaceId: string, x: number, y: number) => void;
+  onPointer: (
+    phase: WorkspacePointerPhase,
+    workspaceId: string,
+    ev: ReactPointerEvent<HTMLElement>,
+  ) => void;
+  onStartRename: (workspaceId: string) => void;
+  onRenameSubmit: (workspaceId: string, value: string) => void;
+  onRenameCancel: () => void;
+  onToggleCommands: (workspaceId: string) => void;
+  onArchive: (workspaceId: string) => void;
+  onRestore: (workspaceId: string) => void;
+  onDelete: (workspaceId: string, name: string) => void;
+}
+
+export interface WorkspaceRowProps {
+  workspaceId: string;
+  selected: boolean;
+  /** Repo grouping only: rows can be drag-reordered within their repo. */
+  dragEnabled: boolean;
+  /** 1..9 in status grouping, for the hold-Cmd jump badge. */
+  jumpNumber?: number;
+  isDragging: boolean;
+  dropPlacement: "before" | "after" | null;
+  renaming: boolean;
+  commandsExpanded: boolean;
+  actions: WorkspaceRowActions;
+}
+
+/** Compact running time for the row's right edge: 22s, 4m, 1h 5m. */
+export function formatRowElapsed(secs: number): string {
+  if (secs < 60) return `${secs}s`;
+  const minutes = Math.floor(secs / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
+}
+
+function truncateCommand(cmd: string, maxLen: number): string {
+  if (cmd.length <= maxLen) return cmd;
+  return cmd.slice(0, maxLen - 3) + "...";
+}
+
+/**
+ * One workspace in the sidebar. Selects its own workspace and
+ * session-derived status by id, so a status change in one workspace
+ * re-renders only that row.
+ */
+export const WorkspaceRow = memo(function WorkspaceRow({
+  workspaceId,
+  selected,
+  dragEnabled,
+  jumpNumber,
+  isDragging,
+  dropPlacement,
+  renaming,
+  commandsExpanded,
+  actions,
+}: WorkspaceRowProps) {
+  const { t } = useTranslation("sidebar");
+  const ws = useAppStore((s) => s.workspaces.find((w) => w.id === workspaceId));
+  const agentStatus = ws?.agent_status;
+  const badge = useAppStore((s) =>
+    workspaceRowBadge(
+      s.sessionsByWorkspace[workspaceId],
+      s.unreadCompletions.has(workspaceId),
+      agentStatus,
+    ),
+  );
+  const envPreparing = useAppStore((s) => {
+    const env = s.workspaceEnvironment[workspaceId];
+    return env?.status === "preparing" && env.started_at != null;
+  });
+  const scmSummary = useAppStore((s) => s.scmSummary[workspaceId]);
+  const commands = useAppStore((s) =>
+    s.showSidebarRunningCommands ? s.workspaceTerminalCommands[workspaceId] : undefined,
+  );
+  const turnCount = useAppStore((s) => {
+    if (!s.sidebarShowTurnCount) return 0;
+    const sessionId = s.selectedSessionIdByWorkspaceId[workspaceId];
+    return sessionId ? s.completedTurns[sessionId]?.length ?? 0 : 0;
+  });
+  const keybindings = useAppStore((s) => s.keybindings);
+  const running = isAgentBusy(agentStatus);
+  const elapsed = useWorkspaceElapsedSeconds(workspaceId, running);
+
+  if (!ws) return null;
+
+  const jumpActionId =
+    jumpNumber && jumpNumber >= 1 && jumpNumber <= 9
+      ? (`global.jump-to-project-${jumpNumber}` as HotkeyActionId)
+      : null;
+  const jumpLabelText = jumpActionId
+    ? t("jump_to_workspace", { number: jumpNumber }) ?? ""
+    : "";
+  // Only advertise the jump in the tooltip when the shortcut is actually
+  // bound — otherwise the row would claim a hotkey the user no longer
+  // has, and the badge would be missing to corroborate the lie.
+  const jumpTooltip = jumpActionId && jumpLabelText
+    ? tooltipForBoundHotkey(jumpLabelText, jumpActionId, keybindings, isMacHotkeyPlatform())
+    : undefined;
+
+  const commandEntries = commands ? Object.entries(commands) : [];
+  const listId = `running-commands-${ws.id}`;
+
+  return (
+    <div
+      data-sidebar-workspace-id={dragEnabled ? ws.id : undefined}
+      data-drop-before={(dragEnabled && dropPlacement === "before") || undefined}
+      data-drop-after={(dragEnabled && dropPlacement === "after") || undefined}
+      data-tooltip={jumpTooltip}
+      data-tooltip-placement="bottom"
+      className={`${styles.wsItem} ${selected ? styles.wsSelected : ""} ${badge ? styles.wsUnread : ""} ${isDragging ? styles.wsDragging : ""}`}
+      onClick={() => actions.onClick(ws.id, dragEnabled)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        actions.onContextMenu(ws.id, e.clientX, e.clientY);
+      }}
+      onPointerDown={dragEnabled ? (e) => actions.onPointer("down", ws.id, e) : undefined}
+      onPointerMove={dragEnabled ? (e) => actions.onPointer("move", ws.id, e) : undefined}
+      onPointerUp={dragEnabled ? (e) => actions.onPointer("up", ws.id, e) : undefined}
+      onPointerCancel={dragEnabled ? (e) => actions.onPointer("cancel", ws.id, e) : undefined}
+    >
+      {badge ? (
+        <span
+          className={rowStyles.glyph}
+          title={
+            badge === "ask"
+              ? t("status_badge_ask_title")
+              : badge === "plan"
+                ? t("status_badge_plan_title")
+                : t("status_badge_completed_title")
+          }
+        >
+          <AgentStatus
+            state={badge === "ask" ? "needs-you" : badge === "plan" ? "plan" : "done"}
+            label={
+              badge === "ask"
+                ? t("status_badge_ask_aria")
+                : badge === "plan"
+                  ? t("status_badge_plan_aria")
+                  : t("status_badge_completed_aria")
+            }
+          />
+        </span>
+      ) : envPreparing && !running ? (
+        // Env-provider resolution priority: shown when this workspace
+        // is currently in `preparing`, has a concrete `started_at`
+        // (i.e. a `workspace_env_progress` event has actually fired
+        // for it), AND the agent isn't already running. Without the
+        // `started_at` gate the cascade enters this branch in the
+        // window between `selectWorkspace` flipping status to
+        // `"preparing"` and the first progress event landing —
+        // `WorkspaceEnvSpinner` returns `null` in that window, so
+        // the row's icon slot collapses to nothing and the workspace
+        // briefly renders without any leading icon. Falling through
+        // to the next branch keeps the normal idle/stopped icon
+        // visible during the transition. Sidebar listens to
+        // `workspace_env_progress` events globally so we still light
+        // up here when a different workspace is selected — covers
+        // PTY spawns / new chat sessions in background workspaces.
+        <WorkspaceEnvSpinner workspaceId={ws.id} />
+      ) : running ? (
+        <span
+          className={rowStyles.glyph}
+          title={ws.agent_status === "Compacting" ? t("status_compacting") : t("status_running")}
+        >
+          <AgentStatus
+            state="running"
+            label={ws.agent_status === "Compacting" ? t("status_compacting") : t("status_running")}
+          />
+        </span>
+      ) : (() => {
+        if (ws.status === "Archived") {
+          return (
+            <span className={styles.statusIcon} title={t("status_archived_title")}>
+              <Archive size={14} style={{ color: "var(--text-dim)" }} />
+            </span>
+          );
+        }
+        const prIcon = resolveScmPrIcon(scmSummary);
+        if (prIcon) {
+          return (
+            <span className={styles.statusIcon} title={prIcon.title}>
+              <prIcon.Icon size={14} style={{ color: prIcon.color }} />
+            </span>
+          );
+        }
+        // Stopped and errored agents read as stopped; anything else at
+        // rest is idle.
+        const state = agentStatusState({ agentStatus: ws.agent_status });
+        const label = state === "stopped" ? t("status_stopped") : t("status_idle");
+        return (
+          <span className={rowStyles.glyph} title={label}>
+            <AgentStatus state={state} label={label} />
+          </span>
+        );
+      })()}
+      <div className={styles.wsInfo}>
+        {renaming ? (
+          <RenameInput
+            initialValue={ws.name}
+            onSubmit={(value) => actions.onRenameSubmit(ws.id, value)}
+            onCancel={actions.onRenameCancel}
+            ariaLabel={t("rename_workspace_aria")}
+          />
+        ) : (
+          <span
+            className={styles.wsName}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              actions.onStartRename(ws.id);
+            }}
+          >
+            {ws.name}
+          </span>
+        )}
+        <span className={styles.wsBranch}>{ws.branch_name}</span>
+        {commandEntries.length > 0 && (
+          <>
+            <button
+              type="button"
+              className={styles.terminalCommandSummary}
+              onClick={(e) => {
+                e.stopPropagation();
+                actions.onToggleCommands(ws.id);
+              }}
+              title={commandsExpanded ? t("command_collapse") : t("command_expand")}
+              aria-expanded={commandsExpanded}
+              aria-controls={listId}
+            >
+              <span className={styles.iconWrap} aria-label={t("command_running")}>
+                <Cog size={12} className={styles.runningIcon} />
+              </span>
+              <span className={styles.commandText}>
+                {t("command_count_running", { count: commandEntries.length })}
+              </span>
+              {commandsExpanded ? (
+                <ChevronDown size={10} className={styles.commandChevron} />
+              ) : (
+                <ChevronRight size={10} className={styles.commandChevron} />
+              )}
+            </button>
+            {commandsExpanded && (
+              <div id={listId} role="group" aria-label={t("command_running_commands")}>
+                {commandEntries.map(([ptyId, command]) => (
+                  <div key={ptyId} className={styles.terminalCommandItem}>
+                    <span className={styles.commandText} title={command ?? ""}>
+                      {truncateCommand(command ?? t("command_running_placeholder"), 40)}
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.commandStopBtn}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void interruptPtyForeground(Number(ptyId)).catch((err) =>
+                          console.error("[Sidebar] Failed to interrupt PTY command:", err),
+                        );
+                      }}
+                      title={t("command_stop")}
+                      aria-label={t("command_stop")}
+                    >
+                      <X size={10} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      {running && (
+        <span className={rowStyles.elapsed} aria-hidden="true">
+          {formatRowElapsed(elapsed)}
+        </span>
+      )}
+      {turnCount > 0 && (
+        <span
+          className={styles.turnCountBadge}
+          title={t("turn_count_title", { count: turnCount })}
+          aria-label={t("turn_count_aria", { count: turnCount })}
+        >
+          <MessageSquare size={10} aria-hidden="true" />
+          <span className={styles.turnCountNumber}>{turnCount}</span>
+        </span>
+      )}
+      <WorkspaceScmLinkIcon workspaceId={ws.id} />
+      <div className={styles.wsActions}>
+        {ws.status === "Active" ? (
+          <button
+            className={styles.iconBtn}
+            onClick={(e) => {
+              e.stopPropagation();
+              actions.onArchive(ws.id);
+            }}
+            title={t("archive_workspace")}
+          >
+            <Archive size={12} />
+          </button>
+        ) : (
+          <>
+            <button
+              className={styles.iconBtn}
+              onClick={(e) => {
+                e.stopPropagation();
+                actions.onRestore(ws.id);
+              }}
+              title={t("restore_workspace")}
+            >
+              ↺
+            </button>
+            <button
+              className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                actions.onDelete(ws.id, ws.name);
+              }}
+              title={t("delete_workspace")}
+            >
+              <Trash2 size={12} />
+            </button>
+          </>
+        )}
+      </div>
+      {jumpNumber && <JumpShortcutBadge number={jumpNumber} />}
+    </div>
+  );
+});
+
+function RenameInput({
+  initialValue,
+  onSubmit,
+  onCancel,
+  ariaLabel,
+}: {
+  initialValue: string;
+  onSubmit: (value: string) => void;
+  onCancel: () => void;
+  ariaLabel: string;
+}) {
+  const [value, setValue] = useState(initialValue);
+  const cancelledRef = useRef(false);
+  return (
+    <input
+      className={styles.wsNameInput}
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={() => {
+        if (cancelledRef.current) {
+          cancelledRef.current = false;
+          return;
+        }
+        onSubmit(value);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") onSubmit(value);
+        if (e.key === "Escape") {
+          cancelledRef.current = true;
+          onCancel();
+        }
+      }}
+      autoFocus
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      aria-label={ariaLabel}
+    />
+  );
+}
