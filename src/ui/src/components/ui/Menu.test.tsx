@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MenuItem, MenuSection, MenuSurface } from "./Menu";
+import { useState } from "react";
+import { MenuItem, MenuSection, MenuSurface, useMenuKeyboard } from "./Menu";
 import styles from "./Menu.module.css";
 import surfaceStyles from "./Surface.module.css";
 import { actUi, cleanupUi, renderUi } from "./test-render";
@@ -75,4 +76,54 @@ describe("Menu primitives", () => {
     await actUi(() => key(items[2], "ArrowRight"));
     expect(document.activeElement).toBe(items[2]);
   });
+
+  it("is not auto-focused unless focusOnOpen is set", async () => {
+    const { container } = await renderMenu();
+    expect(container.contains(document.activeElement)).toBe(false);
+  });
+});
+
+describe("menu open / close keyboard", () => {
+  function Harness({ useSurface }: { useSurface: boolean }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <div>
+        <button type="button" data-testid="opener" onClick={() => setOpen(true)}>
+          New chat
+        </button>
+        {open && (useSurface ? (
+          <MenuSurface aria-label="New chat with" focusOnOpen onClose={() => setOpen(false)}>
+            <MenuItem disabled>Codex</MenuItem>
+            <MenuItem>Claude Code</MenuItem>
+          </MenuSurface>
+        ) : (
+          <HookMenu onClose={() => setOpen(false)} />
+        ))}
+      </div>
+    );
+  }
+  function HookMenu({ onClose }: { onClose: () => void }) {
+    const { ref, onKeyDown } = useMenuKeyboard<HTMLDivElement>({ onClose });
+    return (
+      <div role="menu" ref={ref} onKeyDown={onKeyDown}>
+        <MenuItem disabled>Codex</MenuItem>
+        <MenuItem>Claude Code</MenuItem>
+      </div>
+    );
+  }
+
+  it.each([["MenuSurface", true], ["useMenuKeyboard", false]] as const)(
+    "%s focuses the first enabled item, closes on Escape and restores focus",
+    async (_name, useSurface) => {
+      const { container } = await renderUi(<Harness useSurface={useSurface} />);
+      const opener = container.querySelector<HTMLButtonElement>('[data-testid="opener"]')!;
+      opener.focus();
+      await actUi(() => opener.click());
+      const items = Array.from(container.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+      expect(document.activeElement).toBe(items[1]);
+      await actUi(() => key(items[1], "Escape"));
+      expect(container.querySelector('[role="menu"]')).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    },
+  );
 });

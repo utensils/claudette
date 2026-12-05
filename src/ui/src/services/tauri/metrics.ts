@@ -32,8 +32,6 @@ export function getAnalyticsMetrics(range?: MetricsRange): Promise<AnalyticsMetr
 
 /**
  * Cost, token and chat totals per workspace, keyed by workspace id.
- * The Rust command `get_workspace_usage_totals` lands in stream D of the
- * UI refresh; until then this call rejects with "command not found".
  * Tauri maps the `workspaceIds` key to the Rust `workspace_ids` argument.
  */
 export function getWorkspaceUsageTotals(

@@ -37,8 +37,12 @@ export function SegmentedControl<T extends string>({
 }: SegmentedControlProps<T>) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const selectedIndex = options.findIndex((o) => o.value === value);
-  // Keep the group reachable by Tab even when `value` matches no option.
-  const tabStop = selectedIndex >= 0 ? selectedIndex : options.findIndex((o) => !o.disabled);
+  // Keep the group reachable by Tab even when `value` matches no option
+  // or the selected option is disabled (disabled buttons can't take focus).
+  const tabStop =
+    selectedIndex >= 0 && !options[selectedIndex].disabled
+      ? selectedIndex
+      : options.findIndex((o) => !o.disabled);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const next = nextRovingIndex(
