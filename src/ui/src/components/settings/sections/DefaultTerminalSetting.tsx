@@ -92,7 +92,7 @@ export function DefaultTerminalSetting() {
     <>
       {error && <div className={styles.error}>{error}</div>}
 
-      <div className={styles.settingRow}>
+      <div className={styles.settingRow} data-setting-id="default-terminal">
         <div className={styles.settingInfo}>
           <div className={styles.settingLabel}>
             {t("workspace_apps_default_terminal")}

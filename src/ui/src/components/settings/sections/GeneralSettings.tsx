@@ -12,7 +12,11 @@ import {
   installWhenIdle,
 } from "../../../hooks/useAutoUpdater";
 import i18n, { isSupportedLanguage } from "../../../i18n";
+import { SettingGroup, SettingRow, SettingToggle } from "../SettingRow";
+import { defaultBool, defaultOf, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
+
+type TrayIconStyle = "auto" | "light" | "dark" | "color";
 
 export function GeneralSettings() {
   const { t } = useTranslation("settings");
@@ -42,12 +46,12 @@ export function GeneralSettings() {
   const channelLocked = updateDownloading || updateInstallWhenIdle;
 
   const [path, setPath] = useState(worktreeBaseDir);
-  const [trayEnabled, setTrayEnabled] = useState(true);
-  const [trayIconStyle, setTrayIconStyle] = useState<
-    "auto" | "light" | "dark" | "color"
-  >("auto");
-  const [archiveOnMerge, setArchiveOnMerge] = useState(false);
-  const [language, setLanguageState] = useState("en");
+  const [trayEnabled, setTrayEnabled] = useState(defaultBool("tray_enabled"));
+  const [trayIconStyle, setTrayIconStyle] = useState<TrayIconStyle>(
+    defaultOf("tray_icon_style") as TrayIconStyle,
+  );
+  const [archiveOnMerge, setArchiveOnMerge] = useState(defaultBool("archive_on_merge"));
+  const [language, setLanguageState] = useState(defaultOf("language"));
   const [error, setError] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState("");
   const [checkState, setCheckState] = useState<"idle" | "checking" | "up-to-date">("idle");
@@ -65,7 +69,7 @@ export function GeneralSettings() {
         if (val === "light" || val === "dark" || val === "color") {
           setTrayIconStyle(val);
         } else {
-          setTrayIconStyle("auto");
+          setTrayIconStyle(defaultOf("tray_icon_style") as TrayIconStyle);
         }
       })
       .catch(() => {});
@@ -164,9 +168,7 @@ export function GeneralSettings() {
     }
   };
 
-  const handleTrayIconStyleChange = async (
-    next: "auto" | "light" | "dark" | "color",
-  ) => {
+  const handleTrayIconStyleChange = async (next: TrayIconStyle) => {
     const previous = trayIconStyle;
     setTrayIconStyle(next);
     try {
@@ -209,21 +211,22 @@ export function GeneralSettings() {
 
   return (
     <div>
-      <h2 className={styles.sectionTitle}>{t("general_title")}</h2>
+      <h2 className={styles.sectionTitle}>{t("nav_general_updates")}</h2>
 
       {error && <div className={styles.error}>{error}</div>}
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("general_app_version")}</div>
-          <div className={styles.settingDescription}>
-            {appVersion ? `v${appVersion}` : "…"}
-            {updateAvailable && updateVersion
-              ? ` ${t("general_update_available_suffix", { version: updateVersion })}`
-              : ""}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
+      <SettingGroup>
+        <SettingRow
+          label={t("general_app_version")}
+          description={
+            <>
+              {appVersion ? `v${appVersion}` : "…"}
+              {updateAvailable && updateVersion
+                ? ` ${t("general_update_available_suffix", { version: updateVersion })}`
+                : ""}
+            </>
+          }
+        >
           {updateDownloading ? (
             <button className={styles.iconBtn} disabled>
               {t("general_downloading", { progress: updateProgress })}
@@ -252,19 +255,17 @@ export function GeneralSettings() {
                   : t("general_check_updates")}
             </button>
           )}
-        </div>
-      </div>
+        </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("general_update_channel")}</div>
-          <div className={styles.settingDescription}>
-            {channelLocked
-              ? t("general_channel_locked")
-              : t("general_channel_nightly_hint")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
+        <SettingRow
+          id="update-channel"
+          label={t("general_update_channel")}
+          description={
+            channelLocked ? t("general_channel_locked") : t("general_channel_nightly_hint")
+          }
+          modified={isKeyModified("update_channel", updateChannel)}
+          onReset={channelLocked ? undefined : () => void handleUpdateChannelChange("stable")}
+        >
           <select
             className={styles.select}
             value={updateChannel}
@@ -280,17 +281,9 @@ export function GeneralSettings() {
             <option value="stable">{t("general_channel_stable")}</option>
             <option value="nightly">{t("general_channel_nightly")}</option>
           </select>
-        </div>
-      </div>
+        </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("general_worktree_dir")}</div>
-          <div className={styles.settingDescription}>
-            {t("general_worktree_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
+        <SettingRow id="worktree-base-dir" label={t("general_worktree_dir")} description={t("general_worktree_desc")}>
           <div className={styles.inlineControl}>
             <input
               className={styles.input}
@@ -324,82 +317,67 @@ export function GeneralSettings() {
           {!browseAvailable && (
             <div className={styles.fieldHint}>{tCommon("file_picker_unavailable")}</div>
           )}
-        </div>
-      </div>
+        </SettingRow>
+      </SettingGroup>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("general_archive_on_merge")}</div>
-          <div className={styles.settingDescription}>
-            {t("general_archive_on_merge_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={archiveOnMerge}
-            aria-label={t("general_archive_on_merge")}
-            data-checked={archiveOnMerge}
-            onClick={handleArchiveOnMergeToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+      <SettingGroup>
+        <SettingRow
+          id="archive-on-merge"
+          label={t("general_archive_on_merge")}
+          description={t("general_archive_on_merge_desc")}
+          modified={isKeyModified("archive_on_merge", String(archiveOnMerge))}
+          onReset={() => {
+            if (archiveOnMerge !== defaultBool("archive_on_merge")) void handleArchiveOnMergeToggle();
+          }}
+        >
+          <SettingToggle
+            checked={archiveOnMerge}
+            label={t("general_archive_on_merge")}
+            onChange={() => void handleArchiveOnMergeToggle()}
+          />
+        </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>
-            {t("general_claudette_terminal")}
-          </div>
-          <div className={styles.settingDescription}>
-            {t("general_claudette_terminal_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={claudetteTerminalEnabled}
-            aria-label={t("general_claudette_terminal")}
-            data-checked={claudetteTerminalEnabled}
-            onClick={handleClaudetteTerminalToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+        <SettingRow
+          id="claudette-terminal"
+          label={t("general_claudette_terminal")}
+          description={t("general_claudette_terminal_desc")}
+          modified={isKeyModified("claudette_terminal_enabled", String(claudetteTerminalEnabled))}
+          onReset={() => {
+            if (claudetteTerminalEnabled !== defaultBool("claudette_terminal_enabled")) {
+              void handleClaudetteTerminalToggle();
+            }
+          }}
+        >
+          <SettingToggle
+            checked={claudetteTerminalEnabled}
+            label={t("general_claudette_terminal")}
+            onChange={() => void handleClaudetteTerminalToggle()}
+          />
+        </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("general_system_tray")}</div>
-          <div className={styles.settingDescription}>
-            {t("general_system_tray_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={trayEnabled}
-            aria-label={t("general_system_tray")}
-            data-checked={trayEnabled}
-            onClick={handleTrayToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+        <SettingRow
+          id="system-tray"
+          label={t("general_system_tray")}
+          description={t("general_system_tray_desc")}
+          modified={isKeyModified("tray_enabled", String(trayEnabled))}
+          onReset={() => {
+            if (trayEnabled !== defaultBool("tray_enabled")) void handleTrayToggle();
+          }}
+        >
+          <SettingToggle
+            checked={trayEnabled}
+            label={t("general_system_tray")}
+            onChange={() => void handleTrayToggle()}
+          />
+        </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("general_tray_icon_style")}</div>
-          <div className={styles.settingDescription}>
-            {t("general_tray_icon_style_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
+        <SettingRow
+          id="tray-icon-style"
+          label={t("general_tray_icon_style")}
+          description={t("general_tray_icon_style_desc")}
+          modified={isKeyModified("tray_icon_style", trayIconStyle)}
+          onReset={() => void handleTrayIconStyleChange(defaultOf("tray_icon_style") as TrayIconStyle)}
+        >
           <select
             className={styles.select}
             value={trayIconStyle}
@@ -426,17 +404,15 @@ export function GeneralSettings() {
             <option value="dark">{t("general_tray_dark")}</option>
             <option value="color">{t("general_tray_color")}</option>
           </select>
-        </div>
-      </div>
+        </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("general_language")}</div>
-          <div className={styles.settingDescription}>
-            {t("general_language_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
+        <SettingRow
+          id="language"
+          label={t("general_language")}
+          description={t("general_language_desc")}
+          modified={isKeyModified("language", language)}
+          onReset={() => void handleLanguageChange(defaultOf("language"))}
+        >
           <select
             className={styles.select}
             value={language}
@@ -451,8 +427,8 @@ export function GeneralSettings() {
             <option value="de">{t("general_language_de")}</option>
             <option value="fr">{t("general_language_fr")}</option>
           </select>
-        </div>
-      </div>
+        </SettingRow>
+      </SettingGroup>
     </div>
   );
 }

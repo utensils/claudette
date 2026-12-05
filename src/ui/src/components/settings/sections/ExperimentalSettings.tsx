@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import { setAppSetting } from "../../../services/tauri";
+import { SettingRow, SettingToggle } from "../SettingRow";
+import { defaultBool, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
 
 export function ExperimentalSettings() {
@@ -27,26 +29,24 @@ export function ExperimentalSettings() {
 
       {error && <div className={styles.error}>{error}</div>}
 
-      <div className={styles.settingRow} id="claudette-mcp-setting">
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("experimental_claudette_mcp")}</div>
-          <div className={styles.settingDescription}>
-            {t("experimental_claudette_mcp_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={claudetteMcpEnabled}
-            aria-label={t("experimental_claudette_mcp_aria")}
-            data-checked={claudetteMcpEnabled}
-            onClick={handleClaudetteMcpToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+      <SettingRow
+        id="claudette-mcp"
+        anchorId="claudette-mcp-setting"
+        label={t("experimental_claudette_mcp")}
+        description={t("experimental_claudette_mcp_desc")}
+        modified={isKeyModified("claudette_mcp_enabled", String(claudetteMcpEnabled))}
+        onReset={() => {
+          if (claudetteMcpEnabled !== defaultBool("claudette_mcp_enabled")) {
+            void handleClaudetteMcpToggle();
+          }
+        }}
+      >
+        <SettingToggle
+          checked={claudetteMcpEnabled}
+          label={t("experimental_claudette_mcp_aria")}
+          onChange={() => void handleClaudetteMcpToggle()}
+        />
+      </SettingRow>
 
     </div>
   );
