@@ -1,4 +1,4 @@
-import { memo, useRef, useState, useMemo, useCallback, useEffect } from "react";
+import { memo, useRef, useState, useMemo, useCallback, useEffect, useLayoutEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { writeText as clipboardWriteText } from "@tauri-apps/plugin-clipboard-manager";
 import { useAppStore } from "../../stores/useAppStore";
@@ -560,26 +560,46 @@ export const Sidebar = memo(function Sidebar() {
 
   // Rows are memoized and get the same `rowActions` object every render,
   // so a store change in one workspace re-renders only that row. The
-  // drag hook's handlers close over its latest drop target, so rows reach
-  // them through a ref instead of holding them as props.
-  const workspaceDragRef = useRef(workspaceDrag);
-  workspaceDragRef.current = workspaceDrag;
-  const visuallyOrderedRef = useRef(visuallyOrderedWorkspaces);
-  visuallyOrderedRef.current = visuallyOrderedWorkspaces;
+  // actions read the latest handlers, drag hook and row order through a
+  // ref refreshed after each render, so the object itself never changes.
+  const rowDepsRef = useRef({
+    selectWorkspace,
+    handleRenameSubmit,
+    toggleCommandsExpanded,
+    handleArchive,
+    handleRestore,
+    openModal,
+    workspaceDrag,
+    visuallyOrderedWorkspaces,
+  });
+  useLayoutEffect(() => {
+    rowDepsRef.current = {
+      selectWorkspace,
+      handleRenameSubmit,
+      toggleCommandsExpanded,
+      handleArchive,
+      handleRestore,
+      openModal,
+      workspaceDrag,
+      visuallyOrderedWorkspaces,
+    };
+  });
 
-  const rowActions = useMemo<WorkspaceRowActions>(() => ({
+  const [rowActions] = useState<WorkspaceRowActions>(() => ({
     onClick: (wsId, dragEnabled) => {
-      if (dragEnabled && workspaceDragRef.current.justEnded()) return;
-      selectWorkspace(wsId);
+      const deps = rowDepsRef.current;
+      if (dragEnabled && deps.workspaceDrag.justEnded()) return;
+      deps.selectWorkspace(wsId);
     },
     onContextMenu: (wsId, x, y) => {
       setRepoContextMenu(null);
       setWorkspaceContextMenu({ workspaceId: wsId, x, y });
     },
     onPointer: (phase, wsId, ev) => {
-      const ws = visuallyOrderedRef.current.find((w) => w.id === wsId);
+      const deps = rowDepsRef.current;
+      const ws = deps.visuallyOrderedWorkspaces.find((w) => w.id === wsId);
       if (!ws) return;
-      const handlers = workspaceDragRef.current.getTabHandlers(ws);
+      const handlers = deps.workspaceDrag.getTabHandlers(ws);
       if (phase === "down") handlers.onPointerDown(ev);
       else if (phase === "move") handlers.onPointerMove(ev);
       else if (phase === "up") handlers.onPointerUp(ev);
@@ -587,25 +607,19 @@ export const Sidebar = memo(function Sidebar() {
     },
     onStartRename: (wsId) => setRenamingWsId(wsId),
     onRenameSubmit: (wsId, value) => {
-      void handleRenameSubmit(wsId, value);
+      void rowDepsRef.current.handleRenameSubmit(wsId, value);
     },
     onRenameCancel: () => setRenamingWsId(null),
-    onToggleCommands: toggleCommandsExpanded,
+    onToggleCommands: (...args) => rowDepsRef.current.toggleCommandsExpanded(...args),
     onArchive: (wsId) => {
-      void handleArchive(wsId);
+      void rowDepsRef.current.handleArchive(wsId);
     },
     onRestore: (wsId) => {
-      void handleRestore(wsId);
+      void rowDepsRef.current.handleRestore(wsId);
     },
-    onDelete: (wsId, wsName) => openModal("deleteWorkspace", { wsId, wsName }),
-  }), [
-    selectWorkspace,
-    handleRenameSubmit,
-    toggleCommandsExpanded,
-    handleArchive,
-    handleRestore,
-    openModal,
-  ]);
+    onDelete: (wsId, wsName) =>
+      rowDepsRef.current.openModal("deleteWorkspace", { wsId, wsName }),
+  }));
 
   const renderWorkspace = (
     ws: typeof workspaces[number],
