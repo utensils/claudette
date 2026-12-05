@@ -10,6 +10,14 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+mod range;
+mod usage;
+
+pub use range::MetricsRange;
+pub use usage::{WorkspaceUsageTotals, workspace_usage_totals};
+
+use range::start_utc_sql;
+
 use crate::model::{
     AnalyticsMetrics, DashboardMetrics, HeatmapCell, RepoLeaderRow, SessionDot, WorkspaceMetrics,
 };
@@ -57,8 +65,25 @@ WITH merged_sessions AS (
 "#;
 
 pub fn dashboard_metrics(db_path: &Path) -> Result<DashboardMetrics, rusqlite::Error> {
+    dashboard_metrics_in_range(db_path, None)
+}
+
+/// Dashboard metrics, optionally limited to a [`MetricsRange`].
+///
+/// With `range == None` every field keeps its historical window (today for
+/// `sessions_today`/`commits_today`, 7 days for churn, 30 days for the
+/// `*_30d` fields). With a range, the windowed figures (`sessions_today`,
+/// `commits_today`, `additions_7d`, `deletions_7d`, `cost_30d_usd`,
+/// `success_rate_30d`, `total_*_tokens_30d`, `cache_hit_rate_30d`) all cover
+/// that window; field names stay unchanged so the payload shape is stable.
+/// `active_sessions` and the fixed-length daily series (`commits_daily_14d`,
+/// `cost_daily_30d`, `tokens_daily_30d`) ignore the range.
+pub fn dashboard_metrics_in_range(
+    db_path: &Path,
+    range: Option<MetricsRange>,
+) -> Result<DashboardMetrics, rusqlite::Error> {
     let conn = Connection::open(db_path)?;
-    dashboard_metrics_with(&conn)
+    dashboard_metrics_with(&conn, range)
 }
 
 pub fn workspace_metrics_batch(
@@ -70,8 +95,21 @@ pub fn workspace_metrics_batch(
 }
 
 pub fn analytics_metrics(db_path: &Path) -> Result<AnalyticsMetrics, rusqlite::Error> {
+    analytics_metrics_in_range(db_path, None)
+}
+
+/// Analytics metrics, optionally limited to a [`MetricsRange`].
+///
+/// With a range, `repo_leaderboard` (only repos with activity in the window),
+/// `turn_histogram` (sessions started in the window) and `top_slash_commands`
+/// (commands last used in the window, with their full use count) cover that
+/// window. `heatmap` (13 weeks) and `recent_sessions_24h` keep fixed windows.
+pub fn analytics_metrics_in_range(
+    db_path: &Path,
+    range: Option<MetricsRange>,
+) -> Result<AnalyticsMetrics, rusqlite::Error> {
     let conn = Connection::open(db_path)?;
-    analytics_metrics_with(&conn)
+    analytics_metrics_with(&conn, range)
 }
 
 /// Scrape git for any new commits in `worktree_path` made since the agent
@@ -150,7 +188,18 @@ pub async fn capture_session_commits(
     }
 }
 
-fn dashboard_metrics_with(conn: &Connection) -> Result<DashboardMetrics, rusqlite::Error> {
+fn dashboard_metrics_with(
+    conn: &Connection,
+    range: Option<MetricsRange>,
+) -> Result<DashboardMetrics, rusqlite::Error> {
+    // Days back from today where each windowed figure starts. A range
+    // overrides every default; `None` keeps the historical windows.
+    let today_back = range.map_or(0, MetricsRange::days_back);
+    let churn_back = range.map_or(6, MetricsRange::days_back);
+    let month_back = range.map_or(29, MetricsRange::days_back);
+    let sessions_start = start_utc_sql(today_back);
+    let month_start = start_utc_sql(month_back);
+
     let active_sessions: u32 = conn.query_row(
         "SELECT COUNT(*) FROM agent_sessions WHERE ended_at IS NULL",
         [],
@@ -164,46 +213,54 @@ fn dashboard_metrics_with(conn: &Connection) -> Result<DashboardMetrics, rusqlit
         "{MERGED_SESSIONS_CTE}
          SELECT COALESCE(SUM(session_count), 0)
          FROM merged_sessions
-         WHERE started_at >= datetime('now', 'localtime', 'start of day', 'utc')
+         WHERE started_at >= {sessions_start}
            AND started_at <  datetime('now', 'localtime', 'start of day', '+1 day', 'utc')"
     );
     let sessions_today: u32 = conn.query_row(&sessions_today_sql, [], |row| {
         row.get::<_, i64>(0).map(|n| n as u32)
     })?;
 
-    let commits_today: u32 = conn.query_row(
+    let commits_sql = format!(
         "SELECT COUNT(*) FROM (
              SELECT committed_at FROM agent_commits
              UNION ALL
              SELECT committed_at FROM deleted_agent_commits
          )
-         WHERE date(committed_at, 'localtime') = date('now', 'localtime')",
-        [],
-        |row| row.get::<_, i64>(0).map(|n| n as u32),
-    )?;
+         WHERE date(committed_at, 'localtime') >= date('now', 'localtime', '-{today_back} days')
+           AND date(committed_at, 'localtime') <= date('now', 'localtime')"
+    );
+    let commits_today: u32 = conn.query_row(&commits_sql, [], |row| {
+        row.get::<_, i64>(0).map(|n| n as u32)
+    })?;
 
-    let (additions_7d, deletions_7d): (u64, u64) = conn.query_row(
+    let churn_sql = format!(
         "SELECT COALESCE(SUM(additions), 0), COALESCE(SUM(deletions), 0)
          FROM (
              SELECT additions, deletions, committed_at FROM agent_commits
              UNION ALL
              SELECT additions, deletions, committed_at FROM deleted_agent_commits
          )
-         WHERE date(committed_at, 'localtime') >= date('now', 'localtime', '-6 days')",
-        [],
-        |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
-    )?;
+         WHERE date(committed_at, 'localtime') >= date('now', 'localtime', '-{churn_back} days')
+           AND date(committed_at, 'localtime') <= date('now', 'localtime')"
+    );
+    let (additions_7d, deletions_7d): (u64, u64) = conn.query_row(&churn_sql, [], |row| {
+        Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64))
+    })?;
 
     let live_cost_30d: f64 = conn.query_row(
-        "SELECT COALESCE(SUM(cost_usd), 0) FROM chat_messages
-         WHERE created_at >= datetime('now', 'localtime', 'start of day', '-29 days', 'utc')",
+        &format!(
+            "SELECT COALESCE(SUM(cost_usd), 0) FROM chat_messages
+         WHERE created_at >= {month_start}"
+        ),
         [],
         |row| row.get(0),
     )?;
     let deleted_cost_30d: f64 = conn.query_row(
-        "SELECT COALESCE(SUM(total_cost_usd), 0) FROM deleted_workspace_summaries
+        &format!(
+            "SELECT COALESCE(SUM(total_cost_usd), 0) FROM deleted_workspace_summaries
          WHERE last_message_at IS NOT NULL
-           AND last_message_at >= datetime('now', 'localtime', 'start of day', '-29 days', 'utc')",
+           AND last_message_at >= {month_start}"
+        ),
         [],
         |row| row.get(0),
     )?;
@@ -214,7 +271,7 @@ fn dashboard_metrics_with(conn: &Connection) -> Result<DashboardMetrics, rusqlit
          SELECT COALESCE(SUM(success_count), 0), COALESCE(SUM(session_count), 0)
          FROM merged_sessions
          WHERE ended_at IS NOT NULL
-           AND started_at >= datetime('now', 'localtime', 'start of day', '-29 days', 'utc')"
+           AND started_at >= {month_start}"
     );
     let (successes_30d, completed_30d): (u64, u64) =
         conn.query_row(&success_rate_sql, [], |row| {
@@ -227,19 +284,23 @@ fn dashboard_metrics_with(conn: &Connection) -> Result<DashboardMetrics, rusqlit
     };
 
     let (live_input_30d, live_output_30d): (u64, u64) = conn.query_row(
-        "SELECT COALESCE(SUM(COALESCE(input_tokens, 0)), 0),
+        &format!(
+            "SELECT COALESCE(SUM(COALESCE(input_tokens, 0)), 0),
                 COALESCE(SUM(COALESCE(output_tokens, 0)), 0)
          FROM chat_messages
-         WHERE created_at >= datetime('now', 'localtime', 'start of day', '-29 days', 'utc')",
+         WHERE created_at >= {month_start}"
+        ),
         [],
         |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
     )?;
     let (deleted_input_30d, deleted_output_30d): (u64, u64) = conn.query_row(
-        "SELECT COALESCE(SUM(total_input_tokens), 0),
+        &format!(
+            "SELECT COALESCE(SUM(total_input_tokens), 0),
                 COALESCE(SUM(total_output_tokens), 0)
          FROM deleted_workspace_summaries
          WHERE last_message_at IS NOT NULL
-           AND last_message_at >= datetime('now', 'localtime', 'start of day', '-29 days', 'utc')",
+           AND last_message_at >= {month_start}"
+        ),
         [],
         |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
     )?;
@@ -247,7 +308,8 @@ fn dashboard_metrics_with(conn: &Connection) -> Result<DashboardMetrics, rusqlit
     let total_output_tokens_30d = live_output_30d + deleted_output_30d;
 
     let (cache_reads_30d, cache_denom_30d): (u64, u64) = conn.query_row(
-        "SELECT COALESCE(SUM(COALESCE(cache_read_tokens, 0)), 0),
+        &format!(
+            "SELECT COALESCE(SUM(COALESCE(cache_read_tokens, 0)), 0),
                 COALESCE(SUM(
                     COALESCE(input_tokens, 0)
                     + COALESCE(cache_creation_tokens, 0)
@@ -255,7 +317,8 @@ fn dashboard_metrics_with(conn: &Connection) -> Result<DashboardMetrics, rusqlit
                 ), 0)
          FROM chat_messages
          WHERE role = 'assistant'
-           AND created_at >= datetime('now', 'localtime', 'start of day', '-29 days', 'utc')",
+           AND created_at >= {month_start}"
+        ),
         [],
         |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
     )?;
@@ -468,18 +531,32 @@ fn workspace_metrics_batch_with(
     Ok(result)
 }
 
-fn analytics_metrics_with(conn: &Connection) -> Result<AnalyticsMetrics, rusqlite::Error> {
+fn analytics_metrics_with(
+    conn: &Connection,
+    range: Option<MetricsRange>,
+) -> Result<AnalyticsMetrics, rusqlite::Error> {
+    let days_back = range.map(MetricsRange::days_back);
     Ok(AnalyticsMetrics {
-        repo_leaderboard: repo_leaderboard(conn)?,
+        repo_leaderboard: repo_leaderboard(conn, days_back)?,
         heatmap: heatmap(conn)?,
-        turn_histogram: turn_histogram(conn)?,
-        top_slash_commands: top_slash_commands(conn)?,
+        turn_histogram: turn_histogram(conn, days_back)?,
+        top_slash_commands: top_slash_commands(conn, days_back)?,
         recent_sessions_24h: recent_sessions_24h(conn)?,
     })
 }
 
-fn repo_leaderboard(conn: &Connection) -> Result<Vec<RepoLeaderRow>, rusqlite::Error> {
-    let sql = "
+/// `days_back == None` is lifetime. With a window, sessions are filtered by
+/// `started_at`, commits by local `committed_at` date, chat cost/tokens by
+/// message `created_at`, and deleted summaries by `last_message_at`; repos
+/// with no activity in the window are dropped.
+fn repo_leaderboard(
+    conn: &Connection,
+    days_back: Option<i64>,
+) -> Result<Vec<RepoLeaderRow>, rusqlite::Error> {
+    let start = start_utc_sql(days_back.unwrap_or(0));
+    let sql = format!(
+        "
+
         WITH repo_ids AS (
             SELECT DISTINCT repository_id FROM agent_sessions
             UNION SELECT DISTINCT repository_id FROM agent_commits
@@ -493,12 +570,16 @@ fn repo_leaderboard(conn: &Connection) -> Result<Vec<RepoLeaderRow>, rusqlite::E
                    COALESCE(SUM(COALESCE(m.output_tokens, 0)), 0) AS total_output_tokens
             FROM chat_messages m
             JOIN workspaces w ON w.id = m.workspace_id
+            WHERE (?1 IS NULL OR m.created_at >= {start})
             GROUP BY w.repository_id
         ),
         live AS (
             SELECT r.repository_id,
-                (SELECT COUNT(*) FROM agent_sessions s WHERE s.repository_id = r.repository_id) AS sessions,
-                (SELECT COUNT(*) FROM agent_commits  c WHERE c.repository_id = r.repository_id) AS commits,
+                (SELECT COUNT(*) FROM agent_sessions s WHERE s.repository_id = r.repository_id
+                    AND (?1 IS NULL OR s.started_at >= {start})) AS sessions,
+                (SELECT COUNT(*) FROM agent_commits  c WHERE c.repository_id = r.repository_id
+                    AND (?1 IS NULL OR (date(c.committed_at, 'localtime') >= date('now', 'localtime', '-' || ?1 || ' days')
+                        AND date(c.committed_at, 'localtime') <= date('now', 'localtime')))) AS commits,
                 COALESCE(ca.total_cost_usd, 0) AS total_cost_usd,
                 COALESCE(ca.total_input_tokens, 0) AS total_input_tokens,
                 COALESCE(ca.total_output_tokens, 0) AS total_output_tokens
@@ -513,6 +594,7 @@ fn repo_leaderboard(conn: &Connection) -> Result<Vec<RepoLeaderRow>, rusqlite::E
                 COALESCE(SUM(total_input_tokens),  0) AS total_input_tokens,
                 COALESCE(SUM(total_output_tokens), 0) AS total_output_tokens
             FROM deleted_workspace_summaries
+            WHERE (?1 IS NULL OR (last_message_at IS NOT NULL AND last_message_at >= {start}))
             GROUP BY repository_id
         ),
         merged AS (
@@ -531,11 +613,15 @@ fn repo_leaderboard(conn: &Connection) -> Result<Vec<RepoLeaderRow>, rusqlite::E
         FROM merged m
         INNER JOIN repositories r ON r.id = m.repository_id
         GROUP BY m.repository_id
+        HAVING ?1 IS NULL OR SUM(m.sessions) > 0 OR SUM(m.commits) > 0
+            OR SUM(m.total_cost_usd) > 0 OR SUM(m.total_input_tokens) > 0
+            OR SUM(m.total_output_tokens) > 0
         ORDER BY sessions DESC, commits DESC, total_cost_usd DESC
         LIMIT 5
-    ";
-    let mut stmt = conn.prepare(sql)?;
-    stmt.query_map([], |row| {
+    "
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    stmt.query_map([days_back], |row| {
         Ok(RepoLeaderRow {
             repository_id: row.get(0)?,
             sessions: row.get::<_, i64>(1)? as u32,
@@ -586,12 +672,15 @@ fn heatmap(conn: &Connection) -> Result<Vec<HeatmapCell>, rusqlite::Error> {
     Ok(out)
 }
 
-fn turn_histogram(conn: &Connection) -> Result<Vec<u32>, rusqlite::Error> {
+fn turn_histogram(conn: &Connection, days_back: Option<i64>) -> Result<Vec<u32>, rusqlite::Error> {
+    let window = days_back.map_or(String::new(), |n| {
+        format!("AND started_at >= {}", start_utc_sql(n))
+    });
     let sql = format!(
         "{MERGED_SESSIONS_CTE}
          SELECT turn_count, session_count
          FROM merged_sessions
-         WHERE turn_count > 0"
+         WHERE turn_count > 0 {window}"
     );
     let mut stmt = conn.prepare(&sql)?;
     let mut buckets = vec![0u32; 8];
@@ -608,18 +697,27 @@ fn turn_histogram(conn: &Connection) -> Result<Vec<u32>, rusqlite::Error> {
     Ok(buckets)
 }
 
-fn top_slash_commands(conn: &Connection) -> Result<Vec<(String, u32)>, rusqlite::Error> {
-    let mut stmt = conn.prepare(
+/// With a window, a command counts (with its full `use_count`) when it was
+/// last used inside the window; per-use timestamps are not stored.
+fn top_slash_commands(
+    conn: &Connection,
+    days_back: Option<i64>,
+) -> Result<Vec<(String, u32)>, rusqlite::Error> {
+    let window = days_back.map_or(String::new(), |n| {
+        format!("WHERE last_used_at >= {}", start_utc_sql(n))
+    });
+    let mut stmt = conn.prepare(&format!(
         "SELECT command_name, CAST(SUM(use_count) AS INTEGER) AS total
          FROM (
-             SELECT command_name, use_count FROM slash_command_usage
+             SELECT command_name, use_count, last_used_at FROM slash_command_usage
              UNION ALL
-             SELECT command_name, use_count FROM deleted_slash_command_usage
+             SELECT command_name, use_count, last_used_at FROM deleted_slash_command_usage
          )
+         {window}
          GROUP BY command_name
          ORDER BY total DESC
-         LIMIT 5",
-    )?;
+         LIMIT 5"
+    ))?;
     stmt.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u32))
     })?
@@ -1292,5 +1390,294 @@ mod tests {
             "expected one commit per local-day slot under TZ=America/Los_Angeles, got {:?}",
             m.commits_daily_14d
         );
+    }
+
+    // ---- range support -------------------------------------------------
+
+    /// One message per age bucket: now, 3d, 15d, 45d ago; 1.0 cost, 100 in / 50 out each.
+    fn seed_aged_messages(conn: &Connection) {
+        insert_repo(conn, "r");
+        insert_workspace(conn, "ws1", "r");
+        for (i, age) in ["0", "3", "15", "45"].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO chat_messages (id, workspace_id, chat_session_id, role, content, cost_usd, input_tokens, output_tokens, created_at)
+                 VALUES (?1, 'ws1', 'ws1-sess', 'assistant', 'x', 1.0, 100, 50, datetime('now', ?2))",
+                rusqlite::params![format!("m{i}"), format!("-{age} days")],
+            )
+            .unwrap();
+        }
+    }
+
+    /// Messages plus sessions and commits at the same ages.
+    fn seed_all_aged(conn: &Connection) {
+        seed_aged_messages(conn);
+        for (i, age) in ["0", "3", "15", "45"].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO agent_sessions (id, workspace_id, repository_id, started_at, last_message_at, ended_at, turn_count, completed_ok)
+                 VALUES (?1, 'ws1', 'r', datetime('now', ?2), datetime('now', ?2), datetime('now', ?2), 3, ?3)",
+                rusqlite::params![format!("s{i}"), format!("-{age} days"), i % 2],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO agent_commits (commit_hash, workspace_id, repository_id, additions, deletions, files_changed, committed_at)
+                 VALUES (?1, 'ws1', 'r', 10, 1, 1, datetime('now', ?2))",
+                rusqlite::params![format!("c{i}"), format!("-{age} days")],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn dashboard_range_omitted_matches_historical_windows() {
+        let (_dir, path) = setup_db();
+        let conn = Connection::open(&path).unwrap();
+        seed_all_aged(&conn);
+        let m = dashboard_metrics(&path).unwrap();
+        // Historical windows: today / 7d churn / 30d everything else.
+        assert_eq!(m.sessions_today, 1);
+        assert_eq!(m.commits_today, 1);
+        assert_eq!((m.additions_7d, m.deletions_7d), (20, 2));
+        assert!((m.cost_30d_usd - 3.0).abs() < 1e-6);
+        assert_eq!(m.total_input_tokens_30d, 300);
+        assert_eq!(m.total_output_tokens_30d, 150);
+        // sessions 0,1,2 within 30d; success flags 0,1,0
+        assert!((m.success_rate_30d - 1.0 / 3.0).abs() < 1e-5);
+        let none = dashboard_metrics_in_range(&path, None).unwrap();
+        assert_eq!(
+            serde_json::to_value(&m).unwrap(),
+            serde_json::to_value(&none).unwrap()
+        );
+    }
+
+    #[test]
+    fn dashboard_range_windows_each_figure() {
+        let (_dir, path) = setup_db();
+        let conn = Connection::open(&path).unwrap();
+        seed_all_aged(&conn);
+
+        let today = dashboard_metrics_in_range(&path, Some(MetricsRange::Today)).unwrap();
+        assert_eq!(today.sessions_today, 1);
+        assert_eq!(today.commits_today, 1);
+        assert_eq!((today.additions_7d, today.deletions_7d), (10, 1));
+        assert!((today.cost_30d_usd - 1.0).abs() < 1e-6);
+        assert_eq!(today.total_input_tokens_30d, 100);
+
+        let week = dashboard_metrics_in_range(&path, Some(MetricsRange::SevenDays)).unwrap();
+        assert_eq!(week.sessions_today, 2);
+        assert_eq!(week.commits_today, 2);
+        assert_eq!((week.additions_7d, week.deletions_7d), (20, 2));
+        assert!((week.cost_30d_usd - 2.0).abs() < 1e-6);
+        assert_eq!(week.total_output_tokens_30d, 100);
+        assert!((week.success_rate_30d - 0.5).abs() < 1e-5);
+
+        let month = dashboard_metrics_in_range(&path, Some(MetricsRange::ThirtyDays)).unwrap();
+        assert_eq!(month.sessions_today, 3);
+        assert_eq!(month.commits_today, 3);
+        assert_eq!((month.additions_7d, month.deletions_7d), (30, 3));
+        assert!((month.cost_30d_usd - 3.0).abs() < 1e-6);
+
+        // Fixed-length series are unaffected by the range.
+        for m in [&today, &week, &month] {
+            assert_eq!(m.commits_daily_14d.len(), 14);
+            assert_eq!(m.cost_daily_30d.len(), 30);
+            assert_eq!(m.tokens_daily_30d.len(), 30);
+        }
+        assert_eq!(today.cost_daily_30d, month.cost_daily_30d);
+    }
+
+    #[test]
+    fn dashboard_range_includes_deleted_summaries_by_last_message() {
+        let (_dir, path) = setup_db();
+        let conn = Connection::open(&path).unwrap();
+        insert_repo(&conn, "r");
+        exec(
+            &conn,
+            "INSERT INTO deleted_workspace_summaries (id, workspace_id, workspace_name, repository_id, workspace_created_at, total_cost_usd, total_input_tokens, total_output_tokens, last_message_at)
+             VALUES ('d1', 'a', 'a', 'r', datetime('now','-60 days'), 2.0, 1000, 500, datetime('now','-3 days')),
+                    ('d2', 'b', 'b', 'r', datetime('now','-60 days'), 4.0, 2000, 1000, datetime('now','-15 days'))",
+        );
+        let today = dashboard_metrics_in_range(&path, Some(MetricsRange::Today)).unwrap();
+        assert_eq!(today.cost_30d_usd, 0.0);
+        let week = dashboard_metrics_in_range(&path, Some(MetricsRange::SevenDays)).unwrap();
+        assert!((week.cost_30d_usd - 2.0).abs() < 1e-6);
+        assert_eq!(week.total_input_tokens_30d, 1000);
+        let month = dashboard_metrics_in_range(&path, Some(MetricsRange::ThirtyDays)).unwrap();
+        assert!((month.cost_30d_usd - 6.0).abs() < 1e-6);
+        assert_eq!(month.total_output_tokens_30d, 1500);
+    }
+
+    #[test]
+    fn analytics_range_windows_leaderboard_histogram_and_commands() {
+        let (_dir, path) = setup_db();
+        let conn = Connection::open(&path).unwrap();
+        seed_all_aged(&conn);
+        insert_repo(&conn, "idle");
+        exec(
+            &conn,
+            "INSERT INTO slash_command_usage (workspace_id, command_name, use_count, last_used_at)
+             VALUES ('ws1', 'recent', 4, datetime('now')),
+                    ('ws1', 'stale', 9, datetime('now','-40 days'))",
+        );
+
+        // Omitted: lifetime, everything counts.
+        let all = analytics_metrics(&path).unwrap();
+        assert_eq!(all.repo_leaderboard.len(), 1);
+        assert_eq!(all.repo_leaderboard[0].sessions, 4);
+        assert_eq!(all.repo_leaderboard[0].commits, 4);
+        assert_eq!(all.turn_histogram.iter().sum::<u32>(), 4);
+        assert_eq!(all.top_slash_commands.len(), 2);
+
+        let today = analytics_metrics_in_range(&path, Some(MetricsRange::Today)).unwrap();
+        assert_eq!(today.repo_leaderboard.len(), 1);
+        assert_eq!(today.repo_leaderboard[0].sessions, 1);
+        assert_eq!(today.repo_leaderboard[0].commits, 1);
+        assert!((today.repo_leaderboard[0].total_cost_usd - 1.0).abs() < 1e-6);
+        assert_eq!(today.turn_histogram.iter().sum::<u32>(), 1);
+        assert_eq!(today.top_slash_commands, vec![("recent".to_string(), 4)]);
+
+        let week = analytics_metrics_in_range(&path, Some(MetricsRange::SevenDays)).unwrap();
+        assert_eq!(week.repo_leaderboard[0].sessions, 2);
+        assert_eq!(week.repo_leaderboard[0].total_input_tokens, 200);
+
+        let month = analytics_metrics_in_range(&path, Some(MetricsRange::ThirtyDays)).unwrap();
+        assert_eq!(month.repo_leaderboard[0].sessions, 3);
+        assert_eq!(month.repo_leaderboard[0].commits, 3);
+        assert_eq!(month.turn_histogram.iter().sum::<u32>(), 3);
+
+        // Heatmap keeps its fixed shape regardless of range.
+        assert_eq!(today.heatmap.len(), 91);
+        assert_eq!(
+            today.heatmap.iter().map(|c| c.count).sum::<u32>(),
+            all.heatmap.iter().map(|c| c.count).sum::<u32>()
+        );
+    }
+
+    #[test]
+    fn analytics_range_drops_repos_without_window_activity() {
+        let (_dir, path) = setup_db();
+        let conn = Connection::open(&path).unwrap();
+        insert_repo(&conn, "old");
+        insert_repo(&conn, "new");
+        exec(
+            &conn,
+            "INSERT INTO agent_sessions (id, repository_id, started_at, last_message_at)
+             VALUES ('s-old', 'old', datetime('now','-20 days'), datetime('now','-20 days')),
+                    ('s-new', 'new', datetime('now'), datetime('now'))",
+        );
+        let week = analytics_metrics_in_range(&path, Some(MetricsRange::SevenDays)).unwrap();
+        let ids: Vec<_> = week
+            .repo_leaderboard
+            .iter()
+            .map(|r| r.repository_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["new"]);
+        let all = analytics_metrics(&path).unwrap();
+        assert_eq!(all.repo_leaderboard.len(), 2);
+    }
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn usage_totals_one_many_and_unknown_ids() {
+        let (_dir, path) = setup_db();
+        let conn = Connection::open(&path).unwrap();
+        seed_aged_messages(&conn);
+        insert_workspace(&conn, "ws2", "r");
+        exec(
+            &conn,
+            "INSERT INTO chat_sessions (id, workspace_id, name, sort_order, status)
+             VALUES ('ws1-b', 'ws1', 'Second', 1, 'active'),
+                    ('ws1-arch', 'ws1', 'Old', 2, 'archived')",
+        );
+
+        let one = workspace_usage_totals(&path, &ids(&["ws1"]), None).unwrap();
+        assert_eq!(one.len(), 1);
+        let t = &one["ws1"];
+        assert_eq!(t.workspace_id, "ws1");
+        assert_eq!(t.chat_count, 2); // archived chat excluded
+        assert_eq!(t.total_tokens, 600);
+        assert!((t.cost_usd - 4.0).abs() < 1e-6);
+
+        let many = workspace_usage_totals(&path, &ids(&["ws1", "ws2", "nope"]), None).unwrap();
+        assert_eq!(many.len(), 2);
+        assert!(!many.contains_key("nope"));
+        assert_eq!(many["ws2"].chat_count, 1);
+        assert_eq!(many["ws2"].total_tokens, 0);
+        assert_eq!(many["ws2"].cost_usd, 0.0);
+
+        assert!(
+            workspace_usage_totals(&path, &ids(&["nope"]), None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(workspace_usage_totals(&path, &[], None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn usage_totals_respect_range() {
+        let (_dir, path) = setup_db();
+        let conn = Connection::open(&path).unwrap();
+        seed_aged_messages(&conn);
+        let q = |r| workspace_usage_totals(&path, &ids(&["ws1"]), Some(r)).unwrap()["ws1"].clone();
+        let today = q(MetricsRange::Today);
+        assert_eq!(today.total_tokens, 150);
+        assert!((today.cost_usd - 1.0).abs() < 1e-6);
+        assert_eq!(today.chat_count, 1);
+        let week = q(MetricsRange::SevenDays);
+        assert_eq!(week.total_tokens, 300);
+        let month = q(MetricsRange::ThirtyDays);
+        assert_eq!(month.total_tokens, 450);
+        assert!((month.cost_usd - 3.0).abs() < 1e-6);
+
+        // A chat with no messages in the window is not counted.
+        exec(
+            &conn,
+            "INSERT INTO chat_sessions (id, workspace_id, name, sort_order, status)
+             VALUES ('ws1-idle', 'ws1', 'Idle', 1, 'active')",
+        );
+        assert_eq!(q(MetricsRange::Today).chat_count, 1);
+        assert_eq!(
+            workspace_usage_totals(&path, &ids(&["ws1"]), None).unwrap()["ws1"].chat_count,
+            2
+        );
+    }
+
+    #[test]
+    fn usage_totals_include_deleted_workspace_summaries() {
+        let (_dir, path) = setup_db();
+        let conn = Connection::open(&path).unwrap();
+        insert_repo(&conn, "r");
+        exec(
+            &conn,
+            "INSERT INTO deleted_workspace_summaries (id, workspace_id, workspace_name, repository_id, workspace_created_at, total_cost_usd, total_input_tokens, total_output_tokens, last_message_at)
+             VALUES ('d1', 'gone', 'gone', 'r', datetime('now','-60 days'), 2.5, 1000, 500, datetime('now','-3 days'))",
+        );
+        let all = workspace_usage_totals(&path, &ids(&["gone"]), None).unwrap();
+        assert_eq!(all["gone"].total_tokens, 1500);
+        assert!((all["gone"].cost_usd - 2.5).abs() < 1e-6);
+        assert_eq!(all["gone"].chat_count, 0);
+        let today =
+            workspace_usage_totals(&path, &ids(&["gone"]), Some(MetricsRange::Today)).unwrap();
+        assert_eq!(today["gone"].total_tokens, 0);
+        let week =
+            workspace_usage_totals(&path, &ids(&["gone"]), Some(MetricsRange::SevenDays)).unwrap();
+        assert_eq!(week["gone"].total_tokens, 1500);
+    }
+
+    #[test]
+    fn usage_totals_serialise_camel_case() {
+        let t = WorkspaceUsageTotals {
+            workspace_id: "w".into(),
+            chat_count: 2,
+            total_tokens: 3,
+            cost_usd: 0.5,
+        };
+        let v = serde_json::to_value(&t).unwrap();
+        assert_eq!(v["workspaceId"], "w");
+        assert_eq!(v["chatCount"], 2);
+        assert_eq!(v["totalTokens"], 3);
+        assert_eq!(v["costUsd"], 0.5);
     }
 }
