@@ -57,3 +57,21 @@ export interface AnalyticsMetrics {
   topSlashCommands: [string, number][];
   recentSessions24h: SessionDot[];
 }
+
+/**
+ * Time window for the dashboard and analytics metrics. Optional on every
+ * call: omitting it keeps each command's existing fixed windows.
+ */
+export type MetricsRange = "today" | "7d" | "30d";
+
+/**
+ * Per-workspace usage totals for a range. camelCase on the wire, like the
+ * other metrics types (`#[serde(rename_all = "camelCase")]` on the Rust
+ * struct).
+ */
+export interface WorkspaceUsageTotals {
+  workspaceId: string;
+  chatCount: number;
+  totalTokens: number;
+  costUsd: number;
+}
