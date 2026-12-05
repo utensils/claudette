@@ -251,5 +251,10 @@
   "tool_meta_lines_other": "{{count}} 行",
 
   "pinned_prompts_group_aria": "置顶提示词",
-  "pinned_prompts_more_aria_other": "另外 {{count}} 个置顶提示词"
+  "pinned_prompts_more_aria_other": "另外 {{count}} 个置顶提示词",
+
+  "composer_stop": "停止",
+  "composer_queue": "排队",
+  "composer_queue_tooltip": "将此消息排队，待代理完成后发送",
+  "composer_context_chip": "上下文 {{percent}}%"
 }

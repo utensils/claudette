@@ -568,5 +568,10 @@
 
   "pinned_prompts_group_aria": "Pinned prompts",
   "pinned_prompts_more_aria_one": "{{count}} more pinned prompt",
-  "pinned_prompts_more_aria_other": "{{count}} more pinned prompts"
+  "pinned_prompts_more_aria_other": "{{count}} more pinned prompts",
+
+  "composer_stop": "Stop",
+  "composer_queue": "Queue",
+  "composer_queue_tooltip": "Queue this message for when the agent finishes",
+  "composer_context_chip": "{{percent}}% context"
 }

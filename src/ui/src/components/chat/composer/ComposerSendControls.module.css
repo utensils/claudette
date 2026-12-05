@@ -1,4 +1,4 @@
-/* Voice status, mic button and send / stop button at the right end of
+/* Voice status, mic button and send button (or Stop and Queue) at the right end of
    the composer toolbar (ComposerSendControls, VoiceMeter). */
 
 .sendBtn {
@@ -32,22 +32,9 @@
   filter: saturate(0.5);
 }
 
-.sendBtnStop {
-  background: var(--hover-bg-subtle);
-  border: 1px solid var(--divider);
-  color: var(--text-muted);
-  box-shadow: none;
-}
-
-.sendBtnStop:hover:not(:disabled) {
-  background: var(--hover-bg);
-  border-color: var(--text-dim);
-  color: var(--text-primary);
-  filter: none;
-}
-
-.sendBtnStop:active:not(:disabled) {
-  filter: brightness(0.95);
+/* Stop and Queue (Button primitives) while the agent runs. */
+.runningBtn {
+  flex-shrink: 0;
 }
 
 .voiceBtn {

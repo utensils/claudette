@@ -251,5 +251,10 @@
   "tool_meta_lines_other": "{{count}} 行",
 
   "pinned_prompts_group_aria": "ピン留めしたプロンプト",
-  "pinned_prompts_more_aria_other": "ほかに {{count}} 件のピン留めプロンプト"
+  "pinned_prompts_more_aria_other": "ほかに {{count}} 件のピン留めプロンプト",
+
+  "composer_stop": "停止",
+  "composer_queue": "キューに追加",
+  "composer_queue_tooltip": "エージェントの完了後に送るようキューに追加",
+  "composer_context_chip": "コンテキスト {{percent}}%"
 }

@@ -183,10 +183,11 @@ export function ComposerToolbar({
     <div className={styles.toolbar}>
       <div className={styles.modelPillWrap}>
         <ToolbarPill
-          icon={<Sparkles size={14} className={styles.accentIcon} />}
+          icon={<Sparkles size={14} />}
           label={modelLabel}
           chevron
           onClick={() => setModelSelectorOpen(!modelSelectorOpen)}
+          ariaExpanded={modelSelectorOpen}
           disabled={mutationDisabled}
           title={isExtraUsage ? t("change_model_extra_usage") : t("change_model")}
         >

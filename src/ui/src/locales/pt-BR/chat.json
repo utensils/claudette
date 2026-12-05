@@ -256,5 +256,10 @@
 
   "pinned_prompts_group_aria": "Prompts fixados",
   "pinned_prompts_more_aria_one": "Mais {{count}} prompt fixado",
-  "pinned_prompts_more_aria_other": "Mais {{count}} prompts fixados"
+  "pinned_prompts_more_aria_other": "Mais {{count}} prompts fixados",
+
+  "composer_stop": "Parar",
+  "composer_queue": "Enfileirar",
+  "composer_queue_tooltip": "Enfileirar esta mensagem para quando o agente terminar",
+  "composer_context_chip": "{{percent}}% de contexto"
 }

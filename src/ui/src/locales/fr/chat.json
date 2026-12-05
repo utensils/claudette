@@ -570,5 +570,10 @@
 
   "pinned_prompts_group_aria": "Prompts épinglés",
   "pinned_prompts_more_aria_one": "{{count}} autre prompt épinglé",
-  "pinned_prompts_more_aria_other": "{{count}} autres prompts épinglés"
+  "pinned_prompts_more_aria_other": "{{count}} autres prompts épinglés",
+
+  "composer_stop": "Arrêter",
+  "composer_queue": "Mettre en file",
+  "composer_queue_tooltip": "Mettre ce message en file jusqu’à la fin de l’agent",
+  "composer_context_chip": "{{percent}} % de contexte"
 }

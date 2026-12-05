@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { AlertCircle, LoaderCircle, Mic, Send, Square, X } from "lucide-react";
 import { VoiceMeter } from "../VoiceMeter";
+import { Button } from "../../ui";
 import type { useComposerVoice } from "./useComposerVoice";
 import styles from "./ComposerSendControls.module.css";
 
@@ -21,7 +22,7 @@ interface ComposerSendControlsProps {
 
 /**
  * The right end of the composer toolbar: voice status, the mic button,
- * and the send / stop button.
+ * and the send button (Stop and Queue while the agent runs).
  */
 export function ComposerSendControls({
   voiceState,
@@ -122,18 +123,44 @@ export function ComposerSendControls({
           <Mic size={16} />
         )}
       </button>
-      <button
-        className={`${styles.sendBtn} ${isRunning ? styles.sendBtnStop : ""}`}
-        onClick={isRunning ? onStop : onSend}
-        disabled={
-          workspaceEnvironmentPreparing ||
-          (!isRunning && !hasContent)
-        }
-        data-tooltip={sendButtonTooltip}
-        aria-label={sendButtonLabel}
-      >
-        {isRunning ? <Square size={16} /> : <Send size={16} />}
-      </button>
+      {isRunning ? (
+        // While the agent runs: Stop (destructive) and Queue (the one
+        // primary action; the normal send path queues mid-turn).
+        <>
+          <Button
+            variant="destructive"
+            size="md"
+            icon={<Square size={14} />}
+            className={styles.runningBtn}
+            onClick={onStop}
+            disabled={workspaceEnvironmentPreparing}
+            data-tooltip={sendButtonTooltip}
+            aria-label={sendButtonLabel}
+          >
+            {t("composer_stop")}
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            className={styles.runningBtn}
+            onClick={onSend}
+            disabled={workspaceEnvironmentPreparing || !hasContent}
+            data-tooltip={t("composer_queue_tooltip")}
+          >
+            {t("composer_queue")}
+          </Button>
+        </>
+      ) : (
+        <button
+          className={styles.sendBtn}
+          onClick={onSend}
+          disabled={workspaceEnvironmentPreparing || !hasContent}
+          data-tooltip={sendButtonTooltip}
+          aria-label={sendButtonLabel}
+        >
+          <Send size={16} />
+        </button>
+      )}
     </>
   );
 }
