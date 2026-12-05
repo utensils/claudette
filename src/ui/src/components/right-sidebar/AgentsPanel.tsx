@@ -6,7 +6,8 @@ import { AgentStatus } from "../ui";
 import { TaskList } from "./TaskList";
 import {
   deriveAgentProcesses,
-  formatElapsedSince,
+  openAgentProcess,
+  processElapsed,
   type AgentProcessRow,
 } from "./agentsPanelModel";
 import styles from "./AgentsPanel.module.css";
@@ -50,11 +51,8 @@ function ProcessesSection({
   const { t } = useTranslation("chat");
   const now = useNow(processes.some((p) => p.status === "running"));
 
-  const openProcess = (tabId: number) => {
-    const store = useAppStore.getState();
-    store.setActiveTerminalTab(workspaceId, tabId);
-    store.setTerminalPanelVisible(true);
-  };
+  const openProcess = (tabId: number) =>
+    openAgentProcess(useAppStore.getState(), workspaceId, tabId);
 
   return (
     <section className={styles.section} aria-label={t("rail_processes_title")}>
@@ -64,7 +62,7 @@ function ProcessesSection({
       </h3>
       <ul className={styles.rows}>
         {processes.map((p) => {
-          const elapsed = formatElapsedSince(p.createdAt, now);
+          const elapsed = processElapsed(p, now);
           return (
             <li key={p.tabId}>
               <button

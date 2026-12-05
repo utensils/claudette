@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { TerminalTab } from "../../types/terminal";
 import {
   deriveAgentProcesses,
   formatElapsedSince,
+  openAgentProcess,
+  processElapsed,
   subagentStatusState,
 } from "./agentsPanelModel";
 
@@ -79,5 +81,35 @@ describe("formatElapsedSince", () => {
   it("clamps clock skew to zero and rejects bad timestamps", () => {
     expect(formatElapsedSince(start, at(-5))).toBe("0s");
     expect(formatElapsedSince("not a date", at(0))).toBeNull();
+  });
+});
+
+describe("processElapsed", () => {
+  const now = Date.parse("2026-12-05T10:10:00Z");
+  const row = (status: "running" | "done" | "stopped") => ({
+    tabId: 1,
+    command: "cmd",
+    status,
+    statusText: null,
+    createdAt: "2026-12-05T10:05:00Z",
+    summary: null,
+  });
+
+  it("shows elapsed time for a running process", () => {
+    expect(processElapsed(row("running"), now)).toBe("5m");
+  });
+
+  it("shows nothing for a completed or stopped process", () => {
+    expect(processElapsed(row("done"), now)).toBeNull();
+    expect(processElapsed(row("stopped"), now)).toBeNull();
+  });
+});
+
+describe("openAgentProcess", () => {
+  it("selects the process's terminal tab and shows the terminal panel", () => {
+    const store = { setActiveTerminalTab: vi.fn(), setTerminalPanelVisible: vi.fn() };
+    openAgentProcess(store, "ws-1", 7);
+    expect(store.setActiveTerminalTab).toHaveBeenCalledWith("ws-1", 7);
+    expect(store.setTerminalPanelVisible).toHaveBeenCalledWith(true);
   });
 });

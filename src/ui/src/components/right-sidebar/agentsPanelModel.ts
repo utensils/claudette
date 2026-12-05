@@ -86,3 +86,25 @@ export function formatElapsedSince(createdAt: string, now: number): string | nul
   }
   return `${Math.floor(hours / 24)}d`;
 }
+
+/** The elapsed column for a process row: only a running process has a
+ *  meaningful one. A finished row has no end time recorded, so counting
+ *  from its start would keep growing after it stopped. */
+export function processElapsed(row: AgentProcessRow, now: number): string | null {
+  return row.status === "running" ? formatElapsedSince(row.createdAt, now) : null;
+}
+
+export interface TerminalTabOpener {
+  setActiveTerminalTab: (workspaceId: string, tabId: number) => void;
+  setTerminalPanelVisible: (visible: boolean) => void;
+}
+
+/** Clicking a process row: select its terminal tab and show the panel. */
+export function openAgentProcess(
+  store: TerminalTabOpener,
+  workspaceId: string,
+  tabId: number,
+): void {
+  store.setActiveTerminalTab(workspaceId, tabId);
+  store.setTerminalPanelVisible(true);
+}
