@@ -16,10 +16,6 @@ export default defineConfig({
       title: 'Claudette',
       description:
         'A beautiful desktop orchestrator for parallel Claude Code, Codex, and Antigravity agents.',
-      logo: {
-        src: './src/assets/hero-mascot.png',
-        replacesTitle: false,
-      },
       favicon: '/favicon.png',
       social: [
         {
@@ -39,32 +35,37 @@ export default defineConfig({
         },
       ],
       customCss: [
-        // Inter is the body font on every route — keep global.
-        '@fontsource/inter/400.css',
-        '@fontsource/inter/500.css',
-        '@fontsource/inter/600.css',
-        // Silkscreen 400 is the display font for the header brand title —
-        // must be global since the header appears on every page.
-        // Weight 700 stays in `src/content/docs/index.mdx` (homepage-only).
-        '@fontsource/silkscreen/400.css',
-        // Header chrome (nav links, social icons, search-centering grid)
-        // applies site-wide — also global.
+        // Design tokens generated from the app's theme.css by
+        // scripts/gen-tokens.mjs (runs before dev and build). Must come first.
+        './src/styles/tokens.generated.css',
+        // Bundled Latin subsets: no third-party font requests, works offline.
+        // Inter is the UI face, JetBrains Mono carries code and every
+        // number, Silkscreen (400 + 700) is the wordmark and brand moments.
+        '@fontsource/inter/latin-400.css',
+        '@fontsource/inter/latin-500.css',
+        '@fontsource/inter/latin-600.css',
+        '@fontsource/jetbrains-mono/latin-400.css',
+        '@fontsource/jetbrains-mono/latin-500.css',
+        '@fontsource/silkscreen/latin-400.css',
+        '@fontsource/silkscreen/latin-700.css',
+        // Token bridge, header, sidebar and prose styles for every route.
         './src/styles/custom.css',
-        // Note: `homepage.css` and `@fontsource/silkscreen/700.css`
-        // are intentionally NOT here. They're imported in
-        // `src/content/docs/index.mdx` so they only load on the splash
-        // homepage, not on every docs page.
+        // `homepage.css` is imported by `src/content/docs/index.mdx` so it
+        // only loads on the splash homepage.
       ],
       components: {
-        // Renders the default site title plus our primary nav (Features /
-        // Docs / Releases) next to the logo. See `src/components/SiteTitle.astro`.
+        // Header: wordmark, primary nav, search, GitHub and Download.
+        Header: './src/components/Header.astro',
+        // Mascot + wordmark lockup (see Header.astro).
         SiteTitle: './src/components/SiteTitle.astro',
+        // Breadcrumb above the page title on docs pages.
+        PageTitle: './src/components/PageTitle.astro',
         // Injects Open Graph and Twitter Card meta tags for social link previews.
         Head: './src/components/Head.astro',
       },
       sidebar: [
         {
-          label: 'Getting Started',
+          label: 'Getting started',
           items: [
             { slug: 'getting-started/installation' },
             { slug: 'getting-started/first-workspace' },
@@ -72,7 +73,7 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Core Features',
+          label: 'Core features',
           items: [
             { slug: 'features/parallel-agents' },
             { slug: 'features/git-worktrees' },
@@ -89,7 +90,7 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Agent Providers',
+          label: 'Agent providers',
           items: [
             { slug: 'features/providers' },
             { slug: 'features/providers/ollama' },
@@ -98,7 +99,7 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Agent Workflow',
+          label: 'Agent workflow',
           items: [
             { slug: 'features/agent-configuration' },
             { slug: 'features/plan-mode' },
@@ -122,7 +123,7 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Remote & CLI',
+          label: 'Remote and CLI',
           items: [
             { slug: 'features/remote-workspaces' },
             { slug: 'features/mobile-app' },
@@ -130,7 +131,7 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Settings & Trust',
+          label: 'Settings and trust',
           items: [
             { slug: 'features/settings' },
             { slug: 'features/shell-environment' },
@@ -152,6 +153,9 @@ export default defineConfig({
           ],
         },
       ],
+      editLink: {
+        baseUrl: 'https://github.com/utensils/Claudette/edit/main/site/',
+      },
       lastUpdated: true,
     }),
   ],
