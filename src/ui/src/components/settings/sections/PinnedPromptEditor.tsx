@@ -81,44 +81,60 @@ export function PinnedPromptEditor({
     if (confirmDelete) keepRef.current?.focus();
   }, [confirmDelete]);
 
-  const commit = useCallback(
-    async (next: PromptFields) => {
-      const invalid = validateFields(next, takenNames);
+  // Saves are serialised: one create or update in flight at a time. Edits made
+  // while one runs are picked up by the next link in the chain, which saves
+  // the freshest fields (as an update, once a draft has been created). The
+  // refs let a queued save see the latest props and edits when it finally runs.
+  const latest = useRef(fields);
+  const live = useRef({ mode, takenNames, onSave });
+  live.current = { mode, takenNames, onSave };
+  const lastSaved = useRef<PromptFields | null>(mode === "saved" ? initial : null);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+
+  const flush = useCallback(() => {
+    queue.current = queue.current.then(async () => {
+      const next = latest.current;
+      const current = live.current;
+      const invalid = validateFields(next, current.takenNames);
       if (invalid) {
         // A draft is allowed to be incomplete; only a clash is worth flagging.
-        if (mode === "saved" || invalid === "name_unique") setError(t(ERROR_KEYS[invalid]));
+        if (current.mode === "saved" || invalid === "name_unique") setError(t(ERROR_KEYS[invalid]));
         return;
       }
       setError(null);
-      if (mode === "saved" && fieldsEqual(next, initial)) return;
-      const message = await onSave(next);
-      if (message) setError(message);
-    },
-    [takenNames, mode, initial, onSave, t],
-  );
+      if (lastSaved.current && fieldsEqual(next, lastSaved.current)) return;
+      try {
+        const message = await current.onSave(next);
+        if (message) setError(message);
+        else lastSaved.current = next;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    });
+  }, [t]);
 
   const change = (patch: Partial<PromptFields>, immediate: boolean) => {
-    const next = { ...fields, ...patch };
+    const next = { ...latest.current, ...patch };
+    latest.current = next;
     setFields(next);
-    if (immediate) void commit(next);
+    if (immediate) flush();
   };
 
-  const onSlashInsert = useCallback(
-    (replacement: string, start: number, end: number) => {
-      const body = fields.prompt.slice(0, start) + replacement + fields.prompt.slice(end);
-      setFields((f) => ({ ...f, prompt: body }));
-      const caret = start + replacement.length;
-      setCursorPos(caret);
-      requestAnimationFrame(() => {
-        const ta = textareaRef.current;
-        if (ta) {
-          ta.selectionStart = ta.selectionEnd = caret;
-          ta.focus();
-        }
-      });
-    },
-    [fields.prompt],
-  );
+  const onSlashInsert = useCallback((replacement: string, start: number, end: number) => {
+    const text = latest.current.prompt;
+    const body = text.slice(0, start) + replacement + text.slice(end);
+    latest.current = { ...latest.current, prompt: body };
+    setFields(latest.current);
+    const caret = start + replacement.length;
+    setCursorPos(caret);
+    requestAnimationFrame(() => {
+      const ta = textareaRef.current;
+      if (ta) {
+        ta.selectionStart = ta.selectionEnd = caret;
+        ta.focus();
+      }
+    });
+  }, []);
 
   const slash = useSlashAutocomplete({
     value: fields.prompt,
@@ -130,7 +146,7 @@ export function PinnedPromptEditor({
   const saveCancelKey = (e: KeyboardEvent): boolean => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      void commit(fields);
+      flush();
       return true;
     }
     if (e.key === "Escape") {
@@ -138,6 +154,7 @@ export function PinnedPromptEditor({
       e.stopPropagation();
       if (mode === "draft" && !dirty) onDiscard?.();
       else {
+        latest.current = initial;
         setFields(initial);
         setError(null);
       }
@@ -190,7 +207,7 @@ export function PinnedPromptEditor({
               className={error && !fields.display_name.trim() ? styles.inputError : styles.input}
               value={fields.display_name}
               onChange={(e) => change({ display_name: e.target.value }, false)}
-              onBlur={() => void commit(fields)}
+              onBlur={flush}
               onKeyDown={saveCancelKey}
               placeholder={t("pinned_prompts_display_name_placeholder")}
               aria-label={t("pinned_prompts_display_name_label")}
@@ -234,7 +251,7 @@ export function PinnedPromptEditor({
                 setCursorPos(e.target.selectionStart);
               }}
               onSelect={(e) => setCursorPos(e.currentTarget.selectionStart)}
-              onBlur={() => void commit(fields)}
+              onBlur={flush}
               onKeyDown={onBodyKeyDown}
               placeholder={t("pinned_prompts_prompt_placeholder")}
               aria-label={t("pinned_prompts_prompt_label")}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import {
@@ -117,17 +117,30 @@ export function PinnedPromptsManager({ scope, projectPath, includeGlobals = fals
 
   const defaultScope: EditorScope = repoId ? "repo" : "global";
   const [selected, setSelected] = useState<number | "draft" | null>(null);
-  const [draftScope, setDraftScope] = useState<EditorScope>(defaultScope);
-  const [draftName, setDraftName] = useState("");
+  // A prompt being written. It keeps one editor for its whole life: once the
+  // create resolves, `createdId` is set and the same editor carries on as a
+  // saved prompt, so nothing typed or clicked in the meantime is lost.
+  const [draft, setDraft] = useState<{
+    key: string;
+    scope: EditorScope;
+    name: string;
+    createdId: number | null;
+  } | null>(null);
+  const draftCreatedId = useRef<number | null>(null);
+  const draftSeq = useRef(0);
 
+  const draftActive =
+    draft !== null && (selected === "draft" || (draft.createdId !== null && selected === draft.createdId));
   const selectedEntry =
-    typeof selected === "number" ? (entries.find((e) => e.prompt.id === selected) ?? null) : null;
+    typeof selected === "number" && !(draft && draft.createdId === selected)
+      ? (entries.find((e) => e.prompt.id === selected) ?? null)
+      : null;
   // Fall back to the first prompt when nothing (or something deleted) is selected.
-  const effective: number | "draft" | null =
-    selected === "draft" ? "draft" : (selectedEntry?.prompt.id ?? entries[0]?.prompt.id ?? null);
-  const effectiveEntry = typeof effective === "number" ? (entries.find((e) => e.prompt.id === effective) ?? null) : null;
+  const fallbackEntry = !draftActive && !selectedEntry && selected !== "draft" ? (entries[0] ?? null) : null;
+  const effectiveEntry = selectedEntry ?? fallbackEntry;
+  const draftEntry = draft?.createdId != null ? (entries.find((e) => e.prompt.id === draft.createdId) ?? null) : null;
 
-  useSettingsOverlay(selected === "draft");
+  useSettingsOverlay(draftActive && draft?.createdId === null);
 
   const namesInScope = useCallback(
     (s: EditorScope, exceptId: number | null): Set<string> =>
@@ -140,9 +153,15 @@ export function PinnedPromptsManager({ scope, projectPath, includeGlobals = fals
   );
 
   const startDraft = () => {
-    setDraftScope(defaultScope);
-    setDraftName("");
+    draftCreatedId.current = null;
+    draftSeq.current += 1;
+    setDraft({ key: `draft-${draftSeq.current}`, scope: defaultScope, name: "", createdId: null });
     setSelected("draft");
+  };
+
+  const select = (id: number) => {
+    if (draft && draft.createdId !== id) setDraft(null);
+    setSelected(id);
   };
 
   const create = useCallback(
@@ -185,15 +204,24 @@ export function PinnedPromptsManager({ scope, projectPath, includeGlobals = fals
     [upsertPrompt],
   );
 
+  const draftScopeRef = useRef(draft?.scope ?? defaultScope);
+  draftScopeRef.current = draft?.scope ?? defaultScope;
+
+  // The editor serialises calls, so this never overlaps itself: the first call
+  // creates, every later one updates the prompt that call created.
   const saveDraft = useCallback(
     async (f: PromptFields): Promise<string | null> => {
-      setDraftName(f.display_name);
-      const result = await create(draftScope, f);
+      setDraft((d) => (d ? { ...d, name: f.display_name } : d));
+      if (draftCreatedId.current !== null) return saveExisting(draftCreatedId.current, f);
+      const result = await create(draftScopeRef.current, f);
       if (typeof result === "string") return result;
-      setSelected(result.id);
+      draftCreatedId.current = result.id;
+      setDraft((d) => (d ? { ...d, createdId: result.id } : d));
+      // Follow the new prompt only if the user is still looking at the draft.
+      setSelected((cur) => (cur === "draft" ? result.id : cur));
       return null;
     },
-    [create, draftScope],
+    [create, saveExisting],
   );
 
   const handleDelete = useCallback(
@@ -207,6 +235,7 @@ export function PinnedPromptsManager({ scope, projectPath, includeGlobals = fals
         await deletePinnedPrompt(prompt.id);
         removePromptById(prompt.id);
         setSelected(null);
+        setDraft(null);
       } catch (e) {
         console.error("Failed to delete pinned prompt:", e);
         writeBack(entryScope, previous);
@@ -237,9 +266,13 @@ export function PinnedPromptsManager({ scope, projectPath, includeGlobals = fals
   const handleMove = (id: number, direction: -1 | 1) => {
     const entry = entries.find((e) => e.prompt.id === id);
     if (!entry) return;
-    const list = promptsOf(entry.scope);
-    const from = list.findIndex((p) => p.id === id);
-    void reorder(entry.scope, id, from + direction);
+    // Step over visible neighbours only: a global prompt hidden by a same-named
+    // repository prompt must not absorb the move.
+    const visible = entries.filter((e) => e.scope === entry.scope && !e.shadowed);
+    const neighbour = visible[visible.findIndex((e) => e.prompt.id === id) + direction];
+    if (!neighbour) return;
+    const to = promptsOf(entry.scope).findIndex((p) => p.id === neighbour.prompt.id);
+    if (to >= 0) void reorder(entry.scope, id, to);
   };
 
   const handleDrop = (dragId: number, targetId: number) => {
@@ -254,7 +287,7 @@ export function PinnedPromptsManager({ scope, projectPath, includeGlobals = fals
       t("pinned_prompts_copy_suffix", { name: n }),
     );
     const result = await create(entryScope, { ...fieldsOf(prompt), display_name: name });
-    if (typeof result !== "string") setSelected(result.id);
+    if (typeof result !== "string") select(result.id);
     else console.error("Failed to duplicate pinned prompt:", result);
   };
 
@@ -270,26 +303,31 @@ export function PinnedPromptsManager({ scope, projectPath, includeGlobals = fals
         ]
       : [{ value: defaultScope, label: scopeLabel(defaultScope) }];
 
+  const listSelectedId = draftActive
+    ? (draftEntry?.prompt.id ?? null)
+    : (effectiveEntry?.prompt.id ?? null);
+  const draftScope = draft?.scope ?? defaultScope;
+
   return (
     <div className={styles.page}>
       <div className={styles.listPane}>
         <Button variant="secondary" icon={<Plus size={14} />} onClick={startDraft}>
           {t("pinned_prompts_new")}
         </Button>
-        {entries.length === 0 && selected !== "draft" ? (
+        {entries.length === 0 && !draftActive ? (
           <div className={styles.empty}>{t("pinned_prompts_empty")}</div>
         ) : (
           <PinnedPromptList
             entries={entries}
             hasRepoScope={repoId !== null && includeGlobals}
             repoName={repoName}
-            selectedId={typeof effective === "number" ? effective : null}
+            selectedId={listSelectedId}
             draft={
-              selected === "draft"
-                ? { selected: true, name: draftName, onSelect: () => setSelected("draft") }
+              draftActive && !draftEntry && draft
+                ? { selected: true, name: draft.name, onSelect: () => setSelected("draft") }
                 : null
             }
-            onSelect={setSelected}
+            onSelect={select}
             onMove={handleMove}
             onDrop={handleDrop}
           />
@@ -297,20 +335,30 @@ export function PinnedPromptsManager({ scope, projectPath, includeGlobals = fals
       </div>
 
       <div className={styles.editorPane}>
-        {selected === "draft" ? (
+        {draftActive && draft ? (
           <PinnedPromptEditor
-            key="draft"
-            mode="draft"
-            initial={EMPTY_FIELDS}
-            takenNames={namesInScope(draftScope, null)}
+            key={draft.key}
+            mode={draftEntry ? "saved" : "draft"}
+            initial={draftEntry ? fieldsOf(draftEntry.prompt) : EMPTY_FIELDS}
+            takenNames={namesInScope(draftScope, draft.createdId)}
             slashCommands={slashCommands}
-            summary={t("pinned_prompts_draft_row")}
+            summary={draftEntry ? promptSummary(draftEntry.prompt, t) : t("pinned_prompts_draft_row")}
             scope={draftScope}
             scopeOptions={draftScopeOptions}
-            onScopeChange={setDraftScope}
+            onScopeChange={(next) => setDraft((d) => (d ? { ...d, scope: next } : d))}
             onSave={saveDraft}
-            onDelete={() => setSelected(null)}
-            onDiscard={() => setSelected(null)}
+            onDelete={() => {
+              if (draftEntry) void handleDelete(draftEntry.scope, draftEntry.prompt);
+              else {
+                setDraft(null);
+                setSelected(null);
+              }
+            }}
+            onDuplicate={draftEntry ? () => void handleDuplicate(draftEntry.scope, draftEntry.prompt) : undefined}
+            onDiscard={() => {
+              setDraft(null);
+              setSelected(null);
+            }}
           />
         ) : effectiveEntry ? (
           <PinnedPromptEditor

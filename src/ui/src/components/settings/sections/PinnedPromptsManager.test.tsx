@@ -86,14 +86,16 @@ function prompt(overrides: Partial<PinnedPrompt> = {}): PinnedPrompt {
   };
 }
 
-async function renderManager(): Promise<HTMLElement> {
+async function renderManager(
+  props: { scope?: Parameters<typeof PinnedPromptsManager>[0]["scope"]; includeGlobals?: boolean } = {},
+): Promise<HTMLElement> {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   mountedRoots.push(root);
   mountedContainers.push(container);
   await act(async () => {
-    root.render(<PinnedPromptsManager scope={{ kind: "global" }} />);
+    root.render(<PinnedPromptsManager scope={props.scope ?? { kind: "global" }} includeGlobals={props.includeGlobals} />);
   });
   return container;
 }
@@ -382,5 +384,81 @@ describe("PinnedPromptsManager", () => {
     await click(down);
 
     expect(serviceMocks.reorderPinnedPrompts).toHaveBeenCalledWith(null, [2, 1]);
+  });
+
+  it("applies a click made while the first create is still in flight, without remounting", async () => {
+    let resolveCreate: (p: PinnedPrompt) => void = () => undefined;
+    serviceMocks.createPinnedPrompt.mockImplementation(
+      () => new Promise<PinnedPrompt>((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    serviceMocks.updatePinnedPrompt.mockImplementation(() =>
+      Promise.resolve(prompt({ id: 2, display_name: "Review", prompt: "/review", auto_send: true })),
+    );
+    const container = await renderManager();
+    await click(buttonByText(container, "pinned_prompts_new"));
+
+    const name = container.querySelector<HTMLInputElement>('input[aria-label="pinned_prompts_display_name_label"]');
+    const body = container.querySelector("textarea");
+    if (!name || !body) throw new Error("Expected the draft editor");
+    await setValue(name, "Review");
+    await blur(name);
+    await setValue(body, "/review");
+    await blur(body);
+    expect(serviceMocks.createPinnedPrompt).toHaveBeenCalledTimes(1);
+
+    // The create has not resolved yet; the user picks "Send right away".
+    await click(buttonByText(container, "pinned_prompts_when_send"));
+    expect(serviceMocks.createPinnedPrompt).toHaveBeenCalledTimes(1);
+    expect(serviceMocks.updatePinnedPrompt).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveCreate(prompt({ id: 2, display_name: "Review", prompt: "/review" }));
+    });
+
+    // Created as typed, then updated with the click: one create, one update.
+    expect(serviceMocks.createPinnedPrompt).toHaveBeenCalledTimes(1);
+    expect(serviceMocks.createPinnedPrompt).toHaveBeenCalledWith(
+      null, "Review", "/review", false, expect.anything(), expect.anything(),
+    );
+    expect(serviceMocks.updatePinnedPrompt).toHaveBeenCalledTimes(1);
+    expect(serviceMocks.updatePinnedPrompt).toHaveBeenCalledWith(
+      2, "Review", "/review", true, expect.anything(), expect.anything(),
+    );
+    // Same editor, same field: nothing was remounted.
+    expect(container.querySelector("textarea")).toBe(body);
+    expect(container.querySelector('input[aria-label="pinned_prompts_display_name_label"]')).toBe(name);
+  });
+
+  it("surfaces a failed create instead of swallowing it", async () => {
+    serviceMocks.createPinnedPrompt.mockImplementation(() => Promise.reject(new Error("UNIQUE constraint failed")));
+    const container = await renderManager();
+    await click(buttonByText(container, "pinned_prompts_new"));
+    const name = container.querySelector<HTMLInputElement>('input[aria-label="pinned_prompts_display_name_label"]');
+    const body = container.querySelector("textarea");
+    if (!name || !body) throw new Error("Expected the draft editor");
+    await setValue(name, "Review");
+    await setValue(body, "/review");
+    await blur(body);
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("UNIQUE constraint failed");
+  });
+
+  it("moves past visible prompts only, not a global hidden by a repository prompt", async () => {
+    appStore.repoPinnedPrompts = { r: [prompt({ id: 10, repo_id: "r", display_name: "Run tests" })] };
+    appStore.globalPinnedPrompts = [
+      prompt({ id: 1, display_name: "Review" }),
+      prompt({ id: 2, display_name: "Run tests" }),
+    ];
+    const container = await renderManager({ scope: { kind: "repo", repoId: "r" }, includeGlobals: true });
+
+    // "Review" is the last visible global; the hidden "Run tests" does not count.
+    const rows = Array.from(container.querySelectorAll("[draggable]"));
+    const reviewRow = rows.find((r) => r.textContent?.includes("Review"));
+    const down = reviewRow?.querySelector<HTMLButtonElement>('button[aria-label="pinned_prompts_move_down"]');
+    expect(down?.disabled).toBe(true);
+    await click(down);
+    expect(serviceMocks.reorderPinnedPrompts).not.toHaveBeenCalled();
   });
 });
