@@ -1,34 +1,33 @@
 ---
-title: Claudette — The open-source desktop companion for Claude Code (and Codex, and Antigravity)
-description: A beautiful desktop orchestrator for parallel Claude Code, Codex, and Antigravity agents. Runs natively on macOS, Linux, and Windows. Git worktrees, remote workspaces, integrated terminal, and more.
+title: "Claudette: the open-source desktop home for Claude Code, Codex and Antigravity"
+description: A desktop orchestrator for parallel Claude Code, Codex, and Antigravity agents. Runs natively on macOS, Linux, and Windows. Git worktrees, remote workspaces, integrated terminal, and more.
 template: splash
 tableOfContents: false
 pagefind: false
 ---
 
 {/*
-  Page-scoped imports — CSS listed below ships only with this route.
-  `customCss` in astro.config.mjs would ship these on every docs page.
+  Page-scoped imports: the CSS below ships only with this route.
+  `customCss` in astro.config.mjs would ship it on every docs page.
 */}
 
 import Hero from '../../components/Hero.astro';
+import StateStrip from '../../components/StateStrip.astro';
 import Pillars from '../../components/Pillars.astro';
 import FeatureCards from '../../components/FeatureCards.astro';
 import ValuesStrip from '../../components/ValuesStrip.astro';
-import AndMore from '../../components/AndMore.astro';
-import Anatomy from '../../components/Anatomy.astro';
 import HowItWorks from '../../components/HowItWorks.astro';
 import CTASection from '../../components/CTASection.astro';
 import SiteFooter from '../../components/SiteFooter.astro';
-import '@fontsource/silkscreen/700.css';
 import '../../styles/homepage.css';
 
-<Hero />
-<Pillars />
-<FeatureCards />
-<ValuesStrip />
-<AndMore />
-<Anatomy />
-<HowItWorks />
-<CTASection />
-<SiteFooter />
+<div class="home">
+  <Hero />
+  <StateStrip />
+  <Pillars />
+  <FeatureCards />
+  <ValuesStrip />
+  <HowItWorks />
+  <CTASection />
+  <SiteFooter />
+</div>

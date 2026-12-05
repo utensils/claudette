@@ -1,36 +1,26 @@
 ---
 const steps = [
-  {
-    num: 1,
-    title: 'Install toolchain',
-    desc: 'Rust, Bun, and the Tauri CLI. Full guide in the docs.',
-  },
-  {
-    num: 2,
-    title: 'Clone & build',
-    descHtml: '<code>git clone</code> and <code>cargo tauri dev</code> — a native binary for your OS.',
-  },
-  {
-    num: 3,
-    title: 'Open a workspace',
-    desc: 'Point at any git repo. Claudette spawns a worktree and you\'re in.',
-  },
+  { title: 'Clone the repository', code: 'git clone https://github.com/utensils/Claudette' },
+  { title: 'Install the toolchain and dependencies', code: 'make setup' },
+  { title: 'Run it', code: 'make dev' },
 ];
 ---
 
-<section class="howto-slim">
-  <div class="howto-slim-inner">
-    <h2>Building from source?</h2>
-    <p>Most people just download. If you want to hack on it, three commands get you there.</p>
-    <div class="howto-row">
-      {steps.map((s) => (
-        <div class="howto-step">
-          <div class="num">{s.num}</div>
-          <h4>{s.title}</h4>
-          {s.descHtml ? <p set:html={s.descHtml} /> : <p>{s.desc}</p>}
-        </div>
-      ))}
-    </div>
-    <a class="howto-link" href="/claudette/getting-started/installation/">Read the install guide</a>
+<section class="build wrap" aria-labelledby="build-title">
+  <div class="build-intro">
+    <h2 id="build-title">Building from source?</h2>
+    <p>Most people just download. If you want to hack on it, three steps get you there.</p>
+    <a href="/claudette/getting-started/installation/">Read the install guide</a>
   </div>
+  <ol class="build-steps">
+    {steps.map((s, i) => (
+      <li class="card">
+        <span class="step-n">{String(i + 1).padStart(2, '0')}</span>
+        <span class="step-body">
+          <strong>{s.title}</strong>
+          <code>{s.code}</code>
+        </span>
+      </li>
+    ))}
+  </ol>
 </section>

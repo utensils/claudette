@@ -1,0 +1,76 @@
+---
+import { Image } from 'astro:assets';
+import dashboard from '../assets/screenshots/dashboard.png';
+
+// Bars are illustrative (the first two) or a real screenshot (the third).
+// Exactly one mark per card is coral, matching the app's one-highlight rule.
+const pillars = [
+  {
+    num: '01 · Parallel sessions',
+    title: 'Every branch, its own agent.',
+    desc: 'Each agent gets its own git worktree, session and terminal. Start an experiment without stashing, and switch between them like browser tabs.',
+    label: 'Three branches, each with its own agent: one running, one asking, one done',
+    rows: [
+      { label: 'feat/usage', w: '72%', n: 'running', hl: true },
+      { label: 'fix/token', w: '40%', n: 'asks' },
+      { label: 'docs/hero', w: '100%', n: 'done' },
+    ],
+  },
+  {
+    num: '02 · Live context',
+    title: 'Watch the token budget as it happens.',
+    desc: 'A context meter on every turn, with input, output and cache broken out. Near the wall? Run /compact and the timeline marks it, with history intact.',
+    label: 'Sample context meter splitting a turn into input, cache and output tokens',
+    rows: [
+      { label: 'input', w: '44%', n: '88k' },
+      { label: 'cache', w: '62%', n: '124k', hl: true },
+      { label: 'output', w: '12%', n: '9.6k' },
+    ],
+  },
+  {
+    num: '03 · Local metrics',
+    title: 'Know where the time and money go.',
+    desc: 'Sessions, commits, churn and cost per repository, plus a 13-week heatmap. Stored on disk in SQLite, never uploaded.',
+    shot: true,
+  },
+];
+---
+
+<section id="features" class="pillars wrap" aria-labelledby="pillars-title">
+  <div class="section-head">
+    <h2 id="pillars-title">Built for how you actually work with agents.</h2>
+    <p>One app, many agents on the same repo, and real visibility into what each one is doing.</p>
+  </div>
+  <div class="card-grid">
+    {pillars.map((p) => (
+      <article class="card pillar">
+        <div class="pillar-viz">
+          {p.shot ? (
+            <Image
+              src={dashboard}
+              alt="Claudette dashboard with workspace metrics, repository leaderboard and activity heatmap"
+              width={640}
+              loading="lazy"
+            />
+          ) : (
+            <div class="bars" role="img" aria-label={p.label}>
+              {p.rows!.map((r) => (
+                <span class="bar-row">
+                  <span class="bar-label">{r.label}</span>
+                  <span class="bar-track"><span class:list={['bar-fill', { hl: r.hl }]} style={`width:${r.w}`}></span></span>
+                  <span class="bar-n">{r.n}</span>
+                </span>
+              ))}
+              <span class="sample">Sample data</span>
+            </div>
+          )}
+        </div>
+        <div class="pillar-body">
+          <span class="pillar-num">{p.num}</span>
+          <h3>{p.title}</h3>
+          <p>{p.desc}</p>
+        </div>
+      </article>
+    ))}
+  </div>
+</section>
