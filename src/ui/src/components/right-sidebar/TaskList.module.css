@@ -72,7 +72,6 @@
   color: var(--text-dim);
   font-size: var(--caption-size);
   font-weight: 600;
-  text-transform: uppercase;
 }
 
 .sectionMeta {

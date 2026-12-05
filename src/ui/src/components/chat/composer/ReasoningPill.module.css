@@ -149,8 +149,6 @@
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   user-select: none;
 }
 

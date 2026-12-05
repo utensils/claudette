@@ -338,14 +338,19 @@ function ChangesSummary({
     const repoId = s.workspaces.find((w) => w.id === workspaceId)?.repository_id;
     return repoId ? s.defaultBranches[repoId] : undefined;
   });
-  const hasSession = useAppStore((s) => selectActiveSessionId(s) != null);
+  const activeSessionId = useAppStore(selectActiveSessionId);
   const base = changesBaseLabel(defaultBranch);
   const { added, removed } = changesChurn(diffFiles);
+  // A remote without per-file counts sends none: show no "+0 −0".
+  const hasCounts = diffFiles.some((f) => f.additions != null || f.deletions != null);
 
   const commit = () => {
-    if (!workspaceId) return;
+    if (!workspaceId || !activeSessionId) return;
     const store = useAppStore.getState();
+    // Bring the chat forward (closes an active file view; selecting the
+    // session dismisses an active diff view) before prefilling it.
     store.clearActiveFileTab(workspaceId);
+    store.selectSession(workspaceId, activeSessionId);
     store.setChatInputPrefill(t("rail_changes_commit_prompt"));
   };
 
@@ -353,15 +358,19 @@ function ChangesSummary({
     <div className={styles.summary}>
       <div className={styles.summaryLine}>
         {base && <span className={styles.summaryBase}>{t("rail_changes_vs", { base })}</span>}
-        <span className={styles.additions}>+{added}</span>
-        <span className={styles.deletions}>−{removed}</span>
+        {hasCounts && (
+          <>
+            <span className={styles.additions}>+{added}</span>
+            <span className={styles.deletions}>−{removed}</span>
+          </>
+        )}
       </div>
       <div className={styles.summaryActions}>
         <Button
           size="sm"
           variant="secondary"
           onClick={commit}
-          disabled={!workspaceId || !hasSession}
+          disabled={!workspaceId || !activeSessionId}
           title={t("rail_changes_commit_title")}
         >
           {t("rail_changes_commit")}
@@ -584,7 +593,7 @@ function CommitGroup({
                               <span className={styles.additions}>+{file.additions}</span>
                             )}
                             {file.deletions != null && (
-                              <span className={styles.deletions}>-{file.deletions}</span>
+                              <span className={styles.deletions}>−{file.deletions}</span>
                             )}
                           </span>
                         )}

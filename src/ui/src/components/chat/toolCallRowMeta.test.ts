@@ -13,14 +13,20 @@ describe("toolCallRowStatus", () => {
 });
 
 describe("toolCallReadLines", () => {
-  it("counts the lines a Read returned, ignoring trailing newlines", () => {
-    expect(toolCallReadLines({ toolName: "Read", resultText: "a\nb\nc\n\n" })).toBe(3);
-    expect(toolCallReadLines({ toolName: "Read", resultText: "one" })).toBe(1);
+  it("counts the numbered lines a Read returned", () => {
+    const text = "     1→a\n     2→b\n     3→c\n";
+    expect(toolCallReadLines({ toolName: "Read", resultText: text })).toBe(3);
+    expect(toolCallReadLines({ toolName: "Read", resultText: "1\tone" })).toBe(1);
   });
 
-  it("is null for other tools and for a Read without a result", () => {
-    expect(toolCallReadLines({ toolName: "Bash", resultText: "a\nb" })).toBeNull();
+  it("ignores reminders and notes appended to the output", () => {
+    const text = "     1→a\n     2→b\n\n<system-reminder>\nnote\n</system-reminder>";
+    expect(toolCallReadLines({ toolName: "Read", resultText: text })).toBe(2);
+  });
+
+  it("is null for other tools, a missing result, or unnumbered output", () => {
+    expect(toolCallReadLines({ toolName: "Bash", resultText: "1→a" })).toBeNull();
     expect(toolCallReadLines({ toolName: "Read", resultText: "" })).toBeNull();
-    expect(toolCallReadLines({ toolName: "Read", resultText: "\n\n" })).toBeNull();
+    expect(toolCallReadLines({ toolName: "Read", resultText: "File does not exist." })).toBeNull();
   });
 });

@@ -74,11 +74,10 @@
   background: var(--hover-bg);
 }
 
-/* Fixed and lifted above the "+N" button (top is the button's top edge). */
+/* Fixed above the "+N" button; PinnedPromptsBar computes left / top. */
 .overflowMenu {
   position: fixed;
   z-index: 1000;
   min-width: 220px;
   max-width: 360px;
-  transform: translateY(-100%);
 }

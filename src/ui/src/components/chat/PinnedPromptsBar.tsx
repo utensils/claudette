@@ -15,7 +15,7 @@ import {
   mergePinnedPrompts,
 } from "../../stores/slices/pinnedPromptsSlice";
 import type { PinnedPrompt } from "../../services/tauri";
-import { viewportToFixed } from "../../utils/zoom";
+import { viewportLayoutSize, viewportToFixed } from "../../utils/zoom";
 import { MenuItem, MenuSurface } from "../ui";
 import {
   pinnedPromptBehaviour,
@@ -165,11 +165,19 @@ function PinnedPromptsOverflowMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
 
-  // Open upward from the "+N" button: the composer sits at the bottom.
+  // Open upward from the "+N" button (the composer sits at the bottom),
+  // clamped to the viewport's top and right edges.
   useLayoutEffect(() => {
     const rect = anchorRef.current?.getBoundingClientRect();
     if (!rect) return;
-    setPosition(viewportToFixed(rect.left, rect.top - 4));
+    const height = menuRef.current?.offsetHeight ?? 0;
+    const width = menuRef.current?.offsetWidth ?? 0;
+    const fixed = viewportToFixed(rect.left, rect.top - 4 - height);
+    const { width: vw } = viewportLayoutSize();
+    setPosition({
+      x: Math.max(8, Math.min(fixed.x, vw - width - 8)),
+      y: Math.max(8, fixed.y),
+    });
   }, [anchorRef]);
 
   useEffect(() => {

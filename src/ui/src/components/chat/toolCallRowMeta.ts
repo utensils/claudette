@@ -15,16 +15,24 @@ export function toolCallRowStatus(
   return activity.resultText ? "done" : "running";
 }
 
+/** A numbered source line in Claude Code's Read output (`   12→text`,
+ *  or a tab after the number). */
+const READ_LINE = /^\s*\d+(?:→|\t)/;
+
 /**
- * Lines a Read call returned, for the row's meta column. Null for other
- * tools and for a Read whose result hasn't landed, so the row shows no
- * guess. Edit churn is shown by the row's own edit summary instead.
+ * Lines a Read call returned, for the row's meta column: the numbered
+ * source lines only, so reminders or notes appended to the result don't
+ * count. Null for other tools, for a Read whose result hasn't landed, and
+ * for output without numbered lines, so the row never shows a guess.
+ * Edit churn is shown by the row's own edit summary instead.
  */
 export function toolCallReadLines(
   activity: Pick<ToolActivity, "toolName" | "resultText">,
 ): number | null {
   if (activity.toolName !== "Read" || !activity.resultText) return null;
-  const text = activity.resultText.replace(/\n+$/, "");
-  if (!text) return null;
-  return text.split("\n").length;
+  let count = 0;
+  for (const line of activity.resultText.split("\n")) {
+    if (READ_LINE.test(line)) count += 1;
+  }
+  return count > 0 ? count : null;
 }

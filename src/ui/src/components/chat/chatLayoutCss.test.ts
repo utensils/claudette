@@ -107,3 +107,32 @@ describe("AgentQuestionCard.module.css invariants", () => {
     expect(selectedHoverBody).toMatch(/background:\s*rgba\(var\(--accent-primary-rgb\),\s*0\.16\)\s*;/);
   });
 });
+
+describe("ToolCallGroup.module.css invariants", () => {
+  // The grouped tool-call block moved out of ChatPanel.module.css. Like
+  // `.turnEditSummary`, it has `overflow: hidden` for its rounded corners
+  // inside the messages flex column, so it must not shrink.
+  it("the block is a raised surface that can't collapse in a flex column", () => {
+    const css = readCss("ToolCallGroup.module.css");
+    const body = ruleBody(css, ".turnSummary");
+    expect(body).toMatch(/background:\s*var\(--surface-raised\)\s*;/);
+    expect(body).toMatch(/border:\s*1px solid var\(--border-subtle\)\s*;/);
+    expect(body).toMatch(/flex-shrink:\s*0\s*;/);
+    expect(body).toMatch(/overflow:\s*hidden\s*;/);
+  });
+
+  it("rows are flat inside the block, divided by hairlines (no card-in-card)", () => {
+    const css = readCss("ToolCallGroup.module.css");
+    expect(ruleBody(css, ".turnActivities > .row")).toMatch(/border:\s*none\s*;/);
+    // ruleBody's escaping doesn't cover `+`, so match this rule directly.
+    expect(css).toMatch(
+      /\.turnActivities > \.row \+ \.row\s*\{[^}]*border-top:\s*1px solid var\(--border-subtle\)\s*;/,
+    );
+  });
+
+  it("the moved rules are no longer defined in ChatPanel.module.css", () => {
+    const css = readCss("ChatPanel.module.css");
+    expect(css).not.toMatch(/^\.turnSummary\s*\{/m);
+    expect(css).not.toMatch(/^\.turnActivities\s*\{/m);
+  });
+});
