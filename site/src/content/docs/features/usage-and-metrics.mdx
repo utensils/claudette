@@ -52,18 +52,44 @@ Claudette can run multiple agents in parallel git worktrees, but [Anthropic's pl
 
 The **Metrics** view shows Claudette's view of *your* activity — derived entirely from local data.
 
+### Time range
+
+The range selector next to the **Dashboard** title switches between **Today**, **7 days** and **30 days** (the default). The stat tiles and their captions follow the range, as do the per-workspace costs and the repo leaderboard. The 14- and 30-day sparklines, the heatmap and the active-session count always show their fixed windows. The choice lasts until you restart Claudette.
+
 ### Dashboard metrics
 
-| Metric | Meaning |
+A line under the title counts the agents running now and the workspaces waiting on you. Below it, six tiles summarise the selected range:
+
+| Tile | Meaning |
 |---|---|
-| Active sessions | Sessions currently running an agent turn. |
-| Sessions today | Sessions started in the last 24h. |
-| Commits today | Commits authored across all workspaces today. |
-| Additions / deletions (7d) | Lines added / removed across all workspaces in the last 7 days. |
+| Sessions | Sessions started in the range, and how many are running now. |
+| Success | Share of sessions that finished without an error. |
+| Commits | Commits authored across all workspaces, with a 14-day sparkline. |
+| Churn | Lines added and removed across all workspaces. |
+| Cost | Spend in the range, with a 30-day sparkline and today's figure. |
+| Tokens | Input, output and cached tokens. |
+
+**New workspace** creates a workspace in the project you used most recently.
+
+### Needs you
+
+When an agent asks a question, waits for a tool approval or finishes a plan, the workspace appears in the **Needs you** list with the question or the first line of the plan. **Answer** or **Review plan** opens that session. The list is hidden when nothing is waiting.
+
+### Active workspaces
+
+Each active workspace gets a card with its status, branch, last message, commit and line counts, model, and cost for the selected range. Running cards show elapsed time.
+
+Above the cards:
+
+- **Search** matches workspace name, branch or project.
+- **Status chips** filter to **All**, **Running**, **Needs you**, **To review** (finished or waiting on a plan review), **Failed** or **Idle**, each with a count.
+- **Group by** arranges cards by **Project**, **Status** or **None**. Each group header shows a per-status summary and the group's total cost, and collapses on click.
+
+When no card matches, **Clear filters** resets the search and chips. Filters, grouping and collapsed groups last until you restart Claudette. Costs are hidden if the backend can't report them.
 
 ### Per-workspace metrics
 
-Each workspace gets its own card with:
+Each workspace card's footer shows:
 
 - Commit count and net additions / deletions on the workspace's branch.
 - Latest session turn count.
@@ -71,13 +97,12 @@ Each workspace gets its own card with:
 
 ### Analytics
 
-The deeper analytics view exposes:
+The collapsible analytics section exposes:
 
-- **Repo leaderboard** — workspaces ranked by activity over a configurable window.
-- **Heatmap** — session activity by day of week and hour of day, like GitHub's contribution graph.
-- **Turn histogram** — distribution of turn counts per session.
-- **Top slash commands** — which commands you actually use, ordered by frequency.
-- **Recent sessions (24h)** — a session-dot timeline of the last day.
+- **Repo leaderboard**: sessions, commits, tokens and cost per repository in the selected range, with a bar comparing each repo's sessions to the busiest one. Repos with no activity in the range are left out.
+- **Heatmap**: sessions per day over the last 13 weeks, like GitHub's contribution graph, with today highlighted.
+- **Turn histogram**: distribution of turn counts per session, with the median bucket.
+- **Top slash commands**: the commands you use most. Under a range it lists commands used in that period, with their all-time counts.
 
 These are designed to surface your *own* patterns. There's no telemetry; the queries run against your local database and never leave the machine.
 
