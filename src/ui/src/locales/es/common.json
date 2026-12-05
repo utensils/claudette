@@ -17,5 +17,11 @@
   "retry": "Reintentar",
   "skip": "Omitir",
   "done": "Listo",
-  "back_to_app": "Volver a la app"
+  "back_to_app": "Volver a la app",
+  "agent_status_running": "En ejecución",
+  "agent_status_needs_you": "Te necesita",
+  "agent_status_plan": "Plan listo",
+  "agent_status_done": "Listo",
+  "agent_status_stopped": "Detenido",
+  "agent_status_idle": "Inactivo"
 }

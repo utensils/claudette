@@ -17,5 +17,11 @@
   "retry": "Tentar novamente",
   "skip": "Pular",
   "done": "Concluído",
-  "back_to_app": "Voltar ao app"
+  "back_to_app": "Voltar ao app",
+  "agent_status_running": "Em execução",
+  "agent_status_needs_you": "Precisa de você",
+  "agent_status_plan": "Plano pronto",
+  "agent_status_done": "Concluído",
+  "agent_status_stopped": "Parado",
+  "agent_status_idle": "Ocioso"
 }

@@ -344,5 +344,11 @@
   "hotkey_close_running": "This session is still running. Stop and close \"{{name}}\"?",
   "hotkey_close_active": "Close active session \"{{name}}\"?",
   "hotkey_close_last": "Close the only remaining session \"{{name}}\"?",
-  "context_menu_action_failed": "Action failed: {{error}}"
+  "context_menu_action_failed": "Action failed: {{error}}",
+  "agent_status_running": "Running",
+  "agent_status_needs_you": "Needs you",
+  "agent_status_plan": "Plan ready",
+  "agent_status_done": "Done",
+  "agent_status_stopped": "Stopped",
+  "agent_status_idle": "Idle"
 }

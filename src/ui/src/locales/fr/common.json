@@ -344,5 +344,11 @@
   "hotkey_close_running": "Cette session est toujours en cours. L'arrêter et fermer « {{name}} » ?",
   "hotkey_close_active": "Fermer la session active « {{name}} » ?",
   "hotkey_close_last": "Fermer la seule session restante « {{name}} » ?",
-  "context_menu_action_failed": "Échec de l'action : {{error}}"
+  "context_menu_action_failed": "Échec de l'action : {{error}}",
+  "agent_status_running": "En cours",
+  "agent_status_needs_you": "Vous attend",
+  "agent_status_plan": "Plan prêt",
+  "agent_status_done": "Terminé",
+  "agent_status_stopped": "Arrêté",
+  "agent_status_idle": "Inactif"
 }

@@ -17,5 +17,11 @@
   "retry": "再試行",
   "skip": "スキップ",
   "done": "完了",
-  "back_to_app": "アプリに戻る"
+  "back_to_app": "アプリに戻る",
+  "agent_status_running": "実行中",
+  "agent_status_needs_you": "対応が必要",
+  "agent_status_plan": "プラン準備完了",
+  "agent_status_done": "完了",
+  "agent_status_stopped": "停止",
+  "agent_status_idle": "待機中"
 }
