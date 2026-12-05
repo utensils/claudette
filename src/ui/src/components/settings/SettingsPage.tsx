@@ -9,6 +9,7 @@ import {
   SETTINGS_GROUPS,
   asTranslate,
   findSetting,
+  highlightTargets,
   groupOfSection,
   modifiedCountBySection,
   modifiedSettings,
@@ -140,11 +141,15 @@ function SectionContent({
 function useRowHighlight(settingId: string | null, onDone: () => void) {
   useEffect(() => {
     if (!settingId) return;
+    const targets = highlightTargets(settingId);
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let target: HTMLElement | null = null;
     const attempt = () => {
-      target = document.querySelector<HTMLElement>(`[data-setting-id="${settingId}"]`);
+      for (const id of targets) {
+        target = document.querySelector<HTMLElement>(`[data-setting-id="${id}"]`);
+        if (target) break;
+      }
       if (target) {
         target.scrollIntoView?.({ block: "center" });
         target.dataset.highlight = "true";
@@ -168,6 +173,7 @@ function useRowHighlight(settingId: string | null, onDone: () => void) {
 
 export function SettingsPage() {
   const settingsSection = useAppStore((s) => s.settingsSection);
+  const settingsFocus = useAppStore((s) => s.settingsFocus);
   const setSettingsSection = useAppStore((s) => s.setSettingsSection);
   const repositories = useAppStore((s) => s.repositories);
   const activeRepositoryId = useAppStore((s) => {
@@ -185,7 +191,7 @@ export function SettingsPage() {
   useRowHighlight(highlightId, clearHighlight);
 
   const activeSection = settingsSection ?? "general";
-  const { values } = useStoredSettings(activeSection);
+  const { values } = useStoredSettings(`${activeSection}:${query.trim() !== "" || modifiedOnly}`);
   const modifiedCounts = useMemo(() => modifiedCountBySection(values), [values]);
   const modifiedTotal = useMemo(() => modifiedSettings(values).length, [values]);
 
@@ -259,6 +265,7 @@ export function SettingsPage() {
               onModifiedOnlyChange={setModifiedOnly}
               modifiedTotal={modifiedTotal}
               scope={scopeProp}
+              autoFocusSearch={settingsFocus === null}
             />
             {searching ? (
               <SettingsSearchResults

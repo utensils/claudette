@@ -179,7 +179,7 @@ describe("GeneralSettings", () => {
 
   it("renders the General section header", async () => {
     const container = await renderGeneralSettings();
-    expect(container.textContent).toContain("general_title");
+    expect(container.textContent).toContain("nav_general_updates");
   });
 
   it("does not expose Claude Code auth controls in General", async () => {

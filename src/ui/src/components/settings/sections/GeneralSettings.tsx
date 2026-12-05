@@ -211,7 +211,7 @@ export function GeneralSettings() {
 
   return (
     <div>
-      <h2 className={styles.sectionTitle}>{t("general_title")}</h2>
+      <h2 className={styles.sectionTitle}>{t("nav_general_updates")}</h2>
 
       {error && <div className={styles.error}>{error}</div>}
 

@@ -6,7 +6,7 @@ export function PinnedPromptsSettings({ repoId = null }: { repoId?: string | nul
   const { t } = useTranslation("settings");
   return (
     <div>
-      <h2 className={styles.sectionTitle}>{t("pinned_prompts_title")}</h2>
+      <h2 className={styles.sectionTitle}>{t("nav_pinned_prompts_sentence")}</h2>
       <p className={styles.fieldHint} style={{ marginBottom: 24 }}>
         {t("pinned_prompts_global_description")}
       </p>

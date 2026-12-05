@@ -262,7 +262,7 @@ export function NotificationsSettings() {
 
   return (
     <div>
-      <h2 className={styles.sectionTitle}>{t("notifications_title")}</h2>
+      <h2 className={styles.sectionTitle}>{t("nav_notifications_sounds")}</h2>
 
       {/* 1. Sound source */}
       <SettingRow

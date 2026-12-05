@@ -310,7 +310,7 @@ export function StorageSettings() {
     <div>
       <div className={styles.storageHeader}>
         <div className={styles.storageHeaderText}>
-          <h2 className={styles.sectionTitle}>{t("storage_section_title")}</h2>
+          <h2 className={styles.sectionTitle}>{t("nav_storage_worktrees")}</h2>
           <p className={styles.sectionDescription}>
             {t("storage_section_description", {
               total: totalArchivedAcrossAllRepos,

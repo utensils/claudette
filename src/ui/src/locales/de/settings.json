@@ -759,5 +759,7 @@
   "models_providers_desc": "Sign in to providers and choose which agent backends and models are available.",
 
   "models_default_thinking": "Extended thinking",
-  "models_default_thinking_desc": "Turn on extended thinking for Claude models in new chats."
+  "models_default_thinking_desc": "Turn on extended thinking for Claude models in new chats.",
+
+  "git_ci_automation_heading": "CI automation"
 }

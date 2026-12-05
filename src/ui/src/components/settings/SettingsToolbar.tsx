@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FilterChip, SegmentedControl } from "../ui";
@@ -13,6 +13,8 @@ interface SettingsToolbarProps {
   onModifiedOnlyChange: (next: boolean) => void;
   modifiedTotal: number;
   /** Present only on sections with per-repository storage (decision D1). */
+  /** Focus the field when Settings opens (the hint advertises the shortcut). */
+  autoFocusSearch?: boolean;
   scope?: {
     value: SettingsScope;
     onChange: (next: SettingsScope) => void;
@@ -30,9 +32,16 @@ export function SettingsToolbar({
   onModifiedOnlyChange,
   modifiedTotal,
   scope,
+  autoFocusSearch = false,
 }: SettingsToolbarProps) {
   const { t } = useTranslation("settings");
   const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (autoFocusSearch) input.current?.focus();
+    // Only on mount: opening Settings, not every section change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className={styles.toolbar}>

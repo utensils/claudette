@@ -253,7 +253,7 @@ export function GitSettings() {
 
   return (
     <div>
-      <h2 className={styles.sectionTitle}>{t("git_title")}</h2>
+      <h2 className={styles.sectionTitle}>{t("nav_git_branches")}</h2>
 
       {error && <div className={styles.error}>{error}</div>}
 
@@ -327,7 +327,7 @@ export function GitSettings() {
         />
       </SettingRow>
 
-      <h3 className={styles.subsectionTitle}>{t("git_ci_automation")}</h3>
+      <h3 className={styles.subsectionTitle}>{t("git_ci_automation_heading")}</h3>
 
       <SettingRow
         id="ci-auto-fix"
