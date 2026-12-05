@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { useAppStore } from "../../stores/useAppStore";
+import { syncSessionAttention } from "../../stores/slices/agentInteractionSlice";
+import type { ChatSession } from "../../types/chat";
+import type { Workspace } from "../../types/workspace";
+import { workspaceRowBadge } from "../sidebar/workspaceRowState";
 import {
   attentionFlagsByWorkspace,
   cardStatus,
@@ -102,11 +107,121 @@ describe("deriveNeedsYou", () => {
     ).toEqual([]);
   });
 
-  it("feeds the card flags from the same list", () => {
-    const flags = attentionFlagsByWorkspace(input);
-    expect(flags.get("w1")).toEqual({ question: true, plan: false });
-    expect(flags.get("w2")).toEqual({ question: false, plan: true });
-    expect(flags.has("w3")).toBe(false);
+});
+
+// --- One status derivation for the sidebar row and the dashboard card ---
+
+function storeWorkspace(id: string): Workspace {
+  return {
+    id,
+    repository_id: "r1",
+    name: `ws-${id}`,
+    branch_name: `branch-${id}`,
+    worktree_path: null,
+    status: "Active",
+    agent_status: "Idle",
+    status_line: "",
+    created_at: "2026-01-01T00:00:00Z",
+    sort_order: 0,
+    input_values: null,
+    remote_connection_id: null,
+  };
+}
+
+function storeSession(id: string, wsId: string): ChatSession {
+  return {
+    id,
+    workspace_id: wsId,
+    session_id: null,
+    name: `session-${id}`,
+    name_edited: false,
+    turn_count: 0,
+    sort_order: 0,
+    status: "Active",
+    created_at: "2026-01-01T00:00:00Z",
+    archived_at: null,
+    cli_invocation: null,
+    agent_status: "Idle",
+    needs_attention: false,
+    attention_kind: null,
+  };
+}
+
+const question = {
+  sessionId: "",
+  toolUseId: "q",
+  questions: [{ question: "Which region?", options: [] }],
+};
+const plan = { sessionId: "", toolUseId: "p", planFilePath: null, allowedPrompts: [] };
+
+/** Let the store write the session's attention fields, as it does live. */
+function sync(sessionId: string) {
+  const state = useAppStore.getState();
+  useAppStore.setState({ sessionsByWorkspace: syncSessionAttention(state, sessionId, {}) });
+}
+
+/** The sidebar row's glyph and the dashboard card's glyph for one workspace. */
+function sidebarAndCard(wsId: string) {
+  const { workspaces, sessionsByWorkspace, agentQuestions, agentApprovals, planApprovals } =
+    useAppStore.getState();
+  const ws = workspaces.find((w) => w.id === wsId)!;
+  const badge = workspaceRowBadge(sessionsByWorkspace[wsId], false, ws.agent_status);
+  const flags = attentionFlagsByWorkspace({
+    workspaces,
+    sessionsByWorkspace,
+    agentQuestions,
+    agentApprovals,
+    planApprovals,
+  });
+  return {
+    sidebar: badge === "ask" ? "needs-you" : badge,
+    card: cardStatus(ws.agent_status, flags.get(wsId) ?? { question: false, plan: false }, false),
+  };
+}
+
+describe("card status follows the sidebar row", () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      workspaces: [storeWorkspace("w1"), storeWorkspace("w2")],
+      sessionsByWorkspace: {
+        w1: [storeSession("s1", "w1")],
+        w2: [storeSession("s2a", "w2"), storeSession("s2b", "w2")],
+      },
+      agentQuestions: {},
+      agentApprovals: {},
+      planApprovals: {},
+      subagentControls: {},
+    });
+  });
+
+  it("reads a session holding both a plan and a question as plan on both", () => {
+    useAppStore.setState({
+      agentQuestions: { s1: { ...question, sessionId: "s1" } },
+      planApprovals: { s1: { ...plan, sessionId: "s1" } },
+    });
+    sync("s1");
+    expect(sidebarAndCard("w1")).toEqual({ sidebar: "plan", card: "plan" });
+  });
+
+  it("lets a question in one session outrank a plan in another on both", () => {
+    useAppStore.setState({
+      agentQuestions: { s2a: { ...question, sessionId: "s2a" } },
+      planApprovals: { s2b: { ...plan, sessionId: "s2b" } },
+    });
+    sync("s2a");
+    sync("s2b");
+    expect(sidebarAndCard("w2")).toEqual({ sidebar: "needs-you", card: "needs-you" });
+  });
+
+  it("shows a sub-agent waiting for approval as needs-you on both", () => {
+    useAppStore
+      .getState()
+      .updateSubagentControl(null, "s1", "child-tool", { tool_use_id: "child-tool", tool_name: "Bash", input: {} });
+    expect(sidebarAndCard("w1")).toEqual({ sidebar: "needs-you", card: "needs-you" });
+  });
+
+  it("leaves a workspace with nothing pending without flags", () => {
+    expect(sidebarAndCard("w1")).toEqual({ sidebar: null, card: "idle" });
   });
 });
 

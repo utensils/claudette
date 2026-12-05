@@ -108,8 +108,9 @@ export function Dashboard() {
 
   const costs = useWorkspaceCosts(workspaceIdsKey, range);
 
-  // One derivation feeds the header count, the queue and the card glyphs,
-  // so the three never disagree about what needs the user.
+  // The queue lists every pending item from the store's maps; the card
+  // glyphs (and so the header count) read the sessions' attention fields
+  // through the sidebar row's rule, so a card never disagrees with its row.
   const needsYouInput = useMemo(
     () => ({
       workspaces: activeWorkspaces,

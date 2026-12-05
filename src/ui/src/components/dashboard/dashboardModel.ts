@@ -3,7 +3,9 @@
 // rule is unit-tested in dashboardModel.test.ts.
 
 import type { AgentStatus } from "../../types/workspace";
+import type { SessionAttentionKind } from "../../types/chat";
 import { agentStatusState, type AgentStatusState } from "../../utils/agentStatusState";
+import { workspaceRowBadge } from "../sidebar/workspaceRowState";
 
 /** Status filter chips, left to right. `review` = done + plan. */
 export const STATUS_FILTERS = ["all", "running", "needs-you", "review", "failed", "idle"] as const;
@@ -73,10 +75,19 @@ export interface NeedsYouItem {
   summary: string;
 }
 
+/** The session fields the queue and the card glyph read. */
+export interface NeedsYouSession {
+  id: string;
+  /** Written by the store (`syncSessionAttention` and the agent stream);
+   *  the sidebar row and the session tab read the same two fields. */
+  needs_attention?: boolean;
+  attention_kind?: SessionAttentionKind | null;
+}
+
 export interface NeedsYouInput {
   /** Active workspaces in display order. */
   workspaces: readonly { id: string }[];
-  sessionsByWorkspace: Record<string, readonly { id: string }[] | undefined>;
+  sessionsByWorkspace: Record<string, readonly NeedsYouSession[] | undefined>;
   agentQuestions: Record<string, { questions: readonly { question: string }[] } | undefined>;
   agentApprovals: Record<string, unknown>;
   planApprovals: Record<string, { planContent?: string | null } | undefined>;
@@ -126,14 +137,26 @@ export function deriveNeedsYou(input: NeedsYouInput): NeedsYouItem[] {
   return items;
 }
 
-/** Per-workspace attention flags, derived from the same maps as the queue. */
+/**
+ * Per-workspace attention flags for the card glyph. Read from the sessions'
+ * `needs_attention` / `attention_kind` through the sidebar row's own
+ * `workspaceRowBadge`, so a card always shows what its sidebar row shows:
+ * a session holding both a plan and a question reads as its stored kind
+ * (Plan), a question in any session outranks a plan in another, and a
+ * sub-agent waiting for approval counts because the store folds pending
+ * sub-agent controls into `needs_attention`.
+ */
 export function attentionFlagsByWorkspace(input: NeedsYouInput): Map<string, WorkspaceAttentionFlags> {
   const flags = new Map<string, WorkspaceAttentionFlags>();
-  for (const item of deriveNeedsYou(input)) {
-    const f = flags.get(item.workspaceId) ?? { question: false, plan: false };
-    if (item.kind === "plan") f.plan = true;
-    else f.question = true;
-    flags.set(item.workspaceId, f);
+  for (const ws of input.workspaces) {
+    const sessions = (input.sessionsByWorkspace[ws.id] ?? []).map((s) => ({
+      needs_attention: s.needs_attention ?? false,
+      attention_kind: s.attention_kind ?? null,
+    }));
+    // Unread completions and busy state are the card's own concern.
+    const badge = workspaceRowBadge(sessions, false, undefined);
+    if (badge === "ask") flags.set(ws.id, { question: true, plan: false });
+    else if (badge === "plan") flags.set(ws.id, { question: false, plan: true });
   }
   return flags;
 }

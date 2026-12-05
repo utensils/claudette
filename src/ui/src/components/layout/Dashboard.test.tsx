@@ -46,7 +46,7 @@ function makeWorkspace(id: string, overrides: Partial<Workspace> = {}): Workspac
   };
 }
 
-function makeSession(id: string, wsId: string): ChatSession {
+function makeSession(id: string, wsId: string, overrides: Partial<ChatSession> = {}): ChatSession {
   return {
     id,
     workspace_id: wsId,
@@ -62,6 +62,7 @@ function makeSession(id: string, wsId: string): ChatSession {
     agent_status: "Idle",
     needs_attention: false,
     attention_kind: null,
+    ...overrides,
   };
 }
 
@@ -75,7 +76,21 @@ const workspaces = [
   makeWorkspace("r3", { agent_status: "Running" }),
 ];
 const sessionsByWorkspace = Object.fromEntries(
-  workspaces.map((ws) => [ws.id, [makeSession(`s-${ws.id}`, ws.id)]]),
+  workspaces.map((ws) => [
+    ws.id,
+    // The attention fields the store writes alongside the pending maps below.
+    [
+      makeSession(
+        `s-${ws.id}`,
+        ws.id,
+        ws.id === "ask"
+          ? { needs_attention: true, attention_kind: "Ask" }
+          : ws.id === "plan"
+            ? { needs_attention: true, attention_kind: "Plan" }
+            : {},
+      ),
+    ],
+  ]),
 );
 const agentQuestions = {
   "s-ask": {
