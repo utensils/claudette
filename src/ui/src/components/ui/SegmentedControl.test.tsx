@@ -97,4 +97,18 @@ describe("SegmentedControl", () => {
     const radios = Array.from(container.querySelectorAll('[role="radio"]'));
     expect(radios.map((r) => r.getAttribute("tabindex"))).toEqual(["-1", "0", "-1"]);
   });
+
+  it("keeps the group tabbable when the selected option is disabled", async () => {
+    const { container } = await renderUi(
+      <SegmentedControl
+        options={[{ value: "today", label: "Today", disabled: true }, ...OPTIONS.slice(1)]}
+        value="today"
+        onChange={() => {}}
+        aria-label="Range"
+      />,
+    );
+    const radios = Array.from(container.querySelectorAll('[role="radio"]'));
+    expect(radios[0].getAttribute("aria-checked")).toBe("true");
+    expect(radios.map((r) => r.getAttribute("tabindex"))).toEqual(["-1", "0", "-1"]);
+  });
 });
