@@ -8,6 +8,9 @@
 // `--font-mono`, scripts/check-font-mono.mjs (run as part of `lint:css`)
 // parses both files and asserts they match after whitespace normalization.
 //
+// The faces themselves are bundled (Latin subsets) via the @font-face rules
+// at the top of styles/theme.css; nothing loads from a font CDN.
+//
 // Edit one place: change the value here, then mirror it into theme.css.
 // The drift check is what catches a missed update.
 

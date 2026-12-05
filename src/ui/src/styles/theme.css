@@ -11,6 +11,52 @@
    ============================================================ */
 
 /* ============================================================
+   Bundled fonts — Latin subsets only, shipped in the binary.
+   The app used to load these from Google Fonts at runtime, which
+   failed offline, behind proxies, and under the Tauri CSP
+   (`font-src 'self' data:`). Vite resolves the package paths
+   below and emits the woff2 files under /assets, which `'self'`
+   allows. Inter and JetBrains Mono use the variable (wght axis)
+   files so one file covers 400–700; the family names stay
+   "Inter" / "JetBrains Mono" so --font-sans / --font-mono and
+   styles/fonts.ts keep their stacks. unicode-range is the
+   fontsource Latin range; other scripts fall through the stack.
+   ============================================================ */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Silkscreen";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("@fontsource/silkscreen/files/silkscreen-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Silkscreen";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url("@fontsource/silkscreen/files/silkscreen-latin-700-normal.woff2") format("woff2");
+}
+
+/* ============================================================
    DEFAULT-DARK — Claudette's signature theme.
    Coral accent on warm charcoal.
    ============================================================ */
