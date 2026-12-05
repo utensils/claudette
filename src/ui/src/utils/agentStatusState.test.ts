@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import type { AgentStatus, Workspace } from "../types/workspace";
+import type { ChatSession } from "../types/chat";
+import { agentStatusState, agentStatusStateFromKind } from "./agentStatusState";
+
+function makeWorkspace(agent_status: AgentStatus): Workspace {
+  return {
+    id: "ws-1",
+    repository_id: "repo-1",
+    name: "ws",
+    branch_name: "feat/x",
+    worktree_path: null,
+    status: "Active",
+    agent_status,
+    status_line: "",
+    created_at: "2026-01-01T00:00:00Z",
+    sort_order: 0,
+    input_values: null,
+    remote_connection_id: null,
+  };
+}
+
+function makeSession(over: Partial<ChatSession> = {}): ChatSession {
+  return {
+    id: "s-1",
+    workspace_id: "ws-1",
+    session_id: null,
+    name: "Main",
+    name_edited: false,
+    turn_count: 0,
+    sort_order: 0,
+    status: "Active",
+    created_at: "2026-01-01T00:00:00Z",
+    archived_at: null,
+    cli_invocation: null,
+    agent_status: "Idle",
+    needs_attention: false,
+    attention_kind: null,
+    ...over,
+  };
+}
+
+describe("agentStatusState", () => {
+  it("maps each workspace agent_status variant", () => {
+    const cases: [AgentStatus, string][] = [
+      ["Running", "running"],
+      ["Compacting", "running"],
+      ["Idle", "idle"],
+      ["IdleWithBackground", "idle"],
+      ["Stopped", "stopped"],
+      [{ Error: "boom" }, "stopped"],
+    ];
+    for (const [status, expected] of cases) {
+      const ws = makeWorkspace(status);
+      expect(agentStatusState({ agentStatus: ws.agent_status })).toBe(expected);
+    }
+  });
+
+  it("treats a missing status as idle", () => {
+    expect(agentStatusState({ agentStatus: null })).toBe("idle");
+    expect(agentStatusState({ agentStatus: undefined })).toBe("idle");
+  });
+
+  it("puts attention first: Ask is needs-you, Plan is plan, even while running", () => {
+    const ask = makeSession({ agent_status: "Running", needs_attention: true, attention_kind: "Ask" });
+    const plan = makeSession({ needs_attention: true, attention_kind: "Plan" });
+    const unknownKind = makeSession({ needs_attention: true, attention_kind: null });
+    const toInput = (s: ChatSession) => ({
+      agentStatus: s.agent_status,
+      needsAttention: s.needs_attention,
+      attentionKind: s.attention_kind,
+      unreadCompletion: true,
+    });
+    expect(agentStatusState(toInput(ask))).toBe("needs-you");
+    expect(agentStatusState(toInput(plan))).toBe("plan");
+    expect(agentStatusState(toInput(unknownKind))).toBe("needs-you");
+  });
+
+  it("shows an unread completion as done only while the agent is not busy", () => {
+    expect(agentStatusState({ agentStatus: "Idle", unreadCompletion: true })).toBe("done");
+    expect(agentStatusState({ agentStatus: "Stopped", unreadCompletion: true })).toBe("done");
+    expect(agentStatusState({ agentStatus: "Running", unreadCompletion: true })).toBe("running");
+    expect(agentStatusState({ agentStatus: "Compacting", unreadCompletion: true })).toBe("running");
+  });
+
+  it("ignores attentionKind when nothing needs attention", () => {
+    const s = makeSession({ agent_status: "Running", needs_attention: false, attention_kind: "Plan" });
+    expect(
+      agentStatusState({
+        agentStatus: s.agent_status,
+        needsAttention: s.needs_attention,
+        attentionKind: s.attention_kind,
+      }),
+    ).toBe("running");
+  });
+});
+
+describe("agentStatusStateFromKind", () => {
+  it("maps SessionStatusIcon kinds to glyph states", () => {
+    expect(agentStatusStateFromKind("running")).toBe("running");
+    expect(agentStatusStateFromKind("ask")).toBe("needs-you");
+    expect(agentStatusStateFromKind("plan")).toBe("plan");
+    expect(agentStatusStateFromKind("unread")).toBe("done");
+    expect(agentStatusStateFromKind("stopped")).toBe("stopped");
+    expect(agentStatusStateFromKind("idle")).toBe("idle");
+  });
+});

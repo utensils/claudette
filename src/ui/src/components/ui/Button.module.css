@@ -1,0 +1,88 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+/* Overrides the global :focus-visible box-shadow ring in theme.css. */
+.button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.md {
+  height: 32px;
+  padding: 0 var(--space-3);
+}
+
+.sm {
+  height: 26px;
+  padding: 0 var(--space-2);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+}
+
+.primary {
+  background: var(--accent-primary);
+  color: var(--on-accent);
+}
+.primary:hover:not(:disabled) {
+  background: var(--accent-dim);
+}
+
+.secondary {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+  box-shadow: var(--edge-highlight);
+}
+.secondary:hover:not(:disabled) {
+  background-image: linear-gradient(var(--hover-bg), var(--hover-bg));
+}
+
+.ghost {
+  background: transparent;
+  color: var(--text-muted);
+}
+.ghost:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+/* Destructive: stopped-red text on a neutral ground, never a red fill. */
+.destructive {
+  background: var(--surface-raised);
+  color: var(--status-stopped);
+  border-color: var(--border-subtle);
+  box-shadow: var(--edge-highlight);
+}
+.destructive:hover:not(:disabled) {
+  background-image: linear-gradient(var(--hover-bg), var(--hover-bg));
+}

@@ -1,0 +1,20 @@
+.surface {
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+/* Level 2 */
+.raised {
+  background: var(--surface-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--edge-highlight);
+}
+
+/* Level 3 */
+.overlay {
+  background: var(--surface-overlay);
+  border-radius: var(--radius-lg);
+}
+
+.shadowMd { box-shadow: var(--edge-highlight), var(--shadow-md); }
+.shadowLg { box-shadow: var(--edge-highlight), var(--shadow-lg); }
