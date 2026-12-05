@@ -246,5 +246,7 @@
   "new_chat_default_suffix": "默认",
   "new_chat_from_pinned": "从置顶提示词开始",
   "new_chat_agent_settings": "代理设置…",
-  "new_chat_no_matches": "没有匹配项"
+  "new_chat_no_matches": "没有匹配项",
+
+  "tool_meta_lines_other": "{{count}} 行"
 }

@@ -321,5 +321,8 @@
   "new_chat_default_suffix": "Standard",
   "new_chat_from_pinned": "Mit einem angehefteten Prompt beginnen",
   "new_chat_agent_settings": "Agenten-Einstellungen…",
-  "new_chat_no_matches": "Keine Treffer"
+  "new_chat_no_matches": "Keine Treffer",
+
+  "tool_meta_lines_one": "{{count}} Zeile",
+  "tool_meta_lines_other": "{{count}} Zeilen"
 }

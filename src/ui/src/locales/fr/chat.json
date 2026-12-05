@@ -563,5 +563,8 @@
   "new_chat_default_suffix": "par défaut",
   "new_chat_from_pinned": "Partir d’un prompt épinglé",
   "new_chat_agent_settings": "Réglages des agents…",
-  "new_chat_no_matches": "Aucun résultat"
+  "new_chat_no_matches": "Aucun résultat",
+
+  "tool_meta_lines_one": "{{count}} ligne",
+  "tool_meta_lines_other": "{{count}} lignes"
 }

@@ -561,5 +561,8 @@
   "new_chat_default_suffix": "default",
   "new_chat_from_pinned": "Start from a pinned prompt",
   "new_chat_agent_settings": "Agent settings…",
-  "new_chat_no_matches": "Nothing matches"
+  "new_chat_no_matches": "Nothing matches",
+
+  "tool_meta_lines_one": "{{count}} line",
+  "tool_meta_lines_other": "{{count}} lines"
 }

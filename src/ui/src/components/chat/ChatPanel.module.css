@@ -575,67 +575,15 @@
   gap: 0;
 }
 
-.turnSummary {
-  border: 1px solid var(--divider);
-  border-radius: 6px;
-  margin: 4px 0;
-  transition: border-color var(--transition-fast);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-.turnSummary:hover {
-  border-color: var(--text-faint);
-}
-
-.turnHeader {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  background: transparent;
-  font-size: 12px;
-  transition: background var(--transition-fast);
-}
-
-.turnHeader[role="button"] {
-  cursor: pointer;
-}
-
-.turnSummary:hover > .turnHeader {
-  background: var(--hover-bg-subtle);
-}
-
-.turnLabel {
-  color: var(--text-dim);
-  font-weight: 500;
-  font-size: 12px;
-}
+/* The grouped tool-call block (.turnSummary, .turnHeader, .turnLabel,
+   .turnActivities) lives in ToolCallGroup.module.css. */
 
 /* Plug2 marker on an MCP tool group header — sits between the chevron and
-   the server-name label. Accent-colored to read as a first-class transcript
-   element alongside the skill-activation marker. */
+   the server-name label. Neutral: coral is reserved for running state and
+   the primary action. */
 .mcpGroupIcon {
   flex-shrink: 0;
-  color: var(--accent-primary);
-}
-
-.turnActivities {
-  border-top: 1px solid var(--divider);
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.turnActivities .toolActivity {
-  border: none;
-  border-radius: 0;
-}
-
-.turnActivities .toolHeader {
-  padding: 2px 8px;
-  cursor: default;
+  color: var(--text-muted);
 }
 
 .turnSummaryWrapper {
@@ -645,7 +593,7 @@
   margin: 4px 0;
 }
 
-.turnSummaryWrapper > .turnSummary {
+.turnSummaryWrapper > [data-tool-group] {
   margin: 0;
 }
 

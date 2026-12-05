@@ -246,5 +246,7 @@
   "new_chat_default_suffix": "既定",
   "new_chat_from_pinned": "ピン留めしたプロンプトから開始",
   "new_chat_agent_settings": "エージェント設定…",
-  "new_chat_no_matches": "一致する項目はありません"
+  "new_chat_no_matches": "一致する項目はありません",
+
+  "tool_meta_lines_other": "{{count}} 行"
 }

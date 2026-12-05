@@ -2,6 +2,7 @@ import { memo, useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { ToolActivity } from "../../stores/useAppStore";
 import styles from "./ChatPanel.module.css";
+import groupStyles from "./ToolCallGroup.module.css";
 import { activityMatchesSearch } from "./agentToolCallRendering";
 import { agentTaskState } from "./agentActivityDisplay";
 import { AgentToolCallGroup } from "./AgentToolCallGroup";
@@ -130,9 +131,9 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
   const label = t("agents_group_label", { count: activities.length });
 
   return (
-    <div className={styles.turnSummary}>
+    <div className={groupStyles.turnSummary} data-tool-group>
       <DisclosureHeader
-        className={styles.turnHeader}
+        className={groupStyles.turnHeader}
         expanded={isExpanded}
         onToggle={onToggle}
         ariaLabel={
@@ -142,7 +143,7 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
         }
         ariaControls={bodyId}
       >
-        <span className={styles.turnLabel}>{label}</span>
+        <span className={groupStyles.turnLabel}>{label}</span>
         <span className={styles.agentRollupCounts}>
           {ROLLUP_STATE_ORDER.filter((state) => counts.has(state)).map((state) => (
             <span key={state} className={styles.agentRollupCount}>

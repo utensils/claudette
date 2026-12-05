@@ -249,5 +249,8 @@
   "new_chat_default_suffix": "padrão",
   "new_chat_from_pinned": "Começar com um prompt fixado",
   "new_chat_agent_settings": "Configurações de agentes…",
-  "new_chat_no_matches": "Nada encontrado"
+  "new_chat_no_matches": "Nada encontrado",
+
+  "tool_meta_lines_one": "{{count}} linha",
+  "tool_meta_lines_other": "{{count}} linhas"
 }
