@@ -72,7 +72,11 @@
 .reset {
   height: auto;
   padding: 0 var(--space-1);
-  color: var(--accent-text);
+  color: var(--text-muted);
+}
+
+.reset:hover:not(:disabled) {
+  color: var(--text-primary);
 }
 
 .description {

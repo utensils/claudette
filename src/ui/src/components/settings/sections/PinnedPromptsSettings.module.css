@@ -1,13 +1,14 @@
 .title {
   margin: 0 0 4px;
-  font-size: 18px;
-  font-weight: 600;
+  font-size: var(--type-title-lg-size);
+  line-height: var(--type-title-lg-lh);
+  font-weight: var(--type-title-lg-weight);
   color: var(--text-primary);
 }
 
 .desc {
   margin: 0 0 20px;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
   color: var(--text-muted);
 }

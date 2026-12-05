@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PinnedPrompt } from "../../../services/tauri";
+import { pinnedPromptBehaviour } from "../../chat/pinnedPromptPills";
 import {
   EMPTY_FIELDS,
   PILL_COUNT,
@@ -112,5 +113,11 @@ describe("fields", () => {
     const copy = (n: string) => `${n} copy`;
     expect(duplicateName("A", new Set(), copy)).toBe("A copy");
     expect(duplicateName("A", new Set(["A copy"]), copy)).toBe("A copy 2");
+  });
+});
+
+describe("behaviourOf shares the composer rule", () => {
+  it("is the composer pill function itself", () => {
+    expect(behaviourOf).toBe(pinnedPromptBehaviour);
   });
 });
