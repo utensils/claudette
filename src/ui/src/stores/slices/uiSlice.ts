@@ -218,9 +218,6 @@ export interface UiSlice {
   setDashboardStatusFilter: (filter: DashboardStatusFilter) => void;
   setDashboardGroupBy: (groupBy: DashboardGroupBy) => void;
   toggleDashboardGroupCollapsed: (key: string) => void;
-  /** The plan-usage strip shows every window instead of one row. */
-  dashboardUsageExpanded: boolean;
-  setDashboardUsageExpanded: (expanded: boolean) => void;
   /** Clear the search and the status filter (the empty-state action). */
   clearDashboardFilters: () => void;
 }
@@ -530,8 +527,6 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   dashboardStatusFilter: "all",
   dashboardGroupBy: "project",
   dashboardCollapsedGroups: {},
-  dashboardUsageExpanded: false,
-  setDashboardUsageExpanded: (expanded) => set({ dashboardUsageExpanded: expanded }),
   setDashboardRange: (range) => set({ dashboardRange: range }),
   setDashboardQuery: (query) => set({ dashboardQuery: query }),
   setDashboardStatusFilter: (filter) => set({ dashboardStatusFilter: filter }),

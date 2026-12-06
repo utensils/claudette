@@ -37,15 +37,11 @@ The Usage panel lists a card per provider you use:
 
 ### Plan usage left on the dashboard
 
-The dashboard shows **Plan usage left** under the key numbers, for each provider the Usage panel would list. It starts as a single row: each provider shows the window you'll hit first (for example "18% left · Current week (Opus)") as a figure and a short bar. Hover a provider to see all its windows, or click it to open the Usage panel. The row shows one age for the oldest reading, which turns amber when that reading is over an hour old.
+The dashboard shows **Plan usage left** under the key numbers as a single row, with a part for each provider the Usage panel would list. Each shows the window you'll hit first (for example "18% left · Current week (Opus)") as a figure and a short bar, which turns amber at 40% left or less and red at 15% or less. Hover a provider to see all its windows. Click it, or **Open usage**, to open the Usage panel, which also shows Claude's extra usage and Codex credits. The row shows one age for the oldest reading, which turns amber when that reading is over an hour old.
 
-Click the chevron at the right end of the row to expand it into the full card. Each provider then gets a cell that leads with its tightest window and lists every window below it as a bar of what's left. Claude's extra usage and any Codex or Antigravity note appear at the bottom of their cell. The chevron in the card's header collapses it again. The dashboard remembers your choice until you quit Claudette, then starts collapsed again.
+The row reads usage the same way the panel does: when the dashboard opens, honouring the same 5-minute caches, and never on a timer. **Refresh** on the row re-reads Codex and Antigravity; **Open usage** opens the full panel.
 
-In both views, bars turn amber at 40% left or less and red at 15% or less.
-
-The card reads usage the same way the panel does: when the dashboard opens, honouring the same 5-minute caches, and never on a timer. **Refresh** on the card re-reads Codex and Antigravity; **Open usage** opens the full panel.
-
-Beside the gauge button in the sidebar footer, a small bar per provider shows its tightest window from the last reading. Hover it for the figures. These bars never read usage themselves; they update when the dashboard card or the Usage panel does.
+Beside the gauge button in the sidebar footer, a small bar per provider shows its tightest window from the last reading. Hover it for the figures. These bars never read usage themselves; they update when the dashboard row or the Usage panel does.
 
 The Claude card needs a Pro or Max plan with standard login. Env-var auth tokens like `CLAUDE_CODE_OAUTH_TOKEN` lack the OAuth scopes the usage API needs. When the Claude Code credentials are missing or expired, the card shows the same sign-in flow as **Settings > Models**. To read usage, Claudette reads the Claude Code OAuth tokens from the keychain / `.credentials.json` and calls the usage API that the Claude Code CLI uses. Claudette never refreshes or rewrites those tokens, so it can't sign the `claude` CLI out; if the stored access token has expired, the card says so and updates after your next Claude Code turn renews it. This endpoint is not part of Anthropic's documented public API; see [Anthropic's Consumer Terms](https://www.anthropic.com/legal/consumer-terms).
 

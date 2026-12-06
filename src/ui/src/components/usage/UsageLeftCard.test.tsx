@@ -126,7 +126,7 @@ beforeEach(() => {
     agentBackends: [backend({ id: "codex", kind: "codex_native" })],
     codexEnabled: true,
     alternativeBackendsEnabled: false,
-    dashboardUsageExpanded: true,
+    activeModal: null,
   });
 });
 
@@ -137,13 +137,34 @@ afterEach(() => {
   container = null;
 });
 
-describe("UsageLeftCard expanded", () => {
-  it("leads each provider with its tightest window as percent left", async () => {
+describe("UsageLeftCard", () => {
+  it("shows one segment per provider with its tightest window", async () => {
     const el = await render();
-    const figures = [...el.querySelectorAll("[class*='num']")].map((n) => n.textContent);
+    const pcts = [...el.querySelectorAll("[class*='segPct']")].map((n) => n.textContent);
     // Claude: Opus at 82% used is tightest -> 18% left. Codex: weekly 46% used -> 54% left.
-    expect(figures).toEqual(["18%", "54%"]);
+    expect(pcts).toEqual(["18%usage_left_word", "54%usage_left_word"]);
     expect(el.textContent).toContain("usage_limit_week_opus");
+  });
+
+  it("names every window in each segment's label", async () => {
+    const el = await render();
+    const claude = el.querySelector("button[class*='segButton']");
+    expect(claude).not.toBeNull();
+    // Tightest first, then the other two Claude windows.
+    expect(claude!.getAttribute("aria-label")!.split("\n")).toHaveLength(3);
+  });
+
+  it("opens the Usage panel from a segment and from Open usage", async () => {
+    const el = await render();
+    const seg = el.querySelector<HTMLButtonElement>("button[class*='segButton']");
+    act(() => seg!.click());
+    expect(useAppStore.getState().activeModal).toBe("usage");
+    useAppStore.setState({ activeModal: null });
+    const open = [...el.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("usage_left_open"),
+    );
+    act(() => open!.click());
+    expect(useAppStore.getState().activeModal).toBe("usage");
   });
 
   it("stores account readings for the sidebar footer", async () => {
@@ -154,12 +175,8 @@ describe("UsageLeftCard expanded", () => {
   it("reads from the cache on open and forces a re-read on Refresh", async () => {
     const el = await render();
     expect(serviceMocks.getAccountUsage).toHaveBeenCalledWith("codex", false);
-    const refresh = [...el.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("usage_panel_refresh"),
-    );
-    await act(async () => {
-      refresh!.click();
-    });
+    const refresh = el.querySelector<HTMLButtonElement>("button[aria-label='usage_panel_refresh']");
+    await act(async () => refresh!.click());
     await flush();
     expect(serviceMocks.getAccountUsage).toHaveBeenLastCalledWith("codex", true);
   });
@@ -178,72 +195,16 @@ describe("UsageLeftCard expanded", () => {
     expect(el.textContent).toContain("54%");
   });
 
-  it("says why a provider can't report instead of showing bars", async () => {
+  it("says why a provider can't report instead of showing a bar", async () => {
     serviceMocks.getAccountUsage.mockResolvedValue(null);
     const el = await render();
     expect(el.textContent).toContain("usage_codex_unavailable");
   });
-});
 
-describe("UsageLeftCard collapsed", () => {
-  beforeEach(() => {
-    useAppStore.setState({ dashboardUsageExpanded: false });
-  });
-
-  it("starts collapsed by default", () => {
-    // The slice default, not the test override, decides the first view.
-    expect(useAppStore.getInitialState().dashboardUsageExpanded).toBe(false);
-  });
-
-  it("shows one segment per provider with its tightest window", async () => {
-    const el = await render();
-    const pcts = [...el.querySelectorAll("[class*='segPct']")].map((n) => n.textContent);
-    expect(pcts).toEqual(["18%usage_left_word", "54%usage_left_word"]);
-    expect(el.querySelectorAll("[class*='cell']")).toHaveLength(0);
-  });
-
-  it("names every window in each segment's label", async () => {
-    const el = await render();
-    const claude = el.querySelector("button[class*='segButton']");
-    expect(claude).not.toBeNull();
-    // Tightest first, then the other two Claude windows.
-    expect(claude!.getAttribute("aria-label")!.split("\n")).toHaveLength(3);
-  });
-
-  it("opens the Usage panel from a segment", async () => {
-    const el = await render();
-    const seg = el.querySelector<HTMLButtonElement>("button[class*='segButton']");
-    act(() => seg!.click());
-    expect(useAppStore.getState().activeModal).toBe("usage");
-  });
-
-  it("expands and collapses without forcing a re-read", async () => {
-    const el = await render();
-    const expand = el.querySelector<HTMLButtonElement>("button[aria-expanded='false']");
-    await act(async () => expand!.click());
-    await flush();
-    expect(useAppStore.getState().dashboardUsageExpanded).toBe(true);
-    expect(el.querySelectorAll("[class*='num']").length).toBeGreaterThan(0);
-    const collapse = el.querySelector<HTMLButtonElement>("button[aria-expanded='true']");
-    await act(async () => collapse!.click());
-    await flush();
-    expect(useAppStore.getState().dashboardUsageExpanded).toBe(false);
-    for (const call of serviceMocks.getAccountUsage.mock.calls) expect(call[1]).toBe(false);
-  });
-
-  it("Refresh forces a re-read from the strip", async () => {
-    const el = await render();
-    const refresh = el.querySelector<HTMLButtonElement>("button[aria-label='usage_panel_refresh']");
-    await act(async () => refresh!.click());
-    await flush();
-    expect(serviceMocks.getAccountUsage).toHaveBeenLastCalledWith("codex", true);
-  });
-
-  it("shows a short line when Claude is signed out", async () => {
+  it("shows a short line and a sign-in link when Claude is signed out", async () => {
     serviceMocks.getClaudeCodeUsage.mockRejectedValue("unauthenticated (code 401)");
     const el = await render();
     expect(el.textContent).toContain("usage_left_signed_out_short");
-    expect(el.textContent).not.toContain("usage_left_claude_signed_out");
     const signIn = [...el.querySelectorAll("button")].find(
       (b) => b.textContent === "usage_left_sign_in",
     );
