@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import styles from "../metrics.module.css";
 import { useAppStore } from "../../../stores/useAppStore";
-import { MINUS, formatCount } from "../../../utils/format";
+import { formatChurn, formatCount } from "../../../utils/format";
 
 interface MicroStatsProps {
   workspaceId: string;
@@ -29,9 +29,9 @@ export function MicroStats({ workspaceId, label }: MicroStatsProps) {
   if (additions > 0 || deletions > 0) {
     parts.push(
       <span key="churn" title={t("metrics_lines_added_removed")}>
-        <span className={styles.microAdd}>+{formatCount(additions)}</span>
+        <span className={additions > 0 ? styles.microAdd : undefined}>{formatChurn(additions, "added")}</span>
         <span className={styles.microSep}> </span>
-        <span className={styles.microDel}>{MINUS}{formatCount(deletions)}</span>
+        <span className={deletions > 0 ? styles.microDel : undefined}>{formatChurn(deletions, "removed")}</span>
       </span>
     );
   }

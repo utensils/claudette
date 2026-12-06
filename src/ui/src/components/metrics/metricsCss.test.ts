@@ -71,6 +71,14 @@ describe("metrics.module.css invariants", () => {
     expect(ruleBody(css, ".microDel")).toMatch(/var\(--diff-removed-text\)/);
   });
 
+  it("keeps six tiles as two columns in a narrow window and wraps tile context", () => {
+    const css = readCss();
+    expect(css).toMatch(
+      /@media \(max-width:\s*800px\)\s*{\s*\.statsStrip\s*{[^}]*repeat\(\s*2\s*,/,
+    );
+    expect(ruleBody(css, ".tileContext")).toMatch(/white-space:\s*normal/);
+  });
+
   it("keeps coral, uppercase labels and local keyframes out of the metrics", () => {
     const css = readCss();
     expect(css).not.toMatch(/--accent-primary/);

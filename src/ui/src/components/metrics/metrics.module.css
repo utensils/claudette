@@ -11,6 +11,22 @@
   gap: var(--space-4);
 }
 
+/* Below this the dashboard is a narrow window: six tiles stay scannable as
+   two columns instead of stacking one per row (the 170px floor above would
+   otherwise drop to a single column). */
+@media (max-width: 800px) {
+  .statsStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* StatTile context is one nowrap line by default; wrap it so no caption is
+   cut off. Rows of the grid stretch, so tile heights stay equal. */
+.tileContext {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Charts sit in the StatTile chart slot, under the metric. */
 .sparkline {
   display: block;
@@ -44,6 +60,7 @@
 }
 
 .churnDel {
+  white-space: normal;
   color: var(--diff-removed-text);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;

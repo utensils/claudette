@@ -86,21 +86,6 @@
   color: var(--text-primary);
 }
 
-.name {
-  text-decoration: line-through;
-  text-decoration-color: var(--diff-removed-text);
-}
-
-/* When set, --row-status-color comes from inline style on the row and
- * carries the change-status tint (amber=Modified, green=Added,
- * red=Deleted, blue=Renamed). It governs filename, folder name, folder
- * icon, and the status badge so a row reads as a single colored unit. */
-.rowStatusTinted .name,
-.rowStatusTinted .icon,
-.rowStatusTinted .status {
-  color: var(--row-status-color);
-}
-
 .chevron {
   flex-shrink: 0;
   color: var(--text-dim);
@@ -116,13 +101,6 @@
 .rowActive .icon,
 .rowActive .chevron {
   color: var(--text-muted);
-}
-
-/* When a tinted row is also selected, the previous `.rowSelected .icon`
- * rule wins by source order (same specificity), which would blank the
- * status tint. Re-assert the tint with a higher-specificity selector. */
-.rowSelected.rowStatusTinted .icon {
-  color: var(--row-status-color);
 }
 
 .name {
