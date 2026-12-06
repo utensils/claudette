@@ -1,3 +1,10 @@
+---
+name: implement-issue
+description: "Implement one or more GitHub issues end to end: read them, research the code, agree a plan with the user, build it with tests and docs, and verify."
+when_to_use: "Use when the user types /implement-issue or asks you to implement, fix or build specific GitHub issues by number. It stops for plan approval, so it does not suit an unattended worker agent (see the lead-engineer worker brief)."
+argument-hint: "<issue numbers, e.g. 123 #456 or 123,456>"
+---
+
 Implement the changes described in one or more GitHub issues passed via $ARGUMENTS.
 
 ## Arguments
@@ -53,7 +60,7 @@ Implement the changes described in one or more GitHub issues passed via $ARGUMEN
    - Prefer agents over sequential execution whenever tasks don't depend on each other
 
 6. **Verify** — Ensure everything works:
-   - Run `make check` (fmt-check, clippy, CSS tokens, ESLint, `tsc -b`, Rust + frontend tests; mirrors CI). If `src-tauri/` changed, also `make check-tauri`, which CI does not run. Run `make` to list targets.
+   - Run `make check` (fmt-check, clippy, CSS tokens, ESLint, `tsc -b`, Rust + frontend tests): everything CI checks on a PR except the platform jobs. If `src-tauri/` changed, also `make check-tauri`, which CI does not run. Run `make` to list targets.
    - If any check fails, fix the issues before proceeding
 
 7. **Report** — Summarize what was done:

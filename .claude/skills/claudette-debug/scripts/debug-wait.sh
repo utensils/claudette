@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Poll until the agent goes idle, then return a summary JSON.
-# Usage: ./debug-wait.sh [--timeout 600] [--interval 2] [--workspace ID]
+# Usage: ./debug-wait.sh [--timeout 600] [--interval 2] [--workspace WORKSPACE_ID]
+#
+# Waits on the workspace's selected chat session (or its first session).
 #
 # Designed for `run_in_background: true` from Claude Code.
 # Exit 0 when idle, exit 1 on timeout.
@@ -32,12 +34,18 @@ else
   WS_SELECTOR="const wsId = s.selectedWorkspaceId; if (!wsId) return JSON.stringify({error:'no workspace selected'});"
 fi
 
+# Chat state (messages, streaming, tool activities, turns) is keyed by chat
+# session id, not workspace id. Resolve the workspace's selected session (or
+# its first session) — the same resolveSession preamble SKILL.md documents.
+SESSION_SELECTOR="const sid=s.selectedSessionIdByWorkspaceId?.[wsId]??s.sessionsByWorkspace?.[wsId]?.[0]?.id;if(!sid)return JSON.stringify({error:'no chat session for workspace'});const session=(s.sessionsByWorkspace?.[wsId]||[]).find(x=>x.id===sid);"
+
 # The running check uses multiple signals because agent_status in the store may
-# not reflect "Running" when the message was sent via the debug eval API (which
-# bypasses the ChatPanel React handler).  We treat the agent as running when ANY
-# of these are true: store says "Running", streaming content is accumulating,
-# tool activities exist, or thinking content is present.
-JS_CHECK="const s=window.__CLAUDETTE_STORE__.getState();${WS_SELECTOR}const ws=s.workspaces.find(x=>x.id===wsId);const acts=s.toolActivities[wsId]||[];const stream=(s.streamingContent[wsId]||'');const thinking=(s.streamingThinking[wsId]||'');const msgs=(s.chatMessages[wsId]||[]);const turns=(s.completedTurns[wsId]||[]);const last=acts[acts.length-1];const running=ws?.agent_status==='Running'||stream.length>0||acts.length>0||thinking.length>0;if(running){return JSON.stringify({running:true,agentStatus:ws?.agent_status,messageCount:msgs.length,toolCount:acts.length,streamingLength:stream.length,lastTool:last?.toolName,lastToolSummary:last?.summary?.substring(0,60)})}const elapsed=Math.round((Date.now()/1000)-${start_ts});const lastTurn=turns[turns.length-1];return JSON.stringify({running:false,agentStatus:ws?.agent_status,messageCount:msgs.length,completedTurns:turns.length,lastTurnTools:lastTurn?lastTurn.activities.length:0,lastToolSummary:lastTurn?.activities[lastTurn.activities.length-1]?.summary?.substring(0,80),durationSeconds:elapsed})"
+# lag when the message was sent via the debug eval API (which bypasses the
+# ChatPanel React handler). We treat the agent as running when ANY of these
+# are true: the session or workspace says "Running", streaming content is
+# accumulating, tool activities exist, or thinking content is present.
+# agentStatus reports the session's status (falling back to the workspace's).
+JS_CHECK="const s=window.__CLAUDETTE_STORE__.getState();${WS_SELECTOR}${SESSION_SELECTOR}const ws=s.workspaces.find(x=>x.id===wsId);const status=session?.agent_status??ws?.agent_status;const acts=s.toolActivities[sid]||[];const stream=(s.streamingContent[sid]||'');const thinking=(s.streamingThinking[sid]||'');const msgs=(s.chatMessages[sid]||[]);const turns=(s.completedTurns[sid]||[]);const last=acts[acts.length-1];const running=session?.agent_status==='Running'||ws?.agent_status==='Running'||stream.length>0||acts.length>0||thinking.length>0;if(running){return JSON.stringify({running:true,agentStatus:status,messageCount:msgs.length,toolCount:acts.length,streamingLength:stream.length,lastTool:last?.toolName,lastToolSummary:last?.summary?.substring(0,60)})}const elapsed=Math.round((Date.now()/1000)-${start_ts});const lastTurn=turns[turns.length-1];return JSON.stringify({running:false,agentStatus:status,messageCount:msgs.length,completedTurns:turns.length,lastTurnTools:lastTurn?lastTurn.activities.length:0,lastToolSummary:lastTurn?.activities[lastTurn.activities.length-1]?.summary?.substring(0,80),durationSeconds:elapsed})"
 
 # Track whether we've ever seen the agent in a running state.  If not, we give
 # a grace period (up to GRACE_POLLS) for the agent process to start and begin

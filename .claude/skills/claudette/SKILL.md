@@ -1,6 +1,6 @@
 ---
 name: claudette
-description: Drive the running Claudette desktop app from the command line — list and create workspaces, inspect chat transcripts/tool turns/attachments, answer or approve pending agent controls, send or steer prompts to chat sessions, schedule recurring cron-style agent routines, fan out batch manifests across many workspaces, list pull requests via SCM plugins, invoke arbitrary plugin operations. Use when the user asks to list/create/archive workspaces, inspect or control Claudette chat sessions, send a message to a Claudette session, schedule a recurring prompt or cron routine for a session, kick off a phase plan or multi-workspace fan-out, check PRs from a workspace, or otherwise interact with their open Claudette app from outside the GUI.
+description: Drive the running Claudette desktop app from the command line (the GUI must be open). List, create, archive and purge workspaces; inspect chat transcripts, tool turns and attachments; answer or approve pending agent controls; send or steer prompts; schedule recurring cron-style routines; fan out batch manifests across many workspaces; list pull requests via SCM plugins; invoke plugin operations.
 when_to_use: |
   Trigger when the user mentions Claudette workspaces, sessions, chat transcripts, pending agent questions, plan approvals, completed turns, batch / phase plans, scheduled routines or wakeups, "send this prompt to N workspaces", "get feedback from the other agents", "list my workspaces", "what's running in Claudette", "create a workspace for X", "show me the PR for this workspace", "schedule a routine", "create a recurring prompt", "run this session on a cron", "list my scheduled routines", or asks to invoke a Claudette SCM/env plugin operation. Also use proactively when the user has Claudette open and asks for operations that would obviously route through it (e.g. "fan out these 8 prompts as separate Claudette workspaces").
 allowed-tools: Bash(claudette:*)
@@ -12,8 +12,8 @@ Drive the running Claudette desktop app over a per-user local socket. Every comm
 
 ## Prerequisites
 
-- The Claudette desktop app must be **open and running**. Every command discovers it via `${state_dir}/Claudette/app.json`. If it isn't running, commands exit with a clear error — do not try to start the app yourself; ask the user to launch it.
-- The `claudette` CLI must be on `PATH`. The cleanest install path: open the desktop app and use **Settings → CLI → Install on PATH** (one click; symlinks on macOS/Linux, copies + per-user PATH update on Windows). On Linux, `.deb` installs place the CLI at `/usr/bin/claudette` automatically. Standalone `claudette-cli-<platform>` release assets are also published per release for headless / CI consumers.
+- The Claudette desktop app must be **open and running**. Every command discovers it via `Claudette/app.json` under the platform's local data dir (`dirs::data_local_dir()`, e.g. `~/Library/Application Support` on macOS; the temp dir as a fallback). If it isn't running, commands exit with a clear error — do not try to start the app yourself; ask the user to launch it.
+- The `claudette` CLI must be on `PATH`. The cleanest install path: open the desktop app and use the **Install `claudette` on PATH** button in the **Command-line interface** section of Settings (symlink on macOS/Linux, copy on Windows). Standalone `claudette-cli-<platform>` release assets are also published per release for headless / CI consumers.
 
 ## Quick start
 
@@ -110,6 +110,7 @@ Use `chat show` as the primary orchestration read. It returns one bounded JSON s
 
 ```bash
 claudette chat list <workspace-id>
+claudette chat list <workspace-id> --include-archived
 claudette chat show <session-id> --limit 50
 claudette chat show <session-id> --limit 50 --before <message-id>
 ```
@@ -135,7 +136,7 @@ Other chat inspection and control commands:
 | `claudette chat archive <session-id>` | Archive a session |
 | `claudette chat steer <session-id> <prompt\|@file\|->` | Steer the queued message for a running session |
 | `claudette chat stop <session-id>` | Stop the live agent process |
-| `claudette chat reset <session-id>` | Reset the live agent session |
+| `claudette chat reset <session-id>` | Reset the session's Claude resume state, so the next turn starts a fresh agent conversation |
 
 Snapshots and attachment lists intentionally omit large base64 bodies so they stay under the IPC response cap. Fetch full bodies only with `attachment-data`.
 
@@ -147,7 +148,16 @@ claudette workspace archive <ws-id> --delete-branch       # force on
 claudette workspace archive <ws-id> --no-delete-branch    # force off
 ```
 
-`--delete-branch` is tri-state: omit both halves to defer to the GUI's `git_delete_branch_on_archive` setting; pass either half to override per-call.
+`--delete-branch` is tri-state: omit both halves to defer to the GUI's `git_delete_branch_on_archive` setting; pass either half to override per-call. The `--no-*` halves of tri-state flags are hidden from `--help` but accepted.
+
+### Purge archived workspaces
+
+```bash
+claudette workspace purge --repo <repo-id> --dry-run              # list what would go
+claudette workspace purge --repo <repo-id> --older-than-days 30   # hard-delete
+```
+
+Hard-deletes archived workspaces in one repository: worktrees, branches and chat history (lifetime metrics are kept). Active workspaces are never touched. This is irreversible, so run `--dry-run` first and confirm with the user before the real purge. `workspace list` shows only active workspaces; `rpc list_workspaces` includes archived ones.
 
 ### Fan out N workspaces from a YAML manifest
 
@@ -173,7 +183,7 @@ claudette batch validate phase-0-cleanup.claudette.yaml   # lint without executi
 claudette batch run      phase-0-cleanup.claudette.yaml
 ```
 
-`prompt_file` paths resolve relative to the manifest. Validation also enforces workspace-name rules (ASCII alphanumeric + hyphens, no leading/trailing hyphen) so naming bugs surface up front.
+`repository` takes a repository name or id (a name match wins). Each workspace takes `prompt` (inline) or `prompt_file` (mutually exclusive), plus optional `model`, `plan` and `permission` overrides; `defaults` accepts `model`, `plan` and `permission`. `prompt_file` paths resolve relative to the manifest. Validation also enforces workspace-name rules (ASCII alphanumeric + hyphens, no leading/trailing hyphen) so naming bugs surface up front.
 
 ### Scheduled routines
 
@@ -235,26 +245,30 @@ claudette rpc get_chat_snapshot '{"session_id":"<session-id>","limit":50}'
 
 ## Implicit context
 
-These environment variables are auto-honored:
+This environment variable is auto-honored:
 
 | Env var | Effect |
 |---|---|
 | `CLAUDETTE_WORKSPACE_ID` | Default for `--workspace` flag on `pr` and `plugin invoke` |
 
-Inside a Claudette workspace shell these are already set, so `claudette pr list` "just works."
+Inside a Claudette workspace shell it is already set, so `claudette pr list` "just works."
 
 ## Errors and edge cases
 
-- **"Claudette desktop app is not running"** — the GUI must be open. Ask the user to launch it.
-- **"unauthorized" / connection refused** — discovery file present but socket dead; the user likely killed the GUI without a clean shutdown. Ask them to relaunch.
+- **"Claudette is not running. Open the desktop app first…"** — no discovery file. Ask the user to launch the GUI.
+- **"Claudette discovery file is stale (pid N is no longer alive)"** — the GUI exited without a clean shutdown. Ask the user to relaunch it.
+- **Connection refused / transport error** with a live PID — the GUI's IPC socket isn't answering. Ask the user to relaunch the GUI.
+- **"unauthorized"** — the request's token didn't match the running GUI's (for example, a discovery file left by a different instance). Relaunching the GUI rewrites the discovery file.
 - **`PluginError: NeedsReconsent` / `CliNotFound`** — surfaced verbatim from the GUI's `PluginRegistry`. Resolve in the GUI's Plugins settings, then retry.
 - **`workspace create` fails with branch-name conflict** — pass a different `name` arg; Claudette derives the branch from it.
-- **CLI/GUI version mismatch warning** — `claudette version` reports both. Reinstall the bundled CLI from Settings → CLI to bring them back in sync; the IPC layer is version-aware so commands keep working but new methods may be missing.
+- **CLI/GUI version mismatch warning** — `claudette version` reports both. Reinstall the bundled CLI from Settings (**Install `claudette` on PATH**) to bring them back in sync; the IPC layer is version-aware so commands keep working but new methods may be missing.
 
 ## Output conventions
 
 - Commands with a human-readable renderer (`workspace list`, `repo list`, `pr list`, `plugin list`) default to a table-ish format and switch to JSON when `--json` is set.
-- Other commands always emit JSON regardless of `--json` because they don't have a table renderer yet (`capabilities`, `rpc`, `chat list`, `chat show`, chat control commands, `pr show`, `routine list`, `workspace create` / `archive`, `batch run` summary). `routine create` / `run` / `delete` instead print a short plain-text confirmation by default and switch to JSON with `--json`.
+- Other commands always emit JSON regardless of `--json` because they don't have a table renderer yet (`capabilities`, `rpc`, `chat list`, `chat show`, the chat control commands except `chat send`, `pr show`, `routine list`, `workspace create` / `archive`).
+- `chat send`, `workspace purge`, and `routine create` / `run` / `delete` print a short plain-text confirmation by default and switch to JSON with `--json`.
+- `batch run` always prints plain-text progress (one `✓ name -> id` or `✗ name: error` line per workspace, then `done`); `batch validate` prints `ok: N workspace(s) in repository '…'`.
 - Pipe `--json` output through `jq` for scripting.
 
 ## When to NOT use this skill

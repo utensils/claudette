@@ -40,8 +40,7 @@ you. Never pick up another issue.
   instead.
 - Never spawn a subprocess with a raw `Command::new` (`AGENTS.md` "Windows specifics"), and apply
   `enriched_env()` at new spawn sites.
-- Never edit a released migration; add a new timestamped one and register it (`AGENTS.md` "Schema
-  migrations").
+- Never edit a released migration; add a new timestamped one and register it (`src/migrations/AGENTS.md`).
 - Never fix a failing check by deleting tests, weakening assertions, broadening types, or removing
   UI controls or settings (`AGENTS.md` "Regression discipline").
 - Rigor by risk. If your change alters persisted state, a command/CLI/RPC/plugin contract, who can
@@ -86,9 +85,9 @@ you. Never pick up another issue.
    `site/src/content/docs/features/`, settings rows in `settings.mdx`, new pages registered in
    `site/astro.config.mjs`).
 3. Push (`git push -u origin <branch>`) and open one **draft** PR (`gh pr create --draft`, body from
-   a file in your worktree's git dir, not a shared temp path). Title: a conventional commit, typed by
+   a scratch file inside your worktree and out of git, not a shared temp path). Title: a conventional commit, typed by
    who notices the change (`feat`/`fix`/`perf` only if a user would; otherwise `chore`, `refactor`,
-   `test`, `docs`, `ci`), header under 100 characters. Body: follow
+   `test`, `docs`, `ci`), header at most 100 characters. Body: follow
    `.github/PULL_REQUEST_TEMPLATE.md` (`Closes #N`, Summary, Screenshots for UI changes, UAT Plan,
    Checklist), plus how you verified it (commands and results) and a "Decisions and questions"
    section: defaults you chose, open questions, follow-ups, untested platforms.

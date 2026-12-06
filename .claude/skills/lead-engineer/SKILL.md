@@ -115,7 +115,7 @@ The brief covers, because each of these has gone wrong when left out:
   modules it builds on. Name them. "Read the codebase" is not a brief.
 - **What it must not touch**: files several branches would fight over, and other worktrees.
 - **What to run before the PR**: the `make` targets for what it changed (`make check` covers
-  everything CI checks; `make check-tauri` for `src-tauri/`).
+  everything CI checks on a PR except the platform jobs; `make check-tauri` for `src-tauri/`).
 - **Stale references**: if it changes a command name, event name, settings key, translation key,
   CLI flag, or visible text, it searches the Rust crates, `src/ui/src/`, `src-mobile/`, `plugins/`,
   and `site/src/content/docs/` for it and updates every consumer and test.
@@ -148,7 +148,7 @@ Decide from what the diff does. A change needs the heavier treatment when it alt
 
 Heavier treatment means: one test per invariant; a concurrency test for each lock or exactly-once
 action; the worker breaks each protection once and sees its test fail; and the review is the full
-`pr-review` skill with its contract or concurrency tables, plus one independent second reviewer,
+`local-review` skill with its contract or concurrency tables, plus one independent second reviewer,
 with the specific risks named.
 
 Everything else (UI layout, copy, styling, docs, tooling) gets ordinary tests and a single-agent
@@ -158,7 +158,7 @@ review. Docs and tests added for a worker's own change need no separate review. 
 ## Review
 
 Every PR is reviewed **once**, by an agent that did not write it: a single reviewer from
-`references/reviewer-brief.md` for ordinary changes, the full `pr-review` skill (plus a second
+`references/reviewer-brief.md` for ordinary changes, the full `local-review` skill (plus a second
 independent reviewer) for risky ones. Neither posts on the PR unless you say so. Give the reviewer
 the PR and the issue, not your opinion of them: a reviewer handed your conclusion returns it
 confirmed. Tell it what has already been decided so it does not re-argue, and name the risks you

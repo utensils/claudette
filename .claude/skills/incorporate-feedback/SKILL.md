@@ -1,3 +1,9 @@
+---
+name: incorporate-feedback
+description: "Read the review feedback on the current branch's PR, apply what is clear, ask about what is debatable, reply to every comment, and push once."
+when_to_use: "Use when the user types /incorporate-feedback or asks you to address, apply or respond to review comments on their own PR. Not for reviewing someone else's PR (use local-review)."
+---
+
 Review and incorporate valid feedback from the current pull request.
 
 ## Steps
@@ -24,18 +30,19 @@ Review and incorporate valid feedback from the current pull request.
 
 5. **Make changes** — For feedback you're incorporating:
    - Implement the requested changes
-   - Run the project's format, lint, typecheck (if applicable), and test commands after changes
+   - Run the checks that apply to what you touched (see "Before you commit" in `AGENTS.md`)
    - Fix any issues introduced by the changes
 
 6. **Respond to comments** — For every comment:
    - **Incorporated**: Reply confirming the change was made (e.g., "Done — updated to use `X` instead")
    - **Ignored by user's choice**: Reply with a clear, respectful explanation based on the user's reasoning (e.g., "We discussed this and decided to keep the current approach because..." or "Intentional — [user's reason]")
    - **Incorporated with the user's custom approach**: Reply describing what was done and why that approach was chosen
-   - Use `gh api` to post replies to review comments
+   - Use `gh api` to post replies to review comments (`repos/{owner}/{repo}/pulls/{number}/comments/{comment_id}/replies` for inline comments)
+   - Post replies only after the fixes are pushed, so each reply points at code the reviewer can see
 
 7. **Commit and push** — If changes were made:
-   - Stage and commit using conventional commit format: `fix(scope): incorporate PR feedback`
+   - Commit with a conventional commit message. Pick the type by who notices the change: `fix` only if the feedback fixed user-visible behavior, otherwise `refactor`, `test`, `docs` or `chore` (see `.commitlintrc.yml`)
    - Include specifics in the commit body about what was addressed
-   - Push to the branch: `git push`
+   - Push once, after all feedback is in: every push dismisses approvals and triggers another Copilot review
 
 8. **Summary** — Report back what was changed and what was declined, with reasoning.

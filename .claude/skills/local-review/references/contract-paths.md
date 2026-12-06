@@ -44,8 +44,7 @@ or ahead of the desktop app. Does an older client get a clear error or silently 
 RPC method or field additive?
 
 **Migrations.** New migration file named with a UTC timestamp, registered in `MIGRATIONS`, forward
-only, `IF NOT EXISTS` on new tables and indexes, no edits to released files (`AGENTS.md` "Schema
-migrations"; CI's `Migration guard` job enforces the last one). Does the migration handle existing
+only, `IF NOT EXISTS` on new tables and indexes, no edits to released files (`src/migrations/AGENTS.md`; CI's `Migration guard` job enforces the last one). Does the migration handle existing
 rows (backfill, default)? Two migrations in one batch: do the timestamps sort in the order they must
 run?
 

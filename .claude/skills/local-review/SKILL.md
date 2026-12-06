@@ -1,5 +1,5 @@
 ---
-name: pr-review
+name: local-review
 description: Review a Claudette pull request the way a senior teammate would. Reads beyond the diff into the code it calls and the code that calls it, verifies every finding against the codebase before reporting it, challenges the PR's approach when the evidence supports it, and applies this repo's regression, contract, cross-platform, and god-file rules. Produces one review with prioritized, categorized findings and a coverage line, shown to the user and posted only when they say so.
 when_to_use: |
   Use when the user asks to review a PR ("review #123", "look over this PR", "re-review after the push"), to review the current branch before opening a PR, or when acting as the reviewer in a multi-agent effort (the `lead-engineer` skill's heavy review path). Also use for a re-review after the author pushes fixes. Not for addressing feedback on your own PR (use /incorporate-feedback) and not for a quick style pass.
@@ -96,7 +96,7 @@ Before writing any finding:
 A PR touches a contract path when it changes anything `AGENTS.md` "Regression discipline" lists:
 persisted DB fields and migrations (`src/db/`, `src/migrations/`), Tauri command names, arguments, or
 return shapes (`src-tauri/src/commands/`, `src/ui/src/services/tauri/`), CLI subcommands, flags, or
-output (`src-cli/`, `src-tauri/src/commands/cli.rs`, `src-tauri/src/ipc.rs`), the remote RPC surface
+output (`src-cli/`, `src-tauri/src/ipc.rs`), the remote RPC surface
 (`src-server/`, `src-tauri/src/remote_host.rs`, `src/transport/`), plugin manifests and the Lua host
 API (`src/plugin_runtime/`, `plugins/*/plugin.json`), settings keys in `app_settings`, localized
 strings (`src/ui/src/locales/`), and terminal, session, or worktree semantics.
@@ -126,8 +126,9 @@ filing, and name in the finding which ones were checked.
 The mechanical ones are a sweep over every added line, not only the files you read in depth. Grep
 the added lines for them; reading for them is how they get missed:
 
-- every `Command::new` (std or tokio) — `AGENTS.md` "Windows specifics"; `clippy.toml` enforces it,
-  but check that `.new_console_window()` appears only on deliberate user-facing terminal launches
+- every `Command::new` (std or tokio) — `AGENTS.md` "Windows specifics". `clippy.toml` enforces it
+  in the CI-linted crates but not in `claudette-tauri`, so read `src-tauri/` spawn sites by hand.
+  Check that `.new_console_window()` appears only on deliberate user-facing terminal launches
 - every new spawn site that does not apply `crate::env::enriched_env()` — `AGENTS.md` "Architecture",
   shell environment
 - every edit to an existing file under `src/migrations/` (never allowed) and every new migration's
@@ -139,7 +140,7 @@ the added lines for them; reading for them is how they get missed:
 - every new `#[tauri::command]` with more than thin-wrapper logic — `AGENTS.md` "Architecture"
 - every new hunk in a god file (`AGENTS.md` "God files — keep diffs surgical"): is it surgical, or
   did a new responsibility land there?
-- every launch-time call (app setup, `boot`, `lib.rs` init) that touches CoreAudio, Speech, the
+- every launch-time call (the `.setup(...)` closure and anything it calls in `src-tauri/src/main.rs`) that touches CoreAudio, Speech, the
   microphone, or the network — `AGENTS.md` "macOS privacy-prompt contract", cold-start target in
   "Dependencies"
 - every new dependency in a `Cargo.toml` or `package.json` (binary size and cold start budgets,
@@ -376,16 +377,18 @@ intentional and called out in the PR, and how upgrades from the previous release
 coverage line. A clean review still gives the count line, `Findings: none`.
 
 **Name the reviewer.** Agents usually post through the human's `gh` login. End the body and every
-inline comment with `<sub>Reviewed by Claude via pr-review</sub>`, substituting the agent you are
+inline comment with `<sub>Reviewed by Claude via local-review</sub>`, substituting the agent you are
 (the product, not a model version; `an agent` if unsure).
 
-**Mark it for later rounds.** Put `<!-- pr-review -->` on the last line of the body and of each
+**Mark it for later rounds.** Put `<!-- local-review -->` on the last line of the body and of each
 inline comment, and directly above it on each inline comment
-`<!-- pr-review:finding category=regression priority=P1 -->`. For a finding written in full in the
+`<!-- local-review:finding category=regression priority=P1 -->`. For a finding written in full in the
 body, add the same tag with a short kebab-case id
-(`<!-- pr-review:finding id=thin-command category=design priority=P2 -->`) so a later round can
+(`<!-- local-review:finding id=thin-command category=design priority=P2 -->`) so a later round can
 record its outcome. These markers are how a later re-review, or an author replying from the same
-account, tells review findings apart from replies.
+account, tells review findings apart from replies. Reviews posted before this skill was renamed carry the same
+markers with a `pr-review` prefix (`<!-- pr-review -->`, `<!-- pr-review:finding ... -->`); treat
+those as this skill's own when re-reviewing.
 
 With `gh`, write the payload to a file and post it with
 `gh api repos/{owner}/{repo}/pulls/{number}/reviews --method POST --input review.json`, where the
@@ -406,7 +409,7 @@ when they name the same defect, even if worded differently or anchored a few lin
 them, keep the clearest body, take the highest priority any reviewer gave it, and say so when they
 disagree by more than one level. For category disagreements take the root cause; if still unclear,
 prefer `security` over `regression` over `correctness` over the rest. Attribute each finding
-(`<sub>Found by 2 of 3 reviewers via pr-review</sub>`) and keep a finding only one reviewer raised at
+(`<sub>Found by 2 of 3 reviewers via local-review</sub>`) and keep a finding only one reviewer raised at
 its priority rather than downgrading it. Merge the coverage lines, keeping every item any reviewer
 checked.
 
@@ -416,7 +419,7 @@ Diff only between the two review points (`git diff <old-head>..<new-head> -- <fi
 touches>`), so merged-in base-branch noise stays out.
 
 Walk the prior findings one at a time and record each outcome in the new body, one per line:
-`<!-- pr-review:outcome comment=<comment id> outcome=fixed|partial|open|settled|withdrawn -->` (or
+`<!-- local-review:outcome comment=<comment id> outcome=fixed|partial|open|settled|withdrawn -->` (or
 `id=<slug>` for a body finding). `settled` is an answered approach or Justify challenge, or a finding
 deferred for a reason that holds. `withdrawn` is a finding you now think was wrong; record it
 honestly. A finding still open is recorded as `open`, not filed again. Re-raising an answered design

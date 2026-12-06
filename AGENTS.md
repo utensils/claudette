@@ -14,6 +14,8 @@ Cross-platform desktop orchestrator for parallel Claude Code agents: Rust (Tauri
 
 Each has a sibling `CLAUDE.md` containing only `@AGENTS.md`, so Claude Code loads the same text. Edit the `AGENTS.md` files, never the `CLAUDE.md` stubs. Keep this root file under 32 KiB (Codex's default `project_doc_max_bytes`); move area-specific detail into a nested file instead.
 
+Workflows (open a PR, review, implement an issue, lead a multi-agent effort, drive or debug the app) live as skills in `.claude/skills/<name>/SKILL.md`, in the open Agent Skills format. Claude Code loads them as `/name`; other agents can read the same file as a playbook. Keep procedures there, not here.
+
 Copilot reads `.github/copilot-instructions.md` and `.github/instructions/*.instructions.md`. When you change a rule, command, or god-file list here, update the matching statement there too, or Copilot's PR reviews will enforce stale rules.
 
 ## Commands
@@ -23,7 +25,7 @@ The `Makefile` is the entry point and mirrors CI; `make` lists every target. In 
 ```bash
 make setup                  # toolchain (mise) + Rust and frontend deps
 make dev                    # run the app via scripts/dev.sh (ARGS=--new|--clone|--clean); Windows: scripts\dev.ps1
-make check                  # fmt-check + lint + typecheck + test: what CI checks on a PR
+make check                  # fmt-check + lint + typecheck + test: CI's PR checks minus platform jobs
 make fmt                    # cargo fmt + ESLint autofix
 make lint                   # lint-rust (clippy, core crates, -D warnings) + lint-ui (CSS tokens, ESLint)
 make typecheck              # bunx tsc -b; vitest does not type-check
@@ -43,7 +45,7 @@ Run what applies to what you touched:
 - **Rust:** `make fmt lint-rust`, then `make test-rust T=<filter>` for what you changed.
 - **`src-tauri/`:** also `make check-tauri`. CI neither lints that crate nor runs its tests.
 - **TypeScript or CSS:** `make typecheck lint-ui test-ui`. Run `make typecheck` after any TS change, tests included.
-- **Everything, as CI sees it:** `make check`.
+- **Everything CI checks on a PR, minus the platform jobs:** `make check`.
 - **User-visible change:** a docs update in the same PR (see Documentation discipline).
 - **Lockfiles:** CI runs `bun install --frozen-lockfile`; don't change `bun.lock` unless you meant to.
 
@@ -71,6 +73,7 @@ Five crates in one Cargo workspace:
 
 - **Logic lives in the `claudette` crate.** Tauri commands parse input, call core, and map the result. Data types go in `src/model/`, stay IO-free, and derive `Serialize`.
 - **Three entry points, one core.** Most operations are reachable from the GUI (Tauri command), the CLI (`src-tauri/src/ipc.rs`), and paired remote clients (`src-tauri/src/remote_host.rs`, `src-server/`). When you change one, check the others still do the same things around the core call (events, tray rebuilds, notifications). Move shared side effects into the core rather than copying them.
+- **Shared ops:** `src/ops/` holds operations that more than one entry point calls (workspace lifecycle and sleep so far), shaped `(db, hooks, params) -> Result<_, OpsError>`. UI side effects go through the `OpsHooks` trait (the GUI's impl is `src-tauri/src/ops_hooks.rs`). Extend this pattern when an operation needs to reach another entry point, rather than duplicating it in a command, `ipc.rs`, and `src-server/`.
 - **State:** UI state lives in Zustand slices. Agent sessions live in the Rust-side `AppState`. Streaming data (agent events, PTY output) flows as Tauri events. UI-only state (collapsed sections, panel widths, selection) is never persisted.
 - **SQLite:** `rusqlite::Connection` is not `Send`. Open a fresh connection per command with `Database::open(&state.db_path)`.
 - **Agent backends** dispatch on `AgentBackendConfig::effective_harness` in `src/agent_backend.rs`, not on `AgentBackendKind`. `kind` only declares which harness is valid.
@@ -102,10 +105,12 @@ For a bug, confirm it first: read the code path, reproduce it, or check `git log
 These files are already too large. Don't make them the default home for new behavior. Extract a focused module, hook, slice, or child component near the owning feature and wire it in. If the right home doesn't exist yet, create it in its own commit first.
 
 - **Rust:**
-  - `src/`: `agent/codex_app_server.rs`, `db/checkpoint.rs`, `diff.rs`, `git.rs`, `env.rs`, `plugin.rs`, `mcp.rs`, `mcp_supervisor.rs`
+  - `src/`: `agent/codex_app_server.rs`, `agent/antigravity_acp.rs`, `db/checkpoint.rs`, `diff.rs`, `git.rs`, `env.rs`, `plugin.rs`, `mcp.rs`, `mcp_supervisor.rs`
   - `src-tauri/src/`: `main.rs`, `ipc.rs`, `voice.rs`
+  - `src-server/src/`: `handler.rs`
   - `src-tauri/src/commands/`: `chat/send.rs`, `scm.rs`, `workspace.rs`, `env.rs`, `agent_backends/mod.rs` and its largest siblings (`gateway_translate.rs`, `runtime_dispatch.rs`, `discovery.rs`, `config.rs`), plus any other command file already a few hundred lines long
 - **Frontend** (`src/ui/src/`): `components/sidebar/Sidebar.tsx`, `components/chat/ChatPanel.tsx`, `components/chat/ChatInputArea.tsx`, `components/terminal/TerminalPanel.tsx`, `hooks/useAgentStream.ts`, and large CSS modules such as `Settings.module.css` and `ChatPanel.module.css`
+- **Anything else** past roughly 1,500 lines of non-test code counts too, listed or not.
 
 ## Windows specifics
 

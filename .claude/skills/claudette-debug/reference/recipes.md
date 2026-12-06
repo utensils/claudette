@@ -1,7 +1,7 @@
 # UAT Recipes
 
 Ready-to-use JS expressions for common UAT verification tasks.
-All run via `${CLAUDE_SKILL_DIR}/scripts/debug-eval.sh`.
+All run via `${CLAUDE_SKILL_DIR}/scripts/debug-eval.sh`. Chat state is keyed by chat session id, so each store recipe starts with the resolveSession preamble from SKILL.md. Read another session by setting `sid` to its id, taken from `s.sessionsByWorkspace[wsId]`.
 
 ## Verify tool call summaries after a turn
 
@@ -9,7 +9,9 @@ All run via `${CLAUDE_SKILL_DIR}/scripts/debug-eval.sh`.
 ${CLAUDE_SKILL_DIR}/scripts/debug-eval.sh <<'JS'
 const s = window.__CLAUDETTE_STORE__.getState();
 const wsId = s.selectedWorkspaceId;
-const turns = s.completedTurns[wsId] || [];
+const sid = wsId ? (s.selectedSessionIdByWorkspaceId?.[wsId] ?? s.sessionsByWorkspace?.[wsId]?.[0]?.id) : null;
+if (!sid) return 'no chat session for selected workspace';
+const turns = s.completedTurns[sid] || [];
 const t = turns[turns.length - 1];
 if (!t) return 'no completed turns';
 return {
@@ -29,7 +31,9 @@ Checks if any assistant message has its first quarter repeated in the second qua
 ${CLAUDE_SKILL_DIR}/scripts/debug-eval.sh <<'JS'
 const s = window.__CLAUDETTE_STORE__.getState();
 const wsId = s.selectedWorkspaceId;
-const msgs = s.chatMessages[wsId] || [];
+const sid = wsId ? (s.selectedSessionIdByWorkspaceId?.[wsId] ?? s.sessionsByWorkspace?.[wsId]?.[0]?.id) : null;
+if (!sid) return 'no chat session for selected workspace';
+const msgs = s.chatMessages[sid] || [];
 const doubled = msgs.filter(m => m.role === 'Assistant' && m.content.length > 40).find(m => {
   const q = Math.floor(m.content.length / 4);
   return m.content.substring(0, q) === m.content.substring(q, q * 2);
@@ -59,8 +63,10 @@ Combines tool summaries, doubled content check, scroll position, and message int
 ${CLAUDE_SKILL_DIR}/scripts/debug-eval.sh <<'JS'
 const s = window.__CLAUDETTE_STORE__.getState();
 const wsId = s.selectedWorkspaceId;
-const msgs = s.chatMessages[wsId] || [];
-const turns = s.completedTurns[wsId] || [];
+const sid = wsId ? (s.selectedSessionIdByWorkspaceId?.[wsId] ?? s.sessionsByWorkspace?.[wsId]?.[0]?.id) : null;
+if (!sid) return 'no chat session for selected workspace';
+const msgs = s.chatMessages[sid] || [];
+const turns = s.completedTurns[sid] || [];
 const c = document.querySelector('[class*="messages_"]');
 
 const lastTurn = turns[turns.length - 1];
@@ -77,19 +83,21 @@ return {
   allSummariesPresent: turns.every(t => t.activities.every(a => !!a.summary)),
   doubledContent: !!doubled,
   scrollGap: c ? Math.round(c.scrollHeight - c.scrollTop - c.clientHeight) : -1,
-  streamingCleared: (s.streamingContent[wsId] || '') === '',
-  toolActivitiesFlushed: (s.toolActivities[wsId] || []).length === 0,
+  streamingCleared: (s.streamingContent[sid] || '') === '',
+  toolActivitiesFlushed: (s.toolActivities[sid] || []).length === 0,
 };
 JS
 ```
 
-## Read all messages for a workspace
+## Read all messages for the active session
 
 ```bash
 ${CLAUDE_SKILL_DIR}/scripts/debug-eval.sh <<'JS'
 const s = window.__CLAUDETTE_STORE__.getState();
 const wsId = s.selectedWorkspaceId;
-return (s.chatMessages[wsId] || []).map((m, i) => ({
+const sid = wsId ? (s.selectedSessionIdByWorkspaceId?.[wsId] ?? s.sessionsByWorkspace?.[wsId]?.[0]?.id) : null;
+if (!sid) return 'no chat session for selected workspace';
+return (s.chatMessages[sid] || []).map((m, i) => ({
   idx: i,
   role: m.role,
   len: m.content?.length,

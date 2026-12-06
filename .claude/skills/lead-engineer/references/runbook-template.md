@@ -30,7 +30,7 @@ and signing, anything outward-facing).>
 | Frontend | `make typecheck lint-ui test-ui` | `tsc -b` is mandatory; vitest doesn't type-check |
 | `src-tauri/` | `make check-tauri` | CI never lints or runs these tests |
 | Inspect the running app | `claudette-debug` skill | dev builds only |
-| Review (risky) | `pr-review` skill + one independent reviewer | prints; posts only when told |
+| Review (risky) | `local-review` skill + one independent reviewer | prints; posts only when told |
 | Full CI | `CI` workflow on the PR | required: `Format`, `Test` only; not strict |
 | Remove a worktree | stop its processes by PID, then `git worktree remove <path>` | |
 
