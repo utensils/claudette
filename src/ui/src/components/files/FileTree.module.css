@@ -59,6 +59,38 @@
   text-decoration-color: var(--diff-removed-text);
 }
 
+/* --row-status-color carries the change-status tint (amber=Modified,
+ * green=Added, red=Deleted, blue=Renamed). Only the A / M / D / R mark and
+ * the folder count take it: the name and glyph stay neutral so the mark is
+ * what makes a changed file stand out. */
+.rowStatusTinted .status {
+  color: var(--row-status-color);
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.row:hover .icon,
+.row:hover .chevron,
+.rowSelected .icon,
+.rowSelected .chevron,
+.rowActive .icon,
+.rowActive .chevron {
+  color: var(--text-primary);
+}
+
+.name {
+  text-decoration: line-through;
+  text-decoration-color: var(--diff-removed-text);
+}
+
 /* When set, --row-status-color comes from inline style on the row and
  * carries the change-status tint (amber=Modified, green=Added,
  * red=Deleted, blue=Renamed). It governs filename, folder name, folder
