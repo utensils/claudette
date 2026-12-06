@@ -25,7 +25,15 @@ import { resolveModelSelection } from "../../chat/modelRegistry";
 import { useModelRegistry } from "../../chat/useModelRegistry";
 import { useAppStore } from "../../../stores/useAppStore";
 import { formatBackendError } from "../backendSettingsErrors";
-import { planAlternativeBackendDisableCleanup } from "../alternativeBackendCleanup";
+import {
+  planAlternativeBackendDisableCleanup,
+  type AlternativeBackendCleanupPlan,
+} from "../alternativeBackendCleanup";
+import {
+  ANTIGRAVITY_BACKEND,
+  planAntigravityGateDisable,
+  visibleProviderBackends,
+} from "../backendGates";
 import { SearchableSelect } from "../SearchableSelect";
 import { normalizeDefaultsForModel } from "../defaultModelNormalization";
 import {
@@ -101,6 +109,8 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
   const setAlternativeBackendsEnabled = useAppStore((s) => s.setAlternativeBackendsEnabled);
   const codexEnabled = useAppStore((s) => s.codexEnabled);
   const setCodexEnabled = useAppStore((s) => s.setCodexEnabled);
+  const antigravityEnabled = useAppStore((s) => s.antigravityEnabled);
+  const setAntigravityEnabled = useAppStore((s) => s.setAntigravityEnabled);
   const agentBackends = useAppStore((s) => s.agentBackends);
   const setAgentBackends = useAppStore((s) => s.setAgentBackends);
   const setDefaultAgentBackendId = useAppStore((s) => s.setDefaultAgentBackendId);
@@ -171,12 +181,12 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
   const registry = useModelRegistry();
   const visibleBackends = useMemo(
     () =>
-      agentBackends.filter((backend) => {
-        if (backend.id === "anthropic" || backend.kind === "codex_subscription") return false;
-        if (backend.kind === "codex_native") return codexEnabled;
-        return alternativeBackendsEnabled;
+      visibleProviderBackends(agentBackends, {
+        alternativeBackendsEnabled,
+        codexEnabled,
+        antigravityEnabled,
       }),
-    [agentBackends, alternativeBackendsEnabled, codexEnabled],
+    [agentBackends, alternativeBackendsEnabled, codexEnabled, antigravityEnabled],
   );
   const anthropicBackend = useMemo(
     () => agentBackends.find((backend) => backend.id === "anthropic") ?? null,
@@ -259,7 +269,12 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
       selectedModels: store.selectedModel,
       selectedProviders: store.selectedModelProvider,
     });
+    await applyBackendResetPlan(plan);
+  };
 
+  // Move the default and the listed sessions back to Claude Code.
+  const applyBackendResetPlan = async (plan: AlternativeBackendCleanupPlan) => {
+    const store = useAppStore.getState();
     if (plan.resetDefault) {
       await setAppSetting("default_model", plan.defaultModel);
       await setAppSetting("default_agent_backend", plan.defaultBackend);
@@ -277,6 +292,20 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
       store.clearPlanApproval(sessionId);
       store.clearAgentApproval(sessionId);
     }
+  };
+
+  const resetAntigravitySelections = async () => {
+    const [defaultBackendSetting, sessionProviders] = await Promise.all([
+      getAppSetting("default_agent_backend"),
+      listAppSettingsWithPrefix("model_provider:"),
+    ]);
+    await applyBackendResetPlan(
+      planAntigravityGateDisable({
+        defaultBackend: defaultBackendSetting,
+        sessionProviders,
+        selectedProviders: useAppStore.getState().selectedModelProvider,
+      }),
+    );
   };
 
   const handleAlternativeBackendsToggle = async () => {
@@ -378,6 +407,31 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
       await migrateCodexSelections(next, data.backends);
     } catch (e) {
       setCodexEnabled(persistedToggle ? next : previous);
+      setError(String(e));
+    }
+  };
+
+  // Mirrors `handleCodexToggle`: turning the switch off by hand records
+  // the auto-detect opt-out, so startup detection of `agy` won't turn it
+  // back on; turning it on clears the opt-out.
+  const handleAntigravityToggle = async () => {
+    if (!alternativeBackendsAvailable) return;
+    const next = !antigravityEnabled;
+    const previous = antigravityEnabled;
+    let persistedToggle = false;
+    setAntigravityEnabled(next);
+    try {
+      setError(null);
+      await setAppSetting("antigravity_enabled", next ? "true" : "false");
+      if (next) {
+        await deleteAppSetting(autoDetectDisabledKey(ANTIGRAVITY_BACKEND));
+      } else {
+        await setAppSetting(autoDetectDisabledKey(ANTIGRAVITY_BACKEND), "true");
+      }
+      persistedToggle = true;
+      if (!next) await resetAntigravitySelections();
+    } catch (e) {
+      setAntigravityEnabled(persistedToggle ? next : previous);
       setError(String(e));
     }
   };
@@ -658,6 +712,27 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
               label={t("models_codex_aria")}
               disabled={!alternativeBackendsAvailable}
               onChange={() => void handleCodexToggle()}
+            />
+          </SettingRow>
+
+          <SettingRow
+            id="antigravity"
+            label={t("models_antigravity")}
+            description={t(
+              alternativeBackendsAvailable
+                ? "models_antigravity_desc"
+                : "models_antigravity_unavailable_desc",
+            )}
+            modified={isKeyModified("antigravity_enabled", String(antigravityEnabled))}
+            onReset={() => {
+              if (antigravityEnabled) void handleAntigravityToggle();
+            }}
+          >
+            <SettingToggle
+              checked={antigravityEnabled}
+              label={t("models_antigravity_aria")}
+              disabled={!alternativeBackendsAvailable}
+              onChange={() => void handleAntigravityToggle()}
             />
           </SettingRow>
         </SettingGroup>

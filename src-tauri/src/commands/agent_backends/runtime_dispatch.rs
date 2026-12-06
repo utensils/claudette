@@ -18,6 +18,7 @@ use claudette::plugin::load_secure_secret;
 
 use crate::state::AppState;
 
+use super::antigravity_gate::{antigravity_enabled, is_antigravity_gate_backend};
 use super::api_protocol::{
     build_anthropic_messages_runtime, detect_api_protocol_if_unknown, uses_anthropic_messages,
 };
@@ -304,6 +305,11 @@ pub fn resolve_backend_request_defaults(
         return Ok((Some(backend.id.clone()), default_model));
     }
     if !alternative_backends_enabled && !is_always_on_alt_backend(backend.kind) {
+        return Ok((None, default_model));
+    }
+    // A stored Antigravity default with its switch off falls back like a
+    // hidden Codex default does, instead of failing the run.
+    if is_antigravity_gate_backend(backend) && !antigravity_enabled(db)? {
         return Ok((None, default_model));
     }
 

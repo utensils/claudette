@@ -70,6 +70,7 @@ export async function applySelectedModel(
     store.alternativeBackendsEnabled,
     store.agentBackends,
     store.codexEnabled,
+    store.antigravityEnabled,
   );
 
   const prevModel = store.selectedModel[sessionId];

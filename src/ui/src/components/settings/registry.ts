@@ -47,7 +47,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     group: "agents",
     labelKey: "nav_models_providers",
     legacyLabelKey: "nav_models",
-    keywords: ["providers", "sign in", "login", "claude auth", "codex", "backends", "api key", "ollama", "endpoint"],
+    keywords: ["providers", "sign in", "login", "claude auth", "codex", "antigravity", "backends", "api key", "ollama", "endpoint"],
   },
   {
     id: "new-chat-defaults",
@@ -316,6 +316,16 @@ export const SETTINGS: readonly SettingDef[] = [
     keywords: ["openai", "gpt"],
     kind: "bool",
     keys: bool("codex_enabled", "false"),
+    resettable: false,
+  },
+  {
+    id: "antigravity",
+    section: "models",
+    labelKey: "models_antigravity",
+    descKey: "models_antigravity_desc",
+    keywords: ["agy", "google", "gemini", "providers"],
+    kind: "bool",
+    keys: bool("antigravity_enabled", "false"),
     resettable: false,
   },
   // General and updates

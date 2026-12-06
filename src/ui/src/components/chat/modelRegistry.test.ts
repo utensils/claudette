@@ -178,6 +178,41 @@ describe("modelRegistry", () => {
   });
 
   describe("buildModelRegistry", () => {
+    const antigravityBackend: BackendRegistrySource = {
+      id: "antigravity",
+      label: "Antigravity",
+      kind: "antigravity",
+      enabled: true,
+      capabilities: { thinking: true, effort: true, fast_mode: false },
+      manual_models: [
+        { id: "gemini-4-neon", label: "Gemini 4 Neon", context_window_tokens: 1_048_576 },
+      ],
+      discovered_models: [],
+    };
+
+    it("exposes Antigravity on its own switch while alternative backends are off", () => {
+      const registry = buildModelRegistry(
+        false,
+        [antigravityBackend],
+        /* codexEnabled */ false,
+        /* antigravityEnabled */ true,
+      );
+      expect(
+        registry.find((model) => model.providerQualifiedId === "antigravity/gemini-4-neon"),
+      ).toBeDefined();
+      expect(getHarnessForModel(registry, "gemini-4-neon", "antigravity")).toBe("antigravity_acp");
+    });
+
+    it("hides Antigravity when its switch is off, even with alternative backends on", () => {
+      const registry = buildModelRegistry(
+        true,
+        [antigravityBackend],
+        /* codexEnabled */ true,
+        /* antigravityEnabled */ false,
+      );
+      expect(registry).toBe(MODELS);
+    });
+
     it("hides backend models when alternative backends are disabled", () => {
       const registry = buildModelRegistry(false, [
         {

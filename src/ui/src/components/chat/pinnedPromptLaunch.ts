@@ -63,6 +63,7 @@ export function resolvePinnedPromptModel(
     store.alternativeBackendsEnabled,
     store.agentBackends,
     store.codexEnabled,
+    store.antigravityEnabled,
   );
   const entry = findProviderQualifiedModel(
     registry,

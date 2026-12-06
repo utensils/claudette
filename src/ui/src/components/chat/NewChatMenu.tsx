@@ -65,6 +65,7 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
   const defaultAgentBackendId = useAppStore((s) => s.defaultAgentBackendId);
   const alternativeBackendsEnabled = useAppStore((s) => s.alternativeBackendsEnabled);
   const codexEnabled = useAppStore((s) => s.codexEnabled);
+  const antigravityEnabled = useAppStore((s) => s.antigravityEnabled);
   const keybindings = useAppStore((s) => s.keybindings);
   const detectedApps = useAppStore((s) => s.detectedApps);
   const workspaceAppsMenuShown = useAppStore((s) => s.workspaceAppsMenuShown);
@@ -103,6 +104,7 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
         defaultAgentBackendId,
         alternativeBackendsEnabled,
         codexEnabled,
+        antigravityEnabled,
         registry,
         newChatDefault,
       }),
@@ -111,6 +113,7 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
       defaultAgentBackendId,
       alternativeBackendsEnabled,
       codexEnabled,
+      antigravityEnabled,
       registry,
       newChatDefault,
     ],

@@ -18,11 +18,11 @@ export function UsageFooterButton({ className }: { className: string }) {
   const claudeUsage = useAppStore((s) => s.claudeCodeUsage);
   const accountUsage = useAppStore((s) => s.accountUsage);
   const agentBackends = useAppStore((s) => s.agentBackends);
-  const alternativeBackendsEnabled = useAppStore((s) => s.alternativeBackendsEnabled);
   const codexEnabled = useAppStore((s) => s.codexEnabled);
+  const antigravityEnabled = useAppStore((s) => s.antigravityEnabled);
 
   const readings = useMemo(() => {
-    const providers = visibleUsageProviders(agentBackends, alternativeBackendsEnabled, codexEnabled);
+    const providers = visibleUsageProviders(agentBackends, codexEnabled, antigravityEnabled);
     const buckets: Partial<Record<UsageProviderId, UsageBucket[]>> = {
       codex: accountUsage.codex?.buckets,
       antigravity: accountUsage.antigravity?.buckets,
@@ -37,7 +37,7 @@ export function UsageFooterButton({ className }: { className: string }) {
       });
     }
     return tightestReadings(providers, buckets);
-  }, [agentBackends, alternativeBackendsEnabled, codexEnabled, accountUsage, claudeUsage, tSettings]);
+  }, [agentBackends, codexEnabled, antigravityEnabled, accountUsage, claudeUsage, tSettings]);
 
   const label = t("usage_button");
   const title = [

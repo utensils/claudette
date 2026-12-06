@@ -12,8 +12,8 @@ type BackendLike = Pick<AgentBackendConfig, "kind" | "enabled">;
  */
 export function visibleUsageProviders(
   backends: readonly BackendLike[],
-  alternativeBackendsEnabled: boolean,
   codexEnabled: boolean,
+  antigravityEnabled: boolean,
 ): UsageProviderId[] {
   const providers: UsageProviderId[] = ["claude"];
   if (
@@ -23,7 +23,7 @@ export function visibleUsageProviders(
     providers.push("codex");
   }
   if (
-    alternativeBackendsEnabled &&
+    antigravityEnabled &&
     backends.some((b) => b.kind === "antigravity" && b.enabled)
   ) {
     providers.push("antigravity");

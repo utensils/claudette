@@ -269,6 +269,7 @@ describe("registry defaults match the sections", () => {
     expect(defaultOf("update_channel")).toBe(store().updateChannel);
     expect(defaultOf("project_view_issues_prs_enabled")).toBe(String(store().projectViewIssuesPrsEnabled));
     expect(defaultOf("codex_enabled")).toBe(String(store().codexEnabled));
+    expect(defaultOf("antigravity_enabled")).toBe(String(store().antigravityEnabled));
     expect(defaultOf("alternative_backends_enabled")).toBe(String(store().alternativeBackendsEnabled));
     // ModelSettings starts `defaultThinking` as false until the stored value loads.
     expect(defaultOf("default_thinking")).toBe("false");
@@ -303,6 +304,13 @@ describe("searchRegistry", () => {
     expect(searchRegistry("opus", {}, t)[0].rows.map((r) => r.def.id)).toContain("default-model");
     const flags = searchRegistry("settings json", {}, t);
     expect(flags.map((g) => g.sectionId)).toContain("claude-flags");
+  });
+
+  it("finds the Antigravity switch by name and by its CLI", () => {
+    for (const query of ["antigravity", "agy"]) {
+      const rows = searchRegistry(query, {}, t).flatMap((g) => g.rows.map((r) => r.def.id));
+      expect(rows).toContain("antigravity");
+    }
   });
 
   it("keeps old section names searchable", () => {
