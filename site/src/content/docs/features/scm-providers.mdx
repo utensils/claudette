@@ -10,13 +10,15 @@ Claudette shows pull request state and CI check results for every workspace, rig
 
 ## What You See
 
-**Sidebar badges** — each workspace displays a git icon indicating its PR state:
+**Sidebar PR tag** — the left edge of each workspace row always shows the agent's status glyph. When the workspace has a pull request, a neutral tag on the right shows its number (`#1062`) and a glyph whose shape carries the PR state:
 
-- **Open** — arrow icon, colored by CI status (green = passing, yellow = running, red = failing)
-- **Draft** — dashed circle icon
-- **Merged** — merge icon in purple
-- **Closed** — closed-PR icon, muted
-- **No PR** — dashed circle icon, muted
+- **Open** — pull-request glyph
+- **Draft** — draft-PR glyph
+- **Merged** — merge glyph
+- **Closed** — closed-PR glyph
+- **No PR** — no tag
+
+The tag stays neutral; only a failing CI check on an open or draft PR turns it red. Hover the tag for the PR and CI state (for example "PR: open, CI: pending"). Dashboard cards show the same tag.
 
 **PR status banner** — a color-coded banner appears above the right sidebar tabs showing the PR number (clickable), a status icon, and a human-readable label like "Ready to merge" or "CI failed."
 
