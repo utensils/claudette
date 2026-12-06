@@ -774,3 +774,9 @@
     padding: 64px 20px;
   }
 }
+
+/* Glyph nodes (`class="f"` in the icon source) render as filled squares. */
+.more-item svg .f {
+  fill: currentColor;
+  stroke: none;
+}

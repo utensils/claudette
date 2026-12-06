@@ -8,22 +8,18 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useIsLightTheme } from "../../hooks/useIsLightTheme";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   buildFileTree,
   flattenVisible,
   type FileTreeNode,
 } from "../../utils/buildFileTree";
-import {
-  getMaterialFileIconUrl,
-  getMaterialFolderIconUrl,
-} from "../../utils/materialIcons";
 import type { FileEntry } from "../../services/tauri";
 import type { DiffLayer } from "../../types/diff";
 import type { FileContextTarget } from "./fileContextMenu";
+import { Icon } from "../ui";
+import { fileGlyphFor, folderGlyphFor } from "./fileGlyph";
 import { InlineRenameInput } from "./InlineRenameInput";
 import {
   resolveFileTreeActivation,
@@ -161,9 +157,6 @@ export const FileTree = memo(function FileTree({
     () => flattenVisible(tree, expanded),
     [tree, expanded],
   );
-  // Light/dark drives which material-icon-theme variant we render for
-  // folders (and the handful of files that ship a `_light` SVG).
-  const isLight = useIsLightTheme();
 
   const containerRef = useRef<HTMLDivElement>(null);
   // Map of treeitem element refs keyed by node path. Used to programmatically
@@ -358,7 +351,6 @@ export const FileTree = memo(function FileTree({
         <CreateRow
           depth={0}
           parentPath={creatingParentPath}
-          isLight={isLight}
           onCreateCommit={onCreateCommit}
           onCreateCancel={onCreateCancel}
         />
@@ -377,7 +369,6 @@ export const FileTree = memo(function FileTree({
               selected={selected === node.path}
               active={isActiveFile}
               renaming={renamingPath === node.path}
-              isLight={isLight}
               // Roving tabindex: exactly one row in the tree is in the tab
               // order at any time. Tab moves focus into the tree (or out of
               // it); arrow keys move within.
@@ -430,7 +421,6 @@ export const FileTree = memo(function FileTree({
               <CreateRow
                 depth={depth + 1}
                 parentPath={creatingParentPath}
-                isLight={isLight}
                 onCreateCommit={onCreateCommit}
                 onCreateCancel={onCreateCancel}
               />
@@ -449,7 +439,6 @@ function stripTrailingSlash(path: string): string {
 interface CreateRowProps {
   depth: number;
   parentPath: string;
-  isLight: boolean;
   onCreateCommit: (parentPath: string, name: string) => Promise<boolean>;
   onCreateCancel: () => void;
 }
@@ -457,12 +446,10 @@ interface CreateRowProps {
 function CreateRow({
   depth,
   parentPath,
-  isLight,
   onCreateCommit,
   onCreateCancel,
 }: CreateRowProps) {
   const { t } = useTranslation("modals");
-  const iconUrl = getMaterialFileIconUrl("untitled", isLight);
   return (
     <div
       className={styles.row}
@@ -471,14 +458,7 @@ function CreateRow({
       aria-level={depth + 1}
     >
       <span className={styles.chevron} style={{ width: 12, height: 12 }} />
-      <img
-        src={iconUrl}
-        width={14}
-        height={14}
-        className={styles.icon}
-        alt=""
-        aria-hidden="true"
-      />
+      <Icon name="file" size={14} className={styles.icon} />
       <InlineRenameInput
         name="untitled"
         className={styles.renameInput}
@@ -498,7 +478,6 @@ interface RowProps {
   active: boolean;
   renaming: boolean;
   tabbable: boolean;
-  isLight: boolean;
   rowRef: (el: HTMLDivElement | null) => void;
   onClick: () => void;
   onContextMenu: (x: number, y: number) => void;
@@ -514,7 +493,6 @@ function Row({
   active,
   renaming,
   tabbable,
-  isLight,
   rowRef,
   onClick,
   onContextMenu,
@@ -523,14 +501,12 @@ function Row({
 }: RowProps) {
   const { t } = useTranslation("modals");
   const isDir = node.kind === "dir";
-  const ChevronIcon = isDir
+  const chevronName = isDir
     ? expanded
-      ? ChevronDown
-      : ChevronRight
+      ? "chevron-down"
+      : "chevron-right"
     : null;
-  const iconUrl = isDir
-    ? getMaterialFolderIconUrl(node.name, expanded, isLight)
-    : getMaterialFileIconUrl(node.name, isLight);
+  const iconName = isDir ? folderGlyphFor(expanded) : fileGlyphFor(node.name);
   const status = node.kind === "file" ? node.git_status : null;
   const statusLayer = node.kind === "file" ? node.git_layer : null;
   const folderStatus = node.kind === "dir" ? node.folderStatus : null;
@@ -591,20 +567,13 @@ function Row({
         onContextMenu(event.clientX, event.clientY);
       }}
     >
-      {ChevronIcon ? (
-        <ChevronIcon size={12} className={styles.chevron} aria-hidden="true" />
+      {chevronName ? (
+        <Icon name={chevronName} size={12} className={styles.chevron} />
       ) : (
         // 12-px spacer keeps file rows aligned with their sibling folders.
         <span className={styles.chevron} style={{ width: 12, height: 12 }} />
       )}
-      <img
-        src={iconUrl}
-        width={14}
-        height={14}
-        className={styles.icon}
-        alt=""
-        aria-hidden="true"
-      />
+      <Icon name={iconName} size={14} className={styles.icon} />
       {renaming ? (
         <InlineRenameInput
           name={node.name}
