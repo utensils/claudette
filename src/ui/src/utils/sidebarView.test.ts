@@ -3,6 +3,7 @@ import type { ScmSummary } from "../types/plugin";
 import type { Repository } from "../types/repository";
 import type { Workspace } from "../types/workspace";
 import type { AgentStatusState } from "./agentStatusState";
+import { computeStatusVisibleWorkspaces } from "./sidebarJumpTargets";
 import {
   activeFilterCount,
   agentBucketForWorkspace,
@@ -277,6 +278,16 @@ describe("computeSidebarView: grouping", () => {
     const view = computeSidebarView(input({ groupBy: "none", workspaces: [b1, a1] }));
     expect(view.groups).toHaveLength(1);
     expect(ids(view.groups[0].workspaces)).toEqual(["a1", "b1"]);
+  });
+
+  it("pr + manual jumps exactly as the previous release's status view did", () => {
+    const rows = [b1, a1, a2, workspace("arch", { status: "Archived" })];
+    const scm = { b1: summary("open"), a1: summary("merged"), a2: summary(null, false) };
+    const collapsed = { "status:in-review": true };
+    const view = computeSidebarView(
+      input({ groupBy: "pr", workspaces: rows, scmSummary: scm, groupCollapsed: collapsed }),
+    );
+    expect(ids(view.jumpWorkspaces)).toEqual(ids(computeStatusVisibleWorkspaces(rows, scm, collapsed)));
   });
 
   it("drops collapsed groups from the jump targets", () => {

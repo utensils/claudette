@@ -293,6 +293,20 @@ export const Sidebar = memo(function Sidebar() {
     [sidebarView],
   );
 
+  // Repo drag hit-testing counts every local repo; the project filter may
+  // hide some, so drop indicators compare against these indexes.
+  const localRepoIndex = useMemo(
+    () =>
+      new Map(
+        repositories.filter((r) => !r.remote_connection_id).map((r, i) => [r.id, i] as const),
+      ),
+    [repositories],
+  );
+  const lastDisplayedRepo = sidebarView.displayedRepos[sidebarView.displayedRepos.length - 1];
+  const trailingDropIdx = lastDisplayedRepo
+    ? (localRepoIndex.get(lastDisplayedRepo.id) ?? -2) + 1
+    : null;
+
   // Index from workspace id → 1-based visible position (1..9 only). A row
   // outside the first 9 gets `undefined` and no badge.
   const jumpNumberById = useMemo(() => {
@@ -790,6 +804,9 @@ export const Sidebar = memo(function Sidebar() {
           .map((repo, repoIdx) => {
           const collapsed = repoCollapsed[repo.id];
           const repoWorkspaces = sidebarView.groups[repoIdx]?.workspaces ?? [];
+          // Repo drag targets index every local repo, including ones the
+          // project filter hides; repoIdx counts only the displayed ones.
+          const dropIdx = localRepoIndex.get(repo.id) ?? repoIdx;
           const runningCount = repoWorkspaces.filter(
             (ws) => isAgentBusy(ws.agent_status)
           ).length;
@@ -816,7 +833,7 @@ export const Sidebar = memo(function Sidebar() {
                 if (el) repoGroupRefs.current.set(repo.id, el);
                 else repoGroupRefs.current.delete(repo.id);
               }}
-              className={`${styles.repoGroup} ${draggedRepoId === repo.id ? styles.dragging : ""} ${dropTargetIdx === repoIdx && draggedRepoId && draggedRepoId !== repo.id ? styles.dropTarget : ""}`}
+              className={`${styles.repoGroup} ${draggedRepoId === repo.id ? styles.dragging : ""} ${dropTargetIdx === dropIdx && draggedRepoId && draggedRepoId !== repo.id ? styles.dropTarget : ""}`}
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
                 // Don't initiate drag from interactive elements (buttons, links).
@@ -903,7 +920,7 @@ export const Sidebar = memo(function Sidebar() {
                 }
               }}
             >
-              {draggedRepoId && dropTargetIdx === repoIdx && draggedRepoId !== repo.id && (
+              {draggedRepoId && dropTargetIdx === dropIdx && draggedRepoId !== repo.id && (
                 <div className={styles.dropIndicator} />
               )}
               <div
@@ -1041,7 +1058,7 @@ export const Sidebar = memo(function Sidebar() {
             </div>
           );
         })}
-        {sidebarGroupBy === "project" && draggedRepoId && dropTargetIdx === repositories.filter((r) => !r.remote_connection_id).length && (
+        {sidebarGroupBy === "project" && draggedRepoId && dropTargetIdx !== null && dropTargetIdx === trailingDropIdx && (
           <div className={styles.dropIndicator} />
         )}
 

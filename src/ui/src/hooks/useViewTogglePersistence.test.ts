@@ -1,8 +1,18 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { getAppSettingMock } = vi.hoisted(() => ({
+  getAppSettingMock: vi.fn<(key: string) => Promise<string | null>>(async () => null),
+}));
+vi.mock("../services/tauri", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../services/tauri")>()),
+  getAppSetting: (key: string) => getAppSettingMock(key),
+}));
+
 import {
   applyPersistedViewState,
   buildPersistedViewState,
   createViewStatePersistenceController,
+  hydratePersistedViewState,
   parsePersistedViewState,
   type PersistedViewStateV1,
 } from "./useViewTogglePersistence";
@@ -134,6 +144,20 @@ describe("view state persistence", () => {
     expect(repo.sidebarShowPrTag).toBe(true);
     expect(repo.sidebarShowBranch).toBe(true);
     expect(repo.sidebarHideBaseBranch).toBe(false);
+  });
+
+  it("reads the pre-view-state group-by key's old values as their new names", async () => {
+    const legacy: Record<string, string> = { "view:sidebar_group_by": "status" };
+    getAppSettingMock.mockImplementation(async (key) => legacy[key] ?? null);
+    await hydratePersistedViewState([]);
+    expect(useAppStore.getState().sidebarGroupBy).toBe("pr");
+
+    legacy["view:sidebar_group_by"] = "repo";
+    useAppStore.setState({ sidebarGroupBy: "none" });
+    await hydratePersistedViewState([]);
+    expect(useAppStore.getState().sidebarGroupBy).toBe("project");
+    getAppSettingMock.mockReset();
+    getAppSettingMock.mockImplementation(async () => null);
   });
 
   it("round-trips the new sidebar view fields", () => {
