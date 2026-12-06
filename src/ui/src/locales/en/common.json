@@ -159,7 +159,7 @@
   "tasks_subagent_aria": "Subagent: {{label}}",
   "tasks_run_n": "Run {{sequence}}",
   "tasks_loading": "Loading tasks...",
-  "tasks_none": "No tasks",
+  "tasks_none": "No agents or processes yet",
   "tasks_current_aria": "Current tasks",
   "tasks_current": "Current",
   "tasks_sibling_aria": "Sibling session: {{name}}",
