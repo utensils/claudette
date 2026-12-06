@@ -72,7 +72,7 @@
 
   "general_title": "General",
   "general_app_version": "App version",
-  "general_check_updates": "Check for Updates",
+  "general_check_updates": "Check for updates",
   "general_checking": "Checking…",
   "general_up_to_date": "Up to date",
   "general_install_now": "Install Now",
@@ -1040,6 +1040,7 @@
   "pinned_prompts_preview_label": "In the composer",
   "pinned_prompts_name": "Name",
   "pinned_prompts_available_in": "Available in",
+  "pinned_prompts_scope_static_hint": "Change this with the scope switch at the top of the page.",
   "pinned_prompts_available_repo_only": "{{repo}} only",
   "pinned_prompts_prompt_hint": "Type / to insert a slash command.",
   "pinned_prompts_when_clicked": "When clicked",

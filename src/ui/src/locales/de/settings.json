@@ -780,6 +780,7 @@
   "pinned_prompts_preview_label": "In the composer",
   "pinned_prompts_name": "Name",
   "pinned_prompts_available_in": "Available in",
+  "pinned_prompts_scope_static_hint": "Ändere dies mit dem Bereichsschalter oben auf der Seite.",
   "pinned_prompts_available_repo_only": "{{repo}} only",
   "pinned_prompts_prompt_hint": "Type / to insert a slash command.",
   "pinned_prompts_when_clicked": "When clicked",

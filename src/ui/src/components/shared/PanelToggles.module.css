@@ -7,7 +7,7 @@
 .toggle {
   background: none;
   border: 1px solid transparent;
-  color: var(--text-dim);
+  color: var(--text-muted);
   padding: 4px;
   border-radius: 6px;
   cursor: pointer;
@@ -42,12 +42,18 @@
 }
 
 .toggle:hover {
-  color: var(--text-muted);
+  color: var(--text-primary);
   background: var(--hover-bg);
 }
 
+/* On = primary text on a neutral wash; off = muted. Glyphs are never coral. */
 .toggle.active {
-  color: var(--accent-primary);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+
+.toggle.active:hover {
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
 }
 
 .toggle.active svg rect {

@@ -56,7 +56,7 @@
 .tabActive {
   color: var(--text-primary);
   background: transparent;
-  border-bottom-color: var(--accent-primary);
+  border-bottom-color: var(--text-primary);
 }
 
 .tabDragging {
