@@ -65,8 +65,21 @@ export type StreamEvent =
        * resolved Claude CLI invocation string for this session. */
       command_line?: string | null;
     }
-  | { type: "stream_event"; event: InnerStreamEvent }
-  | { type: "assistant"; message: AssistantMessage }
+  | {
+      type: "stream_event";
+      event: InnerStreamEvent;
+      /** Not forwarded by Rust today: Claude Code documents partial
+       * stream events as main-session only. Typed so the sub-agent filter
+       * stays correct if that ever changes. */
+      parent_tool_use_id?: string | null;
+    }
+  | {
+      type: "assistant";
+      message: AssistantMessage;
+      /** The `Agent`/`Task` tool_use id when a sub-agent produced this
+       * message. Absent (Rust skips the key) for main-session messages. */
+      parent_tool_use_id?: string | null;
+    }
   | {
       type: "control_response";
       response: {
@@ -111,7 +124,12 @@ export type StreamEvent =
           }
         | null;
     }
-  | { type: "user"; message: UserEventMessage; isSynthetic?: boolean }
+  | {
+      type: "user";
+      message: UserEventMessage;
+      isSynthetic?: boolean;
+      parent_tool_use_id?: string | null;
+    }
   | { type: "Unknown" };
 
 export type InnerStreamEvent =

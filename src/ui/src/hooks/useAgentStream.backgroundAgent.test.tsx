@@ -209,6 +209,37 @@ describe("useAgentStream — background subagents in completed turns", () => {
     );
   });
 
+  it("keeps a sub-agent's assistant message out of the main transcript", async () => {
+    useAppStore.setState({
+      chatMessages: {},
+      streamingContent: { [SESSION_ID]: "Parent is still typing" },
+    });
+    await mountHook();
+    const assistant = (text: string, parent: string | null) =>
+      fire("agent-stream", {
+        workspace_id: WS_ID,
+        chat_session_id: SESSION_ID,
+        event: {
+          Stream: {
+            type: "assistant",
+            message: { content: [{ type: "text", text }] },
+            ...(parent ? { parent_tool_use_id: parent } : {}),
+          },
+        },
+      });
+
+    await assistant("Sub-agent final report", AGENT_TOOL_USE_ID);
+    expect(useAppStore.getState().chatMessages[SESSION_ID] ?? []).toEqual([]);
+    expect(useAppStore.getState().streamingContent[SESSION_ID]).toBe(
+      "Parent is still typing",
+    );
+
+    await assistant("Parent answer", null);
+    expect(
+      (useAppStore.getState().chatMessages[SESSION_ID] ?? []).map((m) => m.content),
+    ).toEqual(["Parent answer"]);
+  });
+
   it("does not reap an agent with no recorded status", async () => {
     useAppStore.setState({
       completedTurns: {

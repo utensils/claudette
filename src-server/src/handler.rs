@@ -5,8 +5,7 @@ use claudette::agent::{
     StreamEvent,
 };
 use claudette::chat::{
-    BuildAssistantArgs, CheckpointArgs, build_assistant_chat_message, create_turn_checkpoint,
-    extract_assistant_text, extract_event_thinking,
+    CheckpointArgs, PersistAssistantArgs, create_turn_checkpoint, persist_main_chat_assistant,
 };
 use claudette::db::Database;
 use claudette::model::{ChatMessage, ChatRole};
@@ -1144,35 +1143,18 @@ pub fn spawn_turn_event_bridge(
             // Persist assistant messages. The CLI may fire multiple assistant
             // events per turn (thinking-only, then text). Accumulate thinking
             // and save only when text content arrives.
-            if let AgentEvent::Stream(StreamEvent::Assistant { ref message }) = event {
-                let full_text = extract_assistant_text(message);
-
-                if let Some(t) = extract_event_thinking(message) {
-                    pending_thinking = Some(match pending_thinking.take() {
-                        Some(mut existing) => {
-                            existing.push_str(&t);
-                            existing
-                        }
-                        None => t,
-                    });
-                }
-
-                if !full_text.trim().is_empty()
-                    && let Ok(db) = Database::open(&db_path)
-                {
-                    let msg = build_assistant_chat_message(BuildAssistantArgs {
-                        workspace_id: &ws_id,
-                        chat_session_id: &chat_session_id_for_stream,
-                        content: full_text,
-                        thinking: pending_thinking.take(),
-                        usage: latest_usage.take(),
-                        created_at: now_iso(),
-                    });
-                    let msg_id = msg.id.clone();
-                    if db.insert_chat_message(&msg).is_ok() {
-                        last_assistant_msg_id = Some(msg_id);
-                    }
-                }
+            if let Some(msg_id) = persist_main_chat_assistant(
+                &event,
+                PersistAssistantArgs {
+                    db_path: &db_path,
+                    workspace_id: &ws_id,
+                    chat_session_id: &chat_session_id_for_stream,
+                    pending_thinking: &mut pending_thinking,
+                    latest_usage: &mut latest_usage,
+                    created_at: now_iso(),
+                },
+            ) {
+                last_assistant_msg_id = Some(msg_id);
             }
 
             // Update cost/duration on result events, then create a checkpoint.

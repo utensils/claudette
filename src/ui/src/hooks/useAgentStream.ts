@@ -52,6 +52,7 @@ import {
   extractAssistantMessageParts,
   firstApprovalDetailString,
   initialToolInputJson,
+  isSubagentTranscriptEvent,
 } from "./useAgentStreamLogic";
 import {
   clearPromptStartTimeIfWorkspaceIdle,
@@ -684,6 +685,8 @@ export function useAgentStream() {
 
       if (!("Stream" in agentEvent)) return;
       const streamEvent = agentEvent.Stream;
+      // A sub-agent's messages live in its Agent widget, not the main chat.
+      if (isSubagentTranscriptEvent(streamEvent)) return;
       ensurePromptStartTime(wsId);
 
       // Handle different stream event types based on the Rust enum serialization
