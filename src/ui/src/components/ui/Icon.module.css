@@ -1,0 +1,5 @@
+/* Icon: an inline 16-grid glyph. Stroke and fill come from attributes on the
+   svg (currentColor), so the parent's `color` sets it. */
+.icon {
+  flex-shrink: 0;
+}

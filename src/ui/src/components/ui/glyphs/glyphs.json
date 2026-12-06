@@ -1,0 +1,749 @@
+{
+  "chevron-down": {
+    "svg": "<path d=\"M4 6l4 4 4-4\"/>",
+    "lucide": [
+      "ChevronDown"
+    ]
+  },
+  "chevron-right": {
+    "svg": "<path d=\"M6 4l4 4-4 4\"/>",
+    "lucide": [
+      "ChevronRight"
+    ]
+  },
+  "chevron-up": {
+    "svg": "<path d=\"M4 10l4-4 4 4\"/>",
+    "lucide": [
+      "ChevronUp"
+    ]
+  },
+  "chevron-left": {
+    "svg": "<path d=\"M10 4l-4 4 4 4\"/>",
+    "lucide": [
+      "ChevronLeft"
+    ]
+  },
+  "arrow-left": {
+    "svg": "<path d=\"M13 8H3 M7 4L3 8l4 4\"/>",
+    "lucide": [
+      "ArrowLeft"
+    ]
+  },
+  "arrow-up-right": {
+    "svg": "<path d=\"M4.5 11.5l7-7 M5.5 4.5h6v6\"/>",
+    "lucide": [
+      "ArrowUpRight"
+    ]
+  },
+  "open-external": {
+    "svg": "<path d=\"M7 3H3v10h10V9 M9.5 3H13v3.5 M13 3L8 8\"/>",
+    "lucide": [
+      "ExternalLink"
+    ]
+  },
+  "reply-into": {
+    "svg": "<path d=\"M3 3v6h10 M10 6l3 3-3 3\"/>",
+    "lucide": [
+      "CornerDownRight"
+    ]
+  },
+  "more": {
+    "svg": "<rect class=\"f\" x=\"2.5\" y=\"7\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"7\" y=\"7\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"11.5\" y=\"7\" width=\"2\" height=\"2\"/>",
+    "lucide": [
+      "MoreHorizontal"
+    ]
+  },
+  "close": {
+    "svg": "<path d=\"M4 4l8 8 M12 4l-8 8\"/>",
+    "lucide": [
+      "X"
+    ]
+  },
+  "add": {
+    "svg": "<path d=\"M8 3v10 M3 8h10\"/>",
+    "lucide": [
+      "Plus"
+    ]
+  },
+  "remove": {
+    "svg": "<path d=\"M3 8h10\"/>",
+    "lucide": [
+      "Minus",
+      "MinusCircle"
+    ]
+  },
+  "check": {
+    "svg": "<path d=\"M3 8l3 3 7-7\"/>",
+    "lucide": [
+      "Check"
+    ]
+  },
+  "search": {
+    "svg": "<path d=\"M4.25 2.5L9.75 2.5L11.5 4.25L11.5 9.75L9.75 11.5L4.25 11.5L2.5 9.75L2.5 4.25Z\"/><path d=\"M10.5 10.5L14 14\"/>",
+    "lucide": [
+      "Search"
+    ]
+  },
+  "search-none": {
+    "svg": "<path d=\"M4.25 2.5L9.75 2.5L11.5 4.25L11.5 9.75L9.75 11.5L4.25 11.5L2.5 9.75L2.5 4.25Z\"/><path d=\"M10.5 10.5L14 14\"/><path d=\"M5.5 5.5l3 3 M8.5 5.5l-3 3\"/>",
+    "lucide": [
+      "SearchX"
+    ]
+  },
+  "filter": {
+    "svg": "<path d=\"M2 3h12l-4.5 4.5V13l-3 1V7.5Z\"/>",
+    "lucide": [
+      "Filter"
+    ]
+  },
+  "adjust": {
+    "svg": "<path d=\"M2 5h3 M8 5h6 M2 11h7 M12 11h2\"/><rect x=\"5\" y=\"3.5\" width=\"3\" height=\"3\"/><rect x=\"9\" y=\"9.5\" width=\"3\" height=\"3\"/>",
+    "lucide": [
+      "SlidersHorizontal"
+    ]
+  },
+  "sort": {
+    "svg": "<path d=\"M4 2.5v11 M2 11.5l2 2 2-2 M8 4h6 M8 8h4 M8 12h2\"/>",
+    "lucide": [
+      "ArrowDownAZ"
+    ]
+  },
+  "copy": {
+    "svg": "<rect x=\"5\" y=\"5\" width=\"9\" height=\"9\"/><path d=\"M2 11V2h9\"/>",
+    "lucide": [
+      "Copy"
+    ]
+  },
+  "edit": {
+    "svg": "<path d=\"M10 2.5l3.5 3.5-7.5 7.5H2.5V10Z M8 4.5l3.5 3.5\"/>",
+    "lucide": [
+      "Pencil"
+    ]
+  },
+  "delete": {
+    "svg": "<path d=\"M2 4h12 M6 4V2h4v2 M3.5 4l1 10h7l1-10 M6.5 7v4 M9.5 7v4\"/>",
+    "lucide": [
+      "Trash2"
+    ]
+  },
+  "archive": {
+    "svg": "<rect x=\"2\" y=\"3\" width=\"12\" height=\"3\"/><path d=\"M3 6v8h10V6 M6.5 9h3\"/>",
+    "lucide": [
+      "Archive"
+    ]
+  },
+  "save": {
+    "svg": "<path d=\"M3 2h8l3 3v9H3Z M5.5 2v3.5h4.5V2 M5.5 14v-4h5v4\"/>",
+    "lucide": [
+      "Save"
+    ]
+  },
+  "cut": {
+    "svg": "<rect x=\"2.5\" y=\"10.5\" width=\"3\" height=\"3\"/><rect x=\"10.5\" y=\"10.5\" width=\"3\" height=\"3\"/><path d=\"M5.5 10.5L12 3 M10.5 10.5L4 3\"/>",
+    "lucide": [
+      "Scissors"
+    ]
+  },
+  "clear": {
+    "svg": "<path d=\"M9 2l5 5-7 7H4l-2-2Z M5.5 5.5l5 5 M8 14h6\"/>",
+    "lucide": [
+      "Eraser"
+    ]
+  },
+  "undo": {
+    "svg": "<path d=\"M5 3L2 6l3 3 M2 6h9l2.5 2.5v2L11 13H6\"/>",
+    "lucide": [
+      "Undo2"
+    ]
+  },
+  "reset": {
+    "svg": "<path d=\"M2 2v3.5h3.5 M2 5.5L5 2.5h6l3 3v5l-3 3H5l-3-3V9\"/>",
+    "lucide": [
+      "RotateCcw"
+    ]
+  },
+  "refresh": {
+    "svg": "<path d=\"M2 7.5V5.5L5 2.5h6l3 3 M14 2v3.5h-3.5 M14 8.5v2l-3 3H5l-3-3 M2 14v-3.5h3.5\"/>",
+    "lucide": [
+      "RefreshCw"
+    ]
+  },
+  "repeat": {
+    "svg": "<path d=\"M3 7.5V5h10 M11 3l2 2-2 2 M13 8.5V11H3 M5 13l-2-2 2-2\"/>",
+    "lucide": [
+      "Repeat"
+    ]
+  },
+  "history": {
+    "svg": "<path d=\"M2 2v3.5h3.5 M2 5.5L5 2.5h6l3 3v5l-3 3H5l-3-3V9 M8 5v3.5h3\"/>",
+    "lucide": [
+      "History"
+    ]
+  },
+  "link": {
+    "svg": "<path d=\"M6 5H4L2 7v2l2 2h2 M10 5h2l2 2v2l-2 2h-2 M5.5 8h5\"/>",
+    "lucide": [
+      "Link"
+    ]
+  },
+  "share": {
+    "svg": "<rect x=\"10.5\" y=\"2\" width=\"3\" height=\"3\"/><rect x=\"2.5\" y=\"6.5\" width=\"3\" height=\"3\"/><rect x=\"10.5\" y=\"11\" width=\"3\" height=\"3\"/><path d=\"M5.5 7l5-2.5 M5.5 9l5 2.5\"/>",
+    "lucide": [
+      "Share2"
+    ]
+  },
+  "attach": {
+    "svg": "<path d=\"M12 7v5l-2 2H7l-2-2V4l2-2h1l2 2v7l-1 1-1-1V6\"/>",
+    "lucide": [
+      "Paperclip"
+    ]
+  },
+  "pin": {
+    "svg": "<path d=\"M4.5 2h7 M6 2v5L4 9.5h8L10 7V2 M8 9.5V14\"/>",
+    "lucide": [
+      "Pin"
+    ]
+  },
+  "bookmark": {
+    "svg": "<path d=\"M4 2h8v12l-4-3-4 3Z\"/>",
+    "lucide": [
+      "Bookmark"
+    ]
+  },
+  "flag": {
+    "svg": "<path d=\"M3 14V2 M3 3h9l-2 3 2 3H3\"/>",
+    "lucide": [
+      "Flag"
+    ]
+  },
+  "send": {
+    "svg": "<path d=\"M8 13.5V3 M3.5 7.5L8 3l4.5 4.5\"/>",
+    "lucide": [
+      "Send",
+      "SendHorizontal"
+    ]
+  },
+  "zoom-in": {
+    "svg": "<path d=\"M4.25 2.5L9.75 2.5L11.5 4.25L11.5 9.75L9.75 11.5L4.25 11.5L2.5 9.75L2.5 4.25Z\"/><path d=\"M10.5 10.5L14 14\"/><path d=\"M7 5v4 M5 7h4\"/>",
+    "lucide": [
+      "ZoomIn"
+    ]
+  },
+  "zoom-out": {
+    "svg": "<path d=\"M4.25 2.5L9.75 2.5L11.5 4.25L11.5 9.75L9.75 11.5L4.25 11.5L2.5 9.75L2.5 4.25Z\"/><path d=\"M10.5 10.5L14 14\"/><path d=\"M5 7h4\"/>",
+    "lucide": [
+      "ZoomOut"
+    ]
+  },
+  "show": {
+    "svg": "<path d=\"M1 8l3.5-4h7L15 8l-3.5 4h-7Z\"/><rect class=\"f\" x=\"6.5\" y=\"6.5\" width=\"3\" height=\"3\"/>",
+    "lucide": [
+      "Eye"
+    ]
+  },
+  "hide": {
+    "svg": "<path d=\"M1 8l3.5-4h7L15 8l-3.5 4h-7Z\"/><rect class=\"f\" x=\"6.5\" y=\"6.5\" width=\"3\" height=\"3\"/><path d=\"M2.5 13.5l11-11\"/>",
+    "lucide": [
+      "EyeOff"
+    ]
+  },
+  "sign-in": {
+    "svg": "<path d=\"M9 2h5v12H9 M2 8h8 M7 5l3 3-3 3\"/>",
+    "lucide": [
+      "LogIn"
+    ]
+  },
+  "power": {
+    "svg": "<path d=\"M8 1.5v6 M5 4.5L3 7v3l3 3h4l3-3V7l-2-2.5\"/>",
+    "lucide": [
+      "Power"
+    ]
+  },
+  "play": {
+    "svg": "<path d=\"M4 2.5v11L13 8Z\"/>",
+    "lucide": [
+      "Play"
+    ]
+  },
+  "pause": {
+    "svg": "<path d=\"M5 3v10 M11 3v10\"/>",
+    "lucide": [
+      "Pause"
+    ]
+  },
+  "stop": {
+    "svg": "<rect x=\"3\" y=\"3\" width=\"10\" height=\"10\"/>",
+    "lucide": [
+      "Square"
+    ]
+  },
+  "mail": {
+    "svg": "<rect x=\"2\" y=\"3\" width=\"12\" height=\"10\"/><path d=\"M2 4l6 5 6-5\"/>",
+    "lucide": [
+      "Mail"
+    ]
+  },
+  "notify": {
+    "svg": "<path d=\"M4 11V6l2-3h4l2 3v5l1.5 1.5h-11Z M6.5 14.5h3\"/>",
+    "lucide": [
+      "Bell"
+    ]
+  },
+  "thinking": {
+    "svg": "<path d=\"M5 2h6l3 3v3l-3 3H7l-3 3v-3.5L2 8V5Z\"/><rect class=\"f\" x=\"4.75\" y=\"5.75\" width=\"1.5\" height=\"1.5\"/><rect class=\"f\" x=\"7.25\" y=\"5.75\" width=\"1.5\" height=\"1.5\"/><rect class=\"f\" x=\"9.75\" y=\"5.75\" width=\"1.5\" height=\"1.5\"/>",
+    "lucide": [
+      "Brain"
+    ]
+  },
+  "chat": {
+    "svg": "<path d=\"M2 3h12v8H7l-3 3v-3H2Z\"/>",
+    "lucide": [
+      "MessageSquare"
+    ]
+  },
+  "generate": {
+    "svg": "<path d=\"M7 2l1.5 4.5L13 8l-4.5 1.5L7 14l-1.5-4.5L1 8l4.5-1.5Z\"/><rect class=\"f\" x=\"12\" y=\"1.5\" width=\"2\" height=\"2\"/>",
+    "lucide": [
+      "Sparkles"
+    ]
+  },
+  "auto-fix": {
+    "svg": "<path d=\"M2 14l8-8 M12 2v4 M10 4h4 M8.5 4.5l3 3\"/>",
+    "lucide": [
+      "WandSparkles"
+    ]
+  },
+  "fast": {
+    "svg": "<path d=\"M9.5 1.5L3 9h5l-1.5 5.5L13 7H8Z\"/>",
+    "lucide": [
+      "Zap"
+    ]
+  },
+  "workflow": {
+    "svg": "<rect x=\"2\" y=\"2\" width=\"5\" height=\"5\"/><rect x=\"9\" y=\"9\" width=\"5\" height=\"5\"/><path d=\"M4.5 7v4.5H9\"/>",
+    "lucide": [
+      "Workflow"
+    ]
+  },
+  "approve": {
+    "svg": "<path d=\"M5 14l-2-4V6h2v3 M5 9V3h2v6 M7 9V2h2v7 M9 9V3h2v7 M11 10V6h2v4l-2 4H5\"/>",
+    "lucide": [
+      "Hand"
+    ]
+  },
+  "model": {
+    "svg": "<rect x=\"4\" y=\"4\" width=\"8\" height=\"8\"/><rect class=\"f\" x=\"6.5\" y=\"6.5\" width=\"3\" height=\"3\"/><path d=\"M6 1.5V4 M10 1.5V4 M6 12v2.5 M10 12v2.5 M1.5 6H4 M1.5 10H4 M12 6h2.5 M12 10h2.5\"/>",
+    "lucide": [
+      "Cpu"
+    ]
+  },
+  "experiment": {
+    "svg": "<path d=\"M5.5 2h5 M7 2v4l-4 6v2h10v-2L9 6V2 M4.5 10h7\"/>",
+    "lucide": [
+      "FlaskConical"
+    ]
+  },
+  "diagnose": {
+    "svg": "<rect x=\"2\" y=\"2.5\" width=\"12\" height=\"11\"/><path d=\"M2 8.5h3l1.5-3 3 5 1.5-2H14\"/>",
+    "lucide": [
+      "Stethoscope"
+    ]
+  },
+  "variable": {
+    "svg": "<path d=\"M5 2.5H4L3 3.5v3L2 8l1 1.5v3l1 1h1 M11 2.5h1l1 1v3L14 8l-1 1.5v3l-1 1h-1 M6 5.5l4 5 M10 5.5l-4 5\"/>",
+    "lucide": [
+      "Variable"
+    ]
+  },
+  "layers": {
+    "svg": "<path d=\"M8 2l6 3-6 3-6-3Z M2 8l6 3 6-3 M2 11l6 3 6-3\"/>",
+    "lucide": [
+      "Layers"
+    ]
+  },
+  "plugin": {
+    "svg": "<path d=\"M2.5 4.5h3V3l1-1h1l1 1v1.5h3v3H13l1 1v1l-1 1h-1.5v3h-9Z\"/>",
+    "lucide": [
+      "Puzzle"
+    ]
+  },
+  "connector": {
+    "svg": "<path d=\"M6 1.5v3.5 M10 1.5v3.5 M4 5h8v3l-2 3H6L4 8Z M8 11v3.5\"/>",
+    "lucide": [
+      "Plug2"
+    ]
+  },
+  "remote": {
+    "svg": "<rect class=\"f\" x=\"7\" y=\"7\" width=\"2\" height=\"2\"/><path d=\"M5 5L4 6.5v3L5 11 M11 5l1 1.5v3L11 11 M3 3L1.5 5.5v5L3 13 M13 3l1.5 2.5v5L13 13\"/>",
+    "lucide": [
+      "Radio"
+    ]
+  },
+  "web": {
+    "svg": "<path d=\"M4.5 2L11.5 2L14 4.5L14 11.5L11.5 14L4.5 14L2 11.5L2 4.5Z\"/><path d=\"M2 8h12 M8 2L6 5v6l2 3 2-3V5Z\"/>",
+    "lucide": [
+      "Globe"
+    ]
+  },
+  "voice": {
+    "svg": "<rect x=\"6\" y=\"2\" width=\"4\" height=\"7\"/><path d=\"M3.5 7v2l2 2.5h5l2-2.5V7 M8 11.5v3\"/>",
+    "lucide": [
+      "Mic"
+    ]
+  },
+  "keyboard": {
+    "svg": "<rect x=\"1.5\" y=\"3.5\" width=\"13\" height=\"9\"/><rect class=\"f\" x=\"4\" y=\"5.75\" width=\"1.5\" height=\"1.5\"/><rect class=\"f\" x=\"6.5\" y=\"5.75\" width=\"1.5\" height=\"1.5\"/><rect class=\"f\" x=\"9\" y=\"5.75\" width=\"1.5\" height=\"1.5\"/><rect class=\"f\" x=\"11.5\" y=\"5.75\" width=\"1.5\" height=\"1.5\"/><path d=\"M5 10h6\"/>",
+    "lucide": [
+      "Keyboard"
+    ]
+  },
+  "shortcut": {
+    "svg": "<path d=\"M6 6h4v4H6Z M6 6H3V3h3Z M10 6V3h3v3Z M10 10h3v3h-3Z M6 10v3H3v-3Z\"/>",
+    "lucide": [
+      "Command"
+    ]
+  },
+  "file": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/>",
+    "lucide": [
+      "File"
+    ]
+  },
+  "file-text": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/><path d=\"M5.5 8h5 M5.5 11h3\"/>",
+    "lucide": [
+      "FileText"
+    ]
+  },
+  "file-code": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/><path d=\"M7 7.5L5.5 9.5 7 11.5 M9 7.5l1.5 2L9 11.5\"/>",
+    "lucide": [
+      "FileCode"
+    ]
+  },
+  "file-data": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/><path d=\"M7 7H6v1.5l-.75.75L6 10v1.5h1 M9 7h1v1.5l.75.75L10 10v1.5H9\"/>",
+    "lucide": [
+      "FileJson"
+    ]
+  },
+  "file-image": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/><rect class=\"f\" x=\"5.25\" y=\"6.5\" width=\"1.5\" height=\"1.5\"/><path d=\"M5 12l2-2 1.5 1.5L10 10l1 2\"/>",
+    "lucide": [
+      "FileImage"
+    ]
+  },
+  "file-audio": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/><path d=\"M8.5 11.5V7l2 1\"/><rect class=\"f\" x=\"6\" y=\"10.5\" width=\"2\" height=\"2\"/>",
+    "lucide": [
+      "FileAudio"
+    ]
+  },
+  "file-video": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/><path d=\"M6.5 7.5v4l3-2Z\"/>",
+    "lucide": [
+      "FileVideo"
+    ]
+  },
+  "file-archive": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/><rect class=\"f\" x=\"6\" y=\"3.5\" width=\"1.5\" height=\"1.5\"/><rect class=\"f\" x=\"6\" y=\"6\" width=\"1.5\" height=\"1.5\"/><rect x=\"6\" y=\"9\" width=\"2.5\" height=\"2.5\"/>",
+    "lucide": [
+      "FileArchive"
+    ]
+  },
+  "file-sheet": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/><rect x=\"5\" y=\"7.5\" width=\"6\" height=\"4.5\"/><path d=\"M5 9.75h6 M8 7.5V12\"/>",
+    "lucide": [
+      "FileSpreadsheet"
+    ]
+  },
+  "file-diff": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/><path d=\"M8 6.5v4 M6 8.5h4 M6 12h4\"/>",
+    "lucide": [
+      "FileDiff"
+    ]
+  },
+  "file-new": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/><path d=\"M8 7.5v5 M5.5 10h5\"/>",
+    "lucide": [
+      "FilePlus"
+    ]
+  },
+  "file-edit": {
+    "svg": "<path d=\"M3 2h7l3 3v9H3Z M10 2v3h3\"/><path d=\"M6 12.5l3.5-3.5 1.5 1.5-3.5 3.5H6Z\"/>",
+    "lucide": [
+      "FilePenLine"
+    ]
+  },
+  "folder": {
+    "svg": "<path d=\"M2 3.5h4l1.5 1.5H14v8.5H2Z\"/>",
+    "lucide": [
+      "Folder"
+    ]
+  },
+  "folder-open": {
+    "svg": "<path d=\"M2 13.5v-10h4L7.5 5H13v3 M2 13.5L4.5 8H15l-2.5 5.5Z\"/>",
+    "lucide": [
+      "FolderOpen"
+    ]
+  },
+  "folder-new": {
+    "svg": "<path d=\"M2 3.5h4l1.5 1.5H14v8.5H2Z\"/><path d=\"M8 7.5v4 M6 9.5h4\"/>",
+    "lucide": [
+      "FolderPlus"
+    ]
+  },
+  "repository": {
+    "svg": "<path d=\"M2 3.5h4l1.5 1.5H14v8.5H2Z\"/><rect class=\"f\" x=\"5.5\" y=\"7.5\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"9.5\" y=\"10\" width=\"2\" height=\"2\"/><path d=\"M6.5 9.5v1.5h3\"/>",
+    "lucide": [
+      "FolderGit2"
+    ]
+  },
+  "find-repository": {
+    "svg": "<path d=\"M2 3.5h4l1.5 1.5H14v8.5H2Z\"/><rect x=\"6\" y=\"7.5\" width=\"3\" height=\"3\"/><path d=\"M9 10.5l1.5 1.5\"/>",
+    "lucide": [
+      "FolderSearch"
+    ]
+  },
+  "disk": {
+    "svg": "<rect x=\"2\" y=\"9\" width=\"12\" height=\"4.5\"/><path d=\"M3.5 9l2-6h5l2 6\"/><rect class=\"f\" x=\"10.5\" y=\"10.5\" width=\"1.5\" height=\"1.5\"/>",
+    "lucide": [
+      "HardDrive"
+    ]
+  },
+  "branch": {
+    "svg": "<rect class=\"f\" x=\"3.5\" y=\"2\" width=\"3\" height=\"3\"/><rect class=\"f\" x=\"3.5\" y=\"11\" width=\"3\" height=\"3\"/><rect class=\"f\" x=\"9.5\" y=\"3.5\" width=\"3\" height=\"3\"/><path d=\"M5 5v6 M11 6.5V8l-3 3H6.5\"/>",
+    "lucide": [
+      "GitBranch"
+    ]
+  },
+  "fork": {
+    "svg": "<rect class=\"f\" x=\"2.5\" y=\"2\" width=\"3\" height=\"3\"/><rect class=\"f\" x=\"10.5\" y=\"2\" width=\"3\" height=\"3\"/><rect class=\"f\" x=\"6.5\" y=\"11\" width=\"3\" height=\"3\"/><path d=\"M4 5v1.5l2 2h4l2-2V5 M8 8.5V11\"/>",
+    "lucide": [
+      "GitFork"
+    ]
+  },
+  "merge": {
+    "svg": "<rect class=\"f\" x=\"3.5\" y=\"2\" width=\"3\" height=\"3\"/><rect class=\"f\" x=\"3.5\" y=\"11\" width=\"3\" height=\"3\"/><rect class=\"f\" x=\"9.5\" y=\"8\" width=\"3\" height=\"3\"/><path d=\"M5 5v6 M6.5 5L9.5 8\"/>",
+    "lucide": [
+      "GitMerge"
+    ]
+  },
+  "compare": {
+    "svg": "<rect class=\"f\" x=\"2\" y=\"2\" width=\"3\" height=\"3\"/><rect class=\"f\" x=\"11\" y=\"11\" width=\"3\" height=\"3\"/><path d=\"M3.5 5v6.5H8 M6.5 10L8 11.5 6.5 13 M12.5 11V4.5H8 M9.5 3L8 4.5 9.5 6\"/>",
+    "lucide": [
+      "GitCompare",
+      "Split"
+    ]
+  },
+  "pull-request": {
+    "svg": "<rect class=\"f\" x=\"2.5\" y=\"2\" width=\"3\" height=\"3\"/><rect class=\"f\" x=\"2.5\" y=\"11\" width=\"3\" height=\"3\"/><path d=\"M4 5v6\"/><rect class=\"f\" x=\"10.5\" y=\"11\" width=\"3\" height=\"3\"/><path d=\"M12 11V5.5H7.5 M9 4L7.5 5.5 9 7\"/>",
+    "lucide": [
+      "GitPullRequest",
+      "GitPullRequestArrow"
+    ]
+  },
+  "pr-closed": {
+    "svg": "<rect class=\"f\" x=\"2.5\" y=\"2\" width=\"3\" height=\"3\"/><rect class=\"f\" x=\"2.5\" y=\"11\" width=\"3\" height=\"3\"/><path d=\"M4 5v6\"/><rect class=\"f\" x=\"10.5\" y=\"11\" width=\"3\" height=\"3\"/><path d=\"M12 8.5V11 M10.5 2.5l3 3 M13.5 2.5l-3 3\"/>",
+    "lucide": [
+      "GitPullRequestClosed"
+    ]
+  },
+  "issue": {
+    "svg": "<path d=\"M4.5 2L11.5 2L14 4.5L14 11.5L11.5 14L4.5 14L2 11.5L2 4.5Z\"/><rect class=\"f\" x=\"7\" y=\"7\" width=\"2\" height=\"2\"/>",
+    "lucide": [
+      "CircleDot"
+    ]
+  },
+  "pr-draft": {
+    "svg": "<rect class=\"f\" x=\"2.5\" y=\"2\" width=\"3\" height=\"3\"/><rect class=\"f\" x=\"2.5\" y=\"11\" width=\"3\" height=\"3\"/><path d=\"M4 5v6\"/><rect class=\"f\" x=\"10.5\" y=\"11\" width=\"3\" height=\"3\"/><rect class=\"f\" x=\"11.25\" y=\"2.5\" width=\"1.5\" height=\"1.5\"/><rect class=\"f\" x=\"11.25\" y=\"5.5\" width=\"1.5\" height=\"1.5\"/><rect class=\"f\" x=\"11.25\" y=\"8.5\" width=\"1.5\" height=\"1.5\"/>",
+    "lucide": [
+      "GitPullRequestDraft"
+    ]
+  },
+  "sidebar": {
+    "svg": "<rect x=\"2\" y=\"2.5\" width=\"12\" height=\"11\"/><path d=\"M6 2.5v11\"/>",
+    "lucide": [
+      "PanelLeft"
+    ]
+  },
+  "rail": {
+    "svg": "<rect x=\"2\" y=\"2.5\" width=\"12\" height=\"11\"/><path d=\"M10 2.5v11\"/>",
+    "lucide": [
+      "PanelRight"
+    ]
+  },
+  "terminal-panel": {
+    "svg": "<rect x=\"2\" y=\"2.5\" width=\"12\" height=\"11\"/><path d=\"M2 9.5h12\"/>",
+    "lucide": [
+      "PanelBottom"
+    ]
+  },
+  "split-view": {
+    "svg": "<rect x=\"2\" y=\"2.5\" width=\"12\" height=\"11\"/><path d=\"M8 2.5v11\"/>",
+    "lucide": [
+      "Columns2"
+    ]
+  },
+  "dashboard": {
+    "svg": "<rect x=\"2\" y=\"2\" width=\"5\" height=\"6\"/><rect x=\"9\" y=\"2\" width=\"5\" height=\"3\"/><rect x=\"9\" y=\"7\" width=\"5\" height=\"7\"/><rect x=\"2\" y=\"10\" width=\"5\" height=\"4\"/>",
+    "lucide": [
+      "LayoutDashboard"
+    ]
+  },
+  "window": {
+    "svg": "<rect x=\"2\" y=\"2.5\" width=\"12\" height=\"11\"/><path d=\"M2 5.5h12\"/>",
+    "lucide": [
+      "AppWindow"
+    ]
+  },
+  "menu": {
+    "svg": "<rect x=\"2\" y=\"2\" width=\"12\" height=\"12\"/><path d=\"M5 5.5h6 M5 8h6 M5 10.5h6\"/>",
+    "lucide": [
+      "SquareMenu"
+    ]
+  },
+  "lines": {
+    "svg": "<path d=\"M2 4h12 M2 8h12 M2 12h12\"/>",
+    "lucide": [
+      "AlignJustify"
+    ]
+  },
+  "terminal": {
+    "svg": "<path d=\"M2 4l4 4-4 4 M8 12h6\"/>",
+    "lucide": [
+      "Terminal"
+    ]
+  },
+  "code": {
+    "svg": "<path d=\"M5 4L1 8l4 4 M11 4l4 4-4 4\"/>",
+    "lucide": [
+      "Code",
+      "Code2"
+    ]
+  },
+  "system": {
+    "svg": "<rect x=\"2\" y=\"2.5\" width=\"12\" height=\"8\"/><path d=\"M5.5 13.5h5 M8 10.5v3\"/>",
+    "lucide": [
+      "MonitorCog"
+    ]
+  },
+  "settings": {
+    "svg": "<path d=\"M5.25 3.5L10.75 3.5L12.5 5.25L12.5 10.75L10.75 12.5L5.25 12.5L3.5 10.75L3.5 5.25Z\"/><rect class=\"f\" x=\"7\" y=\"1.5\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"7\" y=\"12.5\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"1.5\" y=\"7\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"12.5\" y=\"7\" width=\"2\" height=\"2\"/><rect x=\"6.75\" y=\"6.75\" width=\"2.5\" height=\"2.5\"/>",
+    "lucide": [
+      "Settings",
+      "Cog"
+    ]
+  },
+  "theme": {
+    "svg": "<path d=\"M4.5 2L11.5 2L14 4.5L14 11.5L11.5 14L4.5 14L2 11.5L2 4.5Z\"/><rect class=\"f\" x=\"5\" y=\"5\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"9\" y=\"4.5\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"10.5\" y=\"8\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"5.5\" y=\"9.5\" width=\"2\" height=\"2\"/>",
+    "lucide": [
+      "Palette"
+    ]
+  },
+  "tools": {
+    "svg": "<path d=\"M2.5 13.5l6-6 M7.5 5.5V3.5L9.5 1.5h2L10 3v2h2l1.5-1.5v2l-2 2h-2\"/>",
+    "lucide": [
+      "Wrench"
+    ]
+  },
+  "report-bug": {
+    "svg": "<path d=\"M5 6h6v5l-2 2H7l-2-2Z M6 6V4.5L7 3.5h2L10 4.5V6 M2 8.5h3 M11 8.5h3 M3 4.5l2 1.5 M13 4.5l-2 1.5 M3 13l2-2 M13 13l-2-2 M8 6v7\"/>",
+    "lucide": [
+      "Bug"
+    ]
+  },
+  "docs": {
+    "svg": "<path d=\"M8 4.5v9 M8 4.5L6 3H2v9h4l2 1.5 2-1.5h4V3h-4Z\"/>",
+    "lucide": [
+      "BookOpen"
+    ]
+  },
+  "help": {
+    "svg": "<path d=\"M4.5 2L11.5 2L14 4.5L14 11.5L11.5 14L4.5 14L2 11.5L2 4.5Z\"/><path d=\"M6 6.5L7 5h2l1 1v1L8 8.5V9.5\"/><rect class=\"f\" x=\"7.25\" y=\"11\" width=\"1.5\" height=\"1.5\"/>",
+    "lucide": [
+      "CircleHelp",
+      "HelpCircle"
+    ]
+  },
+  "key": {
+    "svg": "<rect x=\"2\" y=\"8.5\" width=\"5\" height=\"5\"/><path d=\"M6 9.5l7.5-7.5 M10.5 5l2 2 M12 3.5l1.5 1.5\"/>",
+    "lucide": [
+      "KeyRound"
+    ]
+  },
+  "trust": {
+    "svg": "<path d=\"M8 1.5l5.5 2V8l-1.5 3.5L8 14.5 4 11.5 2.5 8V3.5Z M8 5v3.5\"/><rect class=\"f\" x=\"7.25\" y=\"10\" width=\"1.5\" height=\"1.5\"/>",
+    "lucide": [
+      "ShieldAlert"
+    ]
+  },
+  "warning": {
+    "svg": "<path d=\"M8 2l6.5 12h-13Z M8 6.5V10\"/><rect class=\"f\" x=\"7.25\" y=\"11.25\" width=\"1.5\" height=\"1.5\"/>",
+    "lucide": [
+      "AlertTriangle",
+      "AlertCircle"
+    ]
+  },
+  "clock": {
+    "svg": "<path d=\"M4.5 2L11.5 2L14 4.5L14 11.5L11.5 14L4.5 14L2 11.5L2 4.5Z\"/><path d=\"M8 5v3.5h3\"/>",
+    "lucide": [
+      "Clock"
+    ]
+  },
+  "timer": {
+    "svg": "<path d=\"M5 4L11 4L13 6L13 12L11 14L5 14L3 12L3 6Z\"/><path d=\"M6 1.5h4 M8 6.5V9l2 2\"/>",
+    "lucide": [
+      "Timer"
+    ]
+  },
+  "schedule": {
+    "svg": "<rect x=\"2\" y=\"3\" width=\"12\" height=\"11\"/><path d=\"M2 6.5h12 M5 1.5v3 M11 1.5v3\"/><rect class=\"f\" x=\"4.5\" y=\"9\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"7\" y=\"9\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"4.5\" y=\"11.5\" width=\"2\" height=\"2\"/>",
+    "lucide": [
+      "CalendarClock"
+    ]
+  },
+  "usage": {
+    "svg": "<path d=\"M2 12.5V9.5L5 6.5h6l3 3v3 M8 11l2.5-2.5\"/>",
+    "lucide": [
+      "Gauge"
+    ]
+  },
+  "activity": {
+    "svg": "<path d=\"M1.5 8h3l2-5 3 10 2-5h3\"/>",
+    "lucide": [
+      "Activity"
+    ]
+  },
+  "cost": {
+    "svg": "<path d=\"M4.5 2L11.5 2L14 4.5L14 11.5L11.5 14L4.5 14L2 11.5L2 4.5Z\"/><path d=\"M10 5.5H7L6 6.5V7l1 1h2l1 1v.5l-1 1H6 M8 4v1.5 M8 10.5V12\"/>",
+    "lucide": [
+      "CircleDollarSign",
+      "BadgeDollarSign"
+    ]
+  },
+  "grip": {
+    "svg": "<rect class=\"f\" x=\"5\" y=\"3\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"9\" y=\"3\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"5\" y=\"7\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"9\" y=\"7\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"5\" y=\"11\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"9\" y=\"11\" width=\"2\" height=\"2\"/>",
+    "lucide": [
+      "GripVertical"
+    ]
+  },
+  "ci-running": {
+    "svg": "<rect class=\"f\" x=\"2\" y=\"7\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"7\" y=\"7\" width=\"2\" height=\"2\"/><rect class=\"f\" x=\"12\" y=\"7\" width=\"2\" height=\"2\"/>",
+    "lucide": [
+      "Circle"
+    ]
+  },
+  "ci-skipped": {
+    "svg": "<path d=\"M3.5 12.5l9-9\"/>",
+    "lucide": [
+      "CircleSlash"
+    ]
+  },
+  "chat-new": {
+    "svg": "<path d=\"M2 3h12v8H7l-3 3v-3H2Z\"/><path d=\"M8 5v4 M6 7h4\"/>",
+    "lucide": [
+      "MessageSquarePlus"
+    ]
+  }
+}
