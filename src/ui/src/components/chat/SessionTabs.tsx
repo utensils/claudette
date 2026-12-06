@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileDiff as FileDiffIcon, Plus } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   fileBufferKey,
@@ -29,7 +29,7 @@ import { DiscardUnsavedChangesConfirm } from "../files/DiscardUnsavedChangesConf
 import { FilePathContextMenu } from "../files/FilePathContextMenu";
 import { useFilePathActions } from "../files/useFilePathActions";
 import { InlineRenameInput } from "../files/InlineRenameInput";
-import { getFileIcon } from "../../utils/fileIcons";
+import { getFileIconName } from "../../utils/fileIcons";
 import {
   statusColor,
   statusForOpenFileTab,
@@ -546,7 +546,7 @@ export function SessionTabs({ workspaceId }: Props) {
         aria-busy={creating}
         disabled={creating}
       >
-        <Plus size={14} />
+        <Icon name="add" size={14} />
       </button>
       {newChatMenuOpen && (
         <NewChatMenu
@@ -761,7 +761,7 @@ function FileTab({
     (s) => s.reloadFileBufferFromDisk,
   );
   const basename = path.split("/").pop() || path;
-  const Icon = getFileIcon(basename);
+  const fileIconName = getFileIconName(basename);
   const statusTitle =
     gitStatus == null
       ? null
@@ -777,8 +777,7 @@ function FileTab({
       detachDragWhileLocked
     >
       <span className={styles.icon}>
-        {/* eslint-disable-next-line react-hooks/static-components -- fileIcons returns stable module-level lucide components. */}
-        <Icon size={12} />
+        <Icon name={fileIconName} size={14} />
       </span>
       {renaming ? (
         <InlineRenameInput
@@ -865,7 +864,7 @@ function DiffTab({ tab, ...shell }: DiffTabProps) {
   return (
     <TabShell {...shell} closeLabel={t("session_close_diff")}>
       <span className={styles.icon}>
-        <FileDiffIcon size={12} />
+        <Icon name="file-diff" size={14} />
       </span>
       <span className={styles.name} title={tab.path}>
         {basename}

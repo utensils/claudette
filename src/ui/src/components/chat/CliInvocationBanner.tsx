@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Terminal } from "lucide-react";
+import { Icon } from "../ui";
 import { CopyButton } from "../shared/CopyButton";
 import {
   parseInvocation,
@@ -115,12 +115,12 @@ export function CliInvocationBanner({ invocation, sessionId }: Props) {
               : t("cli_invocation_expand")
           }
         >
-          <ChevronRight
+          <Icon name="chevron-right"
             size={14}
             className={`${styles.chevron} ${expanded ? styles.chevronOpen : ""}`}
             aria-hidden
           />
-          <Terminal size={13} className={styles.binaryIcon} aria-hidden />
+          <Icon name="terminal" size={14} className={styles.binaryIcon} aria-hidden />
           <span className={styles.summary}>{summary}</span>
         </button>
         <CopyButton

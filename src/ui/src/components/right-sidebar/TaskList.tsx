@@ -1,5 +1,5 @@
 import { memo, useRef, useState, type RefObject } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Icon } from "../ui";
 import { useTranslation } from "react-i18next";
 import type {
   SubagentTaskRun,
@@ -166,7 +166,7 @@ function RunSummary({
         onClick={onToggle}
         aria-expanded={expanded}
       >
-        <ChevronRight
+        <Icon name="chevron-right"
           size={14}
           className={`${styles.chevron} ${expanded ? styles.chevronOpen : ""}`}
           aria-hidden="true"
@@ -322,7 +322,7 @@ export const TaskList = memo(function TaskList({
           onClick={jumpToActive}
           aria-label={t("tasks_jump_aria")}
         >
-          <ChevronDown size={14} aria-hidden="true" />
+          <Icon name="chevron-down" size={14} aria-hidden="true" />
           <span>{t("tasks_jump")}</span>
         </button>
       )}

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileText } from "lucide-react";
+import { Icon } from "../ui";
 import { loadAttachmentData } from "../../services/tauri";
 import { base64ToBytes } from "../../utils/base64";
 import styles from "./ChatPanel.module.css";
@@ -80,7 +80,7 @@ export function PdfThumbnail({
         onContextMenu={onContextMenu}
         {...interactiveProps}
       >
-        <FileText size={16} />
+        <Icon name="file-text" />
         <span>{filename}</span>
       </div>
     );

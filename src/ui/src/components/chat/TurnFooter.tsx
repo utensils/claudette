@@ -1,6 +1,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { RotateCcw, Split } from "lucide-react";
+import { Icon } from "../ui";
 import { CopyButton } from "../shared/CopyButton";
 import styles from "./ChatPanel.module.css";
 import { formatTokens } from "./formatTokens";
@@ -75,7 +75,7 @@ export function TurnFooter({
         title={t("fork_workspace")}
         aria-label={t("fork_workspace")}
       >
-        <Split size={14} />
+        <Icon name="fork" size={14} />
       </button>,
     );
   }
@@ -89,7 +89,7 @@ export function TurnFooter({
         title={t("rollback_turn")}
         aria-label={t("rollback_turn")}
       >
-        <RotateCcw size={14} />
+        <Icon name="reset" size={14} />
       </button>,
     );
   }

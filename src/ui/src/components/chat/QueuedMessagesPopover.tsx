@@ -1,15 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Check,
-  CornerDownRight,
-  LoaderCircle,
-  Pencil,
-  SendHorizontal,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Icon } from "../ui";
 import type { QueuedMessage } from "../../stores/useAppStore";
 import {
   isQueuedEditCancelShortcut,
@@ -156,7 +148,7 @@ export function QueuedMessagesPopover({
               key={message.id}
             >
               <span className={styles.queuedIcon} aria-hidden="true">
-                <CornerDownRight size={14} />
+                <Icon name="reply-into" size={14} />
               </span>
               {isEditing ? (
                 <div className={styles.queuedEditForm}>
@@ -179,7 +171,7 @@ export function QueuedMessagesPopover({
                       title={t("save_queued_edit")}
                       aria-label={t("save_queued_edit")}
                     >
-                      <Check size={14} />
+                      <Icon name="check" size={14} />
                     </button>
                     <button
                       className={styles.queuedEditCancel}
@@ -187,7 +179,7 @@ export function QueuedMessagesPopover({
                       title={t("cancel_queued_edit")}
                       aria-label={t("cancel_queued_edit")}
                     >
-                      <X size={14} />
+                      <Icon name="close" size={14} />
                     </button>
                   </div>
                 </div>
@@ -200,21 +192,20 @@ export function QueuedMessagesPopover({
                     title={t("edit_queued")}
                     aria-label={t("edit_queued")}
                   >
-                    <Pencil size={14} />
+                    <Icon name="edit" size={14} />
                   </button>
                   {!isRemote && (
                     <button
                       className={styles.queuedSteer}
                       onClick={() => onSteerMessage(message.id)}
                       disabled={isSteeringQueued}
+                      aria-busy={isSteeringQueued}
                       data-tooltip={isRunning ? steerQueuedTooltip : t("send_message")}
                       aria-label={isRunning ? t("steer_queued") : t("send_message")}
                     >
-                      {isSteeringQueued ? (
-                        <LoaderCircle size={14} className={styles.queuedSteerSpinner} />
-                      ) : (
-                        <SendHorizontal size={14} />
-                      )}
+                      {/* No spinner while steering: the button disables and the
+                          pending-steer row under the composer shows it. */}
+                      <Icon name="send" size={14} />
                       <span>{isRunning ? t("steer_queued_short") : t("agent_question_send")}</span>
                     </button>
                   )}
@@ -226,7 +217,7 @@ export function QueuedMessagesPopover({
                 title={t("cancel_queued")}
                 aria-label={t("cancel_queued")}
               >
-                <Trash2 size={14} />
+                <Icon name="delete" size={14} />
               </button>
             </div>
           );

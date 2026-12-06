@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Paperclip, Settings } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   loadRepositoryMcps,
@@ -142,7 +142,7 @@ export function AttachMenu({
             }
           >
             <span className={styles.menuIcon}>
-              <Paperclip size={14} />
+              <Icon name="attach" size={14} />
             </span>
             {t("add_files")}
           </button>
@@ -161,7 +161,7 @@ export function AttachMenu({
             style={{ opacity: 0.7, cursor: "default" }}
           >
             <span className={styles.menuIcon}>
-              <Paperclip size={14} />
+              <Icon name="attach" size={14} />
             </span>
             {tCommon("file_picker_unavailable_attachment")}
           </button>
@@ -247,7 +247,7 @@ export function AttachMenu({
             <div className={styles.divider} />
             <button className={styles.manageItem} onClick={handleManage}>
               <span className={styles.menuIcon}>
-                <Settings size={14} />
+                <Icon name="settings" size={14} />
               </span>
               {t("manage_connectors")}
             </button>

@@ -56,7 +56,7 @@ describe("SetupScriptBanner", () => {
     mountedContainers.length = 0;
   });
 
-  it("renders the running placeholder with a spinner and no toggle/copy/output", async () => {
+  it("renders the running placeholder with the setup glyph and no toggle/copy/output", async () => {
     const container = await render({ source: "settings", status: "running", output: "" });
     const b = banner(container);
     expect(b.dataset.status).toBe("running");
@@ -67,8 +67,9 @@ describe("SetupScriptBanner", () => {
     expect(container.querySelector("button[aria-expanded]")).toBeNull();
     expect(container.querySelector("[data-testid='copy-button']")).toBeNull();
     expect(container.querySelector("pre")).toBeNull();
-    // Spinner icon is present (lucide renders an <svg>); the running label too.
-    expect(container.querySelector("svg")).not.toBeNull();
+    // The static setup glyph (no spinner) and the running label.
+    expect(container.querySelector("svg[data-icon='tools']")).not.toBeNull();
+    expect(container.querySelector("svg[data-icon='warning']")).toBeNull();
     expect(container.textContent).toContain("setup_script_status_running");
   });
 

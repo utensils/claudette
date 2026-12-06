@@ -1,4 +1,3 @@
-import { LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useEnvElapsedSeconds } from "../../hooks/useEnvElapsedSeconds";
@@ -44,7 +43,6 @@ export function ChatEmptyState({
       aria-live="polite"
       aria-label={ariaTitle}
     >
-      <LoaderCircle size={20} className={styles.emptySpinner} />
       <div className={styles.emptyTitle} aria-hidden="true">
         {title}
       </div>

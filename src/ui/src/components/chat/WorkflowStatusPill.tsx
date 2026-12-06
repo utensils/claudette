@@ -1,6 +1,6 @@
 import { memo, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Workflow as WorkflowIcon } from "lucide-react";
+import { Icon } from "../ui";
 import { useLiveWorkflows, type LiveWorkflow } from "../../hooks/useLiveWorkflows";
 import { WORKFLOW_CARD_ANCHOR_ATTR } from "./workflowAnchor";
 import styles from "./WorkflowStatusPill.module.css";
@@ -61,8 +61,8 @@ function WorkflowPill({ workflow }: { workflow: LiveWorkflow }) {
       aria-label={ariaLabel}
     >
       <span className={styles.icon}>
-        <WorkflowIcon
-          size={13}
+        <Icon name="workflow"
+          size={14}
           aria-hidden="true"
           className={summary.running ? styles.spinning : undefined}
         />

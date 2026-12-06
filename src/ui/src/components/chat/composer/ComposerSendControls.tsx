@@ -1,7 +1,6 @@
 import { useTranslation } from "react-i18next";
-import { AlertCircle, LoaderCircle, Mic, Send, Square, X } from "lucide-react";
 import { VoiceMeter } from "../VoiceMeter";
-import { Button } from "../../ui";
+import { Button, Icon, LoadingLabel } from "../../ui";
 import type { useComposerVoice } from "./useComposerVoice";
 import styles from "./ComposerSendControls.module.css";
 
@@ -53,27 +52,19 @@ export function ComposerSendControls({
         />
       )}
       {voice.state === "starting" && (
-        <div className={styles.voiceStatusText} aria-live="polite">
-          <LoaderCircle
-            size={12}
-            className={styles.voiceStatusSpinner}
-            aria-hidden="true"
-          />
-          <span>{t("voice_starting")}</span>
+        <div className={styles.voiceStatusText}>
+          <LoadingLabel label={t("voice_starting")} />
         </div>
       )}
       {voice.state === "transcribing" && (
-        <div className={styles.voiceStatusText} aria-live="polite">
-          <LoaderCircle
-            size={12}
-            className={styles.voiceStatusSpinner}
-            aria-hidden="true"
+        <div className={styles.voiceStatusText}>
+          <LoadingLabel
+            label={
+              voice.activeProvider?.name
+                ? t("voice_transcribing_with", { provider: voice.activeProvider.name })
+                : t("voice_transcribing")
+            }
           />
-          <span>
-            {voice.activeProvider?.name
-              ? t("voice_transcribing_with", { provider: voice.activeProvider.name })
-              : t("voice_transcribing")}
-          </span>
         </div>
       )}
       {voice.state === "error" && voice.error && (
@@ -84,7 +75,7 @@ export function ComposerSendControls({
             onClick={openVoiceSettings}
             title={voice.error}
           >
-            <AlertCircle size={12} className={styles.voiceErrorIcon} aria-hidden="true" />
+            <Icon name="warning" size={14} className={styles.voiceErrorIcon} aria-hidden="true" />
             <span className={styles.voiceErrorText}>{voice.error}</span>
           </button>
         ) : (
@@ -94,7 +85,7 @@ export function ComposerSendControls({
             onClick={() => voice.cancel()}
             title={`${voice.error ?? ""}\n\n${t("voice_error_dismiss_hint")}`}
           >
-            <AlertCircle size={12} className={styles.voiceErrorIcon} aria-hidden="true" />
+            <Icon name="warning" size={14} className={styles.voiceErrorIcon} aria-hidden="true" />
             <span className={styles.voiceErrorText}>{voice.error}</span>
           </button>
         )
@@ -116,11 +107,11 @@ export function ComposerSendControls({
         aria-label={voiceButtonLabel}
       >
         {voice.state === "transcribing" ? (
-          <X size={16} />
+          <Icon name="close" />
         ) : voice.state === "starting" ? (
-          <LoaderCircle size={16} className={styles.voiceStatusSpinner} />
+          <Icon name="voice" />
         ) : (
-          <Mic size={16} />
+          <Icon name="voice" />
         )}
       </button>
       {isRunning ? (
@@ -130,7 +121,7 @@ export function ComposerSendControls({
           <Button
             variant="destructive"
             size="md"
-            icon={<Square size={14} />}
+            icon={<Icon name="stop" size={14} />}
             className={styles.runningBtn}
             onClick={onStop}
             disabled={workspaceEnvironmentPreparing}
@@ -158,7 +149,7 @@ export function ComposerSendControls({
           data-tooltip={sendButtonTooltip}
           aria-label={sendButtonLabel}
         >
-          <Send size={16} />
+          <Icon name="send" />
         </button>
       )}
     </>

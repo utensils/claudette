@@ -1,12 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  FileCode,
-  FileSpreadsheet,
-  FileText,
-  MoreHorizontal,
-  type LucideIcon,
-} from "lucide-react";
+import { Icon, type IconName } from "../ui";
 
 import styles from "./MessageAttachment.module.css";
 
@@ -17,11 +11,11 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-const ICONS: Record<string, LucideIcon> = {
-  "text/csv": FileSpreadsheet,
-  "text/markdown": FileText,
-  "application/json": FileCode,
-  "text/plain": FileText,
+const ICONS: Record<string, IconName> = {
+  "text/csv": "file-sheet",
+  "text/markdown": "file-text",
+  "application/json": "file-code",
+  "text/plain": "file-text",
 };
 
 /**
@@ -54,7 +48,7 @@ export function AttachmentCardShell({
 }) {
   const { t } = useTranslation("chat");
   const [expanded, setExpanded] = useState(false);
-  const Icon = ICONS[mediaType] ?? FileText;
+  const iconName = ICONS[mediaType] ?? "file-text";
 
   return (
     <div
@@ -65,7 +59,7 @@ export function AttachmentCardShell({
     >
       <div className={styles.header}>
         <span className={styles.headerIcon}>
-          <Icon size={14} aria-hidden />
+          <Icon name={iconName} size={14} aria-hidden />
         </span>
         <span className={styles.filename} title={filename}>
           {filename}
@@ -93,7 +87,7 @@ export function AttachmentCardShell({
               onContextMenu(synthetic);
             }}
           >
-            <MoreHorizontal size={14} aria-hidden />
+            <Icon name="more" size={14} aria-hidden />
           </button>
         )}
       </div>

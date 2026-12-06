@@ -1,6 +1,6 @@
 import type React from "react";
 import { useTranslation } from "react-i18next";
-import { FileText, X } from "lucide-react";
+import { Icon } from "../../ui";
 import type { PendingAttachment } from "../../../types/chat";
 import { isTextFile } from "../../../utils/attachmentValidation";
 import { type DownloadableAttachment } from "../../../utils/attachmentDownload";
@@ -43,7 +43,7 @@ export function ComposerAttachmentStrip({
             // would still send correctly. The badge layout is
             // identical in both cases — file icon + name + size.
             <div className={styles.textFileBadge}>
-              <FileText size={16} />
+              <Icon name="file-text" />
               <span className={styles.textFileName}>{att.filename}</span>
               <span className={styles.textFileSize}>
                 {att.size_bytes < 1024
@@ -84,7 +84,7 @@ export function ComposerAttachmentStrip({
             }}
             title={t("remove_attachment")}
           >
-            <X size={12} />
+            <Icon name="close" size={14} />
           </button>
         </div>
       ))}

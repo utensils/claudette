@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Terminal as TerminalIcon } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import { useEnvElapsedSeconds } from "../../hooks/useEnvElapsedSeconds";
 import {
@@ -742,7 +742,7 @@ export function ChatInputArea({
         )}
         {composerMode === "shell" && (
           <div className={styles.inputModePrefix} aria-hidden="true">
-            <TerminalIcon size={13} />
+            <Icon name="terminal" size={14} />
             <span className={styles.inputModeBang}>!</span>
             <span>{t("shell_mode_label")}</span>
           </div>
@@ -791,7 +791,7 @@ export function ChatInputArea({
               title={t("add_files_connectors")}
               disabled={configDisabled}
             >
-              <Plus size={16} />
+              <Icon name="add" />
             </button>
             {attachMenuOpen && (
               <AttachMenu

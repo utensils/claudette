@@ -1,7 +1,6 @@
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
-import { ChevronRight, Undo2, Trash2, Plus, Minus, FilePenLine } from "lucide-react";
 import type {
   CommitEntry,
   DiffFile,
@@ -10,7 +9,7 @@ import type {
 } from "../../types/diff";
 import type { DiscardableLayer } from "./DiscardChangesConfirm";
 import { useAppStore, selectActiveSessionId } from "../../stores/useAppStore";
-import { Button } from "../ui";
+import { Button, Icon } from "../ui";
 import { changesBaseLabel, changesChurn, splitChangePath } from "./changesSummaryModel";
 import { MINUS } from "../../utils/format";
 import styles from "./ChangesPanel.module.css";
@@ -176,7 +175,7 @@ export function ChangesPanel({
             title={t("rs_open_in_editor")}
             aria-label={t("rs_open_in_editor")}
           >
-            <FilePenLine size={12} />
+            <Icon name="file-edit" size={14} />
           </button>
         )}
         {canStage && (
@@ -188,7 +187,7 @@ export function ChangesPanel({
             title={t("rs_stage")}
             aria-label={t("rs_stage")}
           >
-            <Plus size={12} />
+            <Icon name="add" size={14} />
           </button>
         )}
         {canUnstage && (
@@ -200,7 +199,7 @@ export function ChangesPanel({
             title={t("rs_unstage")}
             aria-label={t("rs_unstage")}
           >
-            <Minus size={12} />
+            <Icon name="remove" size={14} />
           </button>
         )}
         {canDiscard && (
@@ -213,9 +212,9 @@ export function ChangesPanel({
             aria-label={layer === "untracked" ? t("rs_delete") : t("rs_discard_changes")}
           >
             {layer === "untracked" ? (
-              <Trash2 size={12} />
+              <Icon name="delete" size={14} />
             ) : (
-              <Undo2 size={12} />
+              <Icon name="undo" size={14} />
             )}
           </button>
         )}
@@ -431,8 +430,8 @@ function FileGroup({
           className={styles.groupToggle}
           onClick={() => setCollapsed(!collapsed)}
         >
-          <ChevronRight
-            size={12}
+          <Icon name="chevron-right"
+            size={14}
             className={`${styles.groupChevron} ${!collapsed ? styles.groupChevronOpen : ""}`}
           />
           <span className={styles.groupLabel}>{label}</span>
@@ -449,7 +448,7 @@ function FileGroup({
                 title={t("rs_stage_all")}
                 aria-label={t("rs_stage_all")}
               >
-                <Plus size={12} />
+                <Icon name="add" size={14} />
               </button>
             )}
             {onUnstageAll && (
@@ -461,7 +460,7 @@ function FileGroup({
                 title={t("rs_unstage_all")}
                 aria-label={t("rs_unstage_all")}
               >
-                <Minus size={12} />
+                <Icon name="remove" size={14} />
               </button>
             )}
             {onDiscardAll && (
@@ -473,7 +472,7 @@ function FileGroup({
                 title={t("rs_discard_all")}
                 aria-label={t("rs_discard_all")}
               >
-                <Undo2 size={12} />
+                <Icon name="undo" size={14} />
               </button>
             )}
           </span>
@@ -529,8 +528,8 @@ function CommitGroup({
         className={styles.groupHeader}
         onClick={() => setCollapsed(!collapsed)}
       >
-        <ChevronRight
-          size={12}
+        <Icon name="chevron-right"
+          size={14}
           className={`${styles.groupChevron} ${!collapsed ? styles.groupChevronOpen : ""}`}
         />
         <span className={styles.groupLabel}>{t("rs_commits")}</span>
@@ -543,8 +542,8 @@ function CommitGroup({
               className={`${styles.commitRow} ${selectedCommitHash === commit.hash && expandedHashes[commit.hash] ? styles.commitRowActive : ""}`}
               onClick={() => toggleCommit(commit.hash)}
             >
-              <ChevronRight
-                size={10}
+              <Icon name="chevron-right"
+                size={14}
                 className={`${styles.commitChevron} ${expandedHashes[commit.hash] ? styles.groupChevronOpen : ""}`}
               />
               <span className={styles.commitHash}>{commit.short_hash}</span>
@@ -611,7 +610,7 @@ function CommitGroup({
                               title={t("rs_open_in_editor")}
                               aria-label={t("rs_open_in_editor")}
                             >
-                              <FilePenLine size={12} />
+                              <Icon name="file-edit" size={14} />
                             </button>
                           )}
                         </span>
