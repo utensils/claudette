@@ -8,6 +8,9 @@
 
 import type { AgentBackendConfig } from "../../services/tauri/agentBackends";
 import type { PinnedPrompt } from "../../services/tauri/pinnedPrompts";
+import type { AppCategory } from "../../types/apps";
+import type { IconName } from "../ui";
+import { appCategoryIconName } from "./appCategoryIcon";
 import {
   findModelInRegistry,
   findProviderQualifiedModel,
@@ -179,6 +182,23 @@ export function deriveNewChatOpeners({
   const openers: NewChatOpenerId[] = ["terminal", "file"];
   if (hasWorktree && hasEditorApp) openers.push("editor");
   return openers;
+}
+
+/** Glyph for a quick opener. The external-app opener is whatever app the
+ *  workspace prefers (an editor, Finder, a terminal, an IDE), so its glyph
+ *  follows that app's category: Finder gets `folder-open`, not `code`. */
+export function newChatOpenerIconName(
+  id: NewChatOpenerId,
+  editorCategory: AppCategory | null,
+): IconName {
+  switch (id) {
+    case "terminal":
+      return "terminal";
+    case "file":
+      return "search";
+    case "editor":
+      return editorCategory ? appCategoryIconName(editorCategory) : "code";
+  }
 }
 
 /** Pinned prompts that open their own chat, in the composer's merge order

@@ -9,6 +9,7 @@ import {
   preferredPrimaryApp,
   splitMenuApps,
 } from "../../utils/workspaceAppsMenu";
+import { appCategoryIconName } from "./appCategoryIcon";
 import styles from "./WorkspaceActions.module.css";
 
 interface WorkspaceActionsProps {
@@ -25,16 +26,7 @@ const SUBMENU_GRACE_MS = 140;
 // component to a local variable inside render, since it can't see that
 // the value is module-stable. Returning JSX here sidesteps that.
 function renderCategoryIcon(category: AppCategory) {
-  switch (category) {
-    case "editor":
-      return <Icon name="code" size={14} />;
-    case "file_manager":
-      return <Icon name="folder-open" size={14} />;
-    case "terminal":
-      return <Icon name="terminal" size={14} />;
-    case "ide":
-      return <Icon name="system" size={14} />;
-  }
+  return <Icon name={appCategoryIconName(category)} size={14} />;
 }
 
 export function AppIcon({ app }: { app: DetectedApp }) {

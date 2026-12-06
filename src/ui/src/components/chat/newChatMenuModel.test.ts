@@ -9,6 +9,7 @@ import {
   deriveNewChatAgents,
   deriveNewChatOpeners,
   matchesNewChatFilter,
+  newChatOpenerIconName,
   newChatPinnedPrompts,
   resolveNewChatDefaultModel,
 } from "./newChatMenuModel";
@@ -207,5 +208,20 @@ describe("matchesNewChatFilter", () => {
     expect(matchesNewChatFilter("cod", "Claude Code", "Opus")).toBe(true);
     expect(matchesNewChatFilter("OPUS", "Claude Code", "Opus 5.5")).toBe(true);
     expect(matchesNewChatFilter("gemini", "Claude Code", null)).toBe(false);
+  });
+});
+
+describe("newChatOpenerIconName", () => {
+  it("uses the terminal and search glyphs for the built-in openers", () => {
+    expect(newChatOpenerIconName("terminal", null)).toBe("terminal");
+    expect(newChatOpenerIconName("file", "editor")).toBe("search");
+  });
+
+  it("follows the preferred app's category, so Finder is a folder opener", () => {
+    expect(newChatOpenerIconName("editor", "file_manager")).toBe("folder-open");
+    expect(newChatOpenerIconName("editor", "editor")).toBe("code");
+    expect(newChatOpenerIconName("editor", "terminal")).toBe("terminal");
+    expect(newChatOpenerIconName("editor", "ide")).toBe("system");
+    expect(newChatOpenerIconName("editor", null)).toBe("code");
   });
 });
