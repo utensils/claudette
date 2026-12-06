@@ -1,6 +1,5 @@
 ---
-import { Image } from 'astro:assets';
-import mascot from '../assets/hero-mascot.png';
+import SiteMascot from './SiteMascot.astro';
 import PixelGlyph from './PixelGlyph.astro';
 
 // Illustrative workspace list for the hero mock; it shows the five states
@@ -32,13 +31,11 @@ const workspaces = [
   </div>
 
   <div class="hero-visual">
-    <Image
+    <SiteMascot
       class="hero-mascot"
-      src={mascot}
+      greet="load"
+      width={88}
       alt="The Claudette mascot, a coral pixel creature with a pink bow"
-      width={176}
-      height={176}
-      format="webp"
       loading="eager"
     />
     <div class="app-mock" role="img" aria-label="Claudette with five workspaces: two running, one needs you, one plan ready, one done">

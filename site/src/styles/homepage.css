@@ -166,6 +166,14 @@
 .g-idle i:nth-child(5) {
   background: var(--status-idle);
 }
+/* Crescent: the ring with its right column gone. Never moves. */
+.g-sleeping i:nth-child(1),
+.g-sleeping i:nth-child(2),
+.g-sleeping i:nth-child(4),
+.g-sleeping i:nth-child(7),
+.g-sleeping i:nth-child(8) {
+  background: var(--text-dim);
+}
 @media (prefers-reduced-motion: reduce) {
   .g-running i,
   .g-ask i { animation: none; }
@@ -219,11 +227,9 @@
 }
 .hero-mascot {
   position: absolute;
-  top: 0;
+  /* The SVG art drops the PNG's top padding (1024x820 vs 1024 square). */
+  top: 3px;
   right: 40px;
-  width: 88px;
-  height: 88px;
-  image-rendering: pixelated;
   z-index: 1;
 }
 .app-mock {
@@ -671,9 +677,7 @@
   justify-content: center;
 }
 .cta-mascot {
-  width: 96px;
-  height: 96px;
-  image-rendering: pixelated;
+  margin-bottom: 12px;
 }
 
 /* ---------- Footer ---------- */

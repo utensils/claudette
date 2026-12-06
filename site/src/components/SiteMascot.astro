@@ -1,0 +1,99 @@
+---
+/*
+ * The animated mascot, from the same SVGs the app ships (repo
+ * `assets/mascot/`). Each SVG animates itself and holds still under
+ * prefers-reduced-motion.
+ *
+ * - `pose`: the resting pose. `idle` blinks; `offline` sleeps (Zzz).
+ * - `greet`: wave hello (the app's needs-you pose, two waves), then settle
+ *   into the resting pose. `load` waves as the page opens; `view` waves the
+ *   first time the mascot scrolls into view (without JS it just rests).
+ *   Reduced motion skips the wave.
+ */
+import idleUrl from '../../../assets/mascot/mascot-idle.svg?url';
+import waveUrl from '../../../assets/mascot/mascot-needs-you.svg?url';
+import offlineUrl from '../../../assets/mascot/mascot-offline.svg?url';
+
+interface Props {
+  pose?: 'idle' | 'offline';
+  greet?: 'load' | 'view';
+  /** Rendered width in px; height follows the 1024×820 art. */
+  width: number;
+  alt?: string;
+  class?: string;
+  loading?: 'eager' | 'lazy';
+}
+
+const { pose = 'idle', greet, width, alt = '', class: className, loading = 'lazy' } = Astro.props;
+const height = Math.round((width * 820) / 1024);
+const restUrl = pose === 'offline' ? offlineUrl : idleUrl;
+---
+
+<span class:list={['site-mascot', className]} data-greet={greet} style={`--m-w:${width}px;--m-h:${height}px`}>
+  {greet && (
+    <img class="m-wave" src={waveUrl} alt="" aria-hidden="true" width={width} height={height} loading={loading} decoding="async" />
+  )}
+  <img class="m-rest" src={restUrl} alt={alt} width={width} height={height} loading={loading} decoding="async" />
+</span>
+
+<style>
+  .site-mascot {
+    display: inline-grid;
+    width: var(--m-w);
+    height: var(--m-h);
+    flex: none;
+  }
+  .site-mascot img {
+    grid-area: 1 / 1;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    /* Docs article styles frame images; the mascot is art, not a figure. */
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    max-width: none;
+  }
+  /* Two waves of the needs-you pose (1.12s each), then the resting pose. */
+  .site-mascot[data-greet='load'] .m-rest,
+  .site-mascot[data-greet='view'].is-greeting .m-rest {
+    visibility: hidden;
+    animation: m-show 0s 2.24s forwards;
+  }
+  .site-mascot[data-greet='load'] .m-wave,
+  .site-mascot[data-greet='view'].is-greeting .m-wave {
+    animation: m-hide 0s 2.24s forwards;
+  }
+  .site-mascot[data-greet='view']:not(.is-greeting) .m-wave {
+    visibility: hidden;
+  }
+  @keyframes m-show {
+    to { visibility: visible; }
+  }
+  @keyframes m-hide {
+    to { visibility: hidden; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .site-mascot .m-wave { visibility: hidden !important; animation: none !important; }
+    .site-mascot .m-rest { visibility: visible !important; animation: none !important; }
+  }
+</style>
+
+<script>
+  // Wave once, the first time a `view` mascot is mostly on screen.
+  const mascots = document.querySelectorAll<HTMLElement>('.site-mascot[data-greet="view"]');
+  if (mascots.length && 'IntersectionObserver' in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          entry.target.classList.add('is-greeting');
+          io.unobserve(entry.target);
+        }
+      },
+      { threshold: 0.6 },
+    );
+    mascots.forEach((m) => io.observe(m));
+  }
+</script>
