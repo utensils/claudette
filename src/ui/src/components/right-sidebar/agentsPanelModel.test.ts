@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TerminalTab } from "../../types/terminal";
+import enCommon from "../../locales/en/common.json";
 import {
   deriveAgentProcesses,
   formatElapsedSince,
   openAgentProcess,
   processElapsed,
+  shouldShowTaskList,
   subagentStatusState,
+  taskListIsEmpty,
+  type TaskListContents,
 } from "./agentsPanelModel";
 
 function tab(id: number, overrides: Partial<TerminalTab> = {}): TerminalTab {
@@ -111,5 +115,44 @@ describe("openAgentProcess", () => {
     openAgentProcess(store, "ws-1", 7);
     expect(store.setActiveTerminalTab).toHaveBeenCalledWith("ws-1", 7);
     expect(store.setTerminalPanelVisible).toHaveBeenCalledWith(true);
+  });
+});
+
+describe("shouldShowTaskList", () => {
+  function history(overrides: Partial<TaskListContents> = {}): TaskListContents {
+    return {
+      current: { tasks: [], completedCount: 0, totalCount: 0 },
+      sessions: [],
+      siblings: [],
+      subagents: [],
+      loading: false,
+      ...overrides,
+    };
+  }
+  const withTask = history({
+    current: {
+      tasks: [{ id: "t1", description: "Ship it", status: "in_progress", source: "todo" }],
+      completedCount: 0,
+      totalCount: 1,
+    },
+  });
+
+  it("names what the Agents tab lists in its empty line", () => {
+    expect(enCommon.tasks_none).toBe("No agents or processes yet");
+  });
+
+  it("shows the list (and its empty line) when there are no processes", () => {
+    expect(taskListIsEmpty(history())).toBe(true);
+    expect(shouldShowTaskList(0, history())).toBe(true);
+  });
+
+  it("hides an empty list under process rows so it can't claim nothing is running", () => {
+    expect(shouldShowTaskList(2, history())).toBe(false);
+  });
+
+  it("keeps the list under process rows when it has content or is loading", () => {
+    expect(taskListIsEmpty(withTask)).toBe(false);
+    expect(shouldShowTaskList(2, withTask)).toBe(true);
+    expect(shouldShowTaskList(2, history({ loading: true }))).toBe(true);
   });
 });

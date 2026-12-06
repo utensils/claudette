@@ -159,7 +159,7 @@
   "tasks_subagent_aria": "Sous-agent : {{label}}",
   "tasks_run_n": "Exécution {{sequence}}",
   "tasks_loading": "Chargement des tâches...",
-  "tasks_none": "Aucune tâche",
+  "tasks_none": "Aucun agent ni processus pour l'instant",
   "tasks_current_aria": "Tâches en cours",
   "tasks_current": "En cours",
   "tasks_sibling_aria": "Session voisine : {{name}}",

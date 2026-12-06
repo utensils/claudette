@@ -26,6 +26,7 @@ import {
   deriveNewChatAgents,
   deriveNewChatOpeners,
   matchesNewChatFilter,
+  newChatOpenerIconName,
   newChatPinnedPrompts,
   resolveNewChatDefaultModel,
   type NewChatAgentItem,
@@ -297,13 +298,7 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
               onClick={() => runOpener(id)}
             >
               <span className={styles.openerIcon} aria-hidden="true">
-                {id === "terminal" ? (
-                  <Icon name="terminal" />
-                ) : id === "file" ? (
-                  <Icon name="search" />
-                ) : (
-                  <Icon name="code" />
-                )}
+                <Icon name={newChatOpenerIconName(id, editorApp?.category ?? null)} />
               </span>
               <span className={styles.openerLabel}>{openerLabel(id)}</span>
             </button>

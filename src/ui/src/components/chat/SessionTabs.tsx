@@ -539,7 +539,11 @@ export function SessionTabs({ workspaceId }: Props) {
           e.currentTarget.focus();
           setNewChatMenuOpen((open) => !open);
         }}
-        {...tooltipAttributes(t("session_new"), "global.new-tab", keybindings, isMac, "bottom")}
+        // No tooltip while the menu is open: it would sit over the menu's
+        // search field (the menu itself names the action).
+        {...(newChatMenuOpen
+          ? {}
+          : tooltipAttributes(t("session_new"), "global.new-tab", keybindings, isMac, "bottom"))}
         aria-label={t("session_new")}
         aria-haspopup="menu"
         aria-expanded={newChatMenuOpen}

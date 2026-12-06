@@ -2,6 +2,7 @@ import type { TerminalTab } from "../../types/terminal";
 import type { AgentStatusState } from "../../utils/agentStatusState";
 import { isTerminalBackgroundTaskStatus } from "../../types/backgroundTaskStatus";
 import { formatElapsedCompact } from "../../utils/format";
+import type { WorkspaceTaskHistoryResult } from "../../hooks/useWorkspaceTaskHistory";
 
 /** Sub-agent run status (`SubagentRun.status` / `AgentDetails.status`) →
  *  the AgentStatus glyph. Unknown or missing statuses read as idle. */
@@ -99,4 +100,30 @@ export function openAgentProcess(
 ): void {
   store.setActiveTerminalTab(workspaceId, tabId);
   store.setTerminalPanelVisible(true);
+}
+
+/** The task-history fields the Agents tab's empty-state rule reads. */
+export type TaskListContents = Pick<
+  WorkspaceTaskHistoryResult,
+  "current" | "sessions" | "siblings" | "subagents" | "loading"
+>;
+
+/** Whether the task list has nothing to show (no current tasks, sub-agents,
+ *  sibling lanes or history). Mirrors TaskList's own empty rule. */
+export function taskListIsEmpty(history: TaskListContents): boolean {
+  return (
+    history.current.tasks.length === 0 &&
+    history.sessions.length === 0 &&
+    history.siblings.length === 0 &&
+    history.subagents.length === 0
+  );
+}
+
+/** The Agents tab renders the task list unless processes are listed above
+ *  it and the list would only say it is empty: its empty line ("No agents
+ *  or processes yet") would contradict the process rows. While loading it
+ *  stays, so the loading line still shows. */
+export function shouldShowTaskList(processCount: number, history: TaskListContents): boolean {
+  if (processCount === 0 || history.loading) return true;
+  return !taskListIsEmpty(history);
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { segmentedBand, stateLabel, segmentedColor } from "./segmentedMeterLogic";
+import { segmentedBand, stateLabel, segmentedColor, usageBarColor } from "./segmentedMeterLogic";
 
 describe("segmentedBand", () => {
   it("returns normal below 60%", () => {
@@ -46,8 +46,29 @@ describe("stateLabel", () => {
 
 describe("segmentedColor", () => {
   it("maps bands to the correct CSS variables", () => {
-    expect(segmentedColor("normal")).toBe("var(--accent-primary)");
+    expect(segmentedColor("normal")).toBe("var(--data-base)");
     expect(segmentedColor("warn")).toBe("var(--badge-ask)");
     expect(segmentedColor("critical")).toBe("var(--status-stopped)");
+  });
+});
+
+describe("segmentedColor accent budget", () => {
+  it("is neutral below the warn band and never coral at any level", () => {
+    for (const ratio of [0, 0.3, 0.56, 0.599]) {
+      expect(segmentedColor(segmentedBand(ratio))).toBe("var(--data-base)");
+    }
+    for (const ratio of [0, 0.56, 0.7, 0.9, 1.2]) {
+      expect(segmentedColor(segmentedBand(ratio))).not.toMatch(/accent-primary|accent-text/);
+    }
+  });
+});
+
+describe("usageBarColor", () => {
+  it("reads neutral at 56% and warns only near the limit", () => {
+    expect(usageBarColor(0)).toBe("var(--data-base)");
+    expect(usageBarColor(0.56)).toBe("var(--data-base)");
+    expect(usageBarColor(0.6)).toBe("var(--badge-ask)");
+    expect(usageBarColor(0.85)).toBe("var(--status-stopped)");
+    expect(usageBarColor(1)).toBe("var(--status-stopped)");
   });
 });

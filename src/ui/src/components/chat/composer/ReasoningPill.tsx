@@ -199,7 +199,7 @@ export function ReasoningPill({ sessionId, disabled }: ReasoningPillProps) {
                     className={styles.effortDot}
                     style={{
                       background: level.id === normalizedEffort
-                        ? "var(--accent-text)"
+                        ? "var(--text-primary)"
                         : "var(--text-dim)",
                     }}
                   />

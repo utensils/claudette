@@ -8,6 +8,7 @@ import {
   deriveAgentProcesses,
   openAgentProcess,
   processElapsed,
+  shouldShowTaskList,
   type AgentProcessRow,
 } from "./agentsPanelModel";
 import styles from "./AgentsPanel.module.css";
@@ -36,7 +37,9 @@ export function AgentsPanel({ workspaceId, taskHistory }: AgentsPanelProps) {
       {processes.length > 0 && (
         <ProcessesSection workspaceId={workspaceId} processes={processes} />
       )}
-      <TaskList taskHistory={taskHistory} />
+      {shouldShowTaskList(processes.length, taskHistory) && (
+        <TaskList taskHistory={taskHistory} />
+      )}
     </div>
   );
 }
