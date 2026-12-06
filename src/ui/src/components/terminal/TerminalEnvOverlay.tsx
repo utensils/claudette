@@ -17,7 +17,6 @@
  * mount it unconditionally.
  */
 import { useTranslation } from "react-i18next";
-import { LoaderCircle } from "lucide-react";
 import { useEnvElapsedSeconds } from "../../hooks/useEnvElapsedSeconds";
 import styles from "./TerminalPanel.module.css";
 
@@ -57,7 +56,6 @@ export function TerminalEnvOverlay({ workspaceId }: TerminalEnvOverlayProps) {
       );
   return (
     <div className={styles.envOverlay} role="status" aria-live="polite">
-      <LoaderCircle className={styles.envOverlaySpinner} size={14} />
       <span>{message}</span>
     </div>
   );

@@ -1,28 +1,4 @@
-import type { LucideIcon } from "lucide-react";
-import {
-  BadgeDollarSign,
-  PanelLeft,
-  Terminal,
-  GitCompare,
-  Brain,
-  BookOpen,
-  Zap,
-  Square,
-  RotateCcw,
-  Palette,
-  Plus,
-  Layers,
-  Settings,
-  Wrench,
-  FolderPlus,
-  Globe,
-  Gauge,
-  Sparkles,
-  ZoomIn,
-  ZoomOut,
-  FolderOpen,
-  File,
-} from "lucide-react";
+import type { IconName } from "../ui";
 import i18n from "../../i18n";
 import type { ThemeDefinition } from "../../types/theme";
 import { getHotkeyLabel } from "../../hotkeys/display";
@@ -47,7 +23,7 @@ export interface Command {
   name: string;
   description?: string;
   category: CommandCategory;
-  icon: LucideIcon;
+  icon: IconName;
   shortcut?: string;
   keywords?: string[];
   execute: () => void;
@@ -175,7 +151,7 @@ export function buildThemeCommands(
     name: theme.name,
     description: theme.author ? i18n.t("palette_theme_by_author", { author: theme.author }) : theme.description,
     category: "theme" as const,
-    icon: Palette,
+    icon: "theme",
     keywords: ["theme", "color", "appearance", ...theme.name.toLowerCase().split(/\s+/)],
     execute: () => { applyThemeById(theme.id); close(); },
   }));
@@ -194,7 +170,7 @@ export function buildModelCommands(
     name: `${m.providerLabel ? `${m.providerLabel} / ` : ""}${m.label}${m.id === selectedModel && (m.providerId ?? "anthropic") === selectedProvider ? " ✓" : ""}`,
     description: m.extraUsage ? i18n.t("palette_extra_usage") : undefined,
     category: "agent" as const,
-    icon: m.extraUsage ? BadgeDollarSign : Sparkles,
+    icon: m.extraUsage ? "cost" : "generate",
     keywords: ["model", ...m.label.toLowerCase().split(/\s+/)],
     execute: () => { onSelect(m.id, m.providerId ?? "anthropic"); close(); },
   }));
@@ -220,7 +196,7 @@ export function buildEffortCommands(
       name: `${level.label}${level.id === selectedEffort ? " ✓" : ""}`,
       description: `${effortLabel}: ${level.label}`,
       category: "agent" as const,
-      icon: Gauge,
+      icon: "usage",
       keywords: [
         effortLabel.toLowerCase(),
         setEffortLabel.toLowerCase(),
@@ -251,7 +227,7 @@ export function buildEffortCommands(
     name: `${l.label}${l.id === currentEffort ? " ✓" : ""}`,
     description: l.description,
     category: "agent" as const,
-    icon: Gauge,
+    icon: "usage",
     keywords: ["effort", "reasoning", l.label.toLowerCase()],
     execute: () => { onSelect(l.id); close(); },
   }));
@@ -278,7 +254,7 @@ export function buildFileCommands(
         name,
         description: dir || undefined,
         category: "navigation" as const,
-        icon: File,
+        icon: "file",
         keywords: f.path.split("/").filter(Boolean),
         execute: () => { openFile(f.path); close(); },
       };
@@ -296,7 +272,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     id: "toggle-sidebar",
     name: i18n.t("palette_cmd_toggle_sidebar"),
     category: "ui",
-    icon: PanelLeft,
+    icon: "sidebar",
     shortcut: shortcut("global.toggle-sidebar"),
     keywords: ["panel", "left", "hide", "show"],
     execute: () => { ctx.toggleSidebar(); ctx.close(); },
@@ -305,7 +281,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     id: "toggle-terminal",
     name: i18n.t("palette_cmd_toggle_terminal"),
     category: "ui",
-    icon: Terminal,
+    icon: "terminal",
     shortcut: shortcut("global.toggle-terminal-panel"),
     keywords: ["shell", "console", "pty"],
     execute: () => { ctx.toggleTerminalPanel(); ctx.close(); },
@@ -314,7 +290,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     id: "toggle-changes",
     name: i18n.t("palette_cmd_toggle_changes"),
     category: "ui",
-    icon: GitCompare,
+    icon: "compare",
     shortcut: shortcut("global.toggle-right-sidebar"),
     keywords: ["diff", "files", "right sidebar"],
     execute: () => { ctx.toggleRightSidebar(); ctx.close(); },
@@ -324,7 +300,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     name: i18n.t("palette_cmd_zoom_in"),
     description: i18n.t("palette_cmd_zoom_in_desc"),
     category: "ui",
-    icon: ZoomIn,
+    icon: "zoom-in",
     shortcut: shortcut("global.increase-ui-font"),
     keywords: ["zoom", "larger", "bigger", "font", "size"],
     execute: () => { ctx.zoomIn(); ctx.close(); },
@@ -334,7 +310,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     name: i18n.t("palette_cmd_zoom_out"),
     description: i18n.t("palette_cmd_zoom_out_desc"),
     category: "ui",
-    icon: ZoomOut,
+    icon: "zoom-out",
     shortcut: shortcut("global.decrease-ui-font"),
     keywords: ["zoom", "smaller", "font", "size"],
     execute: () => { ctx.zoomOut(); ctx.close(); },
@@ -344,7 +320,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     name: i18n.t("palette_cmd_reset_zoom"),
     description: i18n.t("palette_cmd_reset_zoom_desc"),
     category: "ui",
-    icon: ZoomIn,
+    icon: "zoom-in",
     keywords: ["zoom", "reset", "actual", "default", "font", "size"],
     execute: () => { ctx.resetZoom(); ctx.close(); },
   });
@@ -353,7 +329,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     name: i18n.t("palette_cmd_terminal_zoom_in"),
     description: i18n.t("palette_cmd_terminal_zoom_in_desc"),
     category: "ui",
-    icon: ZoomIn,
+    icon: "zoom-in",
     shortcut: shortcut("global.increase-terminal-font"),
     keywords: ["terminal", "zoom", "larger", "bigger", "font", "size"],
     execute: () => { ctx.terminalZoomIn(); ctx.close(); },
@@ -363,7 +339,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     name: i18n.t("palette_cmd_terminal_zoom_out"),
     description: i18n.t("palette_cmd_terminal_zoom_out_desc"),
     category: "ui",
-    icon: ZoomOut,
+    icon: "zoom-out",
     shortcut: shortcut("global.decrease-terminal-font"),
     keywords: ["terminal", "zoom", "smaller", "font", "size"],
     execute: () => { ctx.terminalZoomOut(); ctx.close(); },
@@ -373,7 +349,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     name: i18n.t("palette_cmd_terminal_reset_zoom"),
     description: i18n.t("palette_cmd_terminal_reset_zoom_desc"),
     category: "ui",
-    icon: RotateCcw,
+    icon: "reset",
     keywords: ["terminal", "zoom", "reset", "actual", "default", "font", "size"],
     execute: () => { ctx.resetTerminalZoom(); ctx.close(); },
   });
@@ -390,7 +366,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
         id: "toggle-thinking",
         name: ctx.thinkingEnabled ? i18n.t("palette_cmd_disable_thinking") : i18n.t("palette_cmd_enable_thinking"),
         category: "agent",
-        icon: Brain,
+        icon: "thinking",
         keywords: ["think", "reasoning", "extended"],
         execute: () => {
           const next = !ctx.thinkingEnabled;
@@ -404,7 +380,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       id: "toggle-plan",
       name: ctx.planMode ? i18n.t("palette_cmd_disable_plan") : i18n.t("palette_cmd_enable_plan"),
       category: "agent",
-      icon: BookOpen,
+      icon: "docs",
       shortcut: shortcut("global.toggle-plan-mode"),
       keywords: ["planning", "architect"],
       execute: () => {
@@ -419,7 +395,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
         id: "toggle-fast",
         name: ctx.fastMode ? i18n.t("palette_cmd_disable_fast") : i18n.t("palette_cmd_enable_fast"),
         category: "agent",
-        icon: Zap,
+        icon: "fast",
         keywords: ["speed", "quick"],
         execute: () => {
           const next = !ctx.fastMode;
@@ -434,7 +410,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       name: i18n.t("palette_cmd_change_model"),
       description: i18n.t("palette_cmd_currently", { value: ctx.selectedModel }),
       category: "agent",
-      icon: Sparkles,
+      icon: "generate",
       keywords: ["model", "opus", "sonnet", "haiku", "switch"],
       execute: () => { ctx.enterModelMode(); },
     });
@@ -444,7 +420,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
         name: i18n.t("palette_cmd_set_effort"),
         description: i18n.t("palette_cmd_currently", { value: ctx.effortLevel }),
         category: "agent",
-        icon: Gauge,
+        icon: "usage",
         keywords: ["effort", "reasoning", "depth", "budget"],
         execute: () => { ctx.enterEffortMode(); },
       });
@@ -454,7 +430,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       name: i18n.t("palette_cmd_stop_agent"),
       description: i18n.t("palette_cmd_stop_agent_desc"),
       category: "agent",
-      icon: Square,
+      icon: "stop",
       keywords: ["kill", "cancel", "abort"],
       execute: () => {
         // Stop is per-session — the backend ProcessExited event flips this
@@ -470,7 +446,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       name: i18n.t("palette_cmd_reset_session"),
       description: i18n.t("palette_cmd_reset_session_desc"),
       category: "agent",
-      icon: RotateCcw,
+      icon: "reset",
       keywords: ["restart", "new", "clear"],
       execute: () => {
         ctx.resetAgentSession(sessId);
@@ -488,7 +464,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     name: i18n.t("palette_cmd_change_theme"),
     description: i18n.t("palette_cmd_themes_available", { count: ctx.themes.length }),
     category: "theme",
-    icon: Palette,
+    icon: "theme",
     keywords: ["theme", "color", "appearance", "dark", "light"],
     execute: () => { ctx.enterThemeMode(); },
   });
@@ -501,7 +477,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       name: i18n.t("palette_cmd_create_workspace"),
       description: i18n.t("palette_cmd_create_workspace_desc"),
       category: "workspace",
-      icon: Plus,
+      icon: "add",
       keywords: ["new", "add", "worktree"],
       execute: () => { ctx.createWorkspace(repoId); ctx.close(); },
     });
@@ -514,7 +490,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       name: i18n.t("palette_cmd_open_file"),
       description: i18n.t("palette_cmd_open_file_desc"),
       category: "navigation",
-      icon: FolderOpen,
+      icon: "folder-open",
       shortcut: shortcut("global.open-command-palette-file-mode"),
       keywords: ["file", "open", "browse", "search", "viewer", "editor"],
       execute: () => { ctx.enterFileMode(); },
@@ -524,7 +500,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     id: "switch-workspace",
     name: i18n.t("palette_cmd_switch_workspace"),
     category: "navigation",
-    icon: Layers,
+    icon: "layers",
     shortcut: shortcut("global.toggle-fuzzy-finder"),
     keywords: ["find", "search", "fuzzy"],
     execute: () => { ctx.close(); ctx.toggleFuzzyFinder(); },
@@ -535,7 +511,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     id: "open-settings",
     name: i18n.t("palette_cmd_open_settings"),
     category: "settings",
-    icon: Settings,
+    icon: "settings",
     shortcut: shortcut("global.open-settings"),
     keywords: ["preferences", "config", "options"],
     execute: () => { ctx.openSettings(); ctx.close(); },
@@ -544,7 +520,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     id: "open-usage",
     name: i18n.t("palette_cmd_open_usage"),
     category: "settings",
-    icon: Gauge,
+    icon: "usage",
     keywords: ["usage", "limits", "quota", "plan", "codex", "antigravity", "claude"],
     execute: () => { ctx.openModal("usage"); ctx.close(); },
   });
@@ -553,7 +529,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       id: "repo-settings",
       name: i18n.t("palette_cmd_repo_settings"),
       category: "settings",
-      icon: Wrench,
+      icon: "tools",
       keywords: ["repo", "project", "config"],
       execute: () => { ctx.openSettings(`repo:${ctx.currentRepoId}`); ctx.close(); },
     });
@@ -562,7 +538,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     id: "add-repository",
     name: i18n.t("palette_cmd_add_repository"),
     category: "settings",
-    icon: FolderPlus,
+    icon: "folder-new",
     keywords: ["repo", "project", "import"],
     execute: () => { ctx.openModal("addRepo"); ctx.close(); },
   });
@@ -570,7 +546,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     id: "add-remote",
     name: i18n.t("palette_cmd_add_remote"),
     category: "settings",
-    icon: Globe,
+    icon: "web",
     keywords: ["server", "remote", "connect"],
     execute: () => { ctx.openModal("addRemote"); ctx.close(); },
   });

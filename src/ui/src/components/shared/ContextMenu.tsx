@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRight } from "lucide-react";
+import { Icon } from "../ui";
 
 import { useAppStore } from "../../stores/useAppStore";
 import { viewportLayoutSize, viewportToFixed } from "../../utils/zoom";
@@ -308,10 +308,10 @@ export function ContextMenu({
           >
             {item.icon ? <span className={styles.icon}>{item.icon}</span> : null}
             <span className={styles.label}>{item.label}</span>
-            <ChevronRight
-              size={12}
+            <Icon
+              name="chevron-right"
+              size={14}
               className={styles.submenuChevron}
-              aria-hidden="true"
             />
           </button>
         );

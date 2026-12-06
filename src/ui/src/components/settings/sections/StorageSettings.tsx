@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  AlertTriangle,
-  ChevronDown,
-  ChevronRight,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
 import { useAppStore } from "../../../stores/useAppStore";
 import { RepoIcon } from "../../shared/RepoIcon";
 import { formatBytes } from "../../../utils/formatBytes";
@@ -23,6 +16,7 @@ import { useOrphanBulkPurge } from "./useOrphanBulkPurge";
 import { SettingRow } from "../SettingRow";
 import { defaultOf, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
+import { Icon } from "../../ui";
 
 // Mirrors src/snapshot.rs DEFAULT_CHECKPOINT_RETENTION_COUNT and bounds.
 // Out-of-range values are silently clamped by the backend reader; we
@@ -325,7 +319,7 @@ export function StorageSettings() {
             disabled={loading}
             title={t("storage_rescan_tooltip")}
           >
-            <RefreshCw size={12} />
+            <Icon name="refresh" size={14} />
             {loading ? t("storage_rescanning") : t("storage_rescan")}
           </button>
           {totalOrphanedCount > 0 && (
@@ -337,7 +331,7 @@ export function StorageSettings() {
               }
               title={t("storage_delete_all_orphans_tooltip")}
             >
-              <Trash2 size={12} />
+              <Icon name="delete" size={14} />
               {t(
                 totalOrphanedCount === 1
                   ? "storage_delete_all_orphans_button_singular"
@@ -494,7 +488,7 @@ export function StorageSettings() {
                 onClick={() => startConfirmedPurge(confirmPaths)}
                 disabled={bulkProgress !== null}
               >
-                <Trash2 size={12} />
+                <Icon name="delete" size={14} />
                 {bulkProgress
                   ? t("storage_orphaned_deleting")
                   : confirmPaths.length === 1
@@ -550,9 +544,9 @@ function RepoCard({
         >
           {hasDetails ? (
             expanded ? (
-              <ChevronDown size={14} />
+              <Icon name="chevron-down" size={14} />
             ) : (
-              <ChevronRight size={14} />
+              <Icon name="chevron-right" size={14} />
             )
           ) : (
             <span className={styles.storageCardChevronSpacer} />
@@ -561,11 +555,7 @@ function RepoCard({
         <div className={styles.storageCardMain}>
           <div className={styles.storageCardTitle}>
             {isUnknown ? (
-              <AlertTriangle
-                size={14}
-                className={styles.storageUnknownIcon}
-                aria-hidden
-              />
+              <Icon name="warning" size={14} className={styles.storageUnknownIcon} aria-hidden />
             ) : (
               card.repo?.icon && (
                 <RepoIcon
@@ -600,7 +590,7 @@ function RepoCard({
               onClick={onPurgeAllOrphansForRepo}
               title={t("storage_delete_orphans_tooltip")}
             >
-              <Trash2 size={12} />
+              <Icon name="delete" size={14} />
               {t(
                 card.orphans.length === 1
                   ? "storage_delete_orphans_button_singular"
@@ -669,7 +659,7 @@ function RepoCard({
                   onClick={() => onPurgeOrphan(o.path)}
                   title={t("storage_orphaned_delete")}
                 >
-                  <Trash2 size={12} />
+                  <Icon name="delete" size={14} />
                 </button>
               </div>
             );

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Trash2 } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   discoverWorktrees,
@@ -13,6 +12,7 @@ import { formatBytes } from "../../utils/formatBytes";
 import { Modal } from "./Modal";
 import shared from "./shared.module.css";
 import styles from "./ImportWorktreesModal.module.css";
+import { Icon } from "../ui";
 
 const NAME_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
 
@@ -217,7 +217,7 @@ export function ImportWorktreesModal() {
                 disabled={isPurging}
                 onClick={() => setConfirmPath(row.path)}
               >
-                <Trash2 size={14} />
+                <Icon name="delete" size={14} />
               </button>
             </div>
           );

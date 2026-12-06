@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { Play, RefreshCw, Trash2 } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
@@ -9,6 +8,7 @@ import {
   type ScheduledTask,
 } from "../../../services/tauri";
 import styles from "../Settings.module.css";
+import { Icon } from "../../ui";
 
 function formatFireTime(value: string | null, t: TFunction<"settings">): string {
   if (!value) return t("automation_not_scheduled");
@@ -125,7 +125,7 @@ export function AutomationSettings() {
       <div className={styles.sectionHeader}>
         <h2 className={styles.sectionTitle}>{t("automation_title")}</h2>
         <button className={styles.iconBtn} onClick={refresh} disabled={loading}>
-          <RefreshCw size={14} />
+          <Icon name="refresh" size={14} />
           {t("automation_refresh")}
         </button>
       </div>
@@ -158,7 +158,7 @@ export function AutomationSettings() {
                   onClick={() => runNow(task.id)}
                   disabled={busyId === task.id}
                 >
-                  <Play size={14} />
+                  <Icon name="play" size={14} />
                 </button>
                 <button
                   className={styles.iconBtn}
@@ -167,7 +167,7 @@ export function AutomationSettings() {
                   onClick={() => deleteTask(task.id)}
                   disabled={busyId === task.id}
                 >
-                  <Trash2 size={14} />
+                  <Icon name="delete" size={14} />
                 </button>
               </div>
             </div>

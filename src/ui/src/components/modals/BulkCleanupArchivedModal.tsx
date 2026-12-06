@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, GitBranch, MinusCircle, X } from "lucide-react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useAppStore } from "../../stores/useAppStore";
 import {
@@ -11,6 +10,7 @@ import {
   type BulkCleanupProgress,
 } from "../../services/tauri";
 import { RepoIcon } from "../shared/RepoIcon";
+import { Icon } from "../ui";
 import { formatBytes } from "../../utils/formatBytes";
 import type { Repository, Workspace } from "../../types";
 import { Modal } from "./Modal";
@@ -792,34 +792,39 @@ export function BulkCleanupArchivedModal() {
                 // name / branch / age toggles the checkbox (matches the
                 // pre-multirepo UX). Running rows can't be toggled, and
                 // the status icon takes the click target slot — render
-                // a non-label <div> in that case so the spinner /
-                // check / X / dash isn't bound to a no-op input.
+                // a non-label <div> in that case so the pending
+                // dots / check / X / dash isn't bound to a no-op input.
                 const rowInner = (
                   <>
                     {renderingRun ? (
                       <span className={styles.rowStatus}>
                         {rowProgress?.status === "deleted" ? (
-                          <Check
-                            size={12}
+                          <Icon
+                            name="check"
+                            size={14}
                             className={styles.rowStatusDeleted}
-                            aria-label={t("bulk_cleanup_row_deleted")}
+                            label={t("bulk_cleanup_row_deleted")}
                           />
                         ) : rowProgress?.status === "failed" ? (
-                          <X
-                            size={12}
+                          <Icon
+                            name="close"
+                            size={14}
                             className={styles.rowStatusFailed}
-                            aria-label={t("bulk_cleanup_row_failed")}
+                            label={t("bulk_cleanup_row_failed")}
                           />
                         ) : rowProgress?.status === "cancelled" ? (
-                          <MinusCircle
-                            size={12}
+                          <Icon
+                            name="remove"
+                            size={14}
                             className={styles.rowStatusCancelled}
-                            aria-label={t("bulk_cleanup_row_cancelled")}
+                            label={t("bulk_cleanup_row_cancelled")}
                           />
                         ) : (
-                          <span
-                            className={styles.spinner}
-                            aria-label={t("bulk_cleanup_row_pending")}
+                          <Icon
+                            name="ci-running"
+                            size={14}
+                            className={styles.rowStatusPending}
+                            label={t("bulk_cleanup_row_pending")}
                           />
                         )}
                       </span>
@@ -838,7 +843,7 @@ export function BulkCleanupArchivedModal() {
                     <span className={styles.rowBranch}>
                       {ws.branch_name && (
                         <>
-                          <GitBranch size={11} aria-hidden="true" />
+                          <Icon name="branch" size={14} />
                           {ws.branch_name}
                         </>
                       )}

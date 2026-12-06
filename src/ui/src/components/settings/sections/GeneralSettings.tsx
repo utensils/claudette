@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getVersion } from "@tauri-apps/api/app";
 import { useTranslation } from "react-i18next";
@@ -15,6 +14,7 @@ import i18n, { isSupportedLanguage } from "../../../i18n";
 import { SettingGroup, SettingRow, SettingToggle } from "../SettingRow";
 import { defaultBool, defaultOf, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
+import { Icon } from "../../ui";
 
 type TrayIconStyle = "auto" | "light" | "dark" | "color";
 
@@ -310,7 +310,7 @@ export function GeneralSettings() {
                 }}
                 title={tCommon("browse")}
               >
-                <FolderOpen size={14} />
+                <Icon name="folder-open" size={14} />
               </button>
             )}
           </div>

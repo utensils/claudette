@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronUp, X } from "lucide-react";
 import type { ISearchOptions, SearchAddon } from "@xterm/addon-search";
 import { getTerminalSearchDecorations } from "../../utils/theme";
 import styles from "./TerminalSearchBar.module.css";
+import { Icon } from "../ui";
 
 // Read the latest theme tokens on every call. `getComputedStyle` is cheap
 // (no layout flush) and this runs at human typing cadence — switching
@@ -171,7 +171,7 @@ export function TerminalSearchBar({
         aria-label={t("chat_search_prev")}
         title={t("chat_search_prev_title")}
       >
-        <ChevronUp size={14} />
+        <Icon name="chevron-up" size={14} />
       </button>
       <button
         type="button"
@@ -181,7 +181,7 @@ export function TerminalSearchBar({
         aria-label={t("chat_search_next")}
         title={t("chat_search_next_title")}
       >
-        <ChevronDown size={14} />
+        <Icon name="chevron-down" size={14} />
       </button>
       <button
         type="button"
@@ -190,7 +190,7 @@ export function TerminalSearchBar({
         aria-label={t("chat_search_close")}
         title={t("chat_search_close_title")}
       >
-        <X size={14} />
+        <Icon name="close" size={14} />
       </button>
     </div>
   );

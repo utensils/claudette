@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
-import { Keyboard, ExternalLink, FileText, Bug } from "lucide-react";
 import { useAppStore } from "../../../stores/useAppStore";
 import { openUrl } from "../../../services/tauri";
 import {
@@ -11,6 +10,7 @@ import {
   releaseTagFor,
 } from "../../../helpUrls";
 import styles from "../Settings.module.css";
+import { Icon } from "../../ui";
 
 export function HelpSettings() {
   const { t } = useTranslation("settings");
@@ -45,7 +45,7 @@ export function HelpSettings() {
             onClick={openChangelog}
             disabled={!appVersion}
           >
-            <ExternalLink size={14} />
+            <Icon name="open-external" size={14} />
             {t("help_view_changelog")}
           </button>
         </div>
@@ -63,7 +63,7 @@ export function HelpSettings() {
             className={styles.iconBtn}
             onClick={() => openModal("keyboard-shortcuts")}
           >
-            <Keyboard size={14} />
+            <Icon name="keyboard" size={14} />
             {t("help_shortcuts_button")}
           </button>
         </div>
@@ -81,7 +81,7 @@ export function HelpSettings() {
             className={styles.iconBtn}
             onClick={() => void openUrl(HELP_DOCS_URL).catch(() => {})}
           >
-            <FileText size={14} />
+            <Icon name="file-text" size={14} />
             {t("help_docs_button")}
           </button>
         </div>
@@ -99,7 +99,7 @@ export function HelpSettings() {
             className={styles.iconBtn}
             onClick={() => void openUrl(HELP_ISSUES_URL).catch(() => {})}
           >
-            <Bug size={14} />
+            <Icon name="report-bug" size={14} />
             {t("help_issues_button")}
           </button>
         </div>

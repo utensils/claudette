@@ -1,6 +1,5 @@
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Plus, Search as SearchIcon, X } from "lucide-react";
 import type { AgentBackendConfig } from "../../services/tauri";
 import {
   addCustomModels,
@@ -11,6 +10,7 @@ import {
   setModelsSelected,
 } from "./backendModelSelection";
 import styles from "./BackendModelList.module.css";
+import { Icon } from "../ui";
 
 /**
  * The model checklist of a backend card: every model the endpoint reports,
@@ -92,7 +92,7 @@ export function BackendModelList({
       <div className={styles.box}>
         {rows.length > 0 && (
           <div className={styles.toolbar}>
-            <SearchIcon size={14} className={styles.searchIcon} aria-hidden />
+            <Icon name="search" size={14} className={styles.searchIcon} aria-hidden />
             <input
               type="search"
               className={styles.search}
@@ -147,7 +147,7 @@ export function BackendModelList({
                     onChange={(e) => setSelected([row.id], e.target.checked)}
                   />
                   <span className={styles.checkBox} aria-hidden>
-                    <Check size={12} strokeWidth={3} />
+                    <Icon name="check" size={14} />
                   </span>
                   <span className={styles.name}>{row.label}</span>
                   {row.isDefault && (
@@ -174,7 +174,7 @@ export function BackendModelList({
                     title={t("models_backend_list_remove", { id: row.id })}
                     onClick={() => onChange(removeCustomModel(backend, row.id))}
                   >
-                    <X size={14} aria-hidden />
+                    <Icon name="close" size={14} aria-hidden />
                   </button>
                 )}
               </li>
@@ -234,7 +234,7 @@ export function BackendModelList({
                 className={styles.addBtn}
                 onClick={() => setAdding(true)}
               >
-                <Plus size={14} aria-hidden />
+                <Icon name="add" size={14} aria-hidden />
                 {t("models_backend_list_add")}
               </button>
               <span className={styles.footerHint}>
