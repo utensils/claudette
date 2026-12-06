@@ -6,7 +6,7 @@ description: Track Claude Code consumption against your plan and inspect Claudet
 Claudette surfaces three related but distinct views:
 
 1. **Composer usage meter** — small battery indicator next to the mic button in every chat composer. It shows the active session's provider: Claude subscription quotas, Codex or Antigravity plan quotas, or Claudette's per-turn token records.
-2. **Usage panel** — every provider's subscription limits in one place, independent of the open chat. Open it from the gauge button in the sidebar footer, the command palette (**Open Usage**), or the `/usage` slash command.
+2. **Usage panel** — every provider's subscription limits in one place, independent of the open chat. Open it from the gauge button in the sidebar footer, the command palette (**Open Usage**), or the `/usage` slash command. The dashboard's **Plan usage left** card and the bars beside the footer's gauge button summarize the same data.
 3. **Claudette metrics** — local activity (workspaces, sessions, commits, slash commands). Computed from Claudette's database; never sent off-machine.
 
 ## Composer usage meter
@@ -33,7 +33,15 @@ The Usage panel lists a card per provider you use:
 | Codex | Codex is enabled in **Settings > Models** | Plan, 5-hour session and weekly windows, credits | A short-lived `codex app-server` reads `account/rateLimits/read`; re-read when the panel opens if the last read is over 5 min old |
 | Antigravity | Antigravity is enabled in **Settings > Models** | Quota windows and resets | `agy -p /usage --output-format json`, cached 5 min |
 
-**Refresh** at the top of the panel re-reads Codex and Antigravity immediately; Claude data still honours its 5-minute cache. The panel never polls: Codex and Antigravity are only queried when you open it or press **Refresh**, because each read starts their CLI.
+**Refresh** at the top of the panel re-reads Codex and Antigravity immediately; Claude data still honours its 5-minute cache. The panel never polls: Codex and Antigravity are only queried when you open it, open the dashboard (which shows the same data in its **Plan usage left** card), or press **Refresh**, because each read starts their CLI.
+
+### Plan usage left on the dashboard
+
+The dashboard shows a **Plan usage left** card under the key numbers, with a cell for each provider the Usage panel would list. Each cell leads with the window you'll hit first (for example "18% left · Current week (Opus)") and lists every window below it as a bar of what's left. Bars turn amber at 40% left or less and red at 15% or less. Claude's extra usage and any Codex or Antigravity note appear at the bottom of their cell. A reading over an hour old shows its age in amber.
+
+The card reads usage the same way the panel does: when the dashboard opens, honouring the same 5-minute caches, and never on a timer. **Refresh** on the card re-reads Codex and Antigravity; **Open usage** opens the full panel.
+
+Beside the gauge button in the sidebar footer, a small bar per provider shows its tightest window from the last reading. Hover it for the figures. These bars never read usage themselves; they update when the dashboard card or the Usage panel does.
 
 The Claude card needs a Pro or Max plan with standard login. Env-var auth tokens like `CLAUDE_CODE_OAUTH_TOKEN` lack the OAuth scopes the usage API needs. When the Claude Code credentials are missing or expired, the card shows the same sign-in flow as **Settings > Models**. To read usage, Claudette reads the Claude Code OAuth tokens from the keychain / `.credentials.json` and calls the usage API that the Claude Code CLI uses. Claudette never refreshes or rewrites those tokens, so it can't sign the `claude` CLI out; if the stored access token has expired, the card says so and updates after your next Claude Code turn renews it. This endpoint is not part of Anthropic's documented public API; see [Anthropic's Consumer Terms](https://www.anthropic.com/legal/consumer-terms).
 
