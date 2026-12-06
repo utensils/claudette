@@ -6,18 +6,13 @@ import { useSessionUsagePoller } from "../../../hooks/useSessionUsagePoller";
 import type { UsageBucket } from "../../../types/usage";
 import { resolveSessionBackend } from "../resolveSessionBackend";
 import { resolveIndicatorMode } from "./usageIndicatorMode";
+import { usageBarColor } from "./meterBands";
 import { UsagePopover } from "./UsagePopover";
 import styles from "./UsageIndicator.module.css";
 
 interface UsageIndicatorProps {
   workspaceId: string | null;
   sessionId: string | null;
-}
-
-function barColor(pct: number): string {
-  if (pct >= 0.85) return "var(--status-stopped)";
-  if (pct >= 0.6) return "var(--context-meter-warn)";
-  return "var(--accent-primary)";
 }
 
 /** Pick the bucket the compact indicator should surface. Bounded
@@ -109,11 +104,10 @@ export function UsageIndicator({ workspaceId, sessionId }: UsageIndicatorProps) 
   // the meter silently disappears on every first turn.
   const bucket = pickIndicatorBucket(snapshot.buckets);
   const pct = bucket?.is_bounded ? Math.min(bucket.utilization, 1.0) : 0;
-  const color = bucket ? barColor(pct) : "var(--accent-primary)";
   const fillStyle = bucket?.is_bounded
-    ? { height: `${pct * 100}%`, background: color }
+    ? { height: `${pct * 100}%`, background: usageBarColor(pct) }
     : bucket
-      ? { height: "100%", background: "var(--accent-primary)", opacity: 0.4 }
+      ? { height: "100%", background: "var(--data-base)", opacity: 0.4 }
       : { height: "0%", background: "transparent" };
 
   const readout = bucket
