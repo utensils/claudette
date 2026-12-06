@@ -9,7 +9,7 @@ import { subagentSessionKey } from "../../types/subagent";
 import { workspaceRowBadge } from "../sidebar/workspaceRowState";
 
 /** Status filter chips, left to right. `review` = done + plan. */
-export const STATUS_FILTERS = ["all", "running", "needs-you", "review", "failed", "idle"] as const;
+export const STATUS_FILTERS = ["all", "running", "needs-you", "review", "failed", "idle", "sleeping"] as const;
 export type DashboardStatusFilter = (typeof STATUS_FILTERS)[number];
 export type DashboardStatusBucket = Exclude<DashboardStatusFilter, "all">;
 
@@ -24,6 +24,7 @@ export const STATUS_ORDER: readonly AgentStatusState[] = [
   "done",
   "stopped",
   "idle",
+  "sleeping",
 ];
 
 /** Which chip a card's glyph state counts under. */
@@ -40,6 +41,8 @@ export function statusBucket(state: AgentStatusState): DashboardStatusBucket {
       return "failed";
     case "idle":
       return "idle";
+    case "sleeping":
+      return "sleeping";
   }
 }
 
@@ -55,9 +58,11 @@ export function cardStatus(
   agentStatus: AgentStatus,
   flags: WorkspaceAttentionFlags,
   unreadCompletion: boolean,
+  sleeping = false,
 ): AgentStatusState {
   return agentStatusState({
     agentStatus,
+    sleeping,
     needsAttention: flags.question || flags.plan,
     attentionKind: flags.question ? "Ask" : flags.plan ? "Plan" : null,
     unreadCompletion,
@@ -209,6 +214,7 @@ export function statusFilterCounts(
     review: 0,
     failed: 0,
     idle: 0,
+    sleeping: 0,
   };
   for (const entry of entries) {
     if (!matchesQuery(entry, query)) continue;

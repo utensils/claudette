@@ -1,14 +1,18 @@
-import { Icon } from "../ui";
 import { useTranslation } from "react-i18next";
-import styles from "./Sidebar.module.css";
+import { AgentStatus } from "../ui";
+import rowStyles from "./WorkspaceRow.module.css";
 
-/** Status-slot icon for a sleeping workspace row. */
+/**
+ * Status-slot glyph for a sleeping workspace row: the `sleeping`
+ * AgentStatus crescent, the same 3×3 pixel family as every other state,
+ * so the slot never mixes chrome icons with agent glyphs.
+ */
 export function WorkspaceSleepIcon() {
   const { t } = useTranslation("sidebar");
   const label = t("workspace_sleeping");
   return (
-    <span className={styles.statusIcon} title={label} aria-label={label} role="img">
-      <Icon name="sleep" size={14} style={{ color: "var(--text-dim)" }} />
+    <span className={rowStyles.glyph} title={label}>
+      <AgentStatus state="sleeping" label={label} />
     </span>
   );
 }

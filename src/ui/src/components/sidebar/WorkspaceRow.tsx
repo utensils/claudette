@@ -133,7 +133,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       data-drop-after={(dragEnabled && dropPlacement === "after") || undefined}
       data-tooltip={jumpTooltip}
       data-tooltip-placement="bottom"
-      className={`${styles.wsItem} ${selected ? styles.wsSelected : ""} ${badge ? styles.wsUnread : ""} ${isDragging ? styles.wsDragging : ""}`}
+      className={`${styles.wsItem} ${selected ? styles.wsSelected : ""} ${badge ? styles.wsUnread : ""} ${isDragging ? styles.wsDragging : ""} ${ws.sleeping ? styles.wsSleeping : ""}`}
       onClick={() => actions.onClick(ws.id, dragEnabled)}
       onContextMenu={(e) => {
         e.preventDefault();

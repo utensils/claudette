@@ -43,6 +43,7 @@
   "filter_review": "待查看",
   "filter_failed": "失败",
   "filter_idle": "空闲",
+  "filter_sleeping": "休眠",
   "group_by": "分组方式",
   "group_project": "项目",
   "group_status": "状态",

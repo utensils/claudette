@@ -29,6 +29,7 @@
 .done        { color: var(--badge-done); }
 .stopped     { color: var(--status-stopped); }
 .idle        { color: var(--text-dim); }
+.sleeping    { color: var(--text-dim); }
 
 /* Running: a 3-cell snake around the ring. Every ring cell runs the same
    8-step loop (lit for 3 steps, dim for 5) and is offset by its position

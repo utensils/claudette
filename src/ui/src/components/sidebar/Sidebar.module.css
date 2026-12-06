@@ -552,6 +552,17 @@
   font-family: var(--font-mono);
 }
 
+/* A sleeping workspace runs nothing: quieter name and branch, like idle
+   but a step further down the text ladder. Selection still wins. */
+.wsSleeping:not(.wsSelected) .wsName {
+  color: var(--text-muted);
+  font-weight: var(--type-body-weight);
+}
+
+.wsSleeping:not(.wsSelected) .wsBranch {
+  color: var(--text-faint);
+}
+
 /* Running-commands summary row. Collapsed by default — clicking expands the
    list of individual commands underneath. Indented to nest visually under
    the workspace branch line. */

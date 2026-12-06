@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 afterEach(cleanupUi);
 
-const STATES: AgentStatusState[] = ["running", "needs-you", "plan", "done", "stopped", "idle"];
+const STATES: AgentStatusState[] = ["running", "needs-you", "plan", "done", "stopped", "idle", "sleeping"];
 
 function litPattern(state: AgentStatusState): string {
   return [0, 1, 2, 3, 4, 5, 6, 7, 8]
@@ -23,14 +23,15 @@ function litPattern(state: AgentStatusState): string {
 }
 
 describe("AgentStatus", () => {
-  it("draws six shapes that are distinct without colour", () => {
-    expect(new Set(STATES.map(litPattern)).size).toBe(6);
+  it("draws seven shapes that are distinct without colour", () => {
+    expect(new Set(STATES.map(litPattern)).size).toBe(7);
     expect(litPattern("running")).toBe("###......"); // snake, frozen on the top row
     expect(litPattern("needs-you")).toBe(".#.###.#."); // plus
     expect(litPattern("plan")).toBe("#.##.##.#"); // two bars
     expect(litPattern("done")).toBe("..##.#.#."); // check
     expect(litPattern("stopped")).toBe("#.#.#.#.#"); // X
     expect(litPattern("idle")).toBe("####.####"); // ring
+    expect(litPattern("sleeping")).toBe("##.#..##."); // crescent
     expect(RING_ORDER).toEqual([0, 1, 2, 5, 8, 7, 6, 3]);
   });
 

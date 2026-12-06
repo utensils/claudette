@@ -43,6 +43,7 @@
   "filter_review": "要確認",
   "filter_failed": "失敗",
   "filter_idle": "待機中",
+  "filter_sleeping": "スリープ中",
   "group_by": "グループ化",
   "group_project": "プロジェクト",
   "group_status": "ステータス",

@@ -27,6 +27,7 @@ const FILTER_KEY = {
   review: "filter_review",
   failed: "filter_failed",
   idle: "filter_idle",
+  sleeping: "filter_sleeping",
 } as const satisfies Record<DashboardStatusFilter, string>;
 
 const GROUP_KEY = {
@@ -50,6 +51,7 @@ const STATE_KEY = {
   done: "agent_status_done",
   stopped: "agent_status_stopped",
   idle: "agent_status_idle",
+  sleeping: "agent_status_sleeping",
 } as const satisfies Record<AgentStatusState, string>;
 
 interface ActiveWorkspacesProps {

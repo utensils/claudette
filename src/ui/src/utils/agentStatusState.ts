@@ -3,14 +3,15 @@ import type { SessionAgentStatus, SessionAttentionKind } from "../types/chat";
 import type { SessionStatusKind } from "../components/shared/SessionStatusIcon";
 import { isAgentBusy } from "./agentStatus";
 
-/** The six glyphs the `components/ui` AgentStatus primitive can draw. */
+/** The seven glyphs the `components/ui` AgentStatus primitive can draw. */
 export type AgentStatusState =
   | "running"
   | "needs-you"
   | "plan"
   | "done"
   | "stopped"
-  | "idle";
+  | "idle"
+  | "sleeping";
 
 export interface AgentStatusStateInput {
   /** Workspace `agent_status` or session `agent_status`. */
@@ -22,6 +23,8 @@ export interface AgentStatusStateInput {
   /** The workspace finished a turn the user hasn't looked at yet
    *  (`unreadCompletions` in the notifications slice). */
   unreadCompletion?: boolean;
+  /** The workspace is asleep: nothing runs for it in the background. */
+  sleeping?: boolean;
 }
 
 /**
@@ -33,14 +36,18 @@ export interface AgentStatusStateInput {
  *   → unread completion, only while the agent is not busy → done
  *   → Running / Compacting → running
  *   → Stopped / { Error } → stopped
+ *   → asleep (and not busy) → sleeping
  *   → Idle / IdleWithBackground / unknown → idle
  */
 export function agentStatusState(input: AgentStatusStateInput): AgentStatusState {
-  const { agentStatus, needsAttention, attentionKind, unreadCompletion } = input;
+  const { agentStatus, needsAttention, attentionKind, unreadCompletion, sleeping } = input;
   if (needsAttention) {
     return attentionKind === "Plan" ? "plan" : "needs-you";
   }
   const busy = isAgentBusy(agentStatus);
+  // Sleep stops every agent, so a sleeping workspace is never busy; the
+  // check keeps a stale flag from hiding a live run.
+  if (sleeping && !busy) return "sleeping";
   if (unreadCompletion && !busy) return "done";
   if (busy) return "running";
   // `{ Error: string }` is the only non-string variant.

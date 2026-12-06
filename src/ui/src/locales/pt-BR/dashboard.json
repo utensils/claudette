@@ -43,6 +43,7 @@
   "filter_review": "Para revisar",
   "filter_failed": "Com falha",
   "filter_idle": "Ociosos",
+  "filter_sleeping": "Dormindo",
   "group_by": "Agrupar por",
   "group_project": "Projeto",
   "group_status": "Status",

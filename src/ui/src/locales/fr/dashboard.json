@@ -43,6 +43,7 @@
   "filter_review": "À examiner",
   "filter_failed": "En échec",
   "filter_idle": "Inactifs",
+  "filter_sleeping": "En veille",
   "group_by": "Grouper par",
   "group_project": "Projet",
   "group_status": "Statut",

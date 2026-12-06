@@ -24,5 +24,6 @@
   "agent_status_plan": "Plano pronto",
   "agent_status_done": "Concluído",
   "agent_status_stopped": "Parado",
-  "agent_status_idle": "Ocioso"
+  "agent_status_idle": "Ocioso",
+  "agent_status_sleeping": "Dormindo"
 }

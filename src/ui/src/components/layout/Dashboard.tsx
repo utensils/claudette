@@ -139,6 +139,7 @@ export function Dashboard() {
         ws.agent_status,
         attention.get(ws.id) ?? NO_FLAGS,
         unreadCompletions.has(ws.id),
+        ws.sleeping,
       ),
       lastUsed: lastUsedById.get(ws.id) ?? ws.created_at,
     }));

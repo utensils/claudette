@@ -305,6 +305,7 @@ describe("filtering", () => {
       review: 2,
       failed: 1,
       idle: 1,
+      sleeping: 0,
     });
     expect(statusFilterCounts(entries, "claudette-site")).toMatchObject({ all: 1, review: 1, running: 0 });
   });

@@ -24,5 +24,6 @@
   "agent_status_plan": "プラン準備完了",
   "agent_status_done": "完了",
   "agent_status_stopped": "停止",
-  "agent_status_idle": "待機中"
+  "agent_status_idle": "待機中",
+  "agent_status_sleeping": "スリープ中"
 }

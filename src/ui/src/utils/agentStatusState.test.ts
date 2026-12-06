@@ -56,6 +56,21 @@ describe("agentStatusState", () => {
     }
   });
 
+  it("shows a sleeping workspace as sleeping over idle, stopped and unread", () => {
+    expect(agentStatusState({ agentStatus: "Idle", sleeping: true })).toBe("sleeping");
+    expect(agentStatusState({ agentStatus: "Stopped", sleeping: true })).toBe("sleeping");
+    expect(agentStatusState({ agentStatus: "Idle", unreadCompletion: true, sleeping: true })).toBe(
+      "sleeping",
+    );
+  });
+
+  it("never hides a busy agent or a question behind sleep", () => {
+    expect(agentStatusState({ agentStatus: "Running", sleeping: true })).toBe("running");
+    expect(
+      agentStatusState({ agentStatus: "Idle", needsAttention: true, attentionKind: "Ask", sleeping: true }),
+    ).toBe("needs-you");
+  });
+
   it("treats a missing status as idle", () => {
     expect(agentStatusState({ agentStatus: null })).toBe("idle");
     expect(agentStatusState({ agentStatus: undefined })).toBe("idle");
