@@ -135,6 +135,29 @@ pub struct CronFields {
     day_of_week: Vec<u32>,
 }
 
+impl CronFields {
+    /// Whether `at` (local wall-clock time, to the minute) matches. Uses
+    /// cron's day rule: when both day-of-month and day-of-week are
+    /// restricted, either one matching is enough.
+    pub fn matches(&self, at: &DateTime<Local>) -> bool {
+        let dom_wild = self.day_of_month.len() == 31;
+        let dow_wild = self.day_of_week.len() == 7;
+        let dom = self.day_of_month.contains(&at.day());
+        let dow = self
+            .day_of_week
+            .contains(&at.weekday().num_days_from_sunday());
+        let day = match (dom_wild, dow_wild) {
+            (true, true) => true,
+            (true, false) => dow,
+            (false, true) => dom,
+            (false, false) => dom || dow,
+        };
+        day && self.month.contains(&at.month())
+            && self.hour.contains(&at.hour())
+            && self.minute.contains(&at.minute())
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct FieldRange {
     min: u32,

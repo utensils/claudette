@@ -516,6 +516,37 @@ impl Database {
         .collect()
     }
 
+    /// Runs fired in `[from, to)` across every task, oldest first. History
+    /// is pruned per task, so a busy loop's older runs may be gone.
+    pub fn list_agent_scheduled_task_runs_between(
+        &self,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<Vec<ScheduledTaskRun>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, task_id, chat_session_id, source, fired_at, error
+             FROM agent_scheduled_task_runs
+             WHERE fired_at >= ?1 AND fired_at < ?2
+             ORDER BY fired_at
+             LIMIT ?3",
+        )?;
+        stmt.query_map(
+            params![from.to_rfc3339(), to.to_rfc3339(), limit as i64],
+            |row| {
+                Ok(ScheduledTaskRun {
+                    id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    chat_session_id: row.get(2)?,
+                    source: row.get(3)?,
+                    fired_at: row.get(4)?,
+                    error: row.get(5)?,
+                })
+            },
+        )?
+        .collect()
+    }
+
     fn workspace_id_for_chat_session(
         &self,
         chat_session_id: &str,
@@ -709,6 +740,41 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn lists_runs_in_a_range() {
+        use chrono::TimeZone;
+        let (db, session) = db_with_session();
+        let task = db
+            .create_agent_cron_task(
+                &ScheduleTarget::Session(session.id.clone()),
+                Some("ranged"),
+                "0 * * * *",
+                "check",
+                true,
+                None,
+                None,
+            )
+            .unwrap();
+        let base = Utc.with_ymd_and_hms(2027, 1, 11, 10, 0, 0).unwrap();
+        // Fractional seconds, as Utc::now() records them.
+        for mins in [-30, 0, 59, 60, 90] {
+            let at = base + chrono::Duration::minutes(mins) + chrono::Duration::milliseconds(250);
+            db.record_agent_scheduled_task_run(&task.id, None, "scheduled", at, None)
+                .unwrap();
+        }
+        let runs = db
+            .list_agent_scheduled_task_runs_between(base, base + chrono::Duration::hours(1), 100)
+            .unwrap();
+        let mins: Vec<_> = runs
+            .iter()
+            .map(|r| {
+                let at = chrono::DateTime::parse_from_rfc3339(&r.fired_at).unwrap();
+                (at.with_timezone(&Utc) - base).num_minutes()
+            })
+            .collect();
+        assert_eq!(mins, vec![0, 59]);
     }
 
     #[test]
