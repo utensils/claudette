@@ -581,6 +581,11 @@
   "usage_left_age_hours": "il y a {{n}} h",
   "usage_left_age_days": "il y a {{n}} j",
   "usage_left_tooltip_line": "{{name}} : {{pct}} % restant ({{label}})",
+  "usage_left_expand": "Afficher toutes les fenêtres",
+  "usage_left_collapse": "Réduire",
+  "usage_left_signed_out_short": "Déconnecté",
+  "usage_left_window_line": "{{label}} : {{pct}} % restant",
+  "usage_left_window_no_limit": "{{label}} : sans limite",
 
   "usage_insights_confirm_title": "Activer Usage Insights ?",
   "usage_insights_confirm_how_it_works": "Usage Insights interroge l'API d'utilisation d'Anthropic pour savoir quelle part de votre abonnement vous avez consommée et l'affiche à côté de l'indicateur de contexte — une petite barre verticale qui se remplit à l'approche de votre limite, plus un compte à rebours « réinitialisation dans… » lorsque vous l'avez atteinte. Claudette ne lit l'utilisation que lorsque cette option est activée ; elle ne stocke ni ne partage jamais ces chiffres.",

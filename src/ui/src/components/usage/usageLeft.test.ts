@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { UsageBucket } from "../../types/usage";
 import {
+  oldestReadingMs,
   USAGE_STALE_MS,
   isUsageStale,
   percentLeft,
@@ -86,5 +87,17 @@ describe("tightestReadings", () => {
       codex: [bucket("tokens", 3, false)],
     });
     expect(readings).toEqual([{ provider: "claude", label: "week", pctLeft: 18 }]);
+  });
+});
+
+describe("oldestReadingMs", () => {
+  it("picks the oldest set reading", () => {
+    expect(oldestReadingMs([3_000, 1_000, 2_000])).toBe(1_000);
+  });
+
+  it("ignores unset readings and returns null when none are set", () => {
+    expect(oldestReadingMs([0, 5_000])).toBe(5_000);
+    expect(oldestReadingMs([0])).toBeNull();
+    expect(oldestReadingMs([])).toBeNull();
   });
 });

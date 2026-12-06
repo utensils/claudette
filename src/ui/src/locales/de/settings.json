@@ -563,6 +563,11 @@
   "usage_left_age_hours": "vor {{n}} Std.",
   "usage_left_age_days": "vor {{n}} T.",
   "usage_left_tooltip_line": "{{name}}: {{pct}} % übrig ({{label}})",
+  "usage_left_expand": "Alle Zeitfenster zeigen",
+  "usage_left_collapse": "Einklappen",
+  "usage_left_signed_out_short": "Abgemeldet",
+  "usage_left_window_line": "{{label}}: {{pct}} % übrig",
+  "usage_left_window_no_limit": "{{label}}: kein Limit",
 
   "usage_insights_confirm_title": "Usage Insights aktivieren?",
   "usage_insights_confirm_how_it_works": "Usage Insights fragt Anthropics Usage-API, wie viel deines Abos du genutzt hast, und zeigt das neben dem Context-Meter — ein kleiner vertikaler Balken, der sich füllt, je näher du dem Limit kommst, plus ein „Reset in…“-Countdown, wenn du es erreicht hast. Claudette liest Nutzung nur, wenn das an ist; es speichert oder teilt die Zahlen nie.",

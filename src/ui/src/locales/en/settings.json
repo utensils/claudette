@@ -581,6 +581,11 @@
   "usage_left_age_hours": "{{n}}h ago",
   "usage_left_age_days": "{{n}}d ago",
   "usage_left_tooltip_line": "{{name}}: {{pct}}% left ({{label}})",
+  "usage_left_expand": "Show every window",
+  "usage_left_collapse": "Collapse",
+  "usage_left_signed_out_short": "Signed out",
+  "usage_left_window_line": "{{label}}: {{pct}}% left",
+  "usage_left_window_no_limit": "{{label}}: no limit",
 
   "usage_insights_confirm_title": "Enable Usage Insights?",
   "usage_insights_confirm_how_it_works": "Usage Insights asks Anthropic's usage API how much of your subscription you've used and shows that next to the context meter — a little vertical bar that fills as you approach your limit, plus a 'resets in…' countdown when you've hit it. Claudette only reads usage when this is on; it never stores or shares the numbers.",
