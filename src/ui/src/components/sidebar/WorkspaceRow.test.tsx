@@ -142,6 +142,7 @@ describe("WorkspaceRow", () => {
       },
       unreadCompletions: new Set<string>(),
       scmSummary: {},
+      scmDetails: {},
       workspaceEnvironment: {},
       workspaceTerminalCommands: {},
       completedTurns: {},
@@ -199,6 +200,65 @@ describe("WorkspaceRow", () => {
       el.getAttribute("data-state"),
     );
     expect(states).toEqual(["needs-you", "running"]);
+  });
+
+  it("keeps the agent glyph on the left and moves the PR to a neutral tag", async () => {
+    useAppStore.setState((s) => ({
+      workspaces: s.workspaces.map((w) =>
+        w.id === "a" ? { ...w, agent_status: "Stopped" } : w,
+      ),
+      scmSummary: {
+        a: { hasPr: true, prState: "open", ciState: "failure", lastUpdated: 0 },
+        b: { hasPr: true, prState: "merged", ciState: null, lastUpdated: 0 },
+      },
+      scmDetails: {
+        a: {
+          workspace_id: "a",
+          pull_request: {
+            number: 1062,
+            title: "t",
+            state: "open",
+            url: "",
+            author: "",
+            branch: "",
+            base: "",
+            draft: false,
+            ci_status: "failure",
+          },
+          ci_checks: [],
+          provider: null,
+          error: null,
+        },
+      },
+    }));
+    const renders: Record<string, number> = {};
+    const { container } = await renderUi(<>{[row("a", renders), row("b", renders)]}</>);
+    const states = Array.from(container.querySelectorAll("[data-state]")).map((el) =>
+      el.getAttribute("data-state"),
+    );
+    expect(states).toEqual(["stopped", "idle"]);
+    const tags = Array.from(container.querySelectorAll("[data-pr-state]"));
+    expect(tags.map((el) => el.querySelector("[data-icon]")?.getAttribute("data-icon"))).toEqual([
+      "pull-request",
+      "merge",
+    ]);
+    expect(tags[0].textContent).toBe("#1062");
+    expect(tags[0].hasAttribute("data-failing")).toBe(true);
+    expect(tags[0].getAttribute("title")).toBe("PR: open, CI: failure");
+    // No detail yet for b: the glyph shows alone.
+    expect(tags[1].textContent).toBe("");
+    expect(tags[1].hasAttribute("data-failing")).toBe(false);
+  });
+
+  it("shows no PR tag on an archived workspace", async () => {
+    useAppStore.setState((s) => ({
+      workspaces: s.workspaces.map((w) => (w.id === "a" ? { ...w, status: "Archived" } : w)),
+      scmSummary: { a: { hasPr: true, prState: "open", ciState: null, lastUpdated: 0 } },
+    }));
+    const renders: Record<string, number> = {};
+    const { container } = await renderUi(<>{row("a", renders)}</>);
+    expect(container.querySelector("[data-pr-state]")).toBeNull();
+    expect(container.querySelector('[data-icon="archive"]')).not.toBeNull();
   });
 
   it("does not re-render for streamed changes to other workspaces' turns", async () => {

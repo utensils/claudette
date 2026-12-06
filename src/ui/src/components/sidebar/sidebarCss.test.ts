@@ -97,6 +97,7 @@ describe("workspace row refresh rules", () => {
   it("only uses coral for running state in the sidebar modules", () => {
     expect(readCss("Sidebar.module.css")).not.toMatch(/--accent-primary\b/);
     expect(readCss("WorkspaceRow.module.css")).not.toMatch(/--accent-primary\b/);
+    expect(readCss("PrTag.module.css")).not.toMatch(/--accent-primary\b/);
   });
 
   it("references the global keyframes instead of local copies", () => {
@@ -127,5 +128,15 @@ describe("workspace row refresh rules", () => {
     expect(ruleBody(readCss("WorkspaceRow.module.css"), ".pendingGlyph")).toMatch(
       /color:\s*var\(--text-muted\)/,
     );
+  });
+
+  it("keeps the PR tag neutral and mono, red only when failing", () => {
+    const css = readCss("PrTag.module.css");
+    expect(ruleBody(css, ".tag")).toMatch(/color:\s*var\(--text-muted\)/);
+    expect(ruleBody(css, ".failing")).toMatch(/color:\s*var\(--status-stopped\)/);
+    const number = ruleBody(css, ".number");
+    expect(number).toMatch(/font-family:\s*var\(--font-mono\)/);
+    expect(number).toMatch(/font-variant-numeric:\s*tabular-nums/);
+    expect(number).toMatch(/font-size:\s*var\(--type-meta-size\)/);
   });
 });

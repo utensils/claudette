@@ -1,19 +1,6 @@
-import type { ComponentType, CSSProperties } from "react";
 import i18n from "../../i18n";
 import type { ScmSummary } from "../../types/plugin";
-import { Icon, type IconName, type IconSize } from "../ui";
-
-type PrGlyphProps = { size?: IconSize; className?: string; style?: CSSProperties };
-
-const glyph = (name: IconName): ComponentType<PrGlyphProps> =>
-  function PrGlyph(props) {
-    return <Icon name={name} {...props} />;
-  };
-
-const MergeGlyph = glyph("merge");
-const ClosedGlyph = glyph("pr-closed");
-const DraftGlyph = glyph("pr-draft");
-const OpenGlyph = glyph("pull-request");
+import type { IconName } from "../ui";
 
 /**
  * Visual spec for the PR-state status icon shown on a workspace row /
@@ -27,8 +14,6 @@ const OpenGlyph = glyph("pull-request");
 export interface ScmPrIconSpec {
   /** Glyph name, for callers that render their own `<Icon>`. */
   iconName: IconName;
-  /** Ready-to-render glyph component for `<spec.Icon size={14} />`. */
-  Icon: ComponentType<PrGlyphProps>;
   color: string;
   /** Default English title; surfaces with i18n can override via the
    *  returned PR / CI state if they need a localized tooltip. */
@@ -59,11 +44,6 @@ export function resolveScmPrIcon(
       : prState === "closed" ? "pr-closed"
         : prState === "draft" ? "pr-draft"
           : "pull-request";
-  const Glyph =
-    prState === "merged" ? MergeGlyph
-      : prState === "closed" ? ClosedGlyph
-        : prState === "draft" ? DraftGlyph
-          : OpenGlyph;
   const color =
     prState === "merged" ? "var(--badge-plan)"
       : prState === "closed" ? "var(--status-stopped)"
@@ -76,7 +56,6 @@ export function resolveScmPrIcon(
   const prStateLabel = i18n.t(`pr_state_${prState}`, { defaultValue: prState });
   return {
     iconName,
-    Icon: Glyph,
     color,
     title: ciState
       ? i18n.t("pr_status_title_ci", {

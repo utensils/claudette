@@ -7,13 +7,13 @@ import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSecon
 import { formatElapsedCompact } from "../../utils/format";
 import { AgentStatus, Icon } from "../ui";
 import { interruptPtyForeground } from "../../services/tauri";
-import { resolveScmPrIcon } from "../shared/workspaceStatusIcon";
 import { tooltipForBoundHotkey } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import type { HotkeyActionId } from "../../hotkeys/actions";
 import { WorkspaceEnvSpinner } from "./WorkspaceEnvSpinner";
 import { WorkspaceScmLinkIcon } from "./WorkspaceScmLinkIcon";
 import { JumpShortcutBadge } from "./JumpShortcutBadge";
+import { PrTag } from "./PrTag";
 import { workspaceRowBadge } from "./workspaceRowState";
 import styles from "./Sidebar.module.css";
 import rowStyles from "./WorkspaceRow.module.css";
@@ -91,6 +91,9 @@ export const WorkspaceRow = memo(function WorkspaceRow({
     return env?.status === "preparing" && env.started_at != null;
   });
   const scmSummary = useAppStore((s) => s.scmSummary[workspaceId]);
+  // A primitive, so a background SCM poll that changes nothing else in
+  // the detail doesn't re-render the row.
+  const prNumber = useAppStore((s) => s.scmDetails[workspaceId]?.pull_request?.number);
   const commands = useAppStore((s) =>
     s.showSidebarRunningCommands ? s.workspaceTerminalCommands[workspaceId] : undefined,
   );
@@ -198,15 +201,8 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             </span>
           );
         }
-        const prIcon = resolveScmPrIcon(scmSummary);
-        if (prIcon) {
-          return (
-            <span className={styles.statusIcon} title={prIcon.title}>
-              <Icon name={prIcon.iconName} size={14} style={{ color: prIcon.color }} />
-            </span>
-          );
-        }
-        // Stopped and errored agents read as stopped; anything else at
+        // The PR is a neutral tag on the right, so the agent glyph owns
+        // this slot whether or not there is a PR. Stopped and errored agents read as stopped; anything else at
         // rest is idle.
         const state = agentStatusState({ agentStatus: ws.agent_status });
         const label = state === "stopped" ? t("status_stopped") : t("status_idle");
@@ -304,6 +300,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
           <span className={styles.turnCountNumber}>{turnCount}</span>
         </span>
       )}
+      {ws.status !== "Archived" && <PrTag summary={scmSummary} number={prNumber} />}
       <WorkspaceScmLinkIcon workspaceId={ws.id} />
       <div className={styles.wsActions}>
         {ws.status === "Active" ? (

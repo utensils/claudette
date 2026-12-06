@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AgentStatus, Icon, Surface } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import type { AgentStatusState } from "../../utils/agentStatusState";
-import { resolveScmPrIcon } from "../shared/workspaceStatusIcon";
+import { PrTag } from "../sidebar/PrTag";
 import { RepoIcon } from "../shared/RepoIcon";
 import { MicroStats } from "../metrics";
 import { findModelInRegistry, type Model } from "../chat/modelRegistry";
@@ -91,6 +91,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({
     return (sessionId ? s.lastMessages[sessionId] : undefined) ?? s.lastMessages[workspaceId];
   });
   const summary = useAppStore((s) => s.scmSummary[workspaceId]);
+  const prNumber = useAppStore((s) => s.scmDetails[workspaceId]?.pull_request?.number);
   const modelId = useAppStore((s) => {
     const sessionId = s.selectedSessionIdByWorkspaceId[workspaceId];
     return sessionId ? s.selectedModel[sessionId] : undefined;
@@ -104,9 +105,8 @@ export const WorkspaceCard = memo(function WorkspaceCard({
 
   if (!ws) return null;
 
-  const prIcon = status === "running" || status === "needs-you" || status === "plan" || status === "done"
-    ? null
-    : resolveScmPrIcon(summary);
+  // The PR tag shows only at rest, as before.
+  const showPr = !(status === "running" || status === "needs-you" || status === "plan" || status === "done");
   const stateWord = t(STATE_KEY[status]);
   const modelLabel = modelId ? findModelInRegistry(registry, modelId, providerId)?.label : undefined;
   const preview = lastMsg ? stripMarkdown(lastMsg.content) : "";
@@ -123,11 +123,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({
       <span className={styles.cardHeader}>
         <AgentStatus state={status} decorative />
         <span className={styles.cardName}>{ws.name}</span>
-        {prIcon && (
-          <span className={styles.cardPr} title={prIcon.title} aria-label={prIcon.title} role="img">
-            <Icon name={prIcon.iconName} size={14} style={{ color: prIcon.color }} />
-          </span>
-        )}
+        {showPr && <PrTag summary={summary} number={prNumber} className={styles.cardPr} />}
         <span className={`${styles.cardState} ${STATE_CLASS[status]}`}>
           {running
             ? td("card_state_elapsed", {
