@@ -16,10 +16,10 @@ use claudette::agent::{
 use claudette::agent_backend::AgentBackendRuntimeHarness;
 use claudette::base64_decode;
 use claudette::chat::{
-    BuildAssistantArgs, CheckpointArgs, RequestedFlags, SessionFlags,
-    assistant_usage_fields_from_result, build_assistant_chat_message, build_compaction_sentinel,
-    build_permission_response, create_turn_checkpoint, extract_assistant_text,
-    extract_event_thinking, persistent_session_flags_drifted,
+    CheckpointArgs, PersistAssistantArgs, RequestedFlags, SessionFlags,
+    assistant_usage_fields_from_result, build_compaction_sentinel, build_permission_response,
+    create_turn_checkpoint, extract_assistant_text, persist_main_chat_assistant,
+    persistent_session_flags_drifted,
 };
 use claudette::db::Database;
 use claudette::env::WorkspaceEnv;
@@ -3343,44 +3343,27 @@ pub async fn send_chat_message(
                 drop(agents);
                 crate::tray::rebuild_tray(&app);
             }
-            // Persist assistant messages to DB on completion.
-            // The CLI may fire multiple assistant events per turn: one with
-            // thinking blocks only, then one with text. We accumulate thinking
-            // and only save when we have text content to attach it to.
-            if let AgentEvent::Stream(StreamEvent::Assistant { ref message }) = event {
-                let full_text = extract_assistant_text(message);
-                if auth_failure_message_from_assistant_text(&full_text).is_some() {
-                    assistant_auth_failure_seen = true;
-                }
-
-                // Accumulate thinking from this event.
-                if let Some(t) = extract_event_thinking(message) {
-                    pending_thinking = Some(match pending_thinking.take() {
-                        Some(mut existing) => {
-                            existing.push_str(&t);
-                            existing
-                        }
-                        None => t,
-                    });
-                }
-
-                // Only save when we have text content — attach accumulated thinking.
-                if !full_text.trim().is_empty()
-                    && let Ok(db) = Database::open(&db_path)
-                {
-                    let msg = build_assistant_chat_message(BuildAssistantArgs {
-                        workspace_id: &ws_id,
-                        chat_session_id: &chat_session_id_for_stream,
-                        content: full_text,
-                        thinking: pending_thinking.take(),
-                        usage: latest_usage.take(),
-                        created_at: now_iso(),
-                    });
-                    let msg_id = msg.id.clone();
-                    if db.insert_chat_message(&msg).is_ok() {
-                        last_assistant_msg_id = Some(msg_id);
-                    }
-                }
+            if let AgentEvent::Stream(StreamEvent::Assistant { ref message, .. }) = event
+                && auth_failure_message_from_assistant_text(&extract_assistant_text(message))
+                    .is_some()
+            {
+                assistant_auth_failure_seen = true;
+            }
+            // Persist main-session assistant messages (sub-agent messages
+            // stay in the Agent widget). Thinking-only events accumulate
+            // until a text-bearing message arrives.
+            if let Some(msg_id) = persist_main_chat_assistant(
+                &event,
+                PersistAssistantArgs {
+                    db_path: &db_path,
+                    workspace_id: &ws_id,
+                    chat_session_id: &chat_session_id_for_stream,
+                    pending_thinking: &mut pending_thinking,
+                    latest_usage: &mut latest_usage,
+                    created_at: now_iso(),
+                },
+            ) {
+                last_assistant_msg_id = Some(msg_id);
             }
 
             // Update cost/duration on result events, then create a checkpoint.

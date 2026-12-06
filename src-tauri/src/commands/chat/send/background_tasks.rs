@@ -16,8 +16,7 @@ use claudette::agent::{
     AgentEvent, InnerStreamEvent, StartContentBlock, StreamEvent, WorkflowProgressEntry,
 };
 use claudette::chat::{
-    BuildAssistantArgs, assistant_usage_fields_from_result, build_assistant_chat_message,
-    extract_assistant_text, extract_event_thinking,
+    PersistAssistantArgs, assistant_usage_fields_from_result, persist_main_chat_assistant,
 };
 use claudette::db::{CLAUDETTE_TERMINAL_TITLE, Database};
 use claudette::model::{TerminalTab, TerminalTabKind};
@@ -1148,33 +1147,18 @@ pub(super) fn schedule_background_task_wake(
                 latest_usage = Some(u.clone());
             }
 
-            if let AgentEvent::Stream(StreamEvent::Assistant { message }) = &event {
-                let full_text = extract_assistant_text(message);
-                if let Some(t) = extract_event_thinking(message) {
-                    pending_thinking = Some(match pending_thinking.take() {
-                        Some(mut existing) => {
-                            existing.push_str(&t);
-                            existing
-                        }
-                        None => t,
-                    });
-                }
-                if !full_text.trim().is_empty()
-                    && let Ok(db) = Database::open(&db_path)
-                {
-                    let msg = build_assistant_chat_message(BuildAssistantArgs {
-                        workspace_id: &workspace_id,
-                        chat_session_id: &chat_session_id,
-                        content: full_text,
-                        thinking: pending_thinking.take(),
-                        usage: latest_usage.take(),
-                        created_at: now_iso(),
-                    });
-                    let msg_id = msg.id.clone();
-                    if db.insert_chat_message(&msg).is_ok() {
-                        last_assistant_msg_id = Some(msg_id);
-                    }
-                }
+            if let Some(msg_id) = persist_main_chat_assistant(
+                &event,
+                PersistAssistantArgs {
+                    db_path: &db_path,
+                    workspace_id: &workspace_id,
+                    chat_session_id: &chat_session_id,
+                    pending_thinking: &mut pending_thinking,
+                    latest_usage: &mut latest_usage,
+                    created_at: now_iso(),
+                },
+            ) {
+                last_assistant_msg_id = Some(msg_id);
             }
 
             if let AgentEvent::Stream(StreamEvent::Result {
@@ -1301,6 +1285,7 @@ mod tests {
             uuid: None,
             is_replay: false,
             is_synthetic: true,
+            parent_tool_use_id: None,
         });
 
         tracker.observe_bash_input_delta(&non_bash_result);

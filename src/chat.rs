@@ -20,7 +20,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::agent::{AssistantMessage, CompactMetadata, ContentBlock, TokenUsage};
+use crate::agent::{
+    AgentEvent, AssistantMessage, CompactMetadata, ContentBlock, StreamEvent, TokenUsage,
+};
 use crate::db::Database;
 use crate::model::{ChatMessage, ChatRole, ConversationCheckpoint};
 use crate::permissions::is_bypass_tools;
@@ -169,6 +171,71 @@ pub fn extract_event_thinking(message: &AssistantMessage) -> Option<String> {
     } else {
         Some(parts.join(""))
     }
+}
+
+/// The assistant message this event contributes to the main chat transcript.
+///
+/// `None` for non-assistant events and for messages Claude Code produced
+/// inside a sub-agent (`parent_tool_use_id` set): a sub-agent's text,
+/// including its final report, belongs to the Agent tool widget, not to the
+/// main chat, and must not be persisted, attached to the parent's thinking,
+/// or used as the parent turn's cost/checkpoint anchor.
+pub fn main_chat_assistant_message(event: &AgentEvent) -> Option<&AssistantMessage> {
+    match event {
+        AgentEvent::Stream(stream @ StreamEvent::Assistant { message, .. })
+            if !stream.is_subagent_message() =>
+        {
+            Some(message)
+        }
+        _ => None,
+    }
+}
+
+/// Per-turn inputs for [`persist_main_chat_assistant`]. The two buffers are
+/// the caller's running turn state: thinking from thinking-only events
+/// waiting for a text-bearing message, and the latest `MessageDelta` usage.
+pub struct PersistAssistantArgs<'a> {
+    pub db_path: &'a Path,
+    pub workspace_id: &'a str,
+    pub chat_session_id: &'a str,
+    pub pending_thinking: &'a mut Option<String>,
+    pub latest_usage: &'a mut Option<TokenUsage>,
+    pub created_at: String,
+}
+
+/// Persist a main-session assistant message as a chat message row.
+///
+/// The CLI may fire several assistant events per turn (thinking-only, then
+/// text), so thinking accumulates in `pending_thinking` and a row is written
+/// only when text arrives. Sub-agent messages are ignored entirely (see
+/// [`main_chat_assistant_message`]). Returns the inserted row's id, which
+/// the caller keeps as the turn's `last_assistant_msg_id`.
+pub fn persist_main_chat_assistant(
+    event: &AgentEvent,
+    args: PersistAssistantArgs<'_>,
+) -> Option<String> {
+    let message = main_chat_assistant_message(event)?;
+    let full_text = extract_assistant_text(message);
+    if let Some(t) = extract_event_thinking(message) {
+        match args.pending_thinking {
+            Some(existing) => existing.push_str(&t),
+            None => *args.pending_thinking = Some(t),
+        }
+    }
+    if full_text.trim().is_empty() {
+        return None;
+    }
+    let db = Database::open(args.db_path).ok()?;
+    let msg = build_assistant_chat_message(BuildAssistantArgs {
+        workspace_id: args.workspace_id,
+        chat_session_id: args.chat_session_id,
+        content: full_text,
+        thinking: args.pending_thinking.take(),
+        usage: args.latest_usage.take(),
+        created_at: args.created_at,
+    });
+    db.insert_chat_message(&msg).ok()?;
+    Some(msg.id)
 }
 
 // ---------------------------------------------------------------------------
@@ -1082,5 +1149,89 @@ mod tests {
         let db = crate::db::Database::open(&db_path).unwrap();
         let row = db.latest_checkpoint("ws-1").unwrap().expect("row present");
         assert!(!row.has_file_state, "DB-derived value agrees with payload");
+    }
+
+    // -- Main-chat assistant persistence -----------------
+
+    fn assistant_event(blocks: Vec<ContentBlock>, parent: Option<&str>) -> AgentEvent {
+        AgentEvent::Stream(StreamEvent::Assistant {
+            message: AssistantMessage { content: blocks },
+            parent_tool_use_id: parent.map(str::to_string),
+        })
+    }
+
+    fn text(t: &str) -> ContentBlock {
+        ContentBlock::Text { text: t.into() }
+    }
+
+    fn thinking(t: &str) -> ContentBlock {
+        ContentBlock::Thinking { thinking: t.into() }
+    }
+
+    #[test]
+    fn main_chat_assistant_message_skips_subagent_messages() {
+        let main = assistant_event(vec![text("parent")], None);
+        let sub = assistant_event(vec![text("report")], Some("toolu_agent"));
+        assert!(main_chat_assistant_message(&main).is_some());
+        assert!(main_chat_assistant_message(&sub).is_none());
+    }
+
+    /// Replays a turn where a background sub-agent's messages interleave
+    /// with the parent's, through the same helper every chat stream loop
+    /// uses, and checks only the parent's message lands in the main chat.
+    #[tokio::test]
+    async fn persist_main_chat_assistant_skips_subagent_messages() {
+        let (_dir, db_path) = make_test_db().await;
+        let mut pending_thinking = None;
+        let mut latest_usage = None;
+        let mut last_assistant_msg_id: Option<String> = None;
+        let usage = TokenUsage {
+            total_tokens: None,
+            input_tokens: 7,
+            output_tokens: 3,
+            cache_creation_input_tokens: None,
+            cache_read_input_tokens: None,
+            model_context_window: None,
+            iterations: None,
+        };
+
+        let events = [
+            assistant_event(vec![thinking("parent plan")], None),
+            assistant_event(vec![thinking("sub thoughts")], Some("toolu_agent")),
+            assistant_event(vec![text("Parent answer")], None),
+            assistant_event(vec![text("Sub-agent final report")], Some("toolu_agent")),
+        ];
+        for (i, event) in events.iter().enumerate() {
+            if i == 2 {
+                latest_usage = Some(usage.clone());
+            }
+            if i == 3 {
+                // Usage seen just before a sub-agent message must survive it.
+                latest_usage = Some(usage.clone());
+            }
+            if let Some(id) = persist_main_chat_assistant(
+                event,
+                PersistAssistantArgs {
+                    db_path: &db_path,
+                    workspace_id: "ws-1",
+                    chat_session_id: "cs-1",
+                    pending_thinking: &mut pending_thinking,
+                    latest_usage: &mut latest_usage,
+                    created_at: format!("2026-01-01T00:00:0{i}Z"),
+                },
+            ) {
+                last_assistant_msg_id = Some(id);
+            }
+        }
+
+        let db = Database::open(&db_path).unwrap();
+        let rows = db.list_chat_messages_for_session("cs-1").unwrap();
+        assert_eq!(rows.len(), 1, "only the parent's message is persisted");
+        assert_eq!(rows[0].content, "Parent answer");
+        assert_eq!(rows[0].thinking.as_deref(), Some("parent plan"));
+        assert_eq!(rows[0].input_tokens, Some(7));
+        assert_eq!(last_assistant_msg_id.as_deref(), Some(rows[0].id.as_str()));
+        assert!(pending_thinking.is_none());
+        assert!(latest_usage.is_some(), "sub-agent message left usage alone");
     }
 }

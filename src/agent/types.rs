@@ -239,7 +239,16 @@ pub enum StreamEvent {
     Stream { event: InnerStreamEvent },
 
     #[serde(rename = "assistant")]
-    Assistant { message: AssistantMessage },
+    Assistant {
+        message: AssistantMessage,
+        /// Top-level `parent_tool_use_id` on Claude Code stream-json
+        /// messages: the `Agent`/`Task` tool_use id when the message was
+        /// produced inside a sub-agent, `null` for the main session. Other
+        /// harnesses never set it. Skipped when `None` so the re-emitted
+        /// Tauri payload is unchanged for main-session messages.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_tool_use_id: Option<String>,
+    },
 
     #[serde(rename = "result")]
     Result {
@@ -272,6 +281,10 @@ pub enum StreamEvent {
         /// for this one field.
         #[serde(default, rename = "isSynthetic")]
         is_synthetic: bool,
+        /// Same as on [`StreamEvent::Assistant`]: set when this user event
+        /// (typically a tool result) belongs to a sub-agent's transcript.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_tool_use_id: Option<String>,
     },
 
     /// A permission-prompt control request sent by the CLI when
@@ -295,6 +308,23 @@ pub enum StreamEvent {
 }
 
 impl StreamEvent {
+    /// True when Claude Code produced this message inside a sub-agent
+    /// (`Agent`/`Task` tool) rather than the main session, i.e. it carries
+    /// a non-empty top-level `parent_tool_use_id`. Partial `stream_event`
+    /// lines are main-session only, so they never count.
+    pub fn is_subagent_message(&self) -> bool {
+        let parent = match self {
+            StreamEvent::Assistant {
+                parent_tool_use_id, ..
+            }
+            | StreamEvent::User {
+                parent_tool_use_id, ..
+            } => parent_tool_use_id.as_deref(),
+            _ => None,
+        };
+        parent.is_some_and(|id| !id.is_empty())
+    }
+
     /// Construct a `command_line` System event carrying the redacted
     /// invocation string. Centralizes the 13-field initialization so call
     /// sites in `process.rs` and `session.rs` don't duplicate it.
@@ -733,7 +763,7 @@ mod tests {
             r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hello world"}]}}"#;
         let event = parse_stream_line(line).unwrap();
         match event {
-            StreamEvent::Assistant { message } => {
+            StreamEvent::Assistant { message, .. } => {
                 assert_eq!(message.content.len(), 1);
                 match &message.content[0] {
                     ContentBlock::Text { text } => assert_eq!(text, "Hello world"),
@@ -749,7 +779,7 @@ mod tests {
         let line = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Let me check"},{"type":"tool_use","id":"tu_01","name":"Read"}]}}"#;
         let event = parse_stream_line(line).unwrap();
         match event {
-            StreamEvent::Assistant { message } => {
+            StreamEvent::Assistant { message, .. } => {
                 assert_eq!(message.content.len(), 2);
                 match &message.content[0] {
                     ContentBlock::Text { text } => assert_eq!(text, "Let me check"),
@@ -765,6 +795,50 @@ mod tests {
             }
             _ => panic!("Expected Assistant event"),
         }
+    }
+
+    #[test]
+    fn test_parse_subagent_assistant_message_keeps_parent_tool_use_id() {
+        let line = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Sub-agent report"}]},"parent_tool_use_id":"toolu_x","session_id":"s"}"#;
+        let event = parse_stream_line(line).unwrap();
+        match &event {
+            StreamEvent::Assistant {
+                parent_tool_use_id, ..
+            } => assert_eq!(parent_tool_use_id.as_deref(), Some("toolu_x")),
+            _ => panic!("Expected Assistant event"),
+        }
+        assert!(event.is_subagent_message());
+    }
+
+    #[test]
+    fn test_main_session_messages_are_not_subagent_messages() {
+        for line in [
+            r#"{"type":"assistant","message":{"content":[]},"parent_tool_use_id":null}"#,
+            r#"{"type":"assistant","message":{"content":[]}}"#,
+            r#"{"type":"assistant","message":{"content":[]},"parent_tool_use_id":""}"#,
+            r#"{"type":"user","message":{"role":"user","content":"hi"},"parent_tool_use_id":null}"#,
+        ] {
+            let event = parse_stream_line(line).unwrap();
+            assert!(!event.is_subagent_message(), "{line}");
+        }
+    }
+
+    #[test]
+    fn test_parse_subagent_user_message_keeps_parent_tool_use_id() {
+        let line = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_inner","content":"ok"}]},"parent_tool_use_id":"toolu_x"}"#;
+        let event = parse_stream_line(line).unwrap();
+        assert!(matches!(
+            &event,
+            StreamEvent::User { parent_tool_use_id: Some(id), .. } if id == "toolu_x"
+        ));
+        assert!(event.is_subagent_message());
+    }
+
+    #[test]
+    fn test_main_session_assistant_serializes_without_parent_tool_use_id() {
+        let event = parse_stream_line(r#"{"type":"assistant","message":{"content":[]}}"#).unwrap();
+        let json = serde_json::to_value(&event).unwrap();
+        assert!(json.get("parent_tool_use_id").is_none());
     }
 
     #[test]
@@ -862,7 +936,7 @@ mod tests {
         let line = r#"{"type":"assistant","message":{"content":[{"type":"some_new_block"}]}}"#;
         let event = parse_stream_line(line).unwrap();
         match event {
-            StreamEvent::Assistant { message } => {
+            StreamEvent::Assistant { message, .. } => {
                 assert_eq!(message.content.len(), 1);
                 assert!(matches!(message.content[0], ContentBlock::Unknown));
             }
@@ -1405,8 +1479,10 @@ mod compaction_tests {
                 uuid,
                 is_replay,
                 is_synthetic,
+                parent_tool_use_id,
             } => {
                 assert!(!is_synthetic);
+                assert!(parent_tool_use_id.is_none());
                 assert_eq!(uuid.as_deref(), Some("remote-msg-1"));
                 assert!(is_replay);
                 match message.content {
