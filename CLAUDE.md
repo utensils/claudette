@@ -8,12 +8,11 @@ Skills in `.claude/skills/`, each invocable as `/<name>`:
 
 - **Workflows:**
   - `implement-issue`: implement GitHub issues (stops for plan approval)
-  - `commit-changes`: run the checks that apply, then make a conventional commit
   - `pull-request`: open a PR that follows the PR template
   - `incorporate-feedback`: apply and answer review comments on your own PR
   - `rebase-on-main`: rebase on `origin/main` and re-run checks
 - **Review and coordination:**
-  - `pr-review`: review a PR
+  - `local-review`: review a PR or the current branch, verifying every finding against the code
   - `lead-engineer`: lead a multi-issue effort with parallel worker agents
 - **The running app:**
   - `claudette`: drive the running app through the CLI

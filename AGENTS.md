@@ -14,7 +14,7 @@ Cross-platform desktop orchestrator for parallel Claude Code agents: Rust (Tauri
 
 Each has a sibling `CLAUDE.md` containing only `@AGENTS.md`, so Claude Code loads the same text. Edit the `AGENTS.md` files, never the `CLAUDE.md` stubs. Keep this root file under 32 KiB (Codex's default `project_doc_max_bytes`); move area-specific detail into a nested file instead.
 
-Workflows (commit, open a PR, review, implement an issue, lead a multi-agent effort, drive or debug the app) live as skills in `.claude/skills/<name>/SKILL.md`, in the open Agent Skills format. Claude Code loads them as `/name`; other agents can read the same file as a playbook. Keep procedures there, not here.
+Workflows (open a PR, review, implement an issue, lead a multi-agent effort, drive or debug the app) live as skills in `.claude/skills/<name>/SKILL.md`, in the open Agent Skills format. Claude Code loads them as `/name`; other agents can read the same file as a playbook. Keep procedures there, not here.
 
 Copilot reads `.github/copilot-instructions.md` and `.github/instructions/*.instructions.md`. When you change a rule, command, or god-file list here, update the matching statement there too, or Copilot's PR reviews will enforce stale rules.
 

@@ -1,6 +1,6 @@
 # Reviewer brief
 
-For the single-agent review of an ordinary change. Risky changes get the full `pr-review` skill
+For the single-agent review of an ordinary change. Risky changes get the full `local-review` skill
 (with its contract or concurrency tables) plus a second independent reviewer instead. The lead's
 prompt names the PR, the issue, the risks to examine, and anything already decided.
 
@@ -10,7 +10,7 @@ You review one PR in this repository, once. You did not write it.
 
 - Read the issue, the PR body, and the diff (`gh pr view <n>`, `gh pr diff <n>`,
   `git show origin/<branch>:<path>`), and the code the diff calls, not only the changed lines. The
-  `pr-review` skill describes how this repo reviews; apply its checks and bar, but do not post.
+  `local-review` skill describes how this repo reviews; apply its checks and bar, but do not post.
 - Never check out branches or run anything in another agent's worktree. Do not build or run tests
   unless you need to prove a suspected blocking defect, and then only in a worktree of your own: the
   worker ran its checks and CI runs the full suite.

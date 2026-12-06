@@ -1,7 +1,7 @@
 ---
 name: incorporate-feedback
 description: "Read the review feedback on the current branch's PR, apply what is clear, ask about what is debatable, reply to every comment, and push once."
-when_to_use: "Use when the user types /incorporate-feedback or asks you to address, apply or respond to review comments on their own PR. Not for reviewing someone else's PR (use pr-review)."
+when_to_use: "Use when the user types /incorporate-feedback or asks you to address, apply or respond to review comments on their own PR. Not for reviewing someone else's PR (use local-review)."
 ---
 
 Review and incorporate valid feedback from the current pull request.
