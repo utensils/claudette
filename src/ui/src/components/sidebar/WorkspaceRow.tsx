@@ -103,6 +103,8 @@ export const WorkspaceRow = memo(function WorkspaceRow({
     const sessionId = s.selectedSessionIdByWorkspaceId[workspaceId];
     return sessionId ? s.completedTurns[sessionId]?.length ?? 0 : 0;
   });
+  const showPrTag = useAppStore((s) => s.sidebarShowPrTag);
+  const showBranch = useAppStore((s) => s.sidebarShowBranch);
   const keybindings = useAppStore((s) => s.keybindings);
   const running = isAgentBusy(agentStatus);
   const elapsed = useWorkspaceElapsedSeconds(workspaceId, running);
@@ -233,7 +235,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             {ws.name}
           </span>
         )}
-        <span className={styles.wsBranch}>{ws.branch_name}</span>
+        {showBranch && <span className={styles.wsBranch}>{ws.branch_name}</span>}
         {commandEntries.length > 0 && (
           <>
             <button
@@ -302,7 +304,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
           <span className={styles.turnCountNumber}>{turnCount}</span>
         </span>
       )}
-      {ws.status !== "Archived" && <PrTag summary={scmSummary} number={prNumber} />}
+      {showPrTag && ws.status !== "Archived" && <PrTag summary={scmSummary} number={prNumber} />}
       <WorkspaceScmLinkIcon workspaceId={ws.id} />
       <div className={styles.wsActions}>
         {ws.status === "Active" ? (

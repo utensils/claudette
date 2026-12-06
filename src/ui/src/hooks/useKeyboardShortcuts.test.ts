@@ -234,7 +234,13 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
       settingsOpen: false,
       settingsOverlayCount: 0,
       sidebarRepoFilter: "all",
+      sidebarSortBy: "manual",
       sidebarShowArchived: false,
+      sidebarHideSleeping: false,
+      sidebarHideBaseBranch: false,
+      sessionsByWorkspace: {},
+      unreadCompletions: new Set(),
+      lastMessages: {},
       statusGroupCollapsed: {},
       scmSummary: {},
       selectWorkspace: selectWorkspaceSpy,
@@ -255,7 +261,7 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
 
   it("repo mode: Cmd+N jumps to the Nth project's active workspace", async () => {
     useAppStore.setState({
-      sidebarGroupBy: "repo",
+      sidebarGroupBy: "project",
       repositories: [makeRepo("repo-a"), makeRepo("repo-b"), makeRepo("repo-c")],
       workspaces: [
         makeWorkspace("ws-a", { repository_id: "repo-a" }),
@@ -272,7 +278,7 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
 
   it("repo mode: Cmd+N opens project-scoped view when the project has no active workspace", async () => {
     useAppStore.setState({
-      sidebarGroupBy: "repo",
+      sidebarGroupBy: "project",
       repositories: [makeRepo("repo-empty")],
       workspaces: [],
     });
@@ -289,7 +295,7 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
     // workspace the merged status so it lands at position 1 — confirming
     // status mode indexes by visible row, not by project.
     useAppStore.setState({
-      sidebarGroupBy: "status",
+      sidebarGroupBy: "pr",
       repositories: [makeRepo("repo-a"), makeRepo("repo-b"), makeRepo("repo-c")],
       workspaces: [
         makeWorkspace("ws-a", { repository_id: "repo-a" }),
@@ -318,7 +324,7 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
 
   it("status mode: skips workspaces in collapsed buckets", async () => {
     useAppStore.setState({
-      sidebarGroupBy: "status",
+      sidebarGroupBy: "pr",
       repositories: [makeRepo("repo-a")],
       workspaces: [
         makeWorkspace("ws-merged", { repository_id: "repo-a" }),
@@ -340,7 +346,7 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
 
   it("status mode: out-of-range N is a no-op", async () => {
     useAppStore.setState({
-      sidebarGroupBy: "status",
+      sidebarGroupBy: "pr",
       repositories: [makeRepo("repo-a")],
       workspaces: [makeWorkspace("ws-a", { repository_id: "repo-a" })],
       scmSummary: { "ws-a": summary(null, false) },
@@ -350,5 +356,54 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
     await pressJumpKey(5);
     expect(selectWorkspaceSpy).not.toHaveBeenCalled();
     expect(selectRepositorySpy).not.toHaveBeenCalled();
+  });
+
+  it("project mode: Cmd+N counts only the projects the project filter shows", async () => {
+    useAppStore.setState({
+      sidebarGroupBy: "project",
+      sidebarRepoFilter: ["repo-a", "repo-c"],
+      repositories: [makeRepo("repo-a"), makeRepo("repo-b"), makeRepo("repo-c")],
+      workspaces: [
+        makeWorkspace("ws-a", { repository_id: "repo-a" }),
+        makeWorkspace("ws-b", { repository_id: "repo-b" }),
+        makeWorkspace("ws-c", { repository_id: "repo-c" }),
+      ],
+    });
+    await renderHarness();
+
+    // The sidebar shows repo-a then repo-c, so Cmd+2 is repo-c.
+    await pressJumpKey(2);
+    expect(selectWorkspaceSpy).toHaveBeenCalledWith("ws-c");
+  });
+
+  it("no grouping: Cmd+N follows the displayed sort order", async () => {
+    useAppStore.setState({
+      sidebarGroupBy: "none",
+      sidebarSortBy: "name",
+      repositories: [makeRepo("repo-a")],
+      workspaces: [
+        makeWorkspace("ws-z", { repository_id: "repo-a", name: "zulu" }),
+        makeWorkspace("ws-a", { repository_id: "repo-a", name: "alpha" }),
+      ],
+    });
+    await renderHarness();
+
+    await pressJumpKey(1);
+    expect(selectWorkspaceSpy).toHaveBeenCalledWith("ws-a");
+  });
+
+  it("agent mode: Cmd+1 lands on the running workspace before idle ones", async () => {
+    useAppStore.setState({
+      sidebarGroupBy: "agent",
+      repositories: [makeRepo("repo-a")],
+      workspaces: [
+        makeWorkspace("ws-idle", { repository_id: "repo-a" }),
+        makeWorkspace("ws-run", { repository_id: "repo-a", agent_status: "Running" }),
+      ],
+    });
+    await renderHarness();
+
+    await pressJumpKey(1);
+    expect(selectWorkspaceSpy).toHaveBeenCalledWith("ws-run");
   });
 });

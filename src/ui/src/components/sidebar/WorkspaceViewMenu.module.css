@@ -1,0 +1,181 @@
+/* The sidebar's view menu: a level 3 popover under the header's filter
+   button. Surface supplies --surface-overlay, --border-subtle and
+   --shadow-md; this module only positions and lays it out. */
+.panel {
+  position: absolute;
+  top: 100%;
+  left: var(--space-2);
+  right: var(--space-2);
+  margin-top: var(--space-1);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1);
+  max-height: 70vh;
+  overflow-y: auto;
+  animation: global(fadeIn) var(--transition-fast);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+}
+
+.filters {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* The switch rows under the "Filters" heading line up with the rows above. */
+.filters > div + div {
+  min-height: 30px;
+  padding: 0 var(--space-2);
+}
+
+.row,
+.segmentedRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 30px;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  text-align: left;
+}
+
+.row {
+  cursor: pointer;
+}
+
+.row:hover,
+.row:focus-visible {
+  background: var(--hover-bg);
+}
+
+.row:focus-visible,
+.item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rowValue {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 55%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+/* The label keeps its natural width, so in a narrow sidebar the control
+   wraps under it instead of squeezing the label to an ellipsis. */
+.segmentedRow {
+  flex-wrap: wrap;
+}
+
+.segmentedRow .rowLabel {
+  flex: 0 0 auto;
+  min-width: auto;
+}
+
+.segmentedWrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
+/* Inline submenu: indented under its row, divided by a hairline rather
+   than a nested surface. */
+.submenu {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 var(--space-1) var(--space-3);
+  padding-left: var(--space-1);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 28px;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:hover,
+.item:focus-visible {
+  background: var(--hover-bg);
+}
+
+.check {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.itemLabel {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Active-filter count on the filter button: neutral and mono, never
+   coral. */
+.badge {
+  margin-left: 2px;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--hover-bg);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  font-weight: var(--type-micro-weight);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel {
+    animation: none;
+  }
+}

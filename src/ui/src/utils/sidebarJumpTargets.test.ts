@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { ScmSummary } from "../types/plugin";
 import type { Workspace } from "../types/workspace";
 import {
+  baseBranchMap,
   bucketForWorkspace,
+  isOnBaseBranch,
   computeStatusVisibleWorkspaces,
   filterSidebarWorkspaces,
   STATUS_BUCKET_ORDER,
@@ -111,6 +113,8 @@ describe("computeStatusVisibleWorkspaces", () => {
   });
 });
 
+const NO_BASE = { hideBaseBranch: false, baseBranchByRepo: new Map<string, string | null>() };
+
 describe("filterSidebarWorkspaces", () => {
   const local = workspace("local-active");
   const archived = workspace("local-archived", { status: "Archived" });
@@ -120,7 +124,7 @@ describe("filterSidebarWorkspaces", () => {
   it("drops remote rows unconditionally", () => {
     const out = filterSidebarWorkspaces(
       [local, remote],
-      { showArchived: true, hideSleeping: false, repoFilter: "all" },
+      { showArchived: true, hideSleeping: false, repoFilter: "all", ...NO_BASE },
     );
     expect(out.map((w) => w.id)).toEqual(["local-active"]);
   });
@@ -129,14 +133,14 @@ describe("filterSidebarWorkspaces", () => {
     expect(
       filterSidebarWorkspaces(
         [local, archived],
-        { showArchived: false, hideSleeping: false, repoFilter: "all" },
+        { showArchived: false, hideSleeping: false, repoFilter: "all", ...NO_BASE },
       ).map((w) => w.id),
     ).toEqual(["local-active"]);
 
     expect(
       filterSidebarWorkspaces(
         [local, archived],
-        { showArchived: true, hideSleeping: false, repoFilter: "all" },
+        { showArchived: true, hideSleeping: false, repoFilter: "all", ...NO_BASE },
       ).map((w) => w.id),
     ).toEqual(["local-active", "local-archived"]);
   });
@@ -146,14 +150,14 @@ describe("filterSidebarWorkspaces", () => {
     expect(
       filterSidebarWorkspaces(
         [local, sleeping],
-        { showArchived: false, hideSleeping: false, repoFilter: "all" },
+        { showArchived: false, hideSleeping: false, repoFilter: "all", ...NO_BASE },
       ).map((w) => w.id),
     ).toEqual(["local-active", "local-sleeping"]);
 
     expect(
       filterSidebarWorkspaces(
         [local, sleeping],
-        { showArchived: false, hideSleeping: true, repoFilter: "all" },
+        { showArchived: false, hideSleeping: true, repoFilter: "all", ...NO_BASE },
       ).map((w) => w.id),
     ).toEqual(["local-active"]);
   });
@@ -161,8 +165,58 @@ describe("filterSidebarWorkspaces", () => {
   it("scopes to a single repo when a repoFilter is set", () => {
     const out = filterSidebarWorkspaces(
       [local, otherRepo],
-      { showArchived: false, hideSleeping: false, repoFilter: "repo-2" },
+      { showArchived: false, hideSleeping: false, repoFilter: ["repo-2"], ...NO_BASE },
     );
     expect(out.map((w) => w.id)).toEqual(["other-repo"]);
+  });
+
+  it("keeps every picked project when several are selected", () => {
+    const third = workspace("third-repo", { repository_id: "repo-3" });
+    const out = filterSidebarWorkspaces(
+      [local, otherRepo, third],
+      { showArchived: false, hideSleeping: false, repoFilter: ["repo-1", "repo-3"], ...NO_BASE },
+    );
+    expect(out.map((w) => w.id)).toEqual(["local-active", "third-repo"]);
+  });
+
+  it("hides workspaces on their repo's base branch only when hideBaseBranch is on", () => {
+    // Real repos: base_branch is a null-by-default remote-tracking
+    // override ("origin/main"); the detected default lives in the store's
+    // defaultBranches.
+    const repos = [
+      { id: "repo-1", base_branch: null },
+      { id: "repo-2", base_branch: "origin/main" },
+      { id: "repo-3", base_branch: null },
+    ];
+    const defaultBranches = { "repo-1": "main" };
+    const rows = [
+      workspace("detected-main", { branch_name: "main" }),
+      workspace("feature", { branch_name: "feature/x" }),
+      workspace("override-main", { repository_id: "repo-2", branch_name: "main" }),
+      workspace("override-other", { repository_id: "repo-2", branch_name: "origin" }),
+      workspace("unknown-base", { repository_id: "repo-3", branch_name: "main" }),
+    ];
+    const base = {
+      showArchived: false,
+      hideSleeping: false,
+      repoFilter: "all" as const,
+      baseBranchByRepo: baseBranchMap(repos, defaultBranches),
+    };
+    expect(
+      filterSidebarWorkspaces(rows, { ...base, hideBaseBranch: false }).map((w) => w.id),
+    ).toHaveLength(5);
+    // repo-3 has neither a detected default nor an override, so its "main" stays.
+    expect(
+      filterSidebarWorkspaces(rows, { ...base, hideBaseBranch: true }).map((w) => w.id),
+    ).toEqual(["feature", "override-other", "unknown-base"]);
+  });
+
+  it("matches a base branch with or without its remote prefix", () => {
+    expect(isOnBaseBranch("main", "main")).toBe(true);
+    expect(isOnBaseBranch("main", "origin/main")).toBe(true);
+    expect(isOnBaseBranch("main", "refs/remotes/upstream/main")).toBe(true);
+    expect(isOnBaseBranch("release/1.0", "origin/release/1.0")).toBe(true);
+    expect(isOnBaseBranch("origin", "origin/main")).toBe(false);
+    expect(isOnBaseBranch("feature/main", "origin/main")).toBe(false);
   });
 });

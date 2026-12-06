@@ -72,61 +72,12 @@
   color: var(--text-muted);
 }
 
-.filterMenu {
-  position: absolute;
-  top: 100%;
-  left: 8px;
-  right: 8px;
-  margin-top: 4px;
-  background: var(--chat-input-bg);
-  border: 1px solid var(--divider);
-  border-radius: 8px;
-  box-shadow: var(--shadow-md);
-  z-index: 100;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  overflow: hidden;
-}
-
 .filterRow {
   display: flex;
   align-items: center;
   gap: 12px;
   font-size: 13px;
   color: var(--text-primary);
-}
-
-.filterLabel {
-  color: var(--text-muted);
-  flex-shrink: 0;
-  min-width: 70px;
-}
-
-.filterSelect {
-  flex: 1;
-  min-width: 0;
-  background-color: var(--input-bg, var(--hover-bg));
-  color: var(--text-primary);
-  border: 1px solid var(--divider);
-  border-radius: 4px;
-  padding: 4px 22px 4px 8px;
-  font-size: 13px;
-  cursor: pointer;
-  outline: none;
-  transition: border-color var(--transition-fast);
-  background-position:
-    calc(100% - 10px) 50%,
-    calc(100% - 6px) 50%;
-}
-
-.filterSelect:hover {
-  border-color: var(--text-faint);
-}
-
-.filterSelect:focus-visible {
-  border-color: var(--focus-ring);
 }
 
 .filterSwitchRow {
