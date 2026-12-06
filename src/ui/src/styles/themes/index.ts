@@ -92,9 +92,9 @@ export const BUILTIN_THEME_META: BuiltinThemeMeta[] = [
   {
     id: "sidekick",
     name: "Sidekick",
-    description: "Ship Sidekick brand — deep navy with electric violet",
+    description: "Deep ink with violet",
     colorScheme: "dark",
-    accentPreview: "#8a92ff",
+    accentPreview: "#aa87ed",
   },
   {
     id: "solarized-dark",

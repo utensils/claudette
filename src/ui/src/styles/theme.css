@@ -1336,54 +1336,58 @@
 }
 
 /* ============================================================
-   SIDEKICK — Ship Sidekick brand theme. Deep navy surfaces,
-   electric violet primary with soft glow, cyan info accent.
+   SIDEKICK — Deep ink surfaces with a violet accent, sky for
+   plans and pink for questions.
    ============================================================ */
 [data-theme="sidekick"] {
-  --accent-primary: #8a92ff;
-  --accent-primary-rgb: 138, 146, 255;
-  --accent-dim: #666fed;
-  --accent-bg: rgba(138, 146, 255, 0.10);
-  --accent-bg-strong: rgba(138, 146, 255, 0.20);
-  --accent-glow: 0 0 15px rgba(138, 146, 255, 0.45);
+  /* --accent-primary is also read as text in ~120 places, so it takes
+     the light purple (6.8:1 on --app-bg). The deeper violet (#6d28d9)
+     is only 2.7:1 there and sits on --accent-dim. */
+  --accent-primary: #aa87ed;
+  --accent-primary-rgb: 170, 135, 237;
+  --accent-dim: #6d28d9;
+  --accent-bg: rgba(170, 135, 237, 0.10);
+  --accent-bg-strong: rgba(170, 135, 237, 0.20);
+  --accent-glow: 0 0 15px rgba(109, 40, 217, 0.45);
+  --on-accent: #0e0e16;
 
-  --app-bg: #171326;
-  --sidebar-bg: #1f1b29;
-  --sidebar-border: #2a2438;
-  --chat-input-bg: #1f1f2a;
-  --chat-header-bg: #1f1b29;
-  --chat-user-bg: rgba(138, 146, 255, 0.06);
-  --terminal-bg: #171326;
-  --terminal-tab-bg: #1f1b29;
-  --terminal-tab-active-bg: #2a2438;
+  --app-bg: #0e0e16;
+  --sidebar-bg: #14121d;
+  --sidebar-border: #252131;
+  --chat-input-bg: #1a1724;
+  --chat-header-bg: #14121d;
+  --chat-user-bg: rgba(170, 135, 237, 0.06);
+  --terminal-bg: #0e0e16;
+  --terminal-tab-bg: #14121d;
+  --terminal-tab-active-bg: #1e1a28;
 
-  --text-primary: #fbfbfe;
-  --text-muted:   #ced2da;
-  --text-dim:     #a0a0b5;
-  --text-faint:   #6f6a82;
-  --text-separator: #2a2438;
-  --divider: #2a2438;
+  --text-primary: #f9fafb;
+  --text-muted:   #c5c9d3;
+  --text-dim:     #9ca3af;
+  --text-faint:   #686580;
+  --text-separator: #2b2738;
+  --divider: #2b2738;
 
-  --hover-bg: rgba(138, 146, 255, 0.08);
-  --selected-bg: rgba(138, 146, 255, 0.14);
-  --toolbar-active: rgba(138, 146, 255, 0.18);
-  --toolbar-active-text: #dcaeff;
+  --hover-bg: rgba(249, 250, 251, 0.04);
+  --selected-bg: rgba(170, 135, 237, 0.12);
+  --toolbar-active: rgba(249, 250, 251, 0.08);
+  --toolbar-active-text: #f9fafb;
 
-  --status-running: #08a363;
-  --status-stopped: #d92828;
-  --badge-done: #08a363;
+  --status-running: #aa87ed;
+  --status-stopped: #ef4343;
+  --badge-done: #76e0a7;
   --badge-plan: #8adcff;
-  --badge-ask:  #ffba75;
+  --badge-ask:  #ed87ae;
 
-  --accent-warning:  #ffba75;  /* warning has no upstream source */
-  --accent-tertiary: #dcaeff;  /* sidekick's signature pale violet */
+  --accent-warning:  #ffba75;
+  --accent-tertiary: #cfb7d5;
 
   --mascot-pink: #ed87ae;
 
-  --diff-added-bg:   rgba(8, 163, 99, 0.18);
-  --diff-removed-bg: rgba(217, 40, 40, 0.18);
-  --diff-added-text:   #90ed87;
-  --git-gutter-modified: #87b8ed;
+  --diff-added-bg:   rgba(118, 224, 167, 0.14);
+  --diff-removed-bg: rgba(239, 67, 67, 0.16);
+  --diff-added-text:   #76e0a7;
+  --git-gutter-modified: #ffba75;
   --diff-removed-text: #ff8a8a;
   --diff-hunk-header:  #8adcff;
 }
