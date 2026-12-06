@@ -65,17 +65,32 @@ const ollama = backend("ollama", "ollama", {
   ],
 });
 
+const antigravity = backend("antigravity", "antigravity", {
+  label: "Antigravity",
+  default_model: "gemini-4-neon",
+  manual_models: [
+    {
+      id: "gemini-4-neon",
+      label: "Gemini 4 Neon",
+      context_window_tokens: 1_048_576,
+      discovered: false,
+    },
+  ],
+});
+
 function agents(
   backends: AgentBackendConfig[],
   {
     defaultId = "anthropic",
     alt = false,
     codexEnabled = false,
+    antigravityEnabled = false,
     defaultModel = null,
   }: {
     defaultId?: string;
     alt?: boolean;
     codexEnabled?: boolean;
+    antigravityEnabled?: boolean;
     /** The `default_model` app setting. */
     defaultModel?: string | null;
   } = {},
@@ -85,7 +100,8 @@ function agents(
     defaultAgentBackendId: defaultId,
     alternativeBackendsEnabled: alt,
     codexEnabled,
-    registry: buildModelRegistry(alt, backends, codexEnabled),
+    antigravityEnabled,
+    registry: buildModelRegistry(alt, backends, codexEnabled, antigravityEnabled),
     newChatDefault: resolveNewChatDefaultModel(defaultModel, defaultId),
   });
 }
@@ -134,6 +150,15 @@ describe("deriveNewChatAgents", () => {
         (r) => r.backendId,
       ),
     ).toEqual(["anthropic", "codex", "ollama"]);
+  });
+
+  it("lists Antigravity on its own switch, not the alternative-backends flag", () => {
+    expect(
+      agents([claude, antigravity, ollama], { antigravityEnabled: true }).map((r) => r.backendId),
+    ).toEqual(["anthropic", "antigravity"]);
+    expect(
+      agents([claude, antigravity, ollama], { alt: true }).map((r) => r.backendId),
+    ).toEqual(["anthropic", "ollama"]);
   });
 
   it("skips disabled backends", () => {

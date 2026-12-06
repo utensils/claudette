@@ -126,6 +126,7 @@ beforeEach(() => {
     agentBackends: [backend({ id: "codex", kind: "codex_native" })],
     codexEnabled: true,
     alternativeBackendsEnabled: false,
+    antigravityEnabled: false,
     activeModal: null,
   });
 });

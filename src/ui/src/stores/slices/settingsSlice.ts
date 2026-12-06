@@ -82,6 +82,8 @@ export interface SettingsSlice {
   setAlternativeBackendsEnabled: (enabled: boolean) => void;
   codexEnabled: boolean;
   setCodexEnabled: (enabled: boolean) => void;
+  antigravityEnabled: boolean;
+  setAntigravityEnabled: (enabled: boolean) => void;
   agentBackends: AgentBackendConfig[];
   setAgentBackends: (backends: AgentBackendConfig[]) => void;
   defaultAgentBackendId: string;
@@ -204,6 +206,7 @@ export const createSettingsSlice: StateCreator<
       alternativeBackendsAvailable: available,
       alternativeBackendsEnabled: available ? state.alternativeBackendsEnabled : false,
       codexEnabled: available ? state.codexEnabled : false,
+      antigravityEnabled: available ? state.antigravityEnabled : false,
     })),
   alternativeBackendsEnabled: false,
   setAlternativeBackendsEnabled: (enabled) =>
@@ -214,6 +217,11 @@ export const createSettingsSlice: StateCreator<
   setCodexEnabled: (enabled) =>
     set((state) => ({
       codexEnabled: state.alternativeBackendsAvailable && enabled,
+    })),
+  antigravityEnabled: false,
+  setAntigravityEnabled: (enabled) =>
+    set((state) => ({
+      antigravityEnabled: state.alternativeBackendsAvailable && enabled,
     })),
   agentBackends: [],
   setAgentBackends: (backends) => set({ agentBackends: backends }),

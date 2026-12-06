@@ -67,7 +67,8 @@ export interface DeriveNewChatAgentsArgs {
   newChatDefault: NewChatModelChoice | null;
   alternativeBackendsEnabled: boolean;
   codexEnabled: boolean;
-  /** `buildModelRegistry` output for the same three inputs. */
+  antigravityEnabled: boolean;
+  /** `buildModelRegistry` output for the same gate inputs. */
   registry: readonly Model[];
 }
 
@@ -88,9 +89,15 @@ function isStartableBackend(
   backend: AgentBackendConfig,
   alternativeBackendsEnabled: boolean,
   codexEnabled: boolean,
+  antigravityEnabled: boolean,
 ): boolean {
   if (backend.id === ANTHROPIC_ID) return backend.enabled;
-  return shouldExposeBackendModels(backend, alternativeBackendsEnabled, codexEnabled);
+  return shouldExposeBackendModels(
+    backend,
+    alternativeBackendsEnabled,
+    codexEnabled,
+    antigravityEnabled,
+  );
 }
 
 /** The model a new chat on `backend` should use, resolved in the registry. */
@@ -121,6 +128,7 @@ export function deriveNewChatAgents({
   defaultAgentBackendId,
   alternativeBackendsEnabled,
   codexEnabled,
+  antigravityEnabled,
   registry,
   newChatDefault,
 }: DeriveNewChatAgentsArgs): NewChatAgentItem[] {
@@ -133,7 +141,9 @@ export function deriveNewChatAgents({
     : null;
   let defaultRow: NewChatAgentItem | null = null;
   for (const backend of agentBackends) {
-    if (!isStartableBackend(backend, alternativeBackendsEnabled, codexEnabled)) continue;
+    if (
+      !isStartableBackend(backend, alternativeBackendsEnabled, codexEnabled, antigravityEnabled)
+    ) continue;
     const model = resolveBackendStartModel(backend, registry);
     const isDefault = backend.id === defaultAgentBackendId;
     // A non-default backend without any resolvable model can't be started

@@ -20,6 +20,8 @@ const appStore = vi.hoisted(() => ({
   setAlternativeBackendsEnabled: vi.fn(),
   codexEnabled: true,
   setCodexEnabled: vi.fn(),
+  antigravityEnabled: true,
+  setAntigravityEnabled: vi.fn(),
   agentBackends: [] as AgentBackendConfig[],
   setAgentBackends: vi.fn((backends: AgentBackendConfig[]) => {
     appStore.agentBackends = backends;
@@ -215,6 +217,7 @@ describe("ModelSettings", () => {
     appStore.alternativeBackendsEnabled = true;
     appStore.alternativeBackendsAvailable = true;
     appStore.codexEnabled = true;
+    appStore.antigravityEnabled = true;
     appStore.agentBackends = [];
     appStore.settingsFocus = null;
     appStore.claudeAuthFailure = null;
@@ -267,6 +270,73 @@ describe("ModelSettings", () => {
     for (const container of mountedContainers.splice(0)) {
       container.remove();
     }
+  });
+
+  it("lists the Antigravity card on its own switch while Agent providers is off", async () => {
+    appStore.alternativeBackendsEnabled = false;
+    appStore.codexEnabled = false;
+    const agy = backend({ id: "antigravity", label: "Antigravity", kind: "antigravity" });
+    const ollama = backend({ id: "ollama", label: "Ollama", kind: "ollama" });
+    appStore.agentBackends = [agy, ollama];
+    serviceMocks.listAgentBackends.mockResolvedValueOnce({
+      backends: [agy, ollama],
+      default_backend_id: "anthropic",
+      warnings: [],
+    });
+
+    const container = await renderModelSettings();
+
+    expect(container.textContent).toContain("Antigravity");
+    expect(container.textContent).not.toContain("Ollama");
+  });
+
+  it("turning the Antigravity switch off persists it and records the auto-detect opt-out", async () => {
+    const container = await renderModelSettings();
+    const toggle = container.querySelector<HTMLElement>(
+      '[role="switch"][aria-label="models_antigravity_aria"]',
+    );
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => {
+      toggle?.click();
+    });
+
+    expect(appStore.setAntigravityEnabled).toHaveBeenCalledWith(false);
+    expect(serviceMocks.setAppSetting).toHaveBeenCalledWith("antigravity_enabled", "false");
+    expect(serviceMocks.setAppSetting).toHaveBeenCalledWith(
+      "agent_backend_auto_detect_disabled:antigravity",
+      "true",
+    );
+    // Agent providers is a separate switch and stays as it was.
+    expect(serviceMocks.setAppSetting).not.toHaveBeenCalledWith(
+      "alternative_backends_enabled",
+      expect.anything(),
+    );
+    // The opt-out is written before the switch itself.
+    const keys = serviceMocks.setAppSetting.mock.calls.map((call: unknown[]) => call[0]);
+    expect(keys.indexOf("agent_backend_auto_detect_disabled:antigravity")).toBeLessThan(
+      keys.indexOf("antigravity_enabled"),
+    );
+  });
+
+  it("turning the Antigravity switch on persists it and clears the auto-detect opt-out", async () => {
+    appStore.antigravityEnabled = false;
+    const container = await renderModelSettings();
+    const toggle = container.querySelector<HTMLElement>(
+      '[role="switch"][aria-label="models_antigravity_aria"]',
+    );
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => {
+      toggle?.click();
+    });
+
+    expect(appStore.setAntigravityEnabled).toHaveBeenCalledWith(true);
+    expect(serviceMocks.setAppSetting).toHaveBeenCalledWith("antigravity_enabled", "true");
+    expect(serviceMocks.deleteAppSetting).toHaveBeenCalledWith(
+      "agent_backend_auto_detect_disabled:antigravity",
+    );
   });
 
   it("checks Claude Code auth status from the Models provider section", async () => {

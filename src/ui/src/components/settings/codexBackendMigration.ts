@@ -46,12 +46,15 @@ export interface BackendGateLoadInput {
   alternativeBackendsCompiled: boolean;
   alternativeBackendsSetting: string | null;
   codexSetting: string | null;
+  /** `antigravity_enabled`; null until the Rust side seeds it on upgrade. */
+  antigravitySetting: string | null;
   promotionSetting: string | null;
 }
 
 export interface BackendGateLoadPlan {
   alternativeBackendsEnabled: boolean;
   codexEnabled: boolean;
+  antigravityEnabled: boolean;
   shouldPersistPromotion: boolean;
 }
 
@@ -95,16 +98,33 @@ function shouldMigrateCodexBackend(provider: string | null, enableNative: boolea
   );
 }
 
+/**
+ * Antigravity has its own switch. Until `antigravity_enabled` is written
+ * it follows the Agent providers switch, the same rule the Rust side uses
+ * to seed it (`seed_antigravity_gate`), so an upgraded user who could see
+ * Antigravity still sees it. The UI never persists this seed: the Rust
+ * side writes it, and startup detection may turn it on afterwards.
+ */
+function antigravityGateEnabled(
+  antigravitySetting: string | null,
+  alternativeBackendsEnabled: boolean,
+): boolean {
+  if (antigravitySetting === null) return alternativeBackendsEnabled;
+  return antigravitySetting !== "false";
+}
+
 export function planBackendGateLoad({
   alternativeBackendsCompiled,
   alternativeBackendsSetting,
   codexSetting,
+  antigravitySetting,
   promotionSetting,
 }: BackendGateLoadInput): BackendGateLoadPlan {
   if (!alternativeBackendsCompiled) {
     return {
       alternativeBackendsEnabled: false,
       codexEnabled: false,
+      antigravityEnabled: false,
       shouldPersistPromotion: false,
     };
   }
@@ -113,6 +133,7 @@ export function planBackendGateLoad({
     return {
       alternativeBackendsEnabled: true,
       codexEnabled: true,
+      antigravityEnabled: antigravityGateEnabled(antigravitySetting, true),
       shouldPersistPromotion: true,
     };
   }
@@ -125,6 +146,7 @@ export function planBackendGateLoad({
   return {
     alternativeBackendsEnabled,
     codexEnabled,
+    antigravityEnabled: antigravityGateEnabled(antigravitySetting, alternativeBackendsEnabled),
     shouldPersistPromotion: false,
   };
 }
@@ -133,16 +155,19 @@ export function planBackendGateLoadFromResults({
   alternativeBackendsCompiled,
   alternativeBackendsSetting,
   codexSetting,
+  antigravitySetting,
   promotionSetting,
 }: {
   alternativeBackendsCompiled: boolean;
   alternativeBackendsSetting: GateSettingLoad;
   codexSetting: GateSettingLoad;
+  antigravitySetting: GateSettingLoad;
   promotionSetting: GateSettingLoad;
 }): BackendGateLoadPlan | null {
   if (
     alternativeBackendsSetting.status === "rejected" ||
     codexSetting.status === "rejected" ||
+    antigravitySetting.status === "rejected" ||
     promotionSetting.status === "rejected"
   ) {
     return null;
@@ -152,6 +177,7 @@ export function planBackendGateLoadFromResults({
     alternativeBackendsCompiled,
     alternativeBackendsSetting: alternativeBackendsSetting.value,
     codexSetting: codexSetting.value,
+    antigravitySetting: antigravitySetting.value,
     promotionSetting: promotionSetting.value,
   });
 }

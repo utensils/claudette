@@ -90,6 +90,7 @@ function App() {
   const setAlternativeBackendsAvailable = useAppStore((s) => s.setAlternativeBackendsAvailable);
   const setAlternativeBackendsEnabled = useAppStore((s) => s.setAlternativeBackendsEnabled);
   const setCodexEnabled = useAppStore((s) => s.setCodexEnabled);
+  const setAntigravityEnabled = useAppStore((s) => s.setAntigravityEnabled);
   const setAgentBackends = useAppStore((s) => s.setAgentBackends);
   const setDefaultAgentBackendId = useAppStore((s) => s.setDefaultAgentBackendId);
   const setClaudeAuthMethod = useAppStore((s) => s.setClaudeAuthMethod);
@@ -399,8 +400,9 @@ function App() {
       getAppSetting("experimental_codex_enabled"),
       getAppSetting(FIRST_CLASS_BACKENDS_PROMOTION_KEY),
       getHostEnvFlags(),
+      getAppSetting("antigravity_enabled"),
     ])
-      .then(async ([settingResult, codexSettingResult, legacyCodexSettingResult, promotionResult, flagsResult]) => {
+      .then(async ([settingResult, codexSettingResult, legacyCodexSettingResult, promotionResult, flagsResult, antigravitySettingResult]) => {
         const flags =
           flagsResult.status === "fulfilled"
             ? flagsResult.value
@@ -422,6 +424,9 @@ function App() {
         if (promotionResult.status === "rejected") {
           console.error("Failed to load backend promotion setting:", promotionResult.reason);
         }
+        if (antigravitySettingResult.status === "rejected") {
+          console.error("Failed to load Antigravity setting:", antigravitySettingResult.reason);
+        }
         const gatePlan = planBackendGateLoadFromResults({
           alternativeBackendsCompiled: flags.alternative_backends_compiled,
           alternativeBackendsSetting: settingResult,
@@ -431,11 +436,13 @@ function App() {
               : legacyCodexSettingResult.status === "fulfilled"
                 ? legacyCodexSettingResult
                 : codexSettingResult,
+          antigravitySetting: antigravitySettingResult,
           promotionSetting: promotionResult,
         });
         if (!gatePlan) return;
         setAlternativeBackendsEnabled(gatePlan.alternativeBackendsEnabled);
         setCodexEnabled(gatePlan.codexEnabled);
+        setAntigravityEnabled(gatePlan.antigravityEnabled);
         if (gatePlan.shouldPersistPromotion) {
           await Promise.all([
             setAppSetting("alternative_backends_enabled", "true"),
@@ -459,7 +466,14 @@ function App() {
           onError: (error) => {
             console.warn("Startup provider auto-detection failed:", error);
           },
-        });
+        })
+          // Detecting `agy` turns the Antigravity switch on (unless the
+          // user opted out), so pick that up without a relaunch.
+          .then(() => getAppSetting("antigravity_enabled"))
+          .then((val) => {
+            if (val !== null) setAntigravityEnabled(val !== "false");
+          })
+          .catch(() => {});
       })
       .catch(() => {});
     // Seed the Claude auth method so the model picker can hide
@@ -979,7 +993,7 @@ function App() {
       unlistenMissingWorktree.then((fn) => fn());
       unlistenScheduledTasks.then((fn) => fn());
     };
-  }, [setWorktreeBaseDir, setDefaultTerminalAppId, setWorkspaceAppsMenuShown, setTerminalFontSize, setLastMessages, setDiscoveredServers, setLocalServerRunning, setLocalServerConnectionString, setCurrentThemeId, setThemeMode, setThemeDark, setThemeLight, setUiFontSize, setFontFamilySans, setFontFamilyMono, setSystemFonts, setDetectedApps, setClaudetteMcpEnabled, setProjectViewIssuesPrsEnabled, setClaudetteTerminalEnabled, setShowSidebarRunningCommands, setToolDisplayMode, setExtendedToolCallOutput, setAlternativeBackendsAvailable, setAlternativeBackendsEnabled, setCodexEnabled, setAgentBackends, setDefaultAgentBackendId, setClaudeAuthMethod, setEditorGitGutterBase, setEditorMinimapEnabled, setRevealActiveFileInTree, setEditorWordWrap, setEditorLineNumbersEnabled, setEditorFontZoom, setDisable1mContext, setAppVersion, setVoiceToggleHotkey, setVoiceHoldHotkey, setKeybindings, setManualWorkspaceOrderByRepo, hydrateWorkspaceScmLinks]);
+  }, [setWorktreeBaseDir, setDefaultTerminalAppId, setWorkspaceAppsMenuShown, setTerminalFontSize, setLastMessages, setDiscoveredServers, setLocalServerRunning, setLocalServerConnectionString, setCurrentThemeId, setThemeMode, setThemeDark, setThemeLight, setUiFontSize, setFontFamilySans, setFontFamilyMono, setSystemFonts, setDetectedApps, setClaudetteMcpEnabled, setProjectViewIssuesPrsEnabled, setClaudetteTerminalEnabled, setShowSidebarRunningCommands, setToolDisplayMode, setExtendedToolCallOutput, setAlternativeBackendsAvailable, setAlternativeBackendsEnabled, setCodexEnabled, setAntigravityEnabled, setAgentBackends, setDefaultAgentBackendId, setClaudeAuthMethod, setEditorGitGutterBase, setEditorMinimapEnabled, setRevealActiveFileInTree, setEditorWordWrap, setEditorLineNumbersEnabled, setEditorFontZoom, setDisable1mContext, setAppVersion, setVoiceToggleHotkey, setVoiceHoldHotkey, setKeybindings, setManualWorkspaceOrderByRepo, hydrateWorkspaceScmLinks]);
 
   // Listen for OS light/dark changes and switch theme when mode is "system".
   useEffect(() => {

@@ -7,6 +7,11 @@
 use claudette::agent_backend::{AgentBackendConfig, AgentBackendKind};
 use claudette::db::Database;
 
+use super::antigravity_gate::{
+    ensure_antigravity_enabled, is_antigravity_gate_backend, is_antigravity_gate_backend_id,
+    seed_antigravity_gate,
+};
+
 pub(super) const ALTERNATIVE_BACKENDS_SETTING_KEY: &str = "alternative_backends_enabled";
 pub(super) const NATIVE_CODEX_BACKEND_ID: &str = "codex";
 pub(super) const LEGACY_NATIVE_CODEX_BACKEND_ID: &str = "experimental-codex";
@@ -17,9 +22,14 @@ pub(super) const FIRST_CLASS_BACKENDS_PROMOTION_KEY: &str = "agent_backends_firs
 
 /// Kinds that bypass the `alternative_backends_enabled` gate because
 /// they're first-class first-run experiences when their dependencies
-/// are detected (Codex via the `codex` CLI).
+/// are detected (Codex via the `codex` CLI, Antigravity via `agy`).
+/// Each has its own switch instead, checked by
+/// [`ensure_backend_allowed_by_gate`].
 pub(super) fn is_always_on_alt_backend(kind: AgentBackendKind) -> bool {
-    matches!(kind, AgentBackendKind::CodexNative)
+    matches!(
+        kind,
+        AgentBackendKind::CodexNative | AgentBackendKind::Antigravity
+    )
 }
 
 pub(super) fn is_codex_gate_backend_id(id: &str) -> bool {
@@ -78,6 +88,9 @@ pub(super) fn ensure_backend_id_allowed_by_gate(
     if is_codex_gate_backend_id(backend_id) {
         ensure_native_codex_enabled(db)?;
     }
+    if is_antigravity_gate_backend_id(backend_id) {
+        ensure_antigravity_enabled(db)?;
+    }
     Ok(())
 }
 
@@ -87,6 +100,9 @@ pub(super) fn ensure_backend_allowed_by_gate(
 ) -> Result<(), String> {
     if backend.kind == AgentBackendKind::CodexNative || is_codex_gate_backend_id(&backend.id) {
         ensure_native_codex_enabled(db)?;
+    }
+    if is_antigravity_gate_backend(backend) {
+        ensure_antigravity_enabled(db)?;
     }
     Ok(())
 }
@@ -98,25 +114,27 @@ pub(super) fn alternative_backends_enabled(db: &Database) -> Result<bool, String
         .map(|setting| setting.as_deref() != Some("false"))
 }
 
-fn promote_first_class_backend_gates(db: &Database) -> Result<(), String> {
+pub(super) fn promote_first_class_backend_gates(db: &Database) -> Result<(), String> {
     migrate_legacy_codex_backend_settings(db)?;
     if db
         .get_app_setting(FIRST_CLASS_BACKENDS_PROMOTION_KEY)
         .map_err(|e| e.to_string())?
         .as_deref()
-        == Some("true")
+        != Some("true")
     {
-        return Ok(());
+        db.set_app_setting(ALTERNATIVE_BACKENDS_SETTING_KEY, "true")
+            .map_err(|e| e.to_string())?;
+        db.set_app_setting(NATIVE_CODEX_SETTING_KEY, "true")
+            .map_err(|e| e.to_string())?;
+        db.set_app_setting(LEGACY_NATIVE_CODEX_SETTING_KEY, "true")
+            .map_err(|e| e.to_string())?;
+        db.set_app_setting(FIRST_CLASS_BACKENDS_PROMOTION_KEY, "true")
+            .map_err(|e| e.to_string())?;
     }
-
-    db.set_app_setting(ALTERNATIVE_BACKENDS_SETTING_KEY, "true")
-        .map_err(|e| e.to_string())?;
-    db.set_app_setting(NATIVE_CODEX_SETTING_KEY, "true")
-        .map_err(|e| e.to_string())?;
-    db.set_app_setting(LEGACY_NATIVE_CODEX_SETTING_KEY, "true")
-        .map_err(|e| e.to_string())?;
-    db.set_app_setting(FIRST_CLASS_BACKENDS_PROMOTION_KEY, "true")
-        .map_err(|e| e.to_string())
+    // Runs on every path, after the one-shot promotion above, so users
+    // who were promoted before the Antigravity switch existed get it
+    // seeded from their Agent providers choice.
+    seed_antigravity_gate(db)
 }
 
 fn migrate_legacy_codex_backend_settings(db: &Database) -> Result<(), String> {

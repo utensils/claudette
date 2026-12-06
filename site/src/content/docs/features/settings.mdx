@@ -25,8 +25,9 @@ Which agent backends are available, and how you sign in to them. The values new 
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| Agent providers | Show Antigravity, Ollama, OpenAI API, and custom providers in Settings > Models and the chat model picker. Codex, Antigravity, and Ollama are auto-enabled when detected unless manually disabled. | On |
-| Codex | Show `codex app-server --listen stdio://` support and seed Codex models into the picker. Independent from Agent providers. | On |
+| Agent providers | Show Ollama, OpenAI API, and custom providers in Settings > Models and the chat model picker. Ollama is auto-enabled when its daemon is detected unless manually disabled. Codex and Antigravity have their own switches. | On (turned on once at first launch; Off and unavailable in builds without agent provider support) |
+| Codex | Show `codex app-server --listen stdio://` support and seed Codex models into the picker. Independent from Agent providers. Auto-enabled when the `codex` CLI is detected unless manually turned off. | On |
+| Antigravity | Show the Antigravity CLI (`agy acp`) and its models in Settings > Models, the chat model picker, the new chat menu, and the Usage panel. Independent from Agent providers. Auto-enabled when the `agy` CLI is detected; turning it off by hand records an opt-out so detection leaves it off. | On (on upgrade, follows your previous Agent providers setting) |
 | Claude Code | Checks local Claude Code sign-in state with the official CLI. The refresh button performs an authenticated CLI validation request; sign-in runs `claude auth login`, streams progress back into Claudette, and accepts the pasted browser code when Claude Code asks for one. Used by chat and Usage panel auth failures. | — |
 | Agent backend cards | Enable, test, authenticate, and refresh model lists for built-in providers such as Claude Code, Codex, Antigravity, Ollama, and OpenAI API. | Provider-specific |
 | OpenAI API: endpoint name | The card is headed **API endpoint**; the line below it starts with the endpoint's name: "OpenAI API" for `api.openai.com`, otherwise taken from the Base URL's host. Click the name to rename it; it is also the group heading in the chat model picker. | `OpenAI API`, or the endpoint host |

@@ -19,11 +19,13 @@ describe("planBackendGateLoad", () => {
       alternativeBackendsCompiled: true,
       alternativeBackendsSetting: null,
       codexSetting: null,
+      antigravitySetting: null,
       promotionSetting: null,
     });
 
     expect(plan.alternativeBackendsEnabled).toBe(true);
     expect(plan.codexEnabled).toBe(true);
+    expect(plan.antigravityEnabled).toBe(true);
     expect(plan.shouldPersistPromotion).toBe(true);
   });
 
@@ -32,11 +34,13 @@ describe("planBackendGateLoad", () => {
       alternativeBackendsCompiled: true,
       alternativeBackendsSetting: "false",
       codexSetting: "false",
+      antigravitySetting: null,
       promotionSetting: "true",
     });
 
     expect(plan.alternativeBackendsEnabled).toBe(false);
     expect(plan.codexEnabled).toBe(false);
+    expect(plan.antigravityEnabled).toBe(false);
     expect(plan.shouldPersistPromotion).toBe(false);
   });
 
@@ -45,6 +49,7 @@ describe("planBackendGateLoad", () => {
       alternativeBackendsCompiled: true,
       alternativeBackendsSetting: null,
       codexSetting: null,
+      antigravitySetting: null,
       promotionSetting: "true",
     });
 
@@ -58,6 +63,7 @@ describe("planBackendGateLoad", () => {
       alternativeBackendsCompiled: true,
       alternativeBackendsSetting: "false",
       codexSetting: "false",
+      antigravitySetting: null,
       promotionSetting: null,
     });
 
@@ -71,12 +77,72 @@ describe("planBackendGateLoad", () => {
       alternativeBackendsCompiled: false,
       alternativeBackendsSetting: "true",
       codexSetting: "true",
+      antigravitySetting: "true",
       promotionSetting: null,
     });
 
     expect(plan.alternativeBackendsEnabled).toBe(false);
     expect(plan.codexEnabled).toBe(false);
+    expect(plan.antigravityEnabled).toBe(false);
     expect(plan.shouldPersistPromotion).toBe(false);
+  });
+
+  it("shows Antigravity on its own switch while Agent providers is off", () => {
+    const plan = planBackendGateLoad({
+      alternativeBackendsCompiled: true,
+      alternativeBackendsSetting: "false",
+      codexSetting: "false",
+      antigravitySetting: "true",
+      promotionSetting: "true",
+    });
+
+    expect(plan.alternativeBackendsEnabled).toBe(false);
+    expect(plan.antigravityEnabled).toBe(true);
+  });
+
+  it("keeps Antigravity off when its switch is off, even with Agent providers on", () => {
+    const plan = planBackendGateLoad({
+      alternativeBackendsCompiled: true,
+      alternativeBackendsSetting: "true",
+      codexSetting: "true",
+      antigravitySetting: "false",
+      promotionSetting: "true",
+    });
+
+    expect(plan.alternativeBackendsEnabled).toBe(true);
+    expect(plan.antigravityEnabled).toBe(false);
+  });
+
+  it("follows Agent providers for Antigravity until its switch is seeded", () => {
+    const on = planBackendGateLoad({
+      alternativeBackendsCompiled: true,
+      alternativeBackendsSetting: "true",
+      codexSetting: "true",
+      antigravitySetting: null,
+      promotionSetting: "true",
+    });
+    const off = planBackendGateLoad({
+      alternativeBackendsCompiled: true,
+      alternativeBackendsSetting: "false",
+      codexSetting: "true",
+      antigravitySetting: null,
+      promotionSetting: "true",
+    });
+
+    expect(on.antigravityEnabled).toBe(true);
+    expect(off.antigravityEnabled).toBe(false);
+  });
+
+  it("does not load gates when the Antigravity setting read fails", () => {
+    const plan = planBackendGateLoadFromResults({
+      alternativeBackendsCompiled: true,
+      alternativeBackendsSetting: { status: "fulfilled", value: "true" },
+      codexSetting: { status: "fulfilled", value: "true" },
+      antigravitySetting: { status: "rejected", reason: new Error("db busy") },
+      promotionSetting: { status: "fulfilled", value: "true" },
+    });
+
+    expect(plan).toBeNull();
   });
 
   it("does not promote or persist gates when a settings read fails", () => {
@@ -84,6 +150,7 @@ describe("planBackendGateLoad", () => {
       alternativeBackendsCompiled: true,
       alternativeBackendsSetting: { status: "rejected", reason: new Error("db busy") },
       codexSetting: { status: "fulfilled", value: "false" },
+      antigravitySetting: { status: "fulfilled", value: null },
       promotionSetting: { status: "fulfilled", value: null },
     });
 

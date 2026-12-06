@@ -34,13 +34,13 @@ export function UsageLeftCard() {
   const { t } = useTranslation("settings");
   const openModal = useAppStore((s) => s.openModal);
   const agentBackends = useAppStore((s) => s.agentBackends);
-  const alternativeBackendsEnabled = useAppStore((s) => s.alternativeBackendsEnabled);
   const codexEnabled = useAppStore((s) => s.codexEnabled);
+  const antigravityEnabled = useAppStore((s) => s.antigravityEnabled);
   const [refreshToken, setRefreshToken] = useState(0);
 
   const providers = useMemo(
-    () => visibleUsageProviders(agentBackends, alternativeBackendsEnabled, codexEnabled),
-    [agentBackends, alternativeBackendsEnabled, codexEnabled],
+    () => visibleUsageProviders(agentBackends, codexEnabled, antigravityEnabled),
+    [agentBackends, codexEnabled, antigravityEnabled],
   );
 
   return (
