@@ -34,11 +34,11 @@ The Dashboard header shows the Claudette mascot, and its pose sums up your agent
 
 ### Project-scoped view
 
-Click any project header in the sidebar (or, with the sidebar in **group-by-repo** mode, press `⌘/Ctrl + 1` – `⌘/Ctrl + 9` to jump to the Nth project) to open a **project-scoped view**: a card pre-targeted at that project, with the project's existing workspaces listed beneath it. Selecting a workspace from there leaves the project view; the **Dashboard** button in the toolbar (top-left) returns to the global view.
+Click any project header in the sidebar (or, with the sidebar grouped by **Project**, press `⌘/Ctrl + 1` – `⌘/Ctrl + 9` to jump to the Nth project) to open a **project-scoped view**: a card pre-targeted at that project, with the project's existing workspaces listed beneath it. Selecting a workspace from there leaves the project view; the **Dashboard** button in the toolbar (top-left) returns to the global view.
 
 The project-scoped view replaces the previous behavior where the project-jump shortcut was a no-op for projects with no workspaces — first-run users now have a discoverable landing pad for any project they jump to.
 
-In **group-by-status** mode the same `⌘/Ctrl + 1` – `⌘/Ctrl + 9` shortcut jumps directly to the Nth **visible workspace** instead — counting top-to-bottom through the status buckets and skipping any rows inside a collapsed group. Hold `⌘/Ctrl` to see the position badges (1–9) overlaid on the rows they target.
+With the sidebar grouped by **Project**, the shortcut counts only the projects the view menu's **Projects** filter shows. Grouped by **Agent**, **PR** or **None**, the same `⌘/Ctrl + 1` – `⌘/Ctrl + 9` shortcut jumps directly to the Nth **visible workspace** instead — counting top-to-bottom in the order the sidebar shows, after its sort, and skipping any rows inside a collapsed group. Hold `⌘/Ctrl` to see the position badges (1–9) overlaid on the rows they target.
 
 ### Empty-tabs view inside a workspace
 
@@ -76,8 +76,22 @@ Click the **+** button next to any repository in the sidebar to create a new wor
 
 - **Click** a workspace in the sidebar to switch to it
 - **Fuzzy finder**: `⌘/Ctrl + K` to quickly search and jump to any workspace
-- **Project / workspace jump**: `⌘/Ctrl + 1` – `⌘/Ctrl + 9` jumps straight to the Nth project (repository) when the sidebar is grouped by repo, or to the Nth visible workspace when it's grouped by status
+- **Project / workspace jump**: `⌘/Ctrl + 1` – `⌘/Ctrl + 9` jumps straight to the Nth project (repository) when the sidebar is grouped by project, or to the Nth visible workspace under any other grouping
 - **Cycle the tab strip**: `⌘/Ctrl + Shift + [` and `⌘/Ctrl + Shift + ]` move one slot left/right through the unified tab strip (workspace tabs, chat sessions, diffs, file tabs) — useful when you want to flip between *open tabs* rather than projects
+
+## The Sidebar View Menu
+
+The filter button at the top of the sidebar opens the view menu. It decides which workspaces the sidebar shows and how it lays them out. Every choice is remembered across restarts.
+
+- **Projects**: show every project (**All projects**, the default) or only the ones you tick. Pick several to watch a few projects at once; untick the last one, or tick every project, to go back to all.
+- **Group by**: **Project** (the default) puts workspaces under their project. **PR** groups them by pull request state: merged, in review, draft, in progress, closed and archived. **Agent** groups them by what their agent is doing, with the same groups as the dashboard: needs you, running, to review, failed and idle, with archived workspaces last. **None** shows one flat list.
+- **Sort by**: the order inside each group. **Manual** (the default) is the order you drag workspaces into; a project you've never reordered keeps the automatic order, which puts open pull requests first and merged or closed ones last. **Agent activity** puts the ones that need you first, then running, to review, failed and idle, most recent first within each. **Recent** puts the most recently active workspace first. **Name** sorts by name, with numbers in natural order.
+- **Row display**: choose what each workspace row shows: its **Turn count**, **Running commands** (the same option as **Settings → Appearance → Show running commands in sidebar**), its **PR tag**, and its **Branch**.
+- **Filters**: **Show archived** brings archived workspaces back, **Hide sleeping** drops sleeping ones, and **Hide base branch** drops any workspace checked out on its project's base branch (a project with no base branch set hides nothing).
+
+When any filter is on, or the project list is narrowed, the filter button shows how many. Drag workspaces to reorder them while the sidebar is grouped by project. If you drag while another sort is active, the sidebar switches to **Manual** and keeps the order you saw, with your drop applied, as that project's order.
+
+Use the arrow keys to move through the menu, `Right` or `Enter` to open a submenu, `Left` to close it, and `Escape` to close the submenu and then the menu.
 
 ## Agent Lifecycle
 
@@ -117,7 +131,7 @@ The worktree, branch, chat history, and terminal tabs are kept, and the workspac
 
 To wake a workspace, open it, or right-click it and choose **Wake**. A message sent to a sleeping workspace from the CLI also wakes it. Archiving a sleeping workspace clears its sleep state, so it comes back awake if you restore it.
 
-To keep sleeping workspaces out of the sidebar, open the sidebar's filter menu and turn on **Hide sleeping**. The setting is remembered across restarts.
+To keep sleeping workspaces out of the sidebar, open the sidebar's view menu and turn on **Hide sleeping** under **Filters**. The setting is remembered across restarts.
 
 Sleep is available for local workspaces only. Workspaces on a paired remote machine don't show the option.
 
