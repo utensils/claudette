@@ -13,6 +13,7 @@ import {
 } from "../../services/tauri";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { SessionTabs } from "./SessionTabs";
+import { AppTooltip } from "../shared/AppTooltip";
 import { applySelectedModel } from "./applySelectedModel";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
@@ -372,6 +373,45 @@ describe("SessionTabs", () => {
     expect(createChatSessionMock).toHaveBeenCalledWith(WORKSPACE_ID);
     expect(vi.mocked(applySelectedModel)).toHaveBeenCalledWith("e", "gpt-5-codex", "codex");
     expect(useAppStore.getState().selectedSessionIdByWorkspaceId[WORKSPACE_ID]).toBe("e");
+  });
+
+  it("hides the add button's tooltip while its menu is open", async () => {
+    const container = await renderTabs();
+    const tooltipRoot = document.createElement("div");
+    document.body.appendChild(tooltipRoot);
+    const tooltipReactRoot = createRoot(tooltipRoot);
+    mountedRoots.push(tooltipReactRoot);
+    mountedContainers.push(tooltipRoot);
+    await act(async () => {
+      tooltipReactRoot.render(<AppTooltip />);
+    });
+    const addBtn = container.querySelector<HTMLButtonElement>(
+      "button[aria-label='session_new']",
+    )!;
+    const pointerOver = async (el: Element) => {
+      await act(async () => {
+        el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      });
+    };
+    const tooltip = () => document.querySelector('[role="tooltip"]');
+
+    await pointerOver(addBtn);
+    expect(tooltip()?.textContent).toContain("session_new");
+
+    await click(addBtn);
+    expect(document.querySelector('[data-testid="new-chat-menu"]')).not.toBeNull();
+    expect(addBtn.hasAttribute("data-tooltip")).toBe(false);
+    expect(tooltip()).toBeNull();
+    // Moving over the glyph inside the button must not bring it back.
+    await pointerOver(addBtn.querySelector("svg")!);
+    expect(tooltip()).toBeNull();
+
+    // Closing the menu restores the tooltip.
+    await keyDown(
+      document.querySelector<HTMLInputElement>('[data-testid="new-chat-menu"] input')!,
+      "Escape",
+    );
+    expect(addBtn.getAttribute("data-tooltip")).toContain("session_new");
   });
 
   it("starts the default agent with Enter in the menu filter and closes on Escape", async () => {
