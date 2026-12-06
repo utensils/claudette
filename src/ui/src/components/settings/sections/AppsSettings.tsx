@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Minus, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import { deleteAppSetting, setAppSetting } from "../../../services/tauri";
@@ -8,6 +7,7 @@ import { AppIcon } from "../../chat/WorkspaceActions";
 import { DefaultTerminalSetting } from "./DefaultTerminalSetting";
 import settings from "../Settings.module.css";
 import styles from "./AppsSettings.module.css";
+import { Icon } from "../../ui";
 
 const WORKSPACE_APPS_MENU_SETTING_KEY = "workspace_apps_menu";
 
@@ -111,7 +111,7 @@ export function AppsSettings() {
                         title={t("apps_menu_move_up", { app: app.name })}
                         onClick={() => moveBy(index, -1)}
                       >
-                        <ChevronUp size={14} />
+                        <Icon name="chevron-up" size={14} />
                       </button>
                       <button
                         type="button"
@@ -121,7 +121,7 @@ export function AppsSettings() {
                         title={t("apps_menu_move_down", { app: app.name })}
                         onClick={() => moveBy(index, 1)}
                       >
-                        <ChevronDown size={14} />
+                        <Icon name="chevron-down" size={14} />
                       </button>
                       <button
                         type="button"
@@ -131,7 +131,7 @@ export function AppsSettings() {
                         title={t("apps_menu_remove", { app: app.name })}
                         onClick={() => removeFromMenu(app.id)}
                       >
-                        <Minus size={14} />
+                        <Icon name="remove" size={14} />
                       </button>
                     </div>
                   </div>
@@ -162,7 +162,7 @@ export function AppsSettings() {
                         title={t("apps_menu_add", { app: app.name })}
                         onClick={() => addToMenu(app.id)}
                       >
-                        <Plus size={14} />
+                        <Icon name="add" size={14} />
                       </button>
                     </div>
                   </div>

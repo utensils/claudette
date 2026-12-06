@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { Folder, Copy } from "lucide-react";
 import {
   setFrontendLogVerbosity,
   type FrontendLogVerbosity,
 } from "../../../utils/log";
 import styles from "../Settings.module.css";
+import { Icon } from "../../ui";
 
 // Mirrors the Rust `DiagnosticsSettings` struct in
 // src-tauri/src/commands/diagnostics.rs. Optional strings stay
@@ -229,7 +229,7 @@ export function DiagnosticsSettings() {
               onClick={openLogDir}
               disabled={!settings?.log_dir}
             >
-              <Folder size={14} />
+              <Icon name="folder" size={14} />
               {t("diagnostics_open_log_dir")}
             </button>
             <button
@@ -237,7 +237,7 @@ export function DiagnosticsSettings() {
               onClick={copyLogPath}
               disabled={!settings?.log_dir}
             >
-              <Copy size={14} />
+              <Icon name="copy" size={14} />
               {copied
                 ? t("diagnostics_copy_log_path_copied")
                 : t("diagnostics_copy_log_path")}

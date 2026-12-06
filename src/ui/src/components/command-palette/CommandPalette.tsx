@@ -8,7 +8,6 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Search, ChevronLeft, File } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import { applyTheme, applyUserFonts, findTheme, loadAllThemes, cacheThemePreference, getThemeDataAttr } from "../../utils/theme";
 import {
@@ -53,6 +52,7 @@ import {
 } from "./fileFuzzySearch";
 import { makeChatMessage } from "../../utils/chatMessage";
 import styles from "./CommandPalette.module.css";
+import { Icon } from "../ui";
 
 const FILE_RESULT_ROW_HEIGHT = 52;
 const FILE_RESULT_OVERSCAN = 6;
@@ -718,10 +718,10 @@ export function CommandPalette() {
               title={t("common:palette_back")}
               type="button"
             >
-              <ChevronLeft size={16} />
+              <Icon name="chevron-left" />
             </button>
           ) : (
-            <Search size={16} className={styles.inputIcon} />
+            <Icon name="search" className={styles.inputIcon} />
           )}
           <input
             ref={inputRef}
@@ -799,7 +799,7 @@ export function CommandPalette() {
                     onMouseDown={(e) => e.preventDefault()}
                     onMouseEnter={() => setSelectedIndex(idx)}
                   >
-                    <File size={18} className={styles.resultIcon} />
+                    <Icon name="file" className={styles.resultIcon} />
                     <div className={styles.resultBody}>
                       <div className={styles.resultName}>
                         {renderHighlightedText(result.entry.basename, result.basenameMatches)}
@@ -818,7 +818,6 @@ export function CommandPalette() {
             grouped.map((group) => {
               const items = group.commands.map((cmd) => {
                 const idx = flatIndex++;
-                const Icon = cmd.icon;
                 const isTheme = cmd.id.startsWith("theme:");
                 const themeColor = isTheme
                   ? themes.find((t) => t.id === cmd.id.slice("theme:".length))
@@ -842,7 +841,7 @@ export function CommandPalette() {
                         style={{ background: themeColor }}
                       />
                     ) : (
-                      <Icon size={18} className={styles.resultIcon} />
+                      <Icon name={cmd.icon} className={styles.resultIcon} />
                     )}
                     <div className={styles.resultBody}>
                       <div className={styles.resultName}>

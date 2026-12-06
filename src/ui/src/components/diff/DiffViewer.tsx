@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlignJustify, Columns2, Eye, FilePenLine, GitCompare } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   loadCommitFileDiff,
@@ -21,6 +20,7 @@ import { bootstrapGrammarRegistry } from "../../utils/grammarRegistry";
 import type { DiffLine } from "../../types/diff";
 import { oldSideTextFromDiff } from "./diffCopy";
 import styles from "./DiffViewer.module.css";
+import { Icon } from "../ui";
 
 const MARKDOWN_EXT = /\.(md|markdown)$/i;
 
@@ -327,7 +327,7 @@ export function DiffViewer() {
                   onClick={() => openFileTab(selectedWorkspaceId, diffSelectedFile)}
                   tooltip={tModals("diff_open_in_editor")}
                 >
-                  <FilePenLine size={14} aria-hidden="true" />
+                  <Icon name="file-edit" size={14} aria-hidden="true" />
                 </IconButton>
               )}
               {isMarkdown && (
@@ -338,12 +338,12 @@ export function DiffViewer() {
                   options={[
                     {
                       value: "diff",
-                      icon: <GitCompare size={14} aria-hidden="true" />,
+                      icon: <Icon name="compare" size={14} aria-hidden="true" />,
                       tooltip: t("diff_tooltip_diff_view"),
                     },
                     {
                       value: "rendered",
-                      icon: <Eye size={14} aria-hidden="true" />,
+                      icon: <Icon name="show" size={14} aria-hidden="true" />,
                       tooltip: t("diff_tooltip_preview"),
                     },
                   ]}
@@ -356,12 +356,12 @@ export function DiffViewer() {
                 options={[
                   {
                     value: "Unified",
-                    icon: <AlignJustify size={14} aria-hidden="true" />,
+                    icon: <Icon name="lines" size={14} aria-hidden="true" />,
                     tooltip: t("diff_tooltip_unified_view"),
                   },
                   {
                     value: "SideBySide",
-                    icon: <Columns2 size={14} aria-hidden="true" />,
+                    icon: <Icon name="split-view" size={14} aria-hidden="true" />,
                     tooltip: t("diff_tooltip_split_view"),
                   },
                 ]}

@@ -1,5 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
-import { Check, Copy } from "lucide-react";
+import { Icon } from "../ui";
 import { IconButton } from "./IconButton";
 import {
   type CopySource,
@@ -58,11 +58,12 @@ export function CopyButton({
     void copy(source);
   };
 
+  const glyphSize = iconSize >= 15 ? 16 : 14;
   const icon =
     state === "copied" ? (
-      <Check size={iconSize} aria-hidden="true" />
+      <Icon name="check" size={glyphSize} />
     ) : (
-      <Copy size={iconSize} aria-hidden="true" />
+      <Icon name="copy" size={glyphSize} />
     );
 
   if (variant === "icon-button") {

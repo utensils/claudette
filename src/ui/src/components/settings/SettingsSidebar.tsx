@@ -1,5 +1,4 @@
 import { Fragment } from "react";
-import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { RepoIcon } from "../shared/RepoIcon";
@@ -12,6 +11,7 @@ import {
   type SettingsGroupId,
 } from "./registry";
 import styles from "./SettingsNav.module.css";
+import { Icon } from "../ui";
 
 /** Every non-repository section id, in nav order (group by group). */
 export function getAppSections() {
@@ -67,7 +67,7 @@ export function SettingsSidebar({
     <nav className={styles.nav} aria-label={t("settings:settings_title")}>
       <div className={styles.header}>
         <button type="button" className={styles.backLink} onClick={closeSettings}>
-          <ArrowLeft size={14} aria-hidden="true" />
+          <Icon name="arrow-left" size={14} aria-hidden="true" />
           <span>{t("common:back_to_app")}</span>
         </button>
       </div>

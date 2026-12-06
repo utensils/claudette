@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Send } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import styles from "../settings/Settings.module.css";
+import { Icon } from "../ui";
 
 export function ClaudeAuthCodeForm({
   onSubmit,
@@ -44,7 +44,7 @@ export function ClaudeAuthCodeForm({
         type="submit"
         disabled={!trimmed || submitting}
       >
-        <Send size={12} /> {t("auth_submit_code")}
+        <Icon name="send" size={14} /> {t("auth_submit_code")}
       </button>
     </form>
   );
