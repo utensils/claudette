@@ -1,7 +1,7 @@
+import { Icon } from "../ui";
 import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { SafeTrans } from "../shared/SafeTrans";
-import { FolderPlus, Plus, Command, FolderGit2, Search, Layers } from "lucide-react";
 import type { Repository } from "../../types/repository";
 import { useAppStore } from "../../stores/useAppStore";
 import { getHotkeyLabel } from "../../hotkeys/display";
@@ -142,7 +142,7 @@ export const WelcomeEmptyState = memo(function WelcomeEmptyState({
             </span>
             <span className={styles.activeProjectMeta}>
               <span>
-                <Layers size={11} aria-hidden="true" />
+                <Icon name="layers" size={12} aria-hidden="true" />
                 {t("welcome_active_workspaces", { count: suggestedActiveCount })}
               </span>
               {!suggestedRepo.path_valid && (
@@ -160,7 +160,7 @@ export const WelcomeEmptyState = memo(function WelcomeEmptyState({
               onClick={() => onCreateWorkspace(suggestedRepo.id)}
               disabled={creating}
             >
-              <Plus size={14} />
+              <Icon name="add" size={14} />
               {t("welcome_create_workspace")}
             </button>
           )}
@@ -169,7 +169,7 @@ export const WelcomeEmptyState = memo(function WelcomeEmptyState({
             className={hasRepos ? styles.secondary : styles.primary}
             onClick={onAddRepository}
           >
-            <FolderPlus size={14} />
+            <Icon name="folder-new" size={14} />
             {hasRepos ? t("welcome_add_repository") : t("welcome_add_first_repository")}
           </button>
         </div>
@@ -196,7 +196,7 @@ export const WelcomeEmptyState = memo(function WelcomeEmptyState({
                           className={styles.projectRowIcon}
                         />
                       ) : (
-                        <FolderGit2 size={14} className={styles.projectRowIcon} aria-hidden="true" />
+                        <Icon name="repository" size={14} className={styles.projectRowIcon} aria-hidden="true" />
                       )}
                       <span className={styles.projectRowBody}>
                         <span className={styles.projectRowName}>{repo.name}</span>
@@ -224,7 +224,7 @@ export const WelcomeEmptyState = memo(function WelcomeEmptyState({
           <h2 className={styles.sectionLabel}>{t("welcome_tips")}</h2>
           <ul className={styles.tips}>
             <li>
-              <FolderGit2 size={12} className={styles.tipIcon} />
+              <Icon name="repository" size={14} className={styles.tipIcon} />
               <span>
                 <SafeTrans
                   i18nKey="welcome_tip_new_workspace"
@@ -234,7 +234,7 @@ export const WelcomeEmptyState = memo(function WelcomeEmptyState({
               </span>
             </li>
             <li>
-              <Search size={12} className={styles.tipIcon} />
+              <Icon name="search" size={14} className={styles.tipIcon} />
               <span>
                 <SafeTrans
                   i18nKey="welcome_tip_fuzzy_finder"
@@ -244,7 +244,7 @@ export const WelcomeEmptyState = memo(function WelcomeEmptyState({
               </span>
             </li>
             <li>
-              <Command size={12} className={styles.tipIcon} />
+              <Icon name="shortcut" size={14} className={styles.tipIcon} />
               <span>
                 <SafeTrans
                   i18nKey="welcome_tip_command_palette"
@@ -254,7 +254,7 @@ export const WelcomeEmptyState = memo(function WelcomeEmptyState({
               </span>
             </li>
             <li>
-              <Plus size={12} className={styles.tipIcon} />
+              <Icon name="add" size={14} className={styles.tipIcon} />
               <span>{t("welcome_tip_worktree")}</span>
             </li>
           </ul>

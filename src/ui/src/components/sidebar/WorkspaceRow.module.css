@@ -2,7 +2,7 @@
    (.wsItem, .wsSelected, .iconBtn …) stays in Sidebar.module.css because
    RemoteSections renders the same rows. */
 
-/* AgentStatus glyph slot: same 14px footprint as the PR and archive icons
+/* AgentStatus glyph slot: same 14px footprint as the archive icon
    so names line up whatever the status. */
 .glyph {
   display: inline-flex;
@@ -39,4 +39,10 @@
 
 .attentionAsk {
   color: var(--badge-ask);
+}
+
+/* Non-agent waits in the glyph slot (env provider resolving): a static,
+   muted glyph; never a spinner, never coral. */
+.pendingGlyph {
+  color: var(--text-muted);
 }

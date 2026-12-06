@@ -1,4 +1,4 @@
-import { Gauge } from "lucide-react";
+import { Icon } from "../ui";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 
@@ -15,7 +15,7 @@ export function UsageFooterButton({ className }: { className: string }) {
       title={label}
       aria-label={label}
     >
-      <Gauge size={16} />
+      <Icon name="usage" size={16} />
     </button>
   );
 }

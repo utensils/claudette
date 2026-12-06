@@ -1,6 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { Plus } from "lucide-react";
-import { Button, SegmentedControl } from "../ui";
+import { Button, Icon, SegmentedControl } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import type { MetricsRange } from "../../types/metrics";
 import { rangeLabelKey } from "./format";
@@ -60,7 +59,7 @@ export function DashboardHeader({
         {onNewWorkspace && (
           <Button
             variant="primary"
-            icon={<Plus size={14} />}
+            icon={<Icon name="add" size={14} />}
             onClick={onNewWorkspace}
             disabled={newWorkspaceDisabled}
           >

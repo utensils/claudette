@@ -1,8 +1,8 @@
+import { Icon } from "../ui";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
-import { CircleHelp, Keyboard, BookOpen, FileText, ArrowUpRight, Wrench, Bug } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import { openDevtools, openUrl } from "../../services/tauri";
 import { findHotkeyAction } from "../../hotkeys/actions";
@@ -201,7 +201,7 @@ export function HelpMenu({ buttonClassName, triggerLabel }: HelpMenuProps) {
         onClick={handleShortcuts}
       >
         <span className={styles.itemLeft}>
-          <Keyboard size={14} className={styles.itemIcon} />
+          <Icon name="keyboard" size={16} className={styles.itemIcon} />
           <span className={styles.itemLabel}>
             {t("help_menu_keyboard_shortcuts")}
           </span>
@@ -223,10 +223,10 @@ export function HelpMenu({ buttonClassName, triggerLabel }: HelpMenuProps) {
         onClick={handleDocs}
       >
         <span className={styles.itemLeft}>
-          <BookOpen size={14} className={styles.itemIcon} />
+          <Icon name="docs" size={16} className={styles.itemIcon} />
           <span className={styles.itemLabel}>{t("help_menu_docs")}</span>
         </span>
-        <ArrowUpRight size={12} className={styles.externalIcon} />
+        <Icon name="arrow-up-right" size={12} className={styles.externalIcon} />
       </button>
       <button
         type="button"
@@ -236,10 +236,10 @@ export function HelpMenu({ buttonClassName, triggerLabel }: HelpMenuProps) {
         disabled={!appVersion}
       >
         <span className={styles.itemLeft}>
-          <FileText size={14} className={styles.itemIcon} />
+          <Icon name="file-text" size={16} className={styles.itemIcon} />
           <span className={styles.itemLabel}>{t("help_menu_changelog")}</span>
         </span>
-        <ArrowUpRight size={12} className={styles.externalIcon} />
+        <Icon name="arrow-up-right" size={12} className={styles.externalIcon} />
       </button>
       <button
         type="button"
@@ -248,10 +248,10 @@ export function HelpMenu({ buttonClassName, triggerLabel }: HelpMenuProps) {
         onClick={handleIssue}
       >
         <span className={styles.itemLeft}>
-          <Bug size={14} className={styles.itemIcon} />
+          <Icon name="report-bug" size={16} className={styles.itemIcon} />
           <span className={styles.itemLabel}>{t("help_menu_issues")}</span>
         </span>
-        <ArrowUpRight size={12} className={styles.externalIcon} />
+        <Icon name="arrow-up-right" size={12} className={styles.externalIcon} />
       </button>
       <button
         type="button"
@@ -260,7 +260,7 @@ export function HelpMenu({ buttonClassName, triggerLabel }: HelpMenuProps) {
         onClick={handleDevtools}
       >
         <span className={styles.itemLeft}>
-          <Wrench size={14} className={styles.itemIcon} />
+          <Icon name="tools" size={16} className={styles.itemIcon} />
           <span className={styles.itemLabel}>{t("help_menu_devtools")}</span>
         </span>
       </button>
@@ -285,7 +285,7 @@ export function HelpMenu({ buttonClassName, triggerLabel }: HelpMenuProps) {
         aria-haspopup="menu"
         aria-expanded={open}
       >
-        <CircleHelp size={16} />
+        <Icon name="help" size={16} />
       </button>
       {menu && typeof document !== "undefined"
         ? createPortal(menu, document.body)

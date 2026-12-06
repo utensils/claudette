@@ -1,4 +1,4 @@
-import { CircleDot } from "lucide-react";
+import { Icon } from "../ui";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import type { ResolvedWorkspaceLink } from "./workspaceScmLink";
@@ -34,7 +34,7 @@ export function WorkspaceLinkBadge({ link }: WorkspaceLinkBadgeProps) {
         }
       }}
     >
-      <CircleDot size={10} aria-hidden />
+      <Icon name="link" size={12} />
       <span className={styles.workspaceBadgeName}>{link.workspaceName}</span>
     </button>
   );

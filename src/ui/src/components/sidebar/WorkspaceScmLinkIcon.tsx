@@ -1,4 +1,4 @@
-import { CircleDot } from "lucide-react";
+import { Icon } from "../ui";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import styles from "./Sidebar.module.css";
@@ -31,7 +31,7 @@ export function WorkspaceScmLinkIcon({ workspaceId }: WorkspaceScmLinkIconProps)
       aria-label={t("sidebar_scm_link_aria", { kind: prefix, number: link.number, title: link.title })}
       role="img"
     >
-      <CircleDot size={11} />
+      <Icon name="link" size={14} />
     </span>
   );
 }

@@ -1,6 +1,6 @@
+import { Icon } from "../ui";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import { getClaudeCodeUsage, openUsageSettings } from "../../services/tauri";
 import type {
@@ -189,7 +189,7 @@ export function ClaudeUsageCard({ refreshToken = 0 }: { refreshToken?: number })
             <span>{cleanClaudeAuthError(fetchState.error)}</span>
             {!fetchState.error.includes("ENV_AUTH:") && (
               <button type="button" className={styles.refreshBtn} onClick={fetchUsage}>
-                <RefreshCw size={12} /> {tCommon("retry")}
+                <Icon name="refresh" size={14} /> {tCommon("retry")}
               </button>
             )}
           </div>

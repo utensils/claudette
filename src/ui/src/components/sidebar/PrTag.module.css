@@ -1,0 +1,21 @@
+/* Neutral PR tag on a workspace row or card. The agent glyph owns the
+   row's colour, so the tag stays muted; only a failing check is red. */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.failing {
+  color: var(--status-stopped);
+}
+
+.number {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  font-variant-numeric: tabular-nums;
+}

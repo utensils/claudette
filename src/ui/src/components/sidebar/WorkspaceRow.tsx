@@ -1,28 +1,19 @@
 import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Archive,
-  ChevronDown,
-  ChevronRight,
-  Cog,
-  MessageSquare,
-  Trash2,
-  X,
-} from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import { isAgentBusy } from "../../utils/agentStatus";
 import { agentStatusState } from "../../utils/agentStatusState";
 import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
 import { formatElapsedCompact } from "../../utils/format";
-import { AgentStatus } from "../ui";
+import { AgentStatus, Icon } from "../ui";
 import { interruptPtyForeground } from "../../services/tauri";
-import { resolveScmPrIcon } from "../shared/workspaceStatusIcon";
 import { tooltipForBoundHotkey } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import type { HotkeyActionId } from "../../hotkeys/actions";
 import { WorkspaceEnvSpinner } from "./WorkspaceEnvSpinner";
 import { WorkspaceScmLinkIcon } from "./WorkspaceScmLinkIcon";
 import { JumpShortcutBadge } from "./JumpShortcutBadge";
+import { PrTag } from "./PrTag";
 import { workspaceRowBadge } from "./workspaceRowState";
 import styles from "./Sidebar.module.css";
 import rowStyles from "./WorkspaceRow.module.css";
@@ -100,6 +91,9 @@ export const WorkspaceRow = memo(function WorkspaceRow({
     return env?.status === "preparing" && env.started_at != null;
   });
   const scmSummary = useAppStore((s) => s.scmSummary[workspaceId]);
+  // A primitive, so a background SCM poll that changes nothing else in
+  // the detail doesn't re-render the row.
+  const prNumber = useAppStore((s) => s.scmDetails[workspaceId]?.pull_request?.number);
   const commands = useAppStore((s) =>
     s.showSidebarRunningCommands ? s.workspaceTerminalCommands[workspaceId] : undefined,
   );
@@ -203,19 +197,12 @@ export const WorkspaceRow = memo(function WorkspaceRow({
         if (ws.status === "Archived") {
           return (
             <span className={styles.statusIcon} title={t("status_archived_title")}>
-              <Archive size={14} style={{ color: "var(--text-dim)" }} />
+              <Icon name="archive" size={14} style={{ color: "var(--text-dim)" }} />
             </span>
           );
         }
-        const prIcon = resolveScmPrIcon(scmSummary);
-        if (prIcon) {
-          return (
-            <span className={styles.statusIcon} title={prIcon.title}>
-              <prIcon.Icon size={14} style={{ color: prIcon.color }} />
-            </span>
-          );
-        }
-        // Stopped and errored agents read as stopped; anything else at
+        // The PR is a neutral tag on the right, so the agent glyph owns
+        // this slot whether or not there is a PR. Stopped and errored agents read as stopped; anything else at
         // rest is idle.
         const state = agentStatusState({ agentStatus: ws.agent_status });
         const label = state === "stopped" ? t("status_stopped") : t("status_idle");
@@ -259,15 +246,15 @@ export const WorkspaceRow = memo(function WorkspaceRow({
               aria-controls={listId}
             >
               <span className={styles.iconWrap} aria-label={t("command_running")}>
-                <Cog size={12} className={styles.runningIcon} />
+                <Icon name="terminal" size={12} className={styles.runningIcon} />
               </span>
               <span className={styles.commandText}>
                 {t("command_count_running", { count: commandEntries.length })}
               </span>
               {commandsExpanded ? (
-                <ChevronDown size={10} className={styles.commandChevron} />
+                <Icon name="chevron-down" size={12} className={styles.commandChevron} />
               ) : (
-                <ChevronRight size={10} className={styles.commandChevron} />
+                <Icon name="chevron-right" size={12} className={styles.commandChevron} />
               )}
             </button>
             {commandsExpanded && (
@@ -289,7 +276,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
                       title={t("command_stop")}
                       aria-label={t("command_stop")}
                     >
-                      <X size={10} />
+                      <Icon name="close" size={12} />
                     </button>
                   </div>
                 ))}
@@ -309,10 +296,11 @@ export const WorkspaceRow = memo(function WorkspaceRow({
           title={t("turn_count_title", { count: turnCount })}
           aria-label={t("turn_count_aria", { count: turnCount })}
         >
-          <MessageSquare size={10} aria-hidden="true" />
+          <Icon name="chat" size={12} />
           <span className={styles.turnCountNumber}>{turnCount}</span>
         </span>
       )}
+      {ws.status !== "Archived" && <PrTag summary={scmSummary} number={prNumber} />}
       <WorkspaceScmLinkIcon workspaceId={ws.id} />
       <div className={styles.wsActions}>
         {ws.status === "Active" ? (
@@ -324,7 +312,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             }}
             title={t("archive_workspace")}
           >
-            <Archive size={12} />
+            <Icon name="archive" size={14} />
           </button>
         ) : (
           <>
@@ -346,7 +334,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
               }}
               title={t("delete_workspace")}
             >
-              <Trash2 size={12} />
+              <Icon name="delete" size={14} />
             </button>
           </>
         )}

@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Search } from "lucide-react";
-import { AgentStatus, Button, FilterChip, FilterChipGroup, SegmentedControl } from "../ui";
+import { AgentStatus, Button, FilterChip, FilterChipGroup, Icon, SegmentedControl } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import type { AgentStatusState } from "../../utils/agentStatusState";
 import type { Model } from "../chat/modelRegistry";
@@ -94,7 +93,7 @@ export function ActiveWorkspaces({ entries, repoOrder, costs, registry, onOpen }
           </span>
         </h2>
         <label className={styles.search}>
-          <Search size={14} aria-hidden="true" className={styles.searchIcon} />
+          <Icon name="search" size={14} className={styles.searchIcon} />
           <span className={styles.visuallyHidden}>{t("search_label")}</span>
           <input
             type="search"
@@ -157,9 +156,7 @@ export function ActiveWorkspaces({ entries, repoOrder, costs, registry, onOpen }
                 aria-controls={listId}
                 onClick={() => toggleCollapsed(collapseKey)}
               >
-                <ChevronDown
-                  size={14}
-                  aria-hidden="true"
+                <Icon name="chevron-down" size={14}
                   className={open ? styles.chevron : `${styles.chevron} ${styles.chevronClosed}`}
                 />
                 <span className={styles.groupTitle}>

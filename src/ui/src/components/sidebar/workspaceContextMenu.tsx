@@ -1,13 +1,4 @@
-import {
-  Archive,
-  Copy,
-  FolderOpen,
-  Mail,
-  Pencil,
-  RotateCcw,
-  Terminal,
-  Trash2,
-} from "lucide-react";
+import { Icon } from "../ui";
 import type { ContextMenuItem } from "../shared/ContextMenu";
 import type { TFunction } from "i18next";
 import type { WorkspaceStatus } from "../../types/workspace";
@@ -51,7 +42,7 @@ export function buildWorkspaceContextMenuItems(
     const items: ContextMenuItem[] = [
       {
         label: labels.markAsUnread,
-        icon: <Mail size={14} aria-hidden="true" />,
+        icon: <Icon name="mail" size={16} />,
         onSelect: callbacks.markAsUnread,
       },
     ];
@@ -59,7 +50,7 @@ export function buildWorkspaceContextMenuItems(
       items.push({ type: "separator" });
       items.push({
         label: labels.archiveWorkspace,
-        icon: <Archive size={14} aria-hidden="true" />,
+        icon: <Icon name="archive" size={16} />,
         onSelect: callbacks.archive,
       });
     }
@@ -70,37 +61,37 @@ export function buildWorkspaceContextMenuItems(
   return [
     {
       label: labels.renameWorkspace,
-      icon: <Pencil size={14} aria-hidden="true" />,
+      icon: <Icon name="edit" size={16} />,
       onSelect: callbacks.rename ?? (() => {}),
       disabled: !callbacks.rename,
     },
     {
       label: labels.markAsUnread,
-      icon: <Mail size={14} aria-hidden="true" />,
+      icon: <Icon name="mail" size={16} />,
       onSelect: callbacks.markAsUnread,
     },
     { type: "separator" },
     {
       label: labels.openInFileManager,
-      icon: <FolderOpen size={14} aria-hidden="true" />,
+      icon: <Icon name="folder-open" size={16} />,
       onSelect: callbacks.openInFileManager ?? (() => {}),
       disabled: !hasWorktree || !callbacks.openInFileManager,
     },
     {
       label: labels.openInTerminal,
-      icon: <Terminal size={14} aria-hidden="true" />,
+      icon: <Icon name="terminal" size={16} />,
       onSelect: callbacks.openInTerminal ?? (() => {}),
       disabled: !hasWorktree || !callbacks.openInTerminal,
     },
     {
       label: labels.copyWorkingDirectory,
-      icon: <Copy size={14} aria-hidden="true" />,
+      icon: <Icon name="copy" size={16} />,
       onSelect: callbacks.copyWorkingDirectory ?? (() => {}),
       disabled: !hasWorktree || !callbacks.copyWorkingDirectory,
     },
     {
       label: labels.copyClaudeSessionId,
-      icon: <Copy size={14} aria-hidden="true" />,
+      icon: <Icon name="copy" size={16} />,
       onSelect: callbacks.copyClaudeSessionId ?? (() => {}),
       disabled: !callbacks.copyClaudeSessionId,
     },
@@ -109,7 +100,7 @@ export function buildWorkspaceContextMenuItems(
       ? [
           {
             label: labels.archiveWorkspace,
-            icon: <Archive size={14} aria-hidden="true" />,
+            icon: <Icon name="archive" size={16} />,
             onSelect: callbacks.archive ?? (() => {}),
             disabled: !callbacks.archive,
           } satisfies ContextMenuItem,
@@ -117,13 +108,13 @@ export function buildWorkspaceContextMenuItems(
       : [
           {
             label: labels.restoreWorkspace,
-            icon: <RotateCcw size={14} aria-hidden="true" />,
+            icon: <Icon name="reset" size={16} />,
             onSelect: callbacks.restore ?? (() => {}),
             disabled: !callbacks.restore,
           } satisfies ContextMenuItem,
           {
             label: labels.deleteWorkspace,
-            icon: <Trash2 size={14} aria-hidden="true" />,
+            icon: <Icon name="delete" size={16} />,
             onSelect: callbacks.delete ?? (() => {}),
             disabled: !callbacks.delete,
             variant: "danger",

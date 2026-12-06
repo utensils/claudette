@@ -1,15 +1,7 @@
 import { memo, useMemo, useState } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
-  RefreshCw,
-} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "../../services/tauri";
+import { Icon, type IconName } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import { useRepoOpenPullRequests } from "../../hooks/useRepoOpenPullRequests";
 import { createWorkspaceOrchestrated } from "../../hooks/useCreateWorkspace";
@@ -117,8 +109,8 @@ export const RepoPullRequestsSection = memo(function RepoPullRequestsSection({
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
         >
-          {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-          <GitPullRequest size={12} className={dashStyles.archivedIcon} aria-hidden />
+          {open ? <Icon name="chevron-down" size={14} /> : <Icon name="chevron-right" size={14} />}
+          <Icon name="pull-request" size={14} className={dashStyles.archivedIcon} />
           <span className={dashStyles.workspacesTitle}>{t("repo_prs_title")}</span>
           {prs.length > 0 && (
             // Bare count, no " open" suffix: the count tracks whatever
@@ -154,10 +146,7 @@ export const RepoPullRequestsSection = memo(function RepoPullRequestsSection({
             title={t("repo_refresh")}
             aria-label={t("repo_prs_refresh")}
           >
-            <RefreshCw
-              size={12}
-              className={loading ? styles.refreshSpinning : undefined}
-            />
+            <Icon name="refresh" size={14} />
           </button>
         </div>
       </div>
@@ -441,18 +430,18 @@ function PullRequestRow({
 
 function PrStateIcon({ pr }: { pr: PullRequest }) {
   // Mirrors the precedence in `resolveScmPrIcon`:
-  //   merged → GitMerge (badge-plan)
-  //   closed → GitPullRequestClosed (status-stopped)
-  //   draft  → GitPullRequestDraft (text-dim)
-  //   open   → GitPullRequest, tinted by CI rollup state
-  const Icon =
+  //   merged → merge (badge-plan)
+  //   closed → pr-closed (status-stopped)
+  //   draft  → pr-draft (text-dim)
+  //   open   → pull-request, tinted by CI rollup state
+  const glyph: IconName =
     pr.state === "merged"
-      ? GitMerge
+      ? "merge"
       : pr.state === "closed"
-      ? GitPullRequestClosed
+      ? "pr-closed"
       : pr.state === "draft"
-      ? GitPullRequestDraft
-      : GitPullRequest;
+      ? "pr-draft"
+      : "pull-request";
   const color =
     pr.state === "merged"
       ? "var(--badge-plan)"
@@ -465,7 +454,7 @@ function PrStateIcon({ pr }: { pr: PullRequest }) {
       : pr.ci_status === "pending"
       ? "var(--badge-ask)"
       : "var(--badge-done)";
-  return <Icon size={12} style={{ color }} aria-hidden />;
+  return <Icon name={glyph} size={14} style={{ color }} />;
 }
 
 function SkeletonList() {
