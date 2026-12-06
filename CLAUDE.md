@@ -10,7 +10,6 @@ Skills in `.claude/skills/`, each invocable as `/<name>`:
   - `implement-issue`: implement GitHub issues (stops for plan approval)
   - `pull-request`: open a PR that follows the PR template
   - `incorporate-feedback`: apply and answer review comments on your own PR
-  - `rebase-on-main`: rebase on `origin/main` and re-run checks
 - **Review and coordination:**
   - `local-review`: review a PR or the current branch, verifying every finding against the code
   - `lead-engineer`: lead a multi-issue effort with parallel worker agents
