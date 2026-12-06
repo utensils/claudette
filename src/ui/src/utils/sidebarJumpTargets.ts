@@ -31,6 +31,23 @@ export function filterSidebarWorkspaces(
   });
 }
 
+/**
+ * How many local sleeping workspaces "Hide sleeping" is keeping out of the
+ * sidebar right now, under the other filters (archived, repo). Pass `repoId`
+ * to count one repo's group. Zero when the filter is off.
+ */
+export function countHiddenSleeping(
+  workspaces: readonly Workspace[],
+  filter: SidebarWorkspaceFilter,
+  repoId?: string,
+): number {
+  if (!filter.hideSleeping) return 0;
+  const shown = { ...filter, hideSleeping: false };
+  return filterSidebarWorkspaces(workspaces, shown).filter(
+    (ws) => ws.sleeping && (repoId === undefined || ws.repository_id === repoId),
+  ).length;
+}
+
 export type StatusBucketKey =
   | "in-progress"
   | "in-review"

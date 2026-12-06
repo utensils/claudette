@@ -27,5 +27,5 @@
   "agent_status_done": "Fertig",
   "agent_status_stopped": "Gestoppt",
   "agent_status_idle": "Inaktiv",
-  "agent_status_sleeping": "Schlafend"
+  "agent_status_sleeping": "Schläft"
 }

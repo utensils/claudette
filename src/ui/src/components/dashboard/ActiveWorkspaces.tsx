@@ -10,6 +10,8 @@ import {
   groupEntries,
   GROUP_BY_OPTIONS,
   STATUS_FILTERS,
+  isGroupOpen,
+  oldestAgeDays,
   statusFilterCounts,
   type DashboardEntry,
   type DashboardGroupBy,
@@ -144,7 +146,9 @@ export function ActiveWorkspaces({ entries, repoOrder, costs, registry, onOpen }
 
       {groups.map((group) => {
         const collapseKey = `${groupBy}:${group.key}`;
-        const open = !collapsed[collapseKey];
+        const open = isGroupOpen(groupBy, group.key, collapsed);
+        const sleepingGroup = groupBy === "status" && group.key === "sleeping";
+        const oldestDays = sleepingGroup ? oldestAgeDays(group.entries, Date.now()) : null;
         const total = groupCost(group.entries, costs);
         const titled = groupBy !== "none";
         const listId = `dashboard-group-${collapseKey}`;
@@ -182,6 +186,13 @@ export function ActiveWorkspaces({ entries, repoOrder, costs, registry, onOpen }
                         </span>
                       );
                     })}
+                  </span>
+                )}
+                {sleepingGroup && (
+                  <span className={styles.groupSummary}>
+                    {oldestDays === null
+                      ? t("group_sleeping_summary")
+                      : t("group_sleeping_summary_oldest", { count: oldestDays })}
                   </span>
                 )}
                 {total !== null && (

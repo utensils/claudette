@@ -39,9 +39,11 @@ import {
 import {
   buildStatusBuckets,
   computeStatusVisibleWorkspaces,
+  countHiddenSleeping,
   filterSidebarWorkspaces,
   STATUS_BUCKET_ORDER,
 } from "../../utils/sidebarJumpTargets";
+import { HiddenSleepingLine } from "./HiddenSleepingLine";
 import {
   buildWorkspaceContextMenuItems,
   workspaceContextMenuLabels,
@@ -260,6 +262,15 @@ export const Sidebar = memo(function Sidebar() {
     }),
     [workspaces, sidebarShowArchived, sidebarHideSleeping, sidebarRepoFilter]
   );
+  const sidebarFilter = useMemo(
+    () => ({
+      showArchived: sidebarShowArchived,
+      hideSleeping: sidebarHideSleeping,
+      repoFilter: sidebarRepoFilter,
+    }),
+    [sidebarShowArchived, sidebarHideSleeping, sidebarRepoFilter],
+  );
+  const showSleeping = useCallback(() => setSidebarHideSleeping(false), [setSidebarHideSleeping]);
 
   // Workspaces in the order the sidebar actually renders them. Repos default
   // to the original auto-sort (SCM priority), and only switch to sort_order
@@ -778,6 +789,12 @@ export const Sidebar = memo(function Sidebar() {
             </div>
           );
         })}
+        {sidebarGroupBy === "status" && filteredWorkspaces.length > 0 && (
+          <HiddenSleepingLine
+            count={countHiddenSleeping(workspaces, sidebarFilter)}
+            onShow={showSleeping}
+          />
+        )}
 
         {sidebarGroupBy === "status" && filteredWorkspaces.length === 0 && (() => {
           const localRepos = repositories.filter((r) => !r.remote_connection_id);
@@ -1111,6 +1128,12 @@ export const Sidebar = memo(function Sidebar() {
                     />
                   </div>
                 </div>
+              )}
+              {!collapsed && (
+                <HiddenSleepingLine
+                  count={countHiddenSleeping(workspaces, sidebarFilter, repo.id)}
+                  onShow={showSleeping}
+                />
               )}
             </div>
           );

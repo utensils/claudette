@@ -27,6 +27,7 @@
   "filter_show_archived": "Show archived",
   "filter_hide_sleeping": "Hide sleeping",
   "filter_show_sleeping": "Show sleeping",
+  "sleeping_hidden_count": "{{count}} sleeping hidden",
   "filter_show_turn_count": "View turn count",
   "turn_count_title": "{{count}} completed turn(s) in the current session",
   "turn_count_aria": "{{count}} completed turns",

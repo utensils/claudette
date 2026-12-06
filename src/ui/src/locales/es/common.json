@@ -25,5 +25,5 @@
   "agent_status_done": "Listo",
   "agent_status_stopped": "Detenido",
   "agent_status_idle": "Inactivo",
-  "agent_status_sleeping": "En reposo"
+  "agent_status_sleeping": "Suspendido"
 }

@@ -53,6 +53,8 @@
   "summary_plan": "{{count}} Plan bereit",
   "summary_done": "{{count}} fertig",
   "summary_stopped": "{{count}} gestoppt",
+  "group_sleeping_summary": "Nichts läuft",
+  "group_sleeping_summary_oldest": "Nichts läuft · älteste {{count}} T.",
   "group_cost_title": "Kosten dieser Gruppe, {{range}}",
   "empty_filtered": "Keine Workspaces passen zu diesen Filtern.",
   "clear_filters": "Filter zurücksetzen",

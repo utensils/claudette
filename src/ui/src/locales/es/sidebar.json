@@ -27,6 +27,7 @@
   "filter_show_archived": "Mostrar archivados",
   "filter_hide_sleeping": "Ocultar suspendidos",
   "filter_show_sleeping": "Mostrar suspendidos",
+  "sleeping_hidden_count": "{{count}} suspendidos ocultos",
   "filter_show_turn_count": "Ver número de turnos",
   "turn_count_title": "{{count}} turno(s) completado(s) en la sesión actual",
   "turn_count_aria": "{{count}} turnos completados",

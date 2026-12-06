@@ -12,7 +12,9 @@ import {
   filterEntries,
   groupCost,
   groupEntries,
+  isGroupOpen,
   isTodayCell,
+  oldestAgeDays,
   medianBucket,
   planSummary,
   statusBucket,
@@ -363,5 +365,37 @@ describe("analytics helpers", () => {
     expect(medianBucket([100, 300, 50, 0, 0, 0, 0, 0])).toBe(1);
     expect(medianBucket([0, 0, 3, 0, 0, 0, 0, 0])).toBe(2);
     expect(medianBucket([0, 0, 0, 0, 0, 0, 0, 0])).toBe(-1);
+  });
+});
+
+describe("sleeping group", () => {
+  it("starts the Sleeping status group folded and opens it on toggle", () => {
+    expect(isGroupOpen("status", "sleeping", {})).toBe(false);
+    expect(isGroupOpen("status", "sleeping", { "status:sleeping": true })).toBe(true);
+  });
+
+  it("leaves every other group open until folded", () => {
+    expect(isGroupOpen("status", "idle", {})).toBe(true);
+    expect(isGroupOpen("status", "idle", { "status:idle": true })).toBe(false);
+    expect(isGroupOpen("project", "sleeping", {})).toBe(true);
+  });
+
+  it("reports whole days since the least recently used entry", () => {
+    const now = Date.parse("2026-12-05T12:00:00Z");
+    const entries = [
+      entry("a", { status: "sleeping", lastUsed: "2026-11-04 08:00:00" }),
+      entry("b", { status: "sleeping", lastUsed: "2026-12-05T09:00:00Z" }),
+    ];
+    expect(oldestAgeDays(entries, now)).toBe(31);
+    expect(oldestAgeDays([entries[1]], now)).toBe(0);
+    expect(oldestAgeDays([entry("c", { lastUsed: "" })], now)).toBeNull();
+  });
+
+  it("sorts sleeping cards and the Sleeping group last", () => {
+    const groups = groupEntries(
+      [entry("z", { status: "sleeping" }), entry("i", { status: "idle" }), entry("r", { status: "running" })],
+      "status",
+    );
+    expect(groups.map((g) => g.key)).toEqual(["running", "idle", "sleeping"]);
   });
 });

@@ -53,6 +53,8 @@
   "summary_plan": "{{count}} plan prêt",
   "summary_done": "{{count}} terminés",
   "summary_stopped": "{{count}} arrêtés",
+  "group_sleeping_summary": "Rien ne tourne",
+  "group_sleeping_summary_oldest": "Rien ne tourne · le plus ancien {{count}} j",
   "group_cost_title": "Coût de ce groupe, {{range}}",
   "empty_filtered": "Aucun espace de travail ne correspond à ces filtres.",
   "clear_filters": "Effacer les filtres",
