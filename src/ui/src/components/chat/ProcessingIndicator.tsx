@@ -1,11 +1,12 @@
 import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
+import { AgentStatus } from "../ui";
 import { formatElapsedSeconds } from "./chatHelpers";
 import styles from "./ChatPanel.module.css";
 
 /**
- * "Agent is working" spinner + elapsed time under the transcript.
+ * "Agent is working" status glyph (AgentStatus, running) + elapsed time under the transcript.
  *
  * Owns the 1 Hz elapsed-seconds timer itself. It used to live in
  * `ChatPanel`, where each tick re-rendered the whole panel — and, through
@@ -37,9 +38,7 @@ export function ProcessingIndicator({
           : t("processing_aria", { elapsed })
       }
     >
-      <span className={styles.spinnerWrap} aria-hidden="true">
-        <span className={styles.spinner} />
-      </span>
+      <AgentStatus state="running" decorative />
       {isCompacting && (
         <span className={styles.compactingLabel}>{t("compacting_label")}</span>
       )}

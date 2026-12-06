@@ -78,12 +78,12 @@
 
 .chevronOpen {
   transform: rotate(90deg);
-  color: var(--accent-primary);
+  color: var(--text-primary);
 }
 
 .binaryIcon {
   flex-shrink: 0;
-  color: var(--accent-primary);
+  color: var(--text-muted);
 }
 
 .summary {

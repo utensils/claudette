@@ -9,7 +9,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Code2, FileSearch, Settings2, SquareTerminal } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   EMPTY_PINNED_PROMPTS,
@@ -21,7 +20,7 @@ import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import { preferredPrimaryApp, splitMenuApps } from "../../utils/workspaceAppsMenu";
 import { viewportLayoutSize, viewportToFixed } from "../../utils/zoom";
 import { clampMenuToViewport } from "../shared/contextMenuUtils";
-import { MenuItem, MenuSection, MenuSurface } from "../ui";
+import { MenuItem, MenuSection, MenuSurface, Icon } from "../ui";
 import { useModelRegistry } from "./useModelRegistry";
 import {
   deriveNewChatAgents,
@@ -299,11 +298,11 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
             >
               <span className={styles.openerIcon} aria-hidden="true">
                 {id === "terminal" ? (
-                  <SquareTerminal size={16} />
+                  <Icon name="terminal" />
                 ) : id === "file" ? (
-                  <FileSearch size={16} />
+                  <Icon name="search" />
                 ) : (
-                  <Code2 size={16} />
+                  <Icon name="code" />
                 )}
               </span>
               <span className={styles.openerLabel}>{openerLabel(id)}</span>
@@ -359,7 +358,7 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
       )}
       {showSettings && (
         <MenuSection className={styles.section}>
-          <MenuItem icon={<Settings2 size={14} />} onSelect={openAgentSettings}>
+          <MenuItem icon={<Icon name="adjust" size={14} />} onSelect={openAgentSettings}>
             {t("new_chat_agent_settings")}
           </MenuItem>
         </MenuSection>

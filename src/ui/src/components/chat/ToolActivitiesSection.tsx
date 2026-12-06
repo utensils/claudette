@@ -1,6 +1,6 @@
 import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Plug2 } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import type { ToolActivity } from "../../stores/useAppStore";
 import type { ToolDisplayMode } from "../../stores/slices/settingsSlice";
@@ -202,7 +202,7 @@ function GroupedToolActivityRows({
         }
       >
         {mcp && (
-          <Plug2 size={13} aria-hidden="true" className={styles.mcpGroupIcon} />
+          <Icon name="connector" size={14} aria-hidden="true" className={styles.mcpGroupIcon} />
         )}
         <span className={groupStyles.turnLabel}>{label}</span>
         {breakdown && <span className={styles.turnBreakdown}>{breakdown}</span>}

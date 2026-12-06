@@ -1,8 +1,4 @@
-import type { ComponentType } from "react";
-import { Icon, type IconName, type IconSize } from "../components/ui";
-
-type FileGlyphProps = { size?: IconSize; className?: string };
-type IconComponent = ComponentType<FileGlyphProps>;
+import type { IconName } from "../components/ui";
 
 const EXT_TO_ICON: Record<string, IconName> = {
   // Code
@@ -118,21 +114,6 @@ export function getFileIconName(filename: string): IconName {
   if (dot === -1) return "file";
   const ext = filename.slice(dot + 1).toLowerCase();
   return EXT_TO_ICON[ext] ?? "file";
-}
-
-const GLYPH_COMPONENTS = new Map<IconName, IconComponent>();
-
-/** A stable module-level component for the file's glyph (`<Icon size={14} />`). */
-export function getFileIcon(filename: string): IconComponent {
-  const name = getFileIconName(filename);
-  let component = GLYPH_COMPONENTS.get(name);
-  if (!component) {
-    component = function FileGlyph(props: FileGlyphProps) {
-      return <Icon name={name} {...props} />;
-    };
-    GLYPH_COMPONENTS.set(name, component);
-  }
-  return component;
 }
 
 export function isImagePath(filename: string): boolean {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleDollarSign, Sparkles, BookOpen } from "lucide-react";
+import { Icon } from "../../ui";
 import { useAppStore } from "../../../stores/useAppStore";
 import { getAppSetting } from "../../../services/tauri";
 import { tooltipAttributes } from "../../../hotkeys/display";
@@ -186,7 +186,7 @@ export function ComposerToolbar({
     <div className={styles.toolbar}>
       <div className={styles.modelPillWrap}>
         <ToolbarPill
-          icon={<Sparkles size={14} />}
+          icon={<Icon name="generate" size={14} />}
           label={modelLabel}
           chevron
           onClick={() => setModelSelectorOpen(!modelSelectorOpen)}
@@ -194,7 +194,7 @@ export function ComposerToolbar({
           disabled={mutationDisabled}
           title={isExtraUsage ? t("change_model_extra_usage") : t("change_model")}
         >
-          {isExtraUsage && <CircleDollarSign size={14} className={styles.extraUsage} />}
+          {isExtraUsage && <Icon name="cost" size={14} className={styles.extraUsage} />}
         </ToolbarPill>
         {modelSelectorOpen && (
           <ModelSelector
@@ -207,7 +207,7 @@ export function ComposerToolbar({
       </div>
 
       <ToolbarPill
-        icon={<BookOpen size={14} />}
+        icon={<Icon name="docs" size={14} />}
         label={t("plan_chip")}
         active={planMode}
         onClick={togglePlan}

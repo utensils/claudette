@@ -56,12 +56,6 @@
   letter-spacing: 0.01em;
 }
 
-.preparingForkSpinner {
-  animation: preparingForkSpin 1s linear infinite;
-  color: var(--accent-primary);
-  opacity: 0.7;
-}
-
 .preparingForkText {
   text-align: center;
   max-width: 320px;
@@ -79,12 +73,6 @@
   font-size: 12px;
   color: var(--text-muted);
   letter-spacing: 0;
-}
-
-@keyframes preparingForkSpin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 /* Messages area */
@@ -152,12 +140,6 @@
 
 .emptyPreparing::before {
   content: none;
-}
-
-.emptySpinner {
-  animation: preparingForkSpin 1s linear infinite;
-  color: var(--accent-primary);
-  opacity: 0.7;
 }
 
 .emptyTitle {
@@ -462,37 +444,6 @@
   border-radius: 8px;
   border: 1px solid rgba(var(--accent-primary-rgb), 0.06);
   margin-top: 4px;
-}
-
-.spinnerWrap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  color: var(--accent-primary);
-  filter: drop-shadow(0 0 3px rgba(var(--accent-primary-rgb), 0.4));
-}
-
-.spinner {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  background: conic-gradient(currentColor 225deg, transparent 225deg);
-  mask: radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 2px));
-  -webkit-mask: radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 2px));
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation: none;
-  }
 }
 
 /* Pending steering prompt indicator */
@@ -1640,10 +1591,6 @@
   opacity: 0.55;
 }
 
-.queuedSteerSpinner {
-  animation: spin 0.8s linear infinite;
-}
-
 .queuedCancel {
   display: inline-flex;
   align-items: center;
@@ -1988,19 +1935,4 @@
   padding: 8px 16px;
   font-size: 12px;
   color: var(--text-muted);
-}
-
-.loadingOlderSpinner {
-  animation: spin 1s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .loadingOlderSpinner {
-    animation: none;
-  }
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
 }

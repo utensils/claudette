@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Scissors } from "lucide-react";
+import { Icon } from "../ui";
 import { formatTokens } from "./formatTokens";
 import type { CompactionEvent } from "../../utils/compactionSentinel";
 import styles from "./CompactionDivider.module.css";
@@ -53,7 +53,7 @@ export function CompactionDivider({ event }: CompactionDividerProps) {
       >
         <span className={styles.line} aria-hidden="true" />
         <span className={styles.content}>
-          <Scissors size={14} aria-hidden="true" />
+          <Icon name="cut" size={14} aria-hidden="true" />
           <span>{t("compaction_label")}</span>
         </span>
         <span className={styles.line} aria-hidden="true" />
@@ -77,7 +77,7 @@ export function CompactionDivider({ event }: CompactionDividerProps) {
     <div className={styles.divider} title={tooltip}>
       <span className={styles.line} aria-hidden="true" />
       <span className={styles.content}>
-        <Scissors size={14} aria-hidden="true" />
+        <Icon name="cut" size={14} aria-hidden="true" />
         <span>{t("compaction_label")}</span>
         <span className={styles.arrow}>
           {formatTokens(event.preTokens)} → {formatTokens(event.postTokens)}

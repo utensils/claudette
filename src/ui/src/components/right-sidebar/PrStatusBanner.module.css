@@ -261,32 +261,24 @@
 
 .checkIconFailure {
   color: var(--status-stopped);
-  fill: currentColor;
   justify-self: center;
 }
 
 .checkIconCancelled {
   color: var(--text-dim);
-  fill: currentColor;
   justify-self: center;
 }
 
 .checkIconPending {
-  color: var(--badge-ask);
-  justify-self: center;
-  animation: spin 1s linear infinite;
-}
-
-/* Skipped: deliberately not run. Match `checkIconCancelled`'s muted tone
-   (both are "didn't complete normally"), but no fill so the slash glyph
-   reads as informational rather than a soft-fail. */
-.checkIconSkipped {
   color: var(--text-dim);
   justify-self: center;
 }
 
-@keyframes spin {
-  to { transform: rotate(360deg); }
+/* Skipped: deliberately not run. Same muted tone as cancelled and pending,
+   so it doesn't pull attention from real CI signal. */
+.checkIconSkipped {
+  color: var(--text-dim);
+  justify-self: center;
 }
 
 @keyframes dropdownIn {

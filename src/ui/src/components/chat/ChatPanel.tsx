@@ -1,6 +1,5 @@
 import { useRef, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { LoaderCircle } from "lucide-react";
 import { WorkspaceEmptyTabs } from "./WorkspaceEmptyTabs";
 import { useAppStore } from "../../stores/useAppStore";
 import {
@@ -513,7 +512,6 @@ export function ChatPanel() {
         // After commit, the placard disappears and the regular chat
         // panel takes over for the real workspace.
         <div className={styles.preparingFork} role="status" aria-live="polite">
-          <LoaderCircle size={20} className={styles.preparingForkSpinner} />
           <div className={styles.preparingForkText}>
             {t("preparing_workspace_in", "Preparing workspace in {{repo}}…", {
               repo: pendingCreateRepoName ?? t("preparing_workspace_in_fallback_repo"),
@@ -535,7 +533,6 @@ export function ChatPanel() {
         // is on the source workspace. The placeholder swaps to the
         // real fork via `commitPendingFork` once the backend resolves.
         <div className={styles.preparingFork} role="status" aria-live="polite">
-          <LoaderCircle size={20} className={styles.preparingForkSpinner} />
           <div className={styles.preparingForkText}>
             {t("preparing_fork_from", "Preparing fork from {{name}}…", {
               name: pendingForkSourceName,

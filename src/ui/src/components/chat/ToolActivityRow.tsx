@@ -7,7 +7,7 @@ import {
   useReducer,
   type MouseEvent,
 } from "react";
-import { ChevronRight, WandSparkles } from "lucide-react";
+import { Icon } from "../ui";
 import type { ToolActivity } from "../../stores/useAppStore";
 import { useAppStore } from "../../stores/useAppStore";
 import { relativizePath } from "../../hooks/toolSummary";
@@ -101,8 +101,8 @@ function SkillActivationRow({
             : styles.skillActivation
         }
       >
-        <WandSparkles
-          size={13}
+        <Icon name="auto-fix"
+          size={14}
           aria-hidden="true"
           className={styles.skillActivationIcon}
         />
@@ -218,7 +218,7 @@ function GenericToolActivityRow({
               toggleToolUseExpanded(activity.toolUseId);
             }}
           >
-            <ChevronRight size={13} aria-hidden="true" />
+            <Icon name="chevron-right" size={14} aria-hidden="true" />
           </button>
         )}
         {editSummary ? (
