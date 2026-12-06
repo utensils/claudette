@@ -29,6 +29,13 @@
   gap: var(--space-4);
 }
 
+.headerLead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
 .headerText {
   min-width: 0;
 }

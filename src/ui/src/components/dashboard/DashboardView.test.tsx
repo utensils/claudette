@@ -9,6 +9,7 @@ import type { ChatSession } from "../../types/chat";
 import { actUi, cleanupUi, renderUi } from "../ui/test-render";
 import { ActiveWorkspaces } from "./ActiveWorkspaces";
 import { NeedsYouQueue } from "./NeedsYouQueue";
+import { DashboardHeader } from "./DashboardHeader";
 import {
   attentionFlagsByWorkspace,
   cardStatus,
@@ -137,6 +138,8 @@ describe("NeedsYouQueue", () => {
     expect(text).toContain("Migrate the settings table.");
     const buttons = [...container.querySelectorAll("button")].map((b) => b.textContent);
     expect(buttons).toEqual(["Answer", "Review plan"]);
+    // The panel carries the waving needs-you mascot (Mascot board).
+    expect(container.querySelector("img[data-pose]")?.getAttribute("data-pose")).toBe("needs-you");
   });
 
   it("opens the waiting session when Answer is clicked", async () => {
@@ -192,5 +195,21 @@ describe("ActiveWorkspaces", () => {
     const card = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("ws-c"));
     await actUi(() => card?.click());
     expect(onOpen).toHaveBeenCalledWith("c");
+  });
+});
+
+describe("DashboardHeader mascot", () => {
+  it.each(["idle", "working", "done"] as const)("shows the %s pose it is given", async (pose) => {
+    const { container } = await renderUi(
+      <DashboardHeader runningCount={pose === "working" ? 1 : 0} needYouCount={0} mascot={pose} />,
+    );
+    const img = container.querySelector("img[data-pose]");
+    expect(img?.getAttribute("data-pose")).toBe(pose);
+    expect(img?.getAttribute("width")).toBe("48");
+  });
+
+  it("defaults to idle", async () => {
+    const { container } = await renderUi(<DashboardHeader runningCount={0} needYouCount={0} />);
+    expect(container.querySelector("img[data-pose]")?.getAttribute("data-pose")).toBe("idle");
   });
 });

@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
-import { Button, Icon, SegmentedControl } from "../ui";
+import { Button, Icon, Mascot, SegmentedControl } from "../ui";
+import type { MascotPose } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import type { MetricsRange } from "../../types/metrics";
 import { rangeLabelKey } from "./format";
@@ -13,6 +14,8 @@ interface DashboardHeaderProps {
   /** Omit to hide the button (the welcome card already holds the primary). */
   onNewWorkspace?: () => void;
   newWorkspaceDisabled?: boolean;
+  /** Header mascot: working, done or idle (see dashboardMascotPose). */
+  mascot?: MascotPose;
 }
 
 /**
@@ -25,6 +28,7 @@ export function DashboardHeader({
   needYouCount,
   onNewWorkspace,
   newWorkspaceDisabled,
+  mascot = "idle",
 }: DashboardHeaderProps) {
   const { t } = useTranslation("dashboard");
   const { t: tc } = useTranslation();
@@ -42,11 +46,14 @@ export function DashboardHeader({
 
   return (
     <header className={styles.header}>
-      <div className={styles.headerText}>
-        <h1 className={styles.title}>{tc("dashboard_title")}</h1>
-        <p className={styles.liveLine} aria-live="polite">
-          {live}
-        </p>
+      <div className={styles.headerLead}>
+        <Mascot pose={mascot} size={48} />
+        <div className={styles.headerText}>
+          <h1 className={styles.title}>{tc("dashboard_title")}</h1>
+          <p className={styles.liveLine} aria-live="polite">
+            {live}
+          </p>
+        </div>
       </div>
       <div className={styles.headerActions}>
         <SegmentedControl

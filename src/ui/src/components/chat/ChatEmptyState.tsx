@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import { useEnvElapsedSeconds } from "../../hooks/useEnvElapsedSeconds";
 import { formatEnvProviderName } from "../../utils/workspaceEnvironment";
-import { LoadingLabel } from "../ui";
+import { LoadingLabel, Mascot } from "../ui";
 import styles from "./ChatPanel.module.css";
 
 interface ChatEmptyStateProps {
@@ -20,7 +20,13 @@ export function ChatEmptyState({
   );
 
   if (!workspaceEnvironmentPreparing) {
-    return <div className={styles.empty}>{t("send_message_to_start")}</div>;
+    // Idle mascot: nothing running in this chat yet (Mascot board).
+    return (
+      <div className={styles.empty}>
+        <Mascot pose="idle" size={64} />
+        <span>{t("send_message_to_start")}</span>
+      </div>
+    );
   }
 
   // Non-agent loading: the word (which env provider is running, when

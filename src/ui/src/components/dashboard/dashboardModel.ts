@@ -229,6 +229,20 @@ export function liveCounts(entries: readonly DashboardEntry[]): { running: numbe
   return { running: counts.running, needYou: counts["needs-you"] };
 }
 
+/**
+ * The header mascot's pose (Mascot board): working while any agent runs,
+ * done when nothing runs but work is waiting for review, idle otherwise.
+ * Needs-you is shown by the needs-you panel's own mascot, not here.
+ */
+export function dashboardMascotPose(
+  entries: readonly DashboardEntry[],
+): "working" | "done" | "idle" {
+  const counts = statusFilterCounts(entries, "");
+  if (counts.running > 0) return "working";
+  if (counts.review > 0) return "done";
+  return "idle";
+}
+
 export function filterEntries(
   entries: readonly DashboardEntry[],
   query: string,

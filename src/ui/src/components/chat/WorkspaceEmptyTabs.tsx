@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { SafeTrans } from "../shared/SafeTrans";
 import type { TFunction } from "i18next";
-import { Icon } from "../ui";
+import { Icon, Mascot } from "../ui";
 import { executeNewTab } from "../../hotkeys/contextActions";
 import { useAppStore } from "../../stores/useAppStore";
 import { getHotkeyLabel } from "../../hotkeys/display";
@@ -123,6 +123,7 @@ export const WorkspaceEmptyTabs = memo(function WorkspaceEmptyTabs({
   return (
     <div className={styles.welcome}>
       <div className={styles.card}>
+        <Mascot pose="idle" size={64} />
         <div className={styles.header}>
           <h1 className={styles.title}>{t("empty_tabs_title", { name: workspace.name })}</h1>
           <p className={styles.subtitle}>

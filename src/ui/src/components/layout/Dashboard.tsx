@@ -24,6 +24,7 @@ import {
   attentionFlagsByWorkspace,
   cardStatus,
   deriveNeedsYou,
+  dashboardMascotPose,
   liveCounts,
   STATUS_ORDER,
   type DashboardEntry,
@@ -150,6 +151,7 @@ export function Dashboard() {
 
   // Same buckets as the status chips, so the live line matches them.
   const live = useMemo(() => liveCounts(entries), [entries]);
+  const mascotPose = useMemo(() => dashboardMascotPose(entries), [entries]);
 
   // Repo IDs ranked by most-recent activity (last message anywhere in any workspace
   // for that repo). Drives which project the welcome screen highlights as the
@@ -420,6 +422,7 @@ export function Dashboard() {
           <DashboardHeader
             runningCount={live.running}
             needYouCount={live.needYou}
+            mascot={mascotPose}
             onNewWorkspace={newWorkspaceRepoId ? handleNewWorkspace : undefined}
             newWorkspaceDisabled={creating}
           />

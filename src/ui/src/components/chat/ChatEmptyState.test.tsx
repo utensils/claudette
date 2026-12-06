@@ -85,6 +85,10 @@ describe("ChatEmptyState", () => {
 
     expect(container.textContent).toBe("Send a message to start a conversation");
     expect(hookMocks.useEnvElapsedSeconds).toHaveBeenCalledWith(null);
+    // Idle mascot, decorative beside the text.
+    const mascot = container.querySelector("img[data-pose]");
+    expect(mascot?.getAttribute("data-pose")).toBe("idle");
+    expect(mascot?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("explains that env preparation is blocking the first send", async () => {
@@ -106,6 +110,8 @@ describe("ChatEmptyState", () => {
     expect(container.textContent).not.toContain(
       "Send a message to start a conversation",
     );
+    // Preparing isn't an agent running: no mascot, LoadingLabel carries it.
+    expect(container.querySelector("img[data-pose]")).toBeNull();
   });
 
   it("includes the active env-provider stage when progress is available", async () => {

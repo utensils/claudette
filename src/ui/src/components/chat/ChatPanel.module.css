@@ -91,19 +91,6 @@
   letter-spacing: 0.01em;
 }
 
-.empty::before {
-  content: ">";
-  display: block;
-  font-size: 28px;
-  font-weight: 200;
-  color: rgba(var(--accent-primary-rgb), 0.2);
-  font-family: var(--font-mono);
-}
-
-.emptyPreparing::before {
-  content: none;
-}
-
 .emptyTitle {
   color: var(--text-muted);
 }

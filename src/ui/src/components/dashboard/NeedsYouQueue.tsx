@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { AgentStatus, Button, Surface } from "../ui";
+import { AgentStatus, Button, Mascot, Surface } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import type { NeedsYouItem } from "./dashboardModel";
 import styles from "./DashboardView.module.css";
@@ -29,7 +29,7 @@ export function NeedsYouQueue({ items, workspaceName, repoName }: NeedsYouQueueP
   return (
     <Surface as="section" level={2} className={styles.needsYou} aria-labelledby="dashboard-needs-you">
       <div className={styles.needsYouHeader}>
-        <AgentStatus state="needs-you" decorative />
+        <Mascot pose="needs-you" size={32} />
         <h2 id="dashboard-needs-you" className={styles.sectionTitle}>
           {t("needs_you_title")}
         </h2>
