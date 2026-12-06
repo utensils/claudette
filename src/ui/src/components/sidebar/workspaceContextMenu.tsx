@@ -13,8 +13,12 @@ export interface WorkspaceContextMenuLabels {
   copyWorkingDirectory: string;
   copyClaudeSessionId: string;
   archiveWorkspace: string;
+  /** Archive's label when archiving also deletes the branch (setting on). */
+  archiveWorkspaceAndBranch: string;
   restoreWorkspace: string;
   deleteWorkspace: string;
+  /** "Delete…" on an active workspace: a confirmation follows. */
+  deleteActiveWorkspace: string;
 }
 
 export interface WorkspaceContextMenuTarget {
@@ -23,6 +27,8 @@ export interface WorkspaceContextMenuTarget {
   remote: boolean;
   /** Absent on rows from a paired server that predates sleep. */
   sleeping?: boolean;
+  /** "Delete branch on archive" is on: Archive names that cost. */
+  archiveDeletesBranch?: boolean;
 }
 
 export interface WorkspaceContextMenuCallbacks {
@@ -108,11 +114,31 @@ export function buildWorkspaceContextMenuItems(
     ...(target.status === "Active"
       ? [
           {
-            label: labels.archiveWorkspace,
+            // Archive can be undone (Restore), so it stays neutral. With
+            // "Delete branch on archive" on it can't: the branch is
+            // force-deleted and the workspace removed for good, so the
+            // label names that and the item turns red.
+            label: target.archiveDeletesBranch
+              ? labels.archiveWorkspaceAndBranch
+              : labels.archiveWorkspace,
             icon: <Icon name="archive" size={16} />,
             onSelect: callbacks.archive ?? (() => {}),
             disabled: !callbacks.archive,
+            variant: target.archiveDeletesBranch ? "danger" : "default",
           } satisfies ContextMenuItem,
+          ...(callbacks.delete
+            ? [
+                { type: "separator" } satisfies ContextMenuItem,
+                {
+                  // The one red item: it can't be undone, and it always
+                  // goes through the delete confirmation.
+                  label: labels.deleteActiveWorkspace,
+                  icon: <Icon name="delete" size={16} />,
+                  onSelect: callbacks.delete,
+                  variant: "danger",
+                } satisfies ContextMenuItem,
+              ]
+            : []),
         ]
       : [
           {
@@ -172,7 +198,9 @@ export function workspaceContextMenuLabels(t: TFunction<"sidebar">): WorkspaceCo
     copyWorkingDirectory: t("context_copy_working_directory"),
     copyClaudeSessionId: t("context_copy_claude_session_id"),
     archiveWorkspace: t("archive_workspace"),
+    archiveWorkspaceAndBranch: t("context_archive_and_delete_branch"),
     restoreWorkspace: t("restore_workspace"),
     deleteWorkspace: t("delete_workspace"),
+    deleteActiveWorkspace: t("context_delete_workspace"),
   };
 }

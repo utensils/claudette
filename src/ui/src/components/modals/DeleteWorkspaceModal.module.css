@@ -1,0 +1,30 @@
+/* What deleting would lose: one line each, the count in mono. Neutral
+   text; the red is the Delete button's job. */
+.loss {
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  color: var(--text-muted);
+}
+
+.lossList {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.lossList li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: var(--text-primary);
+}
+
+.count {
+  min-width: 2ch;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}

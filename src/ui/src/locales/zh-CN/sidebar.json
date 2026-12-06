@@ -64,6 +64,8 @@
   "context_mark_as_unread": "标记为未读",
   "context_sleep_workspace": "休眠",
   "context_wake_workspace": "唤醒",
+  "context_archive_and_delete_branch": "归档并删除分支",
+  "context_delete_workspace": "删除…",
   "workspace_sleeping": "休眠中",
   "sleep_workspace_failed": "无法使工作区休眠：{{error}}",
   "wake_workspace_failed": "无法唤醒工作区：{{error}}",

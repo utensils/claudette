@@ -64,6 +64,8 @@
   "context_mark_as_unread": "Marcar como no leído",
   "context_sleep_workspace": "Suspender",
   "context_wake_workspace": "Reactivar",
+  "context_archive_and_delete_branch": "Archivar y eliminar rama",
+  "context_delete_workspace": "Eliminar…",
   "workspace_sleeping": "Suspendido",
   "sleep_workspace_failed": "No se pudo suspender el espacio de trabajo: {{error}}",
   "wake_workspace_failed": "No se pudo reactivar el espacio de trabajo: {{error}}",

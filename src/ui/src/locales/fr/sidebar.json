@@ -66,6 +66,8 @@
   "context_mark_as_unread": "Marquer comme non lu",
   "context_sleep_workspace": "Mettre en veille",
   "context_wake_workspace": "Réveiller",
+  "context_archive_and_delete_branch": "Archiver et supprimer la branche",
+  "context_delete_workspace": "Supprimer…",
   "workspace_sleeping": "En veille",
   "sleep_workspace_failed": "Impossible de mettre l'espace de travail en veille : {{error}}",
   "wake_workspace_failed": "Impossible de réveiller l'espace de travail : {{error}}",
