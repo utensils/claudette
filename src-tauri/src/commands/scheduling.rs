@@ -11,6 +11,8 @@ use claudette::scheduling::{
     resume_fire_time,
 };
 
+use claudette::scheduling_calendar::{ScheduleCalendar, build_calendar, parse_range};
+
 use crate::state::AppState;
 
 /// Frontend event fired whenever the set of scheduled tasks — or any task's
@@ -256,6 +258,27 @@ pub async fn list_scheduled_task_runs(
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     db.list_agent_scheduled_task_runs(task_id.as_deref(), limit.unwrap_or(50).min(500) as usize)
         .map_err(|e| e.to_string())
+}
+
+/// Most runs one calendar range returns. A week of every task's history
+/// fits easily: each task keeps at most 50.
+const CALENDAR_RUNS_LIMIT: usize = 5000;
+
+/// Where every task fires in `[from, to)` (RFC 3339) and the runs already
+/// recorded there, for the scheduler's Week and Day views.
+#[tauri::command]
+pub async fn list_scheduled_calendar(
+    from: String,
+    to: String,
+    state: State<'_, AppState>,
+) -> Result<ScheduleCalendar, String> {
+    let (from, to) = parse_range(&from, &to)?;
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    let tasks = db.list_agent_scheduled_tasks().map_err(|e| e.to_string())?;
+    let runs = db
+        .list_agent_scheduled_task_runs_between(from, to, CALENDAR_RUNS_LIMIT)
+        .map_err(|e| e.to_string())?;
+    Ok(build_calendar(&tasks, runs, from, to, Utc::now()))
 }
 
 #[tauri::command]

@@ -1277,6 +1277,7 @@ fn main() {
             commands::scheduling::pause_scheduled_routine,
             commands::scheduling::resume_scheduled_routine,
             commands::scheduling::list_scheduled_task_runs,
+            commands::scheduling::list_scheduled_calendar,
             // PTY
             pty::spawn_pty,
             pty::write_pty,
