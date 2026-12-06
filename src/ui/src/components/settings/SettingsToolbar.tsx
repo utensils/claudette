@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
-import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { FilterChip, SegmentedControl } from "../ui";
+import { FilterChip, Icon, SegmentedControl } from "../ui";
 import styles from "./SettingsToolbar.module.css";
 
 export type SettingsScope = "all" | "repo";
@@ -44,7 +43,7 @@ export function SettingsToolbar({
   return (
     <div className={styles.toolbar}>
       <div className={styles.search}>
-        <Search size={14} className={styles.searchIcon} aria-hidden="true" />
+        <Icon name="search" size={14} className={styles.searchIcon} aria-hidden="true" />
         <input
           ref={input}
           type="search"

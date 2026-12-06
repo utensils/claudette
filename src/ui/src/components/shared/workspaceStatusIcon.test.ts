@@ -1,10 +1,4 @@
 import { describe, expect, it } from "vitest";
-import {
-  GitMerge,
-  GitPullRequestArrow,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
-} from "lucide-react";
 import { resolveScmPrIcon } from "./workspaceStatusIcon";
 import type { ScmSummary } from "../../types/plugin";
 
@@ -24,30 +18,30 @@ describe("resolveScmPrIcon", () => {
     ).toBeNull();
   });
 
-  it("renders GitMerge in badge-plan purple for merged PRs (matches Sidebar)", () => {
+  it("renders merge in badge-plan purple for merged PRs (matches Sidebar)", () => {
     const spec = resolveScmPrIcon(summary({ prState: "merged" }));
     expect(spec).not.toBeNull();
-    expect(spec?.Icon).toBe(GitMerge);
+    expect(spec?.iconName).toBe("merge");
     expect(spec?.color).toBe("var(--badge-plan)");
     expect(spec?.title).toBe("PR: merged");
   });
 
-  it("renders GitPullRequestClosed in status-stopped for closed PRs", () => {
+  it("renders pr-closed in status-stopped for closed PRs", () => {
     const spec = resolveScmPrIcon(summary({ prState: "closed" }));
-    expect(spec?.Icon).toBe(GitPullRequestClosed);
+    expect(spec?.iconName).toBe("pr-closed");
     expect(spec?.color).toBe("var(--status-stopped)");
   });
 
-  it("renders GitPullRequestDraft in text-dim for draft PRs", () => {
+  it("renders pr-draft in text-dim for draft PRs", () => {
     const spec = resolveScmPrIcon(summary({ prState: "draft" }));
-    expect(spec?.Icon).toBe(GitPullRequestDraft);
+    expect(spec?.iconName).toBe("pr-draft");
     expect(spec?.color).toBe("var(--text-dim)");
   });
 
   it("tints open PRs by CI state", () => {
     const open = (ciState: ScmSummary["ciState"]) =>
       resolveScmPrIcon(summary({ prState: "open", ciState }));
-    expect(open(null)?.Icon).toBe(GitPullRequestArrow);
+    expect(open(null)?.iconName).toBe("pull-request");
     expect(open(null)?.color).toBe("var(--badge-done)");
     expect(open("success")?.color).toBe("var(--badge-done)");
     expect(open("pending")?.color).toBe("var(--badge-ask)");

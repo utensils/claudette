@@ -1,8 +1,8 @@
-import { PanelLeft, PanelBottom, PanelRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { getHotkeyLabel, tooltipAttributes } from "../../hotkeys/display";
 import styles from "./PanelToggles.module.css";
+import { Icon } from "../ui";
 
 const isMac =
   typeof navigator !== "undefined" && navigator.platform.startsWith("Mac");
@@ -31,7 +31,7 @@ export function PanelToggles() {
         aria-label={t("panel_toggle_sidebar")}
         aria-pressed={sidebarVisible}
       >
-        <PanelLeft size={16} />
+        <Icon name="sidebar" />
         {sidebarShortcut && (
           <kbd aria-hidden="true" className={`shortcut-badge ${metaKeyHeld ? "shortcut-badge-visible" : ""}`}>{sidebarShortcut}</kbd>
         )}
@@ -44,7 +44,7 @@ export function PanelToggles() {
         aria-label={t("panel_toggle_terminal")}
         aria-pressed={terminalPanelVisible}
       >
-        <PanelBottom size={16} />
+        <Icon name="terminal-panel" />
         {terminalShortcut && (
           <kbd aria-hidden="true" className={`shortcut-badge ${metaKeyHeld ? "shortcut-badge-visible" : ""}`}>{terminalShortcut}</kbd>
         )}
@@ -57,7 +57,7 @@ export function PanelToggles() {
         aria-label={t("panel_toggle_changes")}
         aria-pressed={rightSidebarVisible}
       >
-        <PanelRight size={16} />
+        <Icon name="rail" />
         {changesShortcut && (
           <kbd aria-hidden="true" className={`shortcut-badge ${metaKeyHeld ? "shortcut-badge-visible" : ""}`}>{changesShortcut}</kbd>
         )}

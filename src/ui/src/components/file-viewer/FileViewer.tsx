@@ -9,7 +9,6 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen, Code, Save } from "lucide-react";
 import type { editor as MonacoNs } from "monaco-editor";
 import {
   selectActiveFileTabPath,
@@ -47,6 +46,7 @@ import { imageMediaType, isImagePath } from "../../utils/fileIcons";
 import { useFilePathActions } from "../files/useFilePathActions";
 import { EditorMenubar } from "./editor-menubar/EditorMenubar";
 import styles from "./FileViewer.module.css";
+import { Icon } from "../ui";
 
 const MonacoEditor = lazy(() =>
   import("./MonacoEditor").then((m) => ({ default: m.MonacoEditor })),
@@ -539,7 +539,7 @@ function FileViewerInner({ workspaceId, path, t }: FileViewerInnerProps) {
                 options={[
                   {
                     value: "source",
-                    icon: <Code size={14} aria-hidden="true" />,
+                    icon: <Icon name="code" size={14} aria-hidden="true" />,
                     tooltip: tooltipWithHotkey(
                       t("file_tooltip_source"),
                       "file-viewer.toggle-markdown-preview",
@@ -549,7 +549,7 @@ function FileViewerInner({ workspaceId, path, t }: FileViewerInnerProps) {
                   },
                   {
                     value: "preview",
-                    icon: <BookOpen size={14} aria-hidden="true" />,
+                    icon: <Icon name="docs" size={14} aria-hidden="true" />,
                     tooltip: tooltipWithHotkey(
                       t("file_tooltip_markdown_preview"),
                       "file-viewer.toggle-markdown-preview",
@@ -566,7 +566,7 @@ function FileViewerInner({ workspaceId, path, t }: FileViewerInnerProps) {
                 tooltip={t("file_tooltip_save")}
                 disabled={saving}
               >
-                <Save size={14} aria-hidden="true" />
+                <Icon name="save" size={14} aria-hidden="true" />
               </IconButton>
             )}
           </>

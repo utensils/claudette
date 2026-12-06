@@ -1,9 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { ChevronDown, ChevronUp, GripVertical, MessageSquarePlus, Send, TextCursorInput } from "lucide-react";
 import type { PinnedPrompt } from "../../../services/tauri";
-import { Surface } from "../../ui";
+import { Icon, Surface, type IconName } from "../../ui";
 import {
   behaviourOf,
   headBefore,
@@ -13,10 +12,10 @@ import {
 } from "./pinnedPromptModel";
 import styles from "./PinnedPromptList.module.css";
 
-const ICONS: Record<PromptBehaviour, typeof Send> = {
-  insert: TextCursorInput,
-  send: Send,
-  "new-chat": MessageSquarePlus,
+const ICONS: Record<PromptBehaviour, IconName> = {
+  insert: "edit",
+  send: "send",
+  "new-chat": "chat-new",
 };
 
 interface PinnedPromptListProps {
@@ -86,7 +85,7 @@ export function PinnedPromptList({
     <Surface level={2} as="nav" aria-label={t("pinned_prompts_list_label")} className={styles.list}>
       {entries.map((e, i) => {
         const head = headBefore(entries, i, hasRepoScope);
-        const Icon = ICONS[behaviourOf(e.prompt)];
+        const iconName = ICONS[behaviourOf(e.prompt)];
         const group = siblings(e.scope);
         const pos = group.findIndex((x) => x.prompt.id === e.prompt.id);
         const selected = selectedId === e.prompt.id;
@@ -123,7 +122,7 @@ export function PinnedPromptList({
                 setOverId(null);
               }}
             >
-              <GripVertical size={14} className={styles.grip} aria-hidden="true" />
+              <Icon name="grip" size={14} className={styles.grip} />
               <button
                 type="button"
                 className={styles.main}
@@ -131,7 +130,7 @@ export function PinnedPromptList({
                 aria-label={t("pinned_prompts_edit_action", { name: e.prompt.display_name })}
                 aria-current={selected ? "true" : undefined}
               >
-                <Icon size={14} className={styles.icon} aria-hidden="true" />
+                <Icon name={iconName} size={14} className={styles.icon} />
                 <span className={styles.text}>
                   <span className={styles.name}>{e.prompt.display_name}</span>
                   <span className={styles.summary}>{promptSummary(e.prompt, t)}</span>
@@ -148,7 +147,7 @@ export function PinnedPromptList({
                     aria-label={t("pinned_prompts_move_up")}
                     title={t("pinned_prompts_move_up")}
                   >
-                    <ChevronUp size={14} />
+                    <Icon name="chevron-up" size={14} />
                   </button>
                   <button
                     type="button"
@@ -158,7 +157,7 @@ export function PinnedPromptList({
                     aria-label={t("pinned_prompts_move_down")}
                     title={t("pinned_prompts_move_down")}
                   >
-                    <ChevronDown size={14} />
+                    <Icon name="chevron-down" size={14} />
                   </button>
                 </span>
               )}
@@ -169,7 +168,7 @@ export function PinnedPromptList({
       {draft && (
         <div className={styles.row} data-selected={draft.selected || undefined}>
           <button type="button" className={styles.main} onClick={draft.onSelect} aria-current={draft.selected ? "true" : undefined}>
-            <TextCursorInput size={14} className={styles.icon} aria-hidden="true" />
+            <Icon name="edit" size={14} className={styles.icon} />
             <span className={styles.text}>
               <span className={styles.name}>{draft.name.trim() || t("pinned_prompts_draft_row")}</span>
               <span className={styles.summary}>{t("pinned_prompts_draft_row")}</span>

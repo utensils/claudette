@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, Search as SearchIcon } from "lucide-react";
 import styles from "./SearchableSelect.module.css";
+import { Icon } from "../ui";
 
 export interface SearchableSelectOption {
   value: string;
@@ -193,12 +193,12 @@ export function SearchableSelect({
         >
           {currentLabel}
         </span>
-        <ChevronDown size={14} className={styles.chevron} aria-hidden />
+        <Icon name="chevron-down" size={14} className={styles.chevron} aria-hidden />
       </button>
       {open && (
         <div ref={popoverRef} className={styles.popover}>
           <div className={styles.searchWrap}>
-            <SearchIcon size={14} className={styles.searchIcon} aria-hidden />
+            <Icon name="search" size={14} className={styles.searchIcon} aria-hidden />
             <input
               ref={searchRef}
               type="search"
@@ -251,7 +251,7 @@ export function SearchableSelect({
                     <span className={styles.itemLabel} title={opt.label}>
                       {opt.label}
                     </span>
-                    {isSelected && <Check size={14} className={styles.check} aria-hidden />}
+                    {isSelected && <Icon name="check" size={14} className={styles.check} aria-hidden />}
                   </button>
                 );
               })

@@ -1,4 +1,3 @@
-import { CircleDot } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { openUrl } from "../../services/tauri";
@@ -10,6 +9,7 @@ import {
 import { PanelToggles } from "./PanelToggles";
 import { PanelHeader } from "./PanelHeader";
 import styles from "./WorkspacePanelHeader.module.css";
+import { Icon } from "../ui";
 
 /** Header shown above an active workspace's chat view: the workspace name,
  *  `repo / branch › base` in mono, the workspace's chat / token / cost
@@ -61,7 +61,7 @@ export function WorkspacePanelHeader() {
         })}
         onClick={() => void openUrl(scmLink.url)}
       >
-        <CircleDot size={11} className={styles.scmLinkIcon} aria-hidden />
+        <Icon name="issue" size={14} className={styles.scmLinkIcon} aria-hidden />
         <span className={styles.scmLinkNumber}>#{scmLink.number}</span>
         <span className={styles.scmLinkTitle}>{scmLink.title}</span>
       </button>

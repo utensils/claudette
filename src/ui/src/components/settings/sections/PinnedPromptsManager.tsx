@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus } from "lucide-react";
 import {
   type PinnedPrompt,
   type SlashCommand,
@@ -13,7 +12,7 @@ import {
 import { useAppStore } from "../../../stores/useAppStore";
 import { EMPTY_PINNED_PROMPTS } from "../../../stores/slices/pinnedPromptsSlice";
 import { useSettingsOverlay } from "../../../hooks/useSettingsOverlay";
-import { Button } from "../../ui";
+import { Button, Icon } from "../../ui";
 import { PinnedPromptEditor, type EditorScope } from "./PinnedPromptEditor";
 import { PinnedPromptList, promptSummary } from "./PinnedPromptList";
 import {
@@ -311,7 +310,7 @@ export function PinnedPromptsManager({ scope, projectPath, includeGlobals = fals
   return (
     <div className={styles.page}>
       <div className={styles.listPane}>
-        <Button variant="secondary" icon={<Plus size={14} />} onClick={startDraft}>
+        <Button variant="secondary" icon={<Icon name="add" size={14} />} onClick={startDraft}>
           {t("pinned_prompts_new")}
         </Button>
         {entries.length === 0 && !draftActive ? (
