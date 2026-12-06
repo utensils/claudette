@@ -75,6 +75,8 @@ export function PinnedPromptEditor({
   const keepRef = useRef<HTMLButtonElement>(null);
 
   const dirty = !fieldsEqual(fields, initial);
+  // A scope select is only worth showing when there is something to choose.
+  const scopeEditable = mode === "draft" && !!onScopeChange && scopeOptions.length > 1;
   useSettingsOverlay(confirmDelete || (mode === "saved" && dirty));
 
   useEffect(() => {
@@ -216,22 +218,35 @@ export function PinnedPromptEditor({
             />
           </div>
           <div className={styles.field} style={{ flex: "1 1 160px" }}>
-            <label htmlFor="pinned-scope" className={styles.fieldLabel}>
+            <label
+              {...(scopeEditable ? { htmlFor: "pinned-scope" } : {})}
+              className={styles.fieldLabel}
+            >
               {t("pinned_prompts_available_in")}
             </label>
-            <select
-              id="pinned-scope"
-              className={styles.input}
-              value={scope}
-              disabled={mode === "saved" || !onScopeChange}
-              onChange={(e) => onScopeChange?.(e.target.value === "repo" ? "repo" : "global")}
-            >
-              {scopeOptions.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+            {scopeEditable ? (
+              <select
+                id="pinned-scope"
+                className={styles.input}
+                value={scope}
+                onChange={(e) => onScopeChange?.(e.target.value === "repo" ? "repo" : "global")}
+              >
+                {scopeOptions.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <>
+                <span id="pinned-scope" className={styles.staticValue}>
+                  {scopeOptions.find((o) => o.value === scope)?.label ?? scope}
+                </span>
+                {scopeOptions.length <= 1 && (
+                  <span className={styles.hint}>{t("pinned_prompts_scope_static_hint")}</span>
+                )}
+              </>
+            )}
           </div>
         </div>
 

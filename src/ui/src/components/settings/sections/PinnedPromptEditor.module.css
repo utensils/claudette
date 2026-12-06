@@ -97,6 +97,12 @@
   border-color: var(--text-muted);
 }
 
+.staticValue {
+  font-size: var(--type-body-size);
+  color: var(--text-muted);
+  padding: 6px 0;
+}
+
 .input:disabled {
   opacity: 0.6;
 }
