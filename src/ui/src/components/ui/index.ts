@@ -24,6 +24,8 @@ export { Icon } from "./Icon";
 export type { IconName, IconProps, IconSize } from "./Icon";
 export { ICON_NAMES } from "./glyphs.generated";
 export { LoadingLabel } from "./LoadingLabel";
+export { Switch } from "./Switch";
+export type { SwitchProps } from "./Switch";
 export { Mascot, MASCOT_POSES } from "./Mascot";
 export type { MascotPose, MascotProps, MascotSize } from "./Mascot";
 export type { LoadingLabelProps } from "./LoadingLabel";

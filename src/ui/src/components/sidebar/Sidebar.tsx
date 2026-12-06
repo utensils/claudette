@@ -21,6 +21,7 @@ import { Icon, LoadingLabel } from "../ui";
 import { SchedulerButton } from "./SchedulerButton";
 import { RepoIcon } from "../shared/RepoIcon";
 import { HelpMenu } from "./HelpMenu";
+import { FilterSwitchRow } from "./FilterSwitchRow";
 import { UsageFooterButton } from "./UsageFooterButton";
 import { UpdateBanner } from "../layout/UpdateBanner";
 import { ContextMenu, type ContextMenuItem } from "../shared/ContextMenu";
@@ -700,22 +701,16 @@ export const Sidebar = memo(function Sidebar() {
                     ))}
                 </select>
               </label>
-              <label className={`${styles.filterRow} ${styles.filterCheckboxRow}`}>
-                <input
-                  type="checkbox"
-                  checked={sidebarShowArchived}
-                  onChange={(e) => setSidebarShowArchived(e.target.checked)}
-                />
-                <span className={styles.filterLabel}>{t("filter_show_archived")}</span>
-              </label>
-              <label className={`${styles.filterRow} ${styles.filterCheckboxRow}`}>
-                <input
-                  type="checkbox"
-                  checked={sidebarShowTurnCount}
-                  onChange={(e) => setSidebarShowTurnCount(e.target.checked)}
-                />
-                <span className={styles.filterLabel}>{t("filter_show_turn_count")}</span>
-              </label>
+              <FilterSwitchRow
+                label={t("filter_show_archived")}
+                checked={sidebarShowArchived}
+                onChange={setSidebarShowArchived}
+              />
+              <FilterSwitchRow
+                label={t("filter_show_turn_count")}
+                checked={sidebarShowTurnCount}
+                onChange={setSidebarShowTurnCount}
+              />
             </div>
           )}
           </div>

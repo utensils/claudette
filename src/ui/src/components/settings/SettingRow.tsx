@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Surface } from "../ui";
+import { Button, Surface, Switch } from "../ui";
 import { notifySettingsChanged } from "./settingsChangeEvents";
 import styles from "./SettingRow.module.css";
 
@@ -102,18 +102,5 @@ export function SettingToggle({
   label: string;
   disabled?: boolean;
 }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      className={styles.toggle}
-      aria-checked={checked}
-      aria-label={label}
-      data-checked={checked}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-    >
-      <span className={styles.knob} />
-    </button>
-  );
+  return <Switch checked={checked} onChange={onChange} label={label} disabled={disabled} />;
 }

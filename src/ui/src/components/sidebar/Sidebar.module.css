@@ -129,19 +129,15 @@
   border-color: var(--focus-ring);
 }
 
-.filterCheckboxRow {
-  gap: 8px;
-  cursor: pointer;
+.filterSwitchRow {
+  justify-content: space-between;
 }
 
-.filterCheckboxRow input[type="checkbox"] {
-  cursor: pointer;
-  accent-color: var(--accent-text);
-  margin: 0;
-}
-
-.filterCheckboxRow .filterLabel {
+.filterSwitchLabel {
+  flex: 1;
   min-width: 0;
+  color: var(--text-primary);
+  cursor: pointer;
 }
 
 .statusGroupCount {
