@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { Copy, ExternalLink, Globe, LoaderCircle, Power, Radio, Zap } from "lucide-react";
+import { Icon, LoadingLabel } from "../../ui";
 import i18n from "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
 import {
@@ -316,7 +316,7 @@ export function OverflowMenu({
         <div className={styles.dropdown}>
           {showFast && (
             <MenuItem
-              icon={<Zap size={14} />}
+              icon={<Icon name="fast" size={14} />}
               label={t("overflow_fast_mode")}
               active={fastMode}
               meta={fastMode ? t("overflow_on") : t("overflow_off")}
@@ -325,7 +325,7 @@ export function OverflowMenu({
             />
           )}
           <MenuItem
-            icon={<Globe size={14} />}
+            icon={<Icon name="web" size={14} />}
             label={t("overflow_chrome")}
             active={chromeEnabled}
             meta={chromeEnabled ? t("overflow_on") : t("overflow_off")}
@@ -430,13 +430,13 @@ function RemoteControlMenuItem({
         title={detail ?? t("overflow_remote_title")}
       >
         <span className={styles.itemIcon}>
-          {busy ? <LoaderCircle size={14} className={styles.spin} /> : <Radio size={14} />}
+          <Icon name="remote" size={14} />
         </span>
         <span className={styles.itemText}>
           <span className={styles.itemLabel}>{t("overflow_remote_title")}</span>
           {displayDetail && <span className={styles.itemDetail}>{displayDetail}</span>}
         </span>
-        <span className={styles.itemMeta}>{meta}</span>
+        <span className={styles.itemMeta}>{busy ? <LoadingLabel label={meta} /> : meta}</span>
       </button>
       {active && (
         <div className={styles.remoteActions}>
@@ -450,7 +450,7 @@ function RemoteControlMenuItem({
             title={t("overflow_remote_open")}
             aria-label={t("overflow_remote_open")}
           >
-            <ExternalLink size={13} />
+            <Icon name="open-external" size={14} />
           </button>
           <button
             type="button"
@@ -462,7 +462,7 @@ function RemoteControlMenuItem({
             title={t("overflow_remote_copy_link")}
             aria-label={t("overflow_remote_copy_link")}
           >
-            <Copy size={13} />
+            <Icon name="copy" size={14} />
           </button>
           <button
             type="button"
@@ -472,7 +472,7 @@ function RemoteControlMenuItem({
             title={t("overflow_remote_turn_off")}
             aria-label={t("overflow_remote_turn_off")}
           >
-            <Power size={13} />
+            <Icon name="power" size={14} />
           </button>
         </div>
       )}

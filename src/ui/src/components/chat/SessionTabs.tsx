@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileDiff as FileDiffIcon, Plus } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   fileBufferKey,
@@ -546,7 +546,7 @@ export function SessionTabs({ workspaceId }: Props) {
         aria-busy={creating}
         disabled={creating}
       >
-        <Plus size={14} />
+        <Icon name="add" size={14} />
       </button>
       {newChatMenuOpen && (
         <NewChatMenu
@@ -865,7 +865,7 @@ function DiffTab({ tab, ...shell }: DiffTabProps) {
   return (
     <TabShell {...shell} closeLabel={t("session_close_diff")}>
       <span className={styles.icon}>
-        <FileDiffIcon size={12} />
+        <Icon name="file-diff" size={14} />
       </span>
       <span className={styles.name} title={tab.path}>
         {basename}

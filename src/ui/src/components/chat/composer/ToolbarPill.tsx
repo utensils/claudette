@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
-import { ToggleChip } from "../../ui";
+import { ToggleChip, Icon } from "../../ui";
 import styles from "./ToolbarPill.module.css";
 
 interface ToolbarPillProps {
@@ -62,7 +61,7 @@ export function ToolbarPill({
       {children}
       {chevron && (
         <span className={styles.chevron} aria-hidden="true">
-          <ChevronDown size={12} />
+          <Icon name="chevron-down" size={14} />
         </span>
       )}
     </ToggleChip>

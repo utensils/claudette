@@ -103,33 +103,16 @@
 
 .chevronOpen {
   transform: rotate(90deg);
-  color: var(--accent-primary);
+  color: var(--text-primary);
 }
 
 .statusIcon {
   flex-shrink: 0;
-  color: var(--accent-primary);
+  color: var(--text-muted);
 }
 
 .failed .statusIcon {
   color: var(--status-stopped);
-}
-
-/* Spinning loader icon for the in-flight state. */
-.spinner {
-  animation: setupBannerSpin 0.8s linear infinite;
-}
-
-@keyframes setupBannerSpin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation: none;
-  }
 }
 
 /* Elapsed-seconds counter shown next to the "running" label. */

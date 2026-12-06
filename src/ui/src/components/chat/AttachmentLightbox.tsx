@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Icon } from "../ui";
 
 import type { DownloadableAttachment } from "../../utils/attachmentDownload";
 import styles from "./AttachmentLightbox.module.css";
@@ -153,7 +153,7 @@ export function AttachmentLightbox({
         aria-label={t("attachment_close_lightbox")}
         onClick={onClose}
       >
-        <X size={18} />
+        <Icon name="close" />
       </button>
       <div ref={imageWrapRef} className={styles.imageWrap} tabIndex={0}>
         <img

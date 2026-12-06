@@ -1,4 +1,4 @@
-import { ShieldAlert } from "lucide-react";
+import { Icon } from "../ui";
 import { useTranslation } from "react-i18next";
 
 interface DangerousFlagBadgeProps {
@@ -25,7 +25,7 @@ export function DangerousFlagBadge({ active }: DangerousFlagBadgeProps) {
         color: "var(--diff-removed-text)",
       }}
     >
-      <ShieldAlert size={12} />
+      <Icon name="trust" size={14} />
     </span>
   );
 }

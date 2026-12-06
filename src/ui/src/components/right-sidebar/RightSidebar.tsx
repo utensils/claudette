@@ -14,7 +14,7 @@ import {
   IDLE_REFRESH_INTERVAL_MS,
   workspaceRefreshPollingAllowed,
 } from "../../utils/pollingIntervals";
-import { Undo2, Trash2 } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore, selectActiveSessionId } from "../../stores/useAppStore";
 import { isPendingPlaceholderWorkspace } from "../../utils/workspaceEnvironment";
 import { useWorkspaceTaskHistory } from "../../hooks/useWorkspaceTaskHistory";
@@ -725,7 +725,7 @@ function buildDiscardMenuItems(
   return [
     {
       label: isUntracked ? i18n.t("rs_delete_file_menu") : i18n.t("rs_discard_changes_menu"),
-      icon: isUntracked ? <Trash2 size={14} /> : <Undo2 size={14} />,
+      icon: isUntracked ? <Icon name="delete" size={14} /> : <Icon name="undo" size={14} />,
       onSelect: onDiscard,
     },
   ];

@@ -1,6 +1,6 @@
 import { useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Plug2 } from "lucide-react";
+import { Icon } from "../ui";
 import type { CompletedTurn, ToolActivity } from "../../stores/useAppStore";
 import type { TaskTrackerResult } from "../../hooks/useTaskTracker";
 import styles from "./ChatPanel.module.css";
@@ -261,8 +261,8 @@ export function TurnSummary({
             ariaControls={activitiesId}
           >
             {mcp && (
-              <Plug2
-                size={13}
+              <Icon name="connector"
+                size={14}
                 aria-hidden="true"
                 className={styles.mcpGroupIcon}
               />

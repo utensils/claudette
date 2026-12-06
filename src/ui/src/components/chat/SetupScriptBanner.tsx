@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, ChevronRight, Loader2, Wrench } from "lucide-react";
+import { Icon } from "../ui";
 import { CopyButton } from "../shared/CopyButton";
 import type { SetupScriptOutcome } from "../../utils/setupScriptMessage";
 import styles from "./SetupScriptBanner.module.css";
@@ -20,7 +20,7 @@ interface Props {
  * the transcript instead of a screenful of install logs — same affordance as
  * `CliInvocationBanner` for the `claude` invocation.
  *
- * - **running** — a spinner + elapsed seconds while the script executes (a
+ * - **running** — the setup glyph + elapsed seconds while the script executes (a
  *   `bun install` can take 10-20s; the chip is the reassurance it's working).
  * - **completed** — collapsed by default; click to expand the full output.
  * - **failed / timed out** — danger treatment, expanded by default so it isn't
@@ -83,10 +83,9 @@ export function SetupScriptBanner({ outcome, messageId }: Props) {
     [hasOutput, outcome.output],
   );
 
-  const Icon = isRunning ? Loader2 : isFailure ? AlertTriangle : Wrench;
-  const iconClass = isRunning
-    ? `${styles.statusIcon} ${styles.spinner}`
-    : styles.statusIcon;
+  // No spinner while running: the elapsed seconds beside the label already
+  // say it is working, so the glyph stays the static setup mark.
+  const statusIconName = isFailure ? "warning" : "tools";
   // `hasOutput` is always false while running (no output yet), so the running
   // chip naturally takes the static-header / no-toggle / no-copy path.
   const canExpand = hasOutput;
@@ -110,17 +109,17 @@ export function SetupScriptBanner({ outcome, messageId }: Props) {
             aria-controls={bodyId}
             title={expanded ? t("setup_script_collapse") : t("setup_script_expand")}
           >
-            <ChevronRight
+            <Icon name="chevron-right"
               size={14}
               className={`${styles.chevron} ${expanded ? styles.chevronOpen : ""}`}
               aria-hidden
             />
-            <Icon size={13} className={iconClass} aria-hidden />
+            <Icon name={statusIconName} size={14} className={styles.statusIcon} aria-hidden />
             <span className={styles.summary}>{summary}</span>
           </button>
         ) : (
           <div className={styles.staticHeader}>
-            <Icon size={13} className={iconClass} aria-hidden />
+            <Icon name={statusIconName} size={14} className={styles.statusIcon} aria-hidden />
             <span className={styles.summary}>{summary}</span>
             {isRunning && elapsedSeconds > 0 && (
               <span className={styles.elapsed}>· {elapsedSeconds}s</span>

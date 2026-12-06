@@ -1,12 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  CircleDollarSign,
-  ChevronRight,
-  Search as SearchIcon,
-  SearchX,
-  X,
-} from "lucide-react";
+import { Icon } from "../ui";
 import styles from "./ModelSelector.module.css";
 import { type Model } from "./modelRegistry";
 import { useModelRegistry } from "./useModelRegistry";
@@ -184,7 +178,7 @@ export function ModelSelector({
           onClick={() => toggleExpanded(section.key)}
         >
           {t("more_models")}
-          <ChevronRight
+          <Icon name="chevron-right"
             size={14}
             className={`${styles.chevron} ${isExpanded ? styles.chevronOpen : ""}`}
           />
@@ -229,7 +223,7 @@ export function ModelSelector({
       <div className={styles.overlay} onClick={onClose} />
       <div className={styles.dropdown}>
         <div className={styles.searchBar}>
-          <SearchIcon size={14} className={styles.searchIcon} aria-hidden />
+          <Icon name="search" size={14} className={styles.searchIcon} aria-hidden />
           <input
             ref={searchRef}
             type="search"
@@ -251,14 +245,14 @@ export function ModelSelector({
                 defaultValue: "Clear search",
               })}
             >
-              <X size={14} aria-hidden />
+              <Icon name="close" size={14} aria-hidden />
             </button>
           )}
         </div>
         <div className={styles.scrollArea}>
           {sections.length === 0 ? (
             <div className={styles.emptyState}>
-              <SearchX size={18} className={styles.emptyStateIcon} aria-hidden />
+              <Icon name="search-none" className={styles.emptyStateIcon} aria-hidden />
               <span>
                 {t("model_picker_no_results", {
                   defaultValue: "No models match",
@@ -310,7 +304,7 @@ function ModelRow({
           className={styles.extraUsage}
           title={t("mcp_extra_usage_tip")}
         >
-          <CircleDollarSign size={14} />
+          <Icon name="cost" size={14} />
         </span>
       )}
       {selected && <span className={styles.check}>✓</span>}

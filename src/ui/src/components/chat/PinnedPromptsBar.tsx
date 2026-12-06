@@ -7,7 +7,6 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { MessageSquarePlus, PenLine, Pin, Send } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import {
@@ -16,7 +15,7 @@ import {
 } from "../../stores/slices/pinnedPromptsSlice";
 import type { PinnedPrompt } from "../../services/tauri";
 import { viewportLayoutSize, viewportToFixed } from "../../utils/zoom";
-import { MenuItem, MenuSurface } from "../ui";
+import { MenuItem, MenuSurface, Icon } from "../ui";
 import {
   pinnedPromptBehaviour,
   splitPinnedPromptPills,
@@ -38,9 +37,9 @@ const TOOLTIP_KEY = {
 } as const;
 
 function BehaviourIcon({ behaviour }: { behaviour: PinnedPromptBehaviour }) {
-  const Icon =
-    behaviour === "new-chat" ? MessageSquarePlus : behaviour === "send" ? Send : PenLine;
-  return <Icon size={12} aria-hidden="true" />;
+  const name =
+    behaviour === "new-chat" ? "chat-new" : behaviour === "send" ? "send" : "edit";
+  return <Icon name={name} size={14} aria-hidden="true" />;
 }
 
 /**
@@ -97,7 +96,7 @@ export function PinnedPromptsBar({
 
   return (
     <div className={styles.bar} role="group" aria-label={t("pinned_prompts_group_aria")}>
-      <Pin className={styles.label} size={12} aria-hidden="true" />
+      <Icon name="pin" className={styles.label} size={14} aria-hidden="true" />
       {pills.map((p) => {
         const behaviour = pinnedPromptBehaviour(p);
         return (

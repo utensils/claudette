@@ -2,15 +2,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { SafeTrans } from "../shared/SafeTrans";
 import type { TFunction } from "i18next";
-import {
-  Plus,
-  Command,
-  FolderGit2,
-  X,
-  Clock,
-  GitBranch,
-  MessageSquare,
-} from "lucide-react";
+import { Icon } from "../ui";
 import { executeNewTab } from "../../hotkeys/contextActions";
 import { useAppStore } from "../../stores/useAppStore";
 import { getHotkeyLabel } from "../../hotkeys/display";
@@ -157,18 +149,18 @@ export const WorkspaceEmptyTabs = memo(function WorkspaceEmptyTabs({
             </span>
             <span className={styles.activeProjectMeta}>
               <span>
-                <GitBranch size={11} aria-hidden="true" />
+                <Icon name="branch" size={14} aria-hidden="true" />
                 {workspace.branch_name}
               </span>
               {workspaceAge && (
                 <span>
-                  <Clock size={11} aria-hidden="true" />
+                  <Icon name="clock" size={14} aria-hidden="true" />
                   {t("empty_tabs_created", { age: workspaceAge })}
                 </span>
               )}
               {totalSessions > 0 && (
                 <span>
-                  <MessageSquare size={11} aria-hidden="true" />
+                  <Icon name="chat" size={14} aria-hidden="true" />
                   {t("empty_tabs_past_sessions", { count: totalSessions })}
                 </span>
               )}
@@ -182,7 +174,7 @@ export const WorkspaceEmptyTabs = memo(function WorkspaceEmptyTabs({
             className={styles.primary}
             onClick={() => executeNewTab()}
           >
-            <Plus size={14} />
+            <Icon name="add" size={14} />
             {t("empty_tabs_new_session")}
           </button>
         </div>
@@ -200,7 +192,7 @@ export const WorkspaceEmptyTabs = memo(function WorkspaceEmptyTabs({
                     disabled={restoringId !== null}
                     title={t("empty_tabs_resume", { name: session.name })}
                   >
-                    <Clock
+                    <Icon name="clock"
                       size={14}
                       className={styles.projectRowIcon}
                       aria-hidden="true"
@@ -234,7 +226,7 @@ export const WorkspaceEmptyTabs = memo(function WorkspaceEmptyTabs({
           <h2 className={styles.sectionLabel}>{t("empty_tabs_tips")}</h2>
           <ul className={styles.tips}>
             <li>
-              <Command size={12} className={styles.tipIcon} />
+              <Icon name="shortcut" size={14} className={styles.tipIcon} />
               <span>
                 <SafeTrans
                   i18nKey="empty_tabs_tip_new_tab"
@@ -245,7 +237,7 @@ export const WorkspaceEmptyTabs = memo(function WorkspaceEmptyTabs({
               </span>
             </li>
             <li>
-              <X size={12} className={styles.tipIcon} />
+              <Icon name="close" size={14} className={styles.tipIcon} />
               <span>
                 <SafeTrans
                   i18nKey="empty_tabs_tip_close_tab"
@@ -256,7 +248,7 @@ export const WorkspaceEmptyTabs = memo(function WorkspaceEmptyTabs({
               </span>
             </li>
             <li>
-              <FolderGit2 size={12} className={styles.tipIcon} />
+              <Icon name="repository" size={14} className={styles.tipIcon} />
               <span>
                 <Trans
                   i18nKey="empty_tabs_tip_plus"
@@ -266,7 +258,7 @@ export const WorkspaceEmptyTabs = memo(function WorkspaceEmptyTabs({
               </span>
             </li>
             <li>
-              <Clock size={12} className={styles.tipIcon} />
+              <Icon name="clock" size={14} className={styles.tipIcon} />
               <span>
                 <SafeTrans
                   i18nKey="empty_tabs_tip_fuzzy_finder"
