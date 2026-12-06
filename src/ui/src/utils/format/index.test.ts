@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MINUS, formatCost, formatCount, formatElapsedCompact } from "./index";
+import { MINUS, formatChurn, formatCost, formatCount, formatElapsedCompact } from "./index";
 
 describe("formatCost", () => {
   it("renders zero and sub-cent amounts", () => {
@@ -75,5 +75,18 @@ describe("formatElapsedCompact", () => {
 describe("MINUS", () => {
   it("is the real minus sign", () => {
     expect(MINUS).toBe("−");
+  });
+});
+
+describe("formatChurn", () => {
+  it("shows zero without a sign", () => {
+    expect(formatChurn(0, "added")).toBe("0");
+    expect(formatChurn(0, "removed")).toBe("0");
+  });
+  it("signs added with + and removed with the real minus", () => {
+    expect(formatChurn(12, "added")).toBe("+12");
+    expect(formatChurn(1500, "added")).toBe("+1.5k");
+    expect(formatChurn(4, "removed")).toBe(`${MINUS}4`);
+    expect(formatChurn(4, "removed")).not.toContain("-");
   });
 });

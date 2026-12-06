@@ -7,7 +7,7 @@ import type { MetricsRange } from "../../../types/metrics";
 import { Sparkline } from "../primitives/Sparkline";
 import { formatTokens } from "../../chat/formatTokens";
 import { rangeLabelKey } from "../../dashboard/format";
-import { MINUS, formatCost, formatCount } from "../../../utils/format";
+import { formatChurn, formatCost, formatCount } from "../../../utils/format";
 
 const PENDING_CAPTIONS = [
   "tile_sessions",
@@ -71,12 +71,12 @@ export function StatsStrip({ range, loading = false }: { range: MetricsRange; lo
       <StatTile
         caption={t("tile_sessions", { range: period })}
         metric={formatCount(sessions)}
-        context={t("tile_sessions_context", { count: active })}
+        context={<span className={styles.tileContext}>{t("tile_sessions_context", { count: active })}</span>}
       />
       <StatTile
         caption={t("tile_success", { range: period })}
         metric={`${successPct}%`}
-        context={t("tile_success_context")}
+        context={<span className={styles.tileContext}>{t("tile_success_context")}</span>}
       >
         <div
           className={styles.ratioTrack}
@@ -89,23 +89,33 @@ export function StatsStrip({ range, loading = false }: { range: MetricsRange; lo
       <StatTile
         caption={t("tile_commits", { range: period })}
         metric={formatCount(commits)}
-        context={t("tile_commits_context", { count: commitSeries[commitSeries.length - 1] ?? 0 })}
+        context={
+          <span className={styles.tileContext}>
+            {t("tile_commits_context", { count: commitSeries[commitSeries.length - 1] ?? 0 })}
+          </span>
+        }
       >
         <Sparkline values={commitSeries} title={tc("metrics_commits_per_day")} />
       </StatTile>
       <StatTile
         caption={t("tile_churn", { range: period })}
-        metric={<span className={styles.churnAdd}>+{formatCount(additions)}</span>}
+        metric={<span className={additions > 0 ? styles.churnAdd : undefined}>
+            {formatChurn(additions, "added")}
+          </span>}
         context={
-          <span className={styles.churnDel}>
-            {t("tile_churn_context", { deletions: `${MINUS}${formatCount(deletions)}` })}
+          <span className={deletions > 0 ? styles.churnDel : styles.tileContext}>
+            {t("tile_churn_context", { deletions: formatChurn(deletions, "removed") })}
           </span>
         }
       />
       <StatTile
         caption={t("tile_cost", { range: period })}
         metric={formatCost(cost)}
-        context={t("tile_cost_context", { today: formatCost(costSeries[costSeries.length - 1] ?? 0) })}
+        context={
+          <span className={styles.tileContext}>
+            {t("tile_cost_context", { today: formatCost(costSeries[costSeries.length - 1] ?? 0) })}
+          </span>
+        }
       >
         <Sparkline values={costSeries} title={tc("metrics_daily_cost")} />
       </StatTile>
@@ -113,12 +123,12 @@ export function StatsStrip({ range, loading = false }: { range: MetricsRange; lo
         caption={t("tile_tokens", { range: period })}
         metric={formatTokens(input + output)}
         context={
-          <>
+          <span className={styles.tileContext}>
             {t("tile_tokens_context", { input: formatTokens(input), output: formatTokens(output) })}
             {input + output > 0
               ? t("tile_tokens_cached", { percent: Math.round(cacheRate * 100) })
               : null}
-          </>
+          </span>
         }
       >
         <Sparkline values={tokenSeries} title={tc("metrics_daily_tokens")} />

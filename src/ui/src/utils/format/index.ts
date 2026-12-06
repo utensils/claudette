@@ -37,3 +37,10 @@ export function formatElapsedCompact(seconds: number): string {
   if (minutes < 60) return `${minutes}m`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
+
+/** Churn figures: "+12" for added lines, "−" (real minus) plus the count
+ *  for removed. Zero carries no sign: "0". */
+export function formatChurn(n: number, kind: "added" | "removed"): string {
+  if (!Number.isFinite(n) || Math.round(n) === 0) return "0";
+  return `${kind === "added" ? "+" : MINUS}${formatCount(n)}`;
+}
