@@ -42,6 +42,8 @@ export function ChatEmptyState({
 
   return (
     <div className={`${styles.empty} ${styles.emptyPreparing}`}>
+      {/* Working mascot: the screen is only a wait (Mascot board). */}
+      <Mascot pose="working" size={64} />
       <div className={styles.emptyTitle}>
         <LoadingLabel label={title} />
       </div>
