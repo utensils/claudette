@@ -21,10 +21,11 @@ Some Claude-specific features only have clean equivalents on particular backends
 1. Open **Settings > Models**.
 2. Keep **Agent providers** on to show Ollama, OpenAI API, and custom providers.
 3. Keep **Codex** on to show Codex and seed Codex models into the picker.
-4. Configure each provider you want to use (URL, secret, models).
-5. Pick a default in **Settings > Models > Default model**, or override per session from the chat header.
+4. Keep **Antigravity** on to show Antigravity and its models in the picker.
+5. Configure each provider you want to use (URL, secret, models).
+6. Pick a default in **Settings > Models > Default model**, or override per session from the chat header.
 
-When both provider gates are off, the built-in `Anthropic` harness remains exposed. Ollama, OpenAI API, custom backends, and native Codex stay hidden behind their respective gates.
+When every provider gate is off, the built-in `Anthropic` harness remains exposed. Ollama, OpenAI API, custom backends, native Codex, and Antigravity stay hidden behind their respective gates. Codex and Antigravity do not depend on **Agent providers**: each has its own switch, which turns on when its CLI is detected at startup.
 
 ## At a glance
 
