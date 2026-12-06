@@ -126,6 +126,7 @@ beforeEach(() => {
     agentBackends: [backend({ id: "codex", kind: "codex_native" })],
     codexEnabled: true,
     alternativeBackendsEnabled: false,
+    activeModal: null,
   });
 });
 
@@ -137,12 +138,33 @@ afterEach(() => {
 });
 
 describe("UsageLeftCard", () => {
-  it("leads each provider with its tightest window as percent left", async () => {
+  it("shows one segment per provider with its tightest window", async () => {
     const el = await render();
-    const figures = [...el.querySelectorAll("[class*='num']")].map((n) => n.textContent);
+    const pcts = [...el.querySelectorAll("[class*='segPct']")].map((n) => n.textContent);
     // Claude: Opus at 82% used is tightest -> 18% left. Codex: weekly 46% used -> 54% left.
-    expect(figures).toEqual(["18%", "54%"]);
+    expect(pcts).toEqual(["18%usage_left_word", "54%usage_left_word"]);
     expect(el.textContent).toContain("usage_limit_week_opus");
+  });
+
+  it("names every window in each segment's label", async () => {
+    const el = await render();
+    const claude = el.querySelector("button[class*='segButton']");
+    expect(claude).not.toBeNull();
+    // Tightest first, then the other two Claude windows.
+    expect(claude!.getAttribute("aria-label")!.split("\n")).toHaveLength(3);
+  });
+
+  it("opens the Usage panel from a segment and from Open usage", async () => {
+    const el = await render();
+    const seg = el.querySelector<HTMLButtonElement>("button[class*='segButton']");
+    act(() => seg!.click());
+    expect(useAppStore.getState().activeModal).toBe("usage");
+    useAppStore.setState({ activeModal: null });
+    const open = [...el.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("usage_left_open"),
+    );
+    act(() => open!.click());
+    expect(useAppStore.getState().activeModal).toBe("usage");
   });
 
   it("stores account readings for the sidebar footer", async () => {
@@ -153,12 +175,8 @@ describe("UsageLeftCard", () => {
   it("reads from the cache on open and forces a re-read on Refresh", async () => {
     const el = await render();
     expect(serviceMocks.getAccountUsage).toHaveBeenCalledWith("codex", false);
-    const refresh = [...el.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("usage_panel_refresh"),
-    );
-    await act(async () => {
-      refresh!.click();
-    });
+    const refresh = el.querySelector<HTMLButtonElement>("button[aria-label='usage_panel_refresh']");
+    await act(async () => refresh!.click());
     await flush();
     expect(serviceMocks.getAccountUsage).toHaveBeenLastCalledWith("codex", true);
   });
@@ -177,9 +195,20 @@ describe("UsageLeftCard", () => {
     expect(el.textContent).toContain("54%");
   });
 
-  it("says why a provider can't report instead of showing bars", async () => {
+  it("says why a provider can't report instead of showing a bar", async () => {
     serviceMocks.getAccountUsage.mockResolvedValue(null);
     const el = await render();
     expect(el.textContent).toContain("usage_codex_unavailable");
+  });
+
+  it("shows a short line and a sign-in link when Claude is signed out", async () => {
+    serviceMocks.getClaudeCodeUsage.mockRejectedValue("unauthenticated (code 401)");
+    const el = await render();
+    expect(el.textContent).toContain("usage_left_signed_out_short");
+    const signIn = [...el.querySelectorAll("button")].find(
+      (b) => b.textContent === "usage_left_sign_in",
+    );
+    act(() => signIn!.click());
+    expect(useAppStore.getState().activeModal).toBe("usage");
   });
 });

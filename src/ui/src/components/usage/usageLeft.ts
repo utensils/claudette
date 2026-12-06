@@ -35,6 +35,13 @@ export function isUsageStale(fetchedAtMs: number, now: number = Date.now()): boo
   return fetchedAtMs > 0 && now - fetchedAtMs > USAGE_STALE_MS;
 }
 
+/** The oldest of several reading times (ms), ignoring unset ones; `null`
+ *  when there are none. The collapsed strip shows one age for all. */
+export function oldestReadingMs(fetchedAtMs: readonly number[]): number | null {
+  const set = fetchedAtMs.filter((ms) => ms > 0);
+  return set.length === 0 ? null : Math.min(...set);
+}
+
 export type ReadingAge =
   | { unit: "now" }
   | { unit: "minutes" | "hours" | "days"; n: number };
