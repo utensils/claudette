@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "gen:glyphs": "node scripts/gen-glyphs.mjs",
     "lint": "eslint .",
     "lint:css": "node scripts/check-css-tokens.mjs && node scripts/check-font-mono.mjs",
     "preview": "vite preview",
