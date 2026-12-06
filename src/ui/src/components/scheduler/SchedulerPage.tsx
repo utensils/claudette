@@ -1,17 +1,6 @@
+import { Icon } from "../ui";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  RefreshCw,
-  Plus,
-  Repeat,
-  CalendarClock,
-  Activity,
-  AlertTriangle,
-  Timer,
-  Search,
-  Eraser,
-  History,
-} from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import { PanelHeader } from "../shared/PanelHeader";
 import { PanelToggles } from "../shared/PanelToggles";
@@ -246,30 +235,30 @@ export function SchedulerPage() {
       <BoundedScrollPane className={styles.body}>
         <div className={styles.summary}>
           <SummaryTile
-            icon={<Repeat size={13} />}
+            icon={<Icon name="repeat" size={14} />}
             value={summary.looping}
             label={t("summary_looping")}
           />
           <SummaryTile
-            icon={<CalendarClock size={13} />}
+            icon={<Icon name="schedule" size={14} />}
             value={summary.scheduled}
             label={t("summary_scheduled")}
           />
           <SummaryTile
-            icon={<Activity size={13} />}
+            icon={<Icon name="activity" size={14} />}
             value={summary.running}
             label={t("summary_running")}
             tone={summary.running > 0 ? "running" : undefined}
           />
           <SummaryTile
-            icon={<AlertTriangle size={13} />}
+            icon={<Icon name="warning" size={14} />}
             value={summary.attention}
             label={t("summary_attention")}
             tone={summary.attention > 0 ? "attention" : undefined}
             onClick={summary.attention > 0 ? () => setFilter("attention") : undefined}
           />
           <div className={styles.nextUp}>
-            <Timer size={13} />
+            <Icon name="timer" size={14} />
             {summary.nextUp ? (
               <span>
                 {t("summary_next_up", {
@@ -319,7 +308,7 @@ export function SchedulerPage() {
             </select>
           )}
           <label className={styles.search}>
-            <Search size={12} />
+            <Icon name="search" size={14} />
             <input
               type="search"
               value={query}
@@ -336,7 +325,7 @@ export function SchedulerPage() {
                 onClick={() => void clearFinished()}
                 title={t("clear_finished_title")}
               >
-                <Eraser size={13} />
+                <Icon name="clear" size={14} />
                 {t("clear_finished", { n: finished.length })}
               </button>
             )}
@@ -347,14 +336,14 @@ export function SchedulerPage() {
               title={t("refresh")}
               aria-label={t("refresh")}
             >
-              <RefreshCw size={13} />
+              <Icon name="refresh" size={14} />
             </button>
             <button
               type="button"
               className={styles.primaryBtn}
               onClick={() => openModal("createScheduledTask")}
             >
-              <Plus size={13} />
+              <Icon name="add" size={14} />
               {t("new_btn")}
             </button>
           </div>
@@ -364,7 +353,7 @@ export function SchedulerPage() {
 
         <section className={styles.section}>
           <div className={styles.sectionHeader}>
-            <Repeat size={12} />
+            <Icon name="repeat" size={14} />
             <span>{t("loops_heading")}</span>
             <span className={styles.count}>{loops.length}</span>
           </div>
@@ -377,7 +366,7 @@ export function SchedulerPage() {
 
         <section className={styles.section}>
           <div className={styles.sectionHeader}>
-            <CalendarClock size={12} />
+            <Icon name="schedule" size={14} />
             <span>{t("schedules_heading")}</span>
             <span className={styles.count}>{schedules.length}</span>
           </div>
@@ -392,7 +381,7 @@ export function SchedulerPage() {
 
         <section className={styles.section}>
           <div className={styles.sectionHeader}>
-            <History size={12} />
+            <Icon name="history" size={14} />
             <span>{t("activity_heading")}</span>
             <span className={styles.count}>{recentRuns.length}</span>
           </div>

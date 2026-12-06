@@ -1,16 +1,6 @@
+import { Icon } from "../ui";
 import { useEffect, useState } from "react";
 import type { TFunction } from "i18next";
-import {
-  ChevronDown,
-  ChevronRight,
-  Pause,
-  Play,
-  RotateCcw,
-  Trash2,
-  Hand,
-  AlertTriangle,
-  ArrowUpRight,
-} from "lucide-react";
 import {
   type ScheduledTask,
   type ScheduledTaskRun,
@@ -144,7 +134,7 @@ export function SchedulerTaskRow({
           aria-expanded={expanded}
           aria-label={expanded ? t("collapse") : t("expand")}
         >
-          {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          {expanded ? <Icon name="chevron-down" size={14} /> : <Icon name="chevron-right" size={14} />}
         </button>
         <span
           className={`${styles.statusPill} ${styles[`pill_${status}`]}`}
@@ -171,7 +161,7 @@ export function SchedulerTaskRow({
             title={t("run_now")}
             aria-label={t("run_now")}
           >
-            <Play size={13} />
+            <Icon name="play" size={14} />
           </button>
           {task.enabled ? (
             <button
@@ -182,7 +172,7 @@ export function SchedulerTaskRow({
               title={t("pause")}
               aria-label={t("pause")}
             >
-              <Pause size={13} />
+              <Icon name="pause" size={14} />
             </button>
           ) : canResume(task) ? (
             <button
@@ -193,7 +183,7 @@ export function SchedulerTaskRow({
               title={t("resume")}
               aria-label={t("resume")}
             >
-              <RotateCcw size={13} />
+              <Icon name="reset" size={14} />
             </button>
           ) : null}
           <button
@@ -211,7 +201,7 @@ export function SchedulerTaskRow({
             title={confirmDelete ? t("delete_confirm") : t("delete")}
             aria-label={confirmDelete ? t("delete_confirm") : t("delete")}
           >
-            <Trash2 size={13} />
+            <Icon name="delete" size={14} />
             {confirmDelete && <span>{t("delete_confirm")}</span>}
           </button>
         </div>
@@ -257,7 +247,7 @@ export function SchedulerTaskRow({
           <span className={styles.timingText}>
             <span className={styles.metaSep}>·</span>
             {lastRun.error ? (
-              <AlertTriangle size={11} className={styles.runErrorIcon} />
+              <Icon name="warning" size={12} className={styles.runErrorIcon} />
             ) : null}
             {t("last_run_ago", { time: formatAgo(lastRun.fired_at, now) })}
             {lastRun.chat_session_id && (
@@ -267,7 +257,7 @@ export function SchedulerTaskRow({
                 onClick={() => onOpenSession(task.workspace_id, lastRun.chat_session_id!)}
                 title={t("open_last_run")}
               >
-                <ArrowUpRight size={11} />
+                <Icon name="arrow-up-right" size={12} />
                 {t("open_last_run")}
               </button>
             )}
@@ -282,7 +272,7 @@ export function SchedulerTaskRow({
 
       {(status === "failing" || status === "disabled") && task.last_error && (
         <div className={styles.rowError}>
-          <AlertTriangle size={12} />
+          <Icon name="warning" size={14} />
           <span>{task.last_error}</span>
         </div>
       )}
@@ -353,7 +343,7 @@ export function RunItem({
       </span>
       {run.source === "manual" && (
         <span className={styles.runSource} title={t("run_source_manual")}>
-          <Hand size={11} />
+          <Icon name="approve" size={12} />
         </span>
       )}
       {title && <span className={styles.runTitle}>{title}</span>}

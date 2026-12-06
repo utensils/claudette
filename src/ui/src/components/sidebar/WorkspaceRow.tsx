@@ -1,20 +1,11 @@
 import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Archive,
-  ChevronDown,
-  ChevronRight,
-  Cog,
-  MessageSquare,
-  Trash2,
-  X,
-} from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import { isAgentBusy } from "../../utils/agentStatus";
 import { agentStatusState } from "../../utils/agentStatusState";
 import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
 import { formatElapsedCompact } from "../../utils/format";
-import { AgentStatus } from "../ui";
+import { AgentStatus, Icon } from "../ui";
 import { interruptPtyForeground } from "../../services/tauri";
 import { resolveScmPrIcon } from "../shared/workspaceStatusIcon";
 import { tooltipForBoundHotkey } from "../../hotkeys/display";
@@ -203,7 +194,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
         if (ws.status === "Archived") {
           return (
             <span className={styles.statusIcon} title={t("status_archived_title")}>
-              <Archive size={14} style={{ color: "var(--text-dim)" }} />
+              <Icon name="archive" size={14} style={{ color: "var(--text-dim)" }} />
             </span>
           );
         }
@@ -211,7 +202,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
         if (prIcon) {
           return (
             <span className={styles.statusIcon} title={prIcon.title}>
-              <prIcon.Icon size={14} style={{ color: prIcon.color }} />
+              <Icon name={prIcon.iconName} size={14} style={{ color: prIcon.color }} />
             </span>
           );
         }
@@ -259,15 +250,15 @@ export const WorkspaceRow = memo(function WorkspaceRow({
               aria-controls={listId}
             >
               <span className={styles.iconWrap} aria-label={t("command_running")}>
-                <Cog size={12} className={styles.runningIcon} />
+                <Icon name="terminal" size={12} className={styles.runningIcon} />
               </span>
               <span className={styles.commandText}>
                 {t("command_count_running", { count: commandEntries.length })}
               </span>
               {commandsExpanded ? (
-                <ChevronDown size={10} className={styles.commandChevron} />
+                <Icon name="chevron-down" size={12} className={styles.commandChevron} />
               ) : (
-                <ChevronRight size={10} className={styles.commandChevron} />
+                <Icon name="chevron-right" size={12} className={styles.commandChevron} />
               )}
             </button>
             {commandsExpanded && (
@@ -289,7 +280,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
                       title={t("command_stop")}
                       aria-label={t("command_stop")}
                     >
-                      <X size={10} />
+                      <Icon name="close" size={12} />
                     </button>
                   </div>
                 ))}
@@ -309,7 +300,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
           title={t("turn_count_title", { count: turnCount })}
           aria-label={t("turn_count_aria", { count: turnCount })}
         >
-          <MessageSquare size={10} aria-hidden="true" />
+          <Icon name="chat" size={12} />
           <span className={styles.turnCountNumber}>{turnCount}</span>
         </span>
       )}
@@ -324,7 +315,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             }}
             title={t("archive_workspace")}
           >
-            <Archive size={12} />
+            <Icon name="archive" size={14} />
           </button>
         ) : (
           <>
@@ -346,7 +337,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
               }}
               title={t("delete_workspace")}
             >
-              <Trash2 size={12} />
+              <Icon name="delete" size={14} />
             </button>
           </>
         )}

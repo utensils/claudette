@@ -1,6 +1,6 @@
+import { Icon } from "../ui";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import { Modal } from "../modals/Modal";
 import { AccountUsageCard } from "./AccountUsageCard";
@@ -36,7 +36,7 @@ export function UsageModal() {
           className={styles.refreshBtn}
           onClick={() => setRefreshToken((n) => n + 1)}
         >
-          <RefreshCw size={12} /> {t("usage_panel_refresh")}
+          <Icon name="refresh" size={14} /> {t("usage_panel_refresh")}
         </button>
       </div>
       <div className={styles.providers}>

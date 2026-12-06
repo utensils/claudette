@@ -41,16 +41,6 @@
   cursor: progress;
 }
 
-.refreshSpinning {
-  animation: rotate 1s linear infinite;
-}
-
-@keyframes rotate {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .scopeTabs {
   display: inline-flex;
   gap: 2px;

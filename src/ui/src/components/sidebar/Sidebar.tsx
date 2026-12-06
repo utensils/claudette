@@ -17,7 +17,7 @@ import {
   listChatSessions,
 } from "../../services/tauri";
 import { createWorkspaceOrchestrated } from "../../hooks/useCreateWorkspace";
-import { Settings, Link, X, Share2, Plus, Globe, Filter, LayoutDashboard, ArrowDownAZ, FolderSearch } from "lucide-react";
+import { Icon, LoadingLabel } from "../ui";
 import { SchedulerButton } from "./SchedulerButton";
 import { RepoIcon } from "../shared/RepoIcon";
 import { HelpMenu } from "./HelpMenu";
@@ -50,6 +50,7 @@ import { WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
 import { RepoAttentionCount } from "./RepoAttentionCount";
 import type { ChatSession } from "../../types";
 import styles from "./Sidebar.module.css";
+import rowStyles from "./WorkspaceRow.module.css";
 
 
 function pickClaudeSessionId(
@@ -190,7 +191,7 @@ export const Sidebar = memo(function Sidebar() {
     return [
       {
         label: t("context_discover_worktrees"),
-        icon: <FolderSearch size={14} />,
+        icon: <Icon name="find-repository" size={16} />,
         // Reuse the exact flow Repository Settings runs — the modal
         // scans for worktrees, shows a "none found" state, or lets the
         // user pick which to import. The modal is the feedback, so no
@@ -200,7 +201,7 @@ export const Sidebar = memo(function Sidebar() {
       { type: "separator" },
       {
         label: t("sort_workspaces_auto"),
-        icon: <ArrowDownAZ size={14} />,
+        icon: <Icon name="sort" size={16} />,
         disabled: !isManualWorkspaceOrder(manualWorkspaceOrderByRepo, repoId),
         onSelect: async () => {
           await deleteAppSetting(workspaceOrderModeKey(repoId));
@@ -654,7 +655,7 @@ export const Sidebar = memo(function Sidebar() {
             title={t("back_to_dashboard")}
             aria-label={t("back_to_dashboard")}
           >
-            <LayoutDashboard size={12} />
+            <Icon name="dashboard" size={14} />
           </button>
           <SchedulerButton />
           <div className={styles.filterDropdown} ref={filterDropdownRef}>
@@ -667,7 +668,7 @@ export const Sidebar = memo(function Sidebar() {
               aria-expanded={filterMenuOpen}
               aria-controls="workspace-filter-menu"
             >
-              <Filter size={12} />
+              <Icon name="filter" size={14} />
             </button>
           {filterMenuOpen && (
             <div className={styles.filterMenu} id="workspace-filter-menu" role="dialog" aria-label={t("workspace_filters_aria")}>
@@ -1036,7 +1037,7 @@ export const Sidebar = memo(function Sidebar() {
                       }}
                       title={t("settings")}
                     >
-                      <Settings size={12} />
+                      <Icon name="settings" size={14} />
                     </button>
                   </>
                 ) : (
@@ -1052,7 +1053,7 @@ export const Sidebar = memo(function Sidebar() {
                       }}
                       title={t("relink")}
                     >
-                      <Link size={12} />
+                      <Icon name="link" size={14} />
                     </button>
                     <button
                       className={styles.iconBtn}
@@ -1065,7 +1066,7 @@ export const Sidebar = memo(function Sidebar() {
                       }}
                       title={t("remove")}
                     >
-                      <X size={12} />
+                      <Icon name="close" size={14} />
                     </button>
                   </>
                 )}
@@ -1078,13 +1079,12 @@ export const Sidebar = memo(function Sidebar() {
               {/* Show loading workspace while creating */}
               {!collapsed && creatingWorkspace && creatingWorkspace.repoId === repo.id && (
                 <div className={`${styles.wsItem} ${styles.wsItemLoading}`}>
-                  <span className={styles.statusSpinner} aria-hidden="true">
-                    <span className={styles.statusSpinnerRing} />
-                  </span>
+                  <span className={rowStyles.glyph} aria-hidden="true" />
                   <div className={styles.wsInfo}>
-                    <span className={`${styles.wsName} ${styles.wsNamePlaceholder}`}>
-                      {t("creating_workspace")}
-                    </span>
+                    <LoadingLabel
+                      label={t("creating_workspace")}
+                      className={`${styles.wsName} ${styles.wsNamePlaceholder}`}
+                    />
                   </div>
                 </div>
               )}
@@ -1106,14 +1106,14 @@ export const Sidebar = memo(function Sidebar() {
           onClick={() => openModal("addRepo")}
           title={t("add_repository")}
         >
-          <Plus size={16} />
+          <Icon name="add" size={16} />
         </button>
         <button
           className={styles.footerBtn}
           onClick={() => openModal("addRemote")}
           title={t("add_remote")}
         >
-          <Globe size={16} />
+          <Icon name="web" size={16} />
         </button>
         <ShareButton openModal={openModal} />
         <UsageFooterButton className={styles.footerBtn} />
@@ -1127,7 +1127,7 @@ export const Sidebar = memo(function Sidebar() {
           {...tooltipAttributes(t("settings"), "global.open-settings", keybindings, isMac)}
           aria-label={t("settings")}
         >
-          <Settings size={16} />
+          <Icon name="settings" size={16} />
         </button>
       </div>
       {workspaceDrag.dragGhost && workspaceDrag.draggingId !== null && (
@@ -1189,7 +1189,7 @@ function ShareButton({ openModal }: { openModal: (name: string) => void }) {
       title={running ? t("share_active_title") : t("share_inactive_title")}
       disabled={loading}
     >
-      <Share2 size={16} />
+      <Icon name="share" size={16} />
     </button>
   );
 }

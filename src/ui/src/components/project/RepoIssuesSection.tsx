@@ -1,11 +1,5 @@
+import { Icon } from "../ui";
 import { memo, useMemo, useState, type CSSProperties } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  CircleDot,
-  MessageSquare,
-  RefreshCw,
-} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "../../services/tauri";
 import { useAppStore } from "../../stores/useAppStore";
@@ -106,8 +100,8 @@ export const RepoIssuesSection = memo(function RepoIssuesSection({
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
         >
-          {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-          <CircleDot size={12} className={dashStyles.archivedIcon} aria-hidden />
+          {open ? <Icon name="chevron-down" size={14} /> : <Icon name="chevron-right" size={14} />}
+          <Icon name="issue" size={14} className={dashStyles.archivedIcon} aria-hidden />
           <span className={dashStyles.workspacesTitle}>{t("repo_issues_title")}</span>
           {issues.length > 0 && (
             // Bare count — tracks the active scope (e.g. "Mine" shows
@@ -143,10 +137,7 @@ export const RepoIssuesSection = memo(function RepoIssuesSection({
             title={t("repo_refresh")}
             aria-label={t("repo_issues_refresh")}
           >
-            <RefreshCw
-              size={12}
-              className={loading ? styles.refreshSpinning : undefined}
-            />
+            <Icon name="refresh" size={14} />
           </button>
         </div>
       </div>
@@ -218,7 +209,7 @@ function RepoIssuesBody({
   // scope's store slot, which is `undefined` until the fetch lands; if
   // we keyed the skeleton off `loading` alone, that intermediate paint
   // briefly shows the "empty" message before the fetch's loading=true
-  // flips the spinner on.
+  // flips the loading state on.
   if (!payload) {
     return <SkeletonList />;
   }
@@ -417,7 +408,7 @@ function IssueRow({ repoId, issue, onOpen, onCopyUrl }: IssueRowProps) {
         <span className={styles.rowMeta}>
           {issue.comment_count > 0 && (
             <span className={styles.rowCommentCount}>
-              <MessageSquare size={11} aria-hidden />
+              <Icon name="chat" size={12} aria-hidden />
               {issue.comment_count}
             </span>
           )}

@@ -108,8 +108,24 @@ describe("workspace row refresh rules", () => {
     ]) {
       expect(readCss(file)).not.toMatch(/@keyframes/);
     }
-    expect(ruleBody(readCss("Sidebar.module.css"), ".statusSpinnerRing")).toMatch(
-      /animation:\s*global\(spin\)/,
+  });
+
+  it("draws no spinners: agent state is AgentStatus, other waits are static", () => {
+    for (const file of [
+      "Sidebar.module.css",
+      "HelpMenu.module.css",
+      "SchedulerButton.module.css",
+      "WorkspaceRow.module.css",
+    ]) {
+      const css = readCss(file);
+      expect(css).not.toMatch(/global\(spin\)/);
+      expect(css).not.toMatch(/conic-gradient/);
+    }
+    expect(ruleBody(readCss("Sidebar.module.css"), ".runningIcon")).toMatch(
+      /color:\s*var\(--text-muted\)/,
+    );
+    expect(ruleBody(readCss("WorkspaceRow.module.css"), ".pendingGlyph")).toMatch(
+      /color:\s*var\(--text-muted\)/,
     );
   });
 });

@@ -1,5 +1,5 @@
+import { Icon } from "../../ui";
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import styles from "../metrics.module.css";
 import { useAppStore } from "../../../stores/useAppStore";
@@ -24,9 +24,7 @@ export function AnalyticsSection() {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
-        <ChevronDown
-          size={14}
-          aria-hidden="true"
+        <Icon name="chevron-down" size={14}
           className={open ? styles.chevron : `${styles.chevron} ${styles.chevronClosed}`}
         />
         <span className={styles.analyticsTitle}>{t("metrics_analytics")}</span>

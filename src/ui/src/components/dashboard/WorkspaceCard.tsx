@@ -1,7 +1,6 @@
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
-import { Globe } from "lucide-react";
-import { AgentStatus, Surface } from "../ui";
+import { AgentStatus, Icon, Surface } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import type { AgentStatusState } from "../../utils/agentStatusState";
 import { resolveScmPrIcon } from "../shared/workspaceStatusIcon";
@@ -126,7 +125,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({
         <span className={styles.cardName}>{ws.name}</span>
         {prIcon && (
           <span className={styles.cardPr} title={prIcon.title} aria-label={prIcon.title} role="img">
-            <prIcon.Icon size={14} style={{ color: prIcon.color }} />
+            <Icon name={prIcon.iconName} size={14} style={{ color: prIcon.color }} />
           </span>
         )}
         <span className={`${styles.cardState} ${STATE_CLASS[status]}`}>
@@ -155,7 +154,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({
         )}
         {remoteName && (
           <span className={styles.remoteBadge}>
-            <Globe size={11} aria-hidden="true" />
+            <Icon name="web" size={12} />
             {remoteName}
           </span>
         )}

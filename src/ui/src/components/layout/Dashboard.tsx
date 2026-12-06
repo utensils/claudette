@@ -1,6 +1,6 @@
+import { Icon } from "../ui";
 import { useCallback, useMemo, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { GitBranch, ChevronDown, ChevronRight, Archive, RotateCcw } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import { RepoIcon } from "../shared/RepoIcon";
 import { PanelHeader } from "../shared/PanelHeader";
@@ -294,7 +294,7 @@ export function Dashboard() {
                 onClick={() => setWorkspacesOpen((v) => !v)}
                 aria-expanded={workspacesOpen}
               >
-                {workspacesOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                {workspacesOpen ? <Icon name="chevron-down" size={14} /> : <Icon name="chevron-right" size={14} />}
                 <span className={styles.workspacesTitle}>{t("dashboard_workspaces")}</span>
                 {scopedRunning > 0 && (
                   <span className={styles.headerCount}>
@@ -329,8 +329,8 @@ export function Dashboard() {
                   onClick={() => setArchivedOpen((v) => !v)}
                   aria-expanded={archivedOpen}
                 >
-                  {archivedOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  <Archive size={12} className={styles.archivedIcon} aria-hidden="true" />
+                  {archivedOpen ? <Icon name="chevron-down" size={14} /> : <Icon name="chevron-right" size={14} />}
+                  <Icon name="archive" size={14} className={styles.archivedIcon} aria-hidden="true" />
                   <span className={styles.workspacesTitle}>{t("dashboard_archived")}</span>
                   <span className={styles.headerCount}>
                     {scopedArchivedWorkspaces.length}
@@ -355,7 +355,7 @@ export function Dashboard() {
                       <span className={styles.archivedBody}>
                         <span className={styles.archivedName}>{ws.name}</span>
                         <span className={styles.archivedBranch}>
-                          <GitBranch size={11} aria-hidden="true" />
+                          <Icon name="branch" size={12} aria-hidden="true" />
                           {ws.branch_name}
                         </span>
                       </span>
@@ -367,7 +367,7 @@ export function Dashboard() {
                         title={t("dashboard_restore_named", { name: ws.name })}
                         aria-label={t("dashboard_restore_named", { name: ws.name })}
                       >
-                        <RotateCcw size={12} />
+                        <Icon name="reset" size={14} />
                         {t("dashboard_restore")}
                       </button>
                     </li>
