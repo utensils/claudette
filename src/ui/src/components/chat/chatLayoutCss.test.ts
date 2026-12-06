@@ -165,4 +165,12 @@ describe("composer accent budget", () => {
     expect(activeHover![1]).not.toMatch(CORAL);
     expect(ruleBody(css, ".pillActive .segment")).toMatch(/color:\s*var\(--text-primary\)\s*;/);
   });
+
+  it("toggles folded into the overflow menu use the same neutral on-state", () => {
+    const css = readCss("composer/OverflowMenu.module.css");
+    const active = ruleBody(css, ".itemActive");
+    expect(active).toMatch(/color:\s*var\(--text-primary\)\s*;/);
+    expect(active).not.toMatch(CORAL);
+    expect(ruleBody(css, ".itemActive:hover")).not.toMatch(CORAL);
+  });
 });

@@ -87,13 +87,15 @@
   opacity: 0.45;
 }
 
+/* Toolbar toggles folded into the overflow menu: on = neutral wash with
+   primary text, like the toolbar chips (coral is reserved for Send). */
 .itemActive {
-  background: var(--selected-bg);
-  color: var(--accent-primary);
+  background: var(--hover-bg);
+  color: var(--text-primary);
 }
 
 .itemActive:hover {
-  background: var(--selected-bg);
+  background: var(--hover-bg);
 }
 
 .itemError .itemIcon,
