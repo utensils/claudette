@@ -29,7 +29,7 @@ import { DiscardUnsavedChangesConfirm } from "../files/DiscardUnsavedChangesConf
 import { FilePathContextMenu } from "../files/FilePathContextMenu";
 import { useFilePathActions } from "../files/useFilePathActions";
 import { InlineRenameInput } from "../files/InlineRenameInput";
-import { getFileIcon } from "../../utils/fileIcons";
+import { getFileIconName } from "../../utils/fileIcons";
 import {
   statusColor,
   statusForOpenFileTab,
@@ -761,7 +761,7 @@ function FileTab({
     (s) => s.reloadFileBufferFromDisk,
   );
   const basename = path.split("/").pop() || path;
-  const Icon = getFileIcon(basename);
+  const fileIconName = getFileIconName(basename);
   const statusTitle =
     gitStatus == null
       ? null
@@ -777,8 +777,7 @@ function FileTab({
       detachDragWhileLocked
     >
       <span className={styles.icon}>
-        {/* eslint-disable-next-line react-hooks/static-components -- fileIcons returns stable module-level lucide components. */}
-        <Icon size={12} />
+        <Icon name={fileIconName} size={14} />
       </span>
       {renaming ? (
         <InlineRenameInput
