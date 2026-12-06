@@ -313,6 +313,30 @@ describe("ModelSettings", () => {
       "alternative_backends_enabled",
       expect.anything(),
     );
+    // The opt-out is written before the switch itself.
+    const keys = serviceMocks.setAppSetting.mock.calls.map((call: unknown[]) => call[0]);
+    expect(keys.indexOf("agent_backend_auto_detect_disabled:antigravity")).toBeLessThan(
+      keys.indexOf("antigravity_enabled"),
+    );
+  });
+
+  it("turning the Antigravity switch on persists it and clears the auto-detect opt-out", async () => {
+    appStore.antigravityEnabled = false;
+    const container = await renderModelSettings();
+    const toggle = container.querySelector<HTMLElement>(
+      '[role="switch"][aria-label="models_antigravity_aria"]',
+    );
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => {
+      toggle?.click();
+    });
+
+    expect(appStore.setAntigravityEnabled).toHaveBeenCalledWith(true);
+    expect(serviceMocks.setAppSetting).toHaveBeenCalledWith("antigravity_enabled", "true");
+    expect(serviceMocks.deleteAppSetting).toHaveBeenCalledWith(
+      "agent_backend_auto_detect_disabled:antigravity",
+    );
   });
 
   it("checks Claude Code auth status from the Models provider section", async () => {

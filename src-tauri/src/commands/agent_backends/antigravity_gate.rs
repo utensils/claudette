@@ -78,6 +78,41 @@ pub(super) fn is_antigravity_gate_backend(backend: &AgentBackendConfig) -> bool 
     backend.kind == AgentBackendKind::Antigravity || is_antigravity_gate_backend_id(&backend.id)
 }
 
+/// The backends a request may pick from. Antigravity stays in the stored
+/// list while its switch is off (so its card config survives saves), but
+/// it must not be chosen by model inference: a gated-off Antigravity is
+/// left out, the way the Codex gate removes Codex from the list.
+pub(super) fn backends_for_request(
+    db: &Database,
+    backends: Vec<AgentBackendConfig>,
+) -> Result<Vec<AgentBackendConfig>, String> {
+    if antigravity_enabled(db)? {
+        return Ok(backends);
+    }
+    Ok(backends
+        .into_iter()
+        .filter(|backend| !is_antigravity_gate_backend(backend))
+        .collect())
+}
+
+/// [`super::config::resolve_backend_list_default`], except that an
+/// Antigravity default resolves to Claude Code while its switch is off.
+pub(super) fn resolve_gated_backend_list_default(
+    db: &Database,
+    backends: &[AgentBackendConfig],
+    warnings: &mut Vec<String>,
+    stored_default: String,
+) -> Result<String, String> {
+    if is_antigravity_gate_backend_id(&stored_default) && !antigravity_enabled(db)? {
+        return Ok("anthropic".to_string());
+    }
+    Ok(super::config::resolve_backend_list_default(
+        backends,
+        warnings,
+        stored_default,
+    ))
+}
+
 fn detected(detections: &[BackendAutoDetection], backend_id: &str) -> bool {
     detections.iter().any(|detection| {
         canonical_backend_id(&detection.backend_id) == backend_id && detection.detected
@@ -121,7 +156,10 @@ mod tests {
         FIRST_CLASS_BACKENDS_PROMOTION_KEY, alternative_backends_enabled,
         ensure_backend_allowed_by_gate, ensure_backend_id_allowed_by_gate,
     };
-    use super::super::runtime_dispatch::resolve_backend_request_defaults;
+    use super::super::config::{load_backend_configs, save_backend_configs};
+    use super::super::runtime_dispatch::{
+        resolve_backend_request_defaults, select_runtime_backend,
+    };
     use super::*;
 
     fn promoted_db() -> Database {
@@ -311,11 +349,80 @@ mod tests {
             .expect("setting should save");
         db.set_app_setting("default_agent_backend", ANTIGRAVITY_BACKEND_ID)
             .expect("default should save");
+        db.set_app_setting("default_model", "gemini-4-neon")
+            .expect("default model should save");
 
-        let (backend, _) =
+        let (backend, model) =
             resolve_backend_request_defaults(&db, None, None).expect("defaults should resolve");
 
+        // The Antigravity model must not leak into the fallback, or model
+        // inference would route the run straight back to Antigravity.
         assert_eq!(backend, None);
+        assert_eq!(model, None);
+
+        // The send path then resolves the runtime from what it got back.
+        let selected = select_runtime_backend(&db, backend.as_deref(), model.as_deref())
+            .expect("runtime backend should resolve to Claude");
+        assert_eq!(selected.kind, AgentBackendKind::Anthropic);
+    }
+
+    #[test]
+    fn model_inference_skips_a_switched_off_antigravity() {
+        let db = promoted_db();
+        db.set_app_setting(ANTIGRAVITY_SETTING_KEY, "false")
+            .expect("setting should save");
+        let mut backends = load_backend_configs(&db).expect("backends should load");
+        backends
+            .iter_mut()
+            .find(|backend| backend.id == ANTIGRAVITY_BACKEND_ID)
+            .expect("antigravity stays listed")
+            .enabled = true;
+        save_backend_configs(&db, &backends).expect("backends should save");
+
+        for requested in [None, Some("anthropic")] {
+            let selected = select_runtime_backend(&db, requested, Some("gemini-4-neon"))
+                .expect("runtime backend should resolve");
+            assert_eq!(selected.kind, AgentBackendKind::Anthropic);
+        }
+        let err = select_runtime_backend(&db, Some(ANTIGRAVITY_BACKEND_ID), Some("gemini-4-neon"))
+            .expect_err("an explicit Antigravity request is blocked");
+        assert!(err.contains("Antigravity is disabled"));
+
+        db.set_app_setting(ANTIGRAVITY_SETTING_KEY, "true")
+            .expect("setting should save");
+        let selected = select_runtime_backend(&db, None, Some("gemini-4-neon"))
+            .expect("runtime backend should resolve");
+        assert_eq!(selected.id, ANTIGRAVITY_BACKEND_ID);
+    }
+
+    #[test]
+    fn list_default_is_claude_while_antigravity_is_off() {
+        let db = promoted_db();
+        db.set_app_setting(ANTIGRAVITY_SETTING_KEY, "false")
+            .expect("setting should save");
+        let backends = load_backend_configs(&db).expect("backends should load");
+        let mut warnings = Vec::new();
+
+        let resolved = resolve_gated_backend_list_default(
+            &db,
+            &backends,
+            &mut warnings,
+            ANTIGRAVITY_BACKEND_ID.to_string(),
+        )
+        .expect("default should resolve");
+        assert_eq!(resolved, "anthropic");
+        assert!(warnings.is_empty());
+
+        db.set_app_setting(ANTIGRAVITY_SETTING_KEY, "true")
+            .expect("setting should save");
+        let resolved = resolve_gated_backend_list_default(
+            &db,
+            &backends,
+            &mut warnings,
+            ANTIGRAVITY_BACKEND_ID.to_string(),
+        )
+        .expect("default should resolve");
+        assert_eq!(resolved, ANTIGRAVITY_BACKEND_ID);
     }
 
     #[test]

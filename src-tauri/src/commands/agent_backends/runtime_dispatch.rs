@@ -18,7 +18,9 @@ use claudette::plugin::load_secure_secret;
 
 use crate::state::AppState;
 
-use super::antigravity_gate::{antigravity_enabled, is_antigravity_gate_backend};
+use super::antigravity_gate::{
+    antigravity_enabled, backends_for_request, is_antigravity_gate_backend,
+};
 use super::api_protocol::{
     build_anthropic_messages_runtime, detect_api_protocol_if_unknown, uses_anthropic_messages,
 };
@@ -34,6 +36,26 @@ use super::config::{
 };
 use super::discovery::discover_models;
 
+pub(super) fn select_runtime_backend(
+    db: &Database,
+    backend_id: Option<&str>,
+    model: Option<&str>,
+) -> Result<AgentBackendConfig, String> {
+    // An explicit request for a gated backend gets the gate's error, not
+    // "Unknown backend", before the gated-off entries are filtered out.
+    if let Some(backend_id) = backend_id.map(str::trim).filter(|id| !id.is_empty()) {
+        ensure_backend_id_allowed_by_gate(db, backend_id)?;
+    }
+    let backends = backends_for_request(db, load_backend_configs(db)?)?;
+    let default_backend_id = db
+        .get_app_setting("default_agent_backend")
+        .map_err(|e| e.to_string())?;
+    let backend =
+        select_backend_for_request(&backends, backend_id, model, default_backend_id.as_deref())?;
+    ensure_backend_allowed_by_gate(db, &backend)?;
+    Ok(backend)
+}
+
 pub async fn resolve_backend_runtime(
     state: &AppState,
     backend_id: Option<&str>,
@@ -41,13 +63,7 @@ pub async fn resolve_backend_runtime(
 ) -> Result<AgentBackendRuntime, String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     let alternative_backends_enabled = alternative_backends_enabled(&db)?;
-    let backends = load_backend_configs(&db)?;
-    let default_backend_id = db
-        .get_app_setting("default_agent_backend")
-        .map_err(|e| e.to_string())?;
-    let mut backend =
-        select_backend_for_request(&backends, backend_id, model, default_backend_id.as_deref())?;
-    ensure_backend_allowed_by_gate(&db, &backend)?;
+    let mut backend = select_runtime_backend(&db, backend_id, model)?;
     if !alternative_backends_enabled && !is_always_on_alt_backend(backend.kind) {
         return Ok(AgentBackendRuntime::default());
     }
@@ -307,9 +323,14 @@ pub fn resolve_backend_request_defaults(
     if !alternative_backends_enabled && !is_always_on_alt_backend(backend.kind) {
         return Ok((None, default_model));
     }
-    // A stored Antigravity default with its switch off falls back like a
-    // hidden Codex default does, instead of failing the run.
+    // A stored Antigravity default with its switch off falls back to
+    // Claude Code instead of failing the run. Its model is dropped too, or
+    // model inference would route the run straight back to Antigravity.
     if is_antigravity_gate_backend(backend) && !antigravity_enabled(db)? {
+        let default_model = default_model.filter(|model| {
+            !backend_models_contain(backend, model)
+                && backend.default_model.as_deref() != Some(model.as_str())
+        });
         return Ok((None, default_model));
     }
 

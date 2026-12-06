@@ -422,11 +422,14 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
     setAntigravityEnabled(next);
     try {
       setError(null);
-      await setAppSetting("antigravity_enabled", next ? "true" : "false");
       if (next) {
+        await setAppSetting("antigravity_enabled", "true");
         await deleteAppSetting(autoDetectDisabledKey(ANTIGRAVITY_BACKEND));
       } else {
+        // Opt-out first: if the second write fails, detection still can't
+        // turn the switch back on behind the user's back.
         await setAppSetting(autoDetectDisabledKey(ANTIGRAVITY_BACKEND), "true");
+        await setAppSetting("antigravity_enabled", "false");
       }
       persistedToggle = true;
       if (!next) await resetAntigravitySelections();
