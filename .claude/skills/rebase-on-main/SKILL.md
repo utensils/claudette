@@ -1,3 +1,9 @@
+---
+name: rebase-on-main
+description: "Rebase the current branch on origin/main, resolve conflicts while preserving both sides' intent, and re-run the checks."
+when_to_use: "Use when the user types /rebase-on-main or asks you to rebase on, update from or sync with main."
+---
+
 Rebase the current branch on `origin/main` and resolve any conflicts.
 
 ## Steps
@@ -21,7 +27,7 @@ Rebase the current branch on `origin/main` and resolve any conflicts.
    - If a conflict is ambiguous or risky, stop and ask the user for guidance
 
 4. **Verify** — Ensure the rebase didn't break anything:
-   - Run `make check` (fmt-check, clippy, CSS tokens, ESLint, `tsc -b`, Rust + frontend tests; mirrors CI). If `src-tauri/` changed, also `make check-tauri`, which CI does not run. Run `make` to list targets.
+   - Run `make check` (fmt-check, clippy, CSS tokens, ESLint, `tsc -b`, Rust + frontend tests): everything CI checks on a PR except the platform jobs. If `src-tauri/` changed, also `make check-tauri`, which CI does not run. Run `make` to list targets.
    - If any check fails, investigate and fix the issue
 
 5. **Report** — Summarize what happened:

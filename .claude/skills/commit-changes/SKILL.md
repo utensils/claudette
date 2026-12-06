@@ -1,3 +1,9 @@
+---
+name: commit-changes
+description: "Review uncommitted changes, run the checks that apply, and commit them with a conventional commit message."
+when_to_use: "Use when the user asks to commit, or types /commit-changes. Not for opening a PR (use /pull-request)."
+---
+
 Review all uncommitted changes and create a well-structured commit using conventional commit format.
 
 ## Steps
@@ -5,7 +11,7 @@ Review all uncommitted changes and create a well-structured commit using convent
 1. **Pre-flight checks** — Run what applies to what changed (see "Before you commit" in `AGENTS.md`):
    - Rust (`*.rs`, `Cargo.*`): `make fmt lint-rust`, then `make test-rust T=<filter>` for what you changed; add `make check-tauri` if `src-tauri/` changed
    - Frontend (`src/ui/**`): `make typecheck lint-ui test-ui` (`tsc -b` is mandatory; vitest does not type-check)
-   - Unsure what applies: `make check` runs everything CI checks
+   - Unsure what applies: `make check` runs everything CI checks on a PR except the platform jobs
    - If any check fails, fix the underlying issue before proceeding. Never delete tests or weaken assertions to get green.
 
 2. **Review changes** — Understand what's being committed:

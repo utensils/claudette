@@ -1,6 +1,6 @@
 # Plugin system
 
-One sandboxed Lua runtime (mlua) serves every plugin kind. The kind comes from the `kind` field in `plugin.json` (`scm` | `env-provider`, defaulting to `scm`). Each kind has a domain consumer that dispatches operations on top of this runtime: `src/scm/` and `src/env_provider/`.
+One sandboxed Lua runtime (mlua) serves the Lua plugin kinds. The kind comes from the `kind` field in `plugin.json` (`scm` | `env-provider` | `language-grammar`, defaulting to `scm`; see `PluginKind` in `manifest.rs`). Each Lua kind has a domain consumer that dispatches operations on top of this runtime: `src/scm/` and `src/env_provider/`. `language-grammar` plugins are declarative: they ship TextMate grammars and language metadata (consumed by `src/grammar_provider/`), need no `init.lua`, and never start a Lua VM.
 
 ## Where plugins come from
 

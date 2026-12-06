@@ -115,7 +115,7 @@ The brief covers, because each of these has gone wrong when left out:
   modules it builds on. Name them. "Read the codebase" is not a brief.
 - **What it must not touch**: files several branches would fight over, and other worktrees.
 - **What to run before the PR**: the `make` targets for what it changed (`make check` covers
-  everything CI checks; `make check-tauri` for `src-tauri/`).
+  everything CI checks on a PR except the platform jobs; `make check-tauri` for `src-tauri/`).
 - **Stale references**: if it changes a command name, event name, settings key, translation key,
   CLI flag, or visible text, it searches the Rust crates, `src/ui/src/`, `src-mobile/`, `plugins/`,
   and `site/src/content/docs/` for it and updates every consumer and test.

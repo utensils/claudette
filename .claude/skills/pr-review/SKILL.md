@@ -96,7 +96,7 @@ Before writing any finding:
 A PR touches a contract path when it changes anything `AGENTS.md` "Regression discipline" lists:
 persisted DB fields and migrations (`src/db/`, `src/migrations/`), Tauri command names, arguments, or
 return shapes (`src-tauri/src/commands/`, `src/ui/src/services/tauri/`), CLI subcommands, flags, or
-output (`src-cli/`, `src-tauri/src/commands/cli.rs`, `src-tauri/src/ipc.rs`), the remote RPC surface
+output (`src-cli/`, `src-tauri/src/ipc.rs`), the remote RPC surface
 (`src-server/`, `src-tauri/src/remote_host.rs`, `src/transport/`), plugin manifests and the Lua host
 API (`src/plugin_runtime/`, `plugins/*/plugin.json`), settings keys in `app_settings`, localized
 strings (`src/ui/src/locales/`), and terminal, session, or worktree semantics.
@@ -126,8 +126,9 @@ filing, and name in the finding which ones were checked.
 The mechanical ones are a sweep over every added line, not only the files you read in depth. Grep
 the added lines for them; reading for them is how they get missed:
 
-- every `Command::new` (std or tokio) — `AGENTS.md` "Windows specifics"; `clippy.toml` enforces it,
-  but check that `.new_console_window()` appears only on deliberate user-facing terminal launches
+- every `Command::new` (std or tokio) — `AGENTS.md` "Windows specifics". `clippy.toml` enforces it
+  in the CI-linted crates but not in `claudette-tauri`, so read `src-tauri/` spawn sites by hand.
+  Check that `.new_console_window()` appears only on deliberate user-facing terminal launches
 - every new spawn site that does not apply `crate::env::enriched_env()` — `AGENTS.md` "Architecture",
   shell environment
 - every edit to an existing file under `src/migrations/` (never allowed) and every new migration's
@@ -139,7 +140,7 @@ the added lines for them; reading for them is how they get missed:
 - every new `#[tauri::command]` with more than thin-wrapper logic — `AGENTS.md` "Architecture"
 - every new hunk in a god file (`AGENTS.md` "God files — keep diffs surgical"): is it surgical, or
   did a new responsibility land there?
-- every launch-time call (app setup, `boot`, `lib.rs` init) that touches CoreAudio, Speech, the
+- every launch-time call (the `.setup(...)` closure and anything it calls in `src-tauri/src/main.rs`) that touches CoreAudio, Speech, the
   microphone, or the network — `AGENTS.md` "macOS privacy-prompt contract", cold-start target in
   "Dependencies"
 - every new dependency in a `Cargo.toml` or `package.json` (binary size and cold start budgets,

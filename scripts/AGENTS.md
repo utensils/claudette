@@ -17,7 +17,7 @@ Always launch the app this way: `make dev` (pass flags as `ARGS=--new`), or the 
 
 ## mise (non-Nix setup)
 
-- `mise.toml` pins `rust = "1.94"`, `bun = "latest"`, and `tauri-cli` from npm.
+- `mise.toml` pins the Rust toolchain, `bun = "latest"`, and `tauri-cli` from npm.
 - `make setup` runs `mise trust` + `mise install` (skipped inside the Nix devshell), `bun install` and `cargo fetch`. Other make targets run through `mise exec` automatically when mise is installed and you're not in the Nix devshell. Override with `make RUN= <target>`.
 - The Nix devshell's `check`, `fmt`, `run-tests`, `coverage` and `docs-dev` commands delegate to make targets, so both paths run the same commands.
 - On macOS, `mise.toml` forces `CC=/usr/bin/cc` and per-target Cargo linkers so `-liconv` / `-lSystem` links succeed under `nix-darwin`'s `ld`. Leave those entries alone unless you're fixing them.
