@@ -45,6 +45,16 @@ export function parseAgentEvent(raw: unknown): ParsedAgentText {
     return out;
   }
 
+  // A Claude Code sub-agent's messages carry its Agent tool_use id in
+  // `parent_tool_use_id`. Its text (including the final report) is not
+  // the primary agent's reply, so keep it out of the chat view.
+  if (
+    typeof stream.parent_tool_use_id === "string" &&
+    stream.parent_tool_use_id !== ""
+  ) {
+    return out;
+  }
+
   if (stream.type === "assistant") {
     const message = getRecord(stream.message);
     if (!message) return out;
