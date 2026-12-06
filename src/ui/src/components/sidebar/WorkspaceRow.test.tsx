@@ -242,7 +242,7 @@ describe("WorkspaceRow", () => {
       "pull-request",
       "merge",
     ]);
-    expect(tags[0].textContent).toBe("#1062");
+    expect(tags[0].textContent).toBe(`#${1062}`);
     expect(tags[0].hasAttribute("data-failing")).toBe(true);
     expect(tags[0].getAttribute("title")).toBe("PR: open, CI: failure");
     // No detail yet for b: the glyph shows alone.
