@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { ScmSummary } from "../types/plugin";
 import type { Workspace } from "../types/workspace";
 import {
+  baseBranchMap,
   bucketForWorkspace,
+  isOnBaseBranch,
   computeStatusVisibleWorkspaces,
   filterSidebarWorkspaces,
   STATUS_BUCKET_ORDER,
@@ -178,20 +180,43 @@ describe("filterSidebarWorkspaces", () => {
   });
 
   it("hides workspaces on their repo's base branch only when hideBaseBranch is on", () => {
-    const onMain = workspace("on-main", { branch_name: "main" });
-    const feature = workspace("feature", { branch_name: "feature/x" });
-    const noBase = workspace("no-base", { repository_id: "repo-2", branch_name: "main" });
-    const baseBranchByRepo = new Map<string, string | null>([
-      ["repo-1", "main"],
-      ["repo-2", null],
-    ]);
-    const base = { showArchived: false, hideSleeping: false, repoFilter: "all" as const, baseBranchByRepo };
+    // Real repos: base_branch is a null-by-default remote-tracking
+    // override ("origin/main"); the detected default lives in the store's
+    // defaultBranches.
+    const repos = [
+      { id: "repo-1", base_branch: null },
+      { id: "repo-2", base_branch: "origin/main" },
+      { id: "repo-3", base_branch: null },
+    ];
+    const defaultBranches = { "repo-1": "main" };
+    const rows = [
+      workspace("detected-main", { branch_name: "main" }),
+      workspace("feature", { branch_name: "feature/x" }),
+      workspace("override-main", { repository_id: "repo-2", branch_name: "main" }),
+      workspace("override-other", { repository_id: "repo-2", branch_name: "origin" }),
+      workspace("unknown-base", { repository_id: "repo-3", branch_name: "main" }),
+    ];
+    const base = {
+      showArchived: false,
+      hideSleeping: false,
+      repoFilter: "all" as const,
+      baseBranchByRepo: baseBranchMap(repos, defaultBranches),
+    };
     expect(
-      filterSidebarWorkspaces([onMain, feature, noBase], { ...base, hideBaseBranch: false }).map((w) => w.id),
-    ).toEqual(["on-main", "feature", "no-base"]);
-    // repo-2 has no base branch configured, so its "main" stays.
+      filterSidebarWorkspaces(rows, { ...base, hideBaseBranch: false }).map((w) => w.id),
+    ).toHaveLength(5);
+    // repo-3 has neither a detected default nor an override, so its "main" stays.
     expect(
-      filterSidebarWorkspaces([onMain, feature, noBase], { ...base, hideBaseBranch: true }).map((w) => w.id),
-    ).toEqual(["feature", "no-base"]);
+      filterSidebarWorkspaces(rows, { ...base, hideBaseBranch: true }).map((w) => w.id),
+    ).toEqual(["feature", "override-other", "unknown-base"]);
+  });
+
+  it("matches a base branch with or without its remote prefix", () => {
+    expect(isOnBaseBranch("main", "main")).toBe(true);
+    expect(isOnBaseBranch("main", "origin/main")).toBe(true);
+    expect(isOnBaseBranch("main", "refs/remotes/upstream/main")).toBe(true);
+    expect(isOnBaseBranch("release/1.0", "origin/release/1.0")).toBe(true);
+    expect(isOnBaseBranch("origin", "origin/main")).toBe(false);
+    expect(isOnBaseBranch("feature/main", "origin/main")).toBe(false);
   });
 });

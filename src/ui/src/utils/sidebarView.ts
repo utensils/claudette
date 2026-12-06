@@ -101,10 +101,12 @@ export function toggleRepoInFilter(
   repoId: string,
   allRepoIds: readonly string[],
 ): SidebarRepoFilter {
-  if (filter === "all") return [repoId];
-  const next = filter.includes(repoId)
-    ? filter.filter((id) => id !== repoId)
-    : [...filter, repoId];
+  const next =
+    filter === "all"
+      ? [repoId]
+      : filter.includes(repoId)
+        ? filter.filter((id) => id !== repoId)
+        : [...filter, repoId];
   if (allRepoIds.length > 0 && allRepoIds.every((id) => next.includes(id))) return "all";
   return normalizeRepoFilter(next);
 }
@@ -223,6 +225,16 @@ export function parseSidebarActivityKey(key: string): SidebarActivity {
     lastUsed.set(id, used);
   }
   return { states, lastUsed };
+}
+
+/**
+ * Whether workspace rows can be dragged to reorder them. Only grouped by
+ * project (drag stays within a project) and only in manual order: a drop
+ * persists the displayed order as the manual order, so dragging under
+ * another sort would overwrite the saved one.
+ */
+export function isWorkspaceDragEnabled(groupBy: SidebarGroupBy, sortBy: SidebarSortBy): boolean {
+  return groupBy === "project" && sortBy === "manual";
 }
 
 // --- Displayed rows ---------------------------------------------------
@@ -412,6 +424,8 @@ export interface SidebarStoreSnapshot extends SidebarActivitySource {
   sidebarShowArchived: boolean;
   sidebarHideSleeping: boolean;
   sidebarHideBaseBranch: boolean;
+  /** Detected default branch per repo, for "Hide base branch". */
+  defaultBranches: Record<string, string>;
   scmSummary: Record<string, ScmSummary>;
   manualWorkspaceOrderByRepo: WorkspaceOrderModeByRepo;
   statusGroupCollapsed: Record<string, boolean>;
@@ -428,7 +442,7 @@ export function sidebarViewFromStore(s: SidebarStoreSnapshot): SidebarView {
     hideSleeping: s.sidebarHideSleeping,
     repoFilter: s.sidebarRepoFilter,
     hideBaseBranch: s.sidebarHideBaseBranch,
-    baseBranchByRepo: baseBranchMap(s.repositories),
+    baseBranchByRepo: baseBranchMap(s.repositories, s.defaultBranches),
   });
   return computeSidebarView({
     workspaces,

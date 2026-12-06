@@ -23,6 +23,7 @@
   "filter_show_archived": "Afficher les archivés",
   "filter_hide_sleeping": "Masquer les espaces en veille",
   "filter_hide_base_branch": "Masquer la branche de base",
+  "filter_show_base_branch": "Afficher la branche de base",
   "filter_show_sleeping": "Afficher les espaces en veille",
   "turn_count_title": "{{count}} tour(s) terminé(s) dans la session en cours",
   "turn_count_aria": "{{count}} tours terminés",

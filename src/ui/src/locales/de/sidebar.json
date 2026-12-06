@@ -23,6 +23,7 @@
   "filter_show_archived": "Archivierte anzeigen",
   "filter_hide_sleeping": "Schlafende ausblenden",
   "filter_hide_base_branch": "Basis-Branch ausblenden",
+  "filter_show_base_branch": "Basis-Branch anzeigen",
   "filter_show_sleeping": "Schlafende anzeigen",
   "turn_count_title": "{{count}} abgeschlossene Turns in der aktuellen Session",
   "turn_count_aria": "{{count}} abgeschlossene Turns",

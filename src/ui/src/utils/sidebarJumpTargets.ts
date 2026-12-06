@@ -11,7 +11,7 @@ export interface SidebarWorkspaceFilter {
   /** Drop workspaces checked out on their repository's base branch
    *  (filter-menu "Hide base branch"). */
   hideBaseBranch: boolean;
-  /** Repository id → its `base_branch`. A null or missing base branch
+  /** Repository id → its base branch (`baseBranchMap`). A missing one
    *  never hides anything. */
   baseBranchByRepo: ReadonlyMap<string, string | null>;
 }
@@ -36,7 +36,7 @@ export function filterSidebarWorkspaces(
     if (repoFilter !== "all" && !repoFilter.includes(ws.repository_id)) return false;
     if (hideBaseBranch) {
       const base = baseBranchByRepo.get(ws.repository_id);
-      if (base && ws.branch_name === base) return false;
+      if (base && isOnBaseBranch(ws.branch_name, base)) return false;
     }
     return true;
   });
@@ -113,9 +113,29 @@ export function computeStatusVisibleWorkspaces(
   return out;
 }
 
-/** Repository id → `base_branch`, for `filterSidebarWorkspaces`. */
+/**
+ * Repository id → its base branch, for `filterSidebarWorkspaces`. Resolved
+ * like the dashboard card: the detected default branch
+ * (`defaultBranches`), else the repo's `base_branch` override, which is a
+ * remote-tracking ref such as "origin/main" and null unless set.
+ */
 export function baseBranchMap(
   repositories: readonly { id: string; base_branch: string | null }[],
+  defaultBranches: Record<string, string | undefined>,
 ): Map<string, string | null> {
-  return new Map(repositories.map((r) => [r.id, r.base_branch]));
+  return new Map(
+    repositories.map((r) => [r.id, defaultBranches[r.id] || r.base_branch || null]),
+  );
+}
+
+/**
+ * Whether a workspace branch is its repo's base branch. The base may be a
+ * remote-tracking ref ("origin/main", "refs/remotes/upstream/main"), so the
+ * remote prefix is ignored: "main" matches all of those.
+ */
+export function isOnBaseBranch(branch: string, base: string): boolean {
+  const ref = base.replace(/^refs\/(remotes|heads)\//, "");
+  if (branch === ref) return true;
+  const slash = ref.indexOf("/");
+  return slash > 0 && branch === ref.slice(slash + 1);
 }

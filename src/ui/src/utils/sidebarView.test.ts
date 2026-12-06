@@ -9,6 +9,7 @@ import {
   agentBucketForWorkspace,
   computeSidebarView,
   EMPTY_ACTIVITY,
+  isWorkspaceDragEnabled,
   parseSidebarActivityKey,
   parseSidebarGroupBy,
   parseSidebarRepoFilter,
@@ -145,6 +146,22 @@ describe("toggleRepoInFilter", () => {
   it("returns to all when the last project is removed or every project is picked", () => {
     expect(toggleRepoInFilter(["repo-a"], "repo-a", all)).toBe("all");
     expect(toggleRepoInFilter(["repo-a", "repo-b"], "repo-c", all)).toBe("all");
+  });
+
+  it("stays all when the only project is ticked", () => {
+    expect(toggleRepoInFilter("all", "repo-a", ["repo-a"])).toBe("all");
+  });
+});
+
+describe("isWorkspaceDragEnabled", () => {
+  it("allows drag only grouped by project in manual order", () => {
+    expect(isWorkspaceDragEnabled("project", "manual")).toBe(true);
+    for (const sort of ["activity", "recent", "name"] as const) {
+      expect(isWorkspaceDragEnabled("project", sort)).toBe(false);
+    }
+    for (const group of ["none", "agent", "pr"] as const) {
+      expect(isWorkspaceDragEnabled(group, "manual")).toBe(false);
+    }
   });
 });
 

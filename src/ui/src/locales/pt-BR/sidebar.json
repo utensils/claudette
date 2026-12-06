@@ -23,6 +23,7 @@
   "filter_show_archived": "Mostrar arquivados",
   "filter_hide_sleeping": "Ocultar suspensos",
   "filter_hide_base_branch": "Ocultar branch base",
+  "filter_show_base_branch": "Mostrar branch base",
   "filter_show_sleeping": "Mostrar suspensos",
   "turn_count_title": "{{count}} turno(s) concluído(s) na sessão atual",
   "turn_count_aria": "{{count}} turnos concluídos",

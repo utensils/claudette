@@ -140,6 +140,41 @@ describe("WorkspaceViewMenu", () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it("marks submenu rows as menu openers", async () => {
+    const { container } = await renderUi(<WorkspaceViewMenu />);
+    await openMenu(container);
+    for (const id of ["projects", "sort", "display"]) {
+      const row = trigger(container, id);
+      expect(row.getAttribute("aria-haspopup")).toBe("menu");
+      expect(row.getAttribute("aria-expanded")).toBe("false");
+    }
+    await actUi(() => trigger(container, "sort").click());
+    const sort = trigger(container, "sort");
+    expect(sort.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector(`#${sort.getAttribute("aria-controls")}`)).not.toBeNull();
+  });
+
+  it("keeps Escape from reaching the app's window keydown handlers (stop agent)", async () => {
+    // useKeyboardShortcuts listens on window in the bubble phase; Escape
+    // there stops the running agent.
+    const windowEscape = vi.fn((e: KeyboardEvent) => {
+      if (e.key === "Escape") return e;
+    });
+    window.addEventListener("keydown", windowEscape);
+    try {
+      const { container } = await renderUi(<WorkspaceViewMenu />);
+      await openMenu(container);
+      const sort = trigger(container, "sort");
+      await actUi(() => sort.click());
+      await actUi(() => key(document.activeElement!, "Escape"));
+      await actUi(() => key(sort, "Escape"));
+      expect(container.querySelector("#workspace-filter-menu")).toBeNull();
+      expect(windowEscape).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", windowEscape);
+    }
+  });
+
   it("multi-selects projects and goes back to all", async () => {
     const { container } = await renderUi(<WorkspaceViewMenu />);
     await openMenu(container);

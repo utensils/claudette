@@ -38,11 +38,13 @@ import {
 import {
   baseBranchMap,
   filterSidebarWorkspaces,
+  isOnBaseBranch,
 } from "../../utils/sidebarJumpTargets";
 import {
   computeSidebarView,
   EMPTY_ACTIVITY,
   isRepoFilterActive,
+  isWorkspaceDragEnabled,
   parseSidebarActivityKey,
   sidebarActivityKey,
   viewNeedsActivity,
@@ -89,7 +91,6 @@ export const Sidebar = memo(function Sidebar() {
   const goToDashboard = useAppStore((s) => s.goToDashboard);
   const sidebarGroupBy = useAppStore((s) => s.sidebarGroupBy);
   const sidebarSortBy = useAppStore((s) => s.sidebarSortBy);
-  const setSidebarSortBy = useAppStore((s) => s.setSidebarSortBy);
   const sidebarRepoFilter = useAppStore((s) => s.sidebarRepoFilter);
   const setSidebarRepoFilter = useAppStore((s) => s.setSidebarRepoFilter);
   const sidebarShowArchived = useAppStore((s) => s.sidebarShowArchived);
@@ -97,6 +98,8 @@ export const Sidebar = memo(function Sidebar() {
   const sidebarHideSleeping = useAppStore((s) => s.sidebarHideSleeping);
   const setSidebarHideSleeping = useAppStore((s) => s.setSidebarHideSleeping);
   const sidebarHideBaseBranch = useAppStore((s) => s.sidebarHideBaseBranch);
+  const setSidebarHideBaseBranch = useAppStore((s) => s.setSidebarHideBaseBranch);
+  const defaultBranches = useAppStore((s) => s.defaultBranches);
   // Agent state and last activity as one primitive, read only when the
   // grouping or sort needs them, so streaming doesn't re-render the list.
   const activityKey = useAppStore((s) =>
@@ -251,9 +254,9 @@ export const Sidebar = memo(function Sidebar() {
       hideSleeping: sidebarHideSleeping,
       repoFilter: sidebarRepoFilter,
       hideBaseBranch: sidebarHideBaseBranch,
-      baseBranchByRepo: baseBranchMap(repositories),
+      baseBranchByRepo: baseBranchMap(repositories, defaultBranches),
     }),
-    [workspaces, repositories, sidebarShowArchived, sidebarHideSleeping, sidebarRepoFilter, sidebarHideBaseBranch]
+    [workspaces, repositories, defaultBranches, sidebarShowArchived, sidebarHideSleeping, sidebarRepoFilter, sidebarHideBaseBranch]
   );
 
   // The groups and rows the sidebar paints, top to bottom, after the view
@@ -285,6 +288,10 @@ export const Sidebar = memo(function Sidebar() {
       statusGroupCollapsed,
     ],
   );
+
+  // Rows drag only in manual order: a drop persists the displayed order,
+  // which under any other sort would overwrite the saved manual order.
+  const workspaceDragEnabled = isWorkspaceDragEnabled(sidebarGroupBy, sidebarSortBy);
 
   // Workspaces in the order the sidebar renders them; the drag hook
   // hit-tests and reorders against this list.
@@ -569,12 +576,7 @@ export const Sidebar = memo(function Sidebar() {
         return w;
       });
       setWorkspaces(optimistic);
-      markWorkspaceOrderManual(moved.repository_id);
-      // Dragging only makes sense in manual order. A drop under another
-      // sort keeps the order the user saw, with the drop applied, as this
-      // project's manual order, and switches the sort to manual.
-      if (useAppStore.getState().sidebarSortBy !== "manual") setSidebarSortBy("manual");
-      void reorderWorkspaces(moved.repository_id, repoIds).catch((err) =>
+      markWorkspaceOrderManual(moved.repository_id);      void reorderWorkspaces(moved.repository_id, repoIds).catch((err) =>
         console.error("[Sidebar] Failed to persist workspace order:", err),
       );
     },
@@ -738,6 +740,13 @@ export const Sidebar = memo(function Sidebar() {
           const hasHiddenSleeping =
             sidebarHideSleeping &&
             workspaces.some((ws) => !ws.remote_connection_id && ws.sleeping);
+          const baseBranchByRepo = baseBranchMap(repositories, defaultBranches);
+          const hasHiddenBaseBranch =
+            sidebarHideBaseBranch &&
+            workspaces.some((ws) => {
+              const base = baseBranchByRepo.get(ws.repository_id);
+              return !ws.remote_connection_id && !!base && isOnBaseBranch(ws.branch_name, base);
+            });
           const repoFilterActive = isRepoFilterActive(sidebarRepoFilter);
           const hasNoWorkspaces = !workspaces.some((ws) => !ws.remote_connection_id);
           const targetRepo = repoFilterActive
@@ -777,6 +786,14 @@ export const Sidebar = memo(function Sidebar() {
                     onClick={() => setSidebarHideSleeping(false)}
                   >
                     {t("filter_show_sleeping")}
+                  </button>
+                )}
+                {hasHiddenBaseBranch && (
+                  <button
+                    className={styles.emptyStateAction}
+                    onClick={() => setSidebarHideBaseBranch(false)}
+                  >
+                    {t("filter_show_base_branch")}
                   </button>
                 )}
                 {repoFilterActive && (
@@ -1042,7 +1059,7 @@ export const Sidebar = memo(function Sidebar() {
                 )}
               </div>
 
-              {!collapsed && repoWorkspaces.map((ws) => renderWorkspace(ws, true))}
+              {!collapsed && repoWorkspaces.map((ws) => renderWorkspace(ws, workspaceDragEnabled))}
               {/* Show loading workspace while creating */}
               {!collapsed && creatingWorkspace && creatingWorkspace.repoId === repo.id && (
                 <div className={`${styles.wsItem} ${styles.wsItemLoading}`}>

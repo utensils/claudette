@@ -226,8 +226,9 @@ export function WorkspaceViewMenu() {
       className={styles.row}
       data-view-nav=""
       data-submenu-trigger={id}
+      aria-haspopup="menu"
       aria-expanded={expanded === id}
-      aria-controls={`${WORKSPACE_VIEW_MENU_ID}-${id}`}
+      aria-controls={expanded === id ? `${WORKSPACE_VIEW_MENU_ID}-${id}` : undefined}
       onClick={() => toggleSubmenu(id)}
     >
       <span className={styles.rowLabel}>{label}</span>

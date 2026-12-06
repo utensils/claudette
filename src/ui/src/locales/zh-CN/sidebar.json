@@ -23,6 +23,7 @@
   "filter_show_archived": "显示已归档",
   "filter_hide_sleeping": "隐藏休眠中的工作区",
   "filter_hide_base_branch": "隐藏基础分支",
+  "filter_show_base_branch": "显示基础分支",
   "filter_show_sleeping": "显示休眠中的工作区",
   "turn_count_title": "当前会话已完成 {{count}} 个回合",
   "turn_count_aria": "已完成 {{count}} 个回合",
