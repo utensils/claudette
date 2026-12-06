@@ -1,4 +1,4 @@
-import { memo, useRef, useState, useMemo, useCallback, useEffect, useLayoutEffect } from "react";
+import { memo, useRef, useState, useMemo, useCallback, useLayoutEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { writeText as clipboardWriteText } from "@tauri-apps/plugin-clipboard-manager";
 import { useAppStore } from "../../stores/useAppStore";
@@ -22,7 +22,7 @@ import { SchedulerButton } from "./SchedulerButton";
 import { RepoIcon } from "../shared/RepoIcon";
 import { useWorkspaceSleep } from "./useWorkspaceSleep";
 import { HelpMenu } from "./HelpMenu";
-import { FilterSwitchRow } from "./FilterSwitchRow";
+import { WorkspaceViewMenu } from "./WorkspaceViewMenu";
 import { UsageFooterButton } from "./UsageFooterButton";
 import { UpdateBanner } from "../layout/UpdateBanner";
 import { ContextMenu, type ContextMenuItem } from "../shared/ContextMenu";
@@ -33,15 +33,21 @@ import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import type { HotkeyActionId } from "../../hotkeys/actions";
 import {
   isManualWorkspaceOrder,
-  orderRepoWorkspaces,
   workspaceOrderModeKey,
 } from "../../utils/workspaceOrdering";
 import {
-  buildStatusBuckets,
-  computeStatusVisibleWorkspaces,
+  baseBranchMap,
   filterSidebarWorkspaces,
-  STATUS_BUCKET_ORDER,
 } from "../../utils/sidebarJumpTargets";
+import {
+  computeSidebarView,
+  EMPTY_ACTIVITY,
+  isRepoFilterActive,
+  parseSidebarActivityKey,
+  sidebarActivityKey,
+  viewNeedsActivity,
+} from "../../utils/sidebarView";
+import { SidebarGroupLabel } from "./SidebarGroupLabel";
 import {
   buildWorkspaceContextMenuItems,
   workspaceContextMenuLabels,
@@ -82,15 +88,20 @@ export const Sidebar = memo(function Sidebar() {
   const selectRepository = useAppStore((s) => s.selectRepository);
   const goToDashboard = useAppStore((s) => s.goToDashboard);
   const sidebarGroupBy = useAppStore((s) => s.sidebarGroupBy);
-  const setSidebarGroupBy = useAppStore((s) => s.setSidebarGroupBy);
+  const sidebarSortBy = useAppStore((s) => s.sidebarSortBy);
+  const setSidebarSortBy = useAppStore((s) => s.setSidebarSortBy);
   const sidebarRepoFilter = useAppStore((s) => s.sidebarRepoFilter);
   const setSidebarRepoFilter = useAppStore((s) => s.setSidebarRepoFilter);
   const sidebarShowArchived = useAppStore((s) => s.sidebarShowArchived);
   const setSidebarShowArchived = useAppStore((s) => s.setSidebarShowArchived);
   const sidebarHideSleeping = useAppStore((s) => s.sidebarHideSleeping);
   const setSidebarHideSleeping = useAppStore((s) => s.setSidebarHideSleeping);
-  const sidebarShowTurnCount = useAppStore((s) => s.sidebarShowTurnCount);
-  const setSidebarShowTurnCount = useAppStore((s) => s.setSidebarShowTurnCount);
+  const sidebarHideBaseBranch = useAppStore((s) => s.sidebarHideBaseBranch);
+  // Agent state and last activity as one primitive, read only when the
+  // grouping or sort needs them, so streaming doesn't re-render the list.
+  const activityKey = useAppStore((s) =>
+    viewNeedsActivity(s.sidebarGroupBy, s.sidebarSortBy) ? sidebarActivityKey(s) : "",
+  );
   const repoCollapsed = useAppStore((s) => s.repoCollapsed);
   const toggleRepoCollapsed = useAppStore((s) => s.toggleRepoCollapsed);
   const statusGroupCollapsed = useAppStore((s) => s.statusGroupCollapsed);
@@ -118,24 +129,6 @@ export const Sidebar = memo(function Sidebar() {
   const keybindings = useAppStore((s) => s.keybindings);
   const isMac = isMacHotkeyPlatform();
   const { t } = useTranslation("sidebar");
-
-  // Filter dropdown state
-  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  const filterDropdownRef = useRef<HTMLDivElement>(null);
-
-  // Close filter menu when clicking outside
-  useEffect(() => {
-    if (!filterMenuOpen) return;
-
-    const handleClickOutside = (e: MouseEvent) => {
-      if (filterDropdownRef.current && !filterDropdownRef.current.contains(e.target as Node)) {
-        setFilterMenuOpen(false);
-      }
-    };
-
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [filterMenuOpen]);
 
   // Pointer-based reorder state (HTML5 drag-and-drop doesn't work in WKWebView)
   const [draggedRepoId, setDraggedRepoId] = useState<string | null>(null);
@@ -257,64 +250,60 @@ export const Sidebar = memo(function Sidebar() {
       showArchived: sidebarShowArchived,
       hideSleeping: sidebarHideSleeping,
       repoFilter: sidebarRepoFilter,
+      hideBaseBranch: sidebarHideBaseBranch,
+      baseBranchByRepo: baseBranchMap(repositories),
     }),
-    [workspaces, sidebarShowArchived, sidebarHideSleeping, sidebarRepoFilter]
+    [workspaces, repositories, sidebarShowArchived, sidebarHideSleeping, sidebarRepoFilter, sidebarHideBaseBranch]
   );
 
-  // Workspaces in the order the sidebar actually renders them. Repos default
-  // to the original auto-sort (SCM priority), and only switch to sort_order
-  // after the user manually drags a workspace in that repo.
-  const visuallyOrderedWorkspaces = useMemo(() => {
-    const localRepos = repositories.filter((r) => !r.remote_connection_id);
-    const repoIndex = new Map(localRepos.map((r, i) => [r.id, i]));
-    const out: typeof workspaces = [];
-    for (const repo of localRepos) {
-      const repoWs = orderRepoWorkspaces(
-        filteredWorkspaces.filter((ws) => ws.repository_id === repo.id),
-        scmSummary,
-        isManualWorkspaceOrder(manualWorkspaceOrderByRepo, repo.id),
-      );
-      out.push(...repoWs);
-    }
-    // Also include any workspaces whose repo isn't in `localRepos` (shouldn't
-    // happen because filteredWorkspaces already excludes remote, but defends
-    // against orphaned rows). Append in their existing relative order so the
-    // hook can still hit-test them if rendered.
-    for (const ws of filteredWorkspaces) {
-      if (!repoIndex.has(ws.repository_id) && !out.includes(ws)) out.push(ws);
-    }
-    return out;
-  }, [filteredWorkspaces, repositories, scmSummary, manualWorkspaceOrderByRepo]);
-
-  const statusBuckets = useMemo(
-    () => buildStatusBuckets(filteredWorkspaces, scmSummary),
-    [filteredWorkspaces, scmSummary],
-  );
-
-  // Same list the status view paints — used both for rendering the
-  // hold-Cmd jump badges (positions 1..9) and for the keyboard handler
-  // that resolves Cmd+N to a workspace. Two consumers, one ordering, so
-  // the visible number and the jump target can never disagree.
-  const statusVisibleWorkspaces = useMemo(
+  // The groups and rows the sidebar paints, top to bottom, after the view
+  // menu's grouping and sort. The Cmd+N handler runs the same function
+  // (sidebarViewFromStore), so the visible badge and the jump target can
+  // never disagree.
+  const sidebarView = useMemo(
     () =>
-      computeStatusVisibleWorkspaces(
-        filteredWorkspaces,
+      computeSidebarView({
+        workspaces: filteredWorkspaces,
+        repositories,
+        repoFilter: sidebarRepoFilter,
+        groupBy: sidebarGroupBy,
+        sortBy: sidebarSortBy,
         scmSummary,
-        statusGroupCollapsed,
-      ),
-    [filteredWorkspaces, scmSummary, statusGroupCollapsed],
+        manualWorkspaceOrderByRepo,
+        activity: activityKey ? parseSidebarActivityKey(activityKey) : EMPTY_ACTIVITY,
+        groupCollapsed: statusGroupCollapsed,
+      }),
+    [
+      filteredWorkspaces,
+      repositories,
+      sidebarRepoFilter,
+      sidebarGroupBy,
+      sidebarSortBy,
+      scmSummary,
+      manualWorkspaceOrderByRepo,
+      activityKey,
+      statusGroupCollapsed,
+    ],
+  );
+
+  // Workspaces in the order the sidebar renders them; the drag hook
+  // hit-tests and reorders against this list.
+  const visuallyOrderedWorkspaces = useMemo(
+    () => sidebarView.groups.flatMap((g) => g.workspaces),
+    [sidebarView],
   );
 
   // Index from workspace id → 1-based visible position (1..9 only). A row
   // outside the first 9 gets `undefined` and no badge.
-  const statusJumpNumberById = useMemo(() => {
+  const jumpNumberById = useMemo(() => {
     const map = new Map<string, number>();
-    const cap = Math.min(9, statusVisibleWorkspaces.length);
+    const rows = sidebarView.jumpWorkspaces;
+    const cap = Math.min(9, rows.length);
     for (let i = 0; i < cap; i++) {
-      map.set(statusVisibleWorkspaces[i].id, i + 1);
+      map.set(rows[i].id, i + 1);
     }
     return map;
-  }, [statusVisibleWorkspaces]);
+  }, [sidebarView]);
 
   const handleArchive = useCallback(async (wsId: string) => {
     if (archivingRef.current.has(wsId)) return;
@@ -567,6 +556,10 @@ export const Sidebar = memo(function Sidebar() {
       });
       setWorkspaces(optimistic);
       markWorkspaceOrderManual(moved.repository_id);
+      // Dragging only makes sense in manual order. A drop under another
+      // sort keeps the order the user saw, with the drop applied, as this
+      // project's manual order, and switches the sort to manual.
+      if (useAppStore.getState().sidebarSortBy !== "manual") setSidebarSortBy("manual");
       void reorderWorkspaces(moved.repository_id, repoIds).catch((err) =>
         console.error("[Sidebar] Failed to persist workspace order:", err),
       );
@@ -672,86 +665,25 @@ export const Sidebar = memo(function Sidebar() {
             <Icon name="dashboard" size={14} />
           </button>
           <SchedulerButton />
-          <div className={styles.filterDropdown} ref={filterDropdownRef}>
-            <button
-              className={styles.filterToggle}
-              onClick={() => setFilterMenuOpen((open) => !open)}
-              title={t("filter_workspaces")}
-              aria-label={t("filter_workspaces")}
-              aria-haspopup="dialog"
-              aria-expanded={filterMenuOpen}
-              aria-controls="workspace-filter-menu"
-            >
-              <Icon name="filter" size={14} />
-            </button>
-          {filterMenuOpen && (
-            <div className={styles.filterMenu} id="workspace-filter-menu" role="dialog" aria-label={t("workspace_filters_aria")}>
-              <label className={styles.filterRow}>
-                <span className={styles.filterLabel}>{t("filter_group_by")}</span>
-                <select
-                  className={styles.filterSelect}
-                  value={sidebarGroupBy}
-                  onChange={(e) => setSidebarGroupBy(e.target.value as "status" | "repo")}
-                >
-                  <option value="status">{t("filter_group_by_status")}</option>
-                  <option value="repo">{t("filter_group_by_repo")}</option>
-                </select>
-              </label>
-              <label className={styles.filterRow}>
-                <span className={styles.filterLabel}>{t("filter_repo_label")}</span>
-                <select
-                  className={styles.filterSelect}
-                  value={sidebarRepoFilter}
-                  onChange={(e) => setSidebarRepoFilter(e.target.value)}
-                >
-                  <option value="all">{t("filter_all_repos")}</option>
-                  {repositories
-                    .filter((r) => !r.remote_connection_id)
-                    .map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <FilterSwitchRow
-                label={t("filter_show_archived")}
-                checked={sidebarShowArchived}
-                onChange={setSidebarShowArchived}
-              />
-              <FilterSwitchRow
-                label={t("filter_hide_sleeping")}
-                checked={sidebarHideSleeping}
-                onChange={setSidebarHideSleeping}
-              />
-              <FilterSwitchRow
-                label={t("filter_show_turn_count")}
-                checked={sidebarShowTurnCount}
-                onChange={setSidebarShowTurnCount}
-              />
-            </div>
-          )}
-          </div>
+          <WorkspaceViewMenu />
         </div>
       </div>
 
       <div className={styles.list}>
-        {sidebarGroupBy === "status" && STATUS_BUCKET_ORDER.map((key) => {
-          const bucketWorkspaces = statusBuckets.get(key) ?? [];
-          if (bucketWorkspaces.length === 0) return null;
-          const groupKey = `status:${key}`;
+        {sidebarGroupBy !== "project" && sidebarView.groups.map((group) => {
+          if (group.kind === "none") {
+            return (
+              <div key={group.key} className={styles.statusGroup}>
+                {group.workspaces.map((ws) =>
+                  renderWorkspace(ws, false, jumpNumberById.get(ws.id)),
+                )}
+              </div>
+            );
+          }
+          const bucketWorkspaces = group.workspaces;
+          const groupKey = group.key;
           const collapsed = statusGroupCollapsed[groupKey];
           const runningCount = bucketWorkspaces.filter((ws) => isAgentBusy(ws.agent_status)).length;
-          let label: string;
-          switch (key) {
-            case "merged": label = t("status_merged"); break;
-            case "in-review": label = t("status_in_review"); break;
-            case "draft": label = t("status_draft"); break;
-            case "in-progress": label = t("status_in_progress"); break;
-            case "closed": label = t("status_closed"); break;
-            case "archived": label = t("status_archived"); break;
-            default: label = key;
-          }
           return (
             <div key={groupKey} className={styles.statusGroup}>
               <div
@@ -760,7 +692,7 @@ export const Sidebar = memo(function Sidebar() {
               >
                 <span className={styles.chevron}>{collapsed ? "›" : "⌄"}</span>
                 <span className={styles.repoName}>
-                  {label}
+                  <SidebarGroupLabel group={group} />
                   {runningCount > 0 && (
                     <span
                       className={styles.runningBadge}
@@ -773,13 +705,13 @@ export const Sidebar = memo(function Sidebar() {
                 </span>
               </div>
               {!collapsed && bucketWorkspaces.map((ws) =>
-                renderWorkspace(ws, false, statusJumpNumberById.get(ws.id)),
+                renderWorkspace(ws, false, jumpNumberById.get(ws.id)),
               )}
             </div>
           );
         })}
 
-        {sidebarGroupBy === "status" && filteredWorkspaces.length === 0 && (() => {
+        {sidebarGroupBy !== "project" && filteredWorkspaces.length === 0 && (() => {
           const localRepos = repositories.filter((r) => !r.remote_connection_id);
           const hasHiddenArchived =
             !sidebarShowArchived &&
@@ -787,15 +719,15 @@ export const Sidebar = memo(function Sidebar() {
               (ws) =>
                 !ws.remote_connection_id &&
                 ws.status === "Archived" &&
-                (sidebarRepoFilter === "all" || ws.repository_id === sidebarRepoFilter)
+                (sidebarRepoFilter === "all" || sidebarRepoFilter.includes(ws.repository_id))
             );
           const hasHiddenSleeping =
             sidebarHideSleeping &&
             workspaces.some((ws) => !ws.remote_connection_id && ws.sleeping);
-          const repoFilterActive = sidebarRepoFilter !== "all";
+          const repoFilterActive = isRepoFilterActive(sidebarRepoFilter);
           const hasNoWorkspaces = !workspaces.some((ws) => !ws.remote_connection_id);
           const targetRepo = repoFilterActive
-            ? localRepos.find((r) => r.id === sidebarRepoFilter && r.path_valid)
+            ? localRepos.find((r) => sidebarRepoFilter.includes(r.id) && r.path_valid)
             : localRepos.find((r) => r.path_valid);
 
           let message: string;
@@ -854,16 +786,10 @@ export const Sidebar = memo(function Sidebar() {
           );
         })()}
 
-        {sidebarGroupBy === "repo" && repositories
-          .filter((r) => !r.remote_connection_id)
-          .filter((r) => sidebarRepoFilter === "all" || r.id === sidebarRepoFilter)
+        {sidebarGroupBy === "project" && sidebarView.displayedRepos
           .map((repo, repoIdx) => {
           const collapsed = repoCollapsed[repo.id];
-          const repoWorkspaces = orderRepoWorkspaces(
-            filteredWorkspaces.filter((ws) => ws.repository_id === repo.id),
-            scmSummary,
-            isManualWorkspaceOrder(manualWorkspaceOrderByRepo, repo.id),
-          );
+          const repoWorkspaces = sidebarView.groups[repoIdx]?.workspaces ?? [];
           const runningCount = repoWorkspaces.filter(
             (ws) => isAgentBusy(ws.agent_status)
           ).length;
@@ -1115,7 +1041,7 @@ export const Sidebar = memo(function Sidebar() {
             </div>
           );
         })}
-        {sidebarGroupBy === "repo" && draggedRepoId && dropTargetIdx === repositories.filter((r) => !r.remote_connection_id).length && (
+        {sidebarGroupBy === "project" && draggedRepoId && dropTargetIdx === repositories.filter((r) => !r.remote_connection_id).length && (
           <div className={styles.dropIndicator} />
         )}
 

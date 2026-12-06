@@ -1,32 +1,43 @@
 import type { ScmSummary } from "../types/plugin";
 import type { Workspace } from "../types/workspace";
+import type { SidebarRepoFilter } from "./sidebarView";
 
 export interface SidebarWorkspaceFilter {
   showArchived: boolean;
   /** Drop sleeping workspaces (filter-menu "Hide sleeping"). */
   hideSleeping: boolean;
-  /** Repo id or the literal `"all"` sentinel used by the sidebar dropdown. */
-  repoFilter: string;
+  /** `"all"`, or the ids of the projects picked in the view menu. */
+  repoFilter: SidebarRepoFilter;
+  /** Drop workspaces checked out on their repository's base branch
+   *  (filter-menu "Hide base branch"). */
+  hideBaseBranch: boolean;
+  /** Repository id → its `base_branch`. A null or missing base branch
+   *  never hides anything. */
+  baseBranchByRepo: ReadonlyMap<string, string | null>;
 }
 
 /**
  * The same visibility predicate the sidebar uses to derive its
  * `filteredWorkspaces` memo: drop remote rows, drop archived rows unless the
  * "show archived" toggle is on, drop sleeping rows when "hide sleeping" is
- * on, and drop rows from other repos when a repo
- * filter is active. Shared so the `Cmd+N` jump handler (which has to resolve
+ * on, drop rows on their repo's base branch when "hide base branch" is on,
+ * and drop rows from projects the project filter leaves out. Shared so the `Cmd+N` jump handler (which has to resolve
  * the Nth visible workspace from raw store state) can't accidentally drift
  * from what the user actually sees.
  */
 export function filterSidebarWorkspaces(
   workspaces: readonly Workspace[],
-  { showArchived, hideSleeping, repoFilter }: SidebarWorkspaceFilter,
+  { showArchived, hideSleeping, repoFilter, hideBaseBranch, baseBranchByRepo }: SidebarWorkspaceFilter,
 ): Workspace[] {
   return workspaces.filter((ws) => {
     if (ws.remote_connection_id) return false;
     if (!showArchived && ws.status === "Archived") return false;
     if (hideSleeping && ws.sleeping) return false;
-    if (repoFilter !== "all" && ws.repository_id !== repoFilter) return false;
+    if (repoFilter !== "all" && !repoFilter.includes(ws.repository_id)) return false;
+    if (hideBaseBranch) {
+      const base = baseBranchByRepo.get(ws.repository_id);
+      if (base && ws.branch_name === base) return false;
+    }
     return true;
   });
 }
@@ -100,4 +111,11 @@ export function computeStatusVisibleWorkspaces(
     out.push(...ws);
   }
   return out;
+}
+
+/** Repository id → `base_branch`, for `filterSidebarWorkspaces`. */
+export function baseBranchMap(
+  repositories: readonly { id: string; base_branch: string | null }[],
+): Map<string, string | null> {
+  return new Map(repositories.map((r) => [r.id, r.base_branch]));
 }

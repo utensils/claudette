@@ -111,6 +111,8 @@ describe("computeStatusVisibleWorkspaces", () => {
   });
 });
 
+const NO_BASE = { hideBaseBranch: false, baseBranchByRepo: new Map<string, string | null>() };
+
 describe("filterSidebarWorkspaces", () => {
   const local = workspace("local-active");
   const archived = workspace("local-archived", { status: "Archived" });
@@ -120,7 +122,7 @@ describe("filterSidebarWorkspaces", () => {
   it("drops remote rows unconditionally", () => {
     const out = filterSidebarWorkspaces(
       [local, remote],
-      { showArchived: true, hideSleeping: false, repoFilter: "all" },
+      { showArchived: true, hideSleeping: false, repoFilter: "all", ...NO_BASE },
     );
     expect(out.map((w) => w.id)).toEqual(["local-active"]);
   });
@@ -129,14 +131,14 @@ describe("filterSidebarWorkspaces", () => {
     expect(
       filterSidebarWorkspaces(
         [local, archived],
-        { showArchived: false, hideSleeping: false, repoFilter: "all" },
+        { showArchived: false, hideSleeping: false, repoFilter: "all", ...NO_BASE },
       ).map((w) => w.id),
     ).toEqual(["local-active"]);
 
     expect(
       filterSidebarWorkspaces(
         [local, archived],
-        { showArchived: true, hideSleeping: false, repoFilter: "all" },
+        { showArchived: true, hideSleeping: false, repoFilter: "all", ...NO_BASE },
       ).map((w) => w.id),
     ).toEqual(["local-active", "local-archived"]);
   });
@@ -146,14 +148,14 @@ describe("filterSidebarWorkspaces", () => {
     expect(
       filterSidebarWorkspaces(
         [local, sleeping],
-        { showArchived: false, hideSleeping: false, repoFilter: "all" },
+        { showArchived: false, hideSleeping: false, repoFilter: "all", ...NO_BASE },
       ).map((w) => w.id),
     ).toEqual(["local-active", "local-sleeping"]);
 
     expect(
       filterSidebarWorkspaces(
         [local, sleeping],
-        { showArchived: false, hideSleeping: true, repoFilter: "all" },
+        { showArchived: false, hideSleeping: true, repoFilter: "all", ...NO_BASE },
       ).map((w) => w.id),
     ).toEqual(["local-active"]);
   });
@@ -161,8 +163,35 @@ describe("filterSidebarWorkspaces", () => {
   it("scopes to a single repo when a repoFilter is set", () => {
     const out = filterSidebarWorkspaces(
       [local, otherRepo],
-      { showArchived: false, hideSleeping: false, repoFilter: "repo-2" },
+      { showArchived: false, hideSleeping: false, repoFilter: ["repo-2"], ...NO_BASE },
     );
     expect(out.map((w) => w.id)).toEqual(["other-repo"]);
+  });
+
+  it("keeps every picked project when several are selected", () => {
+    const third = workspace("third-repo", { repository_id: "repo-3" });
+    const out = filterSidebarWorkspaces(
+      [local, otherRepo, third],
+      { showArchived: false, hideSleeping: false, repoFilter: ["repo-1", "repo-3"], ...NO_BASE },
+    );
+    expect(out.map((w) => w.id)).toEqual(["local-active", "third-repo"]);
+  });
+
+  it("hides workspaces on their repo's base branch only when hideBaseBranch is on", () => {
+    const onMain = workspace("on-main", { branch_name: "main" });
+    const feature = workspace("feature", { branch_name: "feature/x" });
+    const noBase = workspace("no-base", { repository_id: "repo-2", branch_name: "main" });
+    const baseBranchByRepo = new Map<string, string | null>([
+      ["repo-1", "main"],
+      ["repo-2", null],
+    ]);
+    const base = { showArchived: false, hideSleeping: false, repoFilter: "all" as const, baseBranchByRepo };
+    expect(
+      filterSidebarWorkspaces([onMain, feature, noBase], { ...base, hideBaseBranch: false }).map((w) => w.id),
+    ).toEqual(["on-main", "feature", "no-base"]);
+    // repo-2 has no base branch configured, so its "main" stays.
+    expect(
+      filterSidebarWorkspaces([onMain, feature, noBase], { ...base, hideBaseBranch: true }).map((w) => w.id),
+    ).toEqual(["feature", "no-base"]);
   });
 });

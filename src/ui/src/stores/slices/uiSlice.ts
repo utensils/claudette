@@ -10,6 +10,11 @@ import type {
   DashboardGroupBy,
   DashboardStatusFilter,
 } from "../../components/dashboard/dashboardModel";
+import type {
+  SidebarGroupBy,
+  SidebarRepoFilter,
+  SidebarSortBy,
+} from "../../utils/sidebarView";
 
 export interface ClaudeAuthFailureState {
   messageId: string | null;
@@ -36,12 +41,21 @@ export interface UiSlice {
   terminalHeight: number;
   composerHeight: number;
   rightSidebarTabByWorkspace: Record<string, "files" | "changes" | "tasks">;
-  sidebarGroupBy: "status" | "repo";
-  sidebarRepoFilter: string; // repo ID or "all"
+  sidebarGroupBy: SidebarGroupBy;
+  /** Order inside each sidebar group. "manual" is the drag order. */
+  sidebarSortBy: SidebarSortBy;
+  /** "all", or the ids of the projects picked in the view menu. */
+  sidebarRepoFilter: SidebarRepoFilter;
   sidebarShowArchived: boolean;
   sidebarShowTurnCount: boolean;
+  /** Row display: the neutral PR tag on workspace rows. */
+  sidebarShowPrTag: boolean;
+  /** Row display: the branch line under the workspace name. */
+  sidebarShowBranch: boolean;
   /** Filter-menu toggle: drop sleeping workspaces from the sidebar. */
   sidebarHideSleeping: boolean;
+  /** Filter-menu toggle: drop workspaces on their repo's base branch. */
+  sidebarHideBaseBranch: boolean;
   manualWorkspaceOrderByRepo: Record<string, "manual">;
   repoCollapsed: Record<string, boolean>;
   statusGroupCollapsed: Record<string, boolean>;
@@ -55,11 +69,15 @@ export interface UiSlice {
   setRightSidebarWidth: (w: number) => void;
   setTerminalHeight: (h: number) => void;
   setComposerHeight: (h: number) => void;
-  setSidebarGroupBy: (g: "status" | "repo") => void;
-  setSidebarRepoFilter: (id: string) => void;
+  setSidebarGroupBy: (g: SidebarGroupBy) => void;
+  setSidebarSortBy: (s: SidebarSortBy) => void;
+  setSidebarRepoFilter: (filter: SidebarRepoFilter) => void;
   setSidebarShowArchived: (show: boolean) => void;
   setSidebarShowTurnCount: (show: boolean) => void;
+  setSidebarShowPrTag: (show: boolean) => void;
+  setSidebarShowBranch: (show: boolean) => void;
   setSidebarHideSleeping: (hide: boolean) => void;
+  setSidebarHideBaseBranch: (hide: boolean) => void;
   setManualWorkspaceOrderByRepo: (
     modes: Record<string, "manual">,
   ) => void;
@@ -216,11 +234,15 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   terminalHeight: 300,
   composerHeight: 52,
   rightSidebarTabByWorkspace: {},
-  sidebarGroupBy: "repo",
+  sidebarGroupBy: "project",
+  sidebarSortBy: "manual",
   sidebarRepoFilter: "all",
   sidebarShowArchived: false,
   sidebarShowTurnCount: false,
+  sidebarShowPrTag: true,
+  sidebarShowBranch: true,
   sidebarHideSleeping: false,
+  sidebarHideBaseBranch: false,
   manualWorkspaceOrderByRepo: {},
   repoCollapsed: {},
   statusGroupCollapsed: {},
@@ -237,10 +259,14 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   setTerminalHeight: (h) => set({ terminalHeight: h }),
   setComposerHeight: (h) => set({ composerHeight: h }),
   setSidebarGroupBy: (g) => set({ sidebarGroupBy: g }),
-  setSidebarRepoFilter: (id) => set({ sidebarRepoFilter: id }),
+  setSidebarSortBy: (sortBy) => set({ sidebarSortBy: sortBy }),
+  setSidebarRepoFilter: (filter) => set({ sidebarRepoFilter: filter }),
   setSidebarShowArchived: (show) => set({ sidebarShowArchived: show }),
   setSidebarShowTurnCount: (show) => set({ sidebarShowTurnCount: show }),
+  setSidebarShowPrTag: (show) => set({ sidebarShowPrTag: show }),
+  setSidebarShowBranch: (show) => set({ sidebarShowBranch: show }),
   setSidebarHideSleeping: (hide) => set({ sidebarHideSleeping: hide }),
+  setSidebarHideBaseBranch: (hide) => set({ sidebarHideBaseBranch: hide }),
   setManualWorkspaceOrderByRepo: (modes) =>
     set({ manualWorkspaceOrderByRepo: modes }),
   markWorkspaceOrderManual: (repoId) =>

@@ -146,10 +146,27 @@ describe("WorkspaceRow", () => {
       workspaceEnvironment: {},
       workspaceTerminalCommands: {},
       completedTurns: {},
+      sidebarShowPrTag: true,
+      sidebarShowBranch: true,
     });
   });
 
   afterEach(cleanupUi);
+
+  it("hides the PR tag and the branch line when row display turns them off", async () => {
+    useAppStore.setState({
+      scmSummary: { a: { hasPr: true, prState: "open", ciState: null, lastUpdated: 0 } },
+    });
+    const renders: Record<string, number> = {};
+    const { container } = await renderUi(<>{row("a", renders)}</>);
+    expect(container.querySelector("[data-pr-state]")).not.toBeNull();
+    expect(container.textContent).toContain("branch-a");
+
+    await actUi(() => useAppStore.setState({ sidebarShowPrTag: false, sidebarShowBranch: false }));
+    expect(container.querySelector("[data-pr-state]")).toBeNull();
+    expect(container.textContent).not.toContain("branch-a");
+    expect(container.textContent).toContain("ws-a");
+  });
 
   it("re-renders only the row whose workspace status changed", async () => {
     const renders: Record<string, number> = {};
