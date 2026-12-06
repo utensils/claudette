@@ -25,6 +25,7 @@
   "filter_hide_base_branch": "Basis-Branch ausblenden",
   "filter_show_base_branch": "Basis-Branch anzeigen",
   "filter_show_sleeping": "Schlafende anzeigen",
+  "sleeping_hidden_count": "{{count}} schlafende ausgeblendet",
   "turn_count_title": "{{count}} abgeschlossene Turns in der aktuellen Session",
   "turn_count_aria": "{{count}} abgeschlossene Turns",
   "clear_repo_filter": "Repo-Filter zurücksetzen",

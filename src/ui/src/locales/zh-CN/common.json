@@ -24,5 +24,6 @@
   "agent_status_plan": "计划已就绪",
   "agent_status_done": "已完成",
   "agent_status_stopped": "已停止",
-  "agent_status_idle": "空闲"
+  "agent_status_idle": "空闲",
+  "agent_status_sleeping": "休眠中"
 }

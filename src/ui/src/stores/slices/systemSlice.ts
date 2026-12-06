@@ -4,7 +4,11 @@ import {
   getWorkspaceMetricsBatch,
 } from "../../services/tauri";
 import type { SlashCommand } from "../../services/tauri";
-import type { ClaudeCodeUsage, UsageSnapshot } from "../../types/usage";
+import type {
+  AccountUsageProvider,
+  ClaudeCodeUsage,
+  UsageSnapshot,
+} from "../../types/usage";
 import type {
   AnalyticsMetrics,
   DashboardMetrics,
@@ -18,6 +22,13 @@ export interface SystemSlice {
   // needs the raw API shape (plan tier, extra usage).
   claudeCodeUsage: ClaudeCodeUsage | null;
   setClaudeCodeUsage: (usage: ClaudeCodeUsage | null) => void;
+
+  /** Last account-level reading per CLI-backed provider (Codex,
+   *  Antigravity), written whenever the Usage panel or the dashboard's
+   *  usage card reads one. `null` means the provider had nothing to
+   *  report. The sidebar footer meter reads this and never fetches. */
+  accountUsage: Partial<Record<AccountUsageProvider, UsageSnapshot | null>>;
+  setAccountUsage: (provider: AccountUsageProvider, snapshot: UsageSnapshot | null) => void;
 
   /** Per-session unified snapshots keyed by `chatSessionId`. Populated by
    *  `useSessionUsagePoller`. Drives the new multi-provider indicator +
@@ -80,6 +91,10 @@ export const createSystemSlice: StateCreator<
 > = (set) => ({
   claudeCodeUsage: null,
   setClaudeCodeUsage: (usage) => set({ claudeCodeUsage: usage }),
+
+  accountUsage: {},
+  setAccountUsage: (provider, snapshot) =>
+    set((state) => ({ accountUsage: { ...state.accountUsage, [provider]: snapshot } })),
 
   sessionUsage: {},
   setSessionUsage: (chatSessionId, snapshot) =>

@@ -25,6 +25,7 @@
   "filter_hide_base_branch": "隐藏基础分支",
   "filter_show_base_branch": "显示基础分支",
   "filter_show_sleeping": "显示休眠中的工作区",
+  "sleeping_hidden_count": "已隐藏 {{count}} 个休眠中的工作区",
   "turn_count_title": "当前会话已完成 {{count}} 个回合",
   "turn_count_aria": "已完成 {{count}} 个回合",
   "clear_repo_filter": "清除仓库筛选",

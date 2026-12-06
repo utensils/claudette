@@ -71,6 +71,7 @@ const KIND_FOR_STATE: Record<AgentStatusState, SessionStatusKind["kind"]> = {
   done: "unread",
   stopped: "stopped",
   idle: "idle",
+  sleeping: "idle",
 };
 
 // The same derivation as the sidebar row and dashboard card, so a stopped

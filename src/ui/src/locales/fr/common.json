@@ -351,5 +351,6 @@
   "agent_status_plan": "Plan prêt",
   "agent_status_done": "Terminé",
   "agent_status_stopped": "Arrêté",
-  "agent_status_idle": "Inactif"
+  "agent_status_idle": "Inactif",
+  "agent_status_sleeping": "En veille"
 }

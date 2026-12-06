@@ -87,12 +87,7 @@ header.header {
   text-decoration: none;
   white-space: nowrap;
 }
-.site-brand img {
-  width: 28px;
-  height: 28px;
-  image-rendering: pixelated;
-  flex: none;
-}
+/* Size comes from <SiteMascot width={32}>: 32px is the mascot's floor. */
 .site-brand .brand-word {
   font-family: var(--font-display);
   font-size: 20px;

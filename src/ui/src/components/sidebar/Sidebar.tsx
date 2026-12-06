@@ -37,9 +37,12 @@ import {
 } from "../../utils/workspaceOrdering";
 import {
   baseBranchMap,
+  countHiddenSleeping,
   filterSidebarWorkspaces,
   isOnBaseBranch,
+  type SidebarWorkspaceFilter,
 } from "../../utils/sidebarJumpTargets";
+import { HiddenSleepingLine } from "./HiddenSleepingLine";
 import {
   computeSidebarView,
   EMPTY_ACTIVITY,
@@ -248,16 +251,21 @@ export const Sidebar = memo(function Sidebar() {
     }
   }, [t]);
 
-  const filteredWorkspaces = useMemo(
-    () => filterSidebarWorkspaces(workspaces, {
+  const sidebarFilter = useMemo<SidebarWorkspaceFilter>(
+    () => ({
       showArchived: sidebarShowArchived,
       hideSleeping: sidebarHideSleeping,
       repoFilter: sidebarRepoFilter,
       hideBaseBranch: sidebarHideBaseBranch,
       baseBranchByRepo: baseBranchMap(repositories, defaultBranches),
     }),
-    [workspaces, repositories, defaultBranches, sidebarShowArchived, sidebarHideSleeping, sidebarRepoFilter, sidebarHideBaseBranch]
+    [repositories, defaultBranches, sidebarShowArchived, sidebarHideSleeping, sidebarRepoFilter, sidebarHideBaseBranch],
   );
+  const filteredWorkspaces = useMemo(
+    () => filterSidebarWorkspaces(workspaces, sidebarFilter),
+    [workspaces, sidebarFilter],
+  );
+  const showSleeping = useCallback(() => setSidebarHideSleeping(false), [setSidebarHideSleeping]);
 
   // The groups and rows the sidebar paints, top to bottom, after the view
   // menu's grouping and sort. The Cmd+N handler runs the same function
@@ -726,6 +734,12 @@ export const Sidebar = memo(function Sidebar() {
             </div>
           );
         })}
+        {sidebarGroupBy !== "project" && filteredWorkspaces.length > 0 && (
+          <HiddenSleepingLine
+            count={countHiddenSleeping(workspaces, sidebarFilter)}
+            onShow={showSleeping}
+          />
+        )}
 
         {sidebarGroupBy !== "project" && filteredWorkspaces.length === 0 && (() => {
           const localRepos = repositories.filter((r) => !r.remote_connection_id);
@@ -1071,6 +1085,12 @@ export const Sidebar = memo(function Sidebar() {
                     />
                   </div>
                 </div>
+              )}
+              {!collapsed && (
+                <HiddenSleepingLine
+                  count={countHiddenSleeping(workspaces, sidebarFilter, repo.id)}
+                  onShow={showSleeping}
+                />
               )}
             </div>
           );

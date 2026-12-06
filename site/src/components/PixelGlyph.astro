@@ -6,7 +6,7 @@
  * it with a word, never colour alone.
  */
 interface Props {
-  status: 'running' | 'ask' | 'plan' | 'done' | 'stopped' | 'idle';
+  status: 'running' | 'ask' | 'plan' | 'done' | 'stopped' | 'idle' | 'sleeping';
   large?: boolean;
 }
 const { status, large = false } = Astro.props;

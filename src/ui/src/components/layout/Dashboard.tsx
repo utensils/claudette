@@ -8,6 +8,7 @@ import { PanelToggles } from "../shared/PanelToggles";
 import { BoundedScrollPane } from "../shared/BoundedScrollPane";
 import { StatsStrip, AnalyticsSection } from "../metrics";
 import { WelcomeEmptyState } from "./WelcomeEmptyState";
+import { UsageLeftCard } from "../usage/UsageLeftCard";
 import { useCreateWorkspace } from "../../hooks/useCreateWorkspace";
 import { useScmProvider } from "../../hooks/useScmProvider";
 import { restoreWorkspace } from "../../services/tauri";
@@ -138,6 +139,7 @@ export function Dashboard() {
         ws.agent_status,
         attention.get(ws.id) ?? NO_FLAGS,
         unreadCompletions.has(ws.id),
+        ws.sleeping,
       ),
       lastUsed: lastUsedById.get(ws.id) ?? ws.created_at,
     }));
@@ -395,6 +397,7 @@ export function Dashboard() {
             {/* No button here: the welcome card below holds the primary. */}
             <DashboardHeader runningCount={0} needYouCount={0} />
             <StatsStrip range={range} loading={!metricsReady} />
+            <UsageLeftCard />
             <WelcomeEmptyState
               repositories={localRepositories}
               recentRepoIds={recentRepoIds}
@@ -432,6 +435,7 @@ export function Dashboard() {
             workspaceName={workspaceName}
             repoName={repoNameForWorkspace}
           />
+          <UsageLeftCard />
           <ActiveWorkspaces
             entries={entries}
             repoOrder={repoOrder}

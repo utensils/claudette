@@ -110,8 +110,9 @@ describe("ChatEmptyState", () => {
     expect(container.textContent).not.toContain(
       "Send a message to start a conversation",
     );
-    // Preparing isn't an agent running: no mascot, LoadingLabel carries it.
-    expect(container.querySelector("img[data-pose]")).toBeNull();
+    // The whole screen is a wait: the working mascot, with LoadingLabel
+    // carrying the words and the live region.
+    expect(container.querySelector("img[data-pose]")?.getAttribute("data-pose")).toBe("working");
   });
 
   it("includes the active env-provider stage when progress is available", async () => {

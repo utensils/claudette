@@ -351,5 +351,6 @@
   "agent_status_plan": "Plan ready",
   "agent_status_done": "Done",
   "agent_status_stopped": "Stopped",
-  "agent_status_idle": "Idle"
+  "agent_status_idle": "Idle",
+  "agent_status_sleeping": "Sleeping"
 }

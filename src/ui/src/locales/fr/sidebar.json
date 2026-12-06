@@ -25,6 +25,7 @@
   "filter_hide_base_branch": "Masquer la branche de base",
   "filter_show_base_branch": "Afficher la branche de base",
   "filter_show_sleeping": "Afficher les espaces en veille",
+  "sleeping_hidden_count": "{{count}} en veille masqués",
   "turn_count_title": "{{count}} tour(s) terminé(s) dans la session en cours",
   "turn_count_aria": "{{count}} tours terminés",
   "clear_repo_filter": "Effacer le filtre de dépôt",

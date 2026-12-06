@@ -25,6 +25,7 @@
   "filter_hide_base_branch": "Hide base branch",
   "filter_show_base_branch": "Show base branch",
   "filter_show_sleeping": "Show sleeping",
+  "sleeping_hidden_count": "{{count}} sleeping hidden",
   "turn_count_title": "{{count}} completed turn(s) in the current session",
   "turn_count_aria": "{{count}} completed turns",
   "clear_repo_filter": "Clear repo filter",

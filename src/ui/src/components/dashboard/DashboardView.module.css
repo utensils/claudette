@@ -378,6 +378,7 @@
 .stateDone { color: var(--badge-done); }
 .stateStopped { color: var(--status-stopped); }
 .stateIdle { color: var(--text-muted); }
+.stateSleeping { color: var(--text-dim); }
 
 .cardSub {
   display: flex;

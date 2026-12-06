@@ -8,6 +8,8 @@ import {
 } from "../../services/mcp";
 import type { McpServer } from "../../types/mcp";
 import { Modal } from "./Modal";
+import { ModalMascotState } from "./ModalMascotState";
+import { LoadingLabel } from "../ui";
 import shared from "./shared.module.css";
 import styles from "./McpSelectionModal.module.css";
 
@@ -120,7 +122,9 @@ export function McpSelectionModal() {
   if (loading) {
     return (
       <Modal title={t("mcp_servers_title")} onClose={closeModal}>
-        <div className={styles.loading}>{t("mcp_servers_detecting")}</div>
+        <ModalMascotState pose="working">
+          <LoadingLabel label={t("mcp_servers_detecting")} />
+        </ModalMascotState>
       </Modal>
     );
   }
@@ -128,9 +132,7 @@ export function McpSelectionModal() {
   if (servers.length === 0) {
     return (
       <Modal title={t("mcp_servers_title")} onClose={closeModal}>
-        <p className={styles.description}>
-          {t("mcp_servers_none_found")}
-        </p>
+        <ModalMascotState pose="idle">{t("mcp_servers_none_found")}</ModalMascotState>
         <div className={shared.actions}>
           <button className={shared.btn} onClick={closeModal}>
             {tCommon("close")}

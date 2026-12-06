@@ -6,9 +6,11 @@ import {
   bucketForWorkspace,
   isOnBaseBranch,
   computeStatusVisibleWorkspaces,
+  countHiddenSleeping,
   filterSidebarWorkspaces,
   STATUS_BUCKET_ORDER,
   statusBucketGroupKey,
+  type SidebarWorkspaceFilter,
 } from "./sidebarJumpTargets";
 
 function workspace(
@@ -218,5 +220,27 @@ describe("filterSidebarWorkspaces", () => {
     expect(isOnBaseBranch("release/1.0", "origin/release/1.0")).toBe(true);
     expect(isOnBaseBranch("origin", "origin/main")).toBe(false);
     expect(isOnBaseBranch("feature/main", "origin/main")).toBe(false);
+  });
+});
+
+describe("countHiddenSleeping", () => {
+  const awake = workspace("awake");
+  const asleep = workspace("asleep", { sleeping: true });
+  const asleepOther = workspace("asleep-other", { sleeping: true, repository_id: "repo-2" });
+  const asleepRemote = workspace("asleep-remote", { sleeping: true, remote_connection_id: "conn-1" });
+  const all = [awake, asleep, asleepOther, asleepRemote];
+  const hide: SidebarWorkspaceFilter = { showArchived: false, hideSleeping: true, repoFilter: "all", ...NO_BASE };
+
+  it("is zero while sleeping rows are shown", () => {
+    expect(countHiddenSleeping(all, { ...hide, hideSleeping: false })).toBe(0);
+  });
+
+  it("counts local sleeping rows the filter hides, never remote ones", () => {
+    expect(countHiddenSleeping(all, hide)).toBe(2);
+  });
+
+  it("counts one repo's group, and respects the repo filter", () => {
+    expect(countHiddenSleeping(all, hide, "repo-1")).toBe(1);
+    expect(countHiddenSleeping(all, { ...hide, repoFilter: ["repo-2"] })).toBe(1);
   });
 });

@@ -1,11 +1,10 @@
 ---
-import { Image } from 'astro:assets';
-import mascot from '../assets/hero-mascot.png';
+import SiteMascot from './SiteMascot.astro';
 ---
 
 <section class="cta" aria-labelledby="cta-title">
   <div class="cta-inner">
-    <Image src={mascot} alt="" width={192} height={192} format="webp" loading="lazy" class="cta-mascot" />
+    <SiteMascot greet="view" width={96} class="cta-mascot" />
     <h2 id="cta-title">Ready to meet your better half?</h2>
     <p>Open source, MIT licensed, runs entirely on your machine. No account, no telemetry, no cloud.</p>
     <div class="actions">

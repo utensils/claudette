@@ -7,9 +7,10 @@ import type { SessionAttentionKind } from "../../types/chat";
 import { agentStatusState, type AgentStatusState } from "../../utils/agentStatusState";
 import { subagentSessionKey } from "../../types/subagent";
 import { workspaceRowBadge } from "../sidebar/workspaceRowState";
+import { parseChatTimestamp } from "../../utils/parseChatTimestamp";
 
 /** Status filter chips, left to right. `review` = done + plan. */
-export const STATUS_FILTERS = ["all", "running", "needs-you", "review", "failed", "idle"] as const;
+export const STATUS_FILTERS = ["all", "running", "needs-you", "review", "failed", "idle", "sleeping"] as const;
 export type DashboardStatusFilter = (typeof STATUS_FILTERS)[number];
 export type DashboardStatusBucket = Exclude<DashboardStatusFilter, "all">;
 
@@ -24,6 +25,7 @@ export const STATUS_ORDER: readonly AgentStatusState[] = [
   "done",
   "stopped",
   "idle",
+  "sleeping",
 ];
 
 /** Which chip a card's glyph state counts under. */
@@ -40,6 +42,8 @@ export function statusBucket(state: AgentStatusState): DashboardStatusBucket {
       return "failed";
     case "idle":
       return "idle";
+    case "sleeping":
+      return "sleeping";
   }
 }
 
@@ -55,9 +59,11 @@ export function cardStatus(
   agentStatus: AgentStatus,
   flags: WorkspaceAttentionFlags,
   unreadCompletion: boolean,
+  sleeping = false,
 ): AgentStatusState {
   return agentStatusState({
     agentStatus,
+    sleeping,
     needsAttention: flags.question || flags.plan,
     attentionKind: flags.question ? "Ask" : flags.plan ? "Plan" : null,
     unreadCompletion,
@@ -209,6 +215,7 @@ export function statusFilterCounts(
     review: 0,
     failed: 0,
     idle: 0,
+    sleeping: 0,
   };
   for (const entry of entries) {
     if (!matchesQuery(entry, query)) continue;
@@ -313,6 +320,36 @@ export function groupEntries(
         summary: summarize(sorted),
       };
     });
+}
+
+/**
+ * Whether a group starts folded. The Sleeping status group does: nothing in
+ * it runs, so it waits at the bottom until asked for. For it, an entry in
+ * `collapsed` means the user opened it; for every other group it means the
+ * user folded it. Either way the header toggles the same key.
+ */
+export function isGroupOpen(
+  groupBy: DashboardGroupBy,
+  groupKey: string,
+  collapsed: Readonly<Record<string, true>>,
+): boolean {
+  const toggled = collapsed[`${groupBy}:${groupKey}`] === true;
+  const foldedByDefault = groupBy === "status" && groupKey === "sleeping";
+  return foldedByDefault ? toggled : !toggled;
+}
+
+/**
+ * Whole days since the least recently used entry was last used, for the
+ * Sleeping group's "oldest 31d". Null when no entry has a readable time.
+ */
+export function oldestAgeDays(entries: readonly DashboardEntry[], nowMs: number): number | null {
+  let oldest = Number.POSITIVE_INFINITY;
+  for (const entry of entries) {
+    const t = parseChatTimestamp(entry.lastUsed);
+    if (Number.isFinite(t) && t < oldest) oldest = t;
+  }
+  if (!Number.isFinite(oldest)) return null;
+  return Math.max(0, Math.floor((nowMs - oldest) / 86_400_000));
 }
 
 /** Sum of the known costs in a group; null when none are known. */

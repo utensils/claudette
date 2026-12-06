@@ -25,6 +25,7 @@
   "filter_hide_base_branch": "Ocultar rama base",
   "filter_show_base_branch": "Mostrar rama base",
   "filter_show_sleeping": "Mostrar suspendidos",
+  "sleeping_hidden_count": "{{count}} suspendidos ocultos",
   "turn_count_title": "{{count}} turno(s) completado(s) en la sesión actual",
   "turn_count_aria": "{{count}} turnos completados",
   "clear_repo_filter": "Limpiar filtro",
