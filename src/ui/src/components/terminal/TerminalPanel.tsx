@@ -431,6 +431,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
   const setActivePane = useAppStore((s) => s.setActivePane);
   const setPaneSizes = useAppStore((s) => s.setPaneSizes);
   const setPanePtyId = useAppStore((s) => s.setPanePtyId);
+  const detachPanePty = useAppStore((s) => s.detachPanePty);
   const setPaneSpawnError = useAppStore((s) => s.setPaneSpawnError);
   const terminalFontSize = useAppStore((s) => s.terminalFontSize);
   const selectedSessionId = useAppStore((s) =>
@@ -1276,7 +1277,10 @@ export const TerminalPanel = memo(function TerminalPanel() {
     for (const [wsId, wsTabs] of Object.entries(terminalTabs)) {
       const workspace = workspaces.find((w) => w.id === wsId);
       const worktreePath = workspace?.worktree_path;
-      if (!worktreePath) continue;
+      // A sleeping workspace needs no live terminals: leaving its leaves
+      // out closes their PTYs, and waking brings fresh shells back.
+      // Remote rows are skipped by the paired server, never here.
+      if (!worktreePath || (workspace?.sleeping && !workspace.remote_connection_id)) continue;
       for (const tab of wsTabs) {
         tabSpecs.push({ id: tab.id, workspaceId: wsId, worktreePath });
       }
@@ -1295,7 +1299,20 @@ export const TerminalPanel = memo(function TerminalPanel() {
     }
     const { toCreate, toDestroy } = diffLeaves(needed, snapshot);
 
-    for (const leafId of toDestroy) destroyInstance(leafId);
+    for (const leafId of toDestroy) {
+      // Sleep keeps the pane but closes its PTY: detach first so the
+      // resulting `pty-exit` doesn't close the pane and delete the tab.
+      const inst = instancesRef.current.get(leafId);
+      if (
+        inst &&
+        workspaces.some(
+          (w) => w.id === inst.workspaceId && w.sleeping && !w.remote_connection_id,
+        )
+      ) {
+        detachPanePty(inst.tabId, leafId);
+      }
+      destroyInstance(leafId);
+    }
     const freshLeafIds = new Set<string>();
     for (const spec of toCreate) {
       instancesRef.current.set(spec.leafId, createInstance(spec));
@@ -1407,6 +1424,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
     terminalPanelVisible,
     createInstance,
     destroyInstance,
+    detachPanePty,
   ]);
 
   useEffect(() => {

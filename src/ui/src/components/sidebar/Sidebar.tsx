@@ -24,6 +24,8 @@ import { resolveScmPrIcon } from "../shared/workspaceStatusIcon";
 import { RepoIcon } from "../shared/RepoIcon";
 import { WorkspaceEnvSpinner } from "./WorkspaceEnvSpinner";
 import { WorkspaceScmLinkIcon } from "./WorkspaceScmLinkIcon";
+import { WorkspaceSleepIcon } from "./WorkspaceSleepIcon";
+import { useWorkspaceSleep } from "./useWorkspaceSleep";
 import { HelpMenu } from "./HelpMenu";
 import { UsageFooterButton } from "./UsageFooterButton";
 import { UpdateBanner } from "../layout/UpdateBanner";
@@ -86,6 +88,8 @@ export const Sidebar = memo(function Sidebar() {
   const setSidebarRepoFilter = useAppStore((s) => s.setSidebarRepoFilter);
   const sidebarShowArchived = useAppStore((s) => s.sidebarShowArchived);
   const setSidebarShowArchived = useAppStore((s) => s.setSidebarShowArchived);
+  const sidebarHideSleeping = useAppStore((s) => s.sidebarHideSleeping);
+  const setSidebarHideSleeping = useAppStore((s) => s.setSidebarHideSleeping);
   const sidebarShowTurnCount = useAppStore((s) => s.sidebarShowTurnCount);
   const setSidebarShowTurnCount = useAppStore((s) => s.setSidebarShowTurnCount);
   const selectedSessionIdByWorkspaceId = useAppStore((s) => s.selectedSessionIdByWorkspaceId);
@@ -100,6 +104,7 @@ export const Sidebar = memo(function Sidebar() {
   const removeWorkspace = useAppStore((s) => s.removeWorkspace);
   const markWorkspaceAsUnread = useAppStore((s) => s.markWorkspaceAsUnread);
   const addToast = useAppStore((s) => s.addToast);
+  const workspaceSleep = useWorkspaceSleep();
   const unreadCompletions = useAppStore((s) => s.unreadCompletions);
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
   const setSessionsForWorkspace = useAppStore((s) => s.setSessionsForWorkspace);
@@ -261,9 +266,10 @@ export const Sidebar = memo(function Sidebar() {
   const filteredWorkspaces = useMemo(
     () => filterSidebarWorkspaces(workspaces, {
       showArchived: sidebarShowArchived,
+      hideSleeping: sidebarHideSleeping,
       repoFilter: sidebarRepoFilter,
     }),
-    [workspaces, sidebarShowArchived, sidebarRepoFilter]
+    [workspaces, sidebarShowArchived, sidebarHideSleeping, sidebarRepoFilter]
   );
 
   // Workspaces in the order the sidebar actually renders them. Repos default
@@ -427,7 +433,12 @@ export const Sidebar = memo(function Sidebar() {
     const ws = workspaces.find((w) => w.id === workspaceContextMenu.workspaceId);
     if (!ws) return [];
     return buildWorkspaceContextMenuItems(
-      { status: ws.status, worktreePath: ws.worktree_path, remote: false },
+      {
+        status: ws.status,
+        worktreePath: ws.worktree_path,
+        remote: false,
+        sleeping: ws.sleeping,
+      },
       workspaceContextMenuLabels(t),
       {
         rename: () => {
@@ -470,6 +481,8 @@ export const Sidebar = memo(function Sidebar() {
           await clipboardWriteText(claudeSessionId);
           addToast(t("context_copied_claude_session_id"));
         },
+        sleep: () => workspaceSleep.sleep(ws.id),
+        wake: () => workspaceSleep.wake(ws.id),
         archive: ws.status === "Active" ? () => handleArchive(ws.id) : undefined,
         restore: ws.status === "Archived" ? () => handleRestore(ws.id) : undefined,
         delete:
@@ -491,6 +504,7 @@ export const Sidebar = memo(function Sidebar() {
     setSessionsForWorkspace,
     t,
     workspaceContextMenu,
+    workspaceSleep,
     workspaces,
   ]);
 
@@ -685,6 +699,7 @@ export const Sidebar = memo(function Sidebar() {
               </span>
             );
           }
+          if (ws.sleeping) return <WorkspaceSleepIcon />;
           const prIcon = resolveScmPrIcon(scmSummary[ws.id]);
           if (prIcon) {
             return (
@@ -942,6 +957,14 @@ export const Sidebar = memo(function Sidebar() {
               <label className={`${styles.filterRow} ${styles.filterCheckboxRow}`}>
                 <input
                   type="checkbox"
+                  checked={sidebarHideSleeping}
+                  onChange={(e) => setSidebarHideSleeping(e.target.checked)}
+                />
+                <span className={styles.filterLabel}>{t("filter_hide_sleeping")}</span>
+              </label>
+              <label className={`${styles.filterRow} ${styles.filterCheckboxRow}`}>
+                <input
+                  type="checkbox"
                   checked={sidebarShowTurnCount}
                   onChange={(e) => setSidebarShowTurnCount(e.target.checked)}
                 />
@@ -1002,6 +1025,9 @@ export const Sidebar = memo(function Sidebar() {
                 ws.status === "Archived" &&
                 (sidebarRepoFilter === "all" || ws.repository_id === sidebarRepoFilter)
             );
+          const hasHiddenSleeping =
+            sidebarHideSleeping &&
+            workspaces.some((ws) => !ws.remote_connection_id && ws.sleeping);
           const repoFilterActive = sidebarRepoFilter !== "all";
           const hasNoWorkspaces = !workspaces.some((ws) => !ws.remote_connection_id);
           const targetRepo = repoFilterActive
@@ -1033,6 +1059,14 @@ export const Sidebar = memo(function Sidebar() {
                     onClick={() => setSidebarShowArchived(true)}
                   >
                     {t("filter_show_archived")}
+                  </button>
+                )}
+                {hasHiddenSleeping && (
+                  <button
+                    className={styles.emptyStateAction}
+                    onClick={() => setSidebarHideSleeping(false)}
+                  >
+                    {t("filter_show_sleeping")}
                   </button>
                 )}
                 {repoFilterActive && (

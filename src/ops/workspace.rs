@@ -265,6 +265,7 @@ async fn create_inner(
         // here only so the struct is valid mid-creation; the persisted
         // value comes from `validated_inputs`.
         input_values: None,
+        sleeping: false,
     };
 
     if let Err(e) = db.insert_workspace(&ws) {

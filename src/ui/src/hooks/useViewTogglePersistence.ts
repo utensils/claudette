@@ -52,6 +52,7 @@ export interface PersistedViewStateV1 {
   sidebarRepoFilter: string;
   sidebarShowArchived: boolean;
   sidebarShowTurnCount: boolean;
+  sidebarHideSleeping: boolean;
   selectedWorkspaceId: string | null;
   selectedSessionIdByWorkspaceId: Record<string, string>;
   repoCollapsed: Record<string, boolean>;
@@ -344,6 +345,8 @@ function parsePersistedViewState(raw: string | null): PersistedViewState | null 
       typeof parsed.sidebarShowArchived === "boolean" ? parsed.sidebarShowArchived : false,
     sidebarShowTurnCount:
       typeof parsed.sidebarShowTurnCount === "boolean" ? parsed.sidebarShowTurnCount : false,
+    sidebarHideSleeping:
+      typeof parsed.sidebarHideSleeping === "boolean" ? parsed.sidebarHideSleeping : false,
     selectedWorkspaceId:
       typeof parsed.selectedWorkspaceId === "string" || parsed.selectedWorkspaceId === null
         ? parsed.selectedWorkspaceId
@@ -459,6 +462,7 @@ export function buildPersistedViewState(state: AppState): PersistedViewStateV1 {
     sidebarRepoFilter: state.sidebarRepoFilter,
     sidebarShowArchived: state.sidebarShowArchived,
     sidebarShowTurnCount: state.sidebarShowTurnCount,
+    sidebarHideSleeping: state.sidebarHideSleeping,
     selectedWorkspaceId: state.selectedWorkspaceId,
     selectedSessionIdByWorkspaceId: state.selectedSessionIdByWorkspaceId,
     repoCollapsed: state.repoCollapsed,
@@ -608,6 +612,7 @@ export function applyPersistedViewState(
         : "all",
     sidebarShowArchived: persisted.sidebarShowArchived,
     sidebarShowTurnCount: persisted.sidebarShowTurnCount,
+    sidebarHideSleeping: persisted.sidebarHideSleeping,
     selectedWorkspaceId,
     selectedSessionIdByWorkspaceId: filteredRecord(
       persisted.selectedSessionIdByWorkspaceId,
