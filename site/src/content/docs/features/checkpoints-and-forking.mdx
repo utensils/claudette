@@ -81,7 +81,7 @@ The fork operation surfaces a few specific errors so the UI can react helpfully:
 
 ## Auto-archive interaction
 
-If you've enabled **Settings > Git > Auto-delete branch on archive**, archiving a fork only deletes its branch when the branch contains *only* checkpoint commits. If you've made manual commits on the fork, the branch stays so you don't lose work.
+If you've enabled **Settings > Git > Auto-delete branch on archive**, archiving a fork deletes its branch, including any commits you made on it, and the fork can't be restored afterwards.
 
 ## See also
 

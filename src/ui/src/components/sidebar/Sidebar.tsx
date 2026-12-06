@@ -43,6 +43,7 @@ import {
   type SidebarWorkspaceFilter,
 } from "../../utils/sidebarJumpTargets";
 import { HiddenSleepingLine } from "./HiddenSleepingLine";
+import { useArchiveDeletesBranch } from "./useArchiveDeletesBranch";
 import {
   computeSidebarView,
   EMPTY_ACTIVITY,
@@ -435,6 +436,7 @@ export const Sidebar = memo(function Sidebar() {
     setRenamingWsId(null);
   }, [updateWorkspace, addToast, t]);
 
+  const archiveDeletesBranch = useArchiveDeletesBranch(workspaceContextMenu !== null);
   const workspaceContextMenuItems = useMemo<ContextMenuItem[]>(() => {
     if (!workspaceContextMenu) return [];
     const ws = workspaces.find((w) => w.id === workspaceContextMenu.workspaceId);
@@ -445,6 +447,7 @@ export const Sidebar = memo(function Sidebar() {
         worktreePath: ws.worktree_path,
         remote: false,
         sleeping: ws.sleeping,
+        archiveDeletesBranch,
       },
       workspaceContextMenuLabels(t),
       {
@@ -489,18 +492,19 @@ export const Sidebar = memo(function Sidebar() {
         wake: () => workspaceSleep.wake(ws.id),
         archive: ws.status === "Active" ? () => handleArchive(ws.id) : undefined,
         restore: ws.status === "Archived" ? () => handleRestore(ws.id) : undefined,
-        delete:
-          ws.status === "Archived"
-            ? () =>
-                openModal("deleteWorkspace", {
-                  wsId: ws.id,
-                  wsName: ws.name,
-                })
-            : undefined,
+        // Archived rows and active rows both offer Delete; an active one
+        // asks the modal to show what deleting it would lose first.
+        delete: () =>
+          openModal("deleteWorkspace", {
+            wsId: ws.id,
+            wsName: ws.name,
+            checkLoss: ws.status === "Active" && ws.worktree_path !== null,
+          }),
       },
     );
   }, [
     addToast,
+    archiveDeletesBranch,
     handleArchive,
     handleRestore,
     markWorkspaceAsUnread,

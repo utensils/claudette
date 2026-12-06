@@ -64,6 +64,8 @@
   "context_mark_as_unread": "未読としてマーク",
   "context_sleep_workspace": "スリープ",
   "context_wake_workspace": "スリープ解除",
+  "context_archive_and_delete_branch": "アーカイブしてブランチを削除",
+  "context_delete_workspace": "削除…",
   "workspace_sleeping": "スリープ中",
   "sleep_workspace_failed": "ワークスペースをスリープできませんでした: {{error}}",
   "wake_workspace_failed": "ワークスペースのスリープを解除できませんでした: {{error}}",

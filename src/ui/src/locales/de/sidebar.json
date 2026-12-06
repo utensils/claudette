@@ -66,6 +66,8 @@
   "context_mark_as_unread": "Als ungelesen markieren",
   "context_sleep_workspace": "Schlafen legen",
   "context_wake_workspace": "Aufwecken",
+  "context_archive_and_delete_branch": "Archivieren und Branch löschen",
+  "context_delete_workspace": "Löschen…",
   "workspace_sleeping": "Schläft",
   "sleep_workspace_failed": "Workspace konnte nicht schlafen gelegt werden: {{error}}",
   "wake_workspace_failed": "Workspace konnte nicht aufgeweckt werden: {{error}}",
