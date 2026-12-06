@@ -6,6 +6,8 @@ import type { WorkspaceStatus } from "../../types/workspace";
 export interface WorkspaceContextMenuLabels {
   renameWorkspace: string;
   markAsUnread: string;
+  sleepWorkspace: string;
+  wakeWorkspace: string;
   openInFileManager: string;
   openInTerminal: string;
   copyWorkingDirectory: string;
@@ -19,11 +21,17 @@ export interface WorkspaceContextMenuTarget {
   status: WorkspaceStatus;
   worktreePath: string | null;
   remote: boolean;
+  /** Absent on rows from a paired server that predates sleep. */
+  sleeping?: boolean;
 }
 
 export interface WorkspaceContextMenuCallbacks {
   rename?: () => void;
   markAsUnread: () => void;
+  /** Sleep and wake are offered only when the caller wires them (local
+   *  workspaces), and only for an active workspace with a worktree. */
+  sleep?: () => void | Promise<void>;
+  wake?: () => void | Promise<void>;
   openInFileManager?: () => void | Promise<void>;
   openInTerminal?: () => void | Promise<void>;
   copyWorkingDirectory?: () => void | Promise<void>;
@@ -70,6 +78,7 @@ export function buildWorkspaceContextMenuItems(
       icon: <Icon name="mail" size={16} />,
       onSelect: callbacks.markAsUnread,
     },
+    ...sleepItems(target, labels, callbacks, hasWorktree),
     { type: "separator" },
     {
       label: labels.openInFileManager,
@@ -123,10 +132,41 @@ export function buildWorkspaceContextMenuItems(
   ];
 }
 
+function sleepItems(
+  target: WorkspaceContextMenuTarget,
+  labels: WorkspaceContextMenuLabels,
+  callbacks: WorkspaceContextMenuCallbacks,
+  hasWorktree: boolean,
+): ContextMenuItem[] {
+  if (target.status !== "Active" || !hasWorktree) return [];
+  if (target.sleeping) {
+    return callbacks.wake
+      ? [
+          {
+            label: labels.wakeWorkspace,
+            icon: <Icon name="wake" size={16} />,
+            onSelect: callbacks.wake,
+          },
+        ]
+      : [];
+  }
+  return callbacks.sleep
+    ? [
+        {
+          label: labels.sleepWorkspace,
+          icon: <Icon name="sleep" size={16} />,
+          onSelect: callbacks.sleep,
+        },
+      ]
+    : [];
+}
+
 export function workspaceContextMenuLabels(t: TFunction<"sidebar">): WorkspaceContextMenuLabels {
   return {
     renameWorkspace: t("context_rename_workspace"),
     markAsUnread: t("context_mark_as_unread"),
+    sleepWorkspace: t("context_sleep_workspace"),
+    wakeWorkspace: t("context_wake_workspace"),
     openInFileManager: t("context_open_in_file_manager"),
     openInTerminal: t("context_open_in_terminal"),
     copyWorkingDirectory: t("context_copy_working_directory"),

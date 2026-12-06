@@ -40,6 +40,8 @@ export interface UiSlice {
   sidebarRepoFilter: string; // repo ID or "all"
   sidebarShowArchived: boolean;
   sidebarShowTurnCount: boolean;
+  /** Filter-menu toggle: drop sleeping workspaces from the sidebar. */
+  sidebarHideSleeping: boolean;
   manualWorkspaceOrderByRepo: Record<string, "manual">;
   repoCollapsed: Record<string, boolean>;
   statusGroupCollapsed: Record<string, boolean>;
@@ -57,6 +59,7 @@ export interface UiSlice {
   setSidebarRepoFilter: (id: string) => void;
   setSidebarShowArchived: (show: boolean) => void;
   setSidebarShowTurnCount: (show: boolean) => void;
+  setSidebarHideSleeping: (hide: boolean) => void;
   setManualWorkspaceOrderByRepo: (
     modes: Record<string, "manual">,
   ) => void;
@@ -217,6 +220,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   sidebarRepoFilter: "all",
   sidebarShowArchived: false,
   sidebarShowTurnCount: false,
+  sidebarHideSleeping: false,
   manualWorkspaceOrderByRepo: {},
   repoCollapsed: {},
   statusGroupCollapsed: {},
@@ -236,6 +240,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   setSidebarRepoFilter: (id) => set({ sidebarRepoFilter: id }),
   setSidebarShowArchived: (show) => set({ sidebarShowArchived: show }),
   setSidebarShowTurnCount: (show) => set({ sidebarShowTurnCount: show }),
+  setSidebarHideSleeping: (hide) => set({ sidebarHideSleeping: hide }),
   setManualWorkspaceOrderByRepo: (modes) =>
     set({ manualWorkspaceOrderByRepo: modes }),
   markWorkspaceOrderManual: (repoId) =>

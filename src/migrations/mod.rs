@@ -314,4 +314,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261124135722_team_agent_tabs.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261204151154_workspace_sleeping",
+        sql: include_str!("20261204151154_workspace_sleeping.sql"),
+        legacy_version: None,
+    },
 ];

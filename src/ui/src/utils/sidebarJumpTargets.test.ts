@@ -120,7 +120,7 @@ describe("filterSidebarWorkspaces", () => {
   it("drops remote rows unconditionally", () => {
     const out = filterSidebarWorkspaces(
       [local, remote],
-      { showArchived: true, repoFilter: "all" },
+      { showArchived: true, hideSleeping: false, repoFilter: "all" },
     );
     expect(out.map((w) => w.id)).toEqual(["local-active"]);
   });
@@ -129,22 +129,39 @@ describe("filterSidebarWorkspaces", () => {
     expect(
       filterSidebarWorkspaces(
         [local, archived],
-        { showArchived: false, repoFilter: "all" },
+        { showArchived: false, hideSleeping: false, repoFilter: "all" },
       ).map((w) => w.id),
     ).toEqual(["local-active"]);
 
     expect(
       filterSidebarWorkspaces(
         [local, archived],
-        { showArchived: true, repoFilter: "all" },
+        { showArchived: true, hideSleeping: false, repoFilter: "all" },
       ).map((w) => w.id),
     ).toEqual(["local-active", "local-archived"]);
+  });
+
+  it("hides sleeping rows only when hideSleeping is on", () => {
+    const sleeping = workspace("local-sleeping", { sleeping: true });
+    expect(
+      filterSidebarWorkspaces(
+        [local, sleeping],
+        { showArchived: false, hideSleeping: false, repoFilter: "all" },
+      ).map((w) => w.id),
+    ).toEqual(["local-active", "local-sleeping"]);
+
+    expect(
+      filterSidebarWorkspaces(
+        [local, sleeping],
+        { showArchived: false, hideSleeping: true, repoFilter: "all" },
+      ).map((w) => w.id),
+    ).toEqual(["local-active"]);
   });
 
   it("scopes to a single repo when a repoFilter is set", () => {
     const out = filterSidebarWorkspaces(
       [local, otherRepo],
-      { showArchived: false, repoFilter: "repo-2" },
+      { showArchived: false, hideSleeping: false, repoFilter: "repo-2" },
     );
     expect(out.map((w) => w.id)).toEqual(["other-repo"]);
   });

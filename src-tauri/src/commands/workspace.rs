@@ -1964,6 +1964,7 @@ pub async fn import_worktrees(
             created_at: now_iso(),
             sort_order: 0,
             input_values: None,
+            sleeping: false,
         };
 
         created.push(ws);

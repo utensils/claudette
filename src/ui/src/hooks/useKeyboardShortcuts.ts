@@ -160,6 +160,7 @@ export function useKeyboardShortcuts() {
           // and the jump target can never disagree.
           const filtered = filterSidebarWorkspaces(currentState.workspaces, {
             showArchived: currentState.sidebarShowArchived,
+            hideSleeping: currentState.sidebarHideSleeping,
             repoFilter: currentState.sidebarRepoFilter,
           });
           const visible = computeStatusVisibleWorkspaces(

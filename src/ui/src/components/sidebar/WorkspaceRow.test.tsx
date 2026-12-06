@@ -250,6 +250,16 @@ describe("WorkspaceRow", () => {
     expect(tags[1].hasAttribute("data-failing")).toBe(false);
   });
 
+  it("shows the sleep glyph, not the idle agent glyph, for a sleeping workspace", async () => {
+    useAppStore.setState((s) => ({
+      workspaces: s.workspaces.map((w) => (w.id === "a" ? { ...w, sleeping: true } : w)),
+    }));
+    const renders: Record<string, number> = {};
+    const { container } = await renderUi(<>{row("a", renders)}</>);
+    expect(container.querySelector('[data-icon="sleep"]')).not.toBeNull();
+    expect(container.querySelector("[data-state]")).toBeNull();
+  });
+
   it("shows no PR tag on an archived workspace", async () => {
     useAppStore.setState((s) => ({
       workspaces: s.workspaces.map((w) => (w.id === "a" ? { ...w, status: "Archived" } : w)),

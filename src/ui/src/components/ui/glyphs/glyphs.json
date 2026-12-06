@@ -745,5 +745,17 @@
     "lucide": [
       "MessageSquarePlus"
     ]
+  },
+  "sleep": {
+    "svg": "<path d=\"M10 2L5 2L2 5L2 11L5 14L11 14L14 11L9 11L7 9L7 5Z\"/>",
+    "lucide": [
+      "Moon"
+    ]
+  },
+  "wake": {
+    "svg": "<path d=\"M7 5L9 5L11 7L11 9L9 11L7 11L5 9L5 7Z\"/><path d=\"M8 1v2 M8 13v2 M1 8h2 M13 8h2 M3 3l1.5 1.5 M13 3l-1.5 1.5 M3 13l1.5-1.5 M13 13l-1.5-1.5\"/>",
+    "lucide": [
+      "Sun"
+    ]
   }
 }

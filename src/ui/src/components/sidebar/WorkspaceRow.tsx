@@ -6,6 +6,7 @@ import { agentStatusState } from "../../utils/agentStatusState";
 import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
 import { formatElapsedCompact } from "../../utils/format";
 import { AgentStatus, Icon } from "../ui";
+import { WorkspaceSleepIcon } from "./WorkspaceSleepIcon";
 import { interruptPtyForeground } from "../../services/tauri";
 import { tooltipForBoundHotkey } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
@@ -201,6 +202,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             </span>
           );
         }
+        if (ws.sleeping) return <WorkspaceSleepIcon />;
         // The PR is a neutral tag on the right, so the agent glyph owns
         // this slot whether or not there is a PR. Stopped and errored agents read as stopped; anything else at
         // rest is idle.

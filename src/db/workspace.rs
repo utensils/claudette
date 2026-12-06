@@ -121,7 +121,7 @@ impl Database {
 
     pub fn list_workspaces(&self) -> Result<Vec<Workspace>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, repository_id, name, branch_name, worktree_path, status, status_line, created_at, sort_order, input_values
+            "SELECT id, repository_id, name, branch_name, worktree_path, status, status_line, created_at, sort_order, input_values, sleeping
              FROM workspaces ORDER BY repository_id, sort_order, created_at",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -165,9 +165,29 @@ impl Database {
                 created_at: row.get(7)?,
                 sort_order: row.get(8)?,
                 input_values,
+                sleeping: row.get::<_, i64>(10)? != 0,
             })
         })?;
         rows.collect()
+    }
+
+    /// Set or clear a workspace's sleep flag. Returns `true` when the
+    /// stored value actually changed, so callers can skip teardown and
+    /// change events for a no-op (waking an awake workspace on every
+    /// selection, for instance). Only `Active` rows can sleep: an archived
+    /// workspace already runs nothing, and leaving its flag untouched keeps
+    /// restore from bringing it back asleep.
+    pub fn set_workspace_sleeping(
+        &self,
+        workspace_id: &str,
+        sleeping: bool,
+    ) -> Result<bool, rusqlite::Error> {
+        let changed = self.conn.execute(
+            "UPDATE workspaces SET sleeping = ?1
+             WHERE id = ?2 AND status = 'active' AND sleeping != ?1",
+            params![sleeping as i64, workspace_id],
+        )?;
+        Ok(changed > 0)
     }
 
     /// Persist the values a workspace was created with for its repo's
@@ -263,7 +283,10 @@ impl Database {
         worktree_path: Option<&str>,
     ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
-            "UPDATE workspaces SET status = ?1, worktree_path = ?2 WHERE id = ?3",
+            // Any lifecycle transition clears the sleep flag: an archived
+            // workspace runs nothing anyway, and a restored one should come
+            // back awake rather than inheriting a sleep from before archive.
+            "UPDATE workspaces SET status = ?1, worktree_path = ?2, sleeping = 0 WHERE id = ?3",
             params![status.as_str(), worktree_path, id],
         )?;
         Ok(())
@@ -805,6 +828,42 @@ mod tests {
         assert_eq!(workspaces.len(), 2);
         assert_eq!(workspaces[0].name, "fix-bug");
         assert_eq!(workspaces[0].status, WorkspaceStatus::Active);
+    }
+
+    #[test]
+    fn test_workspace_sleeping_round_trips_and_reports_changes() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
+            .unwrap();
+        db.insert_workspace(&make_workspace("w1", "r1", "fix-bug"))
+            .unwrap();
+        assert!(!db.list_workspaces().unwrap()[0].sleeping);
+
+        assert!(db.set_workspace_sleeping("w1", true).unwrap());
+        assert!(db.list_workspaces().unwrap()[0].sleeping);
+        // A repeat is a no-op, so callers can skip teardown and events.
+        assert!(!db.set_workspace_sleeping("w1", true).unwrap());
+
+        assert!(db.set_workspace_sleeping("w1", false).unwrap());
+        assert!(!db.list_workspaces().unwrap()[0].sleeping);
+        assert!(!db.set_workspace_sleeping("w1", false).unwrap());
+        assert!(!db.set_workspace_sleeping("missing", true).unwrap());
+    }
+
+    #[test]
+    fn test_archive_clears_sleeping_and_archived_rows_cannot_sleep() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
+            .unwrap();
+        db.insert_workspace(&make_workspace("w1", "r1", "fix-bug"))
+            .unwrap();
+        db.set_workspace_sleeping("w1", true).unwrap();
+
+        db.update_workspace_status("w1", &WorkspaceStatus::Archived, None)
+            .unwrap();
+        assert!(!db.list_workspaces().unwrap()[0].sleeping);
+        assert!(!db.set_workspace_sleeping("w1", true).unwrap());
+        assert!(!db.list_workspaces().unwrap()[0].sleeping);
     }
 
     #[test]

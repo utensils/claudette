@@ -13,6 +13,7 @@
 //! invokes the GUI's own hook implementation over IPC.
 
 pub mod workspace;
+pub mod workspace_sleep;
 
 use std::fmt;
 
@@ -73,6 +74,9 @@ pub enum WorkspaceChangeKind {
     Restored,
     Deleted,
     Renamed,
+    /// The workspace was put to sleep or woken. The row's `sleeping` field
+    /// carries the new state.
+    SleepChanged,
 }
 
 /// Notification events that ops fire through [`OpsHooks::notification`].
