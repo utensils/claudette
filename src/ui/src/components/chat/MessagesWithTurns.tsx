@@ -792,8 +792,11 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
       })}
       {/* Turn activity groups that land after the last loaded message */}
       {renderTurns(globalOffset + messages.length)}
-      {renderStreamingTail(globalOffset + messages.length)}
+      {/* Live tools before the streaming text, the same order the finished
+          turn uses (tool group, then the message), so the group doesn't
+          jump from below the text to above it when streaming ends. */}
       {renderLiveToolActivity(globalOffset + messages.length)}
+      {renderStreamingTail(globalOffset + messages.length)}
       {liveTaskProgressNode}
     </>
   );

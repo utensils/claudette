@@ -983,3 +983,34 @@ describe("MessagesWithTurns workflow groups", () => {
     expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
   });
 });
+
+describe("MessagesWithTurns streaming tail order", () => {
+  it("keeps the live tool group above the streaming text, where the finished turn puts it", async () => {
+    // A turn ran a tool, then started streaming its reply. Once the turn
+    // completes, its tool group renders above the assistant message; the
+    // live layout must match or the group jumps from below the text to
+    // above it the moment streaming ends.
+    useAppStore.setState({
+      toolActivities: { [SESSION_ID]: [activity("Bash")] },
+    });
+    const container = await render(
+      <MessagesWithTurns
+        messages={[message("user-1", "User", "Run the query")]}
+        workspaceId={WORKSPACE_ID}
+        sessionId={SESSION_ID}
+        isRunning
+        searchQuery=""
+        toolDisplayMode="grouped"
+        streamingMessageNode={<div data-testid="streaming-text">The query returned</div>}
+      />,
+    );
+
+    const toolGroup = container.querySelector("[data-tool-group]");
+    const streaming = container.querySelector("[data-testid='streaming-text']");
+    expect(toolGroup).not.toBeNull();
+    expect(streaming).not.toBeNull();
+    expect(
+      toolGroup!.compareDocumentPosition(streaming!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+});
