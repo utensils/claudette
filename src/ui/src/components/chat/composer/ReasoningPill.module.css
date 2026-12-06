@@ -3,8 +3,8 @@
 }
 
 /* Split pill matching the shared ToggleChip look (components/ui):
- * hairline outline, selected wash with accent text when thinking is on,
- * caption type. */
+ * hairline outline, neutral wash with primary text when thinking is on
+ * (coral is reserved for Send and running state), caption type. */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -16,7 +16,7 @@
 }
 
 .pillActive {
-  background: var(--selected-bg);
+  background: var(--hover-bg);
   border-color: transparent;
 }
 
@@ -41,7 +41,7 @@
 }
 
 .pillActive .segment {
-  color: var(--accent-text);
+  color: var(--text-primary);
 }
 
 .segment:hover:not(:disabled) {
@@ -49,7 +49,7 @@
 }
 
 .pillActive .segment:hover:not(:disabled) {
-  color: var(--accent-text);
+  color: var(--text-primary);
   background: var(--hover-bg);
 }
 
@@ -180,12 +180,12 @@
 }
 
 .menuItemActive {
-  background: var(--selected-bg);
-  color: var(--accent-text);
+  background: var(--hover-bg);
+  color: var(--text-primary);
 }
 
 .menuItemActive:hover {
-  background: var(--selected-bg);
+  background: var(--hover-bg);
 }
 
 .menuIcon {

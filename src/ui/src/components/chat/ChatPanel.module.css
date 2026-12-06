@@ -1625,8 +1625,10 @@
   outline: none;
 }
 
+/* Neutral focus, like the app's other text inputs: coral is reserved for
+   running state and the one primary action (Send). */
 .inputArea:focus-within {
-  border-color: rgba(var(--accent-primary-rgb), 0.5);
+  border-color: var(--text-dim);
 }
 
 .inputAreaShell {
