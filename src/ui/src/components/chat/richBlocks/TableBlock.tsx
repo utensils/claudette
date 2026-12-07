@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { LoadingLabel } from "../../ui";
 import { RichBlockError, RichBlockFrame } from "./RichBlockFrame";
 import { formatNumber, formatSigned, withUnit } from "./format";
-import { cellTone, isNumericColumn, nextSort, sortRows, toCsv } from "./tableData";
+import { cellTone, isNumericColumn, nextSort, readCell, sortRows, toCsv } from "./tableData";
 import { useSourceRows } from "./useSourceRows";
 import type { CellValue, TableColumn, TableRow, TableSort, TableSpec } from "./types";
 import styles from "./TableBlock.module.css";
@@ -58,7 +58,7 @@ function Grid({ spec, rows, sort, onSort, numeric }: GridProps) {
           {rows.map((row, ri) => (
             <tr key={ri}>
               {spec.columns.map((col) => {
-                const value = row[col.key];
+                const value = readCell(row, col.key);
                 const isNum = numeric[col.key];
                 const right = (col.align ?? (isNum ? "right" : "left")) === "right";
                 const tone = cellTone(value, col.tone);
@@ -86,8 +86,11 @@ function Grid({ spec, rows, sort, onSort, numeric }: GridProps) {
 export function TableBlock({ spec, fallback }: { spec: TableSpec; fallback: ReactNode }) {
   const { t } = useTranslation("chat");
   const source = useSourceRows(spec);
-  const [sort, setSort] = useState<TableSort | undefined>(spec.sort);
+  const [userSort, setUserSort] = useState<TableSort | undefined>(undefined);
   const [showAll, setShowAll] = useState(false);
+
+  const sort =
+    userSort && spec.columns.some((c) => c.key === userSort.key) ? userSort : spec.sort;
 
   const allRows = useMemo(
     () => (source.status === "ready" ? source.rows : spec.rows ?? []),
@@ -164,7 +167,7 @@ export function TableBlock({ spec, fallback }: { spec: TableSpec; fallback: Reac
           rows={shown}
           sort={sort}
           numeric={numeric}
-          onSort={(key, isNum) => setSort((cur) => nextSort(cur, key, isNum))}
+          onSort={(key, isNum) => setUserSort(nextSort(sort, key, isNum))}
         />
       )}
     </RichBlockFrame>

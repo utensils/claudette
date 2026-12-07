@@ -13,6 +13,7 @@
 
 .plot svg {
   display: block;
+  max-width: 100%;
 }
 
 .focusTarget {
@@ -139,3 +140,15 @@
 .swatch_line1 { border-top: 2px dashed var(--text-faint); }
 .swatch_line2 { border-top: 2px dotted var(--data-base); }
 .swatchHighlight { background: var(--data-highlight); }
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

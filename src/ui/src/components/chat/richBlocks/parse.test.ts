@@ -126,10 +126,21 @@ describe("parseRichBlock: table", () => {
     });
   });
 
-  it("accepts a workspace-relative source", () => {
-    expect(specOf("table", { columns, source: "target/ci-timings.csv" })).toMatchObject({
+  it("accepts a workspace-relative source and trims surrounding spaces", () => {
+    expect(specOf("table", { columns, source: " target/ci-timings.csv " })).toMatchObject({
       source: "target/ci-timings.csv",
       rows: undefined,
+    });
+  });
+
+  it("handles columns named after Object.prototype properties without leaking", () => {
+    const protoCols = [{ key: "toString" }, { key: "constructor" }];
+    const spec = specOf("table", { columns: protoCols, rows: [{}, { toString: "ok" }] });
+    expect(spec).toMatchObject({
+      rows: [
+        { toString: null, constructor: null },
+        { toString: "ok", constructor: null },
+      ],
     });
   });
 
@@ -192,6 +203,7 @@ describe("sourcePathProblem", () => {
     ["a/../../b.csv", 'leaves the workspace ("..")'],
     ["a\\..\\b.csv", 'leaves the workspace ("..")'],
     ["file:///a.csv", "is a URL; use a path inside the workspace"],
+    ["a\0.csv", "contains an invalid character"],
     ["  ", "is empty"],
   ])("%s", (path, expected) => {
     expect(sourcePathProblem(path)).toBe(expected);
@@ -199,10 +211,14 @@ describe("sourcePathProblem", () => {
 });
 
 describe("chart geometry", () => {
-  it("builds a nice scale that includes zero", () => {
+  it("builds a nice scale that includes zero without float drift", () => {
     expect(niceScale([6.9, 8.7])).toEqual({ min: 0, max: 10, ticks: [0, 5, 10] });
     expect(niceScale([-3, 4]).ticks).toEqual([-5, 0, 5]);
     expect(niceScale([0, 0])).toMatchObject({ min: 0, max: 1 });
+    const dec = niceScale([-0.6, 0.2]);
+    expect(dec.ticks).toContain(0);
+    expect(dec.ticks.some((v) => Object.is(v, -0))).toBe(false);
+    expect(dec.ticks.every((v) => Math.abs(v) === 0 || Math.abs(v) >= 0.05)).toBe(true);
   });
 
   it("thins x labels from the end so the latest one always shows", () => {
@@ -265,7 +281,25 @@ describe("table data", () => {
       total: 1,
     });
     expect(() => rowsFromSource("a.csv", "foo,bar\n1,2", columns)).toThrow(/no column named/);
-    expect(rowsFromSource("a.csv", "test,p50\nx,1\ny,2", columns, true).rows).toEqual([{ test: "x", p50: 1 }]);
+    expect(rowsFromSource("a.csv", "test,p50\nx,1\ny,2", columns, true)).toEqual({
+      rows: [{ test: "x", p50: 1 }],
+      total: 1,
+    });
+    expect(rowsFromSource("bom.csv", "\uFEFFtest,p50\nx,1.5\n", columns)).toEqual({
+      rows: [{ test: "x", p50: 1.5 }],
+      total: 1,
+    });
+    expect(rowsFromSource("bom.json", '\uFEFF[{"test":"x","p50":2}]', columns)).toEqual({
+      rows: [{ test: "x", p50: 2 }],
+      total: 1,
+    });
+    expect(rowsFromSource("bracket.csv", "[tag],p50\n[a],1\n", [{ key: "[tag]", label: "[tag]" }, { key: "p50", label: "p50" }])).toEqual({
+      rows: [{ "[tag]": "[a]", p50: 1 }],
+      total: 1,
+    });
+    expect(rowsFromSource("overflow.csv", "test,p50\nbig,1e999\n", columns).rows).toEqual([
+      { test: "big", p50: "1e999" },
+    ]);
     expect(() => rowsFromSource("a.json", '[{"test":"x"', columns, true)).toThrow(/too large to read whole/);
     expect(() => rowsFromSource("a.json", "{}", columns)).toThrow(/JSON list/);
   });
@@ -280,8 +314,11 @@ describe("status states", () => {
     expect(statusGlyph("needs-you")).toBe("needs-you");
     expect(statusGlyph("skipped")).toBe("sleeping");
     expect(statusGlyph("whatever")).toBe("idle");
+    expect(statusGlyph("toString")).toBe("idle");
+    expect(statusGlyph("constructor")).toBe("idle");
     expect(canonicalStatus("passed")).toBe("done");
     expect(canonicalStatus("whatever")).toBeNull();
+    expect(canonicalStatus("toString")).toBeNull();
   });
 });
 
@@ -300,9 +337,14 @@ describe("copy text and formatting", () => {
     );
   });
 
-  it("formats numbers with real minus signs and units", () => {
+  it("formats numbers with real minus signs, small decimals and units", () => {
     expect(formatNumber(-1234.567)).toBe("−1,234.57");
+    expect(formatNumber(-0)).toBe("0");
+    expect(formatNumber(0.0025)).toBe("0.0025");
+    expect(formatNumber(-0.001)).toBe("−0.001");
     expect(formatSigned(0.4)).toBe("+0.4");
+    expect(formatSigned(0)).toBe("0");
+    expect(formatSigned(-0)).toBe("0");
     expect(withUnit("41.2", "s")).toBe("41.2s");
     expect(withUnit("8.7", "min")).toBe("8.7 min");
   });

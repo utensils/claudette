@@ -23,12 +23,14 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
   const { t } = useTranslation("chat");
   const { ref, width } = useElementWidth<HTMLDivElement>(560);
   const [active, setActive] = useState<number | null>(null);
-  const unit = spec.series[0].unit;
+  const firstUnit = spec.series[0].unit;
+  const axisUnit = spec.series.every((s) => s.unit === firstUnit) ? firstUnit : undefined;
   const n = spec.x.length;
+  const activeIndex = active !== null && active < n ? active : null;
 
   const geo = useMemo(() => {
     const scale = niceScale(spec.series.flatMap((s) => s.values));
-    const tickText = scale.ticks.map((v) => withUnit(formatNumber(v), unit));
+    const tickText = scale.ticks.map((v) => withUnit(formatNumber(v), axisUnit));
     const padLeft = Math.max(...tickText.map((s) => s.length)) * AXIS_CHAR_PX + 10;
     const plotW = Math.max(40, width - padLeft - PAD_RIGHT);
     const plotH = HEIGHT - PAD_TOP - PAD_BOTTOM;
@@ -37,7 +39,7 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
     const xCenter = (i: number) =>
       spec.type === "bar" || n === 1 ? padLeft + slotW * (i + 0.5) : padLeft + (i * plotW) / (n - 1);
     return { scale, tickText, padLeft, plotW, y, slotW, xCenter, labels: visibleLabelIndices(spec.x, plotW) };
-  }, [spec, width, n, unit]);
+  }, [spec, width, n, axisUnit]);
 
   const ariaLabel = [
     t(spec.type === "bar" ? "rich_block_chart_aria_bar" : "rich_block_chart_aria_line", {
@@ -49,7 +51,7 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
     spec.highlight
       ? t("rich_block_chart_aria_highlight", {
           x: spec.x[spec.highlight.index],
-          value: withUnit(formatNumber(spec.series[0].values[spec.highlight.index]), unit),
+          value: withUnit(formatNumber(spec.series[0].values[spec.highlight.index]), firstUnit),
         })
       : null,
   ]
@@ -58,7 +60,8 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
 
   const onPointerMove = (e: PointerEvent<SVGSVGElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
-    const offset = e.clientX - box.left - geo.padLeft;
+    const scaleX = box.width > 0 ? width / box.width : 1;
+    const offset = (e.clientX - box.left) * scaleX - geo.padLeft;
     if (offset < 0 || offset > geo.plotW) return setActive(null);
     setActive(slotAt(offset, geo.plotW, n, spec.type));
   };
@@ -66,7 +69,10 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
       e.preventDefault();
       const step = e.key === "ArrowRight" ? 1 : -1;
-      setActive((cur) => Math.min(n - 1, Math.max(0, (cur ?? (step > 0 ? -1 : n)) + step)));
+      setActive((cur) => {
+        const valid = cur !== null && cur < n ? cur : null;
+        return Math.min(n - 1, Math.max(0, (valid ?? (step > 0 ? -1 : n)) + step));
+      });
     } else if (e.key === "Escape") {
       setActive(null);
     }
@@ -117,9 +123,14 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
 
   let annotation: ReactNode = null;
   if (hl) {
-    const hx = geo.xCenter(hl.index);
-    const hy = geo.y(spec.series[0].values[hl.index]);
+    const hx =
+      spec.type === "bar" && spec.series.length > 1
+        ? geo.xCenter(hl.index) - groupW / 2 + barW / 2
+        : geo.xCenter(hl.index);
+    const hv = spec.series[0].values[hl.index];
+    const hy = geo.y(hv);
     const rightHalf = hx > geo.padLeft + geo.plotW / 2;
+    const labelY = hv < 0 ? Math.min(HEIGHT - PAD_BOTTOM - 2, hy + 12) : Math.max(11, hy - 6);
     annotation = (
       <>
         {spec.type === "line" && (
@@ -128,7 +139,7 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
         {hl.label && (
           <text
             x={rightHalf ? hx - 6 : hx + 6}
-            y={Math.max(11, hy - 6)}
+            y={labelY}
             textAnchor={rightHalf ? "end" : "start"}
             className={styles.annotation}
           >
@@ -139,7 +150,26 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
     );
   }
 
-  const tipLeft = active === null ? 0 : Math.min(Math.max(geo.xCenter(active), 70), width - 70);
+  const tipHalf = Math.min(70, width / 2);
+  const tipLeft =
+    activeIndex === null
+      ? 0
+      : Math.min(Math.max(geo.xCenter(activeIndex), tipHalf), width - tipHalf);
+  const liveSummary =
+    activeIndex === null
+      ? ""
+      : `${spec.x[activeIndex]}: ${spec.series
+          .map((s) => `${s.name} ${withUnit(formatNumber(s.values[activeIndex]), s.unit)}`)
+          .join(", ")}`;
+
+  const xLabelAnchor = (i: number): "start" | "middle" | "end" => {
+    if (n <= 1) return "middle";
+    const halfW = (spec.x[i].length * AXIS_CHAR_PX) / 2;
+    const cx = geo.xCenter(i);
+    if (i === n - 1 && (spec.type === "line" || cx + halfW > width - 2)) return "end";
+    if (i === 0 && (spec.type === "line" || cx - halfW < geo.padLeft - 2)) return "start";
+    return "middle";
+  };
 
   return (
     <RichBlockFrame
@@ -174,10 +204,10 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
                 </text>
               </g>
             ))}
-            {active !== null &&
+            {activeIndex !== null &&
               (spec.type === "bar" ? (
                 <rect
-                  x={geo.xCenter(active) - geo.slotW / 2}
+                  x={geo.xCenter(activeIndex) - geo.slotW / 2}
                   y={PAD_TOP}
                   width={geo.slotW}
                   height={HEIGHT - PAD_TOP - PAD_BOTTOM}
@@ -185,8 +215,8 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
                 />
               ) : (
                 <line
-                  x1={geo.xCenter(active)}
-                  x2={geo.xCenter(active)}
+                  x1={geo.xCenter(activeIndex)}
+                  x2={geo.xCenter(activeIndex)}
                   y1={PAD_TOP}
                   y2={HEIGHT - PAD_BOTTOM}
                   className={styles.hoverLine}
@@ -195,18 +225,27 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
             {marks}
             {annotation}
             {geo.labels.map((i) => (
-              <text key={i} x={geo.xCenter(i)} y={HEIGHT - 6} textAnchor="middle" className={styles.axis}>
+              <text
+                key={i}
+                x={geo.xCenter(i)}
+                y={HEIGHT - 6}
+                textAnchor={xLabelAnchor(i)}
+                className={styles.axis}
+              >
                 {spec.x[i]}
               </text>
             ))}
           </svg>
         </div>
-        {active !== null && (
+        <div className={styles.srOnly} aria-live="polite">
+          {liveSummary}
+        </div>
+        {activeIndex !== null && (
           <div className={styles.tooltip} style={{ left: tipLeft }} aria-hidden="true">
-            <div className={styles.tipX}>{spec.x[active]}</div>
+            <div className={styles.tipX}>{spec.x[activeIndex]}</div>
             {spec.series.map((s, si) => (
               <div key={si} className={styles.tipRow}>
-                <span className={styles.tipValue}>{withUnit(formatNumber(s.values[active]), s.unit)}</span>
+                <span className={styles.tipValue}>{withUnit(formatNumber(s.values[activeIndex]), s.unit)}</span>
                 <span className={styles.tipName}>{s.name}</span>
               </div>
             ))}

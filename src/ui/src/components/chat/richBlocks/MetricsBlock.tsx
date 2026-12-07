@@ -8,7 +8,7 @@ import styles from "./MetricsBlock.module.css";
 const SPARK_W = 56;
 const SPARK_H = 20;
 
-/** Bar sparkline: data-base bars, the last one data-highlight. */
+/** Bar sparkline: data-base bars, the last one a brighter neutral (never coral). */
 export function Sparkline({ values }: { values: number[] }) {
   const lo = Math.min(0, ...values);
   const hi = Math.max(0, ...values);
@@ -19,13 +19,14 @@ export function Sparkline({ values }: { values: number[] }) {
     <svg width={SPARK_W} height={SPARK_H} aria-hidden="true" className={styles.spark}>
       {values.map((v, i) => {
         const y = SPARK_H - ((v - lo) / span) * SPARK_H;
+        const h = Math.max(0.5, Math.abs(zero - y));
         return (
           <rect
             key={i}
             x={i * bw + 0.5}
-            y={Math.min(y, zero)}
+            y={Math.min(Math.min(y, zero), SPARK_H - h)}
             width={Math.max(0.5, bw - 1.5)}
-            height={Math.max(0.5, Math.abs(zero - y))}
+            height={h}
             className={i === values.length - 1 ? styles.sparkLast : styles.sparkBar}
           />
         );

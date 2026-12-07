@@ -6,10 +6,14 @@ import type { CellValue, TableColumn, TableRow, TableSort } from "./types";
 /** Most rows a `source` file may feed one table. */
 export const SOURCE_ROW_LIMIT = 5000;
 
+export function readCell(row: TableRow, key: string): CellValue {
+  return Object.prototype.hasOwnProperty.call(row, key) ? row[key] : null;
+}
+
 export function isNumericColumn(rows: TableRow[], key: string): boolean {
   let seen = false;
   for (const row of rows) {
-    const v = row[key];
+    const v = readCell(row, key);
     if (v === null || v === undefined) continue;
     if (typeof v !== "number") return false;
     seen = true;
@@ -29,8 +33,8 @@ export function sortRows(rows: TableRow[], sort: TableSort | undefined): TableRo
   return rows
     .map((row, i) => ({ row, i }))
     .sort((x, y) => {
-      const a = x.row[sort.key];
-      const b = y.row[sort.key];
+      const a = readCell(x.row, sort.key);
+      const b = readCell(y.row, sort.key);
       const aEmpty = a === null || a === undefined || a === "";
       const bEmpty = b === null || b === undefined || b === "";
       if (aEmpty || bEmpty) return aEmpty === bEmpty ? x.i - y.i : aEmpty ? 1 : -1;
@@ -53,7 +57,7 @@ function csvField(value: CellValue): string {
 
 export function toCsv(columns: TableColumn[], rows: TableRow[]): string {
   const header = columns.map((c) => csvField(c.unit ? `${c.label} (${c.unit})` : c.label));
-  const body = rows.map((row) => columns.map((c) => csvField(row[c.key])).join(","));
+  const body = rows.map((row) => columns.map((c) => csvField(readCell(row, c.key))).join(","));
   return [header.join(","), ...body].join("\n");
 }
 
@@ -69,7 +73,11 @@ const NUMERIC_TEXT = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i;
 function coerce(text: string): CellValue {
   const trimmed = text.trim();
   if (trimmed === "") return null;
-  return NUMERIC_TEXT.test(trimmed) ? Number(trimmed) : text;
+  if (NUMERIC_TEXT.test(trimmed)) {
+    const n = Number(trimmed);
+    if (Number.isFinite(n)) return n;
+  }
+  return text;
 }
 
 export interface SourceRows {
@@ -89,14 +97,15 @@ export function rowsFromSource(
   columns: TableColumn[],
   fileTruncated = false,
 ): SourceRows {
-  const trimmed = text.trimStart();
-  if (/\.json$/i.test(path) || trimmed.startsWith("[")) {
+  const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const trimmed = clean.trimStart();
+  if (/\.json$/i.test(path) || (!/\.csv$/i.test(path) && trimmed.startsWith("["))) {
     if (fileTruncated) {
       throw new SpecError(`${path} is too large to read whole; use a CSV file for big tables`);
     }
     let data: unknown;
     try {
-      data = JSON.parse(text);
+      data = JSON.parse(clean);
     } catch (e) {
       throw new SpecError(`${path} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -104,7 +113,7 @@ export function rowsFromSource(
     const kept = data.slice(0, SOURCE_ROW_LIMIT);
     return { rows: parseRows(kept, path, columns, SOURCE_ROW_LIMIT), total: data.length };
   }
-  const grid = parseCsv(text, SOURCE_ROW_LIMIT + 1);
+  const grid = parseCsv(clean, SOURCE_ROW_LIMIT + 1);
   if (grid.length === 0) return { rows: [], total: 0 };
   const header = grid[0].map((h) => h.trim());
   const indexFor = (col: TableColumn) => {
@@ -116,14 +125,29 @@ export function rowsFromSource(
     throw new SpecError(`${path} has no column named ${missing.map((k) => `"${k}"`).join(", ")}`);
   }
   // A cut-short file ends mid-row: drop the last, possibly partial, row.
-  const dataRows = fileTruncated && grid.length <= SOURCE_ROW_LIMIT ? grid.slice(1, -1) : grid.slice(1);
+  const droppedPartial = fileTruncated && grid.length <= SOURCE_ROW_LIMIT;
+  const dataRows = droppedPartial ? grid.slice(1, -1) : grid.slice(1);
   const rows = dataRows.map((cells) => {
     const row: TableRow = {};
     for (const col of columns) {
       const i = indexFor(col);
-      row[col.key] = i >= 0 ? coerce(cells[i] ?? "") : null;
+      const val = i >= 0 ? coerce(cells[i] ?? "") : null;
+      if (col.key === "__proto__") {
+        Object.defineProperty(row, col.key, {
+          value: val,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      } else {
+        row[col.key] = val;
+      }
     }
     return row;
   });
-  return { rows, total: Math.max(rows.length, countCsvRows(text) - 1) };
+  // When the file was cut short before hitting SOURCE_ROW_LIMIT, the dropped
+  // trailing line is a partial row and we don't know the file's true total;
+  // leave `total === rows.length` so only the truncation note shows.
+  const total = droppedPartial ? rows.length : Math.max(rows.length, countCsvRows(clean) - 1);
+  return { rows, total };
 }

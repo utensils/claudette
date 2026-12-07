@@ -7,6 +7,7 @@
 export function sourcePathProblem(path: string): string | null {
   const trimmed = path.trim();
   if (trimmed === "") return "is empty";
+  if (trimmed.includes("\0")) return "contains an invalid character";
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) || /^(?:data|file|mailto):/i.test(trimmed)) {
     return "is a URL; use a path inside the workspace";
   }

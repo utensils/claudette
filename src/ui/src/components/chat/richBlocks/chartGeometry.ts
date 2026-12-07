@@ -22,9 +22,14 @@ export function niceScale(values: number[], tickCount = 3): Scale {
   const step = niceStep((hi - lo) / Math.max(1, tickCount - 1));
   lo = Math.floor(lo / step) * step;
   hi = Math.ceil(hi / step) * step;
+  const steps = Math.round((hi - lo) / step);
   const ticks: number[] = [];
-  // Round each tick so float steps (0.1 + 0.2) don't leak into labels.
-  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Number(v.toPrecision(12)));
+  // Step by integer index and snap near-zero float drift back to 0 so
+  // decimal steps (0.1, 0.2) never produce 5.55e-17 or -0 tick labels.
+  for (let k = 0; k <= steps; k++) {
+    const raw = lo + k * step;
+    ticks.push(Math.abs(raw) < step * 1e-9 ? 0 : Number(raw.toPrecision(12)));
+  }
   return { min: lo, max: hi, ticks };
 }
 

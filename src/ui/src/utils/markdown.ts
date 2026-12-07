@@ -547,9 +547,9 @@ export const MARKDOWN_COMPONENTS: Components = {
         React.isValidElement(c) &&
         typeof (c.props as { className?: string }).className === "string",
     );
-    const fenceLang = codeChild?.props.className?.match(
-      /(?:^|\s)language-([^\s]+)/,
-    )?.[1];
+    const fenceLang = codeChild?.props.className
+      ?.match(/(?:^|\s)language-([^\s]+)/)?.[1]
+      ?.toLowerCase();
     if (codeChild && fenceLang === "mermaid") {
       return createElement(MermaidBlock, {
         source: extractText(codeChild.props.children).replace(/\n+$/, ""),

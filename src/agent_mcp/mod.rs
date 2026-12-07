@@ -163,7 +163,7 @@ genuinely need input — do not call them to narrate progress.";
 pub const RICH_BLOCKS_NUDGE: &str = r#"Data blocks: when an answer centres on numbers you MAY draw them in a fenced block tagged `metrics`, `chart`, `table` or `status` holding JSON; chat renders it as UI. Prose stays the answer: put a sentence before each block saying what it shows. At most one block unless the user asked for a report; never for non-data content. `series` and `values` hold JSON numbers, not formatted strings.
 - metrics: array of 1-4 {"label","value","delta"?,"tone"?:"better"|"worse"|"neutral","series"?:[numbers]}
 - chart: {"type":"bar"|"line","title"?,"x":[...],"series":[{"name","values":[numbers],"unit"?}] (max 3),"highlight"?:{"x","label"?}}; the title states the finding.
-- table: {"caption"?,"columns":[{"key","label","unit"?,"mono"?,"tone"?:"higher-is-better"|"lower-is-better"}],"rows":[{...}] or "source":"workspace-relative .csv/.json path (never a URL)","sort"?:{"key","dir":"asc"|"desc"},"limit"?}; prefer "source" past ~30 rows.
+- table: {"caption"?,"columns":[{"key","label","unit"?,"mono"?,"tone"?:"higher-is-better"|"lower-is-better" (delta cols only)}],"rows":[{...}] or "source":"workspace-relative .csv/.json path (never a URL)","sort"?:{"key","dir":"asc"|"desc"},"limit"?}; prefer "source" past ~30 rows.
 - status: {"items":[{"name","state":"done"|"failed"|"running"|"queued","meta"?}]}"#;
 
 /// Build the combined system-prompt nudge for the Claudette MCP tools.

@@ -47,7 +47,7 @@ const GLYPH: Record<StatusCanon, AgentStatusState> = {
 
 /** The canonical state, or null for a state we don't know (drawn idle). */
 export function canonicalStatus(state: string): StatusCanon | null {
-  return ALIASES[state] ?? null;
+  return Object.prototype.hasOwnProperty.call(ALIASES, state) ? ALIASES[state] : null;
 }
 
 export function statusGlyph(state: string): AgentStatusState {

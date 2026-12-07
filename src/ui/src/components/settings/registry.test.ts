@@ -235,6 +235,7 @@ describe("registry defaults match the sections", () => {
     expect(String(store().terminalFontSize)).toBe(defaultOf("terminal_font_size"));
     expect(store().toolDisplayMode).toBe(defaultOf("tool_display_mode"));
     expect(String(store().extendedToolCallOutput)).toBe(defaultOf("extended_tool_call_output"));
+    expect(String(store().richBlocksEnabled)).toBe(defaultOf("rich_blocks_enabled"));
     expect(String(store().showSidebarRunningCommands)).toBe(
       defaultOf("show_sidebar_running_commands"),
     );

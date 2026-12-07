@@ -115,7 +115,7 @@ When an answer is mostly numbers, an agent can show them as data instead of pros
 ```
 ````
 
-**Table**: columns with optional units, monospace cells and a tone (`higher-is-better` or `lower-is-better`), plus an optional `sort` and `limit`.
+**Table**: columns with optional units, monospace cells and a tone for signed change columns (`higher-is-better` or `lower-is-better`), plus an optional `sort` and `limit`.
 
 ````md
 ```table
@@ -123,9 +123,13 @@ When an answer is mostly numbers, an agent can show them as data instead of pros
   "caption": "Slowest endpoints",
   "columns": [
     { "key": "route", "label": "Route", "mono": true },
-    { "key": "p95", "label": "p95", "unit": "ms", "tone": "lower-is-better" }
+    { "key": "p95", "label": "p95", "unit": "ms" },
+    { "key": "delta", "label": "Change", "unit": "ms", "tone": "lower-is-better" }
   ],
-  "rows": [{ "route": "/search", "p95": 412 }, { "route": "/export", "p95": 388 }],
+  "rows": [
+    { "route": "/search", "p95": 412, "delta": 48 },
+    { "route": "/export", "p95": 388, "delta": -22 }
+  ],
   "sort": { "key": "p95", "dir": "desc" }
 }
 ```

@@ -28,6 +28,7 @@ vi.mock("../MermaidBlock", () => ({
 import "../../../i18n";
 import { RichBlock } from "./RichBlock";
 import { StreamingContext } from "../StreamingContext";
+import { HighlightedMessageMarkdown } from "../HighlightedMessageMarkdown";
 import { MessageMarkdown } from "../MessageMarkdown";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { RichBlockKind } from "./types";
@@ -114,6 +115,17 @@ describe("RichBlock: blocks", () => {
     expect(c.querySelectorAll("svg[width='56'] rect")).toHaveLength(3);
   });
 
+  it("keeps zero-value sparkline bars inside the SVG viewport", async () => {
+    const c = await render(block("metrics", [{ label: "Errors", value: 0, series: [0, 5, 0] }]));
+    const rects = Array.from(c.querySelectorAll("svg[width='56'] rect"));
+    expect(rects).toHaveLength(3);
+    for (const r of rects) {
+      const y = Number(r.getAttribute("y"));
+      const h = Number(r.getAttribute("height"));
+      expect(y + h).toBeLessThanOrEqual(20);
+    }
+  });
+
   it("draws a chart with its title, an accessible summary and the legend", async () => {
     const c = await render(
       block("chart", {
@@ -132,7 +144,7 @@ describe("RichBlock: blocks", () => {
     expect(c.querySelector("figcaption")?.textContent).toContain("Median run");
   });
 
-  it("shows a tooltip with exact values on keyboard focus", async () => {
+  it("shows a tooltip and live summary with exact values on keyboard focus", async () => {
     const c = await render(
       block("chart", { type: "line", x: ["a", "b"], series: [{ name: "p95", values: [1.25, 2], unit: "s" }] }),
     );
@@ -141,6 +153,28 @@ describe("RichBlock: blocks", () => {
       img.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     });
     expect(c.textContent).toContain("1.25s");
+    expect(c.querySelector("div[aria-live='polite']")?.textContent).toContain("a: p95 1.25s");
+  });
+
+  it("anchors line chart edge x-labels inward and omits y-axis unit when series units differ", async () => {
+    const c = await render(
+      block("chart", {
+        type: "line",
+        x: ["Nov 10", "Nov 11", "Nov 12"],
+        series: [
+          { name: "Latency", values: [100, 120, 140], unit: "ms" },
+          { name: "Error rate", values: [1, 2, 3], unit: "%" },
+        ],
+      }),
+    );
+    const texts = Array.from(c.querySelectorAll("svg text"));
+    const firstX = texts.find((t) => t.textContent === "Nov 10");
+    const lastX = texts.find((t) => t.textContent === "Nov 12");
+    expect(firstX?.getAttribute("text-anchor")).toBe("start");
+    expect(lastX?.getAttribute("text-anchor")).toBe("end");
+    // Y-axis ticks should not claim "ms" when series have mixed units.
+    const yTicks = texts.filter((t) => t.getAttribute("text-anchor") === "end" && t !== lastX);
+    expect(yTicks.some((t) => t.textContent?.includes("ms"))).toBe(false);
   });
 
   it("draws status rows with AgentStatus glyphs", async () => {
@@ -218,6 +252,7 @@ describe("RichBlock: table", () => {
     expect(c.textContent).toContain("x");
     expect(c.textContent).toContain("9s");
     expect(c.textContent).toContain("too large to read whole");
+    expect(c.textContent).not.toContain("Showing the first");
     // The cut-short last row is dropped rather than shown half-read.
     expect(c.textContent).not.toContain("zeta");
   });
@@ -270,10 +305,18 @@ describe("RichBlock: streaming and errors", () => {
 });
 
 describe("markdown routing", () => {
-  it("routes rich fences to RichBlock", async () => {
-    const c = await render(<MessageMarkdown content={fence("status", { items: [{ name: "lint", state: "done" }] })} />);
+  it("routes rich fences to RichBlock regardless of fence tag case", async () => {
+    const c = await render(<MessageMarkdown content={fence("Status", { items: [{ name: "lint", state: "done" }] })} />);
     expect(c.querySelector("figure[data-rich-block='status']")).toBeTruthy();
     expect(c.querySelector("pre")).toBeNull();
+  });
+
+  it("skips rich blocks during in-chat search highlighting", async () => {
+    const md = `Lint passed\n\n\`\`\`status\n${JSON.stringify({ items: [{ name: "lint", state: "done" }] })}\n\`\`\`\n`;
+    const c = await render(<HighlightedMessageMarkdown content={md} query="lint" />);
+    const marks = c.querySelectorAll("mark.cc-search-match");
+    expect(marks).toHaveLength(1);
+    expect(c.querySelector("figure[data-rich-block='status'] mark.cc-search-match")).toBeNull();
   });
 
   it("keeps mermaid fences on MermaidBlock", async () => {

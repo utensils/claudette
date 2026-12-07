@@ -145,7 +145,20 @@ export function parseRows(value: unknown, path: string, columns: TableColumn[], 
     const p = join(path, i);
     const r = obj(raw, p);
     const row: TableRow = {};
-    for (const col of columns) row[col.key] = cell(r[col.key], join(p, col.key));
+    for (const col of columns) {
+      const rawCell = Object.prototype.hasOwnProperty.call(r, col.key) ? r[col.key] : undefined;
+      const parsedCell = cell(rawCell, join(p, col.key));
+      if (col.key === "__proto__") {
+        Object.defineProperty(row, col.key, {
+          value: parsedCell,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      } else {
+        row[col.key] = parsedCell;
+      }
+    }
     return row;
   });
 }
@@ -173,7 +186,7 @@ export function parseTable(data: unknown): TableSpec {
   if (hasRows && hasSource) throw new SpecError("give rows or source, not both");
   let source: string | undefined;
   if (hasSource) {
-    source = str(o.source, "source");
+    source = str(o.source, "source").trim();
     const problem = sourcePathProblem(source);
     if (problem) throw new SpecError(`source ${problem}`);
   }
