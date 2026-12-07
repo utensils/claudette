@@ -4,6 +4,7 @@ mod args;
 pub mod background;
 mod binary;
 pub mod codex_app_server;
+pub mod detached_turn;
 mod environment;
 pub mod harness;
 pub mod history_seeder;
