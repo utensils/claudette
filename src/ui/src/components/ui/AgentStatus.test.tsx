@@ -30,7 +30,7 @@ describe("AgentStatus", () => {
     expect(litPattern("plan")).toBe("#.##.##.#"); // two bars
     expect(litPattern("done")).toBe("..##.#.#."); // check
     expect(litPattern("stopped")).toBe("#.#.#.#.#"); // X
-    expect(litPattern("idle")).toBe("####.####"); // ring
+    expect(litPattern("idle")).toBe("....#...."); // centre pixel
     expect(litPattern("sleeping")).toBe("##.#..##."); // crescent
     expect(RING_ORDER).toEqual([0, 1, 2, 5, 8, 7, 6, 3]);
   });

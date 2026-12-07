@@ -37,7 +37,7 @@ export const GLYPH_CELLS: Record<AgentStatusState, readonly CellIndex[]> = {
   plan: [0, 3, 6, 2, 5, 8], // two bars
   done: [3, 7, 5, 2], // check
   stopped: [0, 2, 4, 6, 8], // X
-  idle: RING_ORDER, // dim ring
+  idle: [4], // single dim centre pixel
   sleeping: [0, 1, 3, 6, 7], // crescent: the ring without its right column
 };
 
