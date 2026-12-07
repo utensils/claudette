@@ -34,6 +34,7 @@ Which agent backends are available, and how you sign in to them. The values new 
 | OpenAI API: Protocol | Fixed to OpenAI Responses once the Base URL names `api.openai.com`. Otherwise **Auto-detect** checks whether the endpoint speaks Anthropic Messages (used directly by Claude Code) and otherwise uses OpenAI Responses through the gateway. Choose one to override. See [Protocol](/claudette/features/providers/openai-codex/#protocol). | Auto-detect |
 | OpenAI API: Models | Checklist of every model the endpoint reports. Unchecked models are left out of the chat model picker. Includes a filter, **Selected only**, **Select all** and **Select none**. See [Choosing which models appear in the picker](/claudette/features/providers/openai-codex/#choosing-which-models-appear-in-the-picker). | All checked |
 | OpenAI API: Add model ID | Adds a model id an OpenAI-compatible endpoint serves but does not report. Shown in the same list marked **Custom**, and kept across refreshes. | None |
+| Custom ACP agents | Add any local [Agent Client Protocol](https://agentclientprotocol.com) stdio CLI (presets for Gemini CLI, Goose, and OpenCode, or any custom command and arguments). Supports connectivity testing, ACP model discovery, manual fallback models, and removal. | None |
 
 See [Agent Configuration](/claudette/features/agent-configuration/) for detailed descriptions of each option.
 

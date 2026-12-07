@@ -75,6 +75,7 @@ pub async fn resolve_backend_runtime(
             harness: AgentBackendRuntimeHarness::ClaudeCode,
             env: Vec::new(),
             hash: String::new(),
+            ..Default::default()
         });
     }
     if !backend.enabled {
@@ -96,6 +97,7 @@ pub async fn resolve_backend_runtime(
         AgentBackendRuntimeHarness::AntigravityAcp => {
             Ok(build_antigravity_acp_runtime(&backend, model))
         }
+        AgentBackendRuntimeHarness::Acp => build_acp_runtime(&backend, model),
         AgentBackendRuntimeHarness::ClaudeCode => {
             build_claude_code_runtime(state, &mut backend, model).await
         }
@@ -111,6 +113,7 @@ pub(super) fn build_codex_app_server_runtime(
         harness: AgentBackendRuntimeHarness::CodexAppServer,
         env: Vec::new(),
         hash: runtime_hash(backend, None, model),
+        ..Default::default()
     }
 }
 
@@ -123,7 +126,34 @@ pub(super) fn build_antigravity_acp_runtime(
         harness: AgentBackendRuntimeHarness::AntigravityAcp,
         env: Vec::new(),
         hash: runtime_hash(backend, None, model),
+        ..Default::default()
     }
+}
+
+pub(super) fn build_acp_runtime(
+    backend: &AgentBackendConfig,
+    model: Option<&str>,
+) -> Result<AgentBackendRuntime, String> {
+    let command = backend
+        .command
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "ACP backend `{}` is missing a command in Settings → Models",
+                backend.label
+            )
+        })?;
+    Ok(AgentBackendRuntime {
+        backend_id: Some(backend.id.clone()),
+        harness: AgentBackendRuntimeHarness::Acp,
+        env: Vec::new(),
+        hash: runtime_hash(backend, None, model),
+        acp_command: Some(command.to_string()),
+        acp_args: backend.args.clone(),
+        acp_label: Some(backend.label.clone()),
+    })
 }
 
 async fn build_claude_code_runtime(
@@ -208,6 +238,7 @@ async fn build_claude_code_gateway_runtime(
         harness: AgentBackendRuntimeHarness::ClaudeCode,
         env,
         hash,
+        ..Default::default()
     })
 }
 
@@ -255,6 +286,7 @@ pub(super) fn build_claude_code_direct_runtime(
         harness: AgentBackendRuntimeHarness::ClaudeCode,
         env,
         hash: runtime_hash(backend, secret.as_deref(), model),
+        ..Default::default()
     }
 }
 

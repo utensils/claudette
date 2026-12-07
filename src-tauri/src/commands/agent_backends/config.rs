@@ -652,10 +652,16 @@ pub(super) fn normalize_backend(mut backend: AgentBackendConfig) -> AgentBackend
             | AgentBackendKind::CodexSubscription
             | AgentBackendKind::CodexNative
             | AgentBackendKind::Antigravity
+            | AgentBackendKind::CustomAcp
     );
     if model_discovery_kinds {
         backend.model_discovery = true;
     }
+    if let Some(cmd) = backend.command.as_deref() {
+        let trimmed = cmd.trim();
+        backend.command = (!trimmed.is_empty()).then(|| trimmed.to_string());
+    }
+    backend.args.retain(|arg| !arg.trim().is_empty());
     for model in backend
         .manual_models
         .iter_mut()
@@ -695,6 +701,8 @@ pub(super) fn runtime_hash(
     // live agent keeps talking to the old subprocess.
     harness_hash_key(config.effective_harness()).hash(&mut hasher);
     config.base_url.hash(&mut hasher);
+    config.command.hash(&mut hasher);
+    config.args.hash(&mut hasher);
     config.enabled.hash(&mut hasher);
     config.default_model.hash(&mut hasher);
     config.model_discovery.hash(&mut hasher);
@@ -742,6 +750,7 @@ pub(super) fn backend_kind_hash_key(kind: AgentBackendKind) -> &'static str {
         AgentBackendKind::Antigravity => "antigravity",
         AgentBackendKind::CustomAnthropic => "custom_anthropic",
         AgentBackendKind::CustomOpenAi => "custom_openai",
+        AgentBackendKind::CustomAcp => "custom_acp",
     }
 }
 
@@ -750,5 +759,6 @@ fn harness_hash_key(harness: AgentBackendRuntimeHarness) -> &'static str {
         AgentBackendRuntimeHarness::ClaudeCode => "claude_code",
         AgentBackendRuntimeHarness::CodexAppServer => "codex_app_server",
         AgentBackendRuntimeHarness::AntigravityAcp => "antigravity_acp",
+        AgentBackendRuntimeHarness::Acp => "acp",
     }
 }

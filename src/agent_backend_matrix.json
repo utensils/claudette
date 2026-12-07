@@ -32,6 +32,10 @@
     "antigravity": {
       "default": "antigravity_acp",
       "available": ["antigravity_acp"]
+    },
+    "custom_acp": {
+      "default": "acp",
+      "available": ["acp"]
     }
   }
 }

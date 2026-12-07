@@ -14,7 +14,6 @@
   "nav_pinned_prompts": "Prompts épinglés",
   "nav_cli": "CLI",
   "nav_experimental": "Expérimental",
-
   "shell_env_title": "Environnement du shell",
   "shell_env_reload": "Recharger",
   "shell_env_captured_from": "Capturé depuis l'initialisation de votre shell ({{sources}}) · dernière actualisation {{lastRefreshed}}",
@@ -28,7 +27,6 @@
   "shell_env_deny_label": "Motifs d'exclusion supplémentaires (un glob par ligne) :",
   "shell_env_enable": "Activer shell-env",
   "shell_env_disable": "Désactiver entièrement shell-env",
-
   "automation_title": "Automatisation",
   "automation_description": "Réveils planifiés et routines créés par les agents ou la CLI. Les routines passent par le pipeline de conversation habituel : elles conservent donc l'historique de session, les notifications et les réglages du fournisseur.",
   "automation_refresh": "Actualiser",
@@ -49,7 +47,6 @@
   "automation_disabled_reason_workspace_unavailable": "Espace de travail indisponible",
   "automation_disabled_reason_terminal_dispatch_error": "Impossible de lancer l'envoi",
   "automation_last_error": "Dernière erreur",
-
   "cli_title": "Interface en ligne de commande",
   "cli_install_label": "Installer `claudette` dans le PATH",
   "cli_install_description": "Installe la CLI fournie dans {{target}} pour pouvoir lancer `claudette` depuis n'importe quel terminal (lien symbolique sur macOS/Linux, copie sur Windows).",
@@ -69,7 +66,6 @@
   "nav_usage": "Utilisation",
   "group_more": "Plus",
   "group_repositories": "Dépôts",
-
   "general_title": "Général",
   "general_app_version": "Version de l'app",
   "general_check_updates": "Rechercher des mises à jour",
@@ -110,13 +106,11 @@
   "general_language_fr": "Français",
   "general_update_check_failed": "Échec de la recherche de mises à jour. Veuillez réessayer plus tard.",
   "attribution": "Claudette n'est pas affilié à Anthropic. Claude® et Claude Code® sont des marques déposées d'Anthropic, PBC.",
-
   "workspace_apps_default_terminal": "Terminal par défaut",
   "workspace_apps_default_terminal_desc": "Utilisé par « Ouvrir dans le terminal » depuis les menus d'espace de travail.",
   "workspace_apps_terminal_auto": "Auto",
   "workspace_apps_terminal_auto_desc": "Utiliser la première app de terminal détectée.",
   "workspace_apps_no_terminals": "Aucune app de terminal détectée.",
-
   "apps_title": "Apps",
   "apps_menu_label": "Menu « Ouvrir dans »",
   "apps_menu_desc": "Choisissez quelles apps détectées apparaissent directement dans le menu « Ouvrir dans l'app » d'un espace de travail, et dans quel ordre. Les autres restent accessibles sous « Plus ». Les apps nouvellement installées sont ajoutées sous « Plus » une fois cette liste personnalisée.",
@@ -130,7 +124,6 @@
   "apps_menu_remove": "Déplacer {{app}} sous « Plus »",
   "apps_menu_add": "Afficher {{app}} dans le menu",
   "apps_menu_reset": "Rétablir par défaut",
-
   "appearance_title": "Apparence",
   "appearance_follow_system": "Suivre le système",
   "appearance_follow_system_desc": "Change automatiquement de thème selon le réglage de votre OS",
@@ -167,7 +160,6 @@
   "font_select_search_placeholder": "Rechercher une police…",
   "font_select_no_matches": "Aucune police correspondante",
   "font_select_listbox_aria": "Sélection de la police",
-
   "models_title": "Modèles",
   "models_default_model": "Modèle par défaut",
   "models_default_model_desc": "Modèle des nouvelles conversations",
@@ -248,7 +240,6 @@
   "models_backend_status_saving": "Enregistrement",
   "models_backend_status_saved": "Enregistré",
   "models_backend_status_refreshed": "{{count}} modèle(s) actualisé(s)",
-
   "auth_setting_label": "Claude Code",
   "auth_setting_desc": "Utilise les identifiants de la CLI officielle Claude Code. Connectez-vous avec `claude auth login` lorsque les identifiants locaux sont absents ou invalides.",
   "auth_panel_title": "Connexion à Claude Code",
@@ -279,7 +270,6 @@
   "auth_success": "Connecté. Relancez l'action qui nécessitait une authentification.",
   "auth_agent_note": "Les exécutions d'agents continuent d'utiliser les identifiants gérés par `claude` ; Claudette ne copie pas les jetons OAuth dans les sous-processus de conversation.",
   "auth_sign_out_note": "Pour vous déconnecter, exécutez `claude auth logout` dans un terminal.",
-
   "notifications_title": "Notifications",
   "notifications_sound_source": "Source des sons",
   "notifications_sound_source_desc": "Choisissez entre les sons de notification du système ou les packs de sons de la communauté.",
@@ -320,7 +310,6 @@
   "notifications_sound_error_desc": "Son lorsqu'un agent rencontre une erreur",
   "notifications_sound_session_start_label": "Début de session",
   "notifications_sound_session_start_desc": "Son au début d'une nouvelle session",
-
   "nav_editor": "Éditeur",
   "nav_keyboard": "Clavier",
   "editor_title": "Éditeur",
@@ -334,7 +323,6 @@
   "editor_minimap_desc": "Affiche l'aperçu réduit du fichier de Monaco le long du bord droit de l'éditeur.",
   "editor_reveal_active_file_label": "Révéler le fichier actif dans l'arborescence Fichiers",
   "editor_reveal_active_file_desc": "Déplie, met en évidence et fait défiler jusqu'au fichier actif de l'éditeur dans l'arborescence Fichiers.",
-
   "nav_diagnostics": "Diagnostics",
   "nav_storage": "Stockage",
   "storage_section_title": "Stockage",
@@ -399,7 +387,6 @@
   "diagnostics_open_log_dir": "Afficher dans le gestionnaire de fichiers",
   "diagnostics_copy_log_path": "Copier le chemin",
   "diagnostics_copy_log_path_copied": "Copié !",
-
   "keyboard_title": "Clavier",
   "keyboard_search_placeholder": "Rechercher des raccourcis…",
   "keyboard_no_results": "Aucun raccourci correspondant",
@@ -470,7 +457,6 @@
   "keyboard_action_voice_toggle": "Activer/désactiver la saisie vocale",
   "keyboard_action_voice_hold": "Appuyer pour parler",
   "keyboard_action_chat_steer_immediate": "Envoyer maintenant (ignorer la file / réorienter en cours de tour)",
-
   "git_title": "Git",
   "git_branch_prefix": "Préfixe des noms de branche",
   "git_branch_prefix_desc": "Préfixe des noms de branche des nouveaux espaces de travail.",
@@ -498,7 +484,6 @@
   "git_project_view_issues_prs": "Afficher les issues et PR ouvertes dans la vue du projet",
   "git_project_view_issues_prs_desc": "Affiche les issues et pull requests ouvertes du fournisseur SCM résolu sur la page de présentation du dépôt. Nécessite un fournisseur SCM configuré, comme scm-github ou scm-gitlab.",
   "git_project_view_issues_prs_aria": "Afficher les issues et pull requests ouvertes dans la vue du projet",
-
   "experimental_title": "Expérimental",
   "experimental_claude_code_usage": "Utilisation de Claude Code",
   "experimental_claude_code_usage_desc": "Affiche les quotas de l'abonnement Claude Pro / Max (session de 5 heures, hebdomadaire tous modèles, hebdomadaire Sonnet/Opus, utilisation supplémentaire) dans l'indicateur d'utilisation du champ de saisie de la conversation. Nécessite une connexion Pro ou Max standard — ne s'applique pas aux sessions par clé API ni aux backends Codex / OpenAI / OpenRouter, qui affichent déjà des totaux de jetons agrégés en local.",
@@ -507,7 +492,6 @@
   "experimental_claudette_mcp_desc": "Permet aux agents d'interagir avec vous via l'interface propre à Claudette : poser des questions, demander une validation / un retour sur un plan ou une décision (approuver, refuser ou suggérer des changements) et présenter la conclusion d'un travail terminé — chacun affiché sous forme de carte interactive dans la conversation. Fonctionne avec tous les backends d'agents. Expérimental et désactivé par défaut le temps de peaufiner l'expérience.",
   "experimental_claudette_mcp_aria": "MCP Claudette",
   "usage_indicator_disabled_tooltip": "L'utilisation de Claude Code est désactivée — cliquez pour l'activer",
-
   "plugins_title": "Plugins",
   "plugins_loading": "Chargement…",
   "plugins_load_error": "Échec du chargement des plugins : {{error}}",
@@ -546,7 +530,6 @@
   "plugins_voice_preparing": "Préparation…",
   "plugins_voice_setup_permissions": "Configurer les autorisations",
   "plugins_voice_remove_model": "Supprimer le modèle",
-
   "usage_title": "Utilisation",
   "usage_loading": "Chargement des données d'utilisation...",
   "usage_extra_not_enabled": "Non activée",
@@ -584,7 +567,6 @@
   "usage_left_signed_out_short": "Déconnecté",
   "usage_left_window_line": "{{label}} : {{pct}} % restant",
   "usage_left_window_no_limit": "{{label}} : sans limite",
-
   "usage_insights_confirm_title": "Activer Usage Insights ?",
   "usage_insights_confirm_how_it_works": "Usage Insights interroge l'API d'utilisation d'Anthropic pour savoir quelle part de votre abonnement vous avez consommée et l'affiche à côté de l'indicateur de contexte — une petite barre verticale qui se remplit à l'approche de votre limite, plus un compte à rebours « réinitialisation dans… » lorsque vous l'avez atteinte. Claudette ne lit l'utilisation que lorsque cette option est activée ; elle ne stocke ni ne partage jamais ces chiffres.",
   "usage_indicator_tooltip_used": "{{label}} : {{pct}} % utilisé — cliquez pour voir toutes les limites",
@@ -595,7 +577,6 @@
   "usage_insights_confirm_tos_link": "Lire les Conditions d'utilisation grand public d'Anthropic",
   "usage_insights_confirm_cancel": "Annuler",
   "usage_insights_confirm_enable": "Je comprends — activer",
-
   "repo_not_found": "Dépôt introuvable",
   "repo_change_icon_aria": "Changer l'icône du dépôt",
   "repo_change_icon_title": "Changer l'icône",
@@ -646,7 +627,6 @@
   "repo_personal_instructions": "Instructions personnelles :",
   "repo_personal_instructions_overridden": "Instructions personnelles (remplacées) :",
   "repo_autorun_label": "Ignorer la confirmation à l'exécution des scripts d'installation",
-
   "repo_archive_script": "Script d'archivage",
   "repo_archive_script_placeholder": "ex. git stash && rm -rf node_modules",
   "repo_archive_script_hint": "S'exécute automatiquement à l'archivage d'un espace de travail. Le système de fichiers de l'espace de travail reste accessible.",
@@ -654,7 +634,6 @@
   "repo_personal_archive_script": "Script d'archivage personnel :",
   "repo_personal_archive_script_overridden": "Script d'archivage personnel (remplacé) :",
   "repo_archive_autorun_label": "Ignorer la confirmation à l'exécution des scripts d'archivage",
-
   "pinned_prompts_title": "Prompts épinglés",
   "pinned_prompts_global_description": "Prompts d'accès rapide affichés sous forme de pastilles dans le champ de saisie de la conversation. Les prompts épinglés peuvent être des commandes slash (avec ou sans arguments) ou n'importe quel texte de prompt. Les prompts propres à un dépôt remplacent les prompts globaux de même nom.",
   "pinned_prompts_repo_label": "Prompts épinglés",
@@ -700,7 +679,6 @@
   "pinned_prompts_delete_prompt": "Supprimer le prompt",
   "pinned_prompts_confirm_delete_title": "Supprimer ce prompt ?",
   "pinned_prompts_confirm_delete_subtitle": "Cette action est irréversible.",
-
   "nav_help": "Aide",
   "help_title": "Aide",
   "help_version_label": "Version",
@@ -715,13 +693,11 @@
   "help_issues_description": "Déclarez un bug ou une demande de fonctionnalité sur GitHub.",
   "help_issues_button": "Ouvrir le suivi des tickets",
   "shortcuts_modal_title": "Raccourcis clavier",
-
   "help_menu_keyboard_shortcuts": "Raccourcis clavier",
   "help_menu_docs": "Doc",
   "help_menu_changelog": "Changelog",
   "help_menu_issues": "Signaler un problème",
   "help_menu_devtools": "Ouvrir les outils de développement",
-
   "nav_claude_flags": "Flags Claude",
   "claude_flags_title": "Flags de la CLI Claude",
   "claude_flags_tooltip_aria_label": "Flags actifs de la CLI Claude",
@@ -755,7 +731,6 @@
   "claude_flags_tab_badge_tooltip": "L'option « dangerously skip permissions » est activée pour cet espace de travail",
   "claude_flags_footer_tooltip_empty": "Aucun flag supplémentaire configuré",
   "claude_flags_tooltip_overflow": "…et {{count}} autres",
-
   "ccp_available_via_scope": "disponible dans ce dépôt via la portée {{scope}}",
   "ccp_config_sensitive_hint": "Les champs sensibles sont masqués et une valeur vide conserve le secret existant.",
   "ccp_save": "Enregistrer",
@@ -867,11 +842,9 @@
   "ccp_message_marketplace_updated": "{{name}} mis à jour.",
   "ccp_message_marketplace_removed": "{{name}} supprimé.",
   "ccp_remove": "Supprimer",
-
   "ccp_install_count": "{{value}} installations",
   "ccp_link_homepage": "Page d'accueil",
   "ccp_link_source": "Source",
-
   "required_inputs_error_default_number": "« {{label}} » : la valeur par défaut doit être un nombre.",
   "required_inputs_error_min_number": "« {{label}} » : le minimum doit être un nombre.",
   "required_inputs_error_max_number": "« {{label}} » : le maximum doit être un nombre.",
@@ -901,7 +874,6 @@
   "required_inputs_default_aria": "Valeur par défaut",
   "required_inputs_default_enabled": "Activé par défaut",
   "required_inputs_required_at_creation": "Obligatoire à la création de l'espace de travail",
-
   "env_panel_state_not_installed": "non installé",
   "env_panel_state_disabled": "désactivé",
   "env_panel_state_error": "erreur",
@@ -939,7 +911,6 @@
   "env_panel_copy": "Copier",
   "env_panel_clear_override_tooltip": "Effacer la surcharge de ce dépôt et utiliser la valeur globale par défaut",
   "env_panel_use_global_default": "Utiliser la valeur globale par défaut",
-
   "community_filter_all": "Tous",
   "community_filter_themes": "Thèmes",
   "community_filter_scm": "SCM",
@@ -969,7 +940,6 @@
   "community_nothing_installed": "Rien n'est encore installé. Passez à l'onglet Parcourir pour installer des thèmes, des plugins ou des grammaires de langages.",
   "community_installed_badge": "Installé",
   "community_installed_meta": "Installé le {{date}} · sha256 <code>{{hash}}…</code>",
-
   "sound_pack_language_multi": "Multilingue",
   "sound_pack_loading": "Chargement du registre des packs de sons…",
   "sound_pack_search_placeholder": "Rechercher des packs…",
@@ -988,16 +958,13 @@
   "sound_pack_installing": "Installation…",
   "sound_pack_install": "Installer",
   "placeholder_coming_soon": "Bientôt disponible",
-
   "backend_error_unreachable_at": "{{label}} est injoignable à l'adresse {{url}}. Démarrez le service ou mettez à jour l'URL de base.",
   "backend_error_unreachable": "{{label}} est injoignable. Vérifiez le fournisseur et réessayez.",
   "backend_error_request_failed": "La requête vers {{label}} a échoué.",
-
   "notifications_sound_default": "Par défaut",
   "notifications_sound_none": "Aucun",
   "notifications_command_failed": "Échec de la commande",
   "diagnostics_log_level_default": "par défaut",
-
   "nav_group_agents": "Agents",
   "nav_group_workspaces": "Workspaces",
   "nav_group_interface": "Interface",
@@ -1035,12 +1002,9 @@
   "new_chat_defaults_section_behaviour": "Behaviour",
   "new_chat_defaults_moved_note": "Provider sign-in and model lists moved to {{providers}}. Pinned prompts live in {{pinned}}.",
   "models_providers_desc": "Sign in to providers and choose which agent backends and models are available.",
-
   "models_default_thinking": "Extended thinking",
   "models_default_thinking_desc": "Turn on extended thinking for Claude models in new chats.",
-
   "git_ci_automation_heading": "CI automation",
-
   "pinned_prompts_page_desc": "Quick prompts above the composer. The first five show as pills; the rest sit under More.",
   "pinned_prompts_new": "New prompt",
   "pinned_prompts_list_label": "Pinned prompts",
@@ -1075,8 +1039,20 @@
   "pinned_prompts_copy_suffix": "{{name}} copy",
   "pinned_prompts_drag": "Drag to reorder {{name}}",
   "pinned_prompts_draft_row": "New prompt",
-
   "search_results_count_one": "{{count}} setting in {{sections}} section",
   "search_results_count_other": "{{count}} settings in {{sections}} sections",
-  "models_providers_defaults_note": "Defaults for new chats (model, effort, plan mode) are under {{defaults}}."
+  "models_providers_defaults_note": "Defaults for new chats (model, effort, plan mode) are under {{defaults}}.",
+  "models_acp_add_title": "Agent ACP personnalisé",
+  "models_acp_add_desc": "Connectez n'importe quelle CLI Agent Client Protocol (ACP) comme Gemini CLI, Goose ou OpenCode.",
+  "models_acp_add_button": "Ajouter un agent ACP",
+  "models_acp_name_label": "Nom",
+  "models_acp_name_placeholder": "ex. Gemini CLI",
+  "models_acp_command_label": "Commande",
+  "models_acp_command_placeholder": "ex. gemini",
+  "models_acp_args_label": "Arguments",
+  "models_acp_args_placeholder": "ex. --experimental-acp",
+  "models_acp_add_submit": "Ajouter",
+  "models_acp_add_cancel": "Annuler",
+  "models_acp_add_required": "Saisissez un nom et une commande.",
+  "models_acp_remove": "Supprimer"
 }

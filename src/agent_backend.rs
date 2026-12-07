@@ -13,6 +13,8 @@ pub enum AgentBackendKind {
     CustomAnthropic,
     #[serde(rename = "custom_openai")]
     CustomOpenAi,
+    #[serde(rename = "custom_acp")]
+    CustomAcp,
 }
 
 impl AgentBackendKind {
@@ -44,6 +46,7 @@ impl AgentBackendKind {
             | Self::CustomOpenAi => AgentBackendRuntimeHarness::ClaudeCode,
             Self::CodexNative => AgentBackendRuntimeHarness::CodexAppServer,
             Self::Antigravity => AgentBackendRuntimeHarness::AntigravityAcp,
+            Self::CustomAcp => AgentBackendRuntimeHarness::Acp,
         }
     }
 
@@ -60,6 +63,7 @@ impl AgentBackendKind {
             | Self::CustomOpenAi => &[AgentBackendRuntimeHarness::ClaudeCode],
             Self::CodexNative => &[AgentBackendRuntimeHarness::CodexAppServer],
             Self::Antigravity => &[AgentBackendRuntimeHarness::AntigravityAcp],
+            Self::CustomAcp => &[AgentBackendRuntimeHarness::Acp],
         }
     }
 }
@@ -71,6 +75,7 @@ pub enum AgentBackendRuntimeHarness {
     ClaudeCode,
     CodexAppServer,
     AntigravityAcp,
+    Acp,
 }
 
 /// The wire protocol an HTTP endpoint is spoken to with. Only meaningful
@@ -142,6 +147,17 @@ impl AgentBackendCapabilities {
             vision: true,
         }
     }
+
+    pub fn acp() -> Self {
+        Self {
+            thinking: true,
+            effort: true,
+            fast_mode: false,
+            one_m_context: false,
+            tools: true,
+            vision: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,6 +207,13 @@ pub struct AgentBackendConfig {
     /// URL change discards it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detected_api_protocol: Option<AgentBackendApiProtocol>,
+    /// Executable name or path for `custom_acp` backends (e.g. `gemini`, `goose`, `opencode`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Arguments passed to `command` when launching a `custom_acp` stdio server
+    /// (e.g. `["--experimental-acp"]` or `["acp"]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
 }
 
 impl AgentBackendConfig {
@@ -244,6 +267,8 @@ impl AgentBackendConfig {
             hidden_models: Vec::new(),
             api_protocol: None,
             detected_api_protocol: None,
+            command: None,
+            args: Vec::new(),
         }
     }
 
@@ -273,6 +298,8 @@ impl AgentBackendConfig {
             hidden_models: Vec::new(),
             api_protocol: None,
             detected_api_protocol: None,
+            command: None,
+            args: Vec::new(),
         }
     }
 
@@ -295,6 +322,8 @@ impl AgentBackendConfig {
             hidden_models: Vec::new(),
             api_protocol: None,
             detected_api_protocol: None,
+            command: None,
+            args: Vec::new(),
         }
     }
 
@@ -317,6 +346,8 @@ impl AgentBackendConfig {
             hidden_models: Vec::new(),
             api_protocol: None,
             detected_api_protocol: None,
+            command: None,
+            args: Vec::new(),
         }
     }
 
@@ -365,6 +396,8 @@ impl AgentBackendConfig {
             hidden_models: Vec::new(),
             api_protocol: None,
             detected_api_protocol: None,
+            command: None,
+            args: Vec::new(),
         }
     }
 
@@ -406,6 +439,8 @@ impl AgentBackendConfig {
             hidden_models: Vec::new(),
             api_protocol: None,
             detected_api_protocol: None,
+            command: None,
+            args: Vec::new(),
         }
     }
 }
@@ -417,6 +452,15 @@ pub struct AgentBackendRuntime {
     pub harness: AgentBackendRuntimeHarness,
     pub env: Vec<(String, String)>,
     pub hash: String,
+    /// Executable name or path for [`AgentBackendRuntimeHarness::Acp`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_command: Option<String>,
+    /// Arguments for [`AgentBackendRuntimeHarness::Acp`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acp_args: Vec<String>,
+    /// Display label for [`AgentBackendRuntimeHarness::Acp`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_label: Option<String>,
 }
 
 impl AgentBackendRuntime {
@@ -538,6 +582,7 @@ mod tests {
                 AgentBackendKind::CustomOpenAi,
                 AgentBackendRuntimeHarness::ClaudeCode,
             ),
+            (AgentBackendKind::CustomAcp, AgentBackendRuntimeHarness::Acp),
         ];
         for (kind, expected) in cases {
             assert_eq!(
@@ -619,6 +664,7 @@ mod tests {
             AgentBackendRuntimeHarness::ClaudeCode => "claude_code",
             AgentBackendRuntimeHarness::CodexAppServer => "codex_app_server",
             AgentBackendRuntimeHarness::AntigravityAcp => "antigravity_acp",
+            AgentBackendRuntimeHarness::Acp => "acp",
         }
     }
 
@@ -632,6 +678,7 @@ mod tests {
             AgentBackendKind::Antigravity => "antigravity",
             AgentBackendKind::CustomAnthropic => "custom_anthropic",
             AgentBackendKind::CustomOpenAi => "custom_openai",
+            AgentBackendKind::CustomAcp => "custom_acp",
         }
     }
 
@@ -653,6 +700,7 @@ mod tests {
             AgentBackendKind::Antigravity,
             AgentBackendKind::CustomAnthropic,
             AgentBackendKind::CustomOpenAi,
+            AgentBackendKind::CustomAcp,
         ];
 
         // Fixture must list exactly the variants Rust knows about — no
