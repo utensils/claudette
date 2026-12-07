@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.30.0](https://github.com/utensils/claudette/compare/v0.29.0...v0.30.0) (2026-12-07)
+
+
+### Features
+
+* **acp:** generalize ACP v1 client harness and add custom ACP providers ([#1068](https://github.com/utensils/claudette/issues/1068)) ([5a6c3ef](https://github.com/utensils/claudette/commit/5a6c3ef84506b8c1bf27d282dd691dfab414696f))
+* **agents:** track subagent progress across Claude, Codex and Antigravity ([#1044](https://github.com/utensils/claudette/issues/1044)) ([9e9f906](https://github.com/utensils/claudette/commit/9e9f90611450471129b335652f2ae822a56348d8))
+* **chat:** give each chat block a muted glyph and show agent state with AgentStatus ([#1074](https://github.com/utensils/claudette/issues/1074)) ([6e01b22](https://github.com/utensils/claudette/commit/6e01b22a97dbedd0996dc08fee1118bcbcd1f5f4))
+* **chat:** let agents draw metrics, charts, tables and status lists in chat ([#1077](https://github.com/utensils/claudette/issues/1077)) ([d6ea7c1](https://github.com/utensils/claudette/commit/d6ea7c1d79444b602807b4650acf532f347dce18))
+* **chat:** show advisor consultations in the transcript ([#1073](https://github.com/utensils/claudette/issues/1073)) ([425cd29](https://github.com/utensils/claudette/commit/425cd29bebcad6e1858868e467e535b953e07787))
+* **chat:** support /add-dir and [@add-dir](https://github.com/add-dir) for session context directories ([#1078](https://github.com/utensils/claudette/issues/1078)) ([671027c](https://github.com/utensils/claudette/commit/671027c5795fd7e4b6eb4cf956604cfa9f3503c8))
+* **i18n:** add French (fr) translation ([#1045](https://github.com/utensils/claudette/issues/1045)) ([3479d59](https://github.com/utensils/claudette/commit/3479d596a46cd15f06fda9b0faad7595a352eca5))
+* **models:** seed Codex with GPT-6.2 Sol / Astra ([#1051](https://github.com/utensils/claudette/issues/1051)) ([c654f6b](https://github.com/utensils/claudette/commit/c654f6be6734a1a6761c3a6fe04e8f263d806c46))
+* **models:** support OpenAI-compatible endpoints on the OpenAI API card ([#1054](https://github.com/utensils/claudette/issues/1054)) ([070fa5e](https://github.com/utensils/claudette/commit/070fa5eea03bb0e34757135f50aca266ad4aa7fd))
+* **models:** talk Anthropic Messages to compatible endpoints that offer it ([#1058](https://github.com/utensils/claudette/issues/1058)) ([8f6897d](https://github.com/utensils/claudette/commit/8f6897d07e34b90ee5976b0641fa3d7a84a90d58))
+* show and track agent CLIs that a chat launches ([#1052](https://github.com/utensils/claudette/issues/1052)) ([dcc1a68](https://github.com/utensils/claudette/commit/dcc1a682b4ea0999ead7157a0861de07e43e7497))
+* **terminal:** move terminals into the workspace tab strip ([#1069](https://github.com/utensils/claudette/issues/1069)) ([aa20751](https://github.com/utensils/claudette/commit/aa20751e7b229e1e48b76f8eb042908123f7e54b))
+* **ui:** add Week and Day calendars to Loops and Schedules ([#1066](https://github.com/utensils/claudette/issues/1066)) ([3faf398](https://github.com/utensils/claudette/commit/3faf398a9a4a017bbe20a0a7af6e6ff38a595428))
+* **ui:** design refresh with the Claudette glyph set, accent budget and refreshed surfaces ([#1064](https://github.com/utensils/claudette/issues/1064)) ([df9e65b](https://github.com/utensils/claudette/commit/df9e65b6b2a1e3a17a9aad3c876939a6d0e0b636))
+* **usage:** show weekly Fable and other per-model Claude limits in usage views ([#1075](https://github.com/utensils/claudette/issues/1075)) ([59d77ab](https://github.com/utensils/claudette/commit/59d77ab34aa73c43ae4c7193b9561d3551f1cf4e))
+* **usage:** Usage panel with Claude, Codex and Antigravity limits ([#1062](https://github.com/utensils/claudette/issues/1062)) ([6f8f7c9](https://github.com/utensils/claudette/commit/6f8f7c9c3494cd82a87f119bbd8438f22380dea5))
+* **workspaces:** sleep idle workspaces to stop their background work ([#1063](https://github.com/utensils/claudette/issues/1063)) ([31d0dc3](https://github.com/utensils/claudette/commit/31d0dc3f42ea020ab3fc0de959df5edc21ec7672))
+
+
+### Bug Fixes
+
+* **agents:** let Claude Code agents publish HTML artifacts ([#1061](https://github.com/utensils/claudette/issues/1061)) ([9b0b3cd](https://github.com/utensils/claudette/commit/9b0b3cdb2e7a78a077622189d625da06692f3c02))
+* **agents:** stop saved allow rules widening restricted Claude sessions ([#1050](https://github.com/utensils/claudette/issues/1050)) ([dd74411](https://github.com/utensils/claudette/commit/dd74411c726030e683884b264f9bdd42bb9ad54b))
+* **chat:** show replies the agent starts on its own after background tasks ([#1076](https://github.com/utensils/claudette/issues/1076)) ([56e1d0b](https://github.com/utensils/claudette/commit/56e1d0b45da3bcf4e1404ad3ac9b20dede667bb3))
+* **i18n:** escape Trans values and finish [#1045](https://github.com/utensils/claudette/issues/1045) follow-ups ([#1047](https://github.com/utensils/claudette/issues/1047)) ([e708492](https://github.com/utensils/claudette/commit/e70849228be0f6b1b60ddbd28ba99b4bb55ec243))
+* **models:** keep Claude Code selections off endpoints that list the same model id ([#1056](https://github.com/utensils/claudette/issues/1056)) ([eb27b46](https://github.com/utensils/claudette/commit/eb27b468072c37788f35a2e895fa7349c484a8dc))
+* pin Claude permission mode and stop orphan heal failing open ([#1049](https://github.com/utensils/claudette/issues/1049)) ([12d43db](https://github.com/utensils/claudette/commit/12d43db1df8f0463761161b4214ecf9736120558))
+* **ui:** draw the idle agent glyph as a single centre pixel per the design guide ([#1067](https://github.com/utensils/claudette/issues/1067)) ([cf665c8](https://github.com/utensils/claudette/commit/cf665c8f941aa41a9b04b4978e5474253db5806e))
+* **ui:** list only background tasks under Processes in the Agents tab ([#1070](https://github.com/utensils/claudette/issues/1070)) ([2684e6b](https://github.com/utensils/claudette/commit/2684e6b89456f072e0604a0cee0f9e022fbf5733))
+* **ui:** put the panel toggles on opposite sides and clear the macOS traffic lights ([#1072](https://github.com/utensils/claudette/issues/1072)) ([986a75c](https://github.com/utensils/claudette/commit/986a75cf4d2fbd8d115f6ce0fc1afb11f57a874d))
+* **ui:** remove the terminal toggle from the panel toggles ([#1071](https://github.com/utensils/claudette/issues/1071)) ([4636d72](https://github.com/utensils/claudette/commit/4636d727de94a3ecc08927e845553106507ae5f8))
+* **usage:** price models from llm-prices instead of a hand-kept table ([#1035](https://github.com/utensils/claudette/issues/1035)) ([40cb9b9](https://github.com/utensils/claudette/commit/40cb9b96ca7f73af388798bffea13881be0eec55))
+
 ## [0.29.0](https://github.com/utensils/claudette/compare/v0.28.0...v0.29.0) (2026-11-24)
 
 
