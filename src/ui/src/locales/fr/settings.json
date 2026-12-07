@@ -143,6 +143,8 @@
   "appearance_group_tool_calls_desc": "Replie les appels d'outils ordinaires adjacents dans des blocs récapitulatifs. Désactivez pour afficher en ligne chaque appel d'outil de premier niveau, chaque appel d'agent et chaque bloc de réflexion.",
   "appearance_extended_tool_call_output": "Sortie détaillée des appels d'outils",
   "appearance_extended_tool_call_output_desc": "Ajoute des détails d'entrée dépliables et copiables sous les lignes d'appel d'outil. Désactivé par défaut.",
+  "appearance_rich_blocks": "Afficher les blocs de données",
+  "appearance_rich_blocks_desc": "Permet aux agents d'afficher des indicateurs, graphiques, tableaux et listes d'état dans le chat. Désactivé, le JSON brut s'affiche et les agents ne sont plus invités à les utiliser.",
   "appearance_interface_font": "Police de l'interface",
   "appearance_interface_font_desc": "Police du texte de l'interface. Les thèmes peuvent définir une valeur par défaut.",
   "appearance_custom_interface_font": "Police d'interface personnalisée",

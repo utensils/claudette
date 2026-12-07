@@ -76,6 +76,7 @@ function App() {
   const setShowSidebarRunningCommands = useAppStore((s) => s.setShowSidebarRunningCommands);
   const setToolDisplayMode = useAppStore((s) => s.setToolDisplayMode);
   const setExtendedToolCallOutput = useAppStore((s) => s.setExtendedToolCallOutput);
+  const setRichBlocksEnabled = useAppStore((s) => s.setRichBlocksEnabled);
   const setEditorGitGutterBase = useAppStore((s) => s.setEditorGitGutterBase);
   const setEditorMinimapEnabled = useAppStore((s) => s.setEditorMinimapEnabled);
   const setRevealActiveFileInTree = useAppStore(
@@ -393,6 +394,12 @@ function App() {
       .catch(() => {});
     getAppSetting("extended_tool_call_output")
       .then((val) => { if (val === "true") setExtendedToolCallOutput(true); })
+      .catch(() => {});
+    getAppSetting("rich_blocks_enabled")
+      .then((val) => {
+        // Default ON: only an explicit "false" disables.
+        if (val === "false") setRichBlocksEnabled(false);
+      })
       .catch(() => {});
     Promise.allSettled([
       getAppSetting("alternative_backends_enabled"),
@@ -993,7 +1000,7 @@ function App() {
       unlistenMissingWorktree.then((fn) => fn());
       unlistenScheduledTasks.then((fn) => fn());
     };
-  }, [setWorktreeBaseDir, setDefaultTerminalAppId, setWorkspaceAppsMenuShown, setTerminalFontSize, setLastMessages, setDiscoveredServers, setLocalServerRunning, setLocalServerConnectionString, setCurrentThemeId, setThemeMode, setThemeDark, setThemeLight, setUiFontSize, setFontFamilySans, setFontFamilyMono, setSystemFonts, setDetectedApps, setClaudetteMcpEnabled, setProjectViewIssuesPrsEnabled, setClaudetteTerminalEnabled, setShowSidebarRunningCommands, setToolDisplayMode, setExtendedToolCallOutput, setAlternativeBackendsAvailable, setAlternativeBackendsEnabled, setCodexEnabled, setAntigravityEnabled, setAgentBackends, setDefaultAgentBackendId, setClaudeAuthMethod, setEditorGitGutterBase, setEditorMinimapEnabled, setRevealActiveFileInTree, setEditorWordWrap, setEditorLineNumbersEnabled, setEditorFontZoom, setDisable1mContext, setAppVersion, setVoiceToggleHotkey, setVoiceHoldHotkey, setKeybindings, setManualWorkspaceOrderByRepo, hydrateWorkspaceScmLinks]);
+  }, [setWorktreeBaseDir, setDefaultTerminalAppId, setWorkspaceAppsMenuShown, setTerminalFontSize, setLastMessages, setDiscoveredServers, setLocalServerRunning, setLocalServerConnectionString, setCurrentThemeId, setThemeMode, setThemeDark, setThemeLight, setUiFontSize, setFontFamilySans, setFontFamilyMono, setSystemFonts, setDetectedApps, setClaudetteMcpEnabled, setProjectViewIssuesPrsEnabled, setClaudetteTerminalEnabled, setShowSidebarRunningCommands, setToolDisplayMode, setExtendedToolCallOutput, setRichBlocksEnabled, setAlternativeBackendsAvailable, setAlternativeBackendsEnabled, setCodexEnabled, setAntigravityEnabled, setAgentBackends, setDefaultAgentBackendId, setClaudeAuthMethod, setEditorGitGutterBase, setEditorMinimapEnabled, setRevealActiveFileInTree, setEditorWordWrap, setEditorLineNumbersEnabled, setEditorFontZoom, setDisable1mContext, setAppVersion, setVoiceToggleHotkey, setVoiceHoldHotkey, setKeybindings, setManualWorkspaceOrderByRepo, hydrateWorkspaceScmLinks]);
 
   // Listen for OS light/dark changes and switch theme when mode is "system".
   useEffect(() => {

@@ -1,0 +1,116 @@
+/* Element + class selectors on purpose: they outrank the markdown body's
+   `:where(table/th/td)` rules (accent headers, uppercase, zebra stripes),
+   which a data table must not inherit. */
+.scroll {
+  overflow-x: auto;
+  margin: 0 calc(-1 * var(--space-2));
+}
+
+table.table {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  border-collapse: collapse;
+  overflow: visible;
+  font-size: var(--type-code-size);
+}
+
+table.table th {
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-caption-weight);
+  text-transform: none;
+  letter-spacing: normal;
+  text-align: left;
+  padding: 0 10px var(--space-2);
+  border-bottom: 1px solid var(--data-track);
+  white-space: nowrap;
+}
+
+table.table td {
+  background: transparent;
+  padding: var(--space-2) 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+table.table tr:last-child td {
+  border-bottom: 0;
+}
+
+/* First column stays put while wide tables scroll sideways. */
+table.table th:first-child,
+table.table td:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface-raised);
+}
+
+table.table .right {
+  text-align: right;
+}
+
+table.table .mono {
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+table.table .good {
+  color: var(--diff-added-text);
+}
+
+table.table .bad {
+  color: var(--diff-removed-text);
+}
+
+.sortButton {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: inherit;
+}
+
+.sortButton:hover {
+  color: var(--text-primary);
+}
+
+.sortButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.sortMark {
+  font-family: var(--font-mono);
+}
+
+.count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.link {
+  all: unset;
+  cursor: pointer;
+  color: var(--accent-text);
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.sortedBy {
+  margin-left: auto;
+}
+
+.empty {
+  color: var(--text-muted);
+  font-size: var(--type-body-size);
+}

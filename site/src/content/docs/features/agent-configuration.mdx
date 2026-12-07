@@ -86,6 +86,75 @@ The block's header shows the sub-agent icon, the sub-agent type when one was req
 - **Long transcripts** — only the latest 8 nested tool calls are shown at first; **Show all N tool calls** reveals the rest. Long results are clamped behind **Show full result**. An active chat search reveals everything so matches are never hidden.
 - **Background sub-agents** — a sub-agent started with `run_in_background` keeps updating after the turn that launched it ends: its nested calls, final result, and status land on the completed turn and are saved, so they survive a reload. If the session's CLI process exits while a sub-agent is still marked running, it is marked **stopped**.
 
+## Data blocks in chat
+
+When an answer is mostly numbers, an agent can show them as data instead of prose: a row of metrics, a chart, a table or a status list. The agent writes a fenced code block tagged `metrics`, `chart`, `table` or `status` holding JSON, and the transcript draws it. The agent still answers in prose and puts a sentence before each block saying what it shows. Claudette tells every agent about these blocks, with their shapes, in the system prompt, so it works with any provider.
+
+**Metrics**: one to four headline numbers, each with an optional change, a tone (`better`, `worse` or `neutral`) and a sparkline series.
+
+````md
+```metrics
+[
+  { "label": "p95 latency", "value": "182 ms", "delta": "−24 ms", "tone": "better", "series": [240, 221, 205, 182] },
+  { "label": "Error rate", "value": "0.4%", "delta": "+0.1%", "tone": "worse" }
+]
+```
+````
+
+**Chart**: a `bar` or `line` chart with up to three series. The title states the finding, and `highlight` can mark one point.
+
+````md
+```chart
+{
+  "type": "bar",
+  "title": "Build time halved after caching",
+  "x": ["Mon", "Tue", "Wed", "Thu"],
+  "series": [{ "name": "Build", "values": [312, 298, 160, 151], "unit": "s" }],
+  "highlight": { "x": "Wed", "label": "Cache on" }
+}
+```
+````
+
+**Table**: columns with optional units, monospace cells and a tone for signed change columns (`higher-is-better` or `lower-is-better`), plus an optional `sort` and `limit`.
+
+````md
+```table
+{
+  "caption": "Slowest endpoints",
+  "columns": [
+    { "key": "route", "label": "Route", "mono": true },
+    { "key": "p95", "label": "p95", "unit": "ms" },
+    { "key": "delta", "label": "Change", "unit": "ms", "tone": "lower-is-better" }
+  ],
+  "rows": [
+    { "route": "/search", "p95": 412, "delta": 48 },
+    { "route": "/export", "p95": 388, "delta": -22 }
+  ],
+  "sort": { "key": "p95", "dir": "desc" }
+}
+```
+````
+
+For larger tables (more than about 30 rows), the agent can point at a CSV or JSON file in the workspace instead of inlining the rows: `"source": "reports/latency.csv"`. Paths are relative to the workspace. Absolute paths, paths that leave the workspace and URLs are refused.
+
+**Status**: a list of named items, each `done`, `failed`, `running` or `queued`, with optional detail text.
+
+````md
+```status
+{
+  "items": [
+    { "name": "Unit tests", "state": "done", "meta": "412 passed" },
+    { "name": "Lint", "state": "failed", "meta": "3 errors" },
+    { "name": "Deploy preview", "state": "queued" }
+  ]
+}
+```
+````
+
+While an answer is still streaming, an unfinished block shows a placeholder. If a finished block's JSON can't be read, Claudette shows a card naming the field that's wrong, with the agent's JSON below it, so nothing the agent wrote is lost.
+
+To turn data blocks off, switch off `Settings > Appearance > Draw data blocks`. The transcript then shows these blocks as raw JSON, and new agent sessions are no longer told about them. A session that is already running keeps its system prompt until it restarts.
+
 ## Fast Mode
 
 Fast mode prioritizes speed over depth. When enabled, the agent uses quicker, more concise responses.

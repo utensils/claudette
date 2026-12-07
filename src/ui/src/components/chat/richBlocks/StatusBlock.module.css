@@ -1,0 +1,48 @@
+/* Element + class selectors outrank the markdown body's `:where(ul, li)`
+   rules (bullets, indents) this list sits inside. */
+ul.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+li.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--type-body-size);
+}
+
+li.row::before {
+  content: none;
+  display: none;
+}
+
+li.row:first-child {
+  border-top: 0;
+}
+
+.name {
+  font-family: var(--font-mono);
+  font-size: var(--type-code-size);
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-caption-size);
+  color: var(--text-muted);
+  white-space: nowrap;
+}

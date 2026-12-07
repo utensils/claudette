@@ -465,12 +465,18 @@ async fn ensure_persistent_session_for_remote_control(
             .map_err(|e| e.to_string())?
     };
     let mcp_config = claudette::mcp::cli_config_from_rows(&db_rows);
-    let (send_to_user_enabled, interaction_enabled, team_agent_session_tabs_enabled) = {
+    let (
+        send_to_user_enabled,
+        interaction_enabled,
+        team_agent_session_tabs_enabled,
+        rich_blocks_enabled,
+    ) = {
         let db = Database::open(db_path).map_err(|e| e.to_string())?;
         (
             claudette::agent_mcp::is_builtin_plugin_enabled(&db, "send_to_user"),
             claudette::agent_mcp::claudette_mcp_enabled(&db),
             super::send::team_agent_session_tabs_enabled(&db),
+            claudette::agent_mcp::rich_blocks_enabled(&db),
         )
     };
     let instructions = {
@@ -486,7 +492,11 @@ async fn ensure_persistent_session_for_remote_control(
     // Scheduling/Monitor guidance is always on (the MCP server is injected
     // unconditionally); the send_to_user and interaction sections are gated
     // on their own toggles. Mirrors the spawn path in `commands/chat/send.rs`.
-    let nudge = claudette::agent_mcp::compose_mcp_nudge(send_to_user_enabled, interaction_enabled);
+    let nudge = claudette::agent_mcp::compose_mcp_nudge(
+        send_to_user_enabled,
+        interaction_enabled,
+        rich_blocks_enabled,
+    );
     // Remote-control sessions always launch through Claude CLI, so the
     // Claude-Code MCP rule block applies; it steers to our interaction tools
     // when the experimental feature is on (else the native AskUserQuestion).

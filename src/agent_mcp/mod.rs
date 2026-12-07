@@ -78,6 +78,23 @@ pub fn is_builtin_plugin_enabled(db: &crate::db::Database, name: &str) -> bool {
     }
 }
 
+/// App setting that gates rich data blocks in chat: the transcript drawing
+/// ```` ```metrics ````, ```` ```chart ````, ```` ```table ```` and
+/// ```` ```status ```` fences as data UI, and [`RICH_BLOCKS_NUDGE`] telling
+/// agents they may write them. Absent = on; only the literal `"false"` turns
+/// it off.
+pub const RICH_BLOCKS_SETTING: &str = "rich_blocks_enabled";
+
+/// Whether rich data blocks are enabled. **On by default**: absent, any value
+/// other than `"false"`, or a read error all read as enabled, matching
+/// [`is_builtin_plugin_enabled`].
+pub fn rich_blocks_enabled(db: &crate::db::Database) -> bool {
+    match db.get_app_setting(RICH_BLOCKS_SETTING) {
+        Ok(Some(v)) => v != "false",
+        _ => true,
+    }
+}
+
 /// `send_to_user` nudge appended only when the Agent Attachments plugin is
 /// enabled. The bare `tools/list` description isn't enough on its own — a
 /// model can see the tool listed and still default to "save to disk" when
@@ -139,20 +156,40 @@ shown to the user as a conclusion card. \
 `ask_user` and `request_review` block on the user, so only call them when you \
 genuinely need input — do not call them to narrate progress.";
 
+/// System-prompt line telling agents they may draw numeric answers as rich
+/// data blocks. Plain Markdown the chat renderer understands, so unlike the
+/// sections above it does **not** depend on the Claudette MCP server and has no
+/// resource to fetch: the schemas are inline. Gated on [`rich_blocks_enabled`].
+pub const RICH_BLOCKS_NUDGE: &str = r#"Data blocks: when an answer centres on numbers you MAY draw them in a fenced block tagged `metrics`, `chart`, `table` or `status` holding JSON; chat renders it as UI. Prose stays the answer: put a sentence before each block saying what it shows. At most one block unless the user asked for a report; never for non-data content. `series` and `values` hold JSON numbers, not formatted strings.
+- metrics: array of 1-4 {"label","value","delta"?,"tone"?:"better"|"worse"|"neutral","series"?:[numbers]}
+- chart: {"type":"bar"|"line","title"?,"x":[...],"series":[{"name","values":[numbers],"unit"?}] (max 3),"highlight"?:{"x","label"?}}; the title states the finding.
+- table: {"caption"?,"columns":[{"key","label","unit"?,"mono"?,"tone"?:"higher-is-better"|"lower-is-better" (delta cols only)}],"rows":[{...}] or "source":"workspace-relative .csv/.json path (never a URL)","sort"?:{"key","dir":"asc"|"desc"},"limit"?}; prefer "source" past ~30 rows.
+- status: {"items":[{"name","state":"done"|"failed"|"running"|"queued","meta"?}]}"#;
+
 /// Build the combined system-prompt nudge for the Claudette MCP tools.
 /// [`MCP_SCHEDULING_NUDGE`] is always included — the server is injected
 /// unconditionally so scheduling stays discoverable regardless of toggles.
 /// The attachment section is gated on the `send_to_user` builtin toggle and
 /// the interaction section on the experimental `claudette_mcp_enabled` flag,
-/// so each is steered only when actually available.
+/// so each is steered only when actually available. [`RICH_BLOCKS_NUDGE`] is not
+/// an MCP feature (it is plain Markdown in the reply) but rides along here so
+/// every harness that receives the composed nudge gets it; it is gated on
+/// [`rich_blocks_enabled`].
 #[must_use]
-pub fn compose_mcp_nudge(send_to_user_enabled: bool, agent_interaction_enabled: bool) -> String {
+pub fn compose_mcp_nudge(
+    send_to_user_enabled: bool,
+    agent_interaction_enabled: bool,
+    rich_blocks_enabled: bool,
+) -> String {
     let mut parts: Vec<&str> = vec![MCP_SCHEDULING_NUDGE, tools::progress::GUIDANCE];
     if send_to_user_enabled {
         parts.push(SEND_TO_USER_NUDGE);
     }
     if agent_interaction_enabled {
         parts.push(INTERACTION_PROMPT_NUDGE);
+    }
+    if rich_blocks_enabled {
+        parts.push(RICH_BLOCKS_NUDGE);
     }
     parts.join("\n\n")
 }
@@ -221,7 +258,7 @@ mod builtin_tests {
         // line. Splitting the two strings (rather than emitting one
         // bundled `SYSTEM_PROMPT_NUDGE`) is what keeps scheduling
         // discoverable when a user disables Agent Attachments.
-        let composed = compose_mcp_nudge(true, false);
+        let composed = compose_mcp_nudge(true, false, false);
         assert!(composed.contains("ScheduleWakeup"));
         assert!(composed.contains("Monitor"));
         assert!(composed.contains("send_to_user"));
@@ -234,7 +271,7 @@ mod builtin_tests {
         // (the MCP server is unconditional), but the file-delivery
         // paragraph is stripped. Pins the decoupling fix Copilot
         // flagged on #980.
-        let composed = compose_mcp_nudge(false, false);
+        let composed = compose_mcp_nudge(false, false, false);
         assert!(composed.contains("ScheduleWakeup"));
         assert!(composed.contains("Monitor"));
         assert!(!composed.contains("send_to_user"));
@@ -280,25 +317,103 @@ mod builtin_tests {
     #[test]
     fn compose_mcp_nudge_gates_each_section_independently() {
         // Both on → both sections present.
-        let both = compose_mcp_nudge(true, true);
+        let both = compose_mcp_nudge(true, true, false);
         assert!(both.contains("send_to_user"));
         assert!(both.contains("ask_user"));
 
         // Only interaction → no attachment nudge.
-        let only_interaction = compose_mcp_nudge(false, true);
+        let only_interaction = compose_mcp_nudge(false, true, false);
         assert!(only_interaction.contains("ask_user"));
         assert!(!only_interaction.contains("Inline file delivery"));
 
         // Only attachments → no interaction nudge.
-        let only_attach = compose_mcp_nudge(true, false);
+        let only_attach = compose_mcp_nudge(true, false, false);
         assert!(only_attach.contains("send_to_user"));
         assert!(!only_attach.contains("Interactive user prompts"));
 
         // Neither → scheduling guidance only (the server is always injected).
-        let neither = compose_mcp_nudge(false, false);
+        let neither = compose_mcp_nudge(false, false, false);
         assert!(neither.contains("ScheduleWakeup"));
         assert!(neither.contains(tools::progress::NAME));
         assert!(!neither.contains("Inline file delivery"));
         assert!(!neither.contains("Interactive user prompts"));
+        assert!(!neither.contains(RICH_BLOCKS_NUDGE));
+
+        // Rich blocks only → its section, independent of the MCP toggles.
+        let only_rich = compose_mcp_nudge(false, false, true);
+        assert!(only_rich.contains(RICH_BLOCKS_NUDGE));
+        assert!(!only_rich.contains("Inline file delivery"));
+        assert!(!only_rich.contains("Interactive user prompts"));
+
+        // Everything on → all three gated sections present.
+        let all = compose_mcp_nudge(true, true, true);
+        assert!(all.contains("Inline file delivery"));
+        assert!(all.contains("Interactive user prompts"));
+        assert!(all.contains(RICH_BLOCKS_NUDGE));
+
+        // MCP sections on, rich blocks off → no data-block guidance.
+        let no_rich = compose_mcp_nudge(true, true, false);
+        assert!(!no_rich.contains(RICH_BLOCKS_NUDGE));
+        assert!(!no_rich.contains("- metrics:"));
+    }
+
+    #[test]
+    fn rich_blocks_enabled_defaults_on_and_only_false_disables() {
+        let db = Database::open_in_memory().unwrap();
+        // Absent setting → on.
+        assert!(rich_blocks_enabled(&db));
+        db.set_app_setting(RICH_BLOCKS_SETTING, "false").unwrap();
+        assert!(!rich_blocks_enabled(&db));
+        db.set_app_setting(RICH_BLOCKS_SETTING, "true").unwrap();
+        assert!(rich_blocks_enabled(&db));
+        // Anything but the literal "false" reads as on.
+        db.set_app_setting(RICH_BLOCKS_SETTING, "").unwrap();
+        assert!(rich_blocks_enabled(&db));
+    }
+
+    #[test]
+    fn rich_blocks_setting_key_is_stable() {
+        // Persisted key shared with the frontend toggle; renaming it would
+        // silently reset every user's choice.
+        assert_eq!(RICH_BLOCKS_SETTING, "rich_blocks_enabled");
+    }
+
+    #[test]
+    fn composed_system_prompt_includes_rich_blocks_only_when_enabled() {
+        let on = crate::global_prompt::compose_system_prompt(
+            Some("repo rules"),
+            Some(&compose_mcp_nudge(false, false, true)),
+            None,
+        )
+        .unwrap();
+        assert!(on.contains(RICH_BLOCKS_NUDGE));
+        assert!(on.contains("repo rules"));
+
+        let off = crate::global_prompt::compose_system_prompt(
+            Some("repo rules"),
+            Some(&compose_mcp_nudge(false, false, false)),
+            None,
+        )
+        .unwrap();
+        assert!(!off.contains(RICH_BLOCKS_NUDGE));
+        assert!(!off.contains("Data blocks:"));
+    }
+
+    #[test]
+    fn rich_blocks_nudge_names_every_kind_and_stays_compact() {
+        for kind in ["metrics", "chart", "table", "status"] {
+            assert!(
+                RICH_BLOCKS_NUDGE.contains(&format!("- {kind}:")),
+                "missing schema line for {kind}"
+            );
+        }
+        // Not an MCP feature: must not point the agent at any MCP tool.
+        assert!(!RICH_BLOCKS_NUDGE.contains("mcp__"));
+        // Rough budget (~4 chars per token): keep it well under ~300 tokens.
+        assert!(
+            RICH_BLOCKS_NUDGE.len() < 1200,
+            "nudge grew to {} chars",
+            RICH_BLOCKS_NUDGE.len()
+        );
     }
 }

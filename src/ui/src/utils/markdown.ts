@@ -15,6 +15,8 @@ import { AnsiUp } from "ansi_up";
 import { openInEditor, openUrl } from "../services/tauri";
 import { CodeBlock } from "../components/chat/CodeBlock";
 import { MermaidBlock } from "../components/chat/MermaidBlock";
+import { RichBlock } from "../components/chat/richBlocks/RichBlock";
+import { isRichBlockKind } from "../components/chat/richBlocks/types";
 import { StreamingContext } from "../components/chat/StreamingContext";
 import {
   decodeFilePathHref,
@@ -536,20 +538,30 @@ export const MARKDOWN_COMPONENTS: Components = {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   pre: ({ node, children, ...props }) => {
     // Detect ```mermaid fences and route them to MermaidBlock instead of
-    // the syntax-highlighted code path. We introspect the `<code>` child's
-    // className because by the time we reach `pre`, react-markdown has
-    // already produced React elements — the original AST node is opaque.
+    // the syntax-highlighted code path, and ```metrics / ```chart /
+    // ```table / ```status fences to RichBlock. We introspect the `<code>`
+    // child's className because by the time we reach `pre`, react-markdown
+    // has already produced React elements — the original AST node is opaque.
     const codeChild = React.Children.toArray(children).find(
       (c): c is React.ReactElement<{ className?: string; children?: React.ReactNode }> =>
         React.isValidElement(c) &&
-        typeof (c.props as { className?: string }).className === "string" &&
-        /(?:^|\s)language-mermaid(?:\s|$)/.test(
-          (c.props as { className: string }).className,
-        ),
+        typeof (c.props as { className?: string }).className === "string",
     );
-    if (codeChild) {
+    const fenceLang = codeChild?.props.className
+      ?.match(/(?:^|\s)language-([^\s]+)/)?.[1]
+      ?.toLowerCase();
+    if (codeChild && fenceLang === "mermaid") {
       return createElement(MermaidBlock, {
         source: extractText(codeChild.props.children).replace(/\n+$/, ""),
+      });
+    }
+    if (codeChild && fenceLang && isRichBlockKind(fenceLang)) {
+      // RichBlock falls back to this same code block when the setting is
+      // off, and shows it under a parse error or behind "View source".
+      return createElement(RichBlock, {
+        kind: fenceLang,
+        source: extractText(codeChild.props.children),
+        fallback: createElement(CodeBlock, props, children),
       });
     }
     return createElement(CodeBlock, props, children);

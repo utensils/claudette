@@ -1,0 +1,89 @@
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(var(--rb-cols, 4), minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* Two to a row in a narrow chat. */
+@container rich-block (max-width: 480px) {
+  .tiles:not([data-count="1"]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.tile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "label label"
+    "value spark"
+    "delta delta";
+  row-gap: 2px;
+  column-gap: var(--space-2);
+  padding: 10px var(--space-3);
+  background: var(--hover-bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+
+.label {
+  grid-area: label;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.value {
+  grid-area: value;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-title-size);
+  line-height: 28px;
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sparkSlot {
+  grid-area: spark;
+  align-self: end;
+  padding-bottom: var(--space-1);
+}
+
+.spark {
+  display: block;
+}
+
+.sparkBar {
+  fill: var(--data-base);
+}
+
+.sparkLast {
+  /* Sparklines are never coral (accent budget); the latest bar is just
+     a brighter neutral. */
+  fill: var(--text-muted);
+}
+
+.delta {
+  grid-area: delta;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delta[data-tone="better"] {
+  color: var(--diff-added-text);
+}
+
+.delta[data-tone="worse"] {
+  color: var(--diff-removed-text);
+}

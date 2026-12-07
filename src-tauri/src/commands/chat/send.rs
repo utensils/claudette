@@ -1459,12 +1459,17 @@ pub async fn send_chat_message(
     // down, before spawn); each feature's nudge is gated independently.
     let send_to_user_enabled = claudette::agent_mcp::is_builtin_plugin_enabled(&db, "send_to_user");
     let interaction_enabled = claudette::agent_mcp::claudette_mcp_enabled(&db);
+    let rich_blocks_enabled = claudette::agent_mcp::rich_blocks_enabled(&db);
 
     // Compose the system prompt for fresh spawns: bundled global prompt →
     // MCP nudges (scheduling always; `send_to_user` and the interaction tools
     // when their toggles are on) → per-repo instructions. Resume turns reuse
     // the persistent CLI process and never re-pass the prompt.
-    let nudge = claudette::agent_mcp::compose_mcp_nudge(send_to_user_enabled, interaction_enabled);
+    let nudge = claudette::agent_mcp::compose_mcp_nudge(
+        send_to_user_enabled,
+        interaction_enabled,
+        rich_blocks_enabled,
+    );
     // Claude CLI exposes the interactive tools via the Claudette MCP bridge, so
     // the rule block steers to ours (`mcp__claudette__ask_user`, …) when the
     // experimental feature is on, falling back to the native AskUserQuestion

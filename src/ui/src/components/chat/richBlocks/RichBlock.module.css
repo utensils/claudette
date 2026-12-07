@@ -1,0 +1,114 @@
+/* Rich data block card: level 2 surface like the other chat blocks. Inner
+   parts use washes and dividers, never another raised surface. */
+.block {
+  margin: 12px 0;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--edge-highlight);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: rich-block;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--data-track);
+}
+
+.glyph {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.caption {
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-caption-weight);
+  color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  line-height: 0;
+}
+
+.action:hover,
+.action[aria-pressed="true"] {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.body {
+  padding: 14px var(--space-4);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--data-track);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+}
+
+.source pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.error {
+  padding: 10px var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--diff-removed-text);
+  border-bottom: 1px solid var(--data-track);
+  overflow-wrap: anywhere;
+}
+
+.skeleton {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  height: 120px;
+  padding: 0 var(--space-2);
+}
+
+.skeletonBar {
+  flex: 1;
+  background: var(--data-track);
+  border-radius: 2px;
+}
