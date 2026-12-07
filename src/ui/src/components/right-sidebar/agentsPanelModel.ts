@@ -40,8 +40,11 @@ export interface AgentProcessRow {
 
 /** Agent-started background processes for one workspace, newest first.
  *  The store keys them by chat session; this flattens every session's
- *  list and keeps only the workspace's own tabs. No pid or exit code:
- *  neither is recorded. */
+ *  list and keeps only the workspace's own tabs. Only tabs bound to a
+ *  background task (`agent_task_id`) count: the shared Claudette terminal
+ *  also reports every quick foreground command, which would make the row
+ *  flash between running and done. No pid or exit code: neither is
+ *  recorded. */
 export function deriveAgentProcesses(
   bySession: Readonly<Record<string, readonly TerminalTab[]>>,
   workspaceId: string,
@@ -49,7 +52,7 @@ export function deriveAgentProcesses(
   const rows: AgentProcessRow[] = [];
   for (const tabs of Object.values(bySession)) {
     for (const tab of tabs) {
-      if (tab.workspace_id !== workspaceId) continue;
+      if (tab.workspace_id !== workspaceId || !tab.agent_task_id) continue;
       const status = tab.task_status ?? null;
       rows.push({
         tabId: tab.id,

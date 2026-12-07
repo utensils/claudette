@@ -6,6 +6,7 @@ import type { ChatSession } from "../../types/chat";
 import type { TerminalTab } from "../../types/terminal";
 import type { Workspace } from "../../types/workspace";
 import {
+  isRunningBackgroundTask,
   markChatTurnStarting,
   rollbackChatTurnStarting,
 } from "./chatTurnLifecycle";
@@ -57,6 +58,8 @@ function makeBackgroundTask(overrides: Partial<TerminalTab> = {}): TerminalTab {
     is_script_output: false,
     sort_order: 0,
     created_at: "2026-05-21T00:00:00Z",
+    agent_chat_session_id: "session-1",
+    agent_task_id: "task-10",
     task_status: "running",
     ...overrides,
   };
@@ -138,5 +141,20 @@ describe("chat turn lifecycle", () => {
     expect(state.sessionsByWorkspace["ws-1"]?.[0]?.agent_status).toBe("Idle");
     expect(state.workspaces[0]?.agent_status).toBe("IdleWithBackground");
     expect(state.promptStartTime["ws-1"]).toBeUndefined();
+  });
+});
+
+describe("isRunningBackgroundTask", () => {
+  it("counts a bound task that is starting or running", () => {
+    expect(isRunningBackgroundTask(makeBackgroundTask())).toBe(true);
+    expect(isRunningBackgroundTask(makeBackgroundTask({ task_status: "Starting" }))).toBe(true);
+    expect(isRunningBackgroundTask(makeBackgroundTask({ task_status: "completed" }))).toBe(false);
+  });
+
+  it("ignores a foreground command reported through the unbound shared terminal", () => {
+    expect(isRunningBackgroundTask(makeBackgroundTask({ agent_task_id: null }))).toBe(false);
+    expect(
+      isRunningBackgroundTask(makeBackgroundTask({ agent_task_id: undefined, task_status: "starting" })),
+    ).toBe(false);
   });
 });

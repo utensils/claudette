@@ -1,6 +1,7 @@
 import { useAppStore, type AppState } from "../../stores/useAppStore";
 import { makeChatMessage } from "../../utils/chatMessage";
 import type { AttachmentInput } from "../../types/chat";
+import type { TerminalTab } from "../../types/terminal";
 
 interface MarkChatTurnStartingArgs {
   sessionId: string;
@@ -52,6 +53,16 @@ function hasRunningActiveSession(state: AppState, workspaceId: string): boolean 
   );
 }
 
+/** Whether an agent task tab is a background task still in flight. The
+ *  shared Claudette terminal also reports the agent's foreground commands,
+ *  unbound (no `agent_task_id`); those never mean "running in the
+ *  background", and the Agents tab's process list skips them too. */
+export function isRunningBackgroundTask(tab: TerminalTab): boolean {
+  if (!tab.agent_task_id) return false;
+  const status = (tab.task_status ?? "").toLowerCase();
+  return status === "starting" || status === "running";
+}
+
 function hasActiveBackgroundTask(state: AppState, workspaceId: string): boolean {
   const activeSessionIds = new Set(
     (state.sessionsByWorkspace[workspaceId] ?? [])
@@ -61,10 +72,7 @@ function hasActiveBackgroundTask(state: AppState, workspaceId: string): boolean 
   return Object.entries(state.agentBackgroundTasksBySessionId).some(
     ([sessionId, tabs]) =>
       activeSessionIds.has(sessionId) &&
-      tabs.some((tab) => {
-        const status = (tab.task_status ?? "").toLowerCase();
-        return status === "starting" || status === "running";
-      }),
+      tabs.some(isRunningBackgroundTask),
   );
 }
 

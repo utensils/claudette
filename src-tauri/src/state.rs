@@ -287,6 +287,19 @@ impl AgentSessionState {
         self.attention_notification_sent = false;
     }
 
+    /// Forget the background tasks of an agent process that is gone.
+    ///
+    /// Their terminal notifications can never arrive once the process that
+    /// owned them dies, so every path that drops or kills the process calls
+    /// this. A task left behind keeps the session `IdleWithBackground`, keeps
+    /// the wake loop waiting, and keeps holding the shared Claudette terminal
+    /// tab (`commands::terminal::live_agent_shell_task_id`).
+    pub fn forget_background_tasks(&mut self) {
+        self.running_background_tasks.clear();
+        self.background_task_output_paths.clear();
+        self.background_wake_active = false;
+    }
+
     /// Answering one worker can leave another worker or the parent waiting.
     pub fn refresh_pending_attention(&mut self) {
         let pending = &self.pending_permissions;
