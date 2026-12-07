@@ -89,7 +89,8 @@ describe("ChildRunList", () => {
             exit_code: 2,
             summary: null,
             log_path: "/data/child-runs/r2.log",
-            finished_at: new Date(Date.now() - 30_000).toISOString(),
+            // 70s after the default start (90s ago): clear of the 1m boundary.
+            finished_at: new Date(Date.now() - 20_000).toISOString(),
           }),
         ],
       },

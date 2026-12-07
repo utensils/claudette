@@ -142,3 +142,15 @@ export function agentsTabIsEmpty(history: TaskListContents, work: AgentsTabWorkC
     taskListIsEmpty(history)
   );
 }
+
+/** The status line under the Agents tab's sections: "Loading…" while the
+ *  task history is still loading and has nothing yet (even with process or
+ *  launched-agent rows above it, since history may still arrive); the
+ *  empty line only when the whole tab is empty; otherwise none. */
+export function agentsTabStatusLine(
+  history: TaskListContents,
+  work: AgentsTabWorkCounts,
+): "loading" | "empty" | null {
+  if (history.loading && taskListIsEmpty(history)) return "loading";
+  return agentsTabIsEmpty(history, work) ? "empty" : null;
+}

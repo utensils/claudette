@@ -14,7 +14,7 @@ import { ChildProcessList } from "./ChildProcessList";
 import { ChildRunList } from "./ChildRunList";
 import { useChildWorkCounts } from "../../hooks/useChildWorkCounts";
 import { AgentProcessesSection } from "./AgentProcessesSection";
-import { agentsTabIsEmpty, type AgentProcessRow } from "./agentsPanelModel";
+import { agentsTabStatusLine, type AgentProcessRow } from "./agentsPanelModel";
 import { BoundedScrollPane } from "../shared/BoundedScrollPane";
 import styles from "./TaskList.module.css";
 
@@ -220,7 +220,7 @@ export const TaskList = memo(function TaskList({
   const { t } = useTranslation();
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
   const listRef = useRef<HTMLDivElement>(null);
-  const { current, sessions, siblings, subagents, loading } = taskHistory;
+  const { current, sessions, siblings, subagents } = taskHistory;
 
   // The active task drives auto-scroll: when its id changes the hook brings
   // the matching row into view (unless the user has scrolled away).
@@ -236,7 +236,7 @@ export const TaskList = memo(function TaskList({
   const hasSiblings = siblings.length > 0;
   const processes = workspaceId ? backgroundProcesses : NO_PROCESSES;
   const childWork = useChildWorkCounts();
-  const isEmpty = agentsTabIsEmpty(taskHistory, {
+  const statusLine = agentsTabStatusLine(taskHistory, {
     backgroundProcesses: processes.length,
     ...childWork,
   });
@@ -244,9 +244,9 @@ export const TaskList = memo(function TaskList({
   return (
     <div className={styles.container}>
       <BoundedScrollPane ref={listRef} className={styles.list}>
-        {isEmpty && (
+        {statusLine && (
           <div className={styles.empty}>
-            {loading ? t("tasks_loading") : t("tasks_none")}
+            {statusLine === "loading" ? t("tasks_loading") : t("tasks_none")}
           </div>
         )}
 

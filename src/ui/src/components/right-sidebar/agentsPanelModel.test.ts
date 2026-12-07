@@ -3,6 +3,7 @@ import type { TerminalTab } from "../../types/terminal";
 import enCommon from "../../locales/en/common.json";
 import {
   agentsTabIsEmpty,
+  agentsTabStatusLine,
   deriveAgentProcesses,
   formatElapsedSince,
   openAgentProcess,
@@ -165,7 +166,20 @@ describe("agentsTabIsEmpty", () => {
 
   it("is not empty while background processes are listed, so the empty line can't claim nothing runs", () => {
     expect(agentsTabIsEmpty(history(), { ...none, backgroundProcesses: 2 })).toBe(false);
-    expect(agentsTabIsEmpty(history({ loading: true }), { ...none, backgroundProcesses: 2 })).toBe(false);
+    expect(agentsTabStatusLine(history(), { ...none, backgroundProcesses: 2 })).toBeNull();
+  });
+
+  it("keeps the loading line while history loads, even under process rows", () => {
+    expect(agentsTabStatusLine(history({ loading: true }), none)).toBe("loading");
+    expect(agentsTabStatusLine(history({ loading: true }), { ...none, backgroundProcesses: 2 })).toBe("loading");
+    expect(agentsTabStatusLine(history({ loading: true }), { ...none, childRuns: 1 })).toBe("loading");
+    expect(agentsTabStatusLine({ ...withTask, loading: true }, none)).toBeNull();
+  });
+
+  it("shows the empty line only when everything is empty", () => {
+    expect(agentsTabStatusLine(history(), none)).toBe("empty");
+    expect(agentsTabStatusLine(withTask, none)).toBeNull();
+    expect(agentsTabStatusLine(history(), { ...none, childProcesses: 1 })).toBeNull();
   });
 
   it("is not empty with only launched agents or only a live process snapshot", () => {
