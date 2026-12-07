@@ -65,7 +65,9 @@
 }
 
 .sparkLast {
-  fill: var(--data-highlight);
+  /* Sparklines are never coral (accent budget); the latest bar is just
+     a brighter neutral. */
+  fill: var(--text-muted);
 }
 
 .delta {

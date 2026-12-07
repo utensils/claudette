@@ -160,7 +160,7 @@ genuinely need input — do not call them to narrate progress.";
 /// data blocks. Plain Markdown the chat renderer understands, so unlike the
 /// sections above it does **not** depend on the Claudette MCP server and has no
 /// resource to fetch: the schemas are inline. Gated on [`rich_blocks_enabled`].
-pub const RICH_BLOCKS_NUDGE: &str = r#"Data blocks: when an answer centres on numbers you MAY draw them in a fenced block tagged `metrics`, `chart`, `table` or `status` holding JSON; chat renders it as UI. Prose stays the answer: put a sentence before each block saying what it shows. At most one block unless the user asked for a report; never for non-data content. Numbers are JSON numbers, not formatted strings.
+pub const RICH_BLOCKS_NUDGE: &str = r#"Data blocks: when an answer centres on numbers you MAY draw them in a fenced block tagged `metrics`, `chart`, `table` or `status` holding JSON; chat renders it as UI. Prose stays the answer: put a sentence before each block saying what it shows. At most one block unless the user asked for a report; never for non-data content. `series` and `values` hold JSON numbers, not formatted strings.
 - metrics: array of 1-4 {"label","value","delta"?,"tone"?:"better"|"worse"|"neutral","series"?:[numbers]}
 - chart: {"type":"bar"|"line","title"?,"x":[...],"series":[{"name","values":[numbers],"unit"?}] (max 3),"highlight"?:{"x","label"?}}; the title states the finding.
 - table: {"caption"?,"columns":[{"key","label","unit"?,"mono"?,"tone"?:"higher-is-better"|"lower-is-better"}],"rows":[{...}] or "source":"workspace-relative .csv/.json path (never a URL)","sort"?:{"key","dir":"asc"|"desc"},"limit"?}; prefer "source" past ~30 rows.
@@ -354,7 +354,7 @@ mod builtin_tests {
         // MCP sections on, rich blocks off → no data-block guidance.
         let no_rich = compose_mcp_nudge(true, true, false);
         assert!(!no_rich.contains(RICH_BLOCKS_NUDGE));
-        assert!(!no_rich.contains("```metrics"));
+        assert!(!no_rich.contains("- metrics:"));
     }
 
     #[test]

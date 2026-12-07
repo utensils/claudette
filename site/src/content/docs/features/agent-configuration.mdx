@@ -131,7 +131,7 @@ When an answer is mostly numbers, an agent can show them as data instead of pros
 ```
 ````
 
-For larger tables (more than about 30 rows), the agent can point at a CSV or JSON file in the workspace instead of inlining the rows: `"source": "reports/latency.csv"`. Paths are relative to the workspace; URLs are not fetched.
+For larger tables (more than about 30 rows), the agent can point at a CSV or JSON file in the workspace instead of inlining the rows: `"source": "reports/latency.csv"`. Paths are relative to the workspace. Absolute paths, paths that leave the workspace and URLs are refused.
 
 **Status**: a list of named items, each `done`, `failed`, `running` or `queued`, with optional detail text.
 
@@ -147,7 +147,7 @@ For larger tables (more than about 30 rows), the agent can point at a CSV or JSO
 ```
 ````
 
-If a block's JSON can't be read, it shows as an ordinary code block, so nothing the agent wrote is lost.
+While an answer is still streaming, an unfinished block shows a placeholder. If a finished block's JSON can't be read, Claudette shows a card naming the field that's wrong, with the agent's JSON below it, so nothing the agent wrote is lost.
 
 To turn data blocks off, switch off `Settings > Appearance > Draw data blocks`. The transcript then shows these blocks as raw JSON, and new agent sessions are no longer told about them. A session that is already running keeps its system prompt until it restarts.
 
