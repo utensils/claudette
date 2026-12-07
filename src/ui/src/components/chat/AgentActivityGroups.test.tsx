@@ -90,9 +90,9 @@ describe("AgentToolCallGroup", () => {
     expect(container.querySelector(`.${styles.agentTypeBadge}`)?.textContent).toBe(
       "Explore",
     );
-    expect(container.querySelector('[role="img"][aria-label="completed"]')?.textContent).toBe(
-      "●",
-    );
+    expect(
+      container.querySelector('[role="img"][aria-label="completed"]')?.getAttribute("data-state"),
+    ).toBe("done");
     expect(container.textContent).toContain("38 agent tool calls");
     expect(container.textContent).toContain("85k tokens");
     expect(container.textContent).toContain("3m 0s");

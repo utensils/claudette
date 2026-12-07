@@ -46,7 +46,7 @@
 }
 
 .toolName {
-  color: var(--tool-agent);
+  color: var(--text-primary);
   font-weight: var(--fw-medium);
   font-size: var(--fs-xs);
   flex-shrink: 0;

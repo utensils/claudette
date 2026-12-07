@@ -548,6 +548,7 @@
   "task_state_done": "terminé",
   "task_state_error": "erreur",
   "task_state_stopped": "arrêté",
+  "skill_loaded": "Skill chargée",
 
   "mermaid_failed": "Échec du rendu du diagramme Mermaid",
   "mermaid_rendering": "Rendu du diagramme…",

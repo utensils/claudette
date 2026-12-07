@@ -275,7 +275,23 @@ describe("ToolActivityRow", () => {
     expect(container.innerHTML).toContain('data-highlight-lang="json"');
   });
 
-  it("renders Skill invocations as a '<skill> activated' marker without a chevron", async () => {
+  it("leads a tool row with its muted glyph and an untinted name", async () => {
+    const container = await render(
+      <ToolActivityRow activity={activity("Bash", { summary: "make test" })} searchQuery="" />,
+    );
+    const name = container.querySelector(`.${styles.toolName}`);
+    expect(name?.getAttribute("style")).toBeNull();
+    expect(name?.previousElementSibling?.classList.contains(styles.toolGlyph)).toBe(true);
+  });
+
+  it("drops the glyph inside an MCP group, whose header already shows the connector", async () => {
+    const container = await render(
+      <ToolActivityRow activity={activity("mcp__linear__get_issue")} searchQuery="" mcp />,
+    );
+    expect(container.querySelector(`.${styles.toolGlyph}`)).toBeNull();
+  });
+
+  it("renders Skill invocations as a 'Loaded skill <skill>' marker without a chevron", async () => {
     const container = await render(
       <ToolActivityRow
         activity={activity("Skill", {
@@ -287,7 +303,7 @@ describe("ToolActivityRow", () => {
     );
 
     expect(container.textContent).toContain("commit-changes");
-    expect(container.textContent).toContain("activated");
+    expect(container.textContent).toContain("Loaded skill");
     // No expand affordance and no raw "Skill" tool-name label.
     expect(container.querySelector("button[aria-expanded]")).toBeNull();
     expect(container.querySelector("pre")).toBeNull();
@@ -304,7 +320,9 @@ describe("ToolActivityRow", () => {
       />,
     );
 
-    expect(container.textContent).toContain("rebase-on-main activated");
+    expect(container.querySelector(`.${styles.skillActivationName}`)?.textContent).toBe(
+      "rebase-on-main",
+    );
   });
 
   it("renders edit details with real multiline strings instead of JSON escapes", async () => {

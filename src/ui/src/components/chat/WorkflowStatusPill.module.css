@@ -39,7 +39,7 @@
 }
 
 .icon {
-  color: var(--tool-agent);
+  color: var(--text-muted);
   display: flex;
   flex-shrink: 0;
 }

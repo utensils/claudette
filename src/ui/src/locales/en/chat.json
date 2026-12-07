@@ -546,6 +546,7 @@
   "task_state_done": "done",
   "task_state_error": "error",
   "task_state_stopped": "stopped",
+  "skill_loaded": "Loaded skill",
 
   "mermaid_failed": "Mermaid diagram failed to render",
   "mermaid_rendering": "Rendering diagram…",
