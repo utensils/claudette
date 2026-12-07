@@ -8,6 +8,7 @@ import type {
 import {
   addDays,
   attentionTasks,
+  bandDays,
   buildAgenda,
   dayIndex,
   isRepeating,
@@ -186,6 +187,12 @@ describe("layoutWeek", () => {
     const status = (t: ScheduledTask): TaskStatus => (t.id === "ci" ? "running" : "active");
     const w = layoutWeek(cal, week, [...tasks, other], new Set([...all, "other"]), status);
     expect(w.bands.map((b) => b.taskId)).toEqual(["ci", "other"]);
+  });
+
+  it("carries a truncated band to the end of the range", () => {
+    const band = { taskId: "ci", perDay: [0, 1440, 576, 0, 0, 0, 0], running: false, paused: false };
+    expect(bandDays({ ...band, truncated: true })).toEqual([false, true, true, true, true, true, true]);
+    expect(bandDays({ ...band, truncated: false })).toEqual([false, true, true, false, false, false, false]);
   });
 
   it("is empty without data", () => {

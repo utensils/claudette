@@ -295,10 +295,8 @@
   flex-shrink: 0;
   padding: 1px 8px;
   border-radius: 999px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-size: var(--type-micro-size);
+  font-weight: 500;
   border: 1px solid var(--divider);
   color: var(--text-muted);
 }
@@ -313,10 +311,6 @@
 .pill_running {
   color: var(--status-running);
   border-color: var(--status-running);
-}
-
-.pill_running .statusDot {
-  animation: pulse 1.4s ease-in-out infinite;
 }
 
 .pill_active {
@@ -485,12 +479,9 @@
 
 .detailLabel {
   margin-top: 8px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  font-size: var(--type-caption-size);
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
 .detailLabel:first-child {

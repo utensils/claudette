@@ -29,10 +29,17 @@ export function FireCard({ task, atMs, result, now, ctx, style, className, onClo
   const busy = ctx.busyId === task.id;
 
   useEffect(() => {
+    // Openers focus themselves on click (WebKit doesn't focus a clicked
+    // button), so this is the chip, band, lane or row that opened us.
     const opener = document.activeElement as HTMLElement | null;
-    ref.current?.focus({ preventScroll: true });
+    const node = ref.current;
+    node?.focus({ preventScroll: true });
     return () => {
-      if (opener?.isConnected) opener.focus();
+      // Return focus only if it was still with this card. When another
+      // opener was clicked, focus already moved there; leave it.
+      const active = document.activeElement;
+      const lost = !active || active === document.body || (node?.contains(active) ?? false);
+      if (lost && opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
 

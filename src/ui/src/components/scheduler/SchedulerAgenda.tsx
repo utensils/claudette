@@ -52,7 +52,10 @@ export const SchedulerAgenda = memo(function SchedulerAgenda({
         key={r.key}
         type="button"
         className={`${styles.agendaRow} ${selectedKey === key ? styles.agendaRowSelected : ""}`}
-        onClick={() => onSelect(selectedKey === key ? null : key)}
+        onClick={(e) => {
+          e.currentTarget.focus();
+          onSelect(selectedKey === key ? null : key);
+        }}
       >
         <span className={`${styles.agendaTime} ${running ? styles.agendaTimeRunning : ""}`}>
           {formatTime(r.atMs, lang)}
