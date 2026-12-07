@@ -80,7 +80,6 @@
   "workspace_apps_terminal_auto": "Auto",
   "workspace_apps_terminal_auto_desc": "Usar la primera app de terminal detectada.",
   "workspace_apps_no_terminals": "No se detectaron apps de terminal.",
-
   "apps_title": "Aplicaciones",
   "apps_menu_label": "Menú Abrir en",
   "apps_menu_desc": "Elige qué aplicaciones detectadas aparecen directamente en el menú \"Abrir en\" de un espacio de trabajo, y en qué orden. El resto sigue disponible en \"Más\". Las aplicaciones recién instaladas se añaden en \"Más\" una vez que personalizas esta lista.",
@@ -536,7 +535,6 @@
   "keyboard_disabled_binding": "Shortcut disabled",
   "keyboard_category_help": "Ayuda",
   "keyboard_action_show_shortcuts": "Mostrar atajos de teclado",
-
   "help_title": "Ayuda",
   "help_version_label": "Versión",
   "help_view_changelog": "Novedades",
@@ -550,13 +548,11 @@
   "help_issues_description": "Envía un reporte de error o solicitud de función en GitHub.",
   "help_issues_button": "Abrir GitHub",
   "shortcuts_modal_title": "Atajos de teclado",
-
   "help_menu_keyboard_shortcuts": "Atajos de teclado",
   "help_menu_docs": "Documentación",
   "help_menu_changelog": "Cambios",
   "help_menu_issues": "Informar problema",
   "help_menu_devtools": "Abrir herramientas de desarrollo",
-
   "nav_claude_flags": "Flags de Claude",
   "claude_flags_title": "Flags de la CLI de Claude",
   "claude_flags_description": "Activa cualquier flag que admita la CLI `claude` instalada. Se añaden en cada turno del agente. Los flags que Claudette gestiona internamente (modelo, sesión, formato de salida) se filtran.",
@@ -590,7 +586,6 @@
   "claude_flags_footer_tooltip_empty": "No hay flags adicionales configurados",
   "claude_flags_tooltip_aria_label": "Flags activos de la CLI de Claude",
   "claude_flags_tooltip_overflow": "…y {{count}} más",
-
   "nav_group_agents": "Agents",
   "nav_group_workspaces": "Workspaces",
   "nav_group_interface": "Interface",
@@ -628,12 +623,9 @@
   "new_chat_defaults_section_behaviour": "Behaviour",
   "new_chat_defaults_moved_note": "Provider sign-in and model lists moved to {{providers}}. Pinned prompts live in {{pinned}}.",
   "models_providers_desc": "Sign in to providers and choose which agent backends and models are available.",
-
   "models_default_thinking": "Extended thinking",
   "models_default_thinking_desc": "Turn on extended thinking for Claude models in new chats.",
-
   "git_ci_automation_heading": "CI automation",
-
   "pinned_prompts_page_desc": "Quick prompts above the composer. The first five show as pills; the rest sit under More.",
   "pinned_prompts_new": "New prompt",
   "pinned_prompts_list_label": "Pinned prompts",
@@ -668,8 +660,20 @@
   "pinned_prompts_copy_suffix": "{{name}} copy",
   "pinned_prompts_drag": "Drag to reorder {{name}}",
   "pinned_prompts_draft_row": "New prompt",
-
   "search_results_count_one": "{{count}} setting in {{sections}} section",
   "search_results_count_other": "{{count}} settings in {{sections}} sections",
-  "models_providers_defaults_note": "Defaults for new chats (model, effort, plan mode) are under {{defaults}}."
+  "models_providers_defaults_note": "Defaults for new chats (model, effort, plan mode) are under {{defaults}}.",
+  "models_acp_add_title": "Agente ACP personalizado",
+  "models_acp_add_desc": "Conecta cualquier CLI compatible con Agent Client Protocol (ACP), como Gemini CLI, Goose u OpenCode.",
+  "models_acp_add_button": "Añadir agente ACP",
+  "models_acp_name_label": "Nombre",
+  "models_acp_name_placeholder": "p. ej. Gemini CLI",
+  "models_acp_command_label": "Comando",
+  "models_acp_command_placeholder": "p. ej. gemini",
+  "models_acp_args_label": "Argumentos",
+  "models_acp_args_placeholder": "p. ej. --experimental-acp",
+  "models_acp_add_submit": "Añadir",
+  "models_acp_add_cancel": "Cancelar",
+  "models_acp_add_required": "Introduce un nombre y un comando.",
+  "models_acp_remove": "Eliminar"
 }

@@ -14,9 +14,9 @@
 use std::collections::{HashMap, HashSet};
 
 use claudette::agent::{
-    AntigravityAcpOptions, AntigravityAcpSession, CodexAppServerOptions, CodexAppServerSession,
-    apply_antigravity_acp_env, parse_agy_model_listing, resolve_agy_path, resolve_codex_path,
-    stop_agent_graceful,
+    AcpDialect, AcpSession, AcpSessionOptions, AntigravityAcpOptions, AntigravityAcpSession,
+    CodexAppServerOptions, CodexAppServerSession, apply_antigravity_acp_env,
+    parse_agy_model_listing, resolve_agy_path, resolve_codex_path, stop_agent_graceful,
 };
 use claudette::agent_backend::{AgentBackendConfig, AgentBackendKind, AgentBackendModel};
 use claudette::plugin::load_secure_secret;
@@ -94,6 +94,7 @@ pub(super) async fn discover_models(
         AgentBackendKind::CodexSubscription => discover_codex_models().await,
         AgentBackendKind::CodexNative => discover_codex_native_models(backend).await,
         AgentBackendKind::Antigravity => discover_antigravity_models(backend).await,
+        AgentBackendKind::CustomAcp => discover_custom_acp_models(backend).await,
         _ => Ok(backend.manual_models.clone()),
     }
 }
@@ -116,6 +117,7 @@ pub(super) async fn test_backend_connectivity(
         }
         AgentBackendKind::CodexNative => test_codex_native_connectivity(backend).await,
         AgentBackendKind::Antigravity => test_antigravity_connectivity(backend).await,
+        AgentBackendKind::CustomAcp => test_custom_acp_connectivity(backend).await,
         AgentBackendKind::OpenAiApi => discover_openai_api_models(backend).await.map(|models| {
             BackendStatus::new(
                 true,
@@ -454,6 +456,99 @@ async fn test_antigravity_connectivity(
     .await;
     let _ = stop_agent_graceful(pid).await;
     result
+}
+
+fn custom_acp_probe_cwd() -> std::path::PathBuf {
+    std::env::current_dir()
+        .ok()
+        .filter(|path| path.exists())
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+fn custom_acp_probe_options(backend: &AgentBackendConfig) -> Result<AcpSessionOptions, String> {
+    let command = backend
+        .command
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("ACP backend `{}` requires a command", backend.label))?;
+    Ok(AcpSessionOptions {
+        program: Some(std::path::PathBuf::from(command)),
+        args: backend.args.clone(),
+        dialect: AcpDialect::Generic,
+        agent_label: Some(backend.label.clone()),
+        harness_name: Some("acp".to_string()),
+        probe_mode: true,
+        ..Default::default()
+    })
+}
+
+pub(super) async fn discover_custom_acp_models(
+    backend: &AgentBackendConfig,
+) -> Result<Vec<AgentBackendModel>, String> {
+    let cwd = custom_acp_probe_cwd();
+    let options = custom_acp_probe_options(backend)?;
+    let session = AcpSession::start_with_options(&cwd, env!("CARGO_PKG_VERSION"), options).await?;
+    let pid = session.pid();
+    let default_ctx = if backend.context_window_default > 0 {
+        backend.context_window_default
+    } else {
+        200_000
+    };
+    let result = session.discover_models(default_ctx).await;
+    let _ = stop_agent_graceful(pid).await;
+    match result {
+        Ok(models) if !models.is_empty() => Ok(models),
+        Ok(_) => Ok(backend.manual_models.clone()),
+        Err(err) if !backend.manual_models.is_empty() => {
+            tracing::debug!(
+                target: "claudette::agent",
+                backend_id = %backend.id,
+                error = %err,
+                "custom ACP model discovery failed; falling back to manual models"
+            );
+            Ok(backend.manual_models.clone())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+async fn test_custom_acp_connectivity(
+    backend: &AgentBackendConfig,
+) -> Result<BackendStatus, String> {
+    let cwd = custom_acp_probe_cwd();
+    let options = custom_acp_probe_options(backend)?;
+    let session = AcpSession::start_with_options(&cwd, env!("CARGO_PKG_VERSION"), options).await?;
+    let pid = session.pid();
+    let name = session
+        .agent_name()
+        .await
+        .unwrap_or_else(|| backend.label.clone());
+    let version = session
+        .agent_version()
+        .await
+        .map(|v| format!(" v{v}"))
+        .unwrap_or_default();
+    let default_ctx = if backend.context_window_default > 0 {
+        backend.context_window_default
+    } else {
+        200_000
+    };
+    let models = session
+        .discover_models(default_ctx)
+        .await
+        .unwrap_or_default();
+    let _ = stop_agent_graceful(pid).await;
+    let model_note = if models.is_empty() {
+        String::new()
+    } else {
+        format!(" Found {} model(s).", models.len())
+    };
+    Ok(BackendStatus::new(
+        true,
+        format!("{name}{version} ACP connected.{model_note}"),
+    ))
 }
 
 pub(super) fn filter_openai_models(

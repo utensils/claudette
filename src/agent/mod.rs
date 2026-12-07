@@ -1,3 +1,4 @@
+pub mod acp;
 pub mod antigravity_acp;
 mod args;
 pub mod background;
@@ -19,6 +20,11 @@ use serde::{Deserialize, Serialize};
 use crate::agent_backend::AgentBackendRuntime;
 
 pub use crate::model::SubagentRunUpdate;
+pub use acp::{
+    AcpDialect, AcpPermissionLevel, AcpSession, AcpSessionOptions, AcpSlashCommand,
+    build_acp_approval_response_payload, build_acp_user_input_response_payload,
+    is_acp_control_input,
+};
 pub use antigravity_acp::{
     AntigravityAcpOptions, AntigravityAcpSession, AntigravityPermissionLevel,
     apply_antigravity_acp_env, build_antigravity_approval_response_payload,

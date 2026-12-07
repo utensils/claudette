@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  deleteAgentBackend,
   deleteAppSetting,
   getAppSetting,
   launchAntigravityLogin,
@@ -25,6 +26,7 @@ import { resolveModelSelection } from "../../chat/modelRegistry";
 import { useModelRegistry } from "../../chat/useModelRegistry";
 import { useAppStore } from "../../../stores/useAppStore";
 import { formatBackendError } from "../backendSettingsErrors";
+import { AcpBackendAddForm, parseAcpArgs } from "./AcpBackendAddForm";
 import {
   planAlternativeBackendDisableCleanup,
   type AlternativeBackendCleanupPlan,
@@ -754,6 +756,7 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
         <BackendSettingsPanel
           anthropicBackend={anthropicBackend}
           backends={visibleBackends}
+          allowCustomAcp={alternativeBackendsAvailable && alternativeBackendsEnabled}
           onBackends={setAgentBackends}
         />
       )}
@@ -764,10 +767,12 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
 function BackendSettingsPanel({
   anthropicBackend,
   backends,
+  allowCustomAcp,
   onBackends,
 }: {
   anthropicBackend: AgentBackendConfig | null;
   backends: AgentBackendConfig[];
+  allowCustomAcp: boolean;
   onBackends: (backends: AgentBackendConfig[]) => void;
 }) {
   const { t } = useTranslation("settings");
@@ -789,6 +794,12 @@ function BackendSettingsPanel({
           onSaved={onBackends}
         />
       ))}
+      {allowCustomAcp && (
+        <AcpBackendAddForm
+          existingIds={backends.map((b) => b.id)}
+          onSaved={onBackends}
+        />
+      )}
     </div>
   );
 }
@@ -836,10 +847,14 @@ function BackendCard({
   const discoveryBackend = isDiscoveryBackend(draft);
   const usesCodexCliAuth = draft.kind === "codex_subscription" || draft.kind === "codex_native";
   const usesAntigravityCliAuth = draft.kind === "antigravity";
-  const usesCliAuth = usesCodexCliAuth || usesAntigravityCliAuth;
+  const usesCustomAcp = draft.kind === "custom_acp";
+  const usesCliAuth = usesCodexCliAuth || usesAntigravityCliAuth || usesCustomAcp;
   const showBaseUrl = !usesCliAuth;
   const showSecret = !usesCliAuth;
-  const showManualModels = draft.kind === "custom_anthropic" || draft.kind === "custom_openai";
+  const showManualModels =
+    draft.kind === "custom_anthropic" ||
+    draft.kind === "custom_openai" ||
+    draft.kind === "custom_acp";
   const showTestButton = shouldShowBackendTestButton(draft);
   const actualModelCount = countBackendModels(draft);
   const displayModelCount = actualModelCount > 0 ? actualModelCount : statusModelCount ?? 0;
@@ -1101,6 +1116,28 @@ function BackendCard({
               />
             </label>
           )}
+          {usesCustomAcp && (
+            <>
+              <label className={styles.backendField}>
+                <span className={styles.backendFieldLabel}>{t("models_acp_command_label")}</span>
+                <input
+                  className={styles.input}
+                  value={draft.command ?? ""}
+                  placeholder={t("models_acp_command_placeholder")}
+                  onChange={(e) => setDraft({ ...draft, command: e.target.value || null })}
+                />
+              </label>
+              <label className={styles.backendField}>
+                <span className={styles.backendFieldLabel}>{t("models_acp_args_label")}</span>
+                <input
+                  className={styles.input}
+                  value={(draft.args ?? []).join(" ")}
+                  placeholder={t("models_acp_args_placeholder")}
+                  onChange={(e) => setDraft({ ...draft, args: parseAcpArgs(e.target.value) })}
+                />
+              </label>
+            </>
+          )}
           {curatesModels && secretField}
           {protocolField}
           {discoveryBackend || modelOptions.length > 0 ? (
@@ -1222,6 +1259,21 @@ function BackendCard({
               {t("models_backend_antigravity_login")}
             </button>
           )}
+          {usesCustomAcp && (
+            <button
+              className={styles.iconBtn}
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void deleteAgentBackend(draft.id)
+                  .then((remaining) => onSaved(remaining))
+                  .catch((e) => setCardError(formatBackendError(e, draft)))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {t("models_acp_remove")}
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -1252,6 +1304,7 @@ function isDiscoveryBackend(backend: AgentBackendConfig) {
     backend.kind === "ollama" ||
     backend.kind === "openai_api" ||
     backend.kind === "codex_native" ||
-    backend.kind === "antigravity"
+    backend.kind === "antigravity" ||
+    backend.kind === "custom_acp"
   );
 }

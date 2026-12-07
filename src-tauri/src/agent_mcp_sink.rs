@@ -230,6 +230,7 @@ async fn handle_payload(
                 AgentBackendRuntimeHarness::ClaudeCode => "claude",
                 AgentBackendRuntimeHarness::CodexAppServer => "codex",
                 AgentBackendRuntimeHarness::AntigravityAcp => "antigravity",
+                AgentBackendRuntimeHarness::Acp => "acp",
             };
             let db = match Database::open(&db_path) {
                 Ok(db) => db,

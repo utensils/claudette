@@ -34,6 +34,7 @@ const SUPPORTED_KINDS: ReadonlySet<AgentBackendKind> = new Set([
   "antigravity",
   "openai_api",
   "custom_openai",
+  "custom_acp",
   "ollama",
 ]);
 

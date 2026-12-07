@@ -68,6 +68,7 @@ const serviceMocks = vi.hoisted(() => ({
   ),
   launchCodexLogin: vi.fn(() => Promise.resolve()),
   launchAntigravityLogin: vi.fn(() => Promise.resolve()),
+  deleteAgentBackend: vi.fn(() => Promise.resolve([])),
   defaultHarnessForKind: (kind: AgentBackendConfig["kind"]) => {
     switch (kind) {
       case "anthropic":
@@ -81,6 +82,8 @@ const serviceMocks = vi.hoisted(() => ({
         return "codex_app_server" as const;
       case "antigravity":
         return "antigravity_acp" as const;
+      case "custom_acp":
+        return "acp" as const;
     }
   },
   availableHarnessesForKind: (kind: AgentBackendConfig["kind"]) => {
@@ -96,6 +99,8 @@ const serviceMocks = vi.hoisted(() => ({
         return ["codex_app_server"] as const;
       case "antigravity":
         return ["antigravity_acp"] as const;
+      case "custom_acp":
+        return ["acp"] as const;
     }
   },
   effectiveHarness: (backend: AgentBackendConfig) => {
@@ -113,6 +118,8 @@ const serviceMocks = vi.hoisted(() => ({
         return "codex_app_server" as const;
       case "antigravity":
         return "antigravity_acp" as const;
+      case "custom_acp":
+        return "acp" as const;
     }
   },
   getClaudeAuthStatus: vi.fn<() => Promise<ClaudeAuthStatus>>(() =>

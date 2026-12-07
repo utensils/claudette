@@ -3,6 +3,7 @@ use std::path::Path;
 use crate::env::WorkspaceEnv;
 use crate::env_provider::ResolvedEnv;
 
+use super::acp::AcpSession;
 use super::antigravity_acp::AntigravityAcpSession;
 use super::codex_app_server::CodexAppServerSession;
 use super::{
@@ -16,6 +17,7 @@ pub enum AgentHarnessKind {
     ClaudeCode,
     CodexAppServer,
     AntigravityAcp,
+    Acp,
 }
 
 /// Capabilities that affect which chat/session features a harness can support
@@ -54,6 +56,17 @@ impl AgentHarnessCapabilities {
     }
 
     pub const fn antigravity_acp() -> Self {
+        Self {
+            persistent_sessions: true,
+            steer_turn: false,
+            host_permission_prompts: true,
+            remote_control: false,
+            mcp_config: true,
+            attachments: true,
+        }
+    }
+
+    pub const fn acp() -> Self {
         Self {
             persistent_sessions: true,
             steer_turn: false,
@@ -117,6 +130,7 @@ pub enum AgentSession {
     ClaudeCode(PersistentSession),
     CodexAppServer(CodexAppServerSession),
     AntigravityAcp(AntigravityAcpSession),
+    Acp(AcpSession),
 }
 
 impl AgentSession {
@@ -132,11 +146,16 @@ impl AgentSession {
         Self::AntigravityAcp(session)
     }
 
+    pub fn from_acp(session: AcpSession) -> Self {
+        Self::Acp(session)
+    }
+
     pub fn kind(&self) -> AgentHarnessKind {
         match self {
             Self::ClaudeCode(_) => AgentHarnessKind::ClaudeCode,
             Self::CodexAppServer(_) => AgentHarnessKind::CodexAppServer,
             Self::AntigravityAcp(_) => AgentHarnessKind::AntigravityAcp,
+            Self::Acp(_) => AgentHarnessKind::Acp,
         }
     }
 
@@ -145,6 +164,7 @@ impl AgentSession {
             Self::ClaudeCode(_) => AgentHarnessCapabilities::claude_code(),
             Self::CodexAppServer(_) => AgentHarnessCapabilities::codex_app_server(),
             Self::AntigravityAcp(_) => AgentHarnessCapabilities::antigravity_acp(),
+            Self::Acp(_) => AgentHarnessCapabilities::acp(),
         }
     }
 
@@ -153,6 +173,7 @@ impl AgentSession {
             Self::ClaudeCode(session) => session.pid(),
             Self::CodexAppServer(session) => session.pid(),
             Self::AntigravityAcp(session) => session.pid(),
+            Self::Acp(session) => session.pid(),
         }
     }
 
@@ -170,6 +191,7 @@ impl AgentSession {
             }
             Self::CodexAppServer(session) => session.send_turn(prompt, attachments).await,
             Self::AntigravityAcp(session) => session.send_turn(prompt, attachments).await,
+            Self::Acp(session) => session.send_turn(prompt, attachments).await,
         }
     }
 
@@ -184,6 +206,7 @@ impl AgentSession {
             Self::AntigravityAcp(_) => {
                 Err("Antigravity ACP does not support mid-turn steering yet".to_string())
             }
+            Self::Acp(_) => Err("ACP does not support mid-turn steering yet".to_string()),
         }
     }
 
@@ -193,6 +216,7 @@ impl AgentSession {
             Self::ClaudeCode(_) => None,
             Self::CodexAppServer(session) => Some(session.child_control_replay()),
             Self::AntigravityAcp(session) => Some(session.child_control_replay()),
+            Self::Acp(session) => Some(session.child_control_replay()),
         }
     }
 
@@ -201,6 +225,7 @@ impl AgentSession {
             Self::ClaudeCode(session) => session.subscribe(),
             Self::CodexAppServer(session) => session.subscribe(),
             Self::AntigravityAcp(session) => session.subscribe(),
+            Self::Acp(session) => session.subscribe(),
         }
     }
 
@@ -217,6 +242,7 @@ impl AgentSession {
             Self::AntigravityAcp(session) => {
                 session.send_control_response(request_id, response).await
             }
+            Self::Acp(session) => session.send_control_response(request_id, response).await,
         }
     }
 
@@ -229,6 +255,7 @@ impl AgentSession {
             Self::AntigravityAcp(_) => {
                 Err(format!("Antigravity ACP cannot stop task `{task_id}` yet"))
             }
+            Self::Acp(_) => Err(format!("ACP cannot stop task `{task_id}` yet")),
         }
     }
 
@@ -237,6 +264,7 @@ impl AgentSession {
             Self::ClaudeCode(session) => super::process::stop_agent(session.pid()).await,
             Self::CodexAppServer(session) => session.interrupt_turn().await,
             Self::AntigravityAcp(session) => session.interrupt_turn().await,
+            Self::Acp(session) => session.interrupt_turn().await,
         }
     }
 
@@ -263,6 +291,10 @@ impl AgentSession {
                 "Antigravity ACP does not expose a separate start_compact RPC; send `/compact` directly."
                     .to_string(),
             ),
+            Self::Acp(_) => Err(
+                "ACP does not expose a separate start_compact RPC; send `/compact` directly."
+                    .to_string(),
+            ),
         }
     }
 
@@ -278,6 +310,7 @@ impl AgentSession {
             Self::AntigravityAcp(_) => {
                 Err("Antigravity ACP does not support Claude Remote Control".to_string())
             }
+            Self::Acp(_) => Err("ACP does not support Claude Remote Control".to_string()),
         }
     }
 }

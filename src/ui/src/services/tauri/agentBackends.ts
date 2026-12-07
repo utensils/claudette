@@ -8,7 +8,8 @@ export type AgentBackendKind =
   | "codex_native"
   | "antigravity"
   | "custom_anthropic"
-  | "custom_openai";
+  | "custom_openai"
+  | "custom_acp";
 
 export interface AgentBackendCapabilities {
   thinking: boolean;
@@ -34,11 +35,13 @@ export interface AgentBackendModel {
  *    gateway env when the backend isn't Anthropic itself).
  *  - `codex_app_server` — the Codex CLI's debug app-server.
  *  - `antigravity_acp` — the Antigravity CLI's ACP server (`agy acp`).
+ *  - `acp` — a user-configured Agent Client Protocol (`agentclientprotocol.com`) stdio server.
  */
 export type AgentBackendRuntimeHarness =
   | "claude_code"
   | "codex_app_server"
-  | "antigravity_acp";
+  | "antigravity_acp"
+  | "acp";
 
 /**
  * Wire protocol an `openai_api` endpoint is spoken to with. Mirrors the
@@ -76,6 +79,10 @@ export interface AgentBackendConfig {
   /** What the backend's last probe of the endpoint found. Read-only here:
    *  the Rust side owns it and ignores whatever the form sends back. */
   detected_api_protocol?: AgentBackendApiProtocol | null;
+  /** Executable name or path for `custom_acp` backends (e.g. `gemini`, `goose`). */
+  command?: string | null;
+  /** Arguments passed to `command` when starting a `custom_acp` stdio server. */
+  args?: string[];
 }
 
 export interface AgentBackendListResponse {
@@ -173,6 +180,8 @@ export function defaultHarnessForKind(
       return "codex_app_server";
     case "antigravity":
       return "antigravity_acp";
+    case "custom_acp":
+      return "acp";
   }
 }
 
@@ -196,6 +205,8 @@ export function availableHarnessesForKind(
       return ["codex_app_server"];
     case "antigravity":
       return ["antigravity_acp"];
+    case "custom_acp":
+      return ["acp"];
   }
 }
 

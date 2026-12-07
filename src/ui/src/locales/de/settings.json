@@ -13,7 +13,6 @@
   "nav_pinned_prompts": "Angepinnte Prompts",
   "nav_cli": "CLI",
   "nav_experimental": "Experimentell",
-
   "automation_title": "Automatisierung",
   "automation_description": "Geplante Wakeups und Routinen, die von Agenten oder der CLI erstellt wurden. Routinen laufen durch die normale Chat-Pipeline, sodass Session-Historie, Benachrichtigungen und Provider-Einstellungen erhalten bleiben.",
   "automation_refresh": "Aktualisieren",
@@ -34,7 +33,6 @@
   "automation_disabled_reason_workspace_unavailable": "Workspace nicht verfügbar",
   "automation_disabled_reason_terminal_dispatch_error": "Dispatch kann nicht starten",
   "automation_last_error": "Letzter Fehler",
-
   "cli_title": "Command-Line-Interface",
   "cli_install_label": "`claudette` auf PATH installieren",
   "cli_install_description": "Installiert die mitgelieferte CLI unter {{target}}, sodass du `claudette` aus jedem Terminal aufrufen kannst (Symlink auf macOS/Linux, Kopie auf Windows).",
@@ -54,7 +52,6 @@
   "nav_usage": "Nutzung",
   "group_more": "Mehr",
   "group_repositories": "Repositories",
-
   "general_title": "Allgemein",
   "general_app_version": "App-Version",
   "general_check_updates": "Nach Updates suchen",
@@ -95,13 +92,11 @@
   "general_language_fr": "Français",
   "general_update_check_failed": "Update-Suche fehlgeschlagen. Bitte später erneut versuchen.",
   "attribution": "Claudette ist nicht mit Anthropic verbunden. Claude® und Claude Code® sind Marken von Anthropic, PBC.",
-
   "workspace_apps_default_terminal": "Standard-Terminal",
   "workspace_apps_default_terminal_desc": "Wird von „Im Terminal öffnen“ in Workspace-Menüs genutzt.",
   "workspace_apps_terminal_auto": "Auto",
   "workspace_apps_terminal_auto_desc": "Erste erkannte Terminal-App nutzen.",
   "workspace_apps_no_terminals": "Keine Terminal-Apps erkannt.",
-
   "apps_title": "Apps",
   "apps_menu_label": "„Öffnen-in“-Menü",
   "apps_menu_desc": "Wähle, welche erkannten Apps direkt im „In App öffnen“-Menü eines Workspaces erscheinen und in welcher Reihenfolge. Der Rest bleibt unter „Mehr“ erreichbar. Neu installierte Apps werden unter „Mehr“ hinzugefügt, sobald du diese Liste angepasst hast.",
@@ -115,7 +110,6 @@
   "apps_menu_remove": "{{app}} unter „Mehr“ verschieben",
   "apps_menu_add": "{{app}} im Menü anzeigen",
   "apps_menu_reset": "Auf Standard zurücksetzen",
-
   "appearance_title": "Erscheinungsbild",
   "appearance_follow_system": "System folgen",
   "appearance_follow_system_desc": "Theme automatisch je nach OS-Einstellung wechseln",
@@ -152,7 +146,6 @@
   "font_select_search_placeholder": "Schriften suchen…",
   "font_select_no_matches": "Keine passenden Schriften",
   "font_select_listbox_aria": "Schriftauswahl",
-
   "models_title": "Modelle",
   "models_default_model": "Standard-Modell",
   "models_default_model_desc": "Modell für neue Chats",
@@ -233,7 +226,6 @@
   "models_backend_status_saving": "Speichere",
   "models_backend_status_saved": "Gespeichert",
   "models_backend_status_refreshed": "{{count}} Modell(e) aktualisiert",
-
   "auth_setting_label": "Claude Code",
   "auth_setting_desc": "Nutze die offiziellen Claude-Code-CLI-Anmeldedaten. Melde dich mit `claude auth login` an, wenn lokale Anmeldedaten fehlen oder ungültig sind.",
   "auth_panel_title": "Claude-Code-Anmeldung",
@@ -264,7 +256,6 @@
   "auth_success": "Angemeldet. Wiederhole die Aktion, die Authentifizierung brauchte.",
   "auth_agent_note": "Agent-Runs nutzen weiterhin die von `claude` verwalteten Anmeldedaten; Claudette kopiert keine OAuth-Tokens in Chat-Subprozesse.",
   "auth_sign_out_note": "Zum Abmelden: `claude auth logout` in einem Terminal ausführen.",
-
   "notifications_title": "Benachrichtigungen",
   "notifications_sound_source": "Sound-Quelle",
   "notifications_sound_source_desc": "Wähle zwischen System-Benachrichtigungs-Sounds oder Community-Sound-Packs.",
@@ -305,7 +296,6 @@
   "notifications_sound_error_desc": "Sound, wenn ein Agent auf einen Fehler stößt",
   "notifications_sound_session_start_label": "Session-Start",
   "notifications_sound_session_start_desc": "Sound, wenn eine neue Session beginnt",
-
   "nav_editor": "Editor",
   "nav_keyboard": "Tastatur",
   "editor_title": "Editor",
@@ -319,7 +309,6 @@
   "editor_minimap_desc": "Zeige Monacos verkleinerte Datei-Übersicht am rechten Rand des Editors.",
   "editor_reveal_active_file_label": "Aktive Datei im Files-Baum anzeigen",
   "editor_reveal_active_file_desc": "Aktive Editor-Datei im Files-Baum automatisch ausklappen, hervorheben und scrollen.",
-
   "nav_diagnostics": "Diagnose",
   "nav_storage": "Speicher",
   "storage_section_title": "Speicher",
@@ -384,7 +373,6 @@
   "diagnostics_open_log_dir": "Im Dateimanager anzeigen",
   "diagnostics_copy_log_path": "Pfad kopieren",
   "diagnostics_copy_log_path_copied": "Kopiert!",
-
   "keyboard_title": "Tastatur",
   "keyboard_search_placeholder": "Shortcuts suchen…",
   "keyboard_no_results": "Keine Shortcuts passen",
@@ -455,7 +443,6 @@
   "keyboard_action_voice_toggle": "Spracheingabe umschalten",
   "keyboard_action_voice_hold": "Push-to-Talk",
   "keyboard_action_chat_steer_immediate": "Jetzt senden (Warteschlange überspringen / mid-turn an Agent senden)",
-
   "git_title": "Git",
   "git_branch_prefix": "Branch-Name-Prefix",
   "git_branch_prefix_desc": "Prefix für neue Workspace-Branch-Namen.",
@@ -483,13 +470,11 @@
   "git_project_view_issues_prs": "Offene Issues & PRs in Projekt-Ansicht anzeigen",
   "git_project_view_issues_prs_desc": "Offene Issues und Pull Requests aus dem ermittelten SCM-Provider auf der Repo-Übersichts-Seite anzeigen. Erfordert einen konfigurierten SCM-Provider wie scm-github oder scm-gitlab.",
   "git_project_view_issues_prs_aria": "Offene Issues und Pull Requests in Projekt-Ansicht anzeigen",
-
   "experimental_title": "Experimentell",
   "experimental_claude_code_usage": "Claude-Code-Nutzung",
   "experimental_claude_code_usage_desc": "Zeige Claude-Pro-/Max-Abo-Kontingente (5-Stunden-Session, wöchentlich alle Modelle, wöchentlich Sonnet/Opus, Zusatznutzung) im Usage-Meter des Chat-Composers. Erfordert ein Standard-Pro- oder Max-Login — gilt nicht für API-Key-Sessions oder Codex-/OpenAI-/OpenRouter-Backends, die bereits lokale Aggregat-Token-Summen zeigen.",
   "experimental_claude_code_usage_aria": "Claude-Code-Nutzung",
   "usage_indicator_disabled_tooltip": "Claude-Code-Nutzung ist aus — klicken zum Aktivieren",
-
   "plugins_title": "Plugins",
   "plugins_loading": "Lade…",
   "plugins_load_error": "Plugins konnten nicht geladen werden: {{error}}",
@@ -528,7 +513,6 @@
   "plugins_voice_preparing": "Bereite vor…",
   "plugins_voice_setup_permissions": "Berechtigungen einrichten",
   "plugins_voice_remove_model": "Modell entfernen",
-
   "usage_title": "Nutzung",
   "usage_loading": "Lade Nutzungsdaten…",
   "usage_extra_not_enabled": "Nicht aktiviert",
@@ -566,7 +550,6 @@
   "usage_left_signed_out_short": "Abgemeldet",
   "usage_left_window_line": "{{label}}: {{pct}} % übrig",
   "usage_left_window_no_limit": "{{label}}: kein Limit",
-
   "usage_insights_confirm_title": "Usage Insights aktivieren?",
   "usage_insights_confirm_how_it_works": "Usage Insights fragt Anthropics Usage-API, wie viel deines Abos du genutzt hast, und zeigt das neben dem Context-Meter — ein kleiner vertikaler Balken, der sich füllt, je näher du dem Limit kommst, plus ein „Reset in…“-Countdown, wenn du es erreicht hast. Claudette liest Nutzung nur, wenn das an ist; es speichert oder teilt die Zahlen nie.",
   "usage_indicator_tooltip_used": "{{label}}: {{pct}}% genutzt — klicken für alle Limits",
@@ -577,7 +560,6 @@
   "usage_insights_confirm_tos_link": "Anthropic Consumer Terms lesen",
   "usage_insights_confirm_cancel": "Abbrechen",
   "usage_insights_confirm_enable": "Ich verstehe — aktivieren",
-
   "repo_not_found": "Repository nicht gefunden",
   "repo_change_icon_aria": "Repository-Icon ändern",
   "repo_change_icon_title": "Icon ändern",
@@ -628,7 +610,6 @@
   "repo_personal_instructions": "Persönliche Anweisungen:",
   "repo_personal_instructions_overridden": "Persönliche Anweisungen (überschrieben):",
   "repo_autorun_label": "Bestätigung beim Ausführen von Setup-Skripten überspringen",
-
   "repo_archive_script": "Archiv-Skript",
   "repo_archive_script_placeholder": "z. B. git stash && rm -rf node_modules",
   "repo_archive_script_hint": "Läuft automatisch, wenn ein Workspace archiviert wird. Das Workspace-Dateisystem ist noch zugänglich.",
@@ -636,7 +617,6 @@
   "repo_personal_archive_script": "Persönliches Archiv-Skript:",
   "repo_personal_archive_script_overridden": "Persönliches Archiv-Skript (überschrieben):",
   "repo_archive_autorun_label": "Bestätigung beim Ausführen von Archiv-Skripten überspringen",
-
   "pinned_prompts_title": "Angepinnte Prompts",
   "pinned_prompts_global_description": "Schnellzugriff-Prompts, die als Pills auf dem Chat-Composer erscheinen. Angepinnte Prompts können Slash-Commands (mit oder ohne Argumente) oder beliebiger Prompt-Text sein. Repository-spezifische Prompts überschreiben globale mit demselben Namen.",
   "pinned_prompts_repo_label": "Angepinnte Prompts",
@@ -682,7 +662,6 @@
   "pinned_prompts_delete_prompt": "Prompt löschen",
   "pinned_prompts_confirm_delete_title": "Diesen Prompt löschen?",
   "pinned_prompts_confirm_delete_subtitle": "Diese Aktion kann nicht rückgängig gemacht werden.",
-
   "nav_help": "Hilfe",
   "help_title": "Hilfe",
   "help_version_label": "Version",
@@ -697,13 +676,11 @@
   "help_issues_description": "Bug oder Feature-Request auf GitHub einreichen.",
   "help_issues_button": "Tracker öffnen",
   "shortcuts_modal_title": "Tastatur-Shortcuts",
-
   "help_menu_keyboard_shortcuts": "Tastatur-Shortcuts",
   "help_menu_docs": "Docs",
   "help_menu_changelog": "Changelog",
   "help_menu_issues": "Issue einreichen",
   "help_menu_devtools": "Dev Tools öffnen",
-
   "nav_claude_flags": "Claude Flags",
   "claude_flags_title": "Claude-CLI-Flags",
   "claude_flags_tooltip_aria_label": "Aktive Claude-CLI-Flags",
@@ -737,7 +714,6 @@
   "claude_flags_tab_badge_tooltip": "„Dangerously skip permissions“ ist für diesen Workspace aktiviert",
   "claude_flags_footer_tooltip_empty": "Keine zusätzlichen Flags konfiguriert",
   "claude_flags_tooltip_overflow": "…und {{count}} weitere",
-
   "nav_group_agents": "Agents",
   "nav_group_workspaces": "Workspaces",
   "nav_group_interface": "Interface",
@@ -775,12 +751,9 @@
   "new_chat_defaults_section_behaviour": "Behaviour",
   "new_chat_defaults_moved_note": "Provider sign-in and model lists moved to {{providers}}. Pinned prompts live in {{pinned}}.",
   "models_providers_desc": "Sign in to providers and choose which agent backends and models are available.",
-
   "models_default_thinking": "Extended thinking",
   "models_default_thinking_desc": "Turn on extended thinking for Claude models in new chats.",
-
   "git_ci_automation_heading": "CI automation",
-
   "pinned_prompts_page_desc": "Quick prompts above the composer. The first five show as pills; the rest sit under More.",
   "pinned_prompts_new": "New prompt",
   "pinned_prompts_list_label": "Pinned prompts",
@@ -815,8 +788,20 @@
   "pinned_prompts_copy_suffix": "{{name}} copy",
   "pinned_prompts_drag": "Drag to reorder {{name}}",
   "pinned_prompts_draft_row": "New prompt",
-
   "search_results_count_one": "{{count}} setting in {{sections}} section",
   "search_results_count_other": "{{count}} settings in {{sections}} sections",
-  "models_providers_defaults_note": "Defaults for new chats (model, effort, plan mode) are under {{defaults}}."
+  "models_providers_defaults_note": "Defaults for new chats (model, effort, plan mode) are under {{defaults}}.",
+  "models_acp_add_title": "Benutzerdefinierter ACP-Agent",
+  "models_acp_add_desc": "Verbinde beliebige Agent-Client-Protocol-(ACP)-CLIs wie Gemini CLI, Goose oder OpenCode.",
+  "models_acp_add_button": "ACP-Agent hinzufügen",
+  "models_acp_name_label": "Name",
+  "models_acp_name_placeholder": "z. B. Gemini CLI",
+  "models_acp_command_label": "Befehl",
+  "models_acp_command_placeholder": "z. B. gemini",
+  "models_acp_args_label": "Argumente",
+  "models_acp_args_placeholder": "z. B. --experimental-acp",
+  "models_acp_add_submit": "Hinzufügen",
+  "models_acp_add_cancel": "Abbrechen",
+  "models_acp_add_required": "Bitte Name und Befehl eingeben.",
+  "models_acp_remove": "Entfernen"
 }

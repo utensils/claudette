@@ -7,10 +7,11 @@ use claudette::agent::background::{
     parse_workflow_task_binding,
 };
 use claudette::agent::{
-    self, AgentEvent, AgentSession, AgentSettings, AntigravityAcpOptions, AntigravityAcpSession,
-    AntigravityPermissionLevel, ClaudeCodeHarness, CodexAppServerOptions, CodexAppServerSession,
-    CodexPermissionLevel, ControlRequestInner, FileAttachment, InnerStreamEvent,
-    PersistentSessionStart, StartContentBlock, StreamEvent, is_codex_approval_tool_name,
+    self, AcpDialect, AcpPermissionLevel, AcpSession, AcpSessionOptions, AgentEvent, AgentSession,
+    AgentSettings, AntigravityAcpOptions, AntigravityAcpSession, AntigravityPermissionLevel,
+    ClaudeCodeHarness, CodexAppServerOptions, CodexAppServerSession, CodexPermissionLevel,
+    ControlRequestInner, FileAttachment, InnerStreamEvent, PersistentSessionStart,
+    StartContentBlock, StreamEvent, is_codex_approval_tool_name,
     normalize_antigravity_reasoning_effort, normalize_codex_reasoning_effort,
 };
 use claudette::agent_backend::AgentBackendRuntimeHarness;
@@ -1482,12 +1483,14 @@ pub async fn send_chat_message(
         backend_runtime
             .hash
             .push_str(&format!("|codex-reasoning-effort:{codex_effort}"));
-    } else if backend_runtime.harness == AgentBackendRuntimeHarness::AntigravityAcp
-        && let Some(agy_effort) = normalize_antigravity_reasoning_effort(effort.as_deref())
+    } else if matches!(
+        backend_runtime.harness,
+        AgentBackendRuntimeHarness::AntigravityAcp | AgentBackendRuntimeHarness::Acp
+    ) && let Some(agy_effort) = normalize_antigravity_reasoning_effort(effort.as_deref())
     {
         backend_runtime
             .hash
-            .push_str(&format!("|antigravity-reasoning-effort:{agy_effort}"));
+            .push_str(&format!("|acp-reasoning-effort:{agy_effort}"));
     }
 
     // Resolve user-toggled `claude --help` flags from the cached defs.
@@ -2082,6 +2085,42 @@ pub async fn send_chat_message(
                         started,
                     )))
                 }
+                AgentBackendRuntimeHarness::Acp => {
+                    let permission_level = match codex_permission_level_for_persistent {
+                        CodexPermissionLevel::Readonly => AcpPermissionLevel::Readonly,
+                        CodexPermissionLevel::Standard => AcpPermissionLevel::Standard,
+                        CodexPermissionLevel::Full => AcpPermissionLevel::Full,
+                    };
+                    let program = settings
+                        .backend_runtime
+                        .acp_command
+                        .as_deref()
+                        .map(std::path::PathBuf::from);
+                    let started = AcpSession::start_with_options(
+                        std::path::Path::new(&worktree),
+                        env!("CARGO_PKG_VERSION"),
+                        AcpSessionOptions {
+                            program,
+                            args: settings.backend_runtime.acp_args.clone(),
+                            dialect: AcpDialect::Generic,
+                            agent_label: settings.backend_runtime.acp_label.clone(),
+                            harness_name: Some("acp".to_string()),
+                            model: settings.model.clone(),
+                            permission_level,
+                            plan_mode: settings.plan_mode,
+                            reasoning_effort: settings.effort.clone(),
+                            resume_session_id: is_resume.then(|| sid.clone()),
+                            custom_instructions: instructions.clone(),
+                            mcp_config: settings.mcp_config.clone(),
+                            workspace_env: Some(env.clone()),
+                            resolved_env: Some(resolved.clone()),
+                            agent_identity: Some(identity.clone()),
+                            probe_mode: false,
+                        },
+                    )
+                    .await?;
+                    Ok::<Arc<AgentSession>, String>(Arc::new(AgentSession::from_acp(started)))
+                }
             }
         }
     };
@@ -2135,7 +2174,8 @@ pub async fn send_chat_message(
                     // spawn path above — scheduling tools ride this server.
                     AgentBackendRuntimeHarness::ClaudeCode
                     | AgentBackendRuntimeHarness::CodexAppServer
-                    | AgentBackendRuntimeHarness::AntigravityAcp => {
+                    | AgentBackendRuntimeHarness::AntigravityAcp
+                    | AgentBackendRuntimeHarness::Acp => {
                         let (b, mcp_with_claudette, generation) = start_bridge_and_inject_mcp(
                             &app,
                             &state.db_path,
@@ -2320,7 +2360,8 @@ pub async fn send_chat_message(
             // whole server. Codex consumes the same MCP server as Claude.
             AgentBackendRuntimeHarness::ClaudeCode
             | AgentBackendRuntimeHarness::CodexAppServer
-            | AgentBackendRuntimeHarness::AntigravityAcp => {
+            | AgentBackendRuntimeHarness::AntigravityAcp
+            | AgentBackendRuntimeHarness::Acp => {
                 let (b, mcp_with_claudette, generation) = start_bridge_and_inject_mcp(
                     &app,
                     &state.db_path,
