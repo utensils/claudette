@@ -1,4 +1,4 @@
-import { Icon } from "../ui";
+import { AgentStatus, Icon } from "../ui";
 import { useEffect, useState } from "react";
 import type { TFunction } from "i18next";
 import {
@@ -140,7 +140,11 @@ export function SchedulerTaskRow({
           className={`${styles.statusPill} ${styles[`pill_${status}`]}`}
           title={task.last_error ?? undefined}
         >
-          <span className={styles.statusDot} />
+          {status === "running" ? (
+            <AgentStatus state="running" decorative />
+          ) : (
+            <span className={styles.statusDot} />
+          )}
           {statusLabel(task, status, t)}
         </span>
         <span className={styles.rowTitle} title={task.prompt}>

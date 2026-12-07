@@ -60,11 +60,33 @@ Click the **clock icon** next to the dashboard icon in the sidebar header to ope
 
 The view is a live monitor for everything scheduled across every workspace and backend (Claude and Codex), whether you created it, an agent did, or the CLI did. It updates on its own as tasks are created, fire, fail, or change — no refresh needed.
 
-**Summary strip.** Counts of armed loops, armed one-shots, runs **in progress right now**, and tasks that **need attention**, plus which task fires next and when. Click the attention tile to filter down to just those.
+**Summary line.** Counts of runs **in progress right now**, armed loops, armed one-shots, and tasks that **need attention**, plus which task fires next and a live countdown. Click the attention count to filter down to just those. **New scheduled task** sits at the right end of the line.
 
-**Filters.** Narrow by status (**All**, **Active**, **Paused**, **Needs attention**), by workspace, or by searching names, prompts, and schedules. **Clear finished** deletes one-shots that already fired.
+**Filters.** Narrow by status (**All**, **Active**, **Paused**, **Needs attention**, each with its count), by workspace, or by searching names, prompts, and schedules. Filters apply to every view. **Clear finished** deletes one-shots that already fired.
 
-The list itself is split into:
+Switch between three views with **Week**, **Day**, and **List**. The page opens on Week each time (on List when the window is under 760px wide); the view you pick isn't remembered.
+
+### Week view
+
+A calendar of seven days starting today, so the next week is always ahead of you. Use the arrows to move a week at a time and **Today** to come back. Under 1100px wide it shows three days.
+
+- Each fire is a chip at its time of day. Upcoming fires are projected from the task's schedule, starting at its next fire, so the calendar always agrees with the countdown. Filled chips are loops; outlined chips are one-shots.
+- Past fires come from the run history and show their result: a check for a run that started, a red cross for one that failed. Claudette keeps the last 50 runs of each task, so older history of a busy loop may be missing.
+- Paused tasks show as dashed chips where they would fire. Tasks switched off by an error aren't projected; they appear under **Needs attention**.
+- A loop that fires more often than every two hours (every 15 minutes, hourly in working hours) is drawn as one band per day in the **Repeating** row above the grid, with its cadence and how many times it fires a day. A loop that's running right now shows the running glyph.
+- A line marks the current time.
+
+Click a chip or band to open its card: the prompt, when it fires (or fired), the schedule in words and cron, the workspace and session, backend and model, and the last run with a link to its session. The card has **Run now**, **Pause** / **Resume**, and **Delete** (click twice to confirm). Arrow keys move between chips in time order; Escape closes the card.
+
+Beside the calendar, **Up next** lists what needs attention (with **Run now**), then the coming fires by day. A repeating loop shows once, with its next fire and how many more times it fires that day. Paused tasks sit at the bottom with **Resume**. Under 1100px wide, Up next moves above the calendar and shows the next five fires.
+
+### Day view
+
+One lane per task across 24 hours, for the day you pick. This is where every fire of a 15-minute loop is readable: past runs are grey (red if they failed), upcoming fires are drawn in the neutral data colour. Click a lane to open the task's card.
+
+### List view
+
+The full list, for managing tasks. It is split into:
 
 - **Loops** — recurring cron routines.
 - **Schedules** — one-shot wakeups and run-once cron routines.
