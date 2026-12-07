@@ -1,0 +1,884 @@
+/* Week and Day calendars, the Up next agenda and the fire card. */
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
+  align-items: start;
+}
+
+.layoutNarrow {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.layoutNarrow .agenda {
+  order: -1;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Week ──────────────────────────────────────────────────────── */
+
+.week {
+  --hour: 22px;
+  --gutter: 44px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--app-bg);
+  min-width: 0;
+}
+
+.weekHead {
+  display: flex;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.gutter {
+  width: var(--gutter);
+  flex: none;
+}
+
+.dayHead {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 8px 10px;
+  box-shadow: -1px 0 0 var(--divider);
+  font-size: var(--type-caption-size);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.dayNum {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-body-size);
+  color: var(--text-primary);
+}
+
+.dayHeadToday {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.todayBadge {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: var(--hover-bg);
+  color: var(--text-muted);
+  font-size: var(--type-micro-size);
+  line-height: 16px;
+  font-weight: 500;
+}
+
+/* Repeating lane: one band per frequent loop. */
+.lane {
+  display: flex;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--hover-bg-subtle);
+}
+
+.laneIcon {
+  display: flex;
+  justify-content: center;
+  padding-top: 9px;
+  color: var(--text-dim);
+}
+
+.bands {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 0;
+}
+
+.band {
+  position: relative;
+  display: flex;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.band:focus-visible,
+.chip:focus-visible,
+.laneHead:focus-visible,
+.agendaRow:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.bandSeg,
+.bandGap {
+  flex: 1;
+  min-width: 0;
+}
+
+.bandSeg {
+  box-sizing: border-box;
+  height: 20px;
+  border-top: 1px solid var(--divider);
+  border-bottom: 1px solid var(--divider);
+  background: repeating-linear-gradient(
+    90deg,
+    var(--data-track) 0 2px,
+    transparent 2px 6px
+  );
+}
+
+.bandFirst {
+  border-left: 2px solid var(--data-base);
+  border-radius: var(--radius-xs) 0 0 var(--radius-xs);
+}
+
+.bandLast {
+  border-right: 1px solid var(--divider);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  margin-right: 3px;
+}
+
+.bandRunning .bandSeg {
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(var(--accent-primary-rgb), 0.3) 0 2px,
+    transparent 2px 6px
+  );
+}
+
+.bandRunning .bandFirst {
+  border-left-color: var(--accent-primary);
+}
+
+.bandPaused .bandSeg {
+  background: none;
+  border-style: dashed;
+  border-left-width: 1px;
+}
+
+.bandSelected .bandSeg {
+  border-color: var(--text-muted);
+}
+
+.bandLabel {
+  position: absolute;
+  top: 2px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 16px);
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: var(--app-bg);
+  font-size: var(--type-micro-size);
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.bandName {
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bandMeta {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.weekBody {
+  display: flex;
+  position: relative;
+  height: calc(var(--hour) * 24);
+}
+
+.hours {
+  position: relative;
+}
+
+.hourLabel {
+  position: absolute;
+  left: 0;
+  width: 36px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-micro-size);
+  line-height: 14px;
+  color: var(--text-dim);
+  transform: translateY(-7px);
+}
+
+.hourLabel:first-child {
+  transform: none;
+}
+
+.grid {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  position: relative;
+}
+
+.hourLine {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--hover-bg-subtle);
+  pointer-events: none;
+}
+
+.hourLineMajor {
+  background: var(--divider);
+  opacity: 0.6;
+}
+
+.col {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  box-shadow: -1px 0 0 var(--divider);
+}
+
+.colToday {
+  background: var(--hover-bg-subtle);
+}
+
+.nowLine {
+  position: absolute;
+  left: -1px;
+  right: 0;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--text-primary);
+  z-index: 3;
+  pointer-events: none;
+}
+
+.nowLine::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  background: var(--text-primary);
+}
+
+.nowLabel {
+  position: absolute;
+  white-space: nowrap;
+  right: 4px;
+  top: -17px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: var(--text-primary);
+  color: var(--app-bg);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-micro-size);
+  line-height: 15px;
+}
+
+.chip {
+  position: absolute;
+  height: 18px;
+  margin-top: -1px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--divider);
+  border-left: 2px solid var(--data-base);
+  border-radius: var(--radius-xs);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--type-micro-size);
+  line-height: 16px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.chip:hover {
+  background: var(--surface-overlay);
+}
+
+.chipName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chipMark {
+  margin-left: auto;
+  display: inline-flex;
+  flex: none;
+}
+
+.chipOneShot {
+  background: transparent;
+  border: 1px solid var(--data-base);
+}
+
+.chipOk,
+.chipFailed {
+  opacity: 0.75;
+}
+
+.chipOk .chipName,
+.chipFailed .chipName {
+  color: var(--text-muted);
+}
+
+.chipOk .chipMark {
+  color: var(--accent-success);
+}
+
+.chipFailed {
+  border-left-color: var(--status-stopped);
+}
+
+.chipFailed .chipMark {
+  color: var(--status-stopped);
+}
+
+.chipPaused {
+  background: transparent;
+  border: 1px dashed var(--divider);
+}
+
+.chipPaused .chipName {
+  color: var(--text-dim);
+}
+
+.chipFailing {
+  border-left-color: var(--accent-warning);
+}
+
+.chipSelected {
+  background: var(--surface-overlay);
+  border-color: var(--text-muted);
+  opacity: 1;
+}
+
+.footNote {
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--type-caption-size);
+  color: var(--text-dim);
+}
+
+/* ── Fire card ─────────────────────────────────────────────────── */
+
+.card {
+  position: absolute;
+  width: 320px;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-md);
+  color: var(--text-primary);
+  font-size: var(--type-caption-size);
+  line-height: 18px;
+  z-index: 10;
+  cursor: default;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.cardTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--type-body-size);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: var(--hover-bg);
+  color: var(--text-muted);
+  font-size: var(--type-micro-size);
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.pillWarn {
+  background: var(--accent-warning-bg);
+  color: var(--accent-warning);
+}
+
+.prompt {
+  margin: 8px 0 10px;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--text-dim);
+}
+
+.facts dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dim {
+  color: var(--text-dim);
+}
+
+.ok {
+  color: var(--accent-success);
+  display: inline-flex;
+}
+
+.bad {
+  color: var(--status-stopped);
+  display: inline-flex;
+}
+
+.warnText {
+  color: var(--accent-warning);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link:hover {
+  color: var(--text-primary);
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cardActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+
+.cardActionsEnd {
+  margin-left: auto;
+}
+
+/* ── Day ───────────────────────────────────────────────────────── */
+
+.day {
+  position: relative;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+
+.dayRow {
+  display: flex;
+  align-items: stretch;
+  min-height: 44px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.dayRow:last-child {
+  border-bottom: 0;
+}
+
+.dayAxis {
+  min-height: 28px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.laneHead {
+  width: 240px;
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 16px;
+  border: 0;
+  border-right: 1px solid var(--border-subtle);
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.laneHead:hover {
+  background: var(--hover-bg-subtle);
+}
+
+.laneHeadSelected {
+  background: var(--hover-bg);
+}
+
+.laneHeadStatic {
+  cursor: default;
+}
+
+.laneHeadStatic:hover {
+  background: none;
+}
+
+.track {
+  flex: 1;
+  position: relative;
+  margin: 0 20px;
+  min-width: 0;
+}
+
+.axisLabel {
+  position: absolute;
+  top: 7px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-micro-size);
+  color: var(--text-dim);
+  transform: translateX(-50%);
+}
+
+.axisLabel:first-child {
+  transform: none;
+}
+
+.dayOverlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+}
+
+.dayOverlay .laneHead {
+  border-right-color: transparent;
+}
+
+.vline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--divider);
+  opacity: 0.6;
+}
+
+.vnow {
+  position: absolute;
+  top: -28px;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text-primary);
+}
+
+.vnow .nowLabel {
+  top: 6px;
+  left: 6px;
+  right: auto;
+}
+
+.tick {
+  position: absolute;
+  top: 14px;
+  width: 2px;
+  height: 16px;
+  margin-left: -1px;
+  background: var(--data-base);
+}
+
+.tickPast {
+  background: var(--data-track);
+}
+
+.tickBad {
+  background: var(--status-stopped);
+}
+
+.mark {
+  position: absolute;
+  top: 15px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  box-sizing: border-box;
+  background: var(--data-base);
+}
+
+.markOneShot {
+  background: var(--app-bg);
+  border: 2px solid var(--data-base);
+}
+
+.markOk {
+  background: var(--accent-success);
+}
+
+.markOneShot.markOk {
+  background: var(--app-bg);
+  border-color: var(--accent-success);
+}
+
+.markBad {
+  background: var(--status-stopped);
+  border-color: var(--status-stopped);
+}
+
+.markPaused {
+  background: transparent;
+  border: 1px dashed var(--text-dim);
+}
+
+.laneText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.laneName {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.laneSub {
+  font-size: var(--type-caption-size);
+  line-height: 16px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.laneSubWarn {
+  color: var(--accent-warning);
+}
+
+.dayEmpty {
+  margin: 0;
+  padding: 24px 16px;
+  color: var(--text-muted);
+}
+
+.dayCard {
+  right: 12px;
+}
+
+/* ── Agenda ────────────────────────────────────────────────────── */
+
+.agenda {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 0 8px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: var(--radius-md);
+  background: var(--sidebar-bg);
+  min-width: 0;
+}
+
+.attention {
+  margin: 0 12px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-warning-border);
+  border-radius: var(--radius-sm);
+  background: var(--accent-warning-bg);
+}
+
+.attentionHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent-warning);
+  font-size: var(--type-caption-size);
+  font-weight: 600;
+}
+
+.attentionCount {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.attentionItem {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.attentionActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--type-caption-size);
+}
+
+.agendaHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0 16px 4px;
+  font-weight: 600;
+}
+
+.agendaHeadMeta {
+  font-weight: 400;
+  font-size: var(--type-micro-size);
+  color: var(--text-dim);
+}
+
+.agendaDay {
+  padding: 10px 16px 4px;
+  font-size: var(--type-caption-size);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.agendaRow {
+  display: grid;
+  grid-template-columns: 64px 16px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  width: 100%;
+  padding: 5px 16px;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agendaRow:hover {
+  background: var(--hover-bg-subtle);
+}
+
+.agendaRowSelected {
+  background: var(--hover-bg);
+  box-shadow: inset 2px 0 0 var(--text-primary);
+}
+
+.agendaRow > :nth-child(2) {
+  margin-top: 3px;
+  color: var(--text-dim);
+}
+
+.agendaTime {
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-caption-size);
+  line-height: 20px;
+  color: var(--text-muted);
+}
+
+.agendaTimeRunning {
+  color: var(--accent-text);
+}
+
+.agendaWhen {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-micro-size);
+  line-height: 20px;
+  color: var(--text-dim);
+}
+
+.agendaEmpty {
+  margin: 0;
+  padding: 6px 16px;
+  font-size: var(--type-caption-size);
+  color: var(--text-dim);
+}
+
+.agendaFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 16px 4px;
+  border-top: 1px solid var(--sidebar-border);
+  font-size: var(--type-caption-size);
+  color: var(--text-muted);
+}
+
+.agendaFootName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip,
+  .band {
+    transition: none;
+  }
+}
