@@ -1,95 +1,452 @@
-/* Claudette brand colors mapped to Starlight CSS variables */
-/* Palette: Coral (#E07850), Pink (#F5A0B8), Cream (#FFF8F0), Charcoal (#2A2A30) */
+/*
+ * Site-wide theme: maps the Claudette design tokens (tokens.generated.css,
+ * generated from the app's theme.css) onto Starlight's variables, then styles
+ * the header, sidebar, prose, tables, code, callouts and pagination to the
+ * design system's surfaces and type. Loaded on every route.
+ *
+ * Rules that hold here, same as the app: colour only through var(--token);
+ * coral is for the one primary action and the current-page tint, never
+ * decoration; numbers and code in mono; sentence-case labels; 11px floor.
+ */
 
-:root {
-  --sl-color-accent-low: #3d1e0e;
-  --sl-color-accent: #e07850;
-  --sl-color-accent-high: #ffeee5;
-  --sl-color-white: #f0ebe5;
-  --sl-color-gray-1: #ddd5cc;
-  --sl-color-gray-2: #b8afa5;
-  --sl-color-gray-3: #908880;
-  --sl-color-gray-4: #686058;
-  --sl-color-gray-5: #3d3832;
-  --sl-color-gray-6: #2a2520;
-  --sl-color-black: #1c1815;
-
-  --sl-font: 'Inter', system-ui, -apple-system, sans-serif;
-  --sl-font-system: var(--sl-font);
-  --font-display: "Silkscreen", "Inter", sans-serif;
-}
-
+/* ---------- Token bridge ---------- */
+:root,
 :root[data-theme='light'] {
-  --sl-color-accent-low: #fff0e8;
-  --sl-color-accent: #c45a35;
-  --sl-color-accent-high: #3d1e0e;
-  --sl-color-white: #2a2520;
-  --sl-color-gray-1: #3d3832;
-  --sl-color-gray-2: #686058;
-  --sl-color-gray-3: #908880;
-  --sl-color-gray-4: #b8afa5;
-  --sl-color-gray-5: #ddd5cc;
-  --sl-color-gray-6: #f5efe8;
-  --sl-color-black: #fff8f0;
+  color-scheme: var(--color-scheme);
+
+  --sl-color-accent-low: var(--accent-bg-strong);
+  --sl-color-accent: var(--accent-primary);
+  --sl-color-accent-high: var(--accent-text);
+  --sl-color-white: var(--text-primary);
+  --sl-color-gray-1: var(--text-primary);
+  --sl-color-gray-2: var(--text-muted);
+  --sl-color-gray-3: var(--text-dim);
+  --sl-color-gray-4: var(--text-faint);
+  --sl-color-gray-5: var(--divider);
+  --sl-color-gray-6: var(--sidebar-bg);
+  --sl-color-black: var(--app-bg);
+
+  --sl-color-bg: var(--app-bg);
+  --sl-color-bg-nav: var(--sidebar-bg);
+  --sl-color-bg-sidebar: var(--app-bg);
+  --sl-color-bg-inline-code: var(--chat-input-bg);
+  --sl-color-bg-accent: var(--accent-primary);
+  --sl-color-text: var(--text-primary);
+  --sl-color-text-accent: var(--accent-text);
+  --sl-color-text-invert: var(--on-accent);
+  --sl-color-hairline: var(--divider);
+  --sl-color-hairline-light: var(--border-subtle);
+  --sl-color-hairline-shade: var(--divider);
+
+  --sl-font: var(--font-sans);
+  --sl-font-system: var(--font-sans);
+  --sl-font-mono: var(--font-mono);
+
+  --sl-sidebar-width: 16rem;
+  --sl-content-width: 46rem;
+
+  /* Type scale: prose 15/26, h1 36/44, h2 22/28, h3 17/26. */
+  --sl-text-base: 0.9375rem;
+  --sl-text-body: 0.9375rem;
+  --sl-line-height: 1.7333;
+  --sl-text-h1: 2.25rem;
+  --sl-text-h2: 1.375rem;
+  --sl-text-h3: 1.0625rem;
+  --sl-text-h4: 0.9375rem;
+  --sl-line-height-headings: 1.25;
 }
 
-/* Starlight logo image — pixelated rendering for pixel art */
-.site-title img {
-  image-rendering: pixelated;
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
-/* Header brand title — Silkscreen pixel font to match the footer brand mark */
-.site-title span {
-  font-family: var(--font-display);
-  font-weight: 400;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+/* ---------- Header ---------- */
+header.header {
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--divider);
 }
 
-/* Warmer link colors */
-:root {
-  --sl-color-text-accent: #f0956e;
-  --sl-sidebar-width: 14rem;
-  --sl-content-width: 55rem;
-}
-
-/* ============================================================
-   Header — primary nav + centered search.
-   The override in `components/SiteTitle.astro` injects a nav
-   element alongside the brand lockup; this CSS styles that nav
-   and rebalances the header so search sits visually centered. */
-.site-nav-links {
+.site-header {
   display: flex;
   align-items: center;
-  gap: 1.5rem;
-  margin-left: 1.5rem;
-  font-size: 0.9rem;
-  font-weight: 500;
+  gap: var(--space-6);
+  height: 100%;
+  min-width: 0;
 }
-.site-nav-links a {
-  color: var(--sl-color-gray-2);
+
+.brand-wrap {
+  flex: none;
+}
+
+.site-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-primary);
   text-decoration: none;
-  transition: color 0.12s ease;
   white-space: nowrap;
 }
-.site-nav-links a:hover {
-  color: var(--sl-color-text-accent);
+/* Size comes from <SiteMascot width={32}>: 32px is the mascot's floor. */
+.site-brand .brand-word {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
 }
 
-/* Center the Starlight search input. Starlight uses CSS Grid for the
-   header (not flex), with `grid-template-columns` auto-sized per child.
-   Replacing it with `1fr auto 1fr` collapses the search column to its
-   button width and gives the side columns equal slack, so the search
-   button lands at the viewport midline regardless of side-content size. */
-header.header > .header {
-  grid-template-columns: 1fr auto 1fr;
+.site-nav {
+  display: flex;
+  gap: var(--space-6);
+  font-size: 14px;
+  font-weight: 500;
 }
-header.header > .header > .right-group {
-  justify-content: flex-end;
+.site-nav a,
+.header-actions .hdr-btn {
+  text-decoration: none;
+  transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
+}
+.site-nav a {
+  color: var(--text-muted);
+}
+.site-nav a:hover {
+  color: var(--text-primary);
 }
 
-@media (max-width: 800px) {
-  /* On narrow viewports drop the inline nav — Starlight's mobile menu
-     surfaces the same destinations through the docs sidebar. */
-  .site-nav-links { display: none; }
+.header-search {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+.header-search site-search {
+  width: 100%;
+  max-width: 420px;
+}
+.header-search button[data-open-modal] {
+  height: 36px;
+  width: 100%;
+  max-width: none;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  background: var(--chat-input-bg);
+  color: var(--text-muted);
+  font-size: 14px;
+  box-shadow: none;
+}
+.header-search button[data-open-modal]:hover {
+  border-color: var(--text-faint);
+  color: var(--text-primary);
+}
+.header-search button[data-open-modal] kbd {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-inline-start: auto;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+.hdr-btn {
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+}
+.hdr-btn:hover {
+  border-color: var(--text-faint);
+  background: var(--hover-bg);
+}
+.hdr-btn-solid {
+  background: var(--surface-raised);
+  border-color: var(--border-subtle);
+}
+.header-actions starlight-theme-select {
+  margin-inline-start: var(--space-2);
+}
+
+/* Drop things, never clip them: wordmark first, then nav, then buttons. */
+@media (max-width: 75rem) {
+  .site-nav a:nth-child(n + 3) {
+    display: none;
+  }
+}
+@media (max-width: 64rem) {
+  .header-actions .hdr-btn:not(.hdr-btn-solid) {
+    display: none;
+  }
+}
+@media (max-width: 50rem) {
+  .site-nav,
+  .header-actions {
+    display: none;
+  }
+  .site-header {
+    gap: var(--space-4);
+  }
+  .header-search {
+    justify-content: flex-end;
+  }
+  .header-search site-search {
+    width: auto;
+  }
+}
+@media (max-width: 23rem) {
+  .site-brand .brand-word {
+    display: none;
+  }
+}
+
+/* ---------- Sidebar ---------- */
+.sidebar-pane {
+  background: var(--app-bg);
+  border-inline-end: 1px solid var(--divider);
+}
+.sidebar-content {
+  gap: var(--space-5);
+}
+.sidebar-content summary,
+.sidebar-content .large {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.sidebar-content a {
+  padding: 5px 12px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-muted);
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.sidebar-content a:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+.sidebar-content a[aria-current='page'] {
+  background: var(--selected-bg);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+/* ---------- Docs prose ---------- */
+.breadcrumb {
+  display: flex;
+  gap: var(--space-2);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-muted);
+  margin-bottom: var(--space-3);
+}
+.breadcrumb a {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+.breadcrumb a:hover {
+  color: var(--text-primary);
+}
+
+.content-panel h1,
+h1#_top {
+  font-size: var(--sl-text-h1);
+  line-height: 44px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.sl-markdown-content h2 {
+  font-size: var(--sl-text-h2);
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.sl-markdown-content h3 {
+  font-size: var(--sl-text-h3);
+  line-height: 26px;
+  font-weight: 600;
+}
+.sl-markdown-content :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.8667em;
+  background: var(--chat-input-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  padding: 1px 5px;
+}
+.sl-markdown-content img {
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-xl);
+}
+
+/* Tables sit in a bordered, rounded frame like the app's lists. */
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-lg);
+  font-size: 14px;
+  line-height: 22px;
+}
+@media (max-width: 50rem) {
+  /* Wide tables scroll sideways instead of squeezing. */
+  .sl-markdown-content table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+.sl-markdown-content :is(th, td) {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--divider);
+  vertical-align: top;
+}
+.sl-markdown-content tr:last-child :is(th, td) {
+  border-bottom: 0;
+}
+.sl-markdown-content th {
+  background: var(--sidebar-bg);
+  color: var(--text-primary);
+  font-weight: 600;
+  text-align: start;
+}
+.sl-markdown-content thead tr:first-child th:first-child {
+  border-top-left-radius: calc(var(--radius-lg) - 1px);
+}
+.sl-markdown-content thead tr:first-child th:last-child {
+  border-top-right-radius: calc(var(--radius-lg) - 1px);
+}
+.sl-markdown-content td {
+  color: var(--text-muted);
+}
+.sl-markdown-content td:first-child {
+  color: var(--text-primary);
+}
+
+/* Code blocks use the card surface and the mono face. */
+.expressive-code,
+:root .expressive-code {
+  --ec-brdRad: var(--radius-lg);
+  --ec-brdCol: var(--divider);
+  --ec-codeBg: var(--sidebar-bg);
+  --ec-codeFontFml: var(--font-mono);
+  --ec-codeFontSize: 0.8125rem;
+  --ec-codeLinHt: 1.7;
+  --ec-frm-edBg: var(--sidebar-bg);
+  --ec-frm-trmBg: var(--sidebar-bg);
+  --ec-frm-edActTabBg: var(--sidebar-bg);
+  --ec-frm-edTabBarBg: var(--chat-input-bg);
+  --ec-frm-trmTtbBg: var(--chat-input-bg);
+  --ec-frm-frameBoxShdCssVal: none;
+}
+
+/* Callouts: raised surface, no side bar; the icon and title carry the type. */
+.starlight-aside {
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-inline-start-width: 1px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--edge-highlight);
+  color: var(--text-primary);
+  --sl-color-asides-text-accent: var(--badge-plan);
+}
+.starlight-aside--tip {
+  --sl-color-asides-text-accent: var(--badge-done);
+}
+.starlight-aside--caution {
+  --sl-color-asides-text-accent: var(--badge-ask);
+}
+.starlight-aside--danger {
+  --sl-color-asides-text-accent: var(--status-stopped);
+}
+
+/* ---------- Right rail ("On this page") ---------- */
+.right-sidebar-panel h2 {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.right-sidebar-panel a {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-muted);
+}
+.right-sidebar-panel a:hover,
+.right-sidebar-panel a[aria-current='true'] {
+  color: var(--text-primary);
+}
+
+/* ---------- Previous / next ---------- */
+.pagination-links a {
+  padding: 14px 16px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+.pagination-links a:hover {
+  border-color: var(--text-faint);
+  background: var(--hover-bg-subtle);
+}
+.pagination-links .link-title {
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.pagination-links a > span {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+}
+
+/* ---------- Glyphs ----------
+ * Starlight ships its own rounded icons for the search button and the
+ * callouts. Swap them for the app's glyphs (16px grid, square caps, mitred
+ * joins) with a mask, so they follow currentColor. */
+.header-search button[data-open-modal] > svg {
+  display: none;
+}
+.header-search button[data-open-modal]::before,
+.starlight-aside__title::before {
+  content: '';
+  flex: none;
+  width: 1em;
+  height: 1em;
+  background-color: currentColor;
+  -webkit-mask: var(--glyph) center / contain no-repeat;
+  mask: var(--glyph) center / contain no-repeat;
+}
+.header-search button[data-open-modal]::before {
+  width: 14px;
+  height: 14px;
+  --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M4.25 2.5L9.75 2.5L11.5 4.25L11.5 9.75L9.75 11.5L4.25 11.5L2.5 9.75L2.5 4.25Z M10.5 10.5L14 14'/%3E%3C/svg%3E");
+}
+.starlight-aside__title svg {
+  display: none;
+}
+.starlight-aside__title::before {
+  font-size: 1.333em;
+}
+.starlight-aside--note .starlight-aside__title {
+  --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M4.5 2L11.5 2L14 4.5L14 11.5L11.5 14L4.5 14L2 11.5L2 4.5Z M8 7.5V11'/%3E%3Cpath d='M7.25 4.5h1.5v1.5h-1.5Z' fill='black' stroke='none'/%3E%3C/svg%3E");
+}
+.starlight-aside--tip .starlight-aside__title {
+  --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M3 8l3 3 7-7'/%3E%3C/svg%3E");
+}
+.starlight-aside--caution .starlight-aside__title,
+.starlight-aside--danger .starlight-aside__title {
+  --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M8 2l6.5 12h-13Z M8 6.5V10'/%3E%3Cpath d='M7.25 11.25h1.5v1.5h-1.5Z' fill='black' stroke='none'/%3E%3C/svg%3E");
 }

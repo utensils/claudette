@@ -1,0 +1,48 @@
+/* Workspace row pieces that are new with the refresh. The row chrome
+   (.wsItem, .wsSelected, .iconBtn …) stays in Sidebar.module.css because
+   RemoteSections renders the same rows. */
+
+/* AgentStatus glyph slot: same 14px footprint as the archive icon
+   so names line up whatever the status. */
+.glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* Running time while an agent works: micro, mono, never coral. */
+.elapsed {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  font-weight: var(--type-micro-weight);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* Repo header count of workspaces needing attention. Dim mono until one
+   of them is waiting on a question. */
+.attentionCount {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  font-weight: var(--type-meta-weight);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.attentionAsk {
+  color: var(--badge-ask);
+}
+
+/* Non-agent waits in the glyph slot (env provider resolving): a static,
+   muted glyph; never a spinner, never coral. */
+.pendingGlyph {
+  color: var(--text-muted);
+}

@@ -1,0 +1,34 @@
+/* Optimistic create / fork placeholder. Rendered in place of the chat
+   content between the user starting a workspace (New workspace, Fork from
+   here) and the backend returning. The user has already been navigated to
+   the placeholder workspace, so this tells them what's happening instead of
+   showing an inexplicable empty pane. Same flex sizing as the chat empty
+   state / loading shell so the chrome doesn't reflow when the swap
+   completes. Moved out of ChatPanel.module.css. */
+.placard {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-faint);
+  font-size: 14px;
+  letter-spacing: 0.01em;
+}
+
+.text {
+  text-align: center;
+  max-width: 320px;
+  line-height: 1.4;
+}
+
+/* Secondary line, e.g. the generated workspace slug under
+   "Preparing workspace in <repo>…". Mono, muted, smaller. */
+.detail {
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  letter-spacing: 0;
+}

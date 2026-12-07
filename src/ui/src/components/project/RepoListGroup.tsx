@@ -1,5 +1,5 @@
+import { Icon } from "../ui";
 import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import styles from "./RepoListsSection.module.css";
 
 export interface RepoListGroupProps {
@@ -36,7 +36,7 @@ export function RepoListGroup({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
-        {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+        {open ? <Icon name="chevron-down" size={12} /> : <Icon name="chevron-right" size={12} />}
         <span className={styles.groupLabel}>{label}</span>
         <span className={styles.groupCount}>{count}</span>
       </button>

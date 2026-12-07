@@ -8,7 +8,7 @@ import type {
   SetStateAction,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { LoaderCircle, SendHorizontal } from "lucide-react";
+import { Icon, LoadingLabel } from "../ui";
 
 import type { AttachmentInput } from "../../types/chat";
 import type { DownloadableAttachment } from "../../utils/attachmentDownload";
@@ -285,11 +285,7 @@ export function ChatPanelSessionView({
               <>
                 {isLoadingMore && (
                   <div className={styles.loadingOlder}>
-                    <LoaderCircle
-                      size={14}
-                      className={styles.loadingOlderSpinner}
-                    />
-                    {t("loading_older_messages")}
+                    <LoadingLabel label={t("loading_older_messages")} />
                   </div>
                 )}
                 {activeSessionId && selectedWorkspaceId && (
@@ -352,7 +348,7 @@ export function ChatPanelSessionView({
                     aria-label={t("steer_pending_aria")}
                   >
                     <span className={styles.pendingSteerIcon} aria-hidden="true">
-                      <SendHorizontal size={12} />
+                      <Icon name="send" size={14} />
                     </span>
                     <span className={styles.pendingSteerLabel} aria-hidden="true">
                       {t("steer_pending_label")}

@@ -1,0 +1,142 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  min-width: 0;
+}
+
+.head {
+  padding: 10px 8px 4px;
+  font-size: var(--type-micro-size);
+  color: var(--text-dim);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+}
+
+.row:hover {
+  background: var(--hover-bg);
+}
+
+.row[data-selected] {
+  background: var(--selected-bg, var(--hover-bg));
+  border-color: var(--divider);
+}
+
+.row[data-shadowed] {
+  opacity: 0.55;
+}
+
+.row[data-over="true"] {
+  border-top-color: var(--text-primary);
+}
+
+.grip {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  cursor: grab;
+  opacity: 0;
+}
+
+.row:hover .grip,
+.row:focus-within .grip {
+  opacity: 1;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.main:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--text-muted));
+  outline-offset: -2px;
+  border-radius: var(--radius-md);
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.name {
+  font-size: var(--type-body-size);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary {
+  font-size: var(--type-micro-size);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slot {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-micro-size);
+  color: var(--text-dim);
+}
+
+.moves {
+  display: flex;
+  flex-shrink: 0;
+  opacity: 0;
+}
+
+.row:hover .moves,
+.row:focus-within .moves {
+  opacity: 1;
+}
+
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.iconButton:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--hover-bg);
+}
+
+.iconButton:disabled {
+  opacity: 0.3;
+  cursor: default;
+}

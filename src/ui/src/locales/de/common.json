@@ -11,6 +11,7 @@
   "add": "Hinzufügen",
   "edit": "Bearbeiten",
   "loading": "Lade…",
+  "loading_label": "Lädt",
   "error": "Fehler",
   "open": "Öffnen",
   "none": "Keine",
@@ -19,5 +20,12 @@
   "retry": "Erneut versuchen",
   "skip": "Überspringen",
   "done": "Fertig",
-  "back_to_app": "Zurück zur App"
+  "back_to_app": "Zurück zur App",
+  "agent_status_running": "Läuft",
+  "agent_status_needs_you": "Braucht dich",
+  "agent_status_plan": "Plan bereit",
+  "agent_status_done": "Fertig",
+  "agent_status_stopped": "Gestoppt",
+  "agent_status_idle": "Inaktiv",
+  "agent_status_sleeping": "Schläft"
 }

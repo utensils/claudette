@@ -49,6 +49,7 @@ function SegmentedMeter({ sessionId, onClick, suspended = false }, ref) {
         onClick();
       }}
       aria-label={t("context_meter_aria", { percent: state.percentRounded })}
+      title={`${formatTokens(state.totalTokens)} / ${formatTokens(state.capacity)}`}
     >
       <div className={styles.cells}>
         {Array.from({ length: CELL_COUNT }, (_, i) => {
@@ -94,7 +95,7 @@ function SegmentedMeter({ sessionId, onClick, suspended = false }, ref) {
       </div>
 
       <span className={styles.readout}>
-        {formatTokens(state.totalTokens)} / {formatTokens(state.capacity)}
+        {t("composer_context_chip", { percent: state.percentRounded })}
       </span>
     </button>
   );

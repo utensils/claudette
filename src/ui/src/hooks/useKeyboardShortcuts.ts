@@ -16,10 +16,7 @@ import {
   executeNewWorkspace,
 } from "../hotkeys/contextActions";
 import type { HotkeyActionId } from "../hotkeys/actions";
-import {
-  computeStatusVisibleWorkspaces,
-  filterSidebarWorkspaces,
-} from "../utils/sidebarJumpTargets";
+import { sidebarViewFromStore } from "../utils/sidebarView";
 
 export function useKeyboardShortcuts() {
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
@@ -152,28 +149,20 @@ export function useKeyboardShortcuts() {
         const currentState = useAppStore.getState();
         const idx = parseInt(jumpMatch[1], 10) - 1;
 
-        if (currentState.sidebarGroupBy === "status") {
-          // Status mode: Cmd+N jumps to the Nth visible workspace —
-          // computed from exactly the same ordered/filtered list the
-          // sidebar paints (see filterSidebarWorkspaces +
-          // computeStatusVisibleWorkspaces) so the badge number on screen
-          // and the jump target can never disagree.
-          const filtered = filterSidebarWorkspaces(currentState.workspaces, {
-            showArchived: currentState.sidebarShowArchived,
-            hideSleeping: currentState.sidebarHideSleeping,
-            repoFilter: currentState.sidebarRepoFilter,
-          });
-          const visible = computeStatusVisibleWorkspaces(
-            filtered,
-            currentState.scmSummary,
-            currentState.statusGroupCollapsed,
-          );
-          const target = visible[idx];
+        // Cmd+N follows the rows the sidebar displays (sidebarViewFromStore
+        // runs the sidebar's own filter, grouping and sort), so the badge
+        // number on screen and the jump target can never disagree.
+        const view = sidebarViewFromStore(currentState);
+        if (currentState.sidebarGroupBy !== "project") {
+          // Grouped by PR, agent or not at all: the Nth visible workspace,
+          // skipping rows inside collapsed groups.
+          const target = view.jumpWorkspaces[idx];
           if (target) currentState.selectWorkspace(target.id);
           return;
         }
 
-        const localRepos = currentState.repositories.filter((r) => !r.remote_connection_id);
+        // Grouped by project: the Nth displayed project.
+        const localRepos = view.displayedRepos;
         if (idx < localRepos.length) {
           const repo = localRepos[idx];
           const ws = currentState.workspaces.find(

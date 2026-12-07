@@ -4,7 +4,10 @@ import { useAppStore } from "../../../stores/useAppStore";
 import type { PinnedPrompt } from "../../../services/tauri";
 import type { AttachmentInput, PendingAttachment } from "../../../types/chat";
 import { extractMentionPaths } from "../queuedMessageEditing";
-import { preparePinnedPromptTarget } from "../pinnedPromptLaunch";
+import {
+  handOffPinnedPromptToNewSession,
+  preparePinnedPromptTarget,
+} from "../pinnedPromptLaunch";
 
 /** Click handler for the pinned-prompts bar: configures (or creates) the
  *  target session, then either auto-sends the prompt or seeds the composer. */
@@ -94,15 +97,7 @@ export function usePinnedPromptLaunch({
           // `@path` baked into the prompt body still resolves — the drain in
           // `ChatPanelSessionView` re-extracts mentions from the text it
           // dispatches.
-          const store = useAppStore.getState();
-          if (pin.auto_send) {
-            store.enqueueChatPrompt(target.sessionId, pin.prompt);
-          } else {
-            // Seed the new tab's composer instead. The session-switch effect
-            // in ChatInputArea reads `chatDrafts[sessionId]` when it sees the
-            // id change, so the text is already there when the tab renders.
-            store.setChatDraft(target.sessionId, pin.prompt);
-          }
+          handOffPinnedPromptToNewSession(pin, target.sessionId);
           return;
         }
 

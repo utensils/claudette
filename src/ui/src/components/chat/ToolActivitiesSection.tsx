@@ -1,10 +1,11 @@
 import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Plug2 } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import type { ToolActivity } from "../../stores/useAppStore";
 import type { ToolDisplayMode } from "../../stores/slices/settingsSlice";
 import styles from "./ChatPanel.module.css";
+import groupStyles from "./ToolCallGroup.module.css";
 import { EMPTY_ACTIVITIES } from "./chatConstants";
 import { activityMatchesSearch } from "./agentToolCallRendering";
 import { AgentToolCallGroup } from "./AgentToolCallGroup";
@@ -12,6 +13,7 @@ import { AgentRollupGroup, CollapsibleAgentActivity } from "./AgentActivityGroup
 import { DisclosureHeader } from "./DisclosureHeader";
 import { WorkflowCard } from "./WorkflowCard";
 import { ToolActivityRow } from "./ToolActivityRow";
+import { toolCallRowStatus } from "./toolCallRowMeta";
 import { groupToolActivitiesForDisplay, toolBreakdown } from "./toolActivityGroups";
 import { collapsedToolGroupKey } from "./collapsedToolGroupKey";
 import { useCollapsedToolGroup } from "./useCollapsedToolGroup";
@@ -188,9 +190,9 @@ function GroupedToolActivityRows({
   const breakdown = toolBreakdown(activities);
 
   return (
-    <div className={styles.turnSummary}>
+    <div className={groupStyles.turnSummary} data-tool-group>
       <DisclosureHeader
-        className={styles.turnHeader}
+        className={groupStyles.turnHeader}
         expanded={isExpanded}
         onToggle={toggle}
         ariaLabel={
@@ -200,13 +202,13 @@ function GroupedToolActivityRows({
         }
       >
         {mcp && (
-          <Plug2 size={13} aria-hidden="true" className={styles.mcpGroupIcon} />
+          <Icon name="connector" size={14} aria-hidden="true" className={styles.mcpGroupIcon} />
         )}
-        <span className={styles.turnLabel}>{label}</span>
+        <span className={groupStyles.turnLabel}>{label}</span>
         {breakdown && <span className={styles.turnBreakdown}>{breakdown}</span>}
       </DisclosureHeader>
       {isExpanded && (
-        <div className={styles.turnActivities}>
+        <div className={groupStyles.turnActivities}>
           {activities.map((act) => (
             <ToolActivityRow
               key={act.toolUseId}
@@ -214,6 +216,7 @@ function GroupedToolActivityRows({
               searchQuery={searchQuery}
               worktreePath={worktreePath}
               mcp={mcp}
+              status={toolCallRowStatus(act, true)}
             />
           ))}
         </div>

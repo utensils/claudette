@@ -233,6 +233,7 @@ impl AcpTurnState {
         } else {
             vec![AgentEvent::Stream(StreamEvent::Assistant {
                 message: AssistantMessage { content: blocks },
+                parent_tool_use_id: None,
             })]
         }
     }
@@ -1877,6 +1878,7 @@ async fn handle_acp_session_update(
                     uuid: None,
                     is_replay: false,
                     is_synthetic: true,
+                    parent_tool_use_id: None,
                 }));
             }
             events
@@ -1963,6 +1965,7 @@ async fn handle_acp_session_update(
                     uuid: None,
                     is_replay: false,
                     is_synthetic: true,
+                    parent_tool_use_id: None,
                 }),
             ]
         }

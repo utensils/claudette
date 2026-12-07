@@ -1,101 +1,69 @@
-/* Shared styles for metrics widgets and primitives. */
+/* Metrics widgets and primitives on the dashboard. Charts use the data
+   tokens: neutral `--data-base` marks on `--data-track`, and at most one
+   `--data-highlight` mark per chart. Churn uses the diff tokens. */
 
 .statsStrip {
   display: grid;
-  /* auto-fit lets the strip step down 6 → 5 → 4 → 3 → 2 → 1 as the
-     dashboard panel narrows (driven by window size OR sidebar drag),
-     instead of jumping straight from 6 cols to 2 at a single viewport
-     breakpoint. 160px floor keeps the tile values legible at the bottom
-     of the step ladder. */
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 12px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--divider);
-  background: transparent;
+  /* auto-fit steps the tiles 6 → 3 → 2 → 1 as the dashboard narrows
+     (window or sidebar drag). The 170px floor keeps a metric, a 64px
+     sparkline and the caption legible. */
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-4);
 }
 
-.tile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-width: 0;
-  min-height: 76px;
-  padding: 10px 14px;
-  border: 1px solid var(--divider);
-  border-radius: 8px;
-  background: var(--hover-bg-subtle);
-  overflow: hidden;
-  /* Each tile is its own inline-size container so `.tileValue`'s
-     clamp() can reference the tile's own width (`cqi`) instead of the
-     viewport — values scale down before they clip. */
-  container-type: inline-size;
+/* Below this the dashboard is a narrow window: six tiles stay scannable as
+   two columns instead of stacking one per row (the 170px floor above would
+   otherwise drop to a single column). */
+@media (max-width: 800px) {
+  .statsStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-.tileLabel {
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-  font-weight: 500;
+/* StatTile context is one nowrap line by default; wrap it so no caption is
+   cut off. Rows of the grid stretch, so tile heights stay equal. */
+.tileContext {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.tileValue {
-  font-family: var(--font-mono);
-  /* Scales 16px → 22px with tile width. At the 160px auto-fit floor a
-     22px value clipped its trailing character ($53.11, +387 -…);
-     clamp() lets it shrink instead. The hard ellipsis below catches
-     anything still too long for the floor (e.g. very large totals). */
-  font-size: clamp(16px, 9cqi, 22px);
-  color: var(--text-primary);
-  line-height: 1;
-  margin-top: 4px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tileValueAccent {
-  color: var(--accent-primary);
-}
-
-.tileSub {
+/* Charts sit in the StatTile chart slot, under the metric. */
+.sparkline {
   display: block;
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-top: 4px;
-  min-width: 0;
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.ratioTrack {
+  position: relative;
+  height: 6px;
+  margin: 9px 0;
+  border-radius: 3px;
+  background: var(--data-track);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.tileChart {
-  margin-top: 6px;
-  display: flex;
-  align-items: flex-end;
+.ratioFill {
+  height: 100%;
+  width: var(--p, 0%);
+  border-radius: 3px;
+  background: var(--data-base);
 }
 
-.tileRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+/* Placeholder value while a newly picked range loads. */
+.metricPending {
+  color: var(--text-dim);
 }
 
-.pulseGlow {
-  animation: pulse-glow 2.4s ease-in-out infinite;
+.churnAdd {
+  color: var(--diff-added-text);
 }
 
-@keyframes pulse-glow {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(var(--accent-primary-rgb), 0);
-  }
-  50% {
-    box-shadow: 0 0 14px 0 rgba(var(--accent-primary-rgb), 0.35);
-  }
+.churnDel {
+  white-space: normal;
+  color: var(--diff-removed-text);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Analytics section ------------------------------------------------------- */
@@ -103,101 +71,111 @@
 .analyticsSection {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px 28px;
-  border-top: 1px solid var(--divider);
+  gap: var(--space-4);
 }
 
 .analyticsHeader {
   display: flex;
   align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  user-select: none;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 var(--space-1);
   background: transparent;
   border: none;
-  padding: 0;
-  color: var(--text-faint);
+  border-bottom: 1px solid var(--divider);
+  color: var(--text-primary);
   font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
 }
 
-.analyticsHeader:hover {
-  color: var(--text-muted);
+.analyticsHeader:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .analyticsTitle {
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-lh);
+  font-weight: var(--type-title-weight);
+}
+
+.analyticsRange {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
   color: var(--text-muted);
-  font-weight: 500;
+}
+
+.chevron {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform var(--transition-fast);
+}
+
+.chevronClosed {
+  transform: rotate(-90deg);
 }
 
 .analyticsGrid {
   display: grid;
-  /* Same auto-fit treatment as `.statsStrip` — the analytics panels
-     pack 4 → 3 → 2 → 1 as the dashboard panel narrows. 220px keeps
-     room for a row label plus its inline progress bar / value pair. */
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
-}
-
-@media (max-width: 1100px) {
-  /* `.statsStrip` and `.analyticsGrid` no longer need a viewport-based
-     breakpoint — `auto-fit minmax(...)` above handles their column
-     stepping. The rules left here apply to layouts that aren't part of
-     the responsive grid (`.hideNarrow` opts elements out at small
-     viewports; `.leaderRow` collapses extra columns). */
-  .hideNarrow {
-    display: none;
-  }
-  .leaderRow {
-    grid-template-columns: 1fr auto;
-  }
+  /* Same auto-fit treatment as `.statsStrip`: panels pack 2 → 1 as the
+     dashboard narrows. 360px leaves room for the repo table columns. */
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: var(--space-4);
 }
 
 .panel {
-  border: 1px solid var(--divider);
-  border-radius: 8px;
-  padding: 12px 14px;
-  background: var(--hover-bg-subtle);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-height: 160px;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--edge-highlight);
+}
+
+.panelHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
 }
 
 .panelTitle {
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-  font-weight: 500;
+  margin: 0;
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.panelMeta,
+.panelNote {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.panelNote {
+  font-family: var(--font-sans);
 }
 
 .panelFull {
   grid-column: 1 / -1;
-  min-height: auto;
 }
 
 /* Empty / placeholder variants ------------------------------------------- */
 
 .empty {
-  font-size: 11px;
-  color: var(--text-dim);
-  font-style: italic;
-}
-
-.shimmer {
-  background: var(--hover-bg);
-  animation: shimmerPulse 1.6s ease-in-out infinite;
-  border-radius: var(--radius-sm);
-  min-height: 16px;
-}
-
-@keyframes shimmerPulse {
-  0%, 100% { opacity: 0.5; }
-  50%      { opacity: 1; }
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
 }
 
 /* Primitive shared styles ------------------------------------------------- */
@@ -209,12 +187,6 @@
   overflow: visible;
 }
 
-.svgFixed {
-  display: block;
-  overflow: visible;
-  flex-shrink: 0;
-}
-
 .axis {
   stroke: var(--divider);
   stroke-dasharray: 2 3;
@@ -222,73 +194,60 @@
 }
 
 .mark {
-  stroke: var(--accent-primary);
+  stroke: var(--data-base);
   fill: none;
   stroke-width: 1.5;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
 
-.markFill {
-  fill: rgba(var(--accent-primary-rgb), 0.12);
+.markHighlight {
+  fill: var(--data-highlight);
 }
 
-.bar {
-  fill: var(--accent-primary);
+/* Heatmap ramp: track → base in four steps, today highlighted. */
+.heat0 { fill: var(--data-track); }
+.heat1 { fill: color-mix(in srgb, var(--data-base) 30%, var(--data-track)); }
+.heat2 { fill: color-mix(in srgb, var(--data-base) 55%, var(--data-track)); }
+.heat3 { fill: color-mix(in srgb, var(--data-base) 78%, var(--data-track)); }
+.heat4 { fill: var(--data-base); }
+.heatToday { fill: var(--data-highlight); }
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
 }
 
-.barMuted {
-  fill: var(--metric-negative);
+.legendSwatch {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
 }
 
-.barTrack {
-  fill: var(--divider);
-}
-
-.ringTrack {
-  stroke: var(--divider);
-  fill: none;
-}
-
-.ringArc {
-  stroke: var(--accent-primary);
-  fill: none;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 500ms ease-out;
-}
-
-.ringCenter {
-  font-family: var(--font-mono);
-  fill: var(--text-primary);
-  font-size: 13px;
-  text-anchor: middle;
-  dominant-baseline: central;
-}
-
-.heatCell {
-  stroke: transparent;
+.legendToday {
+  margin-left: var(--space-3);
 }
 
 .dotOk {
-  fill: var(--accent-primary);
+  fill: var(--data-base);
 }
 
 .dotFail {
-  fill: var(--metric-negative);
+  fill: var(--diff-removed-text);
 }
 
-.dotPending {
-  fill: var(--text-dim);
-}
-
-/* Micro-stats chip on WorkspaceCard -------------------------------------- */
+/* Micro-stats on the workspace card footer ------------------------------- */
 
 .microChip {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
-  letter-spacing: 0.02em;
-  margin-top: 6px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -296,11 +255,11 @@
 }
 
 .microAdd {
-  color: var(--accent-primary);
+  color: var(--diff-added-text);
 }
 
 .microDel {
-  color: var(--metric-negative-soft);
+  color: var(--diff-removed-text);
 }
 
 .microSep {
@@ -312,84 +271,135 @@
   gap: 6px;
 }
 
-/* Vertical row stack used in the analytics panels (leaderboard, slash). */
-.rowList {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+/* Repo table ------------------------------------------------------------- */
+
+.tableWrap {
+  overflow-x: auto;
 }
 
-/* Inline icon prefix for repo names — aligns the Lucide SVG with the
-   text baseline so the name sits flush with the icon. */
+.repoTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.repoTable thead th {
+  padding: 0 0 var(--space-2) var(--space-3);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-caption-weight);
+  color: var(--text-muted);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.repoTable tbody tr {
+  border-top: 1px solid var(--divider);
+}
+
+.repoTable td {
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  color: var(--text-primary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.repoTable .repoCol {
+  padding-left: 0;
+  text-align: left;
+}
+
+.repoTable tbody .repoCol {
+  padding: var(--space-2) 0;
+  font-family: var(--font-sans);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-primary);
+  max-width: 0;
+  width: 100%;
+}
+
+.repoTable .cellMuted {
+  color: var(--text-muted);
+}
+
+.repoName {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shareTrack {
+  display: block;
+  height: 3px;
+  margin-top: var(--space-1);
+  border-radius: 2px;
+  background: var(--data-track);
+}
+
+.shareFill {
+  display: block;
+  height: 3px;
+  width: var(--p, 0%);
+  border-radius: 2px;
+  background: var(--data-base);
+}
+
+/* Inline icon prefix for repo names. */
 .repoIcon {
   margin-right: 6px;
-  vertical-align: -2px;
   color: var(--text-muted);
   flex-shrink: 0;
 }
 
-/* Inline progress bars (slash command share, histogram bars) ------------- */
+/* Bars (histogram, slash commands) --------------------------------------- */
+
+.rowList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 
 .progressTrack {
   position: relative;
-  background: var(--divider);
-  border-radius: 2px;
+  height: 6px;
+  background: var(--data-track);
+  border-radius: 3px;
   overflow: hidden;
-}
-
-.progressTrackThin {
-  height: 8px;
-}
-
-.progressTrackThick {
-  height: 10px;
 }
 
 .progressFill {
   height: 100%;
-  background: var(--accent-primary);
-  border-radius: 2px;
-  opacity: 0.85;
+  background: var(--data-base);
+  border-radius: 3px;
   transition: width 400ms ease-out;
   /* Width is supplied as an inline `--p` custom property by the caller. */
   width: var(--p, 0%);
 }
 
-.progressFillFaint {
-  opacity: 0.15;
-}
-
-/* Tile value color variants ---------------------------------------------- */
-
-.tileValuePositive {
-  color: var(--accent-primary);
-}
-
-.tileValueNegative {
-  color: var(--metric-negative-soft);
-}
-
-/* Row components --------------------------------------------------------- */
-
-.leaderRow,
 .slashRow,
 .histRow {
   display: grid;
   align-items: center;
-  gap: 8px;
-  font-size: 11.5px;
-}
-
-.leaderRow {
-  grid-template-columns: 1fr auto auto auto auto;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
 }
 
 .slashRow {
-  grid-template-columns: 110px 1fr auto;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) 40px;
 }
 
 .histRow {
-  grid-template-columns: 48px 1fr 44px;
+  grid-template-columns: 44px minmax(0, 1fr) 40px;
 }
 
 .rowLabel {
@@ -397,15 +407,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .rowMuted {
   color: var(--text-muted);
-  font-family: var(--font-mono);
 }
 
 .rowValue {
-  color: var(--accent-primary);
-  font-family: var(--font-mono);
+  color: var(--text-primary);
   text-align: right;
 }

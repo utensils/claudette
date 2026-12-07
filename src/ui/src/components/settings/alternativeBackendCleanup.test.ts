@@ -99,4 +99,19 @@ describe("isAlternativeBackendSelection", () => {
     expect(isAlternativeBackendSelection("gpt-5.4", "codex")).toBe(false);
     expect(isAlternativeBackendSelection("gpt-5.5", "codex-subscription")).toBe(false);
   });
+
+  it("does not treat Antigravity as an alternative selection: it has its own switch", () => {
+    expect(isAlternativeBackendSelection("gemini-4-neon", "antigravity")).toBe(false);
+
+    const plan = planAlternativeBackendDisableCleanup({
+      defaultModel: "gemini-4-neon",
+      defaultBackend: "antigravity",
+      sessionModels: [["model:sess-1", "gemini-4-neon"]],
+      sessionProviders: [["model_provider:sess-1", "antigravity"]],
+      selectedModels: {},
+      selectedProviders: {},
+    });
+    expect(plan.resetDefault).toBe(false);
+    expect(plan.sessionIds).toEqual([]);
+  });
 });

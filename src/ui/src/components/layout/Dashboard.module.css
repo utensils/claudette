@@ -5,26 +5,13 @@
 }
 
 /* Header chrome lives in `PanelHeader.module.css`. The classes below are
-   the *content* slotted into PanelHeader's left side: the global
-   "Dashboard" label and the project-scoped repo breadcrumb. */
-
-/* Match the workspace + project-scoped header typography (mixed-case
-   monospace, primary text color) so the three views share a consistent
-   header voice. The previous uppercase chip treatment ("DASHBOARD")
-   read as a separate visual language and made nav transitions feel
-   unsettled. */
-.dashboardTitle {
-  font-size: 13px;
-  font-family: var(--font-mono);
-  font-weight: 600;
-  color: var(--text-primary);
-}
+   the *content* slotted into PanelHeader's left side: the project-scoped
+   repo breadcrumb. The global view leaves that side empty; its title is
+   the DashboardHeader h1. */
 
 /* Project-scoped header matches the chat workspace header's typography
    (monospace, mixed case, repo name bold) so swapping between the two
-   views doesn't shuffle font metrics. The dashboard label uses the
-   same monospace 13px treatment via .dashboardTitle above — keep both
-   in sync if either changes. */
+   views doesn't shuffle font metrics. */
 .scopedHeader {
   display: flex;
   align-items: center;
@@ -55,9 +42,12 @@
 }
 
 
+/* Counts in section headers are data, not accents: dim mono. */
 .headerCount {
-  color: var(--accent-primary);
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
   font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
 }
 
 .scrollBody {
@@ -93,162 +83,26 @@
   background: transparent;
   border: none;
   padding: 0;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-family: inherit;
 }
 
 .workspacesHeader:hover {
-  color: var(--text-muted);
-}
-
-.workspacesTitle {
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  align-content: start;
-  gap: 12px;
-  padding: 0;
-}
-
-/* Workspace card */
-.card {
-  background: var(--hover-bg-subtle);
-  border: 1px solid var(--divider);
-  border-radius: 8px;
-  padding: 14px 16px;
-  cursor: pointer;
-  text-align: left;
   color: var(--text-primary);
-  font-family: inherit;
-  font-size: 13px;
-  transition:
-    transform var(--transition-normal),
-    box-shadow var(--transition-normal),
-    border-color var(--transition-normal),
-    background var(--transition-normal);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  position: relative;
 }
 
-.card:hover {
-  background: var(--hover-bg);
-  border-color: var(--text-faint);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-card-hover);
+.workspacesHeader:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
-.cardRunning {
-  border-color: var(--status-running);
-}
-
-.cardStopped {
-  border-color: var(--status-stopped);
-}
-
-.cardHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.repoName {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.repoIcon {
-  flex-shrink: 0;
-  color: var(--text-muted);
-}
-
-.remoteBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--accent-primary);
-  background: rgba(var(--accent-primary-rgb), 0.1);
-  border-radius: 4px;
-  padding: 1px 6px;
-  white-space: nowrap;
-}
-
-.statusIndicator {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-
-.statusLabel {
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  font-family: var(--font-mono);
-}
-
-.branchLine {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.branch {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.arrow {
-  color: var(--text-faint);
-  flex-shrink: 0;
-}
-
-.baseBranch {
-  color: var(--text-dim);
-  white-space: nowrap;
-}
-
-.lastMessage {
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text-dim);
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-
-.msgRole {
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-.msgContent {
-  color: var(--text-dim);
-}
-
-.noMessages {
-  font-size: 12px;
-  color: var(--text-faint);
-  font-style: italic;
+/* Sentence case, title scale: section headers name things, they don't
+   shout. Matches the dashboard's other section titles. */
+.workspacesTitle {
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-lh);
+  font-weight: var(--type-title-weight);
+  color: var(--text-primary);
 }
 
 /* Empty-state styling moved to WelcomeEmptyState.module.css; toolbar
@@ -373,4 +227,12 @@
 .archivedRestore:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* Until the picked range's metrics answer, the analytics store still holds
+   the previous range: keep the section header (it already names the new
+   range) and hold the panels' space without showing their stale numbers.
+   The section stays mounted so its collapsed state survives a range switch. */
+.analyticsPending > section > :not(:first-child) {
+  visibility: hidden;
 }

@@ -6,9 +6,8 @@ use claudette::agent::{
 };
 use claudette::agent_backend::AgentBackendRuntimeHarness;
 use claudette::chat::{
-    BuildAssistantArgs, CheckpointArgs, assistant_usage_fields_from_result,
-    build_assistant_chat_message, create_turn_checkpoint, extract_assistant_text,
-    extract_event_thinking,
+    CheckpointArgs, PersistAssistantArgs, assistant_usage_fields_from_result,
+    create_turn_checkpoint, persist_main_chat_assistant,
 };
 use claudette::db::Database;
 use claudette::env::WorkspaceEnv;
@@ -933,14 +932,21 @@ async fn ensure_remote_control_monitor(
                     RemoteMonitorTurnGate::Busy => continue,
                     RemoteMonitorTurnGate::Stale => break,
                 }
-                let AgentEvent::Stream(StreamEvent::User {
-                    message,
-                    is_synthetic: false,
-                    ..
-                }) = &event
+                let AgentEvent::Stream(
+                    user @ StreamEvent::User {
+                        message,
+                        is_synthetic: false,
+                        ..
+                    },
+                ) = &event
                 else {
                     continue;
                 };
+                // A background sub-agent's own messages are not a prompt
+                // typed on the remote side.
+                if user.is_subagent_message() {
+                    continue;
+                }
                 let Some(text) = user_visible_text(message) else {
                     continue;
                 };
@@ -1051,33 +1057,18 @@ async fn ensure_remote_control_monitor(
                 let _ = db.insert_chat_message(&msg);
             }
 
-            if let AgentEvent::Stream(StreamEvent::Assistant { message }) = &event {
-                let full_text = extract_assistant_text(message);
-                if let Some(t) = extract_event_thinking(message) {
-                    pending_thinking = Some(match pending_thinking.take() {
-                        Some(mut existing) => {
-                            existing.push_str(&t);
-                            existing
-                        }
-                        None => t,
-                    });
-                }
-                if !full_text.trim().is_empty()
-                    && let Ok(db) = Database::open(&db_path)
-                {
-                    let msg = build_assistant_chat_message(BuildAssistantArgs {
-                        workspace_id: &workspace_id,
-                        chat_session_id: &chat_session_id,
-                        content: full_text,
-                        thinking: pending_thinking.take(),
-                        usage: latest_usage.take(),
-                        created_at: now_iso(),
-                    });
-                    let msg_id = msg.id.clone();
-                    if db.insert_chat_message(&msg).is_ok() {
-                        last_assistant_msg_id = Some(msg_id);
-                    }
-                }
+            if let Some(msg_id) = persist_main_chat_assistant(
+                &event,
+                PersistAssistantArgs {
+                    db_path: &db_path,
+                    workspace_id: &workspace_id,
+                    chat_session_id: &chat_session_id,
+                    pending_thinking: &mut pending_thinking,
+                    latest_usage: &mut latest_usage,
+                    created_at: now_iso(),
+                },
+            ) {
+                last_assistant_msg_id = Some(msg_id);
             }
 
             if let AgentEvent::Stream(StreamEvent::Result {

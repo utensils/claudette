@@ -85,6 +85,10 @@ describe("ChatEmptyState", () => {
 
     expect(container.textContent).toBe("Send a message to start a conversation");
     expect(hookMocks.useEnvElapsedSeconds).toHaveBeenCalledWith(null);
+    // Idle mascot, decorative beside the text.
+    const mascot = container.querySelector("img[data-pose]");
+    expect(mascot?.getAttribute("data-pose")).toBe("idle");
+    expect(mascot?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("explains that env preparation is blocking the first send", async () => {
@@ -95,16 +99,20 @@ describe("ChatEmptyState", () => {
       />,
     );
 
-    expect(container.querySelector("[role='status']")).toBeTruthy();
-    expect(container.querySelector("[role='status']")?.getAttribute("aria-label"))
-      .toBe("Preparing workspace environment…");
-    expect(container.textContent).toContain("Preparing workspace environment…");
+    // LoadingLabel owns the single live region; the wrapper is not a
+    // second (nested) one.
+    const regions = container.querySelectorAll("[role='status'], [aria-live]");
+    expect(regions).toHaveLength(1);
+    expect(regions[0].textContent).toBe("Preparing workspace environment…");
     expect(container.textContent).toContain(
       "You'll be able to send a message in a moment.",
     );
     expect(container.textContent).not.toContain(
       "Send a message to start a conversation",
     );
+    // The whole screen is a wait: the working mascot, with LoadingLabel
+    // carrying the words and the live region.
+    expect(container.querySelector("img[data-pose]")?.getAttribute("data-pose")).toBe("working");
   });
 
   it("includes the active env-provider stage when progress is available", async () => {
@@ -119,9 +127,31 @@ describe("ChatEmptyState", () => {
       />,
     );
 
-    expect(container.textContent).toContain("Preparing direnv (12s)…");
-    expect(container.querySelector("[role='status']")?.getAttribute("aria-label"))
-      .toBe("Preparing direnv…");
+    // The provider names the word; the elapsed time comes from
+    // LoadingLabel (after 1s), so it isn't baked into the label twice.
+    const status = container.querySelector("[role='status']")!;
+    expect(status.textContent).toBe("Preparing direnv…");
+    expect(container.textContent).not.toContain("(12s)");
+  });
+
+  it("appends the elapsed time after a second, like other non-agent loading", async () => {
+    vi.useFakeTimers();
+    try {
+      const container = await render(
+        <ChatEmptyState
+          workspaceEnvironmentPreparing
+          workspaceId="ws-1"
+        />,
+      );
+      const status = container.querySelector("[role='status']")!;
+      expect(status.textContent).toBe("Preparing workspace environment…");
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(status.textContent).toBe("Preparing workspace environment…1s");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not offer a retry while the environment is still preparing", async () => {

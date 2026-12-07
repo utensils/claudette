@@ -82,6 +82,25 @@ describe("ImportWorktreesModal", () => {
     vi.clearAllMocks();
   });
 
+  it("shows the working mascot while scanning", async () => {
+    serviceMocks.discoverWorktrees.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      root.render(<ImportWorktreesModal />);
+    });
+    expect(document.querySelector("img[data-pose]")?.getAttribute("data-pose")).toBe("working");
+    expect(document.querySelector("[role='status']")?.textContent).toContain("import_worktrees_scanning");
+  });
+
+  it("shows the idle mascot when nothing was found", async () => {
+    serviceMocks.discoverWorktrees.mockResolvedValue([]);
+    await act(async () => {
+      root.render(<ImportWorktreesModal />);
+    });
+    await flush();
+    expect(document.querySelector("img[data-pose]")?.getAttribute("data-pose")).toBe("idle");
+    expect(document.body.textContent).toContain("import_worktrees_none_found");
+  });
+
   it("stamps imported workspaces as local so env preparation can start", async () => {
     await act(async () => {
       root.render(<ImportWorktreesModal />);

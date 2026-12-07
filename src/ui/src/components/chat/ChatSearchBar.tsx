@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore, type ToolActivity } from "../../stores/useAppStore";
 import { focusChatPrompt } from "../../utils/focusTargets";
 import styles from "./ChatSearchBar.module.css";
@@ -243,7 +243,7 @@ export function ChatSearchBar({ workspaceId, scopeRef }: Props) {
         aria-label={t("chat_search_prev")}
         title={t("chat_search_prev_title")}
       >
-        <ChevronUp size={14} />
+        <Icon name="chevron-up" size={14} />
       </button>
       <button
         type="button"
@@ -253,7 +253,7 @@ export function ChatSearchBar({ workspaceId, scopeRef }: Props) {
         aria-label={t("chat_search_next")}
         title={t("chat_search_next_title")}
       >
-        <ChevronDown size={14} />
+        <Icon name="chevron-down" size={14} />
       </button>
       <button
         type="button"
@@ -262,7 +262,7 @@ export function ChatSearchBar({ workspaceId, scopeRef }: Props) {
         aria-label={t("chat_search_close")}
         title={t("chat_search_close_title")}
       >
-        <X size={14} />
+        <Icon name="close" size={14} />
       </button>
     </div>
   );

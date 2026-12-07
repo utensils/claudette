@@ -8,6 +8,8 @@ import {
 import { resolveModelSelection } from "../../chat/modelRegistry";
 import { useModelRegistry } from "../../chat/useModelRegistry";
 import { useAppStore } from "../../../stores/useAppStore";
+import { SettingRow, SettingToggle } from "../SettingRow";
+import { defaultBool, defaultOf, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
 
 type PrefixMode = "username" | "custom" | "none";
@@ -40,11 +42,13 @@ export function GitSettings() {
   const [prefixMode, setPrefixMode] = useState<PrefixMode>("username");
   const [customPrefix, setCustomPrefix] = useState("");
   const [gitUsername, setGitUsername] = useState<string | null>(null);
-  const [deleteBranch, setDeleteBranch] = useState(false);
-  const [ciAutoFix, setCiAutoFix] = useState(false);
+  const [deleteBranch, setDeleteBranch] = useState(defaultBool("git_delete_branch_on_archive"));
+  const [ciAutoFix, setCiAutoFix] = useState(defaultBool("ci_auto_fix_enabled"));
   const [ciPrompt, setCiPrompt] = useState("");
-  const [ciCooldown, setCiCooldown] = useState("300");
-  const [persistedCiCooldown, setPersistedCiCooldown] = useState("300");
+  const [ciCooldown, setCiCooldown] = useState(defaultOf("ci_auto_fix_cooldown_seconds"));
+  const [persistedCiCooldown, setPersistedCiCooldown] = useState(
+    defaultOf("ci_auto_fix_cooldown_seconds"),
+  );
   const [ciModel, setCiModel] = useState("");
   const [ciModelProvider, setCiModelProvider] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -177,6 +181,18 @@ export function GitSettings() {
     }
   };
 
+  const handleCiPromptReset = async () => {
+    const previous = ciPrompt;
+    setCiPrompt("");
+    try {
+      setError(null);
+      await setAppSetting("ci_auto_fix_prompt", "");
+    } catch (e) {
+      setCiPrompt(previous);
+      setError(String(e));
+    }
+  };
+
   const handleCiModelChange = async (value: string) => {
     const prevModel = ciModel;
     const prevProvider = ciModelProvider;
@@ -229,119 +245,133 @@ export function GitSettings() {
     }
   };
 
+  const handleCiCooldownReset = async () => {
+    const dflt = defaultOf("ci_auto_fix_cooldown_seconds");
+    const previous = persistedCiCooldown;
+    setCiCooldown(dflt);
+    try {
+      setError(null);
+      await setAppSetting("ci_auto_fix_cooldown_seconds", dflt);
+      setPersistedCiCooldown(dflt);
+    } catch (e) {
+      setCiCooldown(previous);
+      setError(String(e));
+    }
+  };
+
   const usernameLabel = gitUsername
     ? t("git_prefix_username", { username: gitUsername })
     : t("git_prefix_username_no_git");
 
   return (
     <div>
-      <h2 className={styles.sectionTitle}>{t("git_title")}</h2>
+      <h2 className={styles.sectionTitle}>{t("nav_git_branches")}</h2>
 
       {error && <div className={styles.error}>{error}</div>}
 
-      <div className={styles.fieldGroup}>
-        <div className={styles.fieldLabel}>{t("git_branch_prefix")}</div>
-        <div className={`${styles.fieldHint} ${styles.fieldHintSpacedWide}`}>
-          {t("git_branch_prefix_desc")}
-        </div>
+      <SettingRow
+        id="branch-prefix"
+        stacked
+        label={t("git_branch_prefix")}
+        description={t("git_branch_prefix_desc")}
+        modified={isKeyModified("git_branch_prefix_mode", prefixMode)}
+        onReset={() => void handleModeChange("username")}
+      >
+          <label className={styles.radioLabel}>
+            <input
+              type="radio"
+              name="prefix-mode"
+              checked={prefixMode === "username"}
+              onChange={() => handleModeChange("username")}
+            />
+            <span>{usernameLabel}</span>
+          </label>
 
-        <label className={styles.radioLabel}>
-          <input
-            type="radio"
-            name="prefix-mode"
-            checked={prefixMode === "username"}
-            onChange={() => handleModeChange("username")}
-          />
-          <span>{usernameLabel}</span>
-        </label>
+          <label className={styles.radioLabel}>
+            <input
+              type="radio"
+              name="prefix-mode"
+              checked={prefixMode === "custom"}
+              onChange={() => handleModeChange("custom")}
+            />
+            <span>{t("git_prefix_custom")}</span>
+          </label>
 
-        <label className={styles.radioLabel}>
-          <input
-            type="radio"
-            name="prefix-mode"
-            checked={prefixMode === "custom"}
-            onChange={() => handleModeChange("custom")}
-          />
-          <span>{t("git_prefix_custom")}</span>
-        </label>
-
-        {prefixMode === "custom" && (
-          <input
-            className={`${styles.input} ${styles.customPrefixInput}`}
-            value={customPrefix}
-            onChange={(e) => setCustomPrefix(e.target.value)}
-            onBlur={handleCustomPrefixBlur}
-            placeholder={t("git_prefix_placeholder")}
-          />
-        )}
-
-        <label className={styles.radioLabel}>
-          <input
-            type="radio"
-            name="prefix-mode"
-            checked={prefixMode === "none"}
-            onChange={() => handleModeChange("none")}
-          />
-          <span>{t("git_prefix_none")}</span>
-        </label>
-      </div>
-
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("git_delete_branch")}</div>
-          <div className={styles.settingDescription}>
-            {t("git_delete_branch_desc")}
-          </div>
-          {deleteBranch && (
-            <div className={`${styles.settingDescription} ${styles.gitWarning}`}>
-              {t("git_delete_warning")}
-            </div>
+          {prefixMode === "custom" && (
+            <input
+              className={`${styles.input} ${styles.customPrefixInput}`}
+              value={customPrefix}
+              onChange={(e) => setCustomPrefix(e.target.value)}
+              onBlur={handleCustomPrefixBlur}
+              placeholder={t("git_prefix_placeholder")}
+            />
           )}
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={deleteBranch}
-            aria-label={t("git_delete_branch_aria")}
-            data-checked={deleteBranch}
-            onClick={handleDeleteBranchToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
 
-      <h3 className={styles.subsectionTitle}>{t("git_ci_automation")}</h3>
+          <label className={styles.radioLabel}>
+            <input
+              type="radio"
+              name="prefix-mode"
+              checked={prefixMode === "none"}
+              onChange={() => handleModeChange("none")}
+            />
+            <span>{t("git_prefix_none")}</span>
+          </label>
+      </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("git_ci_auto_fix")}</div>
-          <div className={styles.settingDescription}>
-            {t("git_ci_auto_fix_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={ciAutoFix}
-            aria-label={t("git_ci_auto_fix")}
-            data-checked={ciAutoFix}
-            onClick={handleCiAutoFixToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+      <SettingRow
+        id="git-delete-branch"
+        label={t("git_delete_branch")}
+        description={
+          <>
+            {t("git_delete_branch_desc")}
+            {deleteBranch && (
+              <div className={styles.gitWarning}>{t("git_delete_warning")}</div>
+            )}
+          </>
+        }
+        modified={isKeyModified("git_delete_branch_on_archive", String(deleteBranch))}
+        onReset={() => {
+          if (deleteBranch !== defaultBool("git_delete_branch_on_archive")) void handleDeleteBranchToggle();
+        }}
+      >
+        <SettingToggle
+          checked={deleteBranch}
+          label={t("git_delete_branch_aria")}
+          onChange={() => void handleDeleteBranchToggle()}
+        />
+      </SettingRow>
+
+      <h3 className={styles.subsectionTitle}>{t("git_ci_automation_heading")}</h3>
+
+      <SettingRow
+        id="ci-auto-fix"
+        label={t("git_ci_auto_fix")}
+        description={t("git_ci_auto_fix_desc")}
+        modified={isKeyModified("ci_auto_fix_enabled", String(ciAutoFix))}
+        onReset={() => {
+          if (ciAutoFix !== defaultBool("ci_auto_fix_enabled")) void handleCiAutoFixToggle();
+        }}
+      >
+        <SettingToggle
+          checked={ciAutoFix}
+          label={t("git_ci_auto_fix")}
+          onChange={() => void handleCiAutoFixToggle()}
+        />
+      </SettingRow>
 
       {ciAutoFix && (
         <>
-          <div className={styles.fieldGroup}>
-            <div className={styles.fieldLabel}>{t("git_ci_model")}</div>
-            <div className={`${styles.fieldHint} ${styles.fieldHintSpacedWide}`}>
-              {t("git_ci_model_hint")}
-            </div>
+          <SettingRow
+            id="ci-model"
+            stacked
+            label={t("git_ci_model")}
+            description={t("git_ci_model_hint")}
+            modified={
+              isKeyModified("ci_auto_fix_model", ciModel) ||
+              isKeyModified("ci_auto_fix_model_provider", ciModelProvider)
+            }
+            onReset={() => void handleCiModelChange("")}
+          >
             <select
               className={styles.select}
               value={selectedCiModel}
@@ -354,13 +384,16 @@ export function GitSettings() {
                 </option>
               ))}
             </select>
-          </div>
+          </SettingRow>
 
-          <div className={styles.fieldGroup}>
-            <div className={styles.fieldLabel}>{t("git_ci_prompt_template")}</div>
-            <div className={`${styles.fieldHint} ${styles.fieldHintSpacedWide}`}>
-              {t("git_ci_prompt_template_hint", CI_PROMPT_TEMPLATE_VARIABLES)}
-            </div>
+          <SettingRow
+            id="ci-prompt"
+            stacked
+            label={t("git_ci_prompt_template")}
+            description={t("git_ci_prompt_template_hint", CI_PROMPT_TEMPLATE_VARIABLES)}
+            modified={isKeyModified("ci_auto_fix_prompt", ciPrompt)}
+            onReset={() => void handleCiPromptReset()}
+          >
             <textarea
               className={styles.textarea}
               value={ciPrompt}
@@ -369,13 +402,15 @@ export function GitSettings() {
               placeholder={DEFAULT_CI_PROMPT_PLACEHOLDER}
               rows={10}
             />
-          </div>
+          </SettingRow>
 
-          <div className={styles.fieldGroup}>
-            <div className={styles.fieldLabel}>{t("git_ci_cooldown")}</div>
-            <div className={`${styles.fieldHint} ${styles.fieldHintSpacedWide}`}>
-              {t("git_ci_cooldown_hint")}
-            </div>
+          <SettingRow
+            id="ci-cooldown"
+            label={t("git_ci_cooldown")}
+            description={t("git_ci_cooldown_hint")}
+            modified={isKeyModified("ci_auto_fix_cooldown_seconds", persistedCiCooldown)}
+            onReset={() => void handleCiCooldownReset()}
+          >
             <input
               className={styles.input}
               type="number"
@@ -385,7 +420,7 @@ export function GitSettings() {
               onChange={(e) => setCiCooldown(e.target.value)}
               onBlur={handleCiCooldownBlur}
             />
-          </div>
+          </SettingRow>
         </>
       )}
 
@@ -393,28 +428,21 @@ export function GitSettings() {
         {t("git_project_view_section")}
       </h3>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>
-            {t("git_project_view_issues_prs")}
-          </div>
-          <div className={styles.settingDescription}>
-            {t("git_project_view_issues_prs_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={projectViewIssuesPrsEnabled}
-            aria-label={t("git_project_view_issues_prs_aria")}
-            data-checked={projectViewIssuesPrsEnabled}
-            onClick={handleProjectViewIssuesPrsToggle}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+      <SettingRow
+        id="project-view-issues-prs"
+        label={t("git_project_view_issues_prs")}
+        description={t("git_project_view_issues_prs_desc")}
+        modified={isKeyModified("project_view_issues_prs_enabled", String(projectViewIssuesPrsEnabled))}
+        onReset={() => {
+          if (projectViewIssuesPrsEnabled) void handleProjectViewIssuesPrsToggle();
+        }}
+      >
+        <SettingToggle
+          checked={projectViewIssuesPrsEnabled}
+          label={t("git_project_view_issues_prs_aria")}
+          onChange={() => void handleProjectViewIssuesPrsToggle()}
+        />
+      </SettingRow>
     </div>
   );
 }

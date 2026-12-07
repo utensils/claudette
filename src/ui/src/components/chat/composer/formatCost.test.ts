@@ -14,8 +14,8 @@ describe("estimateCost", () => {
 });
 
 describe("formatCost", () => {
-  it("shows <$0.01 for very small amounts", () => {
-    expect(formatCost(0)).toBe("<$0.01");
+  it("shows $0.00 for zero and <$0.01 for very small amounts", () => {
+    expect(formatCost(0)).toBe("$0.00");
     expect(formatCost(0.005)).toBe("<$0.01");
     expect(formatCost(0.009)).toBe("<$0.01");
   });
@@ -27,9 +27,9 @@ describe("formatCost", () => {
     expect(formatCost(99.99)).toBe("$99.99");
   });
 
-  it("drops decimals for amounts >= $100", () => {
-    expect(formatCost(100)).toBe("$100");
-    expect(formatCost(150.75)).toBe("$151");
-    expect(formatCost(1000)).toBe("$1000");
+  it("keeps cents up to $1000 and compacts above", () => {
+    expect(formatCost(100)).toBe("$100.00");
+    expect(formatCost(150.75)).toBe("$150.75");
+    expect(formatCost(1000)).toBe("$1.0k");
   });
 });

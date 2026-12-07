@@ -302,6 +302,39 @@ describe("UsageIndicator", () => {
     expect(button?.className).not.toContain("disabled");
   });
 
+  it("fills the bar neutrally, not coral, below the warn band", async () => {
+    appStore.agentBackends = [makeBackend("codex_native", "codex")];
+    appStore.selectedModelProvider = { s1: "codex" };
+    const fillStyle = async (snapshot: UsageSnapshot) => {
+      appStore.sessionUsage = { s1: snapshot };
+      const container = await render();
+      return container.querySelector("button div div")?.getAttribute("style") ?? "";
+    };
+
+    const bounded = await fillStyle(
+      makeSnapshot({
+        buckets: [
+          {
+            key: "five_hour",
+            label: "5h limit",
+            utilization: 0.56,
+            primary_text: "56%",
+            secondary_text: null,
+            is_bounded: true,
+            exhausted: false,
+          },
+        ],
+      }),
+    );
+    expect(bounded).toContain("var(--data-base)");
+    expect(bounded).not.toContain("accent-primary");
+
+    // Unbounded (local token tally): a dim full bar, still neutral.
+    const unbounded = await fillStyle(makeSnapshot());
+    expect(unbounded).toContain("var(--data-base)");
+    expect(unbounded).not.toContain("accent-primary");
+  });
+
   it("opens and closes the popover on click", async () => {
     appStore.agentBackends = [makeBackend("codex_native", "codex")];
     appStore.selectedModelProvider = { s1: "codex" };

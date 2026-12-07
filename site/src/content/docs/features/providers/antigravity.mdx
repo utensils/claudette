@@ -14,9 +14,13 @@ Claudette supports Google Antigravity natively through the `agy` CLI's Agent Cli
 agy --version
 ```
 
-3. Make sure **Settings > Models > Agent providers** is enabled.
+3. Make sure **Settings > Models > Antigravity** is on. Antigravity has its own switch, like Codex, and does not need **Agent providers**.
 
-On startup Claudette checks whether `agy` is installed. When found, it automatically enables the **Antigravity** provider and populates its model catalog via `agy models` (unless you have manually disabled Antigravity in Settings, which records an opt-out).
+On startup Claudette checks whether `agy` is installed. When found, it turns on the **Antigravity** switch, enables the **Antigravity** provider, and populates its model catalog via `agy models`, unless you have turned Antigravity off by hand. Turning the switch (or the provider card) off records an opt-out, so the next launch leaves it off. Turn it back on to clear the opt-out.
+
+If you upgraded from a version without the Antigravity switch, it starts in the same state as your **Agent providers** switch: on if Agent providers was on, off if you had turned Agent providers off (until `agy` is detected).
+
+Turning the switch off moves any chat using Antigravity, and an Antigravity default model, back to Claude Code.
 
 ## Sign in
 

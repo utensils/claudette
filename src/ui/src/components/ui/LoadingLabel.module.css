@@ -1,0 +1,13 @@
+/* LoadingLabel: a word, then the elapsed time in mono. No animation, so
+   nothing to turn off under prefers-reduced-motion. */
+.root {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.elapsed {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}

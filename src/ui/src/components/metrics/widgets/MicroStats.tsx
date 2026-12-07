@@ -2,19 +2,16 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import styles from "../metrics.module.css";
 import { useAppStore } from "../../../stores/useAppStore";
-import { formatTokens } from "../../chat/formatTokens";
+import { formatChurn, formatCount } from "../../../utils/format";
 
 interface MicroStatsProps {
   workspaceId: string;
+  /** Accessible label and tooltip for the whole chip, e.g. "All time" when
+   *  the figures are not scoped to the surrounding view's range. */
+  label?: string;
 }
 
-function formatShort(n: number): string {
-  if (n >= 10000) return `${Math.round(n / 1000)}k`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return n.toString();
-}
-
-export function MicroStats({ workspaceId }: MicroStatsProps) {
+export function MicroStats({ workspaceId, label }: MicroStatsProps) {
   const { t } = useTranslation();
   const stats = useAppStore((s) => s.workspaceMetrics[workspaceId]);
   if (!stats) return null;
@@ -32,9 +29,9 @@ export function MicroStats({ workspaceId }: MicroStatsProps) {
   if (additions > 0 || deletions > 0) {
     parts.push(
       <span key="churn" title={t("metrics_lines_added_removed")}>
-        <span className={styles.microAdd}>+{formatShort(additions)}</span>
-        <span className={styles.microSep}>/</span>
-        <span className={styles.microDel}>-{formatShort(deletions)}</span>
+        <span className={additions > 0 ? styles.microAdd : undefined}>{formatChurn(additions, "added")}</span>
+        <span className={styles.microSep}> </span>
+        <span className={deletions > 0 ? styles.microDel : undefined}>{formatChurn(deletions, "removed")}</span>
       </span>
     );
   }
@@ -42,10 +39,10 @@ export function MicroStats({ workspaceId }: MicroStatsProps) {
     parts.push(<span key="commits" title={t("metrics_commits")}>{commitsCount}c</span>);
   }
   if (totalTokens > 0) {
-    parts.push(<span key="tokens" title={t("metrics_tokens_in_out")}>{formatTokens(totalTokens)}t</span>);
+    parts.push(<span key="tokens" title={t("metrics_tokens_in_out")}>{formatCount(totalTokens)}t</span>);
   }
   return (
-    <div className={styles.microChip}>
+    <div className={styles.microChip} role={label ? "group" : undefined} aria-label={label} title={label}>
       {parts.map((p, i) => (
         <span key={i} className={styles.microPart}>
           {p}

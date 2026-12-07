@@ -545,5 +545,51 @@
   "task_state_stopped": "arrêté",
 
   "mermaid_failed": "Échec du rendu du diagramme Mermaid",
-  "mermaid_rendering": "Rendu du diagramme…"
+  "mermaid_rendering": "Rendu du diagramme…",
+
+  "header_totals_chats_one": "{{count}} chat",
+  "header_totals_chats_other": "{{count}} chats",
+  "header_totals_tokens": "{{tokens}} tok",
+
+  "new_chat_menu_aria": "Nouveau chat",
+  "new_chat_filter_placeholder": "Filtrer agents, prompts et raccourcis…",
+  "new_chat_filter_aria": "Filtrer le menu nouveau chat",
+  "new_chat_open_group": "Ouvrir",
+  "new_chat_open_terminal": "Terminal",
+  "new_chat_open_file": "Fichier",
+  "new_chat_open_editor": "{{app}}",
+  "new_chat_with": "Nouveau chat avec",
+  "new_chat_default_agent": "Agent par défaut",
+  "new_chat_default_suffix": "par défaut",
+  "new_chat_from_pinned": "Partir d’un prompt épinglé",
+  "new_chat_agent_settings": "Réglages des agents…",
+  "new_chat_no_matches": "Aucun résultat",
+
+  "tool_meta_lines_one": "{{count}} ligne",
+  "tool_meta_lines_other": "{{count}} lignes",
+
+  "pinned_prompts_group_aria": "Prompts épinglés",
+  "pinned_prompts_more_aria_one": "{{count}} autre prompt épinglé",
+  "pinned_prompts_more_aria_other": "{{count}} autres prompts épinglés",
+
+  "composer_stop": "Arrêter",
+  "composer_queue": "Mettre en file",
+  "composer_queue_tooltip": "Mettre ce message en file jusqu’à la fin de l’agent",
+  "composer_context_chip": "{{percent}} % de contexte",
+
+  "rail_tab_agents": "Agents",
+  "rail_processes_title": "Processus",
+  "rail_process_open": "Ouvrir dans le terminal",
+
+  "rail_changes_vs": "vs {{base}}",
+  "rail_changes_commit": "Committer…",
+  "rail_changes_commit_title": "Demander à l’agent de ce chat de committer les modifications",
+  "rail_changes_commit_prompt": "Committe les modifications actuelles avec un message de commit clair.",
+  "rail_changes_review": "Examiner le diff",
+  "rail_changes_uncommitted": "Non committé",
+  "rail_changes_committed": "Committé sur cette branche",
+
+  "files_filter_placeholder": "Filtrer les fichiers…",
+  "files_filter_aria": "Filtrer les fichiers par nom ou chemin",
+  "files_filter_no_matches": "Aucun fichier correspondant"
 }

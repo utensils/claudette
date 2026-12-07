@@ -1,0 +1,45 @@
+/* "3 sleeping hidden · Show sleeping" under a sidebar group. Chrome, not
+   state: the `sleep` icon in text-dim, caption text, a neutral link. */
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) var(--space-2) 0;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  border-top: 1px solid var(--divider);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-dim);
+  min-width: 0;
+}
+
+.count {
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.show {
+  margin-left: auto;
+  flex: none;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--text-faint);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.show:hover {
+  text-decoration-color: var(--text-primary);
+}
+
+.show:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

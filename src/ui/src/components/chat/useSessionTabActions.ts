@@ -12,6 +12,8 @@ import { chatCloseConfirmKind } from "../../hotkeys/contextActions";
 import { createSerialGate } from "../../utils/serialGate";
 import type { ChatSession, DiffFileTab } from "../../types";
 import type { NavEntry } from "./sessionTabsLogic";
+import { applySelectedModel } from "./applySelectedModel";
+import type { NewChatModelChoice } from "./newChatMenuModel";
 
 /** Tauri's native confirm dialog. Used everywhere the close-tab UI
  *  asks the user to confirm — `window.confirm()` is a silent no-op
@@ -105,7 +107,15 @@ export function useSessionTabActions({
       });
   }, [workspaceId, setSessionsForWorkspace, markSessionsLoaded]);
 
-  const handleCreate = async () => {
+  /**
+   * Create a chat tab and select it. `model` (from the "+" menu's "New chat
+   * with" rows) is applied before the tab is added, the same order
+   * `preparePinnedPromptTarget` uses: `applySelectedModel` persists
+   * `model:` / `model_provider:` so the composer's mount-load reads the
+   * choice back instead of the defaults. Without a model the session keeps
+   * its configured defaults, exactly like the plain "+" always did.
+   */
+  const handleCreate = async (model?: NewChatModelChoice | null) => {
     // Drive `setCreating` from inside the gated callback so it only fires
     // for the call that actually acquires the gate. If a second click
     // somehow slipped past the synchronous `isPending()` check, gate.run
@@ -116,7 +126,17 @@ export function useSessionTabActions({
       const session = await gateRef.current.run(async () => {
         setCreating(true);
         try {
-          return await createChatSession(workspaceId);
+          const created = await createChatSession(workspaceId);
+          if (model) {
+            // Best-effort: the row is committed, so a failed model write
+            // leaves the tab on its default model rather than orphaning it.
+            try {
+              await applySelectedModel(created.id, model.model, model.provider);
+            } catch (err) {
+              console.error("[SessionTabs] Failed to apply the chosen model:", err);
+            }
+          }
+          return created;
         } finally {
           setCreating(false);
         }

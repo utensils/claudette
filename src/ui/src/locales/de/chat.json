@@ -303,5 +303,51 @@
   "agents_stopped": "{{count}} gestoppt",
   "agents_queued": "{{count}} wartend",
   "task_progress_count": "{{completed}}/{{total}} Aufgaben",
-  "tab_rename_failed": "Umbenennen fehlgeschlagen: {{error}}"
+  "tab_rename_failed": "Umbenennen fehlgeschlagen: {{error}}",
+
+  "header_totals_chats_one": "{{count}} Chat",
+  "header_totals_chats_other": "{{count}} Chats",
+  "header_totals_tokens": "{{tokens}} tok",
+
+  "new_chat_menu_aria": "Neuer Chat",
+  "new_chat_filter_placeholder": "Agenten, Prompts und Öffner filtern…",
+  "new_chat_filter_aria": "Menü „Neuer Chat“ filtern",
+  "new_chat_open_group": "Öffnen",
+  "new_chat_open_terminal": "Terminal",
+  "new_chat_open_file": "Datei",
+  "new_chat_open_editor": "{{app}}",
+  "new_chat_with": "Neuer Chat mit",
+  "new_chat_default_agent": "Standard-Agent",
+  "new_chat_default_suffix": "Standard",
+  "new_chat_from_pinned": "Mit einem angehefteten Prompt beginnen",
+  "new_chat_agent_settings": "Agenten-Einstellungen…",
+  "new_chat_no_matches": "Keine Treffer",
+
+  "tool_meta_lines_one": "{{count}} Zeile",
+  "tool_meta_lines_other": "{{count}} Zeilen",
+
+  "pinned_prompts_group_aria": "Angeheftete Prompts",
+  "pinned_prompts_more_aria_one": "{{count}} weiterer angehefteter Prompt",
+  "pinned_prompts_more_aria_other": "{{count}} weitere angeheftete Prompts",
+
+  "composer_stop": "Stopp",
+  "composer_queue": "Einreihen",
+  "composer_queue_tooltip": "Nachricht einreihen, bis der Agent fertig ist",
+  "composer_context_chip": "{{percent}} % Kontext",
+
+  "rail_tab_agents": "Agenten",
+  "rail_processes_title": "Prozesse",
+  "rail_process_open": "Im Terminal öffnen",
+
+  "rail_changes_vs": "ggü. {{base}}",
+  "rail_changes_commit": "Committen…",
+  "rail_changes_commit_title": "Den Agenten in diesem Chat bitten, die Änderungen zu committen",
+  "rail_changes_commit_prompt": "Committe die aktuellen Änderungen mit einer klaren Commit-Nachricht.",
+  "rail_changes_review": "Diff prüfen",
+  "rail_changes_uncommitted": "Nicht committet",
+  "rail_changes_committed": "Auf diesem Branch committet",
+
+  "files_filter_placeholder": "Dateien filtern…",
+  "files_filter_aria": "Dateien nach Name oder Pfad filtern",
+  "files_filter_no_matches": "Keine passenden Dateien"
 }

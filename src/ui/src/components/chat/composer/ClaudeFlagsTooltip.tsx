@@ -1,6 +1,6 @@
 // Shows what flags the next turn will use, not historical argv.
 import { useId } from "react";
-import { Flag } from "lucide-react";
+import { Icon } from "../../ui";
 import { useTranslation } from "react-i18next";
 import type { ResolvedFlag } from "../../../stores/slices/workspaceClaudeFlagsSlice";
 import styles from "./ClaudeFlagsTooltip.module.css";
@@ -33,7 +33,7 @@ export function ClaudeFlagsTooltip({ resolved }: ClaudeFlagsTooltipProps) {
         aria-label={t("claude_flags_tooltip_aria_label")}
         aria-describedby={tooltipId}
       >
-        <Flag size={14} aria-hidden />
+        <Icon name="flag" size={14} aria-hidden />
       </button>
       <span id={tooltipId} className={styles.panel} role="tooltip">
         {resolved.length === 0 ? (

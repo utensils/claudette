@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LogIn, RefreshCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   AUTH_SETTINGS_FOCUS,
@@ -12,6 +11,7 @@ import { getClaudeAuthStatus, type ClaudeAuthStatus } from "../../services/tauri
 import i18n from "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";
 import styles from "../settings/Settings.module.css";
+import { Icon } from "../ui";
 
 type AuthStatusCheck =
   | { status: "checking" }
@@ -184,7 +184,7 @@ export function ClaudeCodeAuthSetting() {
       <div className={styles.settingControl}>
         {authState.status === "running" ? (
           <button className={styles.iconBtn} onClick={cancelAuthLogin}>
-            <X size={12} /> {t("auth_cancel")}
+            <Icon name="close" size={14} /> {t("auth_cancel")}
           </button>
         ) : (
           <div className={styles.inlineControl}>
@@ -195,7 +195,7 @@ export function ClaudeCodeAuthSetting() {
               title={t("auth_refresh_status")}
               aria-label={t("auth_refresh_status")}
             >
-              <RefreshCw size={12} />
+              <Icon name="refresh" size={14} />
             </button>
             <button
               className={styles.iconBtn}
@@ -203,7 +203,7 @@ export function ClaudeCodeAuthSetting() {
                 void startAuthLogin();
               }}
             >
-              <LogIn size={12} />{" "}
+              <Icon name="sign-in" size={14} />{" "}
               {statusCheck.status === "ready" && statusCheck.value.state === "signed_in"
                 ? t("auth_reauthenticate")
                 : t("auth_sign_in")}

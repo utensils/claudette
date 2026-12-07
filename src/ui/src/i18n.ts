@@ -42,6 +42,13 @@ import chatFr from "./locales/fr/chat.json";
 import modalsFr from "./locales/fr/modals.json";
 import sidebarFr from "./locales/fr/sidebar.json";
 import schedulerFr from "./locales/fr/scheduler.json";
+import dashboardEn from "./locales/en/dashboard.json";
+import dashboardEs from "./locales/es/dashboard.json";
+import dashboardPtBr from "./locales/pt-BR/dashboard.json";
+import dashboardJa from "./locales/ja/dashboard.json";
+import dashboardZhCn from "./locales/zh-CN/dashboard.json";
+import dashboardDe from "./locales/de/dashboard.json";
+import dashboardFr from "./locales/fr/dashboard.json";
 
 export const SUPPORTED_LANGUAGES = ["en", "es", "pt-BR", "ja", "zh-CN", "de", "fr"] as const;
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
@@ -54,7 +61,7 @@ void i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
   initAsync: false,
-  ns: ["common", "settings", "chat", "modals", "sidebar", "scheduler"],
+  ns: ["common", "settings", "chat", "modals", "sidebar", "scheduler", "dashboard"],
   defaultNS: "common",
   resources: {
     en: {
@@ -64,6 +71,7 @@ void i18n.use(initReactI18next).init({
       modals: modalsEn,
       sidebar: sidebarEn,
       scheduler: schedulerEn,
+      dashboard: dashboardEn,
     },
     es: {
       common: commonEs,
@@ -72,6 +80,7 @@ void i18n.use(initReactI18next).init({
       modals: modalsEs,
       sidebar: sidebarEs,
       scheduler: schedulerEs,
+      dashboard: dashboardEs,
     },
     "pt-BR": {
       common: commonPtBr,
@@ -80,6 +89,7 @@ void i18n.use(initReactI18next).init({
       modals: modalsPtBr,
       sidebar: sidebarPtBr,
       scheduler: schedulerPtBr,
+      dashboard: dashboardPtBr,
     },
     ja: {
       common: commonJa,
@@ -88,6 +98,7 @@ void i18n.use(initReactI18next).init({
       modals: modalsJa,
       sidebar: sidebarJa,
       scheduler: schedulerJa,
+      dashboard: dashboardJa,
     },
     "zh-CN": {
       common: commonZhCn,
@@ -96,6 +107,7 @@ void i18n.use(initReactI18next).init({
       modals: modalsZhCn,
       sidebar: sidebarZhCn,
       scheduler: schedulerZhCn,
+      dashboard: dashboardZhCn,
     },
     de: {
       common: commonDe,
@@ -104,6 +116,7 @@ void i18n.use(initReactI18next).init({
       modals: modalsDe,
       sidebar: sidebarDe,
       scheduler: schedulerDe,
+      dashboard: dashboardDe,
     },
     fr: {
       common: commonFr,
@@ -112,6 +125,7 @@ void i18n.use(initReactI18next).init({
       modals: modalsFr,
       sidebar: sidebarFr,
       scheduler: schedulerFr,
+      dashboard: dashboardFr,
     },
   },
   interpolation: {

@@ -16,12 +16,12 @@
   padding-top: 38px;
 }
 
+/* Sentence-case caption, not a tracked uppercase label. */
 .title {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  color: var(--text-dim);
-  letter-spacing: 0.08em;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-caption-weight);
+  color: var(--text-muted);
 }
 
 .headerActions {
@@ -72,24 +72,6 @@
   color: var(--text-muted);
 }
 
-.filterMenu {
-  position: absolute;
-  top: 100%;
-  left: 8px;
-  right: 8px;
-  margin-top: 4px;
-  background: var(--chat-input-bg);
-  border: 1px solid var(--divider);
-  border-radius: 8px;
-  box-shadow: var(--shadow-md);
-  z-index: 100;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  overflow: hidden;
-}
-
 .filterRow {
   display: flex;
   align-items: center;
@@ -98,54 +80,25 @@
   color: var(--text-primary);
 }
 
-.filterLabel {
-  color: var(--text-muted);
-  flex-shrink: 0;
-  min-width: 70px;
+.filterSwitchRow {
+  justify-content: space-between;
 }
 
-.filterSelect {
+.filterSwitchLabel {
   flex: 1;
   min-width: 0;
-  background-color: var(--input-bg, var(--hover-bg));
   color: var(--text-primary);
-  border: 1px solid var(--divider);
-  border-radius: 4px;
-  padding: 4px 22px 4px 8px;
-  font-size: 13px;
   cursor: pointer;
-  outline: none;
-  transition: border-color var(--transition-fast);
-  background-position:
-    calc(100% - 10px) 50%,
-    calc(100% - 6px) 50%;
-}
-
-.filterSelect:hover,
-.filterSelect:focus {
-  border-color: var(--accent-primary);
-}
-
-.filterCheckboxRow {
-  gap: 8px;
-  cursor: pointer;
-}
-
-.filterCheckboxRow input[type="checkbox"] {
-  cursor: pointer;
-  accent-color: var(--accent-primary);
-  margin: 0;
-}
-
-.filterCheckboxRow .filterLabel {
-  min-width: 0;
 }
 
 .statusGroupCount {
   margin-left: 6px;
-  font-size: 11px;
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  font-weight: var(--type-meta-weight);
+  font-variant-numeric: tabular-nums;
   color: var(--text-dim);
-  font-weight: 500;
 }
 
 .list {
@@ -193,10 +146,9 @@
 
 .dropIndicator {
   height: 2px;
-  background: var(--accent-primary);
+  background: var(--focus-ring);
   border-radius: 1px;
   margin: 2px 8px;
-  box-shadow: 0 0 4px rgba(var(--accent-primary-rgb), 0.4);
 }
 
 .repoHeader {
@@ -229,7 +181,7 @@
 }
 
 .chevron {
-  font-size: 10px;
+  font-size: var(--type-micro-size);
   color: var(--text-dim);
   width: 14px;
   height: 14px;
@@ -258,14 +210,15 @@
 }
 
 .chevron:focus-visible {
-  outline: none;
-  border-color: var(--accent-primary);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .repoName {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
   font-weight: 600;
   display: flex;
   align-items: center;
@@ -310,8 +263,14 @@
 }
 
 .iconBtn:hover {
-  color: var(--accent-primary);
-  background: var(--accent-bg);
+  color: var(--text-primary);
+  background: var(--hover-bg);
+}
+
+.iconBtn:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .iconBtnDanger {
@@ -336,14 +295,15 @@
   flex-shrink: 0;
 }
 
-/* Running count badge next to repo name */
+/* Running count next to a group name: dim mono, never coral. The rows
+   themselves carry the running pulse. */
 .runningBadge {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--accent-primary);
-  background: var(--accent-bg);
-  padding: 0 5px;
-  border-radius: 8px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  font-weight: var(--type-meta-weight);
+  color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
 
@@ -357,12 +317,14 @@
   align-items: center;
   gap: 3px;
   flex-shrink: 0;
-  font-size: 10px;
-  font-weight: 500;
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  font-weight: var(--type-micro-weight);
   color: var(--text-dim);
   background: var(--hover-bg);
   padding: 1px 5px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -377,11 +339,11 @@
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 11px;
-  font-family: inherit;
-  color: var(--accent-primary);
-  background: var(--accent-bg-strong);
-  border: 1px solid rgba(var(--accent-primary-rgb), 0.25);
+  font-size: var(--type-micro-size);
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+  background: var(--surface-overlay);
+  border: 1px solid var(--border-subtle);
   padding: 2px 6px;
   border-radius: 4px;
   pointer-events: none;
@@ -394,14 +356,17 @@
   transition: opacity 0.5s ease;
 }
 
-/* Workspace items */
+/* Workspace items: 44px rows (name + branch). min-height, not height,
+   because the running-commands list and rename input live inside. */
 .wsItem {
   display: flex;
   align-items: center;
-  padding: 6px 8px 6px 28px;
-  border-radius: 6px;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 4px 8px 4px 24px;
+  border-radius: var(--radius-md);
   cursor: pointer;
-  gap: 8px;
+  gap: 10px;
   position: relative;
   transition: background var(--transition-fast);
   user-select: none;
@@ -412,27 +377,16 @@
   background: var(--hover-bg);
 }
 
-.wsSelected {
+/* Selection is the wash alone; no coral bar on the left. */
+.wsSelected,
+.wsSelected:hover {
   background: var(--selected-bg);
-}
-
-.wsSelected::before {
-  content: "";
-  position: absolute;
-  left: 12px;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--accent-primary);
 }
 
 /* Workspace drag-reorder visuals. Mirrors the repo-group reorder + the
  * terminal/workspace tab reorder: a translucent dragged item, an accent
  * bar drawn at the top/bottom edge of the hover target showing where the
- * dropped workspace will land. Pseudo-elements are safe here — wsItem only
- * uses ::before for the selection bar (left edge), so top/bottom indicators
- * don't conflict. */
+ * dropped workspace will land. */
 .wsDragging {
   opacity: 0.4;
   cursor: grabbing;
@@ -445,7 +399,7 @@
   left: 8px;
   right: 8px;
   height: 2px;
-  background: var(--accent-primary);
+  background: var(--focus-ring);
   border-radius: 1px;
   pointer-events: none;
 }
@@ -472,33 +426,6 @@
   margin: 0 4px;
 }
 
-.statusSpinner {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  color: var(--accent-primary);
-  flex-shrink: 0;
-  filter: drop-shadow(0 0 3px rgba(var(--accent-primary-rgb), 0.4));
-}
-
-.statusSpinnerRing {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  background: conic-gradient(currentColor 225deg, transparent 225deg);
-  mask: radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 2px));
-  -webkit-mask: radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 2px));
-  animation: spin 0.8s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .statusSpinnerRing {
-    animation: none;
-  }
-}
-
 .statusIcon {
   display: flex;
   align-items: center;
@@ -523,7 +450,7 @@
   justify-content: center;
   width: 14px;
   flex-shrink: 0;
-  color: var(--accent-primary);
+  color: var(--text-muted);
 }
 
 .wsInfo {
@@ -534,7 +461,10 @@
 }
 
 .wsName {
-  font-size: 13px;
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -548,7 +478,7 @@
   font-family: inherit;
   background: var(--chat-input-bg);
   color: var(--text-primary);
-  border: 1px solid var(--accent-primary);
+  border: 1px solid var(--focus-ring);
   border-radius: 4px;
   padding: 0 4px;
   outline: none;
@@ -556,56 +486,32 @@
   box-sizing: border-box;
 }
 
-.badgeDone,
-.badgePlan,
-.badgeAsk {
-  width: 14px;
-  flex-shrink: 0;
-  display: inline-flex;
-  justify-content: center;
-  animation: pulse-badge 2s ease-in-out infinite;
-}
-
-.badgeDone {
-  color: var(--badge-done);
-}
-
-.badgePlan {
-  color: var(--badge-plan);
-}
-
-.badgeAsk {
-  color: var(--badge-ask);
-}
-
-@keyframes pulse-badge {
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.4;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .badgeDone,
-  .badgePlan,
-  .badgeAsk {
-    animation: none;
-  }
-}
-
+/* Attention rows (question, plan, unread completion) lift the name a
+   weight; the AgentStatus glyph carries the state itself. */
 .wsUnread .wsName {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .wsBranch {
-  font-size: 11px;
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  font-weight: var(--type-meta-weight);
   color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-mono);
+}
+
+/* A sleeping workspace runs nothing: quieter name and branch, like idle
+   but a step further down the text ladder. Selection still wins. */
+.wsSleeping:not(.wsSelected) .wsName {
+  color: var(--text-muted);
+  font-weight: var(--type-body-weight);
+}
+
+.wsSleeping:not(.wsSelected) .wsBranch {
+  color: var(--text-faint);
 }
 
 /* Running-commands summary row. Collapsed by default — clicking expands the
@@ -687,29 +593,19 @@
 }
 
 .runningIcon {
-  color: var(--status-running);
-  animation: spin 2s linear infinite;
+  color: var(--text-muted);
   flex-shrink: 0;
   display: block;
 }
 
-/* Wrapper for the Cog icon — without this, the inline span's baseline
+/* Wrapper for the terminal glyph — without this, the inline span's baseline
    centers the SVG to the text baseline rather than its midline, so the
-   gear floats above the command text. */
+   glyph floats above the command text. */
 .iconWrap {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
   line-height: 1;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .successIcon {
@@ -767,9 +663,9 @@
 }
 
 .emptyStateAction:hover {
-  color: var(--accent-primary);
-  background: var(--accent-bg);
-  border-color: rgba(var(--accent-primary-rgb), 0.25);
+  color: var(--text-primary);
+  background: var(--hover-bg);
+  border-color: var(--text-faint);
 }
 
 .footer {
@@ -793,8 +689,8 @@
 }
 
 .footerBtn:hover {
-  color: var(--accent-primary);
-  background: var(--accent-bg);
+  color: var(--text-primary);
+  background: var(--hover-bg);
 }
 
 /* Remote / shared sections */
@@ -813,9 +709,10 @@
 }
 
 .sectionLabel {
-  font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-caption-weight);
+  color: var(--text-muted);
 }
 
 .smallBtn {

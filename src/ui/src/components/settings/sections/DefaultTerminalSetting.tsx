@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import { useSettingsOverlay } from "../../../hooks/useSettingsOverlay";
@@ -10,6 +9,7 @@ import {
 import { AppIcon } from "../../chat/WorkspaceActions";
 import type { DetectedApp } from "../../../types/apps";
 import styles from "../Settings.module.css";
+import { Icon } from "../../ui";
 
 const DEFAULT_TERMINAL_APP_SETTING_KEY = "default_terminal_app_id";
 
@@ -92,7 +92,7 @@ export function DefaultTerminalSetting() {
     <>
       {error && <div className={styles.error}>{error}</div>}
 
-      <div className={styles.settingRow}>
+      <div className={styles.settingRow} data-setting-id="default-terminal">
         <div className={styles.settingInfo}>
           <div className={styles.settingLabel}>
             {t("workspace_apps_default_terminal")}
@@ -116,11 +116,11 @@ export function DefaultTerminalSetting() {
                 <AppIcon app={selectedTerminal} />
               ) : (
                 <span className={styles.appPickerAutoIcon} aria-hidden="true">
-                  <Terminal size={14} strokeWidth={2.2} />
+                  <Icon name="terminal" size={14} />
                 </span>
               )}
               <span className={styles.appPickerLabel}>{selectedLabel}</span>
-              <ChevronDown size={13} aria-hidden="true" />
+              <Icon name="chevron-down" size={14} aria-hidden="true" />
             </button>
 
             {open && (
@@ -141,7 +141,7 @@ export function DefaultTerminalSetting() {
                   onClick={() => void chooseTerminal(null)}
                 >
                   <span className={styles.appPickerAutoIcon} aria-hidden="true">
-                    <Terminal size={14} strokeWidth={2.2} />
+                    <Icon name="terminal" size={14} />
                   </span>
                   <span className={styles.appPickerOptionText}>
                     <span className={styles.appPickerOptionLabel}>
@@ -151,7 +151,7 @@ export function DefaultTerminalSetting() {
                       {t("workspace_apps_terminal_auto_desc")}
                     </span>
                   </span>
-                  {effectiveDefaultTerminalAppId === null && <Check size={14} />}
+                  {effectiveDefaultTerminalAppId === null && <Icon name="check" size={14} />}
                 </button>
 
                 {terminalApps.map((app) => (
@@ -173,7 +173,7 @@ export function DefaultTerminalSetting() {
                         {app.name}
                       </span>
                     </span>
-                    {effectiveDefaultTerminalAppId === app.id && <Check size={14} />}
+                    {effectiveDefaultTerminalAppId === app.id && <Icon name="check" size={14} />}
                   </button>
                 ))}
 

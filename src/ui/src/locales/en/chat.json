@@ -543,5 +543,51 @@
   "task_state_stopped": "stopped",
 
   "mermaid_failed": "Mermaid diagram failed to render",
-  "mermaid_rendering": "Rendering diagram…"
+  "mermaid_rendering": "Rendering diagram…",
+
+  "header_totals_chats_one": "{{count}} chat",
+  "header_totals_chats_other": "{{count}} chats",
+  "header_totals_tokens": "{{tokens}} tok",
+
+  "new_chat_menu_aria": "New chat",
+  "new_chat_filter_placeholder": "Filter agents, prompts and openers…",
+  "new_chat_filter_aria": "Filter the new chat menu",
+  "new_chat_open_group": "Open",
+  "new_chat_open_terminal": "Terminal",
+  "new_chat_open_file": "File",
+  "new_chat_open_editor": "{{app}}",
+  "new_chat_with": "New chat with",
+  "new_chat_default_agent": "Default agent",
+  "new_chat_default_suffix": "default",
+  "new_chat_from_pinned": "Start from a pinned prompt",
+  "new_chat_agent_settings": "Agent settings…",
+  "new_chat_no_matches": "Nothing matches",
+
+  "tool_meta_lines_one": "{{count}} line",
+  "tool_meta_lines_other": "{{count}} lines",
+
+  "pinned_prompts_group_aria": "Pinned prompts",
+  "pinned_prompts_more_aria_one": "{{count}} more pinned prompt",
+  "pinned_prompts_more_aria_other": "{{count}} more pinned prompts",
+
+  "composer_stop": "Stop",
+  "composer_queue": "Queue",
+  "composer_queue_tooltip": "Queue this message for when the agent finishes",
+  "composer_context_chip": "{{percent}}% context",
+
+  "rail_tab_agents": "Agents",
+  "rail_processes_title": "Processes",
+  "rail_process_open": "Open in the terminal",
+
+  "rail_changes_vs": "vs {{base}}",
+  "rail_changes_commit": "Commit…",
+  "rail_changes_commit_title": "Ask the agent in this chat to commit the changes",
+  "rail_changes_commit_prompt": "Commit the current changes with a clear commit message.",
+  "rail_changes_review": "Review diff",
+  "rail_changes_uncommitted": "Uncommitted",
+  "rail_changes_committed": "Committed on this branch",
+
+  "files_filter_placeholder": "Filter files…",
+  "files_filter_aria": "Filter files by name or path",
+  "files_filter_no_matches": "No matching files"
 }

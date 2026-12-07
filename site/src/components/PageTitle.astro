@@ -1,0 +1,29 @@
+---
+/*
+ * Override of Starlight's `PageTitle` (configured via `components.PageTitle`).
+ * Adds a breadcrumb above the h1 ("Docs > <sidebar group>") on docs pages.
+ * Splash pages (the homepage) keep the stock title, which homepage.css hides.
+ */
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+
+type Entry = { type: 'link'; isCurrent: boolean } | { type: 'group'; label: string; entries: Entry[] };
+const { sidebar, entry } = Astro.locals.starlightRoute;
+const hasCurrent = (e: Entry): boolean =>
+  e.type === 'link' ? e.isCurrent : e.entries.some(hasCurrent);
+const group = (sidebar as Entry[]).find((e) => e.type === 'group' && hasCurrent(e)) as
+  | { label: string }
+  | undefined;
+const showCrumb = entry.data.template !== 'splash' && group;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+---
+
+{
+  showCrumb && (
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href={`${base}getting-started/installation/`}>Docs</a>
+      <span aria-hidden="true">›</span>
+      <span>{group!.label}</span>
+    </nav>
+  )
+}
+<Default />

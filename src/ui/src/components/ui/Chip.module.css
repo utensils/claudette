@@ -1,0 +1,77 @@
+/* Shared by ToggleChip (pill) and FilterChip (tag). */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-caption-weight);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.chip:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Pill radius is reserved for toolbar toggles. */
+.pill { border-radius: var(--radius-pill); }
+.tag  { border-radius: var(--radius-xs); }
+
+.on,
+.on:hover:not(:disabled) {
+  /* Selected is neutral, not coral: coral is reserved for running state and
+   * the primary action. A text-primary wash reads as selected in any theme. */
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  border-color: transparent;
+  color: var(--text-primary);
+}
+
+.icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+}
+
+.value {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  font-weight: var(--type-meta-weight);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.on .value {
+  color: inherit;
+}
+
+.group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}

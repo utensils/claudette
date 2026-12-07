@@ -9,8 +9,8 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  font-size: var(--body-size);
+  padding: 3px 8px;
+  font-size: var(--type-body-size);
   font-family: var(--font-sans);
   color: var(--text-muted);
   cursor: pointer;
@@ -37,7 +37,7 @@
 }
 
 .row:focus-visible {
-  outline: 2px solid var(--accent-primary);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -46,9 +46,11 @@
   color: var(--text-primary);
 }
 
+/* The open file: selected wash plus a neutral edge (coral is reserved
+ * for running state and the primary action). */
 .rowActive {
   background: var(--selected-bg);
-  box-shadow: inset 2px 0 0 var(--accent-primary);
+  box-shadow: inset 2px 0 0 var(--text-muted);
   color: var(--text-primary);
 }
 
@@ -57,14 +59,31 @@
   text-decoration-color: var(--diff-removed-text);
 }
 
-/* When set, --row-status-color comes from inline style on the row and
- * carries the change-status tint (yellow=Modified, green=Added,
- * red=Deleted, blue=Renamed). It governs filename, folder name, folder
- * icon, and the status badge so a row reads as a single colored unit. */
-.rowStatusTinted .name,
-.rowStatusTinted .icon,
+/* --row-status-color carries the change-status tint (amber=Modified,
+ * green=Added, red=Deleted, blue=Renamed). Only the A / M / D / R mark and
+ * the folder count take it: the name and glyph stay neutral so the mark is
+ * what makes a changed file stand out. */
 .rowStatusTinted .status {
   color: var(--row-status-color);
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.row:hover .icon,
+.row:hover .chevron,
+.rowSelected .icon,
+.rowSelected .chevron,
+.rowActive .icon,
+.rowActive .chevron {
+  color: var(--text-primary);
 }
 
 .chevron {
@@ -82,13 +101,6 @@
 .rowActive .icon,
 .rowActive .chevron {
   color: var(--text-muted);
-}
-
-/* When a tinted row is also selected, the previous `.rowSelected .icon`
- * rule wins by source order (same specificity), which would blank the
- * status tint. Re-assert the tint with a higher-specificity selector. */
-.rowSelected.rowStatusTinted .icon {
-  color: var(--row-status-color);
 }
 
 .name {
@@ -114,12 +126,13 @@
   border-color: var(--status-stopped);
 }
 
+/* A / M / D / R / U marker at the row end, in the row's status tint. */
 .status {
   width: 14px;
   flex-shrink: 0;
   text-align: center;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--type-micro-size);
+  font-weight: 600;
   font-family: var(--font-mono);
 }
 
@@ -132,17 +145,18 @@
   padding: 0 5px;
   flex-shrink: 0;
   border: 1px solid
-    color-mix(in srgb, var(--row-status-color, var(--tool-task)) 30%, transparent);
+    color-mix(in srgb, var(--row-status-color, var(--accent-warning)) 30%, transparent);
   border-radius: var(--radius-pill);
   background: color-mix(
     in srgb,
-    var(--row-status-color, var(--tool-task)) 12%,
+    var(--row-status-color, var(--accent-warning)) 12%,
     transparent
   );
-  color: var(--row-status-color, var(--tool-task));
+  color: var(--row-status-color, var(--accent-warning));
   font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--type-micro-size);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 14px;
 }
 

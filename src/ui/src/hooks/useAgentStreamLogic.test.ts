@@ -5,6 +5,7 @@ import {
   extractAssistantMessageParts,
   firstApprovalDetailString,
   initialToolInputJson,
+  isSubagentTranscriptEvent,
   type CommandLineApplyDeps,
 } from "./useAgentStreamLogic";
 
@@ -73,6 +74,56 @@ describe("applyCommandLineEvent", () => {
     expect(handled).toBe(true);
     expect(update).not.toHaveBeenCalled();
     expect(persist).not.toHaveBeenCalled();
+  });
+});
+
+describe("isSubagentTranscriptEvent", () => {
+  const message = { content: [{ type: "text" as const, text: "report" }] };
+  const delta = {
+    type: "content_block_delta" as const,
+    index: 0,
+    delta: { type: "text_delta" as const, text: "x" },
+  };
+
+  it("matches sub-agent assistant messages and partials", () => {
+    expect(
+      isSubagentTranscriptEvent({
+        type: "assistant",
+        message,
+        parent_tool_use_id: "toolu_x",
+      }),
+    ).toBe(true);
+    expect(
+      isSubagentTranscriptEvent({
+        type: "stream_event",
+        event: delta,
+        parent_tool_use_id: "toolu_x",
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps main-session events", () => {
+    expect(isSubagentTranscriptEvent({ type: "assistant", message })).toBe(false);
+    expect(
+      isSubagentTranscriptEvent({
+        type: "assistant",
+        message,
+        parent_tool_use_id: null,
+      }),
+    ).toBe(false);
+    expect(isSubagentTranscriptEvent({ type: "stream_event", event: delta })).toBe(
+      false,
+    );
+  });
+
+  it("does not match user tool results", () => {
+    expect(
+      isSubagentTranscriptEvent({
+        type: "user",
+        message: { content: "hi" },
+        parent_tool_use_id: "toolu_x",
+      }),
+    ).toBe(false);
   });
 });
 

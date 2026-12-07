@@ -1,9 +1,10 @@
 import { useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Plug2 } from "lucide-react";
+import { Icon } from "../ui";
 import type { CompletedTurn, ToolActivity } from "../../stores/useAppStore";
 import type { TaskTrackerResult } from "../../hooks/useTaskTracker";
 import styles from "./ChatPanel.module.css";
+import groupStyles from "./ToolCallGroup.module.css";
 import { TurnFooter } from "./TurnFooter";
 import { TaskProgressBar } from "./TaskProgressBar";
 import { activityMatchesSearch } from "./agentToolCallRendering";
@@ -217,6 +218,7 @@ export function TurnSummary({
         worktreePath={worktreePath}
         inline={inline}
         mcp={mcp}
+        status={inline ? undefined : "done"}
       />
     );
   });
@@ -251,21 +253,21 @@ export function TurnSummary({
       ) : inline ? (
         <div className={styles.inlineTurnActivities}>{renderedActivities}</div>
       ) : (
-        <div className={styles.turnSummary}>
+        <div className={groupStyles.turnSummary} data-tool-group>
           <DisclosureHeader
-            className={styles.turnHeader}
+            className={groupStyles.turnHeader}
             expanded={isExpanded}
             onToggle={onToggle}
             ariaControls={activitiesId}
           >
             {mcp && (
-              <Plug2
-                size={13}
+              <Icon name="connector"
+                size={14}
                 aria-hidden="true"
                 className={styles.mcpGroupIcon}
               />
             )}
-            <span className={styles.turnLabel}>
+            <span className={groupStyles.turnLabel}>
               {label != null ? (
                 renderTurnLabel(label)
               ) : (
@@ -281,7 +283,7 @@ export function TurnSummary({
             ) : null}
           </DisclosureHeader>
           {isExpanded && (
-            <div id={activitiesId} className={styles.turnActivities}>
+            <div id={activitiesId} className={groupStyles.turnActivities}>
               {renderedActivities}
             </div>
           )}

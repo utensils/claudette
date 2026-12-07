@@ -40,13 +40,13 @@ You can configure branch naming behavior in [Settings > Git](/claudette/features
 
 ## Branch Cleanup
 
-When archiving a workspace, Claudette can optionally delete the local branch. This setting (`Settings > Git > Auto-delete branch on archive`) only deletes branches that contain only checkpoint commits — if you've made manual commits on the branch, it will be preserved.
+When archiving a workspace, Claudette can also delete its local branch (**Settings › Git › Delete branch on archive**). With this on, archiving can't be undone: the branch is deleted even if it has commits that aren't merged anywhere, and the workspace is removed rather than kept as archived, so there is nothing to restore. The sidebar menu says so: **Archive** becomes **Archive and delete branch**, shown in red.
 
 ## Bulk Cleanup of Archived Workspaces
 
 Archived workspaces still occupy disk space in the database (chat history, terminal tab state, SCM cache). To purge them in batches:
 
-- **Project dashboard** → the **ARCHIVED** section header has a `Clean up…` button. Opens the modal scoped to the current repository.
+- **Project dashboard** → the **Archived** section header has a `Clean up…` button. Opens the modal scoped to the current repository.
 - **Settings → Storage** → lists every local repository with its archived count and a per-row `Clean up…` button, plus a top-level **Clean up all (N)** button next to the section header that runs cleanup across **every** local repository in a single pass.
 - **Per-repo Settings** → the **Workspace cleanup** field at the bottom of the per-repo settings page opens the same modal.
 

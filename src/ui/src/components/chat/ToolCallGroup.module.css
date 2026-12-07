@@ -1,0 +1,86 @@
+/* Grouped tool-call block in the transcript: one raised surface with a
+ * disclosure header and one row per call, separated by hairlines. Shared
+ * by the live group (ToolActivitiesSection), the completed-turn group
+ * (TurnSummary) and the agent groups (AgentActivityGroups). Moved here
+ * from ChatPanel.module.css. */
+
+.turnSummary {
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--edge-highlight);
+  margin: 4px 0;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.turnHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: transparent;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  transition: background var(--transition-fast);
+}
+
+.turnHeader[role="button"] {
+  cursor: pointer;
+}
+
+.turnSummary:hover > .turnHeader {
+  background: var(--hover-bg-subtle);
+}
+
+.turnLabel {
+  color: var(--text-muted);
+  font-weight: 500;
+  font-size: var(--type-caption-size);
+}
+
+.turnActivities {
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+}
+
+/* One row per call, flat inside the block (no card-in-card). Two-class
+ * selectors so they win over ChatPanel's boxed `.toolActivity` default. */
+.turnActivities > * + * {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.turnActivities > .row {
+  border: none;
+  border-radius: 0;
+}
+
+.turnActivities > .row + .row {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.row > .rowHeader {
+  align-items: center;
+  padding: 5px 10px;
+  cursor: default;
+}
+
+/* Right-aligned meta (line count) and status glyph on each row. */
+.rowEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding-left: 8px;
+  flex-shrink: 0;
+}
+
+.rowMeta {
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  white-space: nowrap;
+}

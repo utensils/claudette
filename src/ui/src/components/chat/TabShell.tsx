@@ -4,7 +4,7 @@ import type {
   PointerEvent as ReactPointerEvent,
   ReactNode,
 } from "react";
-import { X } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import { tooltipWithHotkey } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
@@ -154,7 +154,7 @@ export function TabShell({
         data-tooltip-placement="bottom"
         aria-label={closeLabel}
       >
-        <X size={12} />
+        <Icon name="close" size={14} />
       </button>
     </div>
   );

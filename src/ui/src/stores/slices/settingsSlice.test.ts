@@ -25,6 +25,7 @@ describe("settingsSlice alternative backend gates", () => {
       alternativeBackendsAvailable: true,
       alternativeBackendsEnabled: false,
       codexEnabled: false,
+      antigravityEnabled: false,
     });
   });
 
@@ -43,6 +44,18 @@ describe("settingsSlice alternative backend gates", () => {
     useAppStore.getState().setCodexEnabled(true);
     expect(useAppStore.getState().alternativeBackendsEnabled).toBe(false);
     expect(useAppStore.getState().codexEnabled).toBe(false);
+  });
+
+  it("gates Antigravity on its own switch, independent of Agent providers", () => {
+    useAppStore.getState().setAntigravityEnabled(true);
+    expect(useAppStore.getState().antigravityEnabled).toBe(true);
+    expect(useAppStore.getState().alternativeBackendsEnabled).toBe(false);
+
+    useAppStore.getState().setAlternativeBackendsAvailable(false);
+    expect(useAppStore.getState().antigravityEnabled).toBe(false);
+
+    useAppStore.getState().setAntigravityEnabled(true);
+    expect(useAppStore.getState().antigravityEnabled).toBe(false);
   });
 
   it("preserves an enabled setting when availability stays true", () => {

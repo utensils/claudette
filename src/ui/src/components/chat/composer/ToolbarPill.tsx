@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { ToggleChip, Icon } from "../../ui";
 import styles from "./ToolbarPill.module.css";
 
 interface ToolbarPillProps {
@@ -14,11 +14,18 @@ interface ToolbarPillProps {
   onClick?: () => void;
   ariaPressed?: boolean;
   ariaExpanded?: boolean;
+  ariaHasPopup?: "menu" | "listbox" | "dialog";
   ariaLabel?: string;
   className?: string;
   children?: ReactNode;
 }
 
+/**
+ * Composer toolbar pill, rendered as the shared ToggleChip so the toolbar
+ * reads like every other chip. `active` drives the chip's on state;
+ * `aria-pressed` is only set when the caller passes `ariaPressed`, so a
+ * dropdown trigger (the model pill) isn't announced as a toggle.
+ */
 export function ToolbarPill({
   icon,
   label,
@@ -31,30 +38,32 @@ export function ToolbarPill({
   onClick,
   ariaPressed,
   ariaExpanded,
+  ariaHasPopup,
   ariaLabel,
   className,
   children,
 }: ToolbarPillProps) {
   return (
-    <button
-      type="button"
-      className={`${styles.pill} ${active ? styles.pillActive : ""} ${className ?? ""}`}
+    <ToggleChip
+      pressed={!!active}
+      icon={icon}
+      className={`${styles.pill} ${className ?? ""}`}
       onClick={onClick}
       disabled={disabled}
       data-tooltip={dataTooltip ?? title}
       data-tooltip-placement={dataTooltipPlacement}
       aria-pressed={ariaPressed}
       aria-expanded={ariaExpanded}
+      aria-haspopup={ariaHasPopup}
       aria-label={ariaLabel}
     >
-      {icon && <span className={styles.icon}>{icon}</span>}
       {label && <span className={styles.label}>{label}</span>}
       {children}
       {chevron && (
-        <span className={styles.chevron}>
-          <ChevronDown size={12} />
+        <span className={styles.chevron} aria-hidden="true">
+          <Icon name="chevron-down" size={14} />
         </span>
       )}
-    </button>
+    </ToggleChip>
   );
 }

@@ -1,15 +1,9 @@
-import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { getAccountUsage } from "../../services/tauri";
-import type { AccountUsageProvider, UsageSnapshot } from "../../types/usage";
+import type { AccountUsageProvider } from "../../types/usage";
 import { UsageBucketList } from "./UsageBucketList";
+import { useAccountUsage } from "./useUsageReadings";
 import { formatUsageTime } from "./formatUsageTime";
 import styles from "./UsagePanel.module.css";
-
-type FetchState =
-  | { status: "loading" }
-  | { status: "ready"; snapshot: UsageSnapshot | null }
-  | { status: "error"; error: string };
 
 /**
  * Account-level plan quotas for a CLI-backed provider (Codex,
@@ -25,27 +19,7 @@ export function AccountUsageCard({
   refreshToken?: number;
 }) {
   const { t } = useTranslation("settings");
-  const [state, setState] = useState<FetchState>({ status: "loading" });
-  // The first fetch honours the cache; later ones are explicit refreshes.
-  const mountedTokenRef = useRef(refreshToken);
-
-  useEffect(() => {
-    let cancelled = false;
-    const force = refreshToken !== mountedTokenRef.current;
-    setState((prev) =>
-      prev.status === "ready" ? prev : { status: "loading" },
-    );
-    getAccountUsage(provider, force)
-      .then((snapshot) => {
-        if (!cancelled) setState({ status: "ready", snapshot });
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setState({ status: "error", error: String(e) });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [provider, refreshToken]);
+  const state = useAccountUsage(provider, refreshToken);
 
   const name = t(`usage_provider_${provider}`);
   const snapshot = state.status === "ready" ? state.snapshot : null;

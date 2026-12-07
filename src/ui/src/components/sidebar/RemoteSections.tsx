@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Archive, X } from "lucide-react";
+import { AgentStatus, Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
-import { isAgentBusy } from "../../utils/agentStatus";
+import { agentStatusState } from "../../utils/agentStatusState";
 import { generateWorkspaceName, sendRemoteCommand } from "../../services/tauri";
 import type { RemoteConnectionInfo } from "../../types/remote";
 import type { Workspace } from "../../types/workspace";
@@ -22,6 +22,7 @@ import {
 } from "./remoteConnectionActions";
 import { stopReconnecting } from "../../hooks/useRemoteConnectionLifecycle";
 import styles from "./Sidebar.module.css";
+import rowStyles from "./WorkspaceRow.module.css";
 
 /** "Nearby" (unpaired mDNS servers) and saved remote connections. */
 export function RemoteSections() {
@@ -312,7 +313,7 @@ function RemoteConnectionGroup({
             onClick={onRemove}
             title={t("remote_remove")}
           >
-            <X size={12} />
+            <Icon name="close" size={14} />
           </button>
         )}
         {isReconnecting && !isConnecting ? (
@@ -392,19 +393,7 @@ function RemoteConnectionGroup({
                       });
                     }}
                   >
-                    {isAgentBusy(ws.agent_status) ? (
-                      <span className={styles.statusSpinner} aria-hidden="true">
-                        <span className={styles.statusSpinnerRing} />
-                      </span>
-                    ) : (
-                      <span
-                        className={`${styles.statusDot} ${
-                          ws.agent_status === "Stopped"
-                            ? styles.remoteStatusStopped
-                            : styles.remoteStatusIdle
-                        }`}
-                      />
-                    )}
+                    <RemoteWorkspaceStatus agentStatus={ws.agent_status} />
                     <div className={styles.wsInfo}>
                       <span className={styles.wsName}>{ws.name}</span>
                       <span className={styles.wsBranch}>{ws.branch_name}</span>
@@ -418,7 +407,7 @@ function RemoteConnectionGroup({
                         }}
                         title={t("archive_workspace")}
                       >
-                        <Archive size={12} />
+                        <Icon name="archive" size={14} />
                       </button>
                     </div>
                   </div>
@@ -445,5 +434,23 @@ function RemoteConnectionGroup({
         />
       )}
     </div>
+  );
+}
+
+/** A remote workspace's agent state, drawn with the same AgentStatus
+ *  glyph as local rows. */
+function RemoteWorkspaceStatus({ agentStatus }: { agentStatus: Workspace["agent_status"] }) {
+  const { t } = useTranslation("sidebar");
+  const state = agentStatusState({ agentStatus });
+  const label =
+    state === "running"
+      ? t("status_running")
+      : state === "stopped"
+        ? t("status_stopped")
+        : t("status_idle");
+  return (
+    <span className={rowStyles.glyph} title={label}>
+      <AgentStatus state={state} label={label} />
+    </span>
   );
 }

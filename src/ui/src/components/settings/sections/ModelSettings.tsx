@@ -25,8 +25,17 @@ import { resolveModelSelection } from "../../chat/modelRegistry";
 import { useModelRegistry } from "../../chat/useModelRegistry";
 import { useAppStore } from "../../../stores/useAppStore";
 import { formatBackendError } from "../backendSettingsErrors";
-import { planAlternativeBackendDisableCleanup } from "../alternativeBackendCleanup";
+import {
+  planAlternativeBackendDisableCleanup,
+  type AlternativeBackendCleanupPlan,
+} from "../alternativeBackendCleanup";
+import {
+  ANTIGRAVITY_BACKEND,
+  planAntigravityGateDisable,
+  visibleProviderBackends,
+} from "../backendGates";
 import { SearchableSelect } from "../SearchableSelect";
+import { normalizeDefaultsForModel } from "../defaultModelNormalization";
 import {
   LEGACY_CODEX_BACKEND,
   LEGACY_NATIVE_CODEX_BACKEND,
@@ -48,6 +57,8 @@ import {
 } from "../backendApiProtocol";
 import { backendModelRows, supportsModelCuration } from "../backendModelSelection";
 import { ClaudeCodeAuthSetting } from "../../auth/ClaudeCodeAuthSetting";
+import { SettingGroup, SettingRow, SettingToggle } from "../SettingRow";
+import { defaultBool, defaultOf, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
 
 const BACKEND_AUTO_DETECT_DISABLED_PREFIX = "agent_backend_auto_detect_disabled:";
@@ -62,17 +73,27 @@ function normalizeBackendId(backendId: string) {
     : backendId;
 }
 
-export function ModelSettings() {
+/**
+ * `defaults` is the "New chat defaults" page, `providers` is "Models and
+ * providers"; `all` (the original single page) renders both.
+ */
+export type ModelSettingsPart = "all" | "defaults" | "providers";
+
+export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {}) {
   const { t } = useTranslation("settings");
-  const [defaultModel, setDefaultModel] = useState("opus");
-  const [defaultBackend, setDefaultBackend] = useState("anthropic");
+  const [defaultModel, setDefaultModel] = useState(defaultOf("default_model"));
+  const [defaultBackend, setDefaultBackend] = useState(defaultOf("default_agent_backend"));
   const [defaultThinking, setDefaultThinking] = useState(false);
-  const [defaultPlanMode, setDefaultPlanMode] = useState(false);
-  const [defaultFastMode, setDefaultFastMode] = useState(false);
-  const [defaultChrome, setDefaultChrome] = useState(false);
-  const [teamAgentSessionTabs, setTeamAgentSessionTabs] = useState(true);
-  const [defaultEffort, setDefaultEffort] = useState("auto");
-  const [defaultShowThinking, setDefaultShowThinking] = useState(false);
+  const [defaultPlanMode, setDefaultPlanMode] = useState(defaultBool("default_plan_mode"));
+  const [defaultFastMode, setDefaultFastMode] = useState(defaultBool("default_fast_mode"));
+  const [defaultChrome, setDefaultChrome] = useState(defaultBool("default_chrome"));
+  const [teamAgentSessionTabs, setTeamAgentSessionTabs] = useState(
+    defaultBool("team_agent_session_tabs_enabled"),
+  );
+  const [defaultEffort, setDefaultEffort] = useState(defaultOf("default_effort"));
+  const [defaultShowThinking, setDefaultShowThinking] = useState(
+    defaultBool("default_show_thinking"),
+  );
   const [error, setError] = useState<string | null>(null);
   // Tolerant-loader diagnostics: non-fatal warnings emitted when stored
   // backend entries have a `kind` this build doesn't recognize — i.e. a
@@ -88,6 +109,8 @@ export function ModelSettings() {
   const setAlternativeBackendsEnabled = useAppStore((s) => s.setAlternativeBackendsEnabled);
   const codexEnabled = useAppStore((s) => s.codexEnabled);
   const setCodexEnabled = useAppStore((s) => s.setCodexEnabled);
+  const antigravityEnabled = useAppStore((s) => s.antigravityEnabled);
+  const setAntigravityEnabled = useAppStore((s) => s.setAntigravityEnabled);
   const agentBackends = useAppStore((s) => s.agentBackends);
   const setAgentBackends = useAppStore((s) => s.setAgentBackends);
   const setDefaultAgentBackendId = useAppStore((s) => s.setDefaultAgentBackendId);
@@ -158,12 +181,12 @@ export function ModelSettings() {
   const registry = useModelRegistry();
   const visibleBackends = useMemo(
     () =>
-      agentBackends.filter((backend) => {
-        if (backend.id === "anthropic" || backend.kind === "codex_subscription") return false;
-        if (backend.kind === "codex_native") return codexEnabled;
-        return alternativeBackendsEnabled;
+      visibleProviderBackends(agentBackends, {
+        alternativeBackendsEnabled,
+        codexEnabled,
+        antigravityEnabled,
       }),
-    [agentBackends, alternativeBackendsEnabled, codexEnabled],
+    [agentBackends, alternativeBackendsEnabled, codexEnabled, antigravityEnabled],
   );
   const anthropicBackend = useMemo(
     () => agentBackends.find((backend) => backend.id === "anthropic") ?? null,
@@ -183,25 +206,18 @@ export function ModelSettings() {
     setDefaultAgentBackendId(nextBackend);
     await saveSetting("default_model", model);
     await saveSetting("default_agent_backend", nextBackend);
-    // Normalize fast mode when model changes
-    if (defaultFastMode && !(match?.supportsFastMode ?? isFastSupported(model))) {
-      setDefaultFastMode(false);
-      await saveSetting("default_fast_mode", "false");
+    // Keep effort and fast mode valid for the new model.
+    const next = normalizeDefaultsForModel(model, match, {
+      effort: defaultEffort,
+      fastMode: defaultFastMode,
+    });
+    if (next.fastMode !== defaultFastMode) {
+      setDefaultFastMode(next.fastMode);
+      await saveSetting("default_fast_mode", String(next.fastMode));
     }
-    // Normalize effort when model changes
-    if (!(match?.supportsEffort ?? isEffortSupported(model))) {
-      setDefaultEffort("auto");
-      await saveSetting("default_effort", "auto");
-    } else {
-      const normalized = normalizeReasoningLevel(
-        defaultEffort,
-        model,
-        reasoningVariantForModel(match),
-      );
-      if (normalized !== defaultEffort) {
-        setDefaultEffort(normalized);
-        await saveSetting("default_effort", normalized);
-      }
+    if (next.effort !== defaultEffort) {
+      setDefaultEffort(next.effort);
+      await saveSetting("default_effort", next.effort);
     }
   };
 
@@ -253,7 +269,12 @@ export function ModelSettings() {
       selectedModels: store.selectedModel,
       selectedProviders: store.selectedModelProvider,
     });
+    await applyBackendResetPlan(plan);
+  };
 
+  // Move the default and the listed sessions back to Claude Code.
+  const applyBackendResetPlan = async (plan: AlternativeBackendCleanupPlan) => {
+    const store = useAppStore.getState();
     if (plan.resetDefault) {
       await setAppSetting("default_model", plan.defaultModel);
       await setAppSetting("default_agent_backend", plan.defaultBackend);
@@ -271,6 +292,20 @@ export function ModelSettings() {
       store.clearPlanApproval(sessionId);
       store.clearAgentApproval(sessionId);
     }
+  };
+
+  const resetAntigravitySelections = async () => {
+    const [defaultBackendSetting, sessionProviders] = await Promise.all([
+      getAppSetting("default_agent_backend"),
+      listAppSettingsWithPrefix("model_provider:"),
+    ]);
+    await applyBackendResetPlan(
+      planAntigravityGateDisable({
+        defaultBackend: defaultBackendSetting,
+        sessionProviders,
+        selectedProviders: useAppStore.getState().selectedModelProvider,
+      }),
+    );
   };
 
   const handleAlternativeBackendsToggle = async () => {
@@ -376,6 +411,34 @@ export function ModelSettings() {
     }
   };
 
+  // Mirrors `handleCodexToggle`: turning the switch off by hand records
+  // the auto-detect opt-out, so startup detection of `agy` won't turn it
+  // back on; turning it on clears the opt-out.
+  const handleAntigravityToggle = async () => {
+    if (!alternativeBackendsAvailable) return;
+    const next = !antigravityEnabled;
+    const previous = antigravityEnabled;
+    let persistedToggle = false;
+    setAntigravityEnabled(next);
+    try {
+      setError(null);
+      if (next) {
+        await setAppSetting("antigravity_enabled", "true");
+        await deleteAppSetting(autoDetectDisabledKey(ANTIGRAVITY_BACKEND));
+      } else {
+        // Opt-out first: if the second write fails, detection still can't
+        // turn the switch back on behind the user's back.
+        await setAppSetting(autoDetectDisabledKey(ANTIGRAVITY_BACKEND), "true");
+        await setAppSetting("antigravity_enabled", "false");
+      }
+      persistedToggle = true;
+      if (!next) await resetAntigravitySelections();
+    } catch (e) {
+      setAntigravityEnabled(persistedToggle ? next : previous);
+      setError(String(e));
+    }
+  };
+
   // Filter effort levels based on selected default model
   const selectedDefaultModel = registry.find(
     (m) => (m.providerId ?? "anthropic") === defaultBackend && m.id === defaultModel,
@@ -393,13 +456,44 @@ export function ModelSettings() {
   const effortDisabled = !supportsEffort;
   const fastDisabled = !supportsFast;
 
+  const showDefaults = part !== "providers";
+  const showProviders = part !== "defaults";
+
+  const resetToggle = (key: string, setter: (v: boolean) => void) => () => {
+    setter(defaultBool(key));
+    void saveSetting(key, defaultOf(key));
+  };
+
+  const effortLabel = isCodex
+    ? t("models_default_codex_reasoning_effort")
+    : t("models_default_effort");
+  const showThinkingLabel = isCodex ? t("models_show_codex_reasoning") : t("models_show_thinking");
+
   return (
     <div>
-      <h2 className={styles.sectionTitle}>{t("models_title")}</h2>
+      <h2 className={styles.sectionTitle}>
+        {part === "defaults"
+          ? t("new_chat_defaults_title")
+          : part === "providers"
+            ? t("nav_models_providers")
+            : t("models_title")}
+      </h2>
+      {part === "providers" && (
+        <p className={styles.sectionDescription}>
+          {t("models_providers_defaults_note", { defaults: t("nav_new_chat_defaults") })}
+        </p>
+      )}
+
+      {part === "defaults" && (
+        <p className={styles.sectionDescription}>{t("new_chat_defaults_desc")}</p>
+      )}
+      {part === "providers" && (
+        <p className={styles.sectionDescription}>{t("models_providers_desc")}</p>
+      )}
 
       {error && <div className={styles.error}>{error}</div>}
 
-      {backendWarnings.length > 0 && (
+      {showProviders && backendWarnings.length > 0 && (
         <div className={styles.backendWarningBanner} role="status" aria-live="polite">
           <div className={styles.backendWarningTitle}>
             {t("models_backend_warnings_title", "Some saved backend entries weren't loaded")}
@@ -418,236 +512,245 @@ export function ModelSettings() {
         </div>
       )}
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("models_default_model")}</div>
-          <div className={styles.settingDescription}>
-            {t("models_default_model_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <div className={styles.inlineControl}>
-            <div className={styles.defaultModelPickerWrapper}>
-              <SearchableSelect
-                options={registry.map((m) => ({
-                  value: m.providerQualifiedId ?? `anthropic/${m.id}`,
-                  label: m.providerLabel ? `${m.providerLabel} / ${m.label}` : m.label,
-                }))}
-                value={defaultModelValue}
-                onChange={handleModelChange}
-                ariaLabel={t("models_default_model")}
-              />
-            </div>
-            {reasoningVariant === "claude" && (
+      {showDefaults && (
+        <>
+          <SettingGroup title={part === "defaults" ? t("new_chat_defaults_section_agent") : undefined}>
+            <SettingRow
+              id="default-model"
+              label={t("models_default_model")}
+              description={t("models_default_model_desc")}
+              modified={
+                isKeyModified("default_model", defaultModel) ||
+                isKeyModified("default_agent_backend", defaultBackend) ||
+                isKeyModified("default_thinking", String(defaultThinking))
+              }
+              onReset={() => {
+                void handleModelChange(
+                  `${defaultOf("default_agent_backend")}/${defaultOf("default_model")}`,
+                );
+                if (defaultThinking) void handleThinkingChange(defaultOf("default_thinking"));
+              }}
+            >
+              <div className={styles.inlineControl}>
+                <div className={styles.defaultModelPickerWrapper}>
+                  <SearchableSelect
+                    options={registry.map((m) => ({
+                      value: m.providerQualifiedId ?? `anthropic/${m.id}`,
+                      label: m.providerLabel ? `${m.providerLabel} / ${m.label}` : m.label,
+                    }))}
+                    value={defaultModelValue}
+                    onChange={handleModelChange}
+                    ariaLabel={t("models_default_model")}
+                  />
+                </div>
+                {reasoningVariant === "claude" && (
+                  <select
+                    className={`${styles.select} ${styles.selectWide}`}
+                    value={defaultThinking ? "true" : "false"}
+                    onChange={(e) => handleThinkingChange(e.target.value)}
+                  >
+                    <option value="false">{t("models_thinking_off")}</option>
+                    <option value="true">{t("models_thinking_on")}</option>
+                  </select>
+                )}
+              </div>
+            </SettingRow>
+
+            <SettingRow
+              id="default-effort"
+              label={effortLabel}
+              labelText={effortLabel}
+              description={
+                <>
+                  {isCodex
+                    ? t("models_default_codex_reasoning_effort_desc")
+                    : t("models_default_effort_desc")}
+                  {effortDisabled && t("models_effort_not_supported")}
+                </>
+              }
+              modified={isKeyModified("default_effort", defaultEffort)}
+              onReset={() => void handleEffortChange(defaultOf("default_effort"))}
+            >
               <select
-                className={`${styles.select} ${styles.selectWide}`}
-                value={defaultThinking ? "true" : "false"}
-                onChange={(e) => handleThinkingChange(e.target.value)}
+                className={`${styles.select}${effortDisabled ? ` ${styles.selectDim}` : ""}`}
+                value={selectedEffort}
+                onChange={(e) => handleEffortChange(e.target.value)}
+                disabled={effortDisabled}
               >
-                <option value="false">{t("models_thinking_off")}</option>
-                <option value="true">{t("models_thinking_on")}</option>
+                {availableEffortLevels.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.label}
+                  </option>
+                ))}
               </select>
-            )}
-          </div>
-        </div>
-      </div>
+            </SettingRow>
+          </SettingGroup>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>
-            {isCodex ? t("models_default_codex_reasoning_effort") : t("models_default_effort")}
-          </div>
-          <div className={styles.settingDescription}>
-            {isCodex ? t("models_default_codex_reasoning_effort_desc") : t("models_default_effort_desc")}
-            {effortDisabled && t("models_effort_not_supported")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <select
-            className={`${styles.select}${effortDisabled ? ` ${styles.selectDim}` : ""}`}
-            value={selectedEffort}
-            onChange={(e) => handleEffortChange(e.target.value)}
-            disabled={effortDisabled}
-          >
-            {availableEffortLevels.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+          <SettingGroup title={part === "defaults" ? t("new_chat_defaults_section_behaviour") : undefined}>
+            <SettingRow
+              id="default-show-thinking"
+              label={showThinkingLabel}
+              description={
+                isCodex ? t("models_show_codex_reasoning_desc") : t("models_show_thinking_desc")
+              }
+              modified={isKeyModified("default_show_thinking", String(defaultShowThinking))}
+              onReset={resetToggle("default_show_thinking", setDefaultShowThinking)}
+            >
+              <SettingToggle
+                checked={defaultShowThinking}
+                label={showThinkingLabel}
+                onChange={() =>
+                  handleToggle(defaultShowThinking, setDefaultShowThinking, "default_show_thinking")()
+                }
+              />
+            </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>
-            {isCodex ? t("models_show_codex_reasoning") : t("models_show_thinking")}
-          </div>
-          <div className={styles.settingDescription}>
-            {isCodex ? t("models_show_codex_reasoning_desc") : t("models_show_thinking_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={defaultShowThinking}
-            aria-label={isCodex ? t("models_show_codex_reasoning") : t("models_show_thinking")}
-            data-checked={defaultShowThinking}
-            onClick={handleToggle(defaultShowThinking, setDefaultShowThinking, "default_show_thinking")}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+            <SettingRow
+              id="default-plan-mode"
+              label={t("models_default_plan_mode")}
+              description={t("models_default_plan_mode_desc")}
+              modified={isKeyModified("default_plan_mode", String(defaultPlanMode))}
+              onReset={resetToggle("default_plan_mode", setDefaultPlanMode)}
+            >
+              <SettingToggle
+                checked={defaultPlanMode}
+                label={t("models_default_plan_mode")}
+                onChange={() => handleToggle(defaultPlanMode, setDefaultPlanMode, "default_plan_mode")()}
+              />
+            </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("models_default_plan_mode")}</div>
-          <div className={styles.settingDescription}>
-            {t("models_default_plan_mode_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={defaultPlanMode}
-            aria-label={t("models_default_plan_mode")}
-            data-checked={defaultPlanMode}
-            onClick={handleToggle(defaultPlanMode, setDefaultPlanMode, "default_plan_mode")}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+            <SettingRow
+              id="default-fast-mode"
+              label={t("models_default_fast_mode")}
+              description={
+                <>
+                  {t("models_default_fast_mode_desc")}
+                  {fastDisabled && t("models_fast_not_supported")}
+                </>
+              }
+              modified={isKeyModified("default_fast_mode", String(defaultFastMode))}
+              onReset={resetToggle("default_fast_mode", setDefaultFastMode)}
+            >
+              <SettingToggle
+                checked={defaultFastMode && !fastDisabled}
+                label={t("models_default_fast_mode")}
+                disabled={fastDisabled}
+                onChange={() => handleToggle(defaultFastMode, setDefaultFastMode, "default_fast_mode")()}
+              />
+            </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("models_default_fast_mode")}</div>
-          <div className={styles.settingDescription}>
-            {t("models_default_fast_mode_desc")}
-            {fastDisabled && t("models_fast_not_supported")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={`${styles.toggle}${fastDisabled ? ` ${styles.selectDim}` : ""}`}
-            role="switch"
-            aria-checked={defaultFastMode}
-            aria-label={t("models_default_fast_mode")}
-            data-checked={defaultFastMode && !fastDisabled}
-            disabled={fastDisabled}
-            onClick={handleToggle(defaultFastMode, setDefaultFastMode, "default_fast_mode")}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+            <SettingRow
+              id="team-agent-session-tabs"
+              label={t("models_team_agent_session_tabs")}
+              description={t("models_team_agent_session_tabs_desc")}
+              modified={isKeyModified("team_agent_session_tabs_enabled", String(teamAgentSessionTabs))}
+              onReset={resetToggle("team_agent_session_tabs_enabled", setTeamAgentSessionTabs)}
+            >
+              <SettingToggle
+                checked={teamAgentSessionTabs}
+                label={t("models_team_agent_session_tabs")}
+                onChange={() =>
+                  handleToggle(
+                    teamAgentSessionTabs,
+                    setTeamAgentSessionTabs,
+                    "team_agent_session_tabs_enabled",
+                  )()
+                }
+              />
+            </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("models_team_agent_session_tabs")}</div>
-          <div className={styles.settingDescription}>
-            {t("models_team_agent_session_tabs_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={teamAgentSessionTabs}
-            aria-label={t("models_team_agent_session_tabs")}
-            data-checked={teamAgentSessionTabs}
-            onClick={handleToggle(
-              teamAgentSessionTabs,
-              setTeamAgentSessionTabs,
-              "team_agent_session_tabs_enabled",
-            )}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+            <SettingRow
+              id="default-chrome"
+              label={t("models_chrome")}
+              description={t("models_chrome_desc")}
+              modified={isKeyModified("default_chrome", String(defaultChrome))}
+              onReset={resetToggle("default_chrome", setDefaultChrome)}
+            >
+              <SettingToggle
+                checked={defaultChrome}
+                label={t("models_chrome")}
+                onChange={() => handleToggle(defaultChrome, setDefaultChrome, "default_chrome")()}
+              />
+            </SettingRow>
+          </SettingGroup>
+        </>
+      )}
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>{t("models_chrome")}</div>
-          <div className={styles.settingDescription}>
-            {t("models_chrome_desc")}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={defaultChrome}
-            aria-label={t("models_chrome")}
-            data-checked={defaultChrome}
-            onClick={handleToggle(defaultChrome, setDefaultChrome, "default_chrome")}
-          >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
-
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>
-            {t("models_alternative_backends")}
-          </div>
-          <div className={styles.settingDescription}>
-            {t(
+      {showProviders && (
+        <SettingGroup>
+          <SettingRow
+            id="alternative-backends"
+            label={t("models_alternative_backends")}
+            description={t(
               alternativeBackendsAvailable
                 ? "models_alternative_backends_desc"
                 : "models_alternative_backends_unavailable_desc",
             )}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={alternativeBackendsEnabled}
-            aria-label={t("models_alternative_backends_aria")}
-            data-checked={alternativeBackendsEnabled}
-            disabled={!alternativeBackendsAvailable}
-            onClick={handleAlternativeBackendsToggle}
+            modified={isKeyModified("alternative_backends_enabled", String(alternativeBackendsEnabled))}
+            onReset={() => {
+              if (alternativeBackendsEnabled) void handleAlternativeBackendsToggle();
+            }}
           >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+            <SettingToggle
+              checked={alternativeBackendsEnabled}
+              label={t("models_alternative_backends_aria")}
+              disabled={!alternativeBackendsAvailable}
+              onChange={() => void handleAlternativeBackendsToggle()}
+            />
+          </SettingRow>
 
-      <div className={styles.settingRow}>
-        <div className={styles.settingInfo}>
-          <div className={styles.settingLabel}>
-            {t("models_codex")}
-          </div>
-          <div className={styles.settingDescription}>
-            {t(
-              alternativeBackendsAvailable
-                ? "models_codex_desc"
-                : "models_codex_unavailable_desc",
+          <SettingRow
+            id="codex"
+            label={t("models_codex")}
+            description={t(
+              alternativeBackendsAvailable ? "models_codex_desc" : "models_codex_unavailable_desc",
             )}
-          </div>
-        </div>
-        <div className={styles.settingControl}>
-          <button
-            className={styles.toggle}
-            role="switch"
-            aria-checked={codexEnabled}
-            aria-label={t("models_codex_aria")}
-            data-checked={codexEnabled}
-            disabled={!alternativeBackendsAvailable}
-            onClick={handleCodexToggle}
+            modified={isKeyModified("codex_enabled", String(codexEnabled))}
+            onReset={() => {
+              if (codexEnabled) void handleCodexToggle();
+            }}
           >
-            <div className={styles.toggleKnob} />
-          </button>
-        </div>
-      </div>
+            <SettingToggle
+              checked={codexEnabled}
+              label={t("models_codex_aria")}
+              disabled={!alternativeBackendsAvailable}
+              onChange={() => void handleCodexToggle()}
+            />
+          </SettingRow>
 
-      {(anthropicBackend || visibleBackends.length > 0) && (
+          <SettingRow
+            id="antigravity"
+            label={t("models_antigravity")}
+            description={t(
+              alternativeBackendsAvailable
+                ? "models_antigravity_desc"
+                : "models_antigravity_unavailable_desc",
+            )}
+            modified={isKeyModified("antigravity_enabled", String(antigravityEnabled))}
+            onReset={() => {
+              if (antigravityEnabled) void handleAntigravityToggle();
+            }}
+          >
+            <SettingToggle
+              checked={antigravityEnabled}
+              label={t("models_antigravity_aria")}
+              disabled={!alternativeBackendsAvailable}
+              onChange={() => void handleAntigravityToggle()}
+            />
+          </SettingRow>
+        </SettingGroup>
+      )}
+
+      {part === "defaults" && (
+        <p className={styles.sectionDescription}>
+          {t("new_chat_defaults_moved_note", {
+            providers: t("nav_models_providers"),
+            pinned: t("nav_pinned_prompts_sentence"),
+          })}
+        </p>
+      )}
+
+      {showProviders && (anthropicBackend || visibleBackends.length > 0) && (
         <BackendSettingsPanel
           anthropicBackend={anthropicBackend}
           backends={visibleBackends}

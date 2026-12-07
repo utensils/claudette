@@ -5,6 +5,16 @@ import type {
   PluginSettingsTab,
 } from "../../types/plugins";
 import type { AppState } from "../useAppStore";
+import type { MetricsRange } from "../../types/metrics";
+import type {
+  DashboardGroupBy,
+  DashboardStatusFilter,
+} from "../../components/dashboard/dashboardModel";
+import type {
+  SidebarGroupBy,
+  SidebarRepoFilter,
+  SidebarSortBy,
+} from "../../utils/sidebarView";
 
 export interface ClaudeAuthFailureState {
   messageId: string | null;
@@ -31,12 +41,21 @@ export interface UiSlice {
   terminalHeight: number;
   composerHeight: number;
   rightSidebarTabByWorkspace: Record<string, "files" | "changes" | "tasks">;
-  sidebarGroupBy: "status" | "repo";
-  sidebarRepoFilter: string; // repo ID or "all"
+  sidebarGroupBy: SidebarGroupBy;
+  /** Order inside each sidebar group. "manual" is the drag order. */
+  sidebarSortBy: SidebarSortBy;
+  /** "all", or the ids of the projects picked in the view menu. */
+  sidebarRepoFilter: SidebarRepoFilter;
   sidebarShowArchived: boolean;
   sidebarShowTurnCount: boolean;
+  /** Row display: the neutral PR tag on workspace rows. */
+  sidebarShowPrTag: boolean;
+  /** Row display: the branch line under the workspace name. */
+  sidebarShowBranch: boolean;
   /** Filter-menu toggle: drop sleeping workspaces from the sidebar. */
   sidebarHideSleeping: boolean;
+  /** Filter-menu toggle: drop workspaces on their repo's base branch. */
+  sidebarHideBaseBranch: boolean;
   manualWorkspaceOrderByRepo: Record<string, "manual">;
   repoCollapsed: Record<string, boolean>;
   statusGroupCollapsed: Record<string, boolean>;
@@ -50,11 +69,15 @@ export interface UiSlice {
   setRightSidebarWidth: (w: number) => void;
   setTerminalHeight: (h: number) => void;
   setComposerHeight: (h: number) => void;
-  setSidebarGroupBy: (g: "status" | "repo") => void;
-  setSidebarRepoFilter: (id: string) => void;
+  setSidebarGroupBy: (g: SidebarGroupBy) => void;
+  setSidebarSortBy: (s: SidebarSortBy) => void;
+  setSidebarRepoFilter: (filter: SidebarRepoFilter) => void;
   setSidebarShowArchived: (show: boolean) => void;
   setSidebarShowTurnCount: (show: boolean) => void;
+  setSidebarShowPrTag: (show: boolean) => void;
+  setSidebarShowBranch: (show: boolean) => void;
   setSidebarHideSleeping: (hide: boolean) => void;
+  setSidebarHideBaseBranch: (hide: boolean) => void;
   setManualWorkspaceOrderByRepo: (
     modes: Record<string, "manual">,
   ) => void;
@@ -173,8 +196,30 @@ export interface UiSlice {
   // Chat input prefill (e.g. after rollback)
   chatInputPrefill: string | null;
   setChatInputPrefill: (text: string | null) => void;
+  /** Text to add to the composer without replacing a draft (the right
+   *  rail's "Commit…"): appended on a new paragraph when the composer
+   *  already holds text. Consumed and cleared by the composer. */
+  chatInputAppend: string | null;
+  setChatInputAppend: (text: string | null) => void;
   pendingAttachmentsPrefill: AttachmentInput[] | null;
   setPendingAttachmentsPrefill: (atts: AttachmentInput[] | null) => void;
+
+  // Dashboard filters. UI-only: never persisted, reset on reload.
+  /** Window for the stat tiles and analytics. */
+  dashboardRange: MetricsRange;
+  /** Search over workspace name, branch and project. */
+  dashboardQuery: string;
+  dashboardStatusFilter: DashboardStatusFilter;
+  dashboardGroupBy: DashboardGroupBy;
+  /** Collapsed workspace groups, keyed `${groupBy}:${groupKey}`. */
+  dashboardCollapsedGroups: Record<string, true>;
+  setDashboardRange: (range: MetricsRange) => void;
+  setDashboardQuery: (query: string) => void;
+  setDashboardStatusFilter: (filter: DashboardStatusFilter) => void;
+  setDashboardGroupBy: (groupBy: DashboardGroupBy) => void;
+  toggleDashboardGroupCollapsed: (key: string) => void;
+  /** Clear the search and the status filter (the empty-state action). */
+  clearDashboardFilters: () => void;
 }
 
 export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
@@ -189,11 +234,15 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   terminalHeight: 300,
   composerHeight: 52,
   rightSidebarTabByWorkspace: {},
-  sidebarGroupBy: "repo",
+  sidebarGroupBy: "project",
+  sidebarSortBy: "manual",
   sidebarRepoFilter: "all",
   sidebarShowArchived: false,
   sidebarShowTurnCount: false,
+  sidebarShowPrTag: true,
+  sidebarShowBranch: true,
   sidebarHideSleeping: false,
+  sidebarHideBaseBranch: false,
   manualWorkspaceOrderByRepo: {},
   repoCollapsed: {},
   statusGroupCollapsed: {},
@@ -210,10 +259,14 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   setTerminalHeight: (h) => set({ terminalHeight: h }),
   setComposerHeight: (h) => set({ composerHeight: h }),
   setSidebarGroupBy: (g) => set({ sidebarGroupBy: g }),
-  setSidebarRepoFilter: (id) => set({ sidebarRepoFilter: id }),
+  setSidebarSortBy: (sortBy) => set({ sidebarSortBy: sortBy }),
+  setSidebarRepoFilter: (filter) => set({ sidebarRepoFilter: filter }),
   setSidebarShowArchived: (show) => set({ sidebarShowArchived: show }),
   setSidebarShowTurnCount: (show) => set({ sidebarShowTurnCount: show }),
+  setSidebarShowPrTag: (show) => set({ sidebarShowPrTag: show }),
+  setSidebarShowBranch: (show) => set({ sidebarShowBranch: show }),
   setSidebarHideSleeping: (hide) => set({ sidebarHideSleeping: hide }),
+  setSidebarHideBaseBranch: (hide) => set({ sidebarHideBaseBranch: hide }),
   setManualWorkspaceOrderByRepo: (modes) =>
     set({ manualWorkspaceOrderByRepo: modes }),
   markWorkspaceOrderManual: (repoId) =>
@@ -462,7 +515,31 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   // Chat input prefill
   chatInputPrefill: null,
   setChatInputPrefill: (text) => set({ chatInputPrefill: text }),
+  chatInputAppend: null,
+  setChatInputAppend: (text) => set({ chatInputAppend: text }),
   pendingAttachmentsPrefill: null,
   setPendingAttachmentsPrefill: (atts) =>
     set({ pendingAttachmentsPrefill: atts }),
+
+  // Dashboard filters
+  dashboardRange: "30d",
+  dashboardQuery: "",
+  dashboardStatusFilter: "all",
+  dashboardGroupBy: "project",
+  dashboardCollapsedGroups: {},
+  setDashboardRange: (range) => set({ dashboardRange: range }),
+  setDashboardQuery: (query) => set({ dashboardQuery: query }),
+  setDashboardStatusFilter: (filter) => set({ dashboardStatusFilter: filter }),
+  setDashboardGroupBy: (groupBy) => set({ dashboardGroupBy: groupBy }),
+  toggleDashboardGroupCollapsed: (key) =>
+    set((s) => {
+      // Absence means expanded, so the map only ever holds collapsed keys.
+      if (s.dashboardCollapsedGroups[key]) {
+        const next = { ...s.dashboardCollapsedGroups };
+        delete next[key];
+        return { dashboardCollapsedGroups: next };
+      }
+      return { dashboardCollapsedGroups: { ...s.dashboardCollapsedGroups, [key]: true } };
+    }),
+  clearDashboardFilters: () => set({ dashboardQuery: "", dashboardStatusFilter: "all" }),
 });

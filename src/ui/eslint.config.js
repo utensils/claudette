@@ -39,6 +39,20 @@ export default defineConfig([
           destructuredArrayIgnorePattern: '^_',
         },
       ],
+      // Chrome icons come from the Claudette glyph set (`Icon` in components/ui).
+      // Lucide's `icons` map stays only for the user-chosen repository icon.
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'lucide-react',
+              allowImportNames: ['icons'],
+              message: 'Use <Icon name="..."> from components/ui; only `icons` (IconPicker, RepoIcon) may come from lucide-react.',
+            },
+          ],
+        },
+      ],
     },
   },
 ])

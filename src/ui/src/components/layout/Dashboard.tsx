@@ -1,236 +1,95 @@
-import { memo, useCallback, useMemo, useEffect, useState } from "react";
+import { Icon } from "../ui";
+import { useCallback, useMemo, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { GitBranch, Globe, ChevronDown, ChevronRight, Archive, RotateCcw } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
-import type { AgentStatus } from "../../types/workspace";
-import { isAgentBusy } from "../../utils/agentStatus";
 import { RepoIcon } from "../shared/RepoIcon";
 import { PanelHeader } from "../shared/PanelHeader";
 import { PanelToggles } from "../shared/PanelToggles";
 import { BoundedScrollPane } from "../shared/BoundedScrollPane";
-import { StatsStrip, AnalyticsSection, MicroStats } from "../metrics";
-import { SessionStatusIcon, type SessionStatusKind } from "../shared/SessionStatusIcon";
-import { resolveScmPrIcon } from "../shared/workspaceStatusIcon";
-import { formatElapsedSeconds } from "../chat/chatHelpers";
+import { StatsStrip, AnalyticsSection } from "../metrics";
 import { WelcomeEmptyState } from "./WelcomeEmptyState";
+import { UsageLeftCard } from "../usage/UsageLeftCard";
 import { useCreateWorkspace } from "../../hooks/useCreateWorkspace";
 import { useScmProvider } from "../../hooks/useScmProvider";
 import { restoreWorkspace } from "../../services/tauri";
 import { RepoIssuesSection } from "../project/RepoIssuesSection";
 import { RepoPullRequestsSection } from "../project/RepoPullRequestsSection";
-import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
+import { useModelRegistry } from "../chat/useModelRegistry";
+import { DashboardHeader } from "../dashboard/DashboardHeader";
+import { NeedsYouQueue } from "../dashboard/NeedsYouQueue";
+import { ActiveWorkspaces } from "../dashboard/ActiveWorkspaces";
+import { WorkspaceCard } from "../dashboard/WorkspaceCard";
+import { useRangedMetrics, useWorkspaceCosts } from "../dashboard/useDashboardData";
+import { rangeProseKey } from "../dashboard/format";
+import {
+  attentionFlagsByWorkspace,
+  cardStatus,
+  deriveNeedsYou,
+  dashboardMascotPose,
+  liveCounts,
+  STATUS_ORDER,
+  type DashboardEntry,
+} from "../dashboard/dashboardModel";
 import styles from "./Dashboard.module.css";
+import viewStyles from "../dashboard/DashboardView.module.css";
 
-/** Strip markdown syntax for a clean one-line preview. */
-function stripMarkdown(s: string): string {
-  return s
-    .replace(/```[\s\S]*?```/g, "[code]")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1")
-    .replace(/_([^_]+)_/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/^\s*[-*+]\s+/gm, "")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/\n+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+const NO_FLAGS = { question: false, plan: false } as const;
+
+/**
+ * The last-activity timestamp of every workspace, in `workspaces` order,
+ * as one string. A primitive selector: the dashboard re-renders when an
+ * ordering input changes, not on every streamed message.
+ */
+function selectLastUsedKey(s: {
+  workspaces: readonly { id: string; created_at: string }[];
+  lastMessages: Record<string, { created_at: string } | undefined>;
+}): string {
+  return s.workspaces
+    .map((ws) => s.lastMessages[ws.id]?.created_at ?? ws.created_at)
+    .join("|");
 }
-
-
-const WorkspaceCard = memo(function WorkspaceCard({
-  ws,
-  repo,
-  baseBranch,
-  lastMsg,
-  remoteName,
-  badge,
-  onClick,
-  index,
-}: {
-  ws: { id: string; branch_name: string; agent_status: AgentStatus };
-  repo: { name: string; icon: string | null } | undefined;
-  baseBranch: string | undefined;
-  lastMsg: { role: string; content: string } | undefined;
-  remoteName: string | undefined;
-  badge: "ask" | "plan" | "done" | null;
-  onClick: (id: string | null) => void;
-  index: number;
-}) {
-  const { t } = useTranslation();
-  // Subscribe per-card so a PR/CI poll for one workspace doesn't
-  // re-render every other card. Sidebar reads the whole map because it
-  // also uses it for grouping; here we only need this row's slice.
-  const summary = useAppStore((s) => s.scmSummary[ws.id]);
-  const isRunning = isAgentBusy(ws.agent_status);
-  const elapsed = useWorkspaceElapsedSeconds(ws.id, isRunning);
-
-  const statusColor =
-    isRunning
-      ? "var(--status-running)"
-      : ws.agent_status === "Stopped" || typeof ws.agent_status !== "string"
-        ? "var(--status-stopped)"
-        : "var(--status-idle)";
-
-  const cardClass = [
-    styles.card,
-    isRunning
-      ? styles.cardRunning
-      : ws.agent_status === "Stopped" || typeof ws.agent_status !== "string"
-        ? styles.cardStopped
-        : null,
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const statusTitle = isRunning
-    ? t("dashboard_status_running")
-    : typeof ws.agent_status === "string"
-      ? ws.agent_status
-      : t("dashboard_status_error");
-
-  const isStopped =
-    ws.agent_status === "Stopped" || typeof ws.agent_status !== "string";
-
-  // PR-state icon takes over once attention badges and running spinner
-  // have been ruled out — keeps the Dashboard card in lock-step with the
-  // Sidebar row so a merged PR shows GitMerge in both places.
-  const showPrIcon = !badge && !isRunning;
-  const prIcon = showPrIcon ? resolveScmPrIcon(summary) : null;
-
-  const statusKind: SessionStatusKind =
-    badge === "ask"  ? { kind: "ask" } :
-    badge === "plan" ? { kind: "plan" } :
-    badge === "done" ? { kind: "unread" } :
-    isRunning        ? { kind: "running" } :
-    isStopped        ? { kind: "stopped" } :
-                       { kind: "idle" };
-
-  const statusIconTitle =
-    badge === "ask"  ? t("dashboard_status_question") :
-    badge === "plan" ? t("dashboard_status_plan") :
-    badge === "done" ? t("dashboard_status_completed") :
-    prIcon           ? prIcon.title :
-                       statusTitle;
-
-  return (
-    <button
-      type="button"
-      className={cardClass}
-      onClick={() => onClick(ws.id)}
-      style={{ animationDelay: `${index * 0.04}s` }}
-    >
-      <div className={styles.cardHeader}>
-        <span className={styles.repoName}>
-          {repo?.icon && (
-            <RepoIcon icon={repo.icon} size={14} className={styles.repoIcon} />
-          )}
-          {repo?.name ?? t("dashboard_unknown_repo")}
-          {remoteName && (
-            <span className={styles.remoteBadge}>
-              <Globe size={10} />
-              {remoteName}
-            </span>
-          )}
-        </span>
-        <span className={styles.statusIndicator}>
-          {isRunning && (
-            <span className={styles.statusLabel} style={{ color: statusColor }}>
-              {formatElapsedSeconds(elapsed)}
-            </span>
-          )}
-          <span title={statusIconTitle} aria-label={statusIconTitle} role="img">
-            {prIcon ? (
-              <prIcon.Icon size={14} style={{ color: prIcon.color }} />
-            ) : (
-              <SessionStatusIcon status={statusKind} size={14} />
-            )}
-          </span>
-        </span>
-      </div>
-      <div className={styles.branchLine}>
-        <GitBranch size={12} />
-        <span className={styles.branch}>{ws.branch_name}</span>
-        {baseBranch && (
-          <>
-            <span className={styles.arrow}>{">"}</span>
-            <span className={styles.baseBranch}>{baseBranch.replace(/^origin\//, '')}</span>
-          </>
-        )}
-      </div>
-      {lastMsg ? (
-        <div className={styles.lastMessage}>
-          <span className={styles.msgRole}>
-            {lastMsg.role === "User"
-              ? t("dashboard_role_user")
-              : lastMsg.role === "Assistant"
-                ? t("dashboard_role_assistant")
-                : t("dashboard_role_system")}
-            :
-          </span>{" "}
-          <span className={styles.msgContent}>
-            {stripMarkdown(lastMsg.content).slice(0, 120)}
-            {lastMsg.content.length > 120 ? "..." : ""}
-          </span>
-        </div>
-      ) : (
-        <div className={styles.noMessages}>{t("dashboard_no_messages")}</div>
-      )}
-      <MicroStats workspaceId={ws.id} />
-    </button>
-  );
-});
 
 export function Dashboard() {
   const { t } = useTranslation();
+  const { t: td } = useTranslation("dashboard");
   const repositories = useAppStore((s) => s.repositories);
   const workspaces = useAppStore((s) => s.workspaces);
-  const lastMessages = useAppStore((s) => s.lastMessages);
-  const defaultBranches = useAppStore((s) => s.defaultBranches);
-  const remoteConnections = useAppStore((s) => s.remoteConnections);
+  const lastUsedKey = useAppStore(selectLastUsedKey);
   const selectWorkspace = useAppStore((s) => s.selectWorkspace);
   const agentQuestions = useAppStore((s) => s.agentQuestions);
   const planApprovals = useAppStore((s) => s.planApprovals);
   const agentApprovals = useAppStore((s) => s.agentApprovals);
+  const subagentControls = useAppStore((s) => s.subagentControls);
   const unreadCompletions = useAppStore((s) => s.unreadCompletions);
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
   const openModal = useAppStore((s) => s.openModal);
   const addToast = useAppStore((s) => s.addToast);
   const selectedRepositoryId = useAppStore((s) => s.selectedRepositoryId);
-
-  const fetchDashboardMetrics = useAppStore((s) => s.fetchDashboardMetrics);
-  const fetchAnalyticsMetrics = useAppStore((s) => s.fetchAnalyticsMetrics);
+  const range = useAppStore((s) => s.dashboardRange);
   const fetchWorkspaceMetricsBatch = useAppStore(
     (s) => s.fetchWorkspaceMetricsBatch
   );
+  const registry = useModelRegistry();
 
   const [workspacesOpen, setWorkspacesOpen] = useState(true);
+
+  const { ready: metricsReady } = useRangedMetrics(range);
 
   const repoMap = useMemo(
     () => new Map(repositories.map((r) => [r.id, r])),
     [repositories]
   );
+  const repoOrder = useMemo(() => repositories.map((r) => r.id), [repositories]);
 
-  const remoteNameMap = useMemo(
-    () => new Map(remoteConnections.map((c) => [c.id, c.name])),
-    [remoteConnections]
-  );
+  const lastUsedById = useMemo(() => {
+    const stamps = lastUsedKey.split("|");
+    return new Map(workspaces.map((ws, i) => [ws.id, stamps[i] ?? ws.created_at]));
+  }, [workspaces, lastUsedKey]);
 
   const activeWorkspaces = useMemo(
     () => workspaces.filter((ws) => ws.status === "Active"),
     [workspaces],
   );
-
-  useEffect(() => {
-    fetchDashboardMetrics();
-    fetchAnalyticsMetrics();
-    const interval = setInterval(() => {
-      fetchDashboardMetrics();
-      fetchAnalyticsMetrics();
-    }, 30_000);
-    return () => clearInterval(interval);
-  }, [fetchDashboardMetrics, fetchAnalyticsMetrics]);
 
   const workspaceIdsKey = useMemo(
     () =>
@@ -250,27 +109,51 @@ export function Dashboard() {
     return () => clearInterval(interval);
   }, [workspaceIdsKey, fetchWorkspaceMetricsBatch]);
 
-  const sortedWorkspaces = useMemo(() => {
-    const rows = activeWorkspaces.map((ws) => {
-      const wsSessions = sessionsByWorkspace[ws.id] ?? [];
-      const hasQuestion = wsSessions.some((s) => agentQuestions[s.id]);
-      const hasAgentApproval = wsSessions.some((s) => agentApprovals[s.id]);
-      const hasPlan = wsSessions.some((s) => planApprovals[s.id]);
-      const badge: "ask" | "plan" | "done" | null =
-        hasQuestion || hasAgentApproval ? "ask" :
-        hasPlan ? "plan" :
-        unreadCompletions.has(ws.id) && !isAgentBusy(ws.agent_status) ? "done" :
-        null;
-      const groupKey = badge ? 0 : isAgentBusy(ws.agent_status) ? 1 : 2;
-      const lastUsed = lastMessages[ws.id]?.created_at ?? ws.created_at;
-      return { ws, badge, groupKey, lastUsed };
-    });
+  const costs = useWorkspaceCosts(workspaceIdsKey, range);
+
+  // The queue lists every pending item from the store's maps; the card
+  // glyphs (and so the header count) read the sessions' attention fields
+  // through the sidebar row's rule, so a card never disagrees with its row.
+  const needsYouInput = useMemo(
+    () => ({
+      workspaces: activeWorkspaces,
+      sessionsByWorkspace,
+      agentQuestions,
+      agentApprovals,
+      planApprovals,
+      subagentControls,
+    }),
+    [activeWorkspaces, sessionsByWorkspace, agentQuestions, agentApprovals, planApprovals, subagentControls],
+  );
+  const needsYouItems = useMemo(() => deriveNeedsYou(needsYouInput), [needsYouInput]);
+  const attention = useMemo(() => attentionFlagsByWorkspace(needsYouInput), [needsYouInput]);
+
+  const entries = useMemo<DashboardEntry[]>(() => {
+    const rows = activeWorkspaces.map((ws) => ({
+      id: ws.id,
+      name: ws.name,
+      branch: ws.branch_name,
+      repoId: ws.repository_id,
+      repoName: repoMap.get(ws.repository_id)?.name ?? "",
+      status: cardStatus(
+        ws.agent_status,
+        attention.get(ws.id) ?? NO_FLAGS,
+        unreadCompletions.has(ws.id),
+        ws.sleeping,
+      ),
+      lastUsed: lastUsedById.get(ws.id) ?? ws.created_at,
+    }));
+    // Attention first, then running, then the rest; newest first within.
     rows.sort((a, b) => {
-      if (a.groupKey !== b.groupKey) return a.groupKey - b.groupKey;
-      return b.lastUsed.localeCompare(a.lastUsed);
+      const order = STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status);
+      return order !== 0 ? order : b.lastUsed.localeCompare(a.lastUsed);
     });
     return rows;
-  }, [activeWorkspaces, agentApprovals, agentQuestions, planApprovals, unreadCompletions, lastMessages, sessionsByWorkspace]);
+  }, [activeWorkspaces, attention, unreadCompletions, lastUsedById, repoMap]);
+
+  // Same buckets as the status chips, so the live line matches them.
+  const live = useMemo(() => liveCounts(entries), [entries]);
+  const mascotPose = useMemo(() => dashboardMascotPose(entries), [entries]);
 
   // Repo IDs ranked by most-recent activity (last message anywhere in any workspace
   // for that repo). Drives which project the welcome screen highlights as the
@@ -278,19 +161,26 @@ export function Dashboard() {
   const recentRepoIds = useMemo(() => {
     const lastUsedByRepo = new Map<string, string>();
     for (const ws of workspaces) {
-      const ts = lastMessages[ws.id]?.created_at ?? ws.created_at;
+      const ts = lastUsedById.get(ws.id) ?? ws.created_at;
       const cur = lastUsedByRepo.get(ws.repository_id);
       if (!cur || ts > cur) lastUsedByRepo.set(ws.repository_id, ts);
     }
     return [...lastUsedByRepo.entries()]
       .sort((a, b) => b[1].localeCompare(a[1]))
       .map(([repoId]) => repoId);
-  }, [workspaces, lastMessages]);
+  }, [workspaces, lastUsedById]);
 
   const localRepositories = useMemo(
     () => repositories.filter((r) => !r.remote_connection_id),
     [repositories],
   );
+
+  // "New workspace" in the header targets the most recently used local
+  // project, the same one the welcome card suggests.
+  const newWorkspaceRepoId = useMemo(() => {
+    const local = new Set(localRepositories.map((r) => r.id));
+    return recentRepoIds.find((id) => local.has(id)) ?? localRepositories[0]?.id ?? null;
+  }, [recentRepoIds, localRepositories]);
 
   const { create: createWorkspaceForRepo, creating } = useCreateWorkspace();
 
@@ -305,9 +195,27 @@ export function Dashboard() {
     [createWorkspaceForRepo, addToast, t],
   );
 
+  const handleNewWorkspace = useCallback(() => {
+    if (newWorkspaceRepoId) void handleCreateForRepo(newWorkspaceRepoId);
+  }, [newWorkspaceRepoId, handleCreateForRepo]);
+
   const handleAddRepository = useCallback(() => {
     openModal("addRepo");
   }, [openModal]);
+
+  const handleOpen = useCallback((id: string) => selectWorkspace(id), [selectWorkspace]);
+
+  const workspaceName = useCallback(
+    (id: string) => workspaces.find((ws) => ws.id === id)?.name ?? "",
+    [workspaces],
+  );
+  const repoNameForWorkspace = useCallback(
+    (id: string) => {
+      const ws = workspaces.find((w) => w.id === id);
+      return (ws && repoMap.get(ws.repository_id)?.name) ?? t("dashboard_unknown_repo");
+    },
+    [workspaces, repoMap, t],
+  );
 
   // Project-scoped view: a single repo "selected" (via Cmd+N or repo-header
   // click) replaces the global Dashboard with that project's slice.
@@ -316,11 +224,9 @@ export function Dashboard() {
     [selectedRepositoryId, repoMap],
   );
 
-  const scopedWorkspaceRows = useMemo(
-    () => (scopedRepo
-      ? sortedWorkspaces.filter(({ ws }) => ws.repository_id === scopedRepo.id)
-      : []),
-    [sortedWorkspaces, scopedRepo],
+  const scopedEntries = useMemo(
+    () => (scopedRepo ? entries.filter((e) => e.repoId === scopedRepo.id) : []),
+    [entries, scopedRepo],
   );
 
   const scopedArchivedWorkspaces = useMemo(
@@ -352,9 +258,9 @@ export function Dashboard() {
   );
 
   if (scopedRepo) {
-    const scopedRunning = scopedWorkspaceRows.filter(
-      ({ ws }) => isAgentBusy(ws.agent_status),
-    ).length;
+    // Same bucket as the global header and the Running chip.
+    const scopedRunning = liveCounts(scopedEntries).running;
+    const costTitle = td("card_cost_title", { range: td(rangeProseKey(range)) });
     return (
       <div className={styles.dashboard}>
         <PanelHeader
@@ -378,13 +284,13 @@ export function Dashboard() {
             creating={creating}
             title={t("dashboard_scoped_title", { name: scopedRepo.name })}
             subtitle={
-              scopedWorkspaceRows.length > 0
+              scopedEntries.length > 0
                 ? t("dashboard_scoped_subtitle_jump")
                 : t("dashboard_scoped_subtitle_empty")
             }
           />
           <ProjectViewScmLists repoId={scopedRepo.id} />
-          {scopedWorkspaceRows.length > 0 && (
+          {scopedEntries.length > 0 && (
             <div className={styles.workspacesSection}>
               <button
                 type="button"
@@ -392,7 +298,7 @@ export function Dashboard() {
                 onClick={() => setWorkspacesOpen((v) => !v)}
                 aria-expanded={workspacesOpen}
               >
-                {workspacesOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                {workspacesOpen ? <Icon name="chevron-down" size={14} /> : <Icon name="chevron-right" size={14} />}
                 <span className={styles.workspacesTitle}>{t("dashboard_workspaces")}</span>
                 {scopedRunning > 0 && (
                   <span className={styles.headerCount}>
@@ -401,18 +307,17 @@ export function Dashboard() {
                 )}
               </button>
               {workspacesOpen && (
-                <div className={styles.grid}>
-                  {scopedWorkspaceRows.map(({ ws, badge }, i) => (
+                <div className={viewStyles.grid}>
+                  {scopedEntries.map((entry) => (
                     <WorkspaceCard
-                      key={ws.id}
-                      ws={ws}
-                      repo={scopedRepo}
-                      baseBranch={defaultBranches[scopedRepo.id]}
-                      lastMsg={lastMessages[ws.id]}
-                      remoteName={ws.remote_connection_id ? remoteNameMap.get(ws.remote_connection_id) : undefined}
-                      badge={badge}
-                      onClick={selectWorkspace}
-                      index={i}
+                      key={entry.id}
+                      workspaceId={entry.id}
+                      status={entry.status}
+                      showRepo={false}
+                      cost={costs?.[entry.id]}
+                      costTitle={costTitle}
+                      registry={registry}
+                      onOpen={handleOpen}
                     />
                   ))}
                 </div>
@@ -428,8 +333,8 @@ export function Dashboard() {
                   onClick={() => setArchivedOpen((v) => !v)}
                   aria-expanded={archivedOpen}
                 >
-                  {archivedOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  <Archive size={12} className={styles.archivedIcon} aria-hidden="true" />
+                  {archivedOpen ? <Icon name="chevron-down" size={14} /> : <Icon name="chevron-right" size={14} />}
+                  <Icon name="archive" size={14} className={styles.archivedIcon} aria-hidden="true" />
                   <span className={styles.workspacesTitle}>{t("dashboard_archived")}</span>
                   <span className={styles.headerCount}>
                     {scopedArchivedWorkspaces.length}
@@ -454,7 +359,7 @@ export function Dashboard() {
                       <span className={styles.archivedBody}>
                         <span className={styles.archivedName}>{ws.name}</span>
                         <span className={styles.archivedBranch}>
-                          <GitBranch size={11} aria-hidden="true" />
+                          <Icon name="branch" size={12} aria-hidden="true" />
                           {ws.branch_name}
                         </span>
                       </span>
@@ -466,7 +371,7 @@ export function Dashboard() {
                         title={t("dashboard_restore_named", { name: ws.name })}
                         aria-label={t("dashboard_restore_named", { name: ws.name })}
                       >
-                        <RotateCcw size={12} />
+                        <Icon name="reset" size={14} />
                         {t("dashboard_restore")}
                       </button>
                     </li>
@@ -484,74 +389,75 @@ export function Dashboard() {
     return (
       <div className={styles.dashboard}>
         <PanelHeader
-          left={<span className={styles.dashboardTitle}>{t("dashboard_title")}</span>}
+          left={null}
           right={<PanelToggles />}
         />
         <BoundedScrollPane className={styles.scrollBody}>
-          <StatsStrip />
-          <AnalyticsSection />
-          <WelcomeEmptyState
-            repositories={localRepositories}
-            recentRepoIds={recentRepoIds}
-            onCreateWorkspace={handleCreateForRepo}
-            onAddRepository={handleAddRepository}
-            creating={creating}
-          />
+          <div className={viewStyles.body}>
+            {/* No button here: the welcome card below holds the primary. */}
+            <DashboardHeader runningCount={0} needYouCount={0} />
+            <StatsStrip range={range} loading={!metricsReady} />
+            <UsageLeftCard />
+            <WelcomeEmptyState
+              repositories={localRepositories}
+              recentRepoIds={recentRepoIds}
+              onCreateWorkspace={handleCreateForRepo}
+              onAddRepository={handleAddRepository}
+              creating={creating}
+            />
+            <RangedAnalytics ready={metricsReady} />
+          </div>
         </BoundedScrollPane>
       </div>
     );
   }
 
-  const runningCount = activeWorkspaces.filter(
-    (ws) => isAgentBusy(ws.agent_status)
-  ).length;
-
   return (
     <div className={styles.dashboard}>
+      {/* The row stays for the panel toggles and the window-drag region;
+          the title is DashboardHeader's h1, so the left side is empty. */}
       <PanelHeader
-        left={<span className={styles.dashboardTitle}>{t("dashboard_title")}</span>}
+        left={null}
         right={<PanelToggles />}
       />
       <BoundedScrollPane className={styles.scrollBody}>
-        <StatsStrip />
-        <AnalyticsSection />
-        <div className={styles.workspacesSection}>
-          <button
-            type="button"
-            className={styles.workspacesHeader}
-            onClick={() => setWorkspacesOpen((v) => !v)}
-            aria-expanded={workspacesOpen}
-          >
-            {workspacesOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            <span className={styles.workspacesTitle}>{t("dashboard_active_workspaces")}</span>
-            {runningCount > 0 && (
-              <span className={styles.headerCount}>
-                {t("dashboard_running_count", { count: runningCount })}
-              </span>
-            )}
-          </button>
-          {workspacesOpen && (
-            <div className={styles.grid}>
-              {sortedWorkspaces.map(({ ws, badge }, i) => {
-                const repo = repoMap.get(ws.repository_id);
-                return (
-                  <WorkspaceCard
-                    key={ws.id}
-                    ws={ws}
-                    repo={repo}
-                    baseBranch={repo ? defaultBranches[repo.id] : undefined}
-                    lastMsg={lastMessages[ws.id]}
-                    remoteName={ws.remote_connection_id ? remoteNameMap.get(ws.remote_connection_id) : undefined}
-                    badge={badge}
-                    onClick={selectWorkspace}
-                    index={i}
-                  />
-                );
-              })}
-            </div>
-          )}
+        <div className={viewStyles.body}>
+          <DashboardHeader
+            runningCount={live.running}
+            needYouCount={live.needYou}
+            mascot={mascotPose}
+            onNewWorkspace={newWorkspaceRepoId ? handleNewWorkspace : undefined}
+            newWorkspaceDisabled={creating}
+          />
+          <StatsStrip range={range} loading={!metricsReady} />
+          <NeedsYouQueue
+            items={needsYouItems}
+            workspaceName={workspaceName}
+            repoName={repoNameForWorkspace}
+          />
+          <UsageLeftCard />
+          <ActiveWorkspaces
+            entries={entries}
+            repoOrder={repoOrder}
+            costs={costs}
+            registry={registry}
+            onOpen={handleOpen}
+          />
+          <RangedAnalytics ready={metricsReady} />
         </div>
       </BoundedScrollPane>
+    </div>
+  );
+}
+
+/// The analytics section, gated on the same `ready` flag as StatsStrip:
+/// until the picked range answers, its panels are held as a placeholder
+/// instead of showing the previous range's data. It stays mounted so the
+/// section's open/collapsed state survives a range switch.
+function RangedAnalytics({ ready }: { ready: boolean }) {
+  return (
+    <div className={ready ? undefined : styles.analyticsPending} aria-busy={ready ? undefined : true}>
+      <AnalyticsSection />
     </div>
   );
 }

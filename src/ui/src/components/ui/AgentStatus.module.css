@@ -1,0 +1,73 @@
+/* AgentStatus — the 3×3 pixel glyph. See AgentStatus.tsx for the cell map.
+   Cells are currentColor squares; the state class sets the colour. */
+
+.root {
+  display: inline-grid;
+  grid-template-columns: repeat(3, var(--agent-status-cell));
+  grid-template-rows: repeat(3, var(--agent-status-cell));
+  gap: 1px;
+  flex-shrink: 0;
+  vertical-align: middle;
+  color: var(--text-dim);
+}
+
+.size1x { --agent-status-cell: 3px; }
+.size2x { --agent-status-cell: 6px; }
+
+.cell {
+  background: currentColor;
+  opacity: 0;
+  /* Settle between glyphs (e.g. running → done) over motion-slow. */
+  transition: opacity 320ms var(--ease-out-quick);
+}
+
+.on { opacity: 1; }
+
+.running     { color: var(--status-running); }
+.needsYou    { color: var(--badge-ask); }
+.plan        { color: var(--badge-plan); }
+.done        { color: var(--badge-done); }
+.stopped     { color: var(--status-stopped); }
+.idle        { color: var(--text-dim); }
+.sleeping    { color: var(--text-dim); }
+
+/* Running: a 3-cell snake around the ring. Every ring cell runs the same
+   8-step loop (lit for 3 steps, dim for 5) and is offset by its position
+   on the ring, so the lit run walks clockwise one cell per --pulse-step.
+   The negative delay starts each cell mid-loop instead of waiting. */
+.running .ring {
+  opacity: 0.2;
+  animation: agentStatusSnake calc(var(--pulse-step) * 8) step-end infinite;
+  animation-delay: calc(var(--pulse-step) * (var(--ring-step) - 8));
+}
+
+@keyframes agentStatusSnake {
+  0%     { opacity: 1; }
+  37.5%  { opacity: 0.2; }
+  100%   { opacity: 0.2; }
+}
+
+/* Needs you: the plus blinks. */
+.needsYou .on {
+  animation: agentStatusBlink 1.6s step-end infinite;
+}
+
+@keyframes agentStatusBlink {
+  0%   { opacity: 1; }
+  50%  { opacity: 0.25; }
+  100% { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Running freezes on its top row; needs-you holds steady. */
+  .running .ring {
+    animation: none;
+    opacity: 0.2;
+  }
+  .running .ring.top {
+    opacity: 1;
+  }
+  .needsYou .on {
+    animation: none;
+  }
+}

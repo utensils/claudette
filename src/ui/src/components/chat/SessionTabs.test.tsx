@@ -13,6 +13,8 @@ import {
 } from "../../services/tauri";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { SessionTabs } from "./SessionTabs";
+import { AppTooltip } from "../shared/AppTooltip";
+import { applySelectedModel } from "./applySelectedModel";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -27,8 +29,13 @@ vi.mock("../../services/tauri", async (importOriginal) => {
     renameChatSession: vi.fn(),
     reorderChatSessions: vi.fn(),
     readWorkspaceFileForViewer: vi.fn(),
+    getAppSetting: vi.fn().mockResolvedValue(null),
   };
 });
+
+vi.mock("./applySelectedModel", () => ({
+  applySelectedModel: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   ask: vi.fn(),
@@ -186,6 +193,24 @@ describe("SessionTabs", () => {
     ]);
   });
 
+  it("draws each session's status glyph with the shared agent status rule", async () => {
+    const sessions = [
+      makeSession("stopped", { agent_status: "Stopped" }),
+      makeSession("running", { agent_status: "Running" }),
+      makeSession("idle", { agent_status: "Idle" }),
+      makeSession("bg", { agent_status: "IdleWithBackground" }),
+      makeSession("plan", { agent_status: "Running", needs_attention: true, attention_kind: "Plan" }),
+      makeSession("ask", { agent_status: "Stopped", needs_attention: true, attention_kind: "Ask" }),
+    ];
+    listChatSessionsMock.mockResolvedValue(sessions);
+    seedStore(sessions, "idle");
+    const container = await renderTabs();
+    const states = tabs(container)
+      .slice(0, 6)
+      .map((t) => t.querySelector("[data-state]")?.getAttribute("data-state"));
+    expect(states).toEqual(["stopped", "running", "idle", "idle", "plan", "needs-you"]);
+  });
+
   it("navigates between tabs with arrow keys, Home, and End", async () => {
     const container = await renderTabs();
     await keyDown(tabs(container)[0], "ArrowRight");
@@ -275,13 +300,145 @@ describe("SessionTabs", () => {
     );
   });
 
-  it("creates a new session from the add button", async () => {
+  it("creates a new session with the default agent from the add button's menu", async () => {
     const created = makeSession("c", { turn_count: 0 });
     createChatSessionMock.mockResolvedValue(created);
     const container = await renderTabs();
-    await click(container.querySelector("button[aria-label='session_new']")!);
+    const addBtn = container.querySelector<HTMLButtonElement>(
+      "button[aria-label='session_new']",
+    )!;
+    expect(addBtn.getAttribute("aria-haspopup")).toBe("menu");
+    await click(addBtn);
+    expect(addBtn.getAttribute("aria-expanded")).toBe("true");
+    const menu = document.querySelector('[data-testid="new-chat-menu"]');
+    expect(menu).not.toBeNull();
+    // The default agent is the first "New chat with" row.
+    const defaultRow = menu!.querySelector<HTMLElement>('[role="menuitem"][data-default="true"]');
+    expect(defaultRow).not.toBeNull();
+    await click(defaultRow!);
     expect(createChatSessionMock).toHaveBeenCalledWith(WORKSPACE_ID);
     expect(useAppStore.getState().selectedSessionIdByWorkspaceId[WORKSPACE_ID]).toBe("c");
     expect(tabs(container).map((t) => t.textContent)).toContain("Chat c");
+    expect(document.querySelector('[data-testid="new-chat-menu"]')).toBeNull();
+  });
+
+  it("starts a chat on another backend's model from its 'New chat with' row", async () => {
+    const created = makeSession("e", { turn_count: 0 });
+    createChatSessionMock.mockResolvedValue(created);
+    const capabilities = {
+      thinking: false,
+      effort: false,
+      fast_mode: false,
+      one_m_context: false,
+      tools: true,
+      vision: false,
+    };
+    const base = {
+      base_url: null,
+      enabled: true,
+      discovered_models: [],
+      auth_ref: null,
+      capabilities,
+      context_window_default: 0,
+      model_discovery: false,
+      has_secret: false,
+      runtime_harness: null,
+    };
+    useAppStore.setState({
+      agentBackends: [
+        { ...base, id: "anthropic", label: "Claude Code", kind: "anthropic", default_model: "opus", manual_models: [] },
+        {
+          ...base,
+          id: "codex",
+          label: "Codex",
+          kind: "codex_native",
+          default_model: "gpt-5-codex",
+          manual_models: [
+            { id: "gpt-5-codex", label: "gpt-5-codex", context_window_tokens: 400_000, discovered: false },
+          ],
+        },
+      ],
+      defaultAgentBackendId: "anthropic",
+      codexEnabled: true,
+    });
+    const container = await renderTabs();
+    await click(container.querySelector<HTMLButtonElement>("button[aria-label='session_new']")!);
+    const rows = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-testid="new-chat-menu"] [role="menuitem"]'),
+    );
+    const codexRow = rows.find((r) => r.textContent?.includes("Codex"));
+    expect(codexRow).toBeDefined();
+    expect(codexRow!.getAttribute("data-default")).toBeNull();
+    await click(codexRow!);
+    expect(createChatSessionMock).toHaveBeenCalledWith(WORKSPACE_ID);
+    expect(vi.mocked(applySelectedModel)).toHaveBeenCalledWith("e", "gpt-5-codex", "codex");
+    expect(useAppStore.getState().selectedSessionIdByWorkspaceId[WORKSPACE_ID]).toBe("e");
+  });
+
+  it("hides the add button's tooltip while its menu is open", async () => {
+    const container = await renderTabs();
+    const tooltipRoot = document.createElement("div");
+    document.body.appendChild(tooltipRoot);
+    const tooltipReactRoot = createRoot(tooltipRoot);
+    mountedRoots.push(tooltipReactRoot);
+    mountedContainers.push(tooltipRoot);
+    await act(async () => {
+      tooltipReactRoot.render(<AppTooltip />);
+    });
+    const addBtn = container.querySelector<HTMLButtonElement>(
+      "button[aria-label='session_new']",
+    )!;
+    const pointerOver = async (el: Element) => {
+      await act(async () => {
+        el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      });
+    };
+    const tooltip = () => document.querySelector('[role="tooltip"]');
+
+    await pointerOver(addBtn);
+    expect(tooltip()?.textContent).toContain("session_new");
+
+    await click(addBtn);
+    expect(document.querySelector('[data-testid="new-chat-menu"]')).not.toBeNull();
+    expect(addBtn.hasAttribute("data-tooltip")).toBe(false);
+    expect(tooltip()).toBeNull();
+    // Moving over the glyph inside the button must not bring it back.
+    await pointerOver(addBtn.querySelector("svg")!);
+    expect(tooltip()).toBeNull();
+
+    // Closing the menu restores the tooltip.
+    await keyDown(
+      document.querySelector<HTMLInputElement>('[data-testid="new-chat-menu"] input')!,
+      "Escape",
+    );
+    expect(addBtn.getAttribute("data-tooltip")).toContain("session_new");
+  });
+
+  it("starts the default agent with Enter in the menu filter and closes on Escape", async () => {
+    const created = makeSession("d", { turn_count: 0 });
+    createChatSessionMock.mockResolvedValue(created);
+    const container = await renderTabs();
+    const addBtn = container.querySelector<HTMLButtonElement>(
+      "button[aria-label='session_new']",
+    )!;
+    await click(addBtn);
+    const filter = document.querySelector<HTMLInputElement>(
+      '[data-testid="new-chat-menu"] input',
+    )!;
+    // The filter takes focus on open; Escape from it closes the menu.
+    expect(document.activeElement).toBe(filter);
+    await keyDown(filter, "Escape");
+    expect(document.querySelector('[data-testid="new-chat-menu"]')).toBeNull();
+    expect(document.activeElement).toBe(addBtn);
+    expect(createChatSessionMock).not.toHaveBeenCalled();
+
+    await click(addBtn);
+    const input = document.querySelector<HTMLInputElement>(
+      '[data-testid="new-chat-menu"] input',
+    )!;
+    await keyDown(input, "Enter");
+    await flushEffects();
+    expect(createChatSessionMock).toHaveBeenCalledWith(WORKSPACE_ID);
+    expect(useAppStore.getState().selectedSessionIdByWorkspaceId[WORKSPACE_ID]).toBe("d");
   });
 });

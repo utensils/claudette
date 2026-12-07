@@ -18,6 +18,7 @@ vi.mock("../../workers/highlight.worker?worker", () => ({
 import type { CompletedTurn, ToolActivity } from "../../stores/useAppStore";
 import { AgentToolCallGroup } from "./AgentToolCallGroup";
 import styles from "./ChatPanel.module.css";
+import groupStyles from "./ToolCallGroup.module.css";
 import { ToolActivitiesSection } from "./ToolActivitiesSection";
 import { TurnSummary } from "./TurnSummary";
 
@@ -207,7 +208,7 @@ describe("AgentToolCallGroup", () => {
     expect(container.textContent).toContain("Editing");
     expect(container.textContent).toContain("src/app.ts");
     expect(container.textContent).toContain("+3");
-    expect(container.textContent).toContain("-2");
+    expect(container.textContent).toContain("−2");
   });
 
   it("renders an expanded Agent block as a nested mini-chat", async () => {
@@ -1043,7 +1044,7 @@ describe("ToolActivitiesSection", () => {
 
     expect(container.textContent).toContain("src/app.ts");
     expect(container.textContent).toContain("+2");
-    expect(container.textContent).toContain("-1");
+    expect(container.textContent).toContain("−1");
     expect(container.textContent).not.toContain("old");
 
     const row = container.querySelector(
@@ -1110,7 +1111,7 @@ describe("ToolActivitiesSection", () => {
 
     expect(container.textContent).toContain("src/app.ts");
     expect(container.textContent).toContain("+9");
-    expect(container.textContent).toContain("-2");
+    expect(container.textContent).toContain("−2");
 
     const row = container.querySelector(
       `button.${styles.turnEditFileRow}`,
@@ -1181,9 +1182,9 @@ describe("ToolActivitiesSection", () => {
     expect(container.textContent).toContain("src/app.ts");
     expect(container.textContent).not.toContain("other.ts");
     expect(container.textContent).toContain("+1");
-    expect(container.textContent).toContain("-1");
+    expect(container.textContent).toContain("−1");
     expect(container.textContent).not.toContain("+99");
-    expect(container.textContent).not.toContain("-99");
+    expect(container.textContent).not.toContain("−99");
   });
 });
 
@@ -1206,7 +1207,7 @@ describe("TurnSummary", () => {
     );
 
     const activities = container.querySelector(
-      `.${styles.turnActivities}`,
+      `.${groupStyles.turnActivities}`,
     ) as HTMLElement;
     expect(activities).toBeTruthy();
 
@@ -1216,7 +1217,7 @@ describe("TurnSummary", () => {
     expect(onToggle).not.toHaveBeenCalled();
 
     const header = container.querySelector(
-      `.${styles.turnHeader}[role="button"]`,
+      `.${groupStyles.turnHeader}[role="button"]`,
     ) as HTMLElement;
     expect(header.getAttribute("aria-expanded")).toBe("true");
     expect(header.getAttribute("aria-controls")).toBe(activities.id);
@@ -1265,7 +1266,7 @@ describe("TurnSummary", () => {
 
     // The completed Agent owns its header (no outer TurnSummary chevron),
     // matching the live rendering.
-    expect(container.querySelector(`.${styles.turnHeader}`)).toBeNull();
+    expect(container.querySelector(`.${groupStyles.turnHeader}`)).toBeNull();
     const header = container.querySelector(
       `.${styles.agentToolGroupHeader}[role="button"]`,
     ) as HTMLElement;

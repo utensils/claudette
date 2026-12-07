@@ -1,33 +1,48 @@
-import { CircleDot, GitBranch } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { openUrl } from "../../services/tauri";
 import { WorkspaceActions } from "../chat/WorkspaceActions";
+import {
+  formatWorkspaceTotals,
+  useWorkspaceUsageTotals,
+} from "../chat/workspaceUsageTotals";
 import { PanelToggles } from "./PanelToggles";
 import { PanelHeader } from "./PanelHeader";
 import styles from "./WorkspacePanelHeader.module.css";
+import { Icon } from "../ui";
 
-/** Header shown above an active workspace's chat view. The drag/title-bar
- *  chrome is delegated to the shared `PanelHeader` so the global Dashboard
- *  and project-scoped views render identical-feeling toolbars. Only the
- *  workspace-specific breadcrumb (repo/branch/base) and action group live
- *  here. */
+/** Header shown above an active workspace's chat view: the workspace name,
+ *  `repo / branch › base` in mono, the workspace's chat / token / cost
+ *  totals, and the action group. The drag/title-bar chrome is delegated to
+ *  the shared `PanelHeader` so the global Dashboard and project-scoped views
+ *  render identical-feeling toolbars. */
 export function WorkspacePanelHeader() {
   const { t } = useTranslation("common");
+  const { t: tChat } = useTranslation("chat");
+  // Narrow selectors: the header re-renders only when this workspace, its
+  // repository or its base branch changes, not on every update to the
+  // workspace or repository lists.
   const selectedWorkspaceId = useAppStore((s) => s.selectedWorkspaceId);
-  const workspaces = useAppStore((s) => s.workspaces);
-  const repositories = useAppStore((s) => s.repositories);
-  const defaultBranchesMap = useAppStore((s) => s.defaultBranches);
+  const ws = useAppStore((s) =>
+    s.selectedWorkspaceId
+      ? s.workspaces.find((w) => w.id === s.selectedWorkspaceId)
+      : undefined,
+  );
+  const repoId = ws?.repository_id;
+  const repo = useAppStore((s) =>
+    repoId ? s.repositories.find((r) => r.id === repoId) : undefined,
+  );
+  const defaultBranch = useAppStore((s) =>
+    repoId ? s.defaultBranches[repoId] : undefined,
+  );
   // The issue/PR breadcrumb is part of the project-view issues/PRs
   // feature, so it stays gated behind the same flag.
   const projectViewEnabled = useAppStore((s) => s.projectViewIssuesPrsEnabled);
   const scmLink = useAppStore((s) =>
     selectedWorkspaceId ? s.workspaceScmLinks[selectedWorkspaceId] : undefined,
   );
-
-  const ws = workspaces.find((w) => w.id === selectedWorkspaceId);
-  const repo = repositories.find((r) => r.id === ws?.repository_id);
-  const defaultBranch = repo ? defaultBranchesMap[repo.id] : undefined;
+  const totals = useWorkspaceUsageTotals(ws?.id ?? null);
+  const totalsLine = formatWorkspaceTotals(totals, tChat);
 
   // "What is this workspace for" — the issue/PR it was spun up against.
   // Clicking opens the source in the browser.
@@ -46,32 +61,36 @@ export function WorkspacePanelHeader() {
         })}
         onClick={() => void openUrl(scmLink.url)}
       >
-        <CircleDot size={11} className={styles.scmLinkIcon} aria-hidden />
+        <Icon name="issue" size={14} className={styles.scmLinkIcon} aria-hidden />
         <span className={styles.scmLinkNumber}>#{scmLink.number}</span>
         <span className={styles.scmLinkTitle}>{scmLink.title}</span>
       </button>
     ) : null;
 
+  const baseBranch = defaultBranch?.replace(/^origin\//, "");
   const left = ws ? (
     <span className={styles.headerLeft}>
-      {repo ? (
+      <span className={styles.titleBlock}>
+        <span
+          className={styles.title}
+          title={repo ? `${repo.name} / ${ws.name}` : ws.name}
+        >
+          {ws.name}
+        </span>
         <span className={styles.branchInfo}>
-          <span className={styles.repoName}>{repo.name}</span>
-          <span className={styles.branchSep}>/</span>
-          <GitBranch size={12} className={styles.branchIcon} />
+          {repo && <span className={styles.repoName}>{repo.name}</span>}
+          {repo && <span className={styles.branchSep}>/</span>}
           <span className={styles.branchName}>{ws.branch_name}</span>
-          {defaultBranch && (
+          {baseBranch && (
             <>
-              <span className={styles.branchArrow}>{">"}</span>
-              <span className={styles.baseBranch}>
-                {defaultBranch.replace(/^origin\//, "")}
+              <span className={styles.branchArrow} aria-hidden="true">
+                ›
               </span>
+              <span className={styles.baseBranch}>{baseBranch}</span>
             </>
           )}
         </span>
-      ) : (
-        <span className={styles.repoName}>{ws.name}</span>
-      )}
+      </span>
       {scmLinkEl}
     </span>
   ) : null;
@@ -81,6 +100,11 @@ export function WorkspacePanelHeader() {
       left={left}
       right={
         <>
+          {totalsLine && (
+            <span className={styles.totals} data-testid="workspace-header-totals">
+              {totalsLine}
+            </span>
+          )}
           <WorkspaceActions worktreePath={ws?.worktree_path ?? null} />
           <PanelToggles />
         </>

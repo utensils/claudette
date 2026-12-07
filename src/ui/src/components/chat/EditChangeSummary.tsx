@@ -1,6 +1,6 @@
 import { memo, useContext, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronUp, FilePenLine, Pencil } from "lucide-react";
+import { Icon } from "../ui";
 import { relativizePath } from "../../hooks/toolSummary";
 import { bootstrapGrammarRegistry } from "../../utils/grammarRegistry";
 import { getCachedHighlight, highlightCode } from "../../utils/highlight";
@@ -8,6 +8,7 @@ import { languageForFile } from "../../utils/languageForFile";
 import { HighlightedPlainText } from "./HighlightedPlainText";
 import type { EditFileStat, EditPreviewLine, EditSummary } from "./editActivitySummary";
 import { ScrollContext } from "./ScrollContext";
+import { MINUS } from "../../utils/format";
 import styles from "./ChatPanel.module.css";
 
 type PreviewState =
@@ -45,7 +46,7 @@ export function InlineEditSummary({
   );
   return (
     <span className={styles.inlineEditSummary}>
-      <Pencil size={12} aria-hidden="true" className={styles.inlineEditIcon} />
+      <Icon name="edit" size={14} aria-hidden="true" className={styles.inlineEditIcon} />
       <span className={styles.inlineEditVerb}>{t("edit_summary_editing")}</span>
       {isMulti || !onOpenFile ? (
         <span className={styles.inlineEditPath}>
@@ -197,7 +198,7 @@ export function TurnEditSummaryCard({
           {t("edit_summary_files_changed", { count: summary.files.length })}
         </span>
         <ChangeStats added={summary.added} removed={summary.removed} />
-        {listExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        {listExpanded ? <Icon name="chevron-up" size={14} /> : <Icon name="chevron-down" size={14} />}
       </button>
       {listExpanded && <div className={styles.turnEditFileList}>
         {summary.files.map((file) => {
@@ -247,7 +248,7 @@ export function TurnEditSummaryCard({
                         onOpenFile(file.filePath);
                       }}
                     >
-                      <FilePenLine size={13} />
+                      <Icon name="file-edit" size={14} />
                     </button>
                   )}
                   {canExpand && (
@@ -261,7 +262,7 @@ export function TurnEditSummaryCard({
                         toggleFile(file);
                       }}
                     >
-                      {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      {expanded ? <Icon name="chevron-up" size={14} /> : <Icon name="chevron-down" size={14} />}
                     </button>
                   )}
                 </div>
@@ -286,7 +287,7 @@ function ChangeStats({ added, removed }: { added: number; removed: number }) {
   return (
     <span className={styles.changeStats}>
       <AnimatedStat value={added} prefix="+" className={styles.changeStatsAdded} />
-      <AnimatedStat value={removed} prefix="-" className={styles.changeStatsRemoved} />
+      <AnimatedStat value={removed} prefix={MINUS} className={styles.changeStatsRemoved} />
     </span>
   );
 }
@@ -297,7 +298,7 @@ function AnimatedStat({
   className,
 }: {
   value: number;
-  prefix: "+" | "-";
+  prefix: "+" | typeof MINUS;
   className: string;
 }) {
   return (

@@ -3,7 +3,7 @@ import type { AppState } from "../useAppStore";
 
 export interface ChatTurnSettings {
   // Keyed by chat session id, matching every existing consumer
-  // (ChatToolbar, ComposerToolbar, ChatPanel, ChatInputArea). The slice's
+  // (ComposerToolbar, ChatPanel, ChatInputArea). The slice's
   // record name says "workspace" historically but the real key is the
   // session — toolbar state is per-conversation, not per-worktree.
   chatSessionId: string;

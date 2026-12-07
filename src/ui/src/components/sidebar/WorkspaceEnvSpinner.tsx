@@ -1,16 +1,16 @@
 /**
- * Per-row spinner shown in the sidebar while a workspace's
+ * Per-row indicator shown in the sidebar while a workspace's
  * env-provider layer is resolving (direnv/mise/dotenv/nix-devshell).
- * Renders the same conic-gradient ring used for the agent-running
- * spinner so the visual language stays consistent — only the tooltip
- * differs, naming the plugin currently running and how long it has
- * been going. Returns `null` when the workspace isn't preparing, so
- * the caller can use this as a drop-in priority element in the
- * existing status-icon cascade.
+ * A static, muted `timer` glyph: this is not agent work, so it gets
+ * neither the AgentStatus glyph nor a spinner. The tooltip names the
+ * plugin currently running and how long it has been going. Returns
+ * `null` when the workspace isn't preparing, so the caller can use this
+ * as a drop-in priority element in the existing status-icon cascade.
  */
 import { useTranslation } from "react-i18next";
 import { useEnvElapsedSeconds } from "../../hooks/useEnvElapsedSeconds";
-import styles from "./Sidebar.module.css";
+import { Icon } from "../ui";
+import rowStyles from "./WorkspaceRow.module.css";
 
 interface WorkspaceEnvSpinnerProps {
   workspaceId: string;
@@ -49,8 +49,8 @@ export function WorkspaceEnvSpinner({ workspaceId }: WorkspaceEnvSpinnerProps) {
         seconds,
       });
   return (
-    <span className={styles.statusSpinner} aria-label={label} title={label}>
-      <span className={styles.statusSpinnerRing} />
+    <span className={`${rowStyles.glyph} ${rowStyles.pendingGlyph}`} title={label}>
+      <Icon name="timer" size={14} label={label} />
     </span>
   );
 }

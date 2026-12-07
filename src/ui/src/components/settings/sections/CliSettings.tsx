@@ -71,7 +71,7 @@ export function CliSettings() {
 
   return (
     <div>
-      <h2 className={styles.sectionTitle}>{t("cli_title")}</h2>
+      <h2 className={styles.sectionTitle}>{t("nav_command_line")}</h2>
 
       {error && <div className={styles.error}>{error}</div>}
 

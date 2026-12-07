@@ -1,6 +1,8 @@
 import { useAppStore } from "../../stores/useAppStore";
 import { useTranslation } from "react-i18next";
 import type { AgentDetails } from "../../hooks/mergeSubagentTaskRuns";
+import { AgentStatus } from "../ui";
+import { subagentStatusState } from "./agentsPanelModel";
 import styles from "./TaskList.module.css";
 
 type SidebarKey = keyof typeof import("../../locales/en/sidebar.json");
@@ -14,7 +16,13 @@ const statusKeys: Record<string, SidebarKey> = {
 
 export function SubagentStatus({ status }: { status: string }) {
   const { t } = useTranslation("sidebar");
-  return <span className={styles.agentStatus} data-status={status}>{t(statusKeys[status] ?? "agent_unknown")}</span>;
+  // The glyph is decorative: the text label beside it names the state.
+  return (
+    <span className={styles.agentStatus} data-status={status}>
+      <AgentStatus state={subagentStatusState(status)} />
+      {t(statusKeys[status] ?? "agent_unknown")}
+    </span>
+  );
 }
 
 function LinkedSessionButton({ sessionId }: { sessionId: string }) {

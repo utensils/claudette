@@ -1,0 +1,28 @@
+---
+import PixelGlyph from './PixelGlyph.astro';
+
+// Same seven states, names and meanings as the app's agent status glyph.
+const states = [
+  { id: 'running', name: 'Running', desc: 'Producing tokens' },
+  { id: 'ask', name: 'Needs you', desc: 'Waiting on your answer' },
+  { id: 'plan', name: 'Plan ready', desc: 'Read-only plan to approve' },
+  { id: 'done', name: 'Done', desc: 'Work ready to review' },
+  { id: 'stopped', name: 'Stopped', desc: 'Errored or stopped' },
+  { id: 'idle', name: 'Idle', desc: 'Session waiting' },
+  { id: 'sleeping', name: 'Sleeping', desc: 'Nothing running' },
+] as const;
+---
+
+<section class="states" aria-labelledby="states-title">
+  <div class="wrap states-inner">
+    <h2 id="states-title">One glance answers<br />"who needs me?"</h2>
+    <ul class="state-list">
+      {states.map((s) => (
+        <li>
+          <PixelGlyph status={s.id} large />
+          <span class="state-text"><strong>{s.name}</strong><span>{s.desc}</span></span>
+        </li>
+      ))}
+    </ul>
+  </div>
+</section>

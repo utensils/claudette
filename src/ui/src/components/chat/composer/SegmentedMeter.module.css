@@ -1,13 +1,16 @@
+/* Context chip: the cell meter plus "N% context", in the toolbar's chip
+ * shape (hairline pill, caption height). */
 .meter {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  height: 28px;
   background: transparent;
-  border: none;
+  border: 1px solid var(--border-subtle);
   cursor: pointer;
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
   transition: background var(--transition-fast);
   font-family: inherit;
 }
@@ -50,8 +53,8 @@
 
 .readout {
   font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-dim);
+  font-size: var(--type-meta-size);
+  color: var(--text-muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }

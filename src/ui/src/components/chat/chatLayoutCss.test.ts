@@ -107,3 +107,70 @@ describe("AgentQuestionCard.module.css invariants", () => {
     expect(selectedHoverBody).toMatch(/background:\s*rgba\(var\(--accent-primary-rgb\),\s*0\.16\)\s*;/);
   });
 });
+
+describe("ToolCallGroup.module.css invariants", () => {
+  // The grouped tool-call block moved out of ChatPanel.module.css. Like
+  // `.turnEditSummary`, it has `overflow: hidden` for its rounded corners
+  // inside the messages flex column, so it must not shrink.
+  it("the block is a raised surface that can't collapse in a flex column", () => {
+    const css = readCss("ToolCallGroup.module.css");
+    const body = ruleBody(css, ".turnSummary");
+    expect(body).toMatch(/background:\s*var\(--surface-raised\)\s*;/);
+    expect(body).toMatch(/border:\s*1px solid var\(--border-subtle\)\s*;/);
+    expect(body).toMatch(/flex-shrink:\s*0\s*;/);
+    expect(body).toMatch(/overflow:\s*hidden\s*;/);
+  });
+
+  it("rows are flat inside the block, divided by hairlines (no card-in-card)", () => {
+    const css = readCss("ToolCallGroup.module.css");
+    expect(ruleBody(css, ".turnActivities > .row")).toMatch(/border:\s*none\s*;/);
+    // ruleBody's escaping doesn't cover `+`, so match this rule directly.
+    expect(css).toMatch(
+      /\.turnActivities > \.row \+ \.row\s*\{[^}]*border-top:\s*1px solid var\(--border-subtle\)\s*;/,
+    );
+  });
+
+  it("the moved rules are no longer defined in ChatPanel.module.css", () => {
+    const css = readCss("ChatPanel.module.css");
+    expect(css).not.toMatch(/^\.turnSummary\s*\{/m);
+    expect(css).not.toMatch(/^\.turnActivities\s*\{/m);
+  });
+});
+
+// Accent budget: coral marks running state and the one primary action
+// (Send). Focus and toolbar on-states in the composer stay neutral, per
+// the Chat board.
+describe("composer accent budget", () => {
+  const CORAL = /accent-primary|accent-text|selected-bg/;
+
+  it("the composer's focus border is neutral, never coral", () => {
+    const body = ruleBody(readCss("ChatPanel.module.css"), ".inputArea:focus-within");
+    expect(body).toMatch(/border-color:\s*var\(--text-dim\)\s*;/);
+    expect(body).not.toMatch(CORAL);
+  });
+
+  it("the thinking pill's on-state is a neutral wash with primary text", () => {
+    const css = readCss("composer/ReasoningPill.module.css");
+    const active = ruleBody(css, ".pillActive");
+    expect(active).toMatch(/background:\s*var\(--hover-bg\)\s*;/);
+    expect(active).not.toMatch(CORAL);
+    for (const selector of [".pillActive .segment", ".menuItemActive", ".menuItemActive:hover"]) {
+      expect(ruleBody(css, selector), selector).not.toMatch(CORAL);
+    }
+    // ruleBody's escaping doesn't cover parentheses, so match this rule directly.
+    const activeHover = css.match(
+      /\.pillActive \.segment:hover:not\(:disabled\)\s*\{([^}]*)\}/,
+    );
+    expect(activeHover).not.toBeNull();
+    expect(activeHover![1]).not.toMatch(CORAL);
+    expect(ruleBody(css, ".pillActive .segment")).toMatch(/color:\s*var\(--text-primary\)\s*;/);
+  });
+
+  it("toggles folded into the overflow menu use the same neutral on-state", () => {
+    const css = readCss("composer/OverflowMenu.module.css");
+    const active = ruleBody(css, ".itemActive");
+    expect(active).toMatch(/color:\s*var\(--text-primary\)\s*;/);
+    expect(active).not.toMatch(CORAL);
+    expect(ruleBody(css, ".itemActive:hover")).not.toMatch(CORAL);
+  });
+});

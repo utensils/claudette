@@ -1,4 +1,5 @@
-import { CircleCheck, CircleDashed, CircleQuestionMark, CircleAlert, CircleStop } from "lucide-react";
+import { AgentStatus } from "../ui/AgentStatus";
+import { agentStatusStateFromKind } from "../../utils/agentStatusState";
 import styles from "./SessionStatusIcon.module.css";
 
 export type SessionStatusKind =
@@ -11,43 +12,32 @@ export type SessionStatusKind =
 
 interface Props {
   status: SessionStatusKind;
+  /** Footprint of the icon slot in px. The pixel glyph is centred inside
+   *  it: 1x cells (11px glyph) below 20px, 2x cells (20px glyph) above. */
   size?: number;
+  /**
+   * Default true: the glyph is `aria-hidden`, as the lucide icons it
+   * replaced were, so it never changes the accessible name of the tab or
+   * card around it (callers that need one label the wrapper, as the
+   * dashboard card does). Pass false where the glyph is the only status
+   * signal to expose it as `role="img"` with the localized state name.
+   */
+  decorative?: boolean;
 }
 
-export function SessionStatusIcon({ status, size = 14 }: Props) {
-  switch (status.kind) {
-    case "running":
-      return (
-        <span
-          className={styles.spinnerWrap}
-          style={{ width: size, height: size }}
-        >
-          <span className={styles.spinner} />
-        </span>
-      );
-    case "ask":
-      return (
-        <span className={styles.pulse}>
-          <CircleQuestionMark size={size} style={{ color: "var(--badge-ask)" }} />
-        </span>
-      );
-    case "plan":
-      return (
-        <span className={styles.pulse}>
-          <CircleAlert size={size} style={{ color: "var(--badge-plan)" }} />
-        </span>
-      );
-    case "unread":
-      return (
-        <span className={styles.pulse}>
-          <CircleCheck size={size} style={{ color: "var(--badge-done)" }} />
-        </span>
-      );
-    case "stopped":
-      return (
-        <CircleStop size={size} style={{ color: "var(--status-stopped)" }} />
-      );
-    case "idle":
-      return <CircleDashed size={size} style={{ color: "var(--text-dim)" }} />;
-  }
+/**
+ * Session / workspace status glyph. Renders the shared AgentStatus pixel
+ * glyph (components/ui) so tabs, cards and rows read the same state the
+ * same way; callers keep using the SessionStatusKind vocabulary.
+ */
+export function SessionStatusIcon({ status, size = 14, decorative = true }: Props) {
+  return (
+    <span className={styles.slot} style={{ width: size, height: size }}>
+      <AgentStatus
+        state={agentStatusStateFromKind(status.kind)}
+        size={size >= 20 ? "2x" : "1x"}
+        decorative={decorative}
+      />
+    </span>
+  );
 }

@@ -29,7 +29,7 @@ export type Model = {
   readonly supportsEffort?: boolean;
   readonly supportsFastMode?: boolean;
   /** Maximum total tokens this model can hold across input + cache + output.
-   *  Used by the ContextMeter to compute utilization as a percentage. */
+   *  Used by the context meter (SegmentedMeter) to compute utilization as a percentage. */
   readonly contextWindowTokens: number;
 };
 
@@ -291,10 +291,14 @@ export function shouldExposeBackendModels(
   backend: BackendRegistrySource,
   alternativeBackendsEnabled: boolean,
   codexEnabled = false,
+  antigravityEnabled = false,
 ): boolean {
   if (!backend.enabled || backend.id === "anthropic") return false;
   if (backend.kind === "codex_subscription") return false;
   if (backend.kind === "codex_native") return codexEnabled;
+  // Antigravity has its own switch, like Codex; Agent providers covers
+  // only Ollama, OpenAI API and custom providers.
+  if (backend.kind === "antigravity") return antigravityEnabled;
   return alternativeBackendsEnabled;
 }
 
@@ -302,6 +306,7 @@ export function buildModelRegistry(
   alternativeBackendsEnabled: boolean,
   backends: readonly BackendRegistrySource[],
   codexEnabled = false,
+  antigravityEnabled = false,
 ): readonly Model[] {
   let models: Model[] | undefined;
   for (const backend of backends) {
@@ -309,6 +314,7 @@ export function buildModelRegistry(
       backend,
       alternativeBackendsEnabled,
       codexEnabled,
+      antigravityEnabled,
     )) continue;
     const target = models ??= [...MODELS];
     collectFlatBackendModels(backend, resolvePickerModels(backend), target);

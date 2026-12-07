@@ -1,12 +1,6 @@
-import {
-  GitMerge,
-  GitPullRequestArrow,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
-  type LucideIcon,
-} from "lucide-react";
 import i18n from "../../i18n";
 import type { ScmSummary } from "../../types/plugin";
+import type { IconName } from "../ui";
 
 /**
  * Visual spec for the PR-state status icon shown on a workspace row /
@@ -18,7 +12,8 @@ import type { ScmSummary } from "../../types/plugin";
  * surface owns its own CSS-module styling for the icon slot).
  */
 export interface ScmPrIconSpec {
-  Icon: LucideIcon;
+  /** Glyph name, for callers that render their own `<Icon>`. */
+  iconName: IconName;
   color: string;
   /** Default English title; surfaces with i18n can override via the
    *  returned PR / CI state if they need a localized tooltip. */
@@ -33,10 +28,10 @@ export interface ScmPrIconSpec {
  * should fall through to their existing "stopped / idle" rendering.
  *
  * Precedence within PR state:
- *   merged → GitMerge (badge-plan)
- *   closed → GitPullRequestClosed (status-stopped)
- *   draft  → GitPullRequestDraft (text-dim)
- *   open   → GitPullRequestArrow tinted by CI state
+ *   merged → merge (badge-plan)
+ *   closed → pr-closed (status-stopped)
+ *   draft  → pr-draft (text-dim)
+ *   open   → pull-request tinted by CI state
  *            (failure→stopped, pending→ask, otherwise→done)
  */
 export function resolveScmPrIcon(
@@ -44,11 +39,11 @@ export function resolveScmPrIcon(
 ): ScmPrIconSpec | null {
   if (!summary?.hasPr || !summary.prState) return null;
   const { prState, ciState } = summary;
-  const Icon =
-    prState === "merged" ? GitMerge
-      : prState === "closed" ? GitPullRequestClosed
-        : prState === "draft" ? GitPullRequestDraft
-          : GitPullRequestArrow;
+  const iconName: IconName =
+    prState === "merged" ? "merge"
+      : prState === "closed" ? "pr-closed"
+        : prState === "draft" ? "pr-draft"
+          : "pull-request";
   const color =
     prState === "merged" ? "var(--badge-plan)"
       : prState === "closed" ? "var(--status-stopped)"
@@ -60,7 +55,7 @@ export function resolveScmPrIcon(
   // typed union, rather than showing an i18n key.
   const prStateLabel = i18n.t(`pr_state_${prState}`, { defaultValue: prState });
   return {
-    Icon,
+    iconName,
     color,
     title: ciState
       ? i18n.t("pr_status_title_ci", {

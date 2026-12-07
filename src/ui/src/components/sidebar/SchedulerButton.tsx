@@ -1,4 +1,4 @@
-import { Clock } from "lucide-react";
+import { Icon } from "../ui";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { liveSessionId, summarize, taskStatus } from "../scheduler/schedulerModel";
@@ -48,7 +48,7 @@ export function SchedulerButton() {
       aria-label={label}
       aria-pressed={schedulerOpen}
     >
-      <Clock size={12} />
+      <Icon name="clock" size={14} />
       {(armed > 0 || summary.attention > 0) && (
         <span className={badgeClass}>{summary.attention > 0 ? "!" : armed}</span>
       )}

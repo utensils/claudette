@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  AlertTriangle,
-  ChevronDown,
-  ChevronRight,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
 import { useAppStore } from "../../../stores/useAppStore";
 import { RepoIcon } from "../../shared/RepoIcon";
 import { formatBytes } from "../../../utils/formatBytes";
@@ -20,12 +13,15 @@ import {
   type WorkspaceStorageEntry,
 } from "../../../services/tauri";
 import { useOrphanBulkPurge } from "./useOrphanBulkPurge";
+import { SettingRow } from "../SettingRow";
+import { defaultOf, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
+import { Icon } from "../../ui";
 
 // Mirrors src/snapshot.rs DEFAULT_CHECKPOINT_RETENTION_COUNT and bounds.
 // Out-of-range values are silently clamped by the backend reader; we
 // clamp here too so the UI can't display a misleading value.
-const DEFAULT_RETENTION = 50;
+const DEFAULT_RETENTION = Number(defaultOf("checkpoint_retention_count"));
 const MIN_RETENTION = 1;
 const MAX_RETENTION = 1000;
 
@@ -105,8 +101,8 @@ export function StorageSettings() {
       .catch(() => {});
   }, []);
 
-  const saveRetention = useCallback(async () => {
-    const parsed = parseStrictInteger(retentionDraft);
+  const saveRetention = useCallback(async (draftOverride?: string) => {
+    const parsed = parseStrictInteger(draftOverride ?? retentionDraft);
     if (parsed === null) {
       setRetentionError(t("checkpoint_retention_invalid"));
       return;
@@ -308,7 +304,7 @@ export function StorageSettings() {
     <div>
       <div className={styles.storageHeader}>
         <div className={styles.storageHeaderText}>
-          <h2 className={styles.sectionTitle}>{t("storage_section_title")}</h2>
+          <h2 className={styles.sectionTitle}>{t("nav_storage_worktrees")}</h2>
           <p className={styles.sectionDescription}>
             {t("storage_section_description", {
               total: totalArchivedAcrossAllRepos,
@@ -323,7 +319,7 @@ export function StorageSettings() {
             disabled={loading}
             title={t("storage_rescan_tooltip")}
           >
-            <RefreshCw size={12} />
+            <Icon name="refresh" size={14} />
             {loading ? t("storage_rescanning") : t("storage_rescan")}
           </button>
           {totalOrphanedCount > 0 && (
@@ -335,7 +331,7 @@ export function StorageSettings() {
               }
               title={t("storage_delete_all_orphans_tooltip")}
             >
-              <Trash2 size={12} />
+              <Icon name="delete" size={14} />
               {t(
                 totalOrphanedCount === 1
                   ? "storage_delete_all_orphans_button_singular"
@@ -361,38 +357,44 @@ export function StorageSettings() {
         <div className={styles.storageError}>{error}</div>
       )}
 
-      <h3 className={styles.subsectionTitle}>
-        {t("checkpoint_retention_title")}
-      </h3>
-      <p className={styles.sectionDescription}>
-        {t("checkpoint_retention_description", { count: retention })}
-      </p>
-      <div className={styles.storageHeaderActions}>
-        <input
-          type="number"
-          min={MIN_RETENTION}
-          max={MAX_RETENTION}
-          step={1}
-          value={retentionDraft}
-          disabled={retentionSaving}
-          onChange={(e) => setRetentionDraft(e.target.value)}
-          aria-label={t("checkpoint_retention_title")}
-        />
-        <button
-          type="button"
-          className={styles.iconBtn}
-          onClick={saveRetention}
-          disabled={
-            retentionSaving ||
-            retentionDraft === String(retention) ||
-            parseStrictInteger(retentionDraft) === null
-          }
-        >
-          {retentionSaving
-            ? t("checkpoint_retention_saving")
-            : tCommon("save")}
-        </button>
-      </div>
+      <SettingRow
+        id="checkpoint-retention"
+        label={t("checkpoint_retention_title")}
+        description={t("checkpoint_retention_description", { count: retention })}
+        modified={isKeyModified("checkpoint_retention_count", String(retention))}
+        onReset={() => {
+          const dflt = defaultOf("checkpoint_retention_count");
+          setRetentionDraft(dflt);
+          void saveRetention(dflt);
+        }}
+      >
+        <div className={styles.storageHeaderActions}>
+          <input
+            type="number"
+            min={MIN_RETENTION}
+            max={MAX_RETENTION}
+            step={1}
+            value={retentionDraft}
+            disabled={retentionSaving}
+            onChange={(e) => setRetentionDraft(e.target.value)}
+            aria-label={t("checkpoint_retention_title")}
+          />
+          <button
+            type="button"
+            className={styles.iconBtn}
+            onClick={() => void saveRetention()}
+            disabled={
+              retentionSaving ||
+              retentionDraft === String(retention) ||
+              parseStrictInteger(retentionDraft) === null
+            }
+          >
+            {retentionSaving
+              ? t("checkpoint_retention_saving")
+              : tCommon("save")}
+          </button>
+        </div>
+      </SettingRow>
       {retentionError && (
         <div className={styles.storageError}>{retentionError}</div>
       )}
@@ -486,7 +488,7 @@ export function StorageSettings() {
                 onClick={() => startConfirmedPurge(confirmPaths)}
                 disabled={bulkProgress !== null}
               >
-                <Trash2 size={12} />
+                <Icon name="delete" size={14} />
                 {bulkProgress
                   ? t("storage_orphaned_deleting")
                   : confirmPaths.length === 1
@@ -542,9 +544,9 @@ function RepoCard({
         >
           {hasDetails ? (
             expanded ? (
-              <ChevronDown size={14} />
+              <Icon name="chevron-down" size={14} />
             ) : (
-              <ChevronRight size={14} />
+              <Icon name="chevron-right" size={14} />
             )
           ) : (
             <span className={styles.storageCardChevronSpacer} />
@@ -553,11 +555,7 @@ function RepoCard({
         <div className={styles.storageCardMain}>
           <div className={styles.storageCardTitle}>
             {isUnknown ? (
-              <AlertTriangle
-                size={14}
-                className={styles.storageUnknownIcon}
-                aria-hidden
-              />
+              <Icon name="warning" size={14} className={styles.storageUnknownIcon} aria-hidden />
             ) : (
               card.repo?.icon && (
                 <RepoIcon
@@ -592,7 +590,7 @@ function RepoCard({
               onClick={onPurgeAllOrphansForRepo}
               title={t("storage_delete_orphans_tooltip")}
             >
-              <Trash2 size={12} />
+              <Icon name="delete" size={14} />
               {t(
                 card.orphans.length === 1
                   ? "storage_delete_orphans_button_singular"
@@ -661,7 +659,7 @@ function RepoCard({
                   onClick={() => onPurgeOrphan(o.path)}
                   title={t("storage_orphaned_delete")}
                 >
-                  <Trash2 size={12} />
+                  <Icon name="delete" size={14} />
                 </button>
               </div>
             );

@@ -25,7 +25,7 @@ impl SubagentTracker {
                 self.agent_tools.insert(id.clone());
                 None
             }
-            AgentEvent::Stream(StreamEvent::Assistant { message }) => {
+            AgentEvent::Stream(StreamEvent::Assistant { message, .. }) => {
                 for block in &message.content {
                     if let ContentBlock::ToolUse { id, name } = block
                         && (name == "Agent" || name == "Task")

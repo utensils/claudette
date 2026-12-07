@@ -63,6 +63,7 @@ export function resolvePinnedPromptModel(
     store.alternativeBackendsEnabled,
     store.agentBackends,
     store.codexEnabled,
+    store.antigravityEnabled,
   );
   const entry = findProviderQualifiedModel(
     registry,
@@ -262,4 +263,42 @@ export async function preparePinnedPromptTarget(
   store.selectSession(ctx.workspaceId, session.id);
 
   return { sessionId: session.id, openedNewSession: true };
+}
+
+/**
+ * Hand a pin's prompt to the tab `preparePinnedPromptTarget` just opened.
+ *
+ * The composer that was clicked is bound to a different session, so the
+ * prompt travels through the store: auto-send pins are enqueued for
+ * `ChatPanel` to dispatch once the new tab is active, and the rest seed the
+ * new tab's draft (read by `ChatInputArea` when it sees the session change).
+ */
+export function handOffPinnedPromptToNewSession(
+  pin: Pick<PinnedPrompt, "auto_send" | "prompt">,
+  sessionId: string,
+): void {
+  const store = useAppStore.getState();
+  if (pin.auto_send) {
+    store.enqueueChatPrompt(sessionId, pin.prompt);
+  } else {
+    store.setChatDraft(sessionId, pin.prompt);
+  }
+}
+
+/**
+ * Run a `new_session` pin from outside the composer (the tab strip's "+"
+ * menu): open, configure and select its tab, then hand the prompt over.
+ * Throws when the tab could not be created, like the composer path.
+ */
+export async function launchPinnedPromptInNewSession(
+  pin: PinnedPrompt,
+  workspaceId: string,
+): Promise<string> {
+  const target = await preparePinnedPromptTarget(
+    { ...pin, new_session: true },
+    // The source session is only used when a pin runs in place.
+    { workspaceId, sessionId: "" },
+  );
+  handOffPinnedPromptToNewSession(pin, target.sessionId);
+  return target.sessionId;
 }

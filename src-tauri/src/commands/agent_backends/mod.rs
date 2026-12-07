@@ -28,6 +28,7 @@ struct CodexLoginComplete {
     error: Option<String>,
 }
 
+mod antigravity_gate;
 mod api_protocol;
 mod auto_detect;
 mod codex_auth;
@@ -42,21 +43,21 @@ mod runtime_dispatch;
 pub use gateway::BackendGateway;
 pub use runtime_dispatch::{resolve_backend_request_defaults, resolve_backend_runtime};
 
+use antigravity_gate::{apply_detected_first_class_gates, resolve_gated_backend_list_default};
 use auto_detect::{
-    apply_backend_auto_detections, backend_auto_detect_disabled,
-    persist_backend_auto_detect_opt_out, probe_antigravity_backend, probe_codex_backend,
-    probe_model_discovery_backend, should_probe_backend_auto_detection,
+    apply_backend_auto_detections, persist_backend_auto_detect_opt_out, probe_antigravity_backend,
+    probe_codex_backend, probe_model_discovery_backend, should_probe_backend_auto_detection,
     skipped_backend_auto_detection,
 };
 use codex_gate::{
-    LEGACY_NATIVE_CODEX_SETTING_KEY, NATIVE_CODEX_BACKEND_ID, NATIVE_CODEX_SETTING_KEY,
-    ensure_backend_allowed_by_gate, ensure_backend_id_allowed_by_gate, ensure_native_codex_enabled,
+    NATIVE_CODEX_BACKEND_ID, ensure_backend_allowed_by_gate, ensure_backend_id_allowed_by_gate,
+    ensure_native_codex_enabled,
 };
 pub use config::{BackendListResponse, BackendSecretUpdate, BackendStatus};
 use config::{
-    SECRET_BUCKET, apply_discovered_models, canonical_backend_id, find_backend,
-    load_backend_configs, load_backend_configs_tolerant, normalize_backend,
-    purge_retired_backend_settings, resolve_backend_list_default, save_backend_configs,
+    SECRET_BUCKET, apply_discovered_models, find_backend, load_backend_configs,
+    load_backend_configs_tolerant, normalize_backend, purge_retired_backend_settings,
+    save_backend_configs,
 };
 use discovery::{agy_cli_command, codex_cli_command, discover_models, test_backend_connectivity};
 
@@ -81,8 +82,12 @@ pub async fn list_agent_backends(
         .map_err(|e| e.to_string())?
         .unwrap_or_else(|| "anthropic".to_string());
     let mut loaded = load_backend_configs_tolerant(&db)?;
-    let default_backend_id =
-        resolve_backend_list_default(&loaded.backends, &mut loaded.warnings, stored_default);
+    let default_backend_id = resolve_gated_backend_list_default(
+        &db,
+        &loaded.backends,
+        &mut loaded.warnings,
+        stored_default,
+    )?;
     Ok(BackendListResponse {
         backends: loaded.backends,
         default_backend_id,
@@ -136,14 +141,7 @@ pub async fn auto_detect_agent_backends(
         },
     );
     let mut detections = vec![codex_detection, ollama_detection, antigravity_detection];
-    if detections.iter().any(|detection| {
-        canonical_backend_id(&detection.backend_id) == NATIVE_CODEX_BACKEND_ID && detection.detected
-    }) && !backend_auto_detect_disabled(&db, NATIVE_CODEX_BACKEND_ID)?
-    {
-        db.set_app_setting(NATIVE_CODEX_SETTING_KEY, "true")
-            .map_err(|e| e.to_string())?;
-        db.set_app_setting(LEGACY_NATIVE_CODEX_SETTING_KEY, "true")
-            .map_err(|e| e.to_string())?;
+    if apply_detected_first_class_gates(&db, &detections)? {
         backends = load_backend_configs(&db)?;
     }
     let (changed, mut warnings) = apply_backend_auto_detections(&db, &mut backends, &detections)?;
@@ -162,8 +160,12 @@ pub async fn auto_detect_agent_backends(
         .get_app_setting("default_agent_backend")
         .map_err(|e| e.to_string())?
         .unwrap_or_else(|| "anthropic".to_string());
-    let default_backend_id =
-        resolve_backend_list_default(&loaded.backends, &mut loaded.warnings, stored_default);
+    let default_backend_id = resolve_gated_backend_list_default(
+        &db,
+        &loaded.backends,
+        &mut loaded.warnings,
+        stored_default,
+    )?;
 
     Ok(BackendListResponse {
         backends: loaded.backends,
@@ -682,10 +684,13 @@ mod tests {
     use super::auto_detect::{
         BackendAutoDetection, auto_detect_disabled_key, codex_startup_models,
     };
-    use super::codex_gate::{FIRST_CLASS_BACKENDS_PROMOTION_KEY, LEGACY_NATIVE_CODEX_BACKEND_ID};
+    use super::codex_gate::{
+        FIRST_CLASS_BACKENDS_PROMOTION_KEY, LEGACY_NATIVE_CODEX_BACKEND_ID,
+        LEGACY_NATIVE_CODEX_SETTING_KEY, NATIVE_CODEX_SETTING_KEY,
+    };
     use super::config::{
-        SETTINGS_KEY, backend_kind_hash_key, read_unknown_passthrough, runtime_hash,
-        select_backend_for_request,
+        SETTINGS_KEY, backend_kind_hash_key, read_unknown_passthrough,
+        resolve_backend_list_default, runtime_hash, select_backend_for_request,
     };
     use super::discovery::{
         codex_models_from_debug_catalog, codex_native_models_from_app_server,

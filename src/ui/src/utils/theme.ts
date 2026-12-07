@@ -110,6 +110,18 @@ const THEMEABLE_VARS = [
   "font-sans",
   "font-mono",
   "font-display",
+  // UI refresh tokens. Default-dark values are literals in :root; every
+  // other built-in theme derives them from its own palette (see the
+  // derived rule after :root in theme.css). User themes may set them.
+  "accent-text",
+  "focus-ring",
+  "surface-raised",
+  "surface-overlay",
+  "border-subtle",
+  "edge-highlight",
+  "data-highlight",
+  "data-base",
+  "data-track",
 ];
 
 // Read-only re-export for the parity test (utils/themeTokenParity.test.ts).
@@ -226,6 +238,10 @@ function clearThemeableInlineVars(): void {
   root.style.removeProperty("color-scheme");
 }
 
+/** Set on <html> while a user JSON / Base16 theme is applied; value is
+ *  its color-scheme. Read by the derived-token rules in theme.css. */
+export const USER_THEME_ATTR = "data-user-theme";
+
 function cacheDataTheme(attr: string): void {
   // Mirror the data-theme attribute we just wrote so the pre-hydration
   // script in index.html can restore it before React mounts. For user JSON
@@ -254,12 +270,20 @@ export function applyTheme(theme: ThemeDefinition): void {
     clearThemeableInlineVars();
     dataThemeAttr = theme.id;
     root.setAttribute("data-theme", dataThemeAttr);
+    root.removeAttribute(USER_THEME_ATTR);
   } else {
     // User-provided JSON theme. Pick the baseline matching the theme's
     // declared color-scheme so a light user theme starts from light defaults
     // (avoids a dark first-paint flash); inline vars override either way.
     dataThemeAttr = baselineAttrForTheme(theme);
     root.setAttribute("data-theme", dataThemeAttr);
+    // Marks a user theme so theme.css re-derives the refresh tokens
+    // (--surface-raised, --accent-text, …) from the user's own palette
+    // instead of inheriting the baseline's literal values.
+    root.setAttribute(
+      USER_THEME_ATTR,
+      theme.colors["color-scheme"] === "light" ? "light" : "dark",
+    );
     for (const varName of THEMEABLE_VARS) {
       const value = theme.colors[varName];
       if (value) {

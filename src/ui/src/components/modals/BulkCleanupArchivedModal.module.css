@@ -243,31 +243,10 @@
   color: var(--text-faint);
 }
 
-/* Pure-CSS spinner used while a row is still being processed. */
-.spinner {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  border: 1.5px solid var(--divider);
-  border-top-color: var(--text-primary);
-  border-radius: 50%;
-  animation: bulkCleanupSpin 0.8s linear infinite;
-}
-
-@keyframes bulkCleanupSpin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* Respect reduced-motion: same convention as SetupScriptBanner /
-   SessionStatusIcon. The spinner becomes a static border ring so
-   the user still sees a visual indicator for "pending" without the
-   rotation. */
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation: none;
-  }
+/* Static three-node glyph while a row is still being processed: a row
+   that is not an agent gets no spinner. */
+.rowStatusPending {
+  color: var(--text-dim);
 }
 
 /* Live progress counter shown in the header row while a run is in

@@ -28,7 +28,7 @@ The switch takes effect immediately whenever your OS preference changes, with no
 | Theme | Style |
 |-------|-------|
 | **Default Dark** | Claudette's signature theme — coral on warm charcoal (default) |
-| **Default Light** | Cream paper with deep coral accents |
+| **Default Light** | Cream paper with a deep coral accent (`#b4502d`, which keeps AA contrast on cream) |
 | **Jellybeans** | Dark Vim-inspired palette with cool slate accent |
 | **High Contrast** | Maximum legibility with cyan accent |
 | **Rosé Pine** | Soho-vibes dark with iris accent |
@@ -40,7 +40,7 @@ The switch takes effect immediately whenever your OS preference changes, with no
 | **Jellybeans Muted** | Softer, desaturated take on Jellybeans |
 | **Midnight Blue** | Cool blue-tinted dark theme |
 | **Warm Ember** | Warm amber-toned dark theme |
-| **Sidekick** | Ship Sidekick brand — deep navy with electric violet |
+| **Sidekick** | Deep ink with violet |
 
 ## Custom Themes
 
@@ -195,6 +195,24 @@ You can customize any of the following CSS custom properties.
 | `chat-user-bg` | User message bubble background |
 | `chat-system-bg` | System message background |
 
+### Surfaces, focus and data
+
+Claudette stacks its surfaces in four levels: the app background, the sidebar, raised cards, and overlays such as menus and modals. Charts use one neutral color for most marks and a single highlight. These tokens are optional in a theme file. A user theme that leaves one out gets a value derived from its own palette, so a theme that only sets `accent-primary` and the base surfaces still looks consistent.
+
+| Property | Description | Derived from (if you omit it) |
+|----------|-------------|-------------------------------|
+| `accent-text` | Accent color for links and inline words. Brighter than `accent-primary`, which is a fill color and too low-contrast as small text | 75% `accent-primary`, 25% `text-primary` |
+| `focus-ring` | The 2px outline on keyboard focus | `accent-text` |
+| `surface-raised` | Cards and stat tiles (level 2) | 95% `sidebar-bg`, 5% `text-primary`. Light themes: `app-bg` lifted toward white |
+| `surface-overlay` | Menus, popovers and modals (level 3) | 90% `sidebar-bg`, 10% `text-primary`. Light themes: same lift as `surface-raised` |
+| `border-subtle` | Edge of raised cards and overlays | 95% `surface-raised`, 5% `text-primary` |
+| `edge-highlight` | Inset 1px top highlight on raised cards (a `box-shadow` value) | 4% `text-primary` |
+| `data-highlight` | The one chart mark you are meant to see (today, the current repository, the top bar) | `accent-primary` |
+| `data-base` | Neutral chart marks | 85% `text-muted`, 15% `app-bg` |
+| `data-track` | Empty chart track behind a mark | 92% `surface-raised`, 8% `text-primary` |
+
+A theme is treated as light when its `color-scheme` is `"light"`. Base16 imports get the same derivation, so imported palettes need no extra mapping.
+
 ### Terminal
 
 | Property | Description |
@@ -337,6 +355,8 @@ Typography tokens are themeable but most themes leave them at the Default Dark s
 | `font-sans` | UI sans-serif font stack (e.g., `"Inter", system-ui, sans-serif`) |
 | `font-mono` | Monospace font stack used by code blocks and terminal tabs |
 | `font-display` | Display font stack for headings and brand surfaces |
+
+Claudette bundles Inter, JetBrains Mono and Silkscreen, so the default fonts render offline and never trigger a network request. A theme or user font that names a font you have installed still works; other families fall through the rest of the stack.
 
 ## Example: Creating a Theme
 

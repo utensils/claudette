@@ -100,6 +100,12 @@ function diffResult(path: string): DiffFilesResult {
   };
 }
 
+/** The Changes row for `path`: rows show the file name and its directory
+ *  separately and carry the full path in their title. */
+function fileRow(container: HTMLElement, path: string): Element | null {
+  return container.querySelector(`[title="${path}"]`);
+}
+
 const roots: Root[] = [];
 const containers: HTMLElement[] = [];
 
@@ -165,7 +171,7 @@ describe("RightSidebar changes cache", () => {
       firstA.resolve(diffResult("src/a.ts"));
       await firstA.promise;
     });
-    expect(container.textContent).toContain("src/a.ts");
+    expect(fileRow(container, "src/a.ts")).not.toBeNull();
 
     await act(async () => {
       useAppStore.setState({ selectedWorkspaceId: "changes-cache-ws-b" });
@@ -176,19 +182,19 @@ describe("RightSidebar changes cache", () => {
       firstB.resolve(diffResult("src/b.ts"));
       await firstB.promise;
     });
-    expect(container.textContent).toContain("src/b.ts");
+    expect(fileRow(container, "src/b.ts")).not.toBeNull();
 
     await act(async () => {
       useAppStore.setState({ selectedWorkspaceId: "changes-cache-ws-a" });
     });
-    expect(container.textContent).toContain("src/a.ts");
+    expect(fileRow(container, "src/a.ts")).not.toBeNull();
     expect(container.textContent).not.toContain("Loading");
 
     await act(async () => {
       secondA.resolve(diffResult("src/a-new.ts"));
       await secondA.promise;
     });
-    expect(container.textContent).toContain("src/a-new.ts");
+    expect(fileRow(container, "src/a-new.ts")).not.toBeNull();
   });
 
   it("invalidates cached changes when the workspace refresh nonce changes", async () => {
@@ -210,12 +216,12 @@ describe("RightSidebar changes cache", () => {
       });
     });
     expect(container.textContent).toContain("Loading");
-    expect(container.textContent).not.toContain("src/original.ts");
+    expect(fileRow(container, "src/original.ts")).toBeNull();
 
     await act(async () => {
       refreshed.resolve(diffResult("src/refreshed.ts"));
       await refreshed.promise;
     });
-    expect(container.textContent).toContain("src/refreshed.ts");
+    expect(fileRow(container, "src/refreshed.ts")).not.toBeNull();
   });
 });

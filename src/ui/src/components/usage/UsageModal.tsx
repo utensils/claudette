@@ -1,6 +1,6 @@
+import { Icon } from "../ui";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import { Modal } from "../modals/Modal";
 import { AccountUsageCard } from "./AccountUsageCard";
@@ -18,13 +18,13 @@ export function UsageModal() {
   const { t } = useTranslation("settings");
   const closeModal = useAppStore((s) => s.closeModal);
   const agentBackends = useAppStore((s) => s.agentBackends);
-  const alternativeBackendsEnabled = useAppStore((s) => s.alternativeBackendsEnabled);
   const codexEnabled = useAppStore((s) => s.codexEnabled);
+  const antigravityEnabled = useAppStore((s) => s.antigravityEnabled);
   const [refreshToken, setRefreshToken] = useState(0);
 
   const providers = useMemo(
-    () => visibleUsageProviders(agentBackends, alternativeBackendsEnabled, codexEnabled),
-    [agentBackends, alternativeBackendsEnabled, codexEnabled],
+    () => visibleUsageProviders(agentBackends, codexEnabled, antigravityEnabled),
+    [agentBackends, codexEnabled, antigravityEnabled],
   );
 
   return (
@@ -36,7 +36,7 @@ export function UsageModal() {
           className={styles.refreshBtn}
           onClick={() => setRefreshToken((n) => n + 1)}
         >
-          <RefreshCw size={12} /> {t("usage_panel_refresh")}
+          <Icon name="refresh" size={14} /> {t("usage_panel_refresh")}
         </button>
       </div>
       <div className={styles.providers}>

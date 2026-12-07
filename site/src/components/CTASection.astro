@@ -1,21 +1,15 @@
 ---
+import SiteMascot from './SiteMascot.astro';
 ---
 
-<section class="cta-section">
-  <img src="/claudette/mascot.png" alt="Claudette mascot — a pixel-art pig with a pink bow" class="cta-mascot" />
-  <h2>Ready to meet your better half?</h2>
-  <p>Open source, MIT licensed, runs entirely on your machine. No account, no telemetry, no cloud.</p>
-  <div class="cta-buttons">
-    <a class="btn btn-primary" href="https://github.com/utensils/Claudette/releases">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-        <polyline points="7 10 12 15 17 10"/>
-        <line x1="12" y1="15" x2="12" y2="3"/>
-      </svg>
-      Download
-    </a>
-    <a class="btn btn-ghost" href="https://github.com/utensils/Claudette">
-      Star on GitHub
-    </a>
+<section class="cta" aria-labelledby="cta-title">
+  <div class="cta-inner">
+    <SiteMascot greet="view" width={96} class="cta-mascot" />
+    <h2 id="cta-title">Ready to meet your better half?</h2>
+    <p>Open source, MIT licensed, runs entirely on your machine. No account, no telemetry, no cloud.</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="https://github.com/utensils/Claudette/releases">Download Claudette</a>
+      <a class="btn btn-ghost" href="https://github.com/utensils/Claudette">Star on GitHub</a>
+    </div>
   </div>
 </section>

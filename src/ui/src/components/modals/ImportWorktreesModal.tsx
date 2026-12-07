@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Trash2 } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   discoverWorktrees,
@@ -13,6 +12,8 @@ import { formatBytes } from "../../utils/formatBytes";
 import { Modal } from "./Modal";
 import shared from "./shared.module.css";
 import styles from "./ImportWorktreesModal.module.css";
+import { Icon, LoadingLabel } from "../ui";
+import { ModalMascotState } from "./ModalMascotState";
 
 const NAME_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
 
@@ -145,7 +146,9 @@ export function ImportWorktreesModal() {
   if (loading) {
     return (
       <Modal title={t("import_worktrees_title")} onClose={chainOrClose}>
-        <div className={styles.loading}>{t("import_worktrees_scanning")}</div>
+        <ModalMascotState pose="working">
+          <LoadingLabel label={t("import_worktrees_scanning")} />
+        </ModalMascotState>
       </Modal>
     );
   }
@@ -153,9 +156,7 @@ export function ImportWorktreesModal() {
   if (rows.length === 0) {
     return (
       <Modal title={t("import_worktrees_title")} onClose={chainOrClose}>
-        <p className={styles.description}>
-          {t("import_worktrees_none_found")}
-        </p>
+        <ModalMascotState pose="idle">{t("import_worktrees_none_found")}</ModalMascotState>
         <div className={shared.actions}>
           <button className={shared.btn} onClick={chainOrClose}>
             {tCommon("close")}
@@ -217,7 +218,7 @@ export function ImportWorktreesModal() {
                 disabled={isPurging}
                 onClick={() => setConfirmPath(row.path)}
               >
-                <Trash2 size={14} />
+                <Icon name="delete" size={14} />
               </button>
             </div>
           );

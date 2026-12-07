@@ -1,17 +1,16 @@
 ---
 /*
- * Override of Starlight's `SiteTitle` component (configured via
- * `components.SiteTitle` in astro.config.mjs). Renders the default brand
- * lockup, then a small primary-nav alongside it so Features / Docs /
- * Releases live next to the logo. Both nodes end up inside Starlight's
- * `.title-wrapper`, so they read as one logical group on the left.
+ * Override of Starlight's `SiteTitle` (configured via `components.SiteTitle`).
+ * Mascot + Silkscreen wordmark as one link. The header CSS drops the
+ * wordmark (`.brand-word`) before it would ever truncate, so the lockup is
+ * either whole or just the mascot.
  */
-import Default from '@astrojs/starlight/components/SiteTitle.astro';
+import SiteMascot from './SiteMascot.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 ---
 
-<Default><slot /></Default>
-<nav class="site-nav-links" aria-label="Primary">
-  <a href="/claudette/#pillars">Features</a>
-  <a href="/claudette/getting-started/installation/">Docs</a>
-  <a href="https://github.com/utensils/Claudette/releases">Releases</a>
-</nav>
+<a href={base} class="site-brand" aria-label="Claudette home">
+  <SiteMascot width={32} loading="eager" />
+  <span class="brand-word">Claudette</span>
+</a>

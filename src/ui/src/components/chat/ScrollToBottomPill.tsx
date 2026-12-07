@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown } from "lucide-react";
+import { Icon } from "../ui";
 import styles from "./ScrollToBottomPill.module.css";
 
 interface ScrollToBottomPillProps {
@@ -21,7 +21,7 @@ export const ScrollToBottomPill = memo(function ScrollToBottomPill({
       aria-label={t("scroll_to_bottom")}
       type="button"
     >
-      <ChevronDown size={14} />
+      <Icon name="chevron-down" size={14} />
       <span>{t("scroll_new_messages")}</span>
     </button>
   );

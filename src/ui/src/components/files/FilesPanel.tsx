@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -26,6 +27,7 @@ import type { DiffLayer } from "../../types/diff";
 import { FilePathContextMenu } from "./FilePathContextMenu";
 import type { FileContextTarget } from "./fileContextMenu";
 import { FileTree } from "./FileTree";
+import { filterFileEntries } from "./fileTreeFilter";
 import { useFilePathActions } from "./useFilePathActions";
 import styles from "./FilesPanel.module.css";
 
@@ -73,6 +75,18 @@ export function FilesPanel() {
   const keybindings = useAppStore((s) => s.keybindings);
 
   const [entries, setEntries] = useState<FileEntry[]>([]);
+  // Files filter: narrows the tree to matching paths and shows their
+  // folders expanded, without touching the stored expansion. Cleared on
+  // workspace switch.
+  const { t: tChat } = useTranslation("chat");
+  const [filterQuery, setFilterQuery] = useState("");
+  useEffect(() => {
+    setFilterQuery("");
+  }, [selectedWorkspaceId]);
+  const filtered = useMemo(
+    () => filterFileEntries(entries, filterQuery),
+    [entries, filterQuery],
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -319,9 +333,30 @@ export function FilesPanel() {
           {error && (
             <div className={styles.refreshError}>{t("files_refresh_failed", { error })}</div>
           )}
+          <div className={styles.filter}>
+            <input
+              type="search"
+              className={styles.filterInput}
+              value={filterQuery}
+              placeholder={tChat("files_filter_placeholder")}
+              aria-label={tChat("files_filter_aria")}
+              onChange={(e) => setFilterQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && filterQuery) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setFilterQuery("");
+                }
+              }}
+            />
+          </div>
+          {filtered && filtered.entries.length === 0 ? (
+            <div className={styles.empty}>{tChat("files_filter_no_matches")}</div>
+          ) : (
           <FileTree
             workspaceId={selectedWorkspaceId}
-            entries={entries}
+            entries={filtered ? filtered.entries : entries}
+            expandedOverride={filtered ? filtered.expanded : null}
             activeFilePath={revealActiveFileInTree ? activeFilePath : null}
             onActivateFile={handleActivateFile}
             onActivateDiff={handleActivateDiff}
@@ -366,6 +401,7 @@ export function FilesPanel() {
               refocusExplorer();
             }}
           />
+          )}
         </>
       )}
       {contextMenu && (

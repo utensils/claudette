@@ -87,13 +87,15 @@
   opacity: 0.45;
 }
 
+/* Toolbar toggles folded into the overflow menu: on = neutral wash with
+   primary text, like the toolbar chips (coral is reserved for Send). */
 .itemActive {
-  background: var(--selected-bg);
-  color: var(--accent-primary);
+  background: var(--hover-bg);
+  color: var(--text-primary);
 }
 
 .itemActive:hover {
-  background: var(--selected-bg);
+  background: var(--hover-bg);
 }
 
 .itemError .itemIcon,
@@ -163,7 +165,7 @@
 /* Mid-turn "queued enable" visual state — Radio icon stays (no spinner —
  * pending ≠ enabling), accent-primary tint and reduced opacity signal
  * "armed but not yet active." Mirrors the language of `.queuedLabel` in
- * ChatPanel.module.css: a small uppercase chip in the meta column. */
+ * ChatPanel.module.css: a small sentence-case chip in the meta column. */
 .remoteGroupPending {
   color: var(--accent-primary);
 }
@@ -173,10 +175,8 @@
 }
 
 .remoteGroupPending .itemMeta {
-  text-transform: uppercase;
   font-size: var(--fs-xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
 }
 
 .remoteGroupActive .itemMeta,
@@ -242,14 +242,6 @@
 .actionButton:disabled {
   cursor: default;
   opacity: 0.45;
-}
-
-.spin {
-  animation: spin 900ms linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
 }
 
 @keyframes fadeUp {

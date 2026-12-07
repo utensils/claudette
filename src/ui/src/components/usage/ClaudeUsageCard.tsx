@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { Icon } from "../ui";
 import { useTranslation } from "react-i18next";
-import { RefreshCw } from "lucide-react";
 import { useAppStore } from "../../stores/useAppStore";
-import { getClaudeCodeUsage, openUsageSettings } from "../../services/tauri";
+import { openUsageSettings } from "../../services/tauri";
 import type {
   ClaudeCodeUsage,
   ExtraUsage,
@@ -14,6 +13,7 @@ import { cleanClaudeAuthError, isClaudeAuthError } from "../auth/claudeAuth";
 import { ClaudeCodeAuthPanel } from "../auth/ClaudeCodeAuthPanel";
 import { UsageBucketList } from "./UsageBucketList";
 import { formatUsageTime } from "./formatUsageTime";
+import { useClaudeUsage } from "./useUsageReadings";
 import styles from "./UsagePanel.module.css";
 
 function formatTier(tier: string | null): string {
@@ -106,11 +106,6 @@ function ExtraUsageSection({ extra }: { extra: ExtraUsage }) {
   );
 }
 
-type FetchState =
-  | { status: "loading" }
-  | { status: "success" }
-  | { status: "error"; error: string };
-
 /**
  * Claude Pro/Max subscription usage, read from Anthropic's OAuth usage
  * API (cached 5 minutes on the Rust side). Auth failures render the
@@ -121,23 +116,7 @@ export function ClaudeUsageCard({ refreshToken = 0 }: { refreshToken?: number })
   const { t } = useTranslation("settings");
   const { t: tCommon } = useTranslation("common");
   const usage = useAppStore((s) => s.claudeCodeUsage);
-  const setUsage = useAppStore((s) => s.setClaudeCodeUsage);
-  const [fetchState, setFetchState] = useState<FetchState>({ status: "loading" });
-
-  const fetchUsage = useCallback(async () => {
-    setFetchState({ status: "loading" });
-    try {
-      const data = await getClaudeCodeUsage();
-      setUsage(data);
-      setFetchState({ status: "success" });
-    } catch (e) {
-      setFetchState({ status: "error", error: String(e) });
-    }
-  }, [setUsage]);
-
-  useEffect(() => {
-    void fetchUsage();
-  }, [fetchUsage, refreshToken]);
+  const { fetch: fetchState, refetch: fetchUsage } = useClaudeUsage(refreshToken);
 
   const buckets = usage
     ? claudeUsageBuckets(usage, {
@@ -189,7 +168,7 @@ export function ClaudeUsageCard({ refreshToken = 0 }: { refreshToken?: number })
             <span>{cleanClaudeAuthError(fetchState.error)}</span>
             {!fetchState.error.includes("ENV_AUTH:") && (
               <button type="button" className={styles.refreshBtn} onClick={fetchUsage}>
-                <RefreshCw size={12} /> {tCommon("retry")}
+                <Icon name="refresh" size={14} /> {tCommon("retry")}
               </button>
             )}
           </div>

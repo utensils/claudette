@@ -10,13 +10,15 @@ Claudette shows pull request state and CI check results for every workspace, rig
 
 ## What You See
 
-**Sidebar badges** — each workspace displays a git icon indicating its PR state:
+**Sidebar PR tag** — the left edge of each workspace row always shows the agent's status glyph. When the workspace has a pull request, a neutral tag on the right shows its number (`#1062`) and a glyph whose shape carries the PR state:
 
-- **Open** — arrow icon, colored by CI status (green = passing, yellow = running, red = failing)
-- **Draft** — dashed circle icon
-- **Merged** — merge icon in purple
-- **Closed** — closed-PR icon, muted
-- **No PR** — dashed circle icon, muted
+- **Open** — pull-request glyph
+- **Draft** — draft-PR glyph
+- **Merged** — merge glyph
+- **Closed** — closed-PR glyph
+- **No PR** — no tag
+
+The tag stays neutral; only a failing CI check on an open or draft PR turns it red. Hover the tag for the PR and CI state (for example "PR: open, CI: pending"). Dashboard cards show the same tag.
 
 **PR status banner** — a color-coded banner appears above the right sidebar tabs showing the PR number (clickable), a status icon, and a human-readable label like "Ready to merge" or "CI failed."
 
@@ -45,7 +47,7 @@ If the CLI isn't installed or authenticated, the SCM tab shows a helpful status 
 
 ## Auto-Archive on Merge
 
-Enable [**Settings > General > Archive on merge**](/claudette/features/settings/#general) to automatically archive a workspace when its PR is detected as merged. The sidebar cleans itself up without manual intervention.
+Enable [**Settings > General and updates > Archive on merge**](/claudette/features/settings/#general-and-updates) to automatically archive a workspace when its PR is detected as merged. The sidebar cleans itself up without manual intervention.
 
 ### How Claudette decides the merge is yours
 
@@ -58,13 +60,13 @@ Claudette therefore archives only when at least one of these holds:
 
 Either signal is enough, which keeps the feature working in both directions: providers that report no merge timestamp are covered by the observed transition, and merges that happened while the app was closed are covered by the timestamp. A merged PR inherited purely through a branch-name collision satisfies neither, so the workspace is left alone and a `declining auto-archive` line is written to the log.
 
-This matters most when [**Settings > Git > Auto-delete branch on archive**](/claudette/features/settings/#git) is also on, since that upgrades the archive into a hard delete of the workspace record, worktree, and local branch.
+This matters most when [**Settings > Git and branches > Auto-delete branch on archive**](/claudette/features/settings/#git-and-branches) is also on, since that upgrades the archive into a hard delete of the workspace record, worktree, and local branch.
 
 Custom SCM plugins should return `merged_at` (RFC 3339) on merged pull requests so the timestamp check applies. Plugins that omit it still work — they just fall back to the observed-transition check.
 
 ## Auto-Fix on CI Failure
 
-Enable [**Settings > Git > Auto-fix CI failures**](/claudette/features/settings/#git) to automatically create a new agent session when a workspace's CI changes from passing or running to failed. Claudette waits until checks have finished, applies the per-workspace cooldown, then opens a session with a prompt containing failed check names, links, branch and PR context, and failed log output when the provider supports it.
+Enable [**Settings > Git and branches > Auto-fix CI failures**](/claudette/features/settings/#git-and-branches) to automatically create a new agent session when a workspace's CI changes from passing or running to failed. Claudette waits until checks have finished, applies the per-workspace cooldown, then opens a session with a prompt containing failed check names, links, branch and PR context, and failed log output when the provider supports it.
 
 The bundled GitHub provider uses `gh run view --log-failed`; the bundled GitLab provider uses `glab ci trace`. Custom SCM plugins can opt in by declaring and implementing the `ci_failure_logs` operation. If a provider does not support log fetching, the auto-fix session is still created with the check list and URLs.
 

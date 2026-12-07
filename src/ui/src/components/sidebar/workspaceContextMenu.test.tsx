@@ -6,17 +6,19 @@ import {
 import type { ContextMenuItem } from "../shared/ContextMenu";
 
 const labels: WorkspaceContextMenuLabels = {
-  renameWorkspace: "Rename Workspace…",
-  markAsUnread: "Mark as Unread",
+  renameWorkspace: "Rename workspace…",
+  markAsUnread: "Mark as unread",
   sleepWorkspace: "Sleep",
   wakeWorkspace: "Wake",
-  openInFileManager: "Open in File Manager",
-  openInTerminal: "Open in Terminal",
-  copyWorkingDirectory: "Copy Working Directory",
-  copyClaudeSessionId: "Copy Claude Session ID",
+  openInFileManager: "Open in file manager",
+  openInTerminal: "Open in terminal",
+  copyWorkingDirectory: "Copy working directory",
+  copyClaudeSessionId: "Copy Claude session ID",
   archiveWorkspace: "Archive",
+  archiveWorkspaceAndBranch: "Archive and delete branch",
   restoreWorkspace: "Restore",
   deleteWorkspace: "Delete",
+  deleteActiveWorkspace: "Delete…",
 };
 
 type ActionItem = Extract<ContextMenuItem, { onSelect: unknown }>;
@@ -47,8 +49,8 @@ describe("buildWorkspaceContextMenuItems", () => {
     );
 
     expect(itemLabels(items).slice(0, 3)).toEqual([
-      "Rename Workspace…",
-      "Mark as Unread",
+      "Rename workspace…",
+      "Mark as unread",
       "Sleep",
     ]);
     items.find((item) => item.label === "Sleep")?.onSelect();
@@ -116,14 +118,45 @@ describe("buildWorkspaceContextMenuItems", () => {
     );
 
     expect(itemLabels(items)).toEqual([
-      "Rename Workspace…",
-      "Mark as Unread",
-      "Open in File Manager",
-      "Open in Terminal",
-      "Copy Working Directory",
-      "Copy Claude Session ID",
+      "Rename workspace…",
+      "Mark as unread",
+      "Open in file manager",
+      "Open in terminal",
+      "Copy working directory",
+      "Copy Claude session ID",
       "Archive",
     ]);
+  });
+
+  it("ends an active workspace's menu with a red Delete… below Archive", () => {
+    const noop = vi.fn();
+    const del = vi.fn();
+    const items = buildWorkspaceContextMenuItems(
+      { status: "Active", worktreePath: "/tmp/workspace", remote: false },
+      labels,
+      { markAsUnread: noop, archive: noop, delete: del },
+    );
+    const tail = items.slice(-3);
+    expect(tail[0]).toMatchObject({ label: "Archive" });
+    expect(tail[0]).not.toHaveProperty("variant", "danger");
+    expect(tail[1]).toEqual({ type: "separator" });
+    expect(tail[2]).toMatchObject({ label: "Delete…", variant: "danger" });
+    (tail[2] as ActionItem).onSelect();
+    expect(del).toHaveBeenCalledOnce();
+  });
+
+  it("names the branch cost on Archive when archiving deletes the branch", () => {
+    const noop = vi.fn();
+    const items = buildWorkspaceContextMenuItems(
+      { status: "Active", worktreePath: "/tmp/workspace", remote: false, archiveDeletesBranch: true },
+      labels,
+      { markAsUnread: noop, archive: noop },
+    );
+    expect(itemLabels(items)).not.toContain("Archive");
+    // It can't be undone in this mode, so it is red like Delete.
+    expect(items.find((i) => "label" in i && i.label === "Archive and delete branch")).toMatchObject({
+      variant: "danger",
+    });
   });
 
   it("builds archived local workspace actions and disables missing worktree actions", () => {
@@ -146,19 +179,19 @@ describe("buildWorkspaceContextMenuItems", () => {
     );
 
     expect(items.map((item) => item.label)).toEqual([
-      "Rename Workspace…",
-      "Mark as Unread",
-      "Open in File Manager",
-      "Open in Terminal",
-      "Copy Working Directory",
-      "Copy Claude Session ID",
+      "Rename workspace…",
+      "Mark as unread",
+      "Open in file manager",
+      "Open in terminal",
+      "Copy working directory",
+      "Copy Claude session ID",
       "Restore",
       "Delete",
     ]);
-    expect(items.find((item) => item.label === "Open in File Manager")?.disabled).toBe(true);
-    expect(items.find((item) => item.label === "Open in Terminal")?.disabled).toBe(true);
-    expect(items.find((item) => item.label === "Copy Working Directory")?.disabled).toBe(true);
-    expect(items.find((item) => item.label === "Copy Claude Session ID")?.disabled).toBe(true);
+    expect(items.find((item) => item.label === "Open in file manager")?.disabled).toBe(true);
+    expect(items.find((item) => item.label === "Open in terminal")?.disabled).toBe(true);
+    expect(items.find((item) => item.label === "Copy working directory")?.disabled).toBe(true);
+    expect(items.find((item) => item.label === "Copy Claude session ID")?.disabled).toBe(true);
     expect(items.find((item) => item.label === "Delete")?.variant).toBe("danger");
   });
 
@@ -177,6 +210,6 @@ describe("buildWorkspaceContextMenuItems", () => {
       },
     );
 
-    expect(itemLabels(items)).toEqual(["Mark as Unread", "Archive"]);
+    expect(itemLabels(items)).toEqual(["Mark as unread", "Archive"]);
   });
 });

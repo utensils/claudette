@@ -1,16 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useTranslation } from "react-i18next";
-import {
-  ChevronDown,
-  ChevronRight,
-  Code2,
-  Copy,
-  FolderOpen,
-  MonitorCog,
-  SquareMenu,
-  Terminal,
-} from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import { openWorkspaceInApp } from "../../services/tauri";
 import type { AppCategory, DetectedApp } from "../../types/apps";
@@ -18,6 +9,7 @@ import {
   preferredPrimaryApp,
   splitMenuApps,
 } from "../../utils/workspaceAppsMenu";
+import { appCategoryIconName } from "./appCategoryIcon";
 import styles from "./WorkspaceActions.module.css";
 
 interface WorkspaceActionsProps {
@@ -34,16 +26,7 @@ const SUBMENU_GRACE_MS = 140;
 // component to a local variable inside render, since it can't see that
 // the value is module-stable. Returning JSX here sidesteps that.
 function renderCategoryIcon(category: AppCategory) {
-  switch (category) {
-    case "editor":
-      return <Code2 size={14} strokeWidth={2.2} />;
-    case "file_manager":
-      return <FolderOpen size={14} strokeWidth={2.2} />;
-    case "terminal":
-      return <Terminal size={14} strokeWidth={2.2} />;
-    case "ide":
-      return <MonitorCog size={14} strokeWidth={2.2} />;
-  }
+  return <Icon name={appCategoryIconName(category)} size={14} />;
 }
 
 export function AppIcon({ app }: { app: DetectedApp }) {
@@ -217,7 +200,7 @@ export function WorkspaceActions({
             if (primaryApp) void openApp(primaryApp);
           }}
         >
-          {primaryApp ? <AppIcon app={primaryApp} /> : <SquareMenu size={14} />}
+          {primaryApp ? <AppIcon app={primaryApp} /> : <Icon name="menu" size={14} />}
         </button>
         <button
           className={styles.menuButton}
@@ -229,7 +212,7 @@ export function WorkspaceActions({
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
         >
-          <ChevronDown size={13} />
+          <Icon name="chevron-down" size={14} />
         </button>
       </div>
       {open && (
@@ -263,13 +246,13 @@ export function WorkspaceActions({
               >
                 <span className={styles.menuItemMoreLabel}>
                   <span className={styles.utilityIcon} aria-hidden="true">
-                    <SquareMenu size={14} strokeWidth={2.2} />
+                    <Icon name="menu" size={14} />
                   </span>
                   <span className={styles.menuItemLabel}>
                     {t("workspace_actions_more")}
                   </span>
                 </span>
-                <ChevronRight size={14} aria-hidden="true" />
+                <Icon name="chevron-right" size={14} aria-hidden="true" />
               </button>
               {moreOpen && (
                 <div
@@ -303,7 +286,7 @@ export function WorkspaceActions({
               onClick={() => void copyPath()}
             >
               <span className={styles.utilityIcon} aria-hidden="true">
-                <Copy size={14} strokeWidth={2.2} />
+                <Icon name="copy" size={14} />
               </span>
               <span className={styles.menuItemLabel}>
                 {t("workspace_actions_copy_path")}

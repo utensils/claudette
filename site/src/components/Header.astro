@@ -1,0 +1,33 @@
+---
+/*
+ * Override of Starlight's `Header` (configured via `components.Header`).
+ * Same building blocks as the default (SiteTitle, Search, ThemeSelect), laid
+ * out for the refreshed chrome: mascot + wordmark, primary nav, search,
+ * then GitHub and Download. The default's social icon row is dropped:
+ * Discord lives under "Community" and the footer lists Reddit.
+ */
+import Search from 'virtual:starlight/components/Search';
+import SiteTitle from 'virtual:starlight/components/SiteTitle';
+import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const nav = [
+  { label: 'Features', href: `${base}#features` },
+  { label: 'Docs', href: `${base}getting-started/installation/` },
+  { label: 'Changelog', href: 'https://github.com/utensils/Claudette/blob/main/CHANGELOG.md' },
+  { label: 'Community', href: 'https://discord.gg/JQdfT3Z67F' },
+];
+---
+
+<div class="site-header">
+  <div class="brand-wrap"><SiteTitle /></div>
+  <nav class="site-nav" aria-label="Primary">
+    {nav.map((n) => <a href={n.href}>{n.label}</a>)}
+  </nav>
+  <div class="header-search print:hidden"><Search /></div>
+  <div class="header-actions print:hidden">
+    <a class="hdr-btn" href="https://github.com/utensils/Claudette">GitHub</a>
+    <a class="hdr-btn hdr-btn-solid" href="https://github.com/utensils/Claudette/releases">Download</a>
+    <ThemeSelect />
+  </div>
+</div>

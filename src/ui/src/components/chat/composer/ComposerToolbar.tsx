@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleDollarSign, Sparkles, BookOpen } from "lucide-react";
+import { Icon } from "../../ui";
 import { useAppStore } from "../../../stores/useAppStore";
 import { getAppSetting } from "../../../services/tauri";
 import { tooltipAttributes } from "../../../hotkeys/display";
@@ -16,6 +16,7 @@ import {
 import { applySelectedModel } from "../applySelectedModel";
 import { applyPlanModeMountDefault, setPlanModeAndPersist } from "../planModePersistence";
 import { ToolbarPill } from "./ToolbarPill";
+import { resolveNewChatDefaultModel } from "../newChatMenuModel";
 import { ReasoningPill } from "./ReasoningPill";
 import { OverflowMenu } from "./OverflowMenu";
 import { ClaudeFlagsTooltip } from "./ClaudeFlagsTooltip";
@@ -111,8 +112,10 @@ export function ComposerToolbar({
         getAppSetting("default_chrome"),
       ]);
       if (cancelled) return;
-      const loadedModel = model ?? defModel ?? "opus";
-      const loadedProvider = provider ?? defProvider ?? "anthropic";
+      // Shared with the "+" menu's default row so its label matches.
+      const newChatDefault = resolveNewChatDefaultModel(defModel, defProvider);
+      const loadedModel = model ?? newChatDefault.model;
+      const loadedProvider = provider ?? newChatDefault.provider;
       const loadedEntry = findModelInRegistry(registryRef.current, loadedModel, loadedProvider);
       const supportsFast = loadedEntry?.supportsFastMode ?? isFastSupported(loadedModel);
       const supportsEffort = loadedEntry?.supportsEffort ?? isEffortSupported(loadedModel);
@@ -183,14 +186,15 @@ export function ComposerToolbar({
     <div className={styles.toolbar}>
       <div className={styles.modelPillWrap}>
         <ToolbarPill
-          icon={<Sparkles size={14} className={styles.accentIcon} />}
+          icon={<Icon name="generate" size={14} />}
           label={modelLabel}
           chevron
           onClick={() => setModelSelectorOpen(!modelSelectorOpen)}
+          ariaExpanded={modelSelectorOpen}
           disabled={mutationDisabled}
           title={isExtraUsage ? t("change_model_extra_usage") : t("change_model")}
         >
-          {isExtraUsage && <CircleDollarSign size={14} className={styles.extraUsage} />}
+          {isExtraUsage && <Icon name="cost" size={14} className={styles.extraUsage} />}
         </ToolbarPill>
         {modelSelectorOpen && (
           <ModelSelector
@@ -203,7 +207,7 @@ export function ComposerToolbar({
       </div>
 
       <ToolbarPill
-        icon={<BookOpen size={14} />}
+        icon={<Icon name="docs" size={14} />}
         label={t("plan_chip")}
         active={planMode}
         onClick={togglePlan}

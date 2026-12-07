@@ -11,6 +11,7 @@
   "add": "Add",
   "edit": "Edit",
   "loading": "Loading…",
+  "loading_label": "Loading",
   "error": "Error",
   "open": "Open",
   "none": "None",
@@ -158,7 +159,7 @@
   "tasks_subagent_aria": "Subagent: {{label}}",
   "tasks_run_n": "Run {{sequence}}",
   "tasks_loading": "Loading tasks...",
-  "tasks_none": "No tasks",
+  "tasks_none": "No agents or processes yet",
   "tasks_current_aria": "Current tasks",
   "tasks_current": "Current",
   "tasks_sibling_aria": "Sibling session: {{name}}",
@@ -344,5 +345,12 @@
   "hotkey_close_running": "This session is still running. Stop and close \"{{name}}\"?",
   "hotkey_close_active": "Close active session \"{{name}}\"?",
   "hotkey_close_last": "Close the only remaining session \"{{name}}\"?",
-  "context_menu_action_failed": "Action failed: {{error}}"
+  "context_menu_action_failed": "Action failed: {{error}}",
+  "agent_status_running": "Running",
+  "agent_status_needs_you": "Needs you",
+  "agent_status_plan": "Plan ready",
+  "agent_status_done": "Done",
+  "agent_status_stopped": "Stopped",
+  "agent_status_idle": "Idle",
+  "agent_status_sleeping": "Sleeping"
 }

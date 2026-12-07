@@ -1,0 +1,17 @@
+---
+/*
+ * The app's agent-status pixel glyph: a 3x3 grid of cells whose shape and
+ * colour say what an agent is doing. Running is the one animated glyph (a
+ * snake of cells); styles live in homepage.css. Decorative by default: pair
+ * it with a word, never colour alone.
+ */
+interface Props {
+  status: 'running' | 'ask' | 'plan' | 'done' | 'stopped' | 'idle' | 'sleeping';
+  large?: boolean;
+}
+const { status, large = false } = Astro.props;
+---
+
+<span class:list={['px', `g-${status}`, { big: large }]} aria-hidden="true">
+  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+</span>

@@ -9,6 +9,7 @@
   "add": "添加",
   "edit": "编辑",
   "loading": "加载中…",
+  "loading_label": "加载中",
   "error": "错误",
   "open": "打开",
   "none": "无",
@@ -17,5 +18,12 @@
   "retry": "重试",
   "skip": "跳过",
   "done": "完成",
-  "back_to_app": "返回应用"
+  "back_to_app": "返回应用",
+  "agent_status_running": "运行中",
+  "agent_status_needs_you": "需要你处理",
+  "agent_status_plan": "计划已就绪",
+  "agent_status_done": "已完成",
+  "agent_status_stopped": "已停止",
+  "agent_status_idle": "空闲",
+  "agent_status_sleeping": "休眠中"
 }

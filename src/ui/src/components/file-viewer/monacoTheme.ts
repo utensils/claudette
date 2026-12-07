@@ -105,12 +105,12 @@ export function applyMonacoTheme(monaco: typeof MonacoType): void {
     const fg        = cssColorToHex(resolve("--text-primary", isDark ? "#f0ebe5" : "#1a1a1a"));
     const muted     = cssColorToHex(resolve("--text-muted", isDark ? "#b8afa5" : "#666666"));
     const dim       = cssColorToHex(resolve("--text-dim", isDark ? "#908880" : "#999999"));
-    const accent    = cssColorToHex(resolve("--accent-primary", isDark ? "#e07850" : "#c45a35"));
+    const accent    = cssColorToHex(resolve("--accent-primary", isDark ? "#e07850" : "#b4502d"));
     const accentBg  = cssColorToHex(resolve("--accent-bg", isDark ? "#1a1a1a" : "#f5f5f5"));
     const selected  = cssColorToHex(resolve("--selected-bg", isDark ? "#3a2820" : "#f0e8e0"));
     const hovered   = cssColorToHex(resolve("--hover-bg", isDark ? "#242220" : "#f5f5f5"));
     const scrollbarThumb = cssColorToHex(resolve("--scrollbar-thumb", isDark ? "#242220" : "#f5f5f5"));
-    const scrollbarThumbHover = cssColorToHex(resolve("--scrollbar-thumb-hover", isDark ? "#e0785040" : "#c45a3540"));
+    const scrollbarThumbHover = cssColorToHex(resolve("--scrollbar-thumb-hover", isDark ? "#e0785040" : "#b4502d40"));
     const divider   = cssColorToHex(resolve("--divider", isDark ? "#3d3832" : "#e0e0e0"));
     const widgetBg  = cssColorToHex(resolve("--sidebar-bg", isDark ? "#26221f" : "#f5f5f5"));
     const addedBg   = cssColorToHex(resolve("--diff-added-bg", isDark ? "#1a3a20" : "#e8f5e9"));

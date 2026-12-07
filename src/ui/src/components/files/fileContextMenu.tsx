@@ -1,11 +1,4 @@
-import {
-  Copy,
-  ExternalLink,
-  FilePlus,
-  FilePenLine,
-  FolderOpen,
-  Trash2,
-} from "lucide-react";
+import { Icon } from "../ui";
 import i18n from "../../i18n";
 import type { ContextMenuItem } from "../shared/ContextMenu";
 
@@ -52,7 +45,7 @@ export function buildFileContextMenuItems(
       ? [
           {
             label: i18n.t("modals:files_menu_new_file"),
-            icon: <FilePlus size={14} aria-hidden="true" />,
+            icon: <Icon name="file-new" size={16} />,
             shortcut: callbacks.newFileShortcut,
             onSelect: callbacks.newFile,
             closeOnSelect: false,
@@ -64,39 +57,39 @@ export function buildFileContextMenuItems(
       label: target.isDirectory
         ? i18n.t("modals:files_menu_open_folder")
         : i18n.t("modals:files_menu_open"),
-      icon: <ExternalLink size={14} aria-hidden="true" />,
+      icon: <Icon name="open-external" size={16} />,
       onSelect: callbacks.open,
       disabled: missing,
     },
     {
       label: i18n.t("modals:files_menu_reveal"),
-      icon: <FolderOpen size={14} aria-hidden="true" />,
+      icon: <Icon name="folder-open" size={16} />,
       onSelect: callbacks.reveal,
       disabled: missing,
     },
     { type: "separator" },
     {
       label: i18n.t("modals:files_menu_copy_path"),
-      icon: <Copy size={14} aria-hidden="true" />,
+      icon: <Icon name="copy" size={16} />,
       onSelect: callbacks.copyPath,
       disabled: missing,
     },
     {
       label: i18n.t("modals:files_menu_copy_relative_path"),
-      icon: <Copy size={14} aria-hidden="true" />,
+      icon: <Icon name="copy" size={16} />,
       onSelect: callbacks.copyRelativePath,
     },
     { type: "separator" },
     {
       label: i18n.t("modals:files_menu_rename"),
-      icon: <FilePenLine size={14} aria-hidden="true" />,
+      icon: <Icon name="file-edit" size={16} />,
       onSelect: callbacks.rename,
       disabled: missing,
       closeOnSelect: false,
     },
     {
       label: i18n.t("modals:files_menu_delete"),
-      icon: <Trash2 size={14} aria-hidden="true" />,
+      icon: <Icon name="delete" size={16} />,
       onSelect: callbacks.delete,
       disabled: missing,
       variant: "danger",

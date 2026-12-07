@@ -1,7 +1,7 @@
 import { useRef, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { LoaderCircle } from "lucide-react";
 import { WorkspaceEmptyTabs } from "./WorkspaceEmptyTabs";
+import { PreparingPlacard } from "./PreparingPlacard";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   sendRemoteCommand,
@@ -512,17 +512,12 @@ export function ChatPanel() {
         // env-dotenv, etc.) is visible during the create window.
         // After commit, the placard disappears and the regular chat
         // panel takes over for the real workspace.
-        <div className={styles.preparingFork} role="status" aria-live="polite">
-          <LoaderCircle size={20} className={styles.preparingForkSpinner} />
-          <div className={styles.preparingForkText}>
-            {t("preparing_workspace_in", "Preparing workspace in {{repo}}…", {
-              repo: pendingCreateRepoName ?? t("preparing_workspace_in_fallback_repo"),
-            })}
-            <div className={styles.preparingForkSub}>
-              {pendingCreateWorkspaceName}
-            </div>
-          </div>
-        </div>
+        <PreparingPlacard
+          label={t("preparing_workspace_in", "Preparing workspace in {{repo}}…", {
+            repo: pendingCreateRepoName ?? t("preparing_workspace_in_fallback_repo"),
+          })}
+          detail={pendingCreateWorkspaceName}
+        />
       ) : pendingForkSourceName ? (
         // Optimistic-fork placeholder: the user clicked Fork from a
         // checkpoint, we inserted a placeholder workspace into the
@@ -534,14 +529,11 @@ export function ChatPanel() {
         // regardless of how slow the snapshot-restore + history-copy
         // is on the source workspace. The placeholder swaps to the
         // real fork via `commitPendingFork` once the backend resolves.
-        <div className={styles.preparingFork} role="status" aria-live="polite">
-          <LoaderCircle size={20} className={styles.preparingForkSpinner} />
-          <div className={styles.preparingForkText}>
-            {t("preparing_fork_from", "Preparing fork from {{name}}…", {
-              name: pendingForkSourceName,
-            })}
-          </div>
-        </div>
+        <PreparingPlacard
+          label={t("preparing_fork_from", "Preparing fork from {{name}}…", {
+            name: pendingForkSourceName,
+          })}
+        />
       ) : selectedWorkspaceId && !sessionsLoaded ? (
         // Loading window: sessions for this workspace haven't landed yet
         // (see the `sessionsLoaded` comment above). Hold the layout open

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileDiff as FileDiffIcon, Plus } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   fileBufferKey,
@@ -21,6 +21,7 @@ import {
 import { tooltipAttributes } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import { SessionStatusIcon, type SessionStatusKind } from "../shared/SessionStatusIcon";
+import { agentStatusState, type AgentStatusState } from "../../utils/agentStatusState";
 import { DangerousFlagBadge } from "./DangerousFlagBadge";
 import { hasDangerousFlag } from "../../stores/slices/workspaceClaudeFlagsSlice";
 import { AttachmentContextMenu } from "./AttachmentContextMenu";
@@ -28,7 +29,7 @@ import { DiscardUnsavedChangesConfirm } from "../files/DiscardUnsavedChangesConf
 import { FilePathContextMenu } from "../files/FilePathContextMenu";
 import { useFilePathActions } from "../files/useFilePathActions";
 import { InlineRenameInput } from "../files/InlineRenameInput";
-import { getFileIcon } from "../../utils/fileIcons";
+import { getFileIconName } from "../../utils/fileIcons";
 import {
   statusColor,
   statusForOpenFileTab,
@@ -42,9 +43,12 @@ import type {
   FileStatus,
   GitFileLayer,
 } from "../../types";
+import { useModelRegistry } from "./useModelRegistry";
+import { sessionTabModelLabel } from "./sessionTabModel";
 import { TabShell, type NavDirection, type TabDragProps, type TabShellBaseProps } from "./TabShell";
 import { useSessionTabActions } from "./useSessionTabActions";
 import { useTabContextMenu } from "./useTabContextMenu";
+import { NewChatMenu } from "./NewChatMenu";
 import styles from "./SessionTabs.module.css";
 
 // `NavEntry` and `buildWorkspaceTabNavEntries` are imported from
@@ -58,12 +62,28 @@ interface Props {
   workspaceId: string;
 }
 
+// Glyph state → SessionStatusIcon's vocabulary (the inverse of
+// `agentStatusStateFromKind`).
+const KIND_FOR_STATE: Record<AgentStatusState, SessionStatusKind["kind"]> = {
+  running: "running",
+  "needs-you": "ask",
+  plan: "plan",
+  done: "unread",
+  stopped: "stopped",
+  idle: "idle",
+  sleeping: "idle",
+};
+
+// The same derivation as the sidebar row and dashboard card, so a stopped
+// or errored session reads "stopped" here too. No unread completion: that
+// is tracked per workspace, not per tab.
 function statusFor(session: ChatSession): SessionStatusKind {
-  if (session.needs_attention) {
-    return session.attention_kind === "Plan" ? { kind: "plan" } : { kind: "ask" };
-  }
-  if (session.agent_status === "Running") return { kind: "running" };
-  return { kind: "idle" };
+  const state = agentStatusState({
+    agentStatus: session.agent_status,
+    needsAttention: session.needs_attention,
+    attentionKind: session.attention_kind,
+  });
+  return { kind: KIND_FOR_STATE[state] };
 }
 
 // Stable empty array so the selector doesn't return a new `[]` each call when
@@ -295,6 +315,15 @@ export function SessionTabs({ workspaceId }: Props) {
     [workspaceId, closeFileTab, setPendingClosePaths],
   );
 
+  // The "+" button opens the new-chat menu. MenuSurface returns focus to
+  // whatever had it on open; WebKit doesn't focus a clicked button, so the
+  // click focuses it first and the menu hands focus back to it on close.
+  const [newChatMenuOpen, setNewChatMenuOpen] = useState(false);
+  const addBtnRef = useRef<HTMLButtonElement | null>(null);
+  const closeNewChatMenu = useCallback(() => {
+    setNewChatMenuOpen(false);
+  }, []);
+
   const { creating, handleCreate, handleArchive, closeEntries } =
     useSessionTabActions({
       workspaceId,
@@ -504,16 +533,36 @@ export function SessionTabs({ workspaceId }: Props) {
         );
       })}
       <button
+        ref={addBtnRef}
         type="button"
-        className={styles.addBtn}
-        onClick={handleCreate}
-        {...tooltipAttributes(t("session_new"), "global.new-tab", keybindings, isMac, "bottom")}
+        className={`${styles.addBtn} ${newChatMenuOpen ? styles.addBtnOpen : ""}`}
+        onClick={(e) => {
+          e.currentTarget.focus();
+          setNewChatMenuOpen((open) => !open);
+        }}
+        // No tooltip while the menu is open: it would sit over the menu's
+        // search field (the menu itself names the action).
+        {...(newChatMenuOpen
+          ? {}
+          : tooltipAttributes(t("session_new"), "global.new-tab", keybindings, isMac, "bottom"))}
         aria-label={t("session_new")}
+        aria-haspopup="menu"
+        aria-expanded={newChatMenuOpen}
         aria-busy={creating}
         disabled={creating}
       >
-        <Plus size={14} />
+        <Icon name="add" size={14} />
       </button>
+      {newChatMenuOpen && (
+        <NewChatMenu
+          workspaceId={workspaceId}
+          anchorRef={addBtnRef}
+          onClose={closeNewChatMenu}
+          onNewChat={(model) => {
+            void handleCreate(model);
+          }}
+        />
+      )}
       {contextMenu && contextMenuItems && contextMenuEntry?.kind === "file" && (
         <FilePathContextMenu
           workspaceId={workspaceId}
@@ -579,6 +628,10 @@ function SessionTab({ session, onRename, ...shell }: TabProps) {
   const loadWorkspaceClaudeFlags = useAppStore(
     (s) => s.loadWorkspaceClaudeFlags,
   );
+  const selectedModel = useAppStore((s) => s.selectedModel[session.id]);
+  const selectedProvider = useAppStore((s) => s.selectedModelProvider[session.id]);
+  const registry = useModelRegistry();
+  const modelLabel = sessionTabModelLabel(registry, selectedModel, selectedProvider);
 
   useEffect(() => {
     if (editing) {
@@ -651,8 +704,18 @@ function SessionTab({ session, onRename, ...shell }: TabProps) {
           maxLength={60}
         />
       ) : (
-        <span className={styles.name} title={session.name}>
+        <span
+          className={styles.name}
+          title={modelLabel ? `${session.name} · ${modelLabel}` : session.name}
+        >
           {session.name}
+        </span>
+      )}
+      {/* Supplementary: kept out of the tab's accessible name, which stays
+          the session name; the title above carries it for hover. */}
+      {modelLabel && !editing && (
+        <span className={styles.modelLabel} aria-hidden="true">
+          {modelLabel}
         </span>
       )}
     </TabShell>
@@ -703,7 +766,7 @@ function FileTab({
     (s) => s.reloadFileBufferFromDisk,
   );
   const basename = path.split("/").pop() || path;
-  const Icon = getFileIcon(basename);
+  const fileIconName = getFileIconName(basename);
   const statusTitle =
     gitStatus == null
       ? null
@@ -719,8 +782,7 @@ function FileTab({
       detachDragWhileLocked
     >
       <span className={styles.icon}>
-        {/* eslint-disable-next-line react-hooks/static-components -- fileIcons returns stable module-level lucide components. */}
-        <Icon size={12} />
+        <Icon name={fileIconName} size={14} />
       </span>
       {renaming ? (
         <InlineRenameInput
@@ -807,7 +869,7 @@ function DiffTab({ tab, ...shell }: DiffTabProps) {
   return (
     <TabShell {...shell} closeLabel={t("session_close_diff")}>
       <span className={styles.icon}>
-        <FileDiffIcon size={12} />
+        <Icon name="file-diff" size={14} />
       </span>
       <span className={styles.name} title={tab.path}>
         {basename}

@@ -672,7 +672,7 @@ export function ClaudeCodePluginsSettings() {
 
   return (
     <div>
-      <h1 className={styles.sectionTitle}>{t("nav_claude_code_plugins")}</h1>
+      <h1 className={styles.sectionTitle}>{t("nav_claude_code_plugins_sentence")}</h1>
       <div className={styles.settingDescription}>
         {t("ccp_intro")}
       </div>

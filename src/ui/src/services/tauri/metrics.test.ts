@@ -1,0 +1,39 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invoke = vi.hoisted(() => vi.fn(() => Promise.resolve({})));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+
+import {
+  getAnalyticsMetrics,
+  getDashboardMetrics,
+  getWorkspaceUsageTotals,
+} from "./metrics";
+
+beforeEach(() => invoke.mockClear());
+
+describe("metrics wrappers", () => {
+  it("omit range when not given, so the payload matches today's Rust", async () => {
+    await getDashboardMetrics();
+    await getAnalyticsMetrics();
+    expect(invoke).toHaveBeenNthCalledWith(1, "get_dashboard_metrics");
+    expect(invoke).toHaveBeenNthCalledWith(2, "get_analytics_metrics");
+    expect(invoke.mock.calls.every((c) => (c as unknown[]).length === 1)).toBe(true);
+  });
+
+  it("pass { range } when given", async () => {
+    await getDashboardMetrics("7d");
+    await getAnalyticsMetrics("today");
+    expect(invoke).toHaveBeenNthCalledWith(1, "get_dashboard_metrics", { range: "7d" });
+    expect(invoke).toHaveBeenNthCalledWith(2, "get_analytics_metrics", { range: "today" });
+  });
+
+  it("invoke get_workspace_usage_totals with camelCase workspaceIds", async () => {
+    await getWorkspaceUsageTotals(["a", "b"]);
+    await getWorkspaceUsageTotals(["a"], "30d");
+    expect(invoke).toHaveBeenNthCalledWith(1, "get_workspace_usage_totals", { workspaceIds: ["a", "b"] });
+    expect(invoke).toHaveBeenNthCalledWith(2, "get_workspace_usage_totals", {
+      workspaceIds: ["a"],
+      range: "30d",
+    });
+  });
+});

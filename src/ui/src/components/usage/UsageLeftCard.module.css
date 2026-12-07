@@ -1,0 +1,247 @@
+/* Dashboard "Plan usage left" strip (a level 2 Surface): one row with
+   each provider's tightest window. Bars show what is LEFT, so they empty
+   as you work. `--data-base` by default; amber at 40% left or less, red
+   at 15% or less. Never coral: plenty of quota is not activity. Every
+   window, extra usage and credits live in the Usage panel. */
+
+.strip {
+  display: flex;
+  align-items: stretch;
+  min-height: 44px;
+  position: relative;
+}
+
+.stripHead {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.segs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.seg {
+  position: relative;
+  /* Equal shares: long captions ellipsize instead of wrapping the row.
+     Below 220px each, segments wrap onto their own rows. */
+  flex: 1 1 0;
+  min-width: 220px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  /* Left and top rules; the top one only shows between wrapped rows. */
+  box-shadow:
+    -1px 0 0 var(--divider),
+    0 -1px 0 var(--divider);
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.segButton {
+  border: none;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.segButton:hover {
+  background: var(--hover-bg);
+}
+
+.segButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.segName {
+  font-weight: var(--type-body-strong-weight);
+  white-space: nowrap;
+}
+
+.segPct {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--type-body-strong-weight);
+  white-space: nowrap;
+}
+
+.segLeft {
+  margin-left: 3px;
+  font-family: var(--font-sans);
+  font-size: var(--type-caption-size);
+  font-weight: normal;
+  color: var(--text-muted);
+}
+
+.segTrack {
+  flex: none;
+  width: 48px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--data-track);
+  overflow: hidden;
+}
+
+.segFill {
+  display: block;
+  height: 100%;
+  background: var(--data-base);
+}
+
+.segWin,
+.segMsg {
+  min-width: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.segWin {
+  color: var(--text-dim);
+}
+
+.segMsg {
+  color: var(--text-muted);
+}
+
+.segLink {
+  flex: none;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--text-faint);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.segLink:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.segPct.warn {
+  color: var(--accent-warning);
+}
+
+.segFill.warn {
+  background: var(--accent-warning);
+}
+
+.segPct.stop {
+  color: var(--status-stopped);
+}
+
+.segFill.stop {
+  background: var(--status-stopped);
+}
+
+.seg.isStale .segPct {
+  color: var(--text-dim);
+}
+
+.seg.isStale .segFill {
+  background: var(--text-faint);
+}
+
+/* Every window, on hover or keyboard focus. */
+.pop {
+  position: absolute;
+  left: var(--space-2);
+  top: calc(100% + 6px);
+  z-index: 5;
+  display: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 240px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-md);
+  cursor: default;
+}
+
+.segButton:hover .pop,
+.segButton:focus-visible .pop {
+  display: flex;
+}
+
+.popRow {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: var(--space-3);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+}
+
+.popFig {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  text-align: right;
+}
+
+.popFig.warn {
+  color: var(--accent-warning);
+}
+
+.popFig.stop {
+  color: var(--status-stopped);
+}
+
+.popReset {
+  grid-column: 1 / -1;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--text-dim);
+}
+
+.tail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  box-shadow: -1px 0 0 var(--divider);
+}
+
+.stripAge {
+  margin-right: var(--space-1);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.stripAge.stale {
+  color: var(--accent-warning);
+}
+
+.iconButton {
+  width: 26px;
+  padding: 0;
+}

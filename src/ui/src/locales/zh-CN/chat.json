@@ -229,5 +229,48 @@
   "agents_stopped": "{{count}} 个已停止",
   "agents_queued": "{{count}} 个排队中",
   "task_progress_count": "{{completed}}/{{total}} 个任务",
-  "tab_rename_failed": "重命名失败：{{error}}"
+  "tab_rename_failed": "重命名失败：{{error}}",
+
+  "header_totals_chats_other": "{{count}} 个聊天",
+  "header_totals_tokens": "{{tokens}} 令牌",
+
+  "new_chat_menu_aria": "新建聊天",
+  "new_chat_filter_placeholder": "筛选代理、提示词和打开方式…",
+  "new_chat_filter_aria": "筛选新建聊天菜单",
+  "new_chat_open_group": "打开",
+  "new_chat_open_terminal": "终端",
+  "new_chat_open_file": "文件",
+  "new_chat_open_editor": "{{app}}",
+  "new_chat_with": "新建聊天，使用",
+  "new_chat_default_agent": "默认代理",
+  "new_chat_default_suffix": "默认",
+  "new_chat_from_pinned": "从置顶提示词开始",
+  "new_chat_agent_settings": "代理设置…",
+  "new_chat_no_matches": "没有匹配项",
+
+  "tool_meta_lines_other": "{{count}} 行",
+
+  "pinned_prompts_group_aria": "置顶提示词",
+  "pinned_prompts_more_aria_other": "另外 {{count}} 个置顶提示词",
+
+  "composer_stop": "停止",
+  "composer_queue": "排队",
+  "composer_queue_tooltip": "将此消息排队，待代理完成后发送",
+  "composer_context_chip": "上下文 {{percent}}%",
+
+  "rail_tab_agents": "代理",
+  "rail_processes_title": "进程",
+  "rail_process_open": "在终端中打开",
+
+  "rail_changes_vs": "对比 {{base}}",
+  "rail_changes_commit": "提交…",
+  "rail_changes_commit_title": "请此聊天中的代理提交更改",
+  "rail_changes_commit_prompt": "用清晰的提交信息提交当前更改。",
+  "rail_changes_review": "查看差异",
+  "rail_changes_uncommitted": "未提交",
+  "rail_changes_committed": "此分支上已提交",
+
+  "files_filter_placeholder": "筛选文件…",
+  "files_filter_aria": "按名称或路径筛选文件",
+  "files_filter_no_matches": "没有匹配的文件"
 }
