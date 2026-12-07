@@ -14,6 +14,7 @@ import {
   updateSizes as updateSizesInTree,
 } from "../terminalPaneTree";
 import type { AppState } from "../useAppStore";
+import { stripTerminalTabs } from "../../components/terminal/terminalStripTabs";
 
 function orderTerminalTabs(tabs: TerminalTab[]): TerminalTab[] {
   return [...tabs].sort((a, b) => {
@@ -21,6 +22,90 @@ function orderTerminalTabs(tabs: TerminalTab[]): TerminalTab[] {
     if (bySortOrder !== 0) return bySortOrder;
     return a.id - b.id;
   });
+}
+
+/** Clear what would win over the terminal view in the main pane: the
+ *  workspace's active file tab and, when it is the selected workspace, the
+ *  diff selection (AppLayout's precedence is file > diff > terminal > chat). */
+function releaseOtherSelections(s: AppState, wsId: string): Partial<AppState> {
+  const patch: Partial<AppState> = {};
+  if (s.activeFileTabByWorkspace[wsId] != null) {
+    patch.activeFileTabByWorkspace = { ...s.activeFileTabByWorkspace, [wsId]: null };
+  }
+  if (s.selectedWorkspaceId === wsId && s.diffSelectedFile !== null) {
+    patch.diffSelectedFile = null;
+    patch.diffSelectedLayer = null;
+    patch.diffPreviewMode = "diff";
+    patch.diffPreviewContent = null;
+    patch.diffPreviewLoading = false;
+    patch.diffPreviewError = null;
+  }
+  return patch;
+}
+
+/** The state change that makes `tabId` the workspace's main pane. */
+function terminalSelectionPatch(
+  s: AppState,
+  wsId: string,
+  tabId: number,
+): Partial<AppState> {
+  const revealed = s.revealedTerminalTabIds[wsId] ?? [];
+  return {
+    ...releaseOtherSelections(s, wsId),
+    activeTerminalTabId: { ...s.activeTerminalTabId, [wsId]: tabId },
+    terminalViewByWorkspace: { ...s.terminalViewByWorkspace, [wsId]: true },
+    revealedTerminalTabIds: revealed.includes(tabId)
+      ? s.revealedTerminalTabIds
+      : { ...s.revealedTerminalTabIds, [wsId]: [...revealed, tabId] },
+  };
+}
+
+/**
+ * After `goneTabId` leaves the strip (closed, or a Claudette terminal hidden
+ * again): if it was the active tab, activate the strip tab to its left (or
+ * the new first one); if the strip is now empty, fall back to the chat.
+ * Only strip tabs count, so a hidden Claudette terminal never becomes the
+ * terminal view's tab, and closing the last shell never leaves an empty
+ * terminal view behind.
+ */
+function stripFallbackPatch(
+  s: AppState,
+  wsId: string,
+  tabsBefore: readonly TerminalTab[],
+  tabsAfter: readonly TerminalTab[],
+  revealedAfter: readonly number[] | undefined,
+  goneTabId: number,
+): Partial<AppState> {
+  const enabled = s.claudetteTerminalEnabled;
+  const stripBefore = stripTerminalTabs(tabsBefore, s.revealedTerminalTabIds[wsId], enabled);
+  const stripAfter = stripTerminalTabs(tabsAfter, revealedAfter, enabled);
+  const patch: Partial<AppState> = {};
+  if (s.activeTerminalTabId[wsId] === goneTabId) {
+    const idx = stripBefore.findIndex((t) => t.id === goneTabId);
+    const next = (idx > 0 ? stripAfter[idx - 1] : stripAfter[0]) ?? null;
+    patch.activeTerminalTabId = { ...s.activeTerminalTabId, [wsId]: next?.id ?? null };
+  }
+  if (stripAfter.length === 0 && s.terminalViewByWorkspace[wsId]) {
+    patch.terminalViewByWorkspace = { ...s.terminalViewByWorkspace, [wsId]: false };
+  }
+  return patch;
+}
+
+/** Selector: is the selected workspace showing its terminal view? */
+export function selectTerminalViewActive(s: AppState): boolean {
+  return s.selectedWorkspaceId
+    ? s.terminalViewByWorkspace[s.selectedWorkspaceId] === true
+    : false;
+}
+
+/** Patch that leaves the terminal view for one workspace, for the chat,
+ *  diff and file selection actions in other slices. */
+export function leaveTerminalViewPatch(
+  s: AppState,
+  wsId: string | null,
+): Partial<AppState> {
+  if (!wsId || !s.terminalViewByWorkspace[wsId]) return {};
+  return { terminalViewByWorkspace: { ...s.terminalViewByWorkspace, [wsId]: false } };
 }
 
 export interface TerminalSlice {
@@ -34,25 +119,18 @@ export interface TerminalSlice {
   // Active tab id is workspace-scoped: switching workspaces preserves each
   // workspace's last-active tab independently.
   activeTerminalTabId: Record<string, number | null>;
-  terminalPanelVisible: boolean;
-  /// `true` once the user has explicitly closed the terminal panel (via the
-  /// toggle button, keyboard shortcut, or `setTerminalPanelVisible(false)`).
-  /// Passive auto-open paths (env preparation, tab auto-creation) respect
-  /// this flag — once dismissed, the panel stays hidden across workspace
-  /// switches and re-prepares until the user manually opens it again.
-  /// Re-opening clears the flag.
-  ///
-  /// Explicit user actions intentionally override the dismissal:
-  /// `enqueueTerminalCommand` (e.g. running a `.claudette.json` script or
-  /// the Send-to-terminal action) opens the panel and resets this flag
-  /// because the user just asked to run a command — silently swallowing
-  /// it would be surprising.
-  ///
-  /// Ephemeral: not persisted across app restarts. After a relaunch,
-  /// `terminalPanelVisible` starts `false` and `terminalPanelUserDismissed`
-  /// also starts `false`, so the first env-preparation auto-open still fires
-  /// (the dismissal was an intra-session preference, not a permanent one).
-  terminalPanelUserDismissed: boolean;
+  /// Per workspace: `true` while the main pane shows the workspace's active
+  /// terminal tab instead of the chat. Terminals live in the workspace tab
+  /// strip beside chats, so this is that strip's "a terminal tab is
+  /// selected" bit. Selecting a chat, diff or file tab clears it.
+  /// Ephemeral: after a restart every workspace opens on its chat.
+  terminalViewByWorkspace: Record<string, boolean>;
+  /// Per workspace: the terminal tab ids the strip shows (see
+  /// `stripTerminalTabs`). A tab joins when the user opens or selects it, or
+  /// a setup script starts, so rows nobody opened (the backend's Claudette
+  /// terminal, the old bottom panel's auto-created "Terminal 1") stay out of
+  /// the strip. Persisted in view state, so opened tabs survive a restart.
+  revealedTerminalTabIds: Record<string, number[]>;
   /// Currently-running foreground commands, keyed by `wsId` then by `ptyId`.
   /// An entry exists only while that PTY's foreground command is running —
   /// it's added on `pty-command-detected`, removed on `pty-command-stopped`
@@ -68,7 +146,21 @@ export interface TerminalSlice {
     tab: TerminalTab,
   ) => void;
   setActiveTerminalTab: (wsId: string, id: number | null) => void;
+  /** Make a terminal tab the workspace's main pane: reveal it in the strip,
+   *  activate it, and release any file or diff selection that would
+   *  otherwise win over it. */
+  selectTerminalTab: (wsId: string, tabId: number) => void;
+  /** Show (or leave) the terminal view for one workspace. Turning it on
+   *  releases the file and diff selection so the terminal is what shows. */
+  setTerminalViewActive: (wsId: string, active: boolean) => void;
+  /** Add a Claudette terminal tab to the strip without selecting it. */
+  revealTerminalTab: (wsId: string, tabId: number) => void;
+  /** Take a Claudette terminal tab back out of the strip (its row and
+   *  transcript stay). */
+  concealTerminalTab: (wsId: string, tabId: number) => void;
+  /** Toggle the selected workspace's terminal view. */
   toggleTerminalPanel: () => void;
+  /** Set the selected workspace's terminal view. */
   setTerminalPanelVisible: (visible: boolean) => void;
   setWorkspaceRunningCommand: (
     wsId: string,
@@ -136,38 +228,27 @@ export const createTerminalSlice: StateCreator<
   agentBackgroundTasksBySessionId: {},
   pendingTerminalCommands: [],
   activeTerminalTabId: {},
-  terminalPanelVisible: false,
-  terminalPanelUserDismissed: false,
+  terminalViewByWorkspace: {},
+  revealedTerminalTabIds: {},
   workspaceTerminalCommands: {},
   setTerminalTabs: (wsId, tabs) =>
     set((s) => ({
       terminalTabs: { ...s.terminalTabs, [wsId]: orderTerminalTabs(tabs) },
     })),
   addTerminalTab: (wsId, tab) =>
-    set((s) => {
-      // Auto-opening the panel here is "implicit" — the user might have
-      // dismissed it, in which case we leave it hidden. Adding the tab
-      // itself is always fine; the user can re-open the panel later and
-      // the tab will be there. Agent-created `agent_task` tabs already
-      // go through `upsertAgentTaskTerminalTab`, which doesn't touch
-      // visibility at all, so this path is dominated by user actions
-      // (clicking +, queued-command dispatch) where forcing the panel
-      // open is desirable IFF the user hasn't dismissed it.
-      const shouldShow = !s.terminalPanelUserDismissed;
-      return {
-        terminalTabs: {
-          ...s.terminalTabs,
-          [wsId]: orderTerminalTabs([...(s.terminalTabs[wsId] || []), tab]),
-        },
-        activeTerminalTabId: { ...s.activeTerminalTabId, [wsId]: tab.id },
-        terminalPanelVisible: shouldShow ? true : s.terminalPanelVisible,
-      };
-    }),
+    // A tab added here comes from a user action (the "+" menu's Terminal,
+    // a queued "run in terminal" command), so it becomes the main pane.
+    set((s) => ({
+      terminalTabs: {
+        ...s.terminalTabs,
+        [wsId]: orderTerminalTabs([...(s.terminalTabs[wsId] || []), tab]),
+      },
+      ...terminalSelectionPatch(s, wsId, tab.id),
+    })),
   removeTerminalTab: (wsId, tabId) =>
     set((s) => {
       const allTabs = s.terminalTabs[wsId] || [];
       const tabs = allTabs.filter((t) => t.id !== tabId);
-      const wasActive = s.activeTerminalTabId[wsId] === tabId;
       // Drop the tab's pane tree and active-pane entry. The terminal panel
       // cleans up xterm instances by observing the terminalTabs map, and
       // we never want stale pane state to leak if the tab id is later
@@ -184,29 +265,20 @@ export const createTerminalSlice: StateCreator<
           ])
           .filter(([, sessionTabs]) => sessionTabs.length > 0),
       );
-      // When the user closes the last tab in the currently-selected
-      // workspace, collapse the terminal panel — leaving an empty panel
-      // mounted looks broken. If they re-open it later the panel's
-      // tab-load effect will auto-create a fresh tab.
-      const hideBecauseEmpty =
-        tabs.length === 0 && s.selectedWorkspaceId === wsId;
+      const revealed = s.revealedTerminalTabIds[wsId];
+      const nextRevealed = revealed?.includes(tabId)
+        ? revealed.filter((id) => id !== tabId)
+        : revealed;
       return {
         terminalTabs: { ...s.terminalTabs, [wsId]: tabs },
         agentBackgroundTasksBySessionId: nextTasks,
-        activeTerminalTabId: wasActive
-          ? {
-              ...s.activeTerminalTabId,
-              [wsId]: (() => {
-                const closedIndex = allTabs.findIndex((t) => t.id === tabId);
-                // Prefer the tab immediately to the left; fall back to the
-                // new first tab when closing the leftmost tab.
-                return (closedIndex > 0 ? tabs[closedIndex - 1] : tabs[0])?.id ?? null;
-              })(),
-            }
-          : s.activeTerminalTabId,
+        ...stripFallbackPatch(s, wsId, allTabs, tabs, nextRevealed, tabId),
         terminalPaneTrees: nextTrees,
         activeTerminalPaneId: nextActivePane,
-        terminalPanelVisible: hideBecauseEmpty ? false : s.terminalPanelVisible,
+        revealedTerminalTabIds:
+          nextRevealed === revealed
+            ? s.revealedTerminalTabIds
+            : { ...s.revealedTerminalTabIds, [wsId]: nextRevealed ?? [] },
       };
     }),
   upsertAgentTaskTerminalTab: (wsId, sessionId, tab) =>
@@ -237,32 +309,53 @@ export const createTerminalSlice: StateCreator<
     set((s) => ({
       activeTerminalTabId: { ...s.activeTerminalTabId, [wsId]: id },
     })),
-  toggleTerminalPanel: () =>
-    set((s) => ({
-      terminalPanelVisible: !s.terminalPanelVisible,
-      // User toggle is the authoritative signal for the dismissal flag:
-      // closing sets it, opening clears it. Auto-open paths key off this.
-      terminalPanelUserDismissed: s.terminalPanelVisible,
-    })),
-  setTerminalPanelVisible: (visible) =>
-    set({
-      terminalPanelVisible: visible,
-      // Both directions of this setter update the dismissal flag:
-      //   • `visible = false` → user-driven close (keyboard shortcut,
-      //     menu/tray, close button). Mark dismissed so auto-open
-      //     paths stay quiet until the user re-opens.
-      //   • `visible = true`  → opening (whether user-initiated OR
-      //     env-auto-open via `useTerminalEnvAutoOpen`). Clearing
-      //     dismissal on auto-open is intentional: the panel is now
-      //     visible again, so a future env-prepare on another
-      //     workspace should auto-open it too unless the user
-      //     explicitly closes it again.
-      //
-      // Callers that need to hide the panel *without* signalling user
-      // intent should not exist today; add a dedicated setter if a
-      // future use case appears.
-      terminalPanelUserDismissed: !visible,
+  selectTerminalTab: (wsId, tabId) =>
+    set((s) => terminalSelectionPatch(s, wsId, tabId)),
+  setTerminalViewActive: (wsId, active) =>
+    set((s) => {
+      if (active) {
+        return {
+          ...releaseOtherSelections(s, wsId),
+          terminalViewByWorkspace: { ...s.terminalViewByWorkspace, [wsId]: true },
+        };
+      }
+      return leaveTerminalViewPatch(s, wsId);
     }),
+  revealTerminalTab: (wsId, tabId) =>
+    set((s) => {
+      const revealed = s.revealedTerminalTabIds[wsId] ?? [];
+      if (revealed.includes(tabId)) return {};
+      return {
+        revealedTerminalTabIds: {
+          ...s.revealedTerminalTabIds,
+          [wsId]: [...revealed, tabId],
+        },
+      };
+    }),
+  concealTerminalTab: (wsId, tabId) =>
+    set((s) => {
+      const revealed = s.revealedTerminalTabIds[wsId] ?? [];
+      if (!revealed.includes(tabId)) return {};
+      const nextRevealed = revealed.filter((id) => id !== tabId);
+      const tabs = s.terminalTabs[wsId] ?? [];
+      return {
+        ...stripFallbackPatch(s, wsId, tabs, tabs, nextRevealed, tabId),
+        revealedTerminalTabIds: {
+          ...s.revealedTerminalTabIds,
+          [wsId]: nextRevealed,
+        },
+      };
+    }),
+  toggleTerminalPanel: () => {
+    const wsId = get().selectedWorkspaceId;
+    if (!wsId) return;
+    get().setTerminalViewActive(wsId, !get().terminalViewByWorkspace[wsId]);
+  },
+  setTerminalPanelVisible: (visible) => {
+    const wsId = get().selectedWorkspaceId;
+    if (!wsId) return;
+    get().setTerminalViewActive(wsId, visible);
+  },
   setWorkspaceRunningCommand: (wsId, ptyId, command) =>
     set((s) => {
       const wsMap = { ...(s.workspaceTerminalCommands[wsId] ?? {}) };
@@ -294,10 +387,10 @@ export const createTerminalSlice: StateCreator<
         ...s.pendingTerminalCommands,
         { id: crypto.randomUUID(), workspaceId: wsId, command },
       ],
-      // "Run in terminal" is an explicit user action — clear any prior
-      // dismissal and surface the terminal so they can see the output.
-      terminalPanelVisible: true,
-      terminalPanelUserDismissed: false,
+      // "Run in terminal" is an explicit user action: show the terminal
+      // so they can see the output.
+      ...releaseOtherSelections(s, wsId),
+      terminalViewByWorkspace: { ...s.terminalViewByWorkspace, [wsId]: true },
     })),
   completeTerminalCommand: (id) =>
     set((s) => ({

@@ -411,3 +411,28 @@ describe("groupCommandsByCategory — keyboard navigation invariant", () => {
     }
   });
 });
+
+describe("show Claudette terminal command", () => {
+  it("is offered for a selected workspace when the Claudette terminal is on", () => {
+    const show = vi.fn();
+    const ctx = makeContext({ selectedWorkspaceId: "ws-1", showClaudetteTerminal: show });
+    const cmd = buildCommands(ctx).find((c) => c.id === "show-claudette-terminal");
+    expect(cmd).toBeDefined();
+    cmd!.execute();
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(ctx.close).toHaveBeenCalled();
+  });
+
+  it("is hidden while the setting is off or no workspace is selected", () => {
+    expect(
+      buildCommands(makeContext({ selectedWorkspaceId: "ws-1" })).some(
+        (c) => c.id === "show-claudette-terminal",
+      ),
+    ).toBe(false);
+    expect(
+      buildCommands(makeContext({ selectedWorkspaceId: null, showClaudetteTerminal: vi.fn() })).some(
+        (c) => c.id === "show-claudette-terminal",
+      ),
+    ).toBe(false);
+  });
+});

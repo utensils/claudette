@@ -235,7 +235,7 @@ Use **Settings > Keyboard** to review, rebind, or disable keyboard shortcuts. Di
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| Navigation shortcuts | Sidebar, diff panel, terminal panel, settings, fuzzy finder, command palette, tab, workspace, and project-jump shortcuts. | Platform defaults |
+| Navigation shortcuts | Sidebar, diff panel, terminal view, settings, fuzzy finder, command palette, tab, workspace, and project-jump shortcuts. | Platform defaults |
 | Terminal shortcuts | Terminal tab, pane split, pane focus, copy/paste, terminal panel focus, and terminal-only zoom shortcuts. `⌘/Ctrl + Shift + =` and `⌘/Ctrl + Shift + -` adjust only the terminal font size. | Platform defaults |
 | Voice shortcuts | Toggle recording and hold-to-talk shortcuts. | `⌘⇧M` / `Ctrl+Shift+M`; Right `⌥` on macOS for hold-to-talk |
 
@@ -280,7 +280,7 @@ curl -X POST "$SLACK_WEBHOOK_URL" \
 | Update channel | Build channel the updater follows: **Stable** or **Nightly**. Opting into Nightly is gated behind a confirmation dialog. Locked while an install is downloading or queued. | Stable |
 | Worktree base directory | Directory where new workspaces are created | `~/.claudette/workspaces` |
 | Archive on merge | Automatically archive a workspace when its pull request is merged. Only fires when the merge is attributable to that workspace — see [Auto-Archive on Merge](/claudette/features/scm-providers/#auto-archive-on-merge). | Off |
-| Claudette Terminal | Show a read-only terminal tab that mirrors workspace provisioning (env-providers + setup script), agent shell commands, and background task output. | On |
+| Claudette Terminal | Show a read-only terminal tab that mirrors workspace provisioning (env-providers + setup script), agent shell commands, and background task output. The tab joins the workspace tab strip when a setup script starts, or when you open a background process from the Agents panel. | On |
 | System tray | Enable/disable system tray integration | Enabled |
 | Tray icon style | Tray icon rendering: `Auto`, `Light`, `Dark`, or `Color`. Disabled when the system tray is off. | Auto |
 | Language | UI language: English, Spanish, Brazilian Portuguese, Japanese, Simplified Chinese, German, or French. See [Internationalization](/claudette/features/internationalization/). | English |

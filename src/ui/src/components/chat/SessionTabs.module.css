@@ -145,6 +145,16 @@
   line-height: 14px;
 }
 
+/* Background-task status on a Claudette terminal tab ("running",
+ * "completed"). */
+.terminalStatus {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+}
+
 .nameInput {
   flex: 1;
   min-width: 0;

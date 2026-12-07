@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { revealSetupTerminal } from "../terminal/terminalTabActions";
 import { useTranslation } from "react-i18next";
 import { SafeTrans } from "../shared/SafeTrans";
 import { useAppStore } from "../../stores/useAppStore";
@@ -52,6 +53,7 @@ export function ConfirmSetupScriptModal() {
         addChatMessage,
         setRunningSetupScript: store.setRunningSetupScript,
         addToast,
+        revealSetupTerminal: (ws, session) => void revealSetupTerminal(ws, session),
         workspaceName: store.workspaces.find((w) => w.id === workspaceId)?.name,
       },
     });

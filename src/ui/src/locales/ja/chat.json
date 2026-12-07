@@ -149,6 +149,7 @@
   "session_new": "新規セッション",
   "session_close": "セッションを閉じる",
   "session_close_diff": "差分を閉じる",
+  "session_close_terminal": "ターミナルを閉じる",
   "session_running_confirm_close": "このセッションは実行中です。「{{name}}」を停止して閉じますか？",
   "session_running_confirm_close_multi": "{{count}} 件のセッションが実行中です。停止して閉じますか？",
   "session_active_confirm_close": "アクティブなセッション「{{name}}」を閉じますか？",

@@ -48,7 +48,8 @@ describe("terminal slice: addTerminalTab", () => {
     useAppStore.setState({
       terminalTabs: {},
       activeTerminalTabId: {},
-      terminalPanelVisible: false,
+      terminalViewByWorkspace: {},
+      revealedTerminalTabIds: {},
     });
   });
 
@@ -70,74 +71,133 @@ describe("terminal slice: addTerminalTab", () => {
     expect(useAppStore.getState().activeTerminalTabId[WS_B]).toBe(99);
   });
 
-  it("auto-shows the terminal panel", () => {
+  it("makes the new tab the workspace's main pane", () => {
     useAppStore.getState().addTerminalTab(WS_A, makeTab(1, WS_A));
-    expect(useAppStore.getState().terminalPanelVisible).toBe(true);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS_A]).toBe(true);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS_B]).toBeUndefined();
   });
 
-  // Regression: once the user has dismissed the panel, adding a tab in
-  // the background must not force the panel back open. The tab still
-  // shows up in the panel's tab list the next time the user opens it.
-  it("does not auto-show the panel when the user has dismissed it", () => {
-    useAppStore.setState({
-      terminalPanelVisible: false,
-      terminalPanelUserDismissed: true,
-    });
+  it("releases the workspace's open file so the terminal shows", () => {
+    useAppStore.setState({ activeFileTabByWorkspace: { [WS_A]: "src/main.rs" } });
     useAppStore.getState().addTerminalTab(WS_A, makeTab(1, WS_A));
-    expect(useAppStore.getState().terminalPanelVisible).toBe(false);
-    // The tab itself still landed in state.
-    expect(useAppStore.getState().terminalTabs[WS_A]).toHaveLength(1);
+    expect(useAppStore.getState().activeFileTabByWorkspace[WS_A]).toBeNull();
   });
 });
 
-describe("terminal slice: user-dismissal tracking", () => {
+describe("terminal slice: terminal view", () => {
   beforeEach(() => {
     useAppStore.setState({
-      terminalPanelVisible: false,
-      terminalPanelUserDismissed: false,
+      selectedWorkspaceId: WS_A,
+      terminalTabs: {},
+      activeTerminalTabId: {},
+      terminalViewByWorkspace: {},
+      revealedTerminalTabIds: {},
+      activeFileTabByWorkspace: {},
+      diffSelectedFile: null,
+      diffSelectedLayer: null,
       pendingTerminalCommands: [],
+      claudetteTerminalEnabled: true,
     });
   });
 
-  it("toggleTerminalPanel sets dismissed=true when closing", () => {
-    useAppStore.setState({ terminalPanelVisible: true });
+  it("toggleTerminalPanel flips only the selected workspace's view", () => {
     useAppStore.getState().toggleTerminalPanel();
-    expect(useAppStore.getState().terminalPanelVisible).toBe(false);
-    expect(useAppStore.getState().terminalPanelUserDismissed).toBe(true);
-  });
-
-  it("toggleTerminalPanel clears dismissed when opening", () => {
-    useAppStore.setState({
-      terminalPanelVisible: false,
-      terminalPanelUserDismissed: true,
-    });
+    expect(useAppStore.getState().terminalViewByWorkspace[WS_A]).toBe(true);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS_B]).toBeUndefined();
     useAppStore.getState().toggleTerminalPanel();
-    expect(useAppStore.getState().terminalPanelVisible).toBe(true);
-    expect(useAppStore.getState().terminalPanelUserDismissed).toBe(false);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS_A]).toBe(false);
   });
 
-  it("setTerminalPanelVisible(false) sets dismissed=true", () => {
-    useAppStore.setState({ terminalPanelVisible: true });
-    useAppStore.getState().setTerminalPanelVisible(false);
-    expect(useAppStore.getState().terminalPanelUserDismissed).toBe(true);
-  });
-
-  it("setTerminalPanelVisible(true) clears dismissed", () => {
-    useAppStore.setState({ terminalPanelUserDismissed: true });
+  it("showing the terminal view releases the diff selection", () => {
+    useAppStore.setState({ diffSelectedFile: "a.ts", diffSelectedLayer: "unstaged" });
     useAppStore.getState().setTerminalPanelVisible(true);
-    expect(useAppStore.getState().terminalPanelUserDismissed).toBe(false);
+    expect(useAppStore.getState().diffSelectedFile).toBeNull();
   });
 
-  // "Run in terminal" is an explicit user action — it surfaces the
-  // panel even if the user had previously dismissed it.
-  it("enqueueTerminalCommand opens the panel and clears the dismissal", () => {
+  it("selecting a chat, diff or file leaves the terminal view", () => {
+    const store = useAppStore.getState();
+    store.setTerminalViewActive(WS_A, true);
+    store.selectSession(WS_A, "session-1");
+    expect(useAppStore.getState().terminalViewByWorkspace[WS_A]).toBe(false);
+
+    store.setTerminalViewActive(WS_A, true);
+    store.selectDiffTab("a.ts", "unstaged");
+    expect(useAppStore.getState().terminalViewByWorkspace[WS_A]).toBe(false);
+
+    store.setTerminalViewActive(WS_A, true);
+    store.openFileTab(WS_A, "src/main.rs");
+    expect(useAppStore.getState().terminalViewByWorkspace[WS_A]).toBe(false);
+  });
+
+  it("selectTerminalTab reveals a Claudette terminal and makes it the main pane", () => {
     useAppStore.setState({
-      terminalPanelVisible: false,
-      terminalPanelUserDismissed: true,
+      terminalTabs: { [WS_A]: [{ ...makeTab(5, WS_A), kind: "agent_task" }] },
     });
+    useAppStore.getState().selectTerminalTab(WS_A, 5);
+    const state = useAppStore.getState();
+    expect(state.revealedTerminalTabIds[WS_A]).toEqual([5]);
+    expect(state.activeTerminalTabId[WS_A]).toBe(5);
+    expect(state.terminalViewByWorkspace[WS_A]).toBe(true);
+  });
+
+  it("revealTerminalTab adds a tab to the strip without selecting it", () => {
+    useAppStore.setState({ activeTerminalTabId: { [WS_A]: 2 } });
+    useAppStore.getState().revealTerminalTab(WS_A, 5);
+    const state = useAppStore.getState();
+    expect(state.revealedTerminalTabIds[WS_A]).toEqual([5]);
+    expect(state.activeTerminalTabId[WS_A]).toBe(2);
+    expect(state.terminalViewByWorkspace[WS_A]).toBeUndefined();
+  });
+
+  it("closing the active tab activates its left neighbour in the strip", () => {
+    useAppStore.setState({
+      terminalTabs: { [WS_A]: [makeTab(1, WS_A), makeTab(2, WS_A), makeTab(3, WS_A)] },
+      revealedTerminalTabIds: { [WS_A]: [1, 2, 3] },
+    });
+    useAppStore.getState().selectTerminalTab(WS_A, 3);
+    useAppStore.getState().removeTerminalTab(WS_A, 3);
+    expect(useAppStore.getState().activeTerminalTabId[WS_A]).toBe(2);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS_A]).toBe(true);
+  });
+
+  // Rows not in the strip (the hidden Claudette terminal, an unopened
+  // auto-created shell row) must not keep the view alive or be picked as
+  // the next tab once the last opened shell closes.
+  it("closing the last strip tab falls back to the chat", () => {
+    useAppStore.setState({
+      terminalTabs: {
+        [WS_A]: [
+          { ...makeTab(1, WS_A), kind: "agent_task" },
+          makeTab(2, WS_A),
+          // A row the old bottom panel auto-created and nobody opened.
+          makeTab(3, WS_A),
+        ],
+      },
+    });
+    useAppStore.getState().selectTerminalTab(WS_A, 2);
+    useAppStore.getState().removeTerminalTab(WS_A, 2);
+    const state = useAppStore.getState();
+    expect(state.terminalViewByWorkspace[WS_A]).toBe(false);
+    expect(state.activeTerminalTabId[WS_A]).toBeNull();
+  });
+
+  it("hiding the selected Claudette terminal falls back to the chat", () => {
+    useAppStore.setState({
+      terminalTabs: { [WS_A]: [{ ...makeTab(1, WS_A), kind: "agent_task" }] },
+    });
+    useAppStore.getState().selectTerminalTab(WS_A, 1);
+    useAppStore.getState().concealTerminalTab(WS_A, 1);
+    const state = useAppStore.getState();
+    expect(state.revealedTerminalTabIds[WS_A]).toEqual([]);
+    expect(state.terminalViewByWorkspace[WS_A]).toBe(false);
+    // The row stays; only the strip forgets it.
+    expect(state.terminalTabs[WS_A]).toHaveLength(1);
+  });
+
+  // "Run in terminal" is an explicit user action, so it shows the terminal.
+  it("enqueueTerminalCommand shows the terminal view", () => {
     useAppStore.getState().enqueueTerminalCommand(WS_A, "ls -la");
-    expect(useAppStore.getState().terminalPanelVisible).toBe(true);
-    expect(useAppStore.getState().terminalPanelUserDismissed).toBe(false);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS_A]).toBe(true);
   });
 });
 
@@ -146,7 +206,7 @@ describe("terminal slice: upsertAgentTaskTerminalTab", () => {
     useAppStore.setState({
       terminalTabs: {},
       activeTerminalTabId: { [WS_A]: 99 },
-      terminalPanelVisible: false,
+      terminalViewByWorkspace: {},
       agentBackgroundTasksBySessionId: {},
     });
   });
@@ -169,7 +229,7 @@ describe("terminal slice: upsertAgentTaskTerminalTab", () => {
       useAppStore.getState().agentBackgroundTasksBySessionId["session-a"],
     ).toEqual([tab]);
     expect(useAppStore.getState().activeTerminalTabId[WS_A]).toBe(99);
-    expect(useAppStore.getState().terminalPanelVisible).toBe(false);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS_A]).toBeUndefined();
   });
 
   it("updates an existing agent task tab in place", () => {
@@ -317,6 +377,9 @@ describe("terminal slice: removeTerminalTab", () => {
     useAppStore.setState({
       terminalTabs: {},
       activeTerminalTabId: {},
+      // The next active tab is picked among strip tabs, which are the
+      // opened ones; these tests treat every tab as opened.
+      revealedTerminalTabIds: { [WS_A]: [1, 2, 3] },
     });
   });
 
@@ -647,15 +710,15 @@ describe("terminal command queue", () => {
   beforeEach(() => {
     useAppStore.setState({
       pendingTerminalCommands: [],
-      terminalPanelVisible: false,
+      terminalViewByWorkspace: {},
     });
   });
 
-  it("enqueueTerminalCommand opens the panel and queues a command", () => {
+  it("enqueueTerminalCommand shows the terminal and queues a command", () => {
     useAppStore.getState().enqueueTerminalCommand(WS_A, "git status");
 
     const state = useAppStore.getState();
-    expect(state.terminalPanelVisible).toBe(true);
+    expect(state.terminalViewByWorkspace[WS_A]).toBe(true);
     expect(state.pendingTerminalCommands).toHaveLength(1);
     expect(state.pendingTerminalCommands[0]).toMatchObject({
       workspaceId: WS_A,

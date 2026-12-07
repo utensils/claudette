@@ -153,6 +153,7 @@
   "session_new": "Neue Session",
   "session_close": "Session schließen",
   "session_close_diff": "Diff schließen",
+  "session_close_terminal": "Terminal schließen",
   "session_close_file": "Datei schließen",
   "session_running_confirm_close": "Diese Session läuft noch. „{{name}}“ stoppen und schließen?",
   "session_running_confirm_close_multi": "{{count}} Sessions laufen noch. Stoppen und schließen?",

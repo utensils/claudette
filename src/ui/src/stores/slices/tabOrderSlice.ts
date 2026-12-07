@@ -6,6 +6,7 @@ import {
   findActiveNavEntryKey,
   type UnifiedTabEntry,
 } from "../../components/chat/sessionTabsLogic";
+import { stripTerminalTabs } from "../../components/terminal/terminalStripTabs";
 
 // Per-workspace ordering for the unified workspace-tab strip (sessions /
 // files / diffs interleaved). Volatile by design — not persisted across
@@ -74,11 +75,17 @@ export const createTabOrderSlice: StateCreator<
     const diffTabs = state.diffTabsByWorkspace[workspaceId] ?? [];
     const fileTabs = state.fileTabsByWorkspace[workspaceId] ?? [];
     const tabOrder = state.tabOrderByWorkspace[workspaceId];
+    const terminalTabs = stripTerminalTabs(
+      state.terminalTabs[workspaceId],
+      state.revealedTerminalTabIds[workspaceId],
+      state.claudetteTerminalEnabled,
+    );
 
     const entries = buildWorkspaceTabNavEntries({
       activeSessions,
       diffTabs,
       fileTabs,
+      terminalTabs,
       tabOrder,
     });
     if (entries.length <= 1) return;
@@ -88,6 +95,9 @@ export const createTabOrderSlice: StateCreator<
       diffSelectedFile: state.diffSelectedFile,
       diffSelectedLayer: state.diffSelectedLayer,
       activeFileTab: state.activeFileTabByWorkspace[workspaceId] ?? null,
+      activeTerminalTabId: state.terminalViewByWorkspace[workspaceId]
+        ? (state.activeTerminalTabId[workspaceId] ?? null)
+        : null,
     });
 
     const target = cycleNavEntries(entries, activeKey, direction);
@@ -103,6 +113,8 @@ export const createTabOrderSlice: StateCreator<
     } else if (target.kind === "diff") {
       get().clearActiveFileTab(workspaceId);
       get().selectDiffTab(target.path, target.layer);
+    } else if (target.kind === "terminal") {
+      get().selectTerminalTab(workspaceId, target.terminalTabId);
     } else {
       get().selectFileTab(workspaceId, target.path);
     }

@@ -35,6 +35,7 @@ import {
 } from "./newChatMenuModel";
 import { launchPinnedPromptInNewSession, resolvePinnedPromptModel } from "./pinnedPromptLaunch";
 import { findModelInRegistry } from "./modelRegistry";
+import { openNewTerminalTab } from "../terminal/terminalTabActions";
 import styles from "./NewChatMenu.module.css";
 
 const MENU_WIDTH = 360;
@@ -193,7 +194,8 @@ export function NewChatMenu({ workspaceId, anchorRef, onClose, onNewChat }: NewC
     onClose();
     const store = useAppStore.getState();
     if (id === "terminal") {
-      store.setTerminalPanelVisible(true);
+      // A new shell tab in the strip, selected.
+      void openNewTerminalTab(workspaceId);
     } else if (id === "file") {
       store.openCommandPaletteFileMode();
     } else if (editorApp && worktreePath) {

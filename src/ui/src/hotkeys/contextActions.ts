@@ -19,6 +19,7 @@
  * exercise every routing branch without touching the real backend.
  */
 
+import { closeStripTerminalTab } from "../components/terminal/terminalTabActions";
 import { ask } from "@tauri-apps/plugin-dialog";
 import {
   archiveChatSession as archiveChatSessionService,
@@ -252,7 +253,15 @@ export function executeCloseTab(overrides?: Partial<ContextActionDeps>): void {
     return;
   }
 
-  // 3. Chat: archive the currently-selected session if any.
+  // 3. A selected terminal tab (the terminal view) is next, before the chat
+  //    it covers.
+  const terminalTabId = store.activeTerminalTabId[wsId] ?? null;
+  if (store.terminalViewByWorkspace[wsId] && terminalTabId !== null) {
+    void closeStripTerminalTab(wsId, terminalTabId);
+    return;
+  }
+
+  // 4. Chat: archive the currently-selected session if any.
   const sessionId = store.selectedSessionIdByWorkspaceId[wsId];
   if (!sessionId) return;
   const sessions = store.sessionsByWorkspace[wsId] ?? [];

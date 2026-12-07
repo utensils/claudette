@@ -88,18 +88,17 @@ export function processElapsed(row: AgentProcessRow, now: number): string | null
 }
 
 export interface TerminalTabOpener {
-  setActiveTerminalTab: (workspaceId: string, tabId: number) => void;
-  setTerminalPanelVisible: (visible: boolean) => void;
+  selectTerminalTab: (workspaceId: string, tabId: number) => void;
 }
 
-/** Clicking a process row: select its terminal tab and show the panel. */
+/** Clicking a process row: put its terminal tab in the workspace tab strip
+ *  (the Claudette terminal is hidden there until revealed) and select it. */
 export function openAgentProcess(
   store: TerminalTabOpener,
   workspaceId: string,
   tabId: number,
 ): void {
-  store.setActiveTerminalTab(workspaceId, tabId);
-  store.setTerminalPanelVisible(true);
+  store.selectTerminalTab(workspaceId, tabId);
 }
 
 /** The task-history fields the Agents tab's empty-state rule reads. */

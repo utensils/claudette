@@ -155,6 +155,7 @@
   "session_new": "New session",
   "session_close": "Close session",
   "session_close_diff": "Close diff",
+  "session_close_terminal": "Close terminal",
   "session_close_file": "Close file",
   "session_running_confirm_close": "This session is still running. Stop and close \"{{name}}\"?",
   "session_running_confirm_close_multi": "{{count}} sessions are still running. Stop and close them?",

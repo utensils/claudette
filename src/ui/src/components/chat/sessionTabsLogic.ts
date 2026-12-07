@@ -1,4 +1,4 @@
-import type { ChatSession, DiffFileTab, DiffLayer } from "../../types";
+import type { ChatSession, DiffFileTab, DiffLayer, TerminalTab } from "../../types";
 
 // A unified entry in the workspace tab strip. SessionTabs renders sessions,
 // diffs, and files as one ordered list; the user can drag any of them to
@@ -10,7 +10,8 @@ import type { ChatSession, DiffFileTab, DiffLayer } from "../../types";
 export type UnifiedTabEntry =
   | { kind: "session"; sessionId: string }
   | { kind: "diff"; path: string; layer: DiffLayer | null }
-  | { kind: "file"; path: string };
+  | { kind: "file"; path: string }
+  | { kind: "terminal"; terminalTabId: number };
 
 // A `NavEntry` is a `UnifiedTabEntry` enriched with a stable `key` derived
 // from its identity. The key namespace is shared with the in-component refs
@@ -19,7 +20,8 @@ export type UnifiedTabEntry =
 export type NavEntry =
   | { key: string; kind: "session"; sessionId: string }
   | { key: string; kind: "diff"; path: string; layer: DiffLayer | null }
-  | { key: string; kind: "file"; path: string };
+  | { key: string; kind: "file"; path: string }
+  | { key: string; kind: "terminal"; terminalTabId: number };
 
 // Unified key namespace used by the tab strip's keyboard nav, ref map, and
 // the cycle-tabs hotkey handler. Encoding the kind in the key keeps the
@@ -30,18 +32,51 @@ export const sessionNavKey = (id: string) => `s:${id}`;
 export const diffNavKey = (path: string, layer: DiffLayer | null) =>
   `d:${path}:${layer ?? "null"}`;
 export const fileNavKey = (path: string) => `f:${path}`;
+export const terminalNavKey = (id: number) => `t:${id}`;
+
+/** The nav key for any unified entry, whatever its kind. */
+export function unifiedTabEntryKey(entry: UnifiedTabEntry): string {
+  switch (entry.kind) {
+    case "session":
+      return sessionNavKey(entry.sessionId);
+    case "diff":
+      return diffNavKey(entry.path, entry.layer);
+    case "file":
+      return fileNavKey(entry.path);
+    case "terminal":
+      return terminalNavKey(entry.terminalTabId);
+  }
+}
+
+/** Strip the derived `key` off a nav entry, leaving the unified-order shape
+ *  that `tabOrderByWorkspace` stores. */
+export function navEntryToUnified(entry: NavEntry): UnifiedTabEntry {
+  switch (entry.kind) {
+    case "session":
+      return { kind: "session", sessionId: entry.sessionId };
+    case "diff":
+      return { kind: "diff", path: entry.path, layer: entry.layer };
+    case "file":
+      return { kind: "file", path: entry.path };
+    case "terminal":
+      return { kind: "terminal", terminalTabId: entry.terminalTabId };
+  }
+}
 
 /** Build the visible left-to-right tab order for a workspace, layered as
- *  sessions → diffs → files by default but honoring any saved unified order
+ *  sessions → terminals → diffs → files by default but honoring any saved unified order
  *  from drag-reorder. Newly-opened tabs (not yet in the saved order) append
  *  at the end so they don't disappear into the abyss. */
 export function buildWorkspaceTabNavEntries(args: {
   activeSessions: readonly ChatSession[];
   diffTabs: readonly DiffFileTab[];
   fileTabs: readonly string[];
+  /** The workspace's terminal tabs that the strip shows. Optional so callers
+   *  that predate terminal tabs in the strip keep compiling. */
+  terminalTabs?: readonly TerminalTab[];
   tabOrder: readonly UnifiedTabEntry[] | undefined;
 }): NavEntry[] {
-  const { activeSessions, diffTabs, fileTabs, tabOrder } = args;
+  const { activeSessions, diffTabs, fileTabs, terminalTabs = [], tabOrder } = args;
   const sessionEntries: NavEntry[] = activeSessions.map((s) => ({
     key: sessionNavKey(s.id),
     kind: "session",
@@ -58,7 +93,17 @@ export function buildWorkspaceTabNavEntries(args: {
     kind: "file",
     path: p,
   }));
-  const defaultOrder = [...sessionEntries, ...diffEntries, ...fileEntries];
+  const terminalEntries: NavEntry[] = terminalTabs.map((t) => ({
+    key: terminalNavKey(t.id),
+    kind: "terminal",
+    terminalTabId: t.id,
+  }));
+  const defaultOrder = [
+    ...sessionEntries,
+    ...terminalEntries,
+    ...diffEntries,
+    ...fileEntries,
+  ];
 
   if (!tabOrder || tabOrder.length === 0) return defaultOrder;
 
@@ -70,12 +115,7 @@ export function buildWorkspaceTabNavEntries(args: {
   const out: NavEntry[] = [];
   const used = new Set<string>();
   for (const ord of tabOrder) {
-    const key =
-      ord.kind === "session"
-        ? sessionNavKey(ord.sessionId)
-        : ord.kind === "diff"
-          ? diffNavKey(ord.path, ord.layer)
-          : fileNavKey(ord.path);
+    const key = unifiedTabEntryKey(ord);
     const entry = byKey.get(key);
     if (entry && !used.has(key)) {
       out.push(entry);
@@ -90,8 +130,9 @@ export function buildWorkspaceTabNavEntries(args: {
 
 /** Resolve which entry in the unified strip is currently "active" (the one
  *  the workspace's main pane is rendering). Mirrors the precedence used by
- *  AppLayout: an active file tab wins, then diff selection, then the
- *  selected chat session. Returns `null` when there's no active entry — for
+ *  AppLayout: an active file tab wins, then diff selection, then the active
+ *  terminal tab (when the terminal view is showing), then the selected chat
+ *  session. Returns `null` when there's no active entry — for
  *  the cycle-tabs hotkey, the caller treats that as "start at the first
  *  entry on next, last on prev." */
 export function findActiveNavEntryKey(args: {
@@ -99,10 +140,19 @@ export function findActiveNavEntryKey(args: {
   diffSelectedFile: string | null;
   diffSelectedLayer: DiffLayer | null;
   activeFileTab: string | null;
+  /** The active terminal tab id, only when the terminal view is showing. */
+  activeTerminalTabId?: number | null;
 }): string | null {
-  const { selectedSessionId, diffSelectedFile, diffSelectedLayer, activeFileTab } = args;
+  const {
+    selectedSessionId,
+    diffSelectedFile,
+    diffSelectedLayer,
+    activeFileTab,
+    activeTerminalTabId = null,
+  } = args;
   if (activeFileTab !== null) return fileNavKey(activeFileTab);
   if (diffSelectedFile !== null) return diffNavKey(diffSelectedFile, diffSelectedLayer);
+  if (activeTerminalTabId !== null) return terminalNavKey(activeTerminalTabId);
   if (selectedSessionId !== null) return sessionNavKey(selectedSessionId);
   return null;
 }
@@ -133,6 +183,8 @@ export interface SplitTabOrder {
   sessions: ChatSession[];
   diffs: DiffFileTab[];
   files: string[];
+  /** Terminal tab ids in strip order, for `update_terminal_tab_order`. */
+  terminalTabIds: number[];
   /** Session ids in the order they should be persisted via
    *  `reorder_chat_sessions`. See note on persistence semantics in
    *  `computeSessionPersistOrder` below. */
@@ -162,6 +214,7 @@ export function splitUnifiedTabOrder(
   const sessions: ChatSession[] = [];
   const diffs: DiffFileTab[] = [];
   const files: string[] = [];
+  const terminalTabIds: number[] = [];
 
   for (const entry of entries) {
     if (entry.kind === "session") {
@@ -170,6 +223,8 @@ export function splitUnifiedTabOrder(
     } else if (entry.kind === "diff") {
       const d = diffsByKey.get(`${entry.path}\0${entry.layer ?? ""}`);
       if (d) diffs.push(d);
+    } else if (entry.kind === "terminal") {
+      terminalTabIds.push(entry.terminalTabId);
     } else if (fileSet.has(entry.path)) {
       files.push(entry.path);
     }
@@ -179,6 +234,7 @@ export function splitUnifiedTabOrder(
     sessions,
     diffs,
     files,
+    terminalTabIds,
     sessionPersistIds: computeSessionPersistOrder(entries),
   };
 }
@@ -238,7 +294,11 @@ export function closeScopeForTabContext<
 ): T[] {
   const target = entries.find((entry) => entry.key === targetKey);
   if (!target) return [];
-  if (target.kind !== "file") return [...entries];
+  // Closing a shell kills whatever runs in it, so bulk closes stay within
+  // their kind: a terminal's menu closes only terminals, and a chat or diff
+  // tab's menu never takes terminals with it.
+  if (target.kind === "terminal") return entries.filter((entry) => entry.kind === "terminal");
+  if (target.kind !== "file") return entries.filter((entry) => entry.kind !== "terminal");
   return entries.filter(
     (entry) => entry.kind === "file" || includeInFileScope(entry),
   );

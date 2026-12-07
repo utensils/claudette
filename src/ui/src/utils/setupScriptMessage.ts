@@ -88,6 +88,10 @@ export interface SetupScriptRecorderDeps {
    *  clear. `runAndRecordSetupScript` does the source→label conversion. */
   setRunningSetupScript: (sessionId: string, label: string | null) => void;
   addToast: (message: string) => void;
+  /** Put the workspace's setup-output terminal tab in the tab strip (beside
+   *  the chat, not selected) as the run starts, so the user can watch the
+   *  script's output live. */
+  revealSetupTerminal: (workspaceId: string, sessionId: string) => void;
   /** Display name of the workspace, for the failure toast. */
   workspaceName?: string | null;
 }
@@ -104,7 +108,7 @@ function failureToast(deps: SetupScriptRecorderDeps): void {
 
 /**
  * Mark the session as "setup script running" (so ChatPanel shows the spinner
- * banner), kick off `run()` (typically `() => runWorkspaceSetup(workspaceId)`),
+ * banner), show the workspace's setup terminal tab in the strip, kick off `run()` (typically `() => runWorkspaceSetup(workspaceId)`),
  * and when it settles clear that flag and append the result `System` message —
  * or the catch-path error message, or nothing if no script actually ran. A
  * failed or timed-out run also raises a one-time toast. Fire-and-forget:
@@ -130,6 +134,7 @@ export function runAndRecordSetupScript(opts: {
   // reads `(.claudette.json)` / `(settings)` — matching the completed entry,
   // which `buildSetupScriptContent` writes with the same `sourceLabel`.
   deps.setRunningSetupScript(sessionId, sourceLabel(source));
+  deps.revealSetupTerminal(workspaceId, sessionId);
   run()
     .then((sr) => {
       deps.setRunningSetupScript(sessionId, null);

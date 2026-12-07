@@ -23,7 +23,8 @@ function resetStore() {
     terminalPaneTrees: {},
     activeTerminalPaneId: {},
     terminalPaneMaxLeaves: 6,
-    terminalPanelVisible: false,
+    terminalViewByWorkspace: {},
+    revealedTerminalTabIds: {},
     workspaces: [],
     repositories: [],
     selectedWorkspaceId: null,
@@ -210,36 +211,33 @@ describe("pane slice: cleanup on tab/workspace removal", () => {
     expect(useAppStore.getState().activeTerminalPaneId[10]).toBeUndefined();
   });
 
-  it("removeTerminalTab hides the terminal panel when the last tab closes", () => {
+  it("removeTerminalTab leaves the terminal view when the last tab closes", () => {
     useAppStore.setState({ selectedWorkspaceId: WS });
     useAppStore.getState().addTerminalTab(WS, makeTab(10));
-    expect(useAppStore.getState().terminalPanelVisible).toBe(true);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS]).toBe(true);
     useAppStore.getState().removeTerminalTab(WS, 10);
-    expect(useAppStore.getState().terminalPanelVisible).toBe(false);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS]).toBe(false);
     expect(useAppStore.getState().terminalTabs[WS]).toEqual([]);
   });
 
-  it("removeTerminalTab keeps the panel visible when other tabs remain", () => {
+  it("removeTerminalTab keeps the terminal view when other tabs remain", () => {
     useAppStore.setState({ selectedWorkspaceId: WS });
     useAppStore.getState().addTerminalTab(WS, makeTab(10));
     useAppStore.getState().addTerminalTab(WS, makeTab(11));
-    expect(useAppStore.getState().terminalPanelVisible).toBe(true);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS]).toBe(true);
     useAppStore.getState().removeTerminalTab(WS, 10);
-    expect(useAppStore.getState().terminalPanelVisible).toBe(true);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS]).toBe(true);
   });
 
-  // A user could close the last tab of a background workspace — e.g. a
-  // plugin or external flow. We shouldn't yank the panel out from under
-  // the currently-selected workspace just because some other workspace
-  // went empty.
-  it("removeTerminalTab does not hide the panel when the empty tab list belongs to a different workspace", () => {
+  // A background workspace's last tab closing (a plugin or external flow)
+  // must not take the selected workspace out of its terminal view.
+  it("removeTerminalTab does not leave the view when the empty tab list belongs to a different workspace", () => {
     const OTHER_WS = "other-workspace";
     useAppStore.setState({ selectedWorkspaceId: WS });
     useAppStore.getState().addTerminalTab(WS, makeTab(10));
     useAppStore.getState().addTerminalTab(OTHER_WS, makeTab(20, OTHER_WS));
-    expect(useAppStore.getState().terminalPanelVisible).toBe(true);
     useAppStore.getState().removeTerminalTab(OTHER_WS, 20);
-    expect(useAppStore.getState().terminalPanelVisible).toBe(true);
+    expect(useAppStore.getState().terminalViewByWorkspace[WS]).toBe(true);
   });
 
   it("removeWorkspace drops pane trees for every tab in the workspace", () => {

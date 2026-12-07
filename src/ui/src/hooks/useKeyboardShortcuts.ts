@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { showTerminalView, toggleTerminalView } from "../components/terminal/terminalTabActions";
+import { selectTerminalViewActive } from "../stores/slices/terminalSlice";
 import { useAppStore } from "../stores/useAppStore";
 import { sendRemoteCommand, stopAgent } from "../services/tauri";
 import { isAgentBusy } from "../utils/agentStatus";
@@ -21,7 +23,6 @@ import { sidebarViewFromStore } from "../utils/sidebarView";
 export function useKeyboardShortcuts() {
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const toggleRightSidebar = useAppStore((s) => s.toggleRightSidebar);
-  const toggleTerminalPanel = useAppStore((s) => s.toggleTerminalPanel);
   const toggleFuzzyFinder = useAppStore((s) => s.toggleFuzzyFinder);
   const toggleCommandPalette = useAppStore((s) => s.toggleCommandPalette);
   const openCommandPaletteFileMode = useAppStore((s) => s.openCommandPaletteFileMode);
@@ -199,9 +200,10 @@ export function useKeyboardShortcuts() {
               focusChatPrompt();
             } else {
               const store = useAppStore.getState();
-              if (!store.terminalPanelVisible) {
-                store.toggleTerminalPanel();
-                requestAnimationFrame(() => focusActiveTerminal());
+              if (!selectTerminalViewActive(store) && store.selectedWorkspaceId) {
+                void showTerminalView(store.selectedWorkspaceId).then(() =>
+                  requestAnimationFrame(() => focusActiveTerminal()),
+                );
               } else {
                 focusActiveTerminal();
               }
@@ -243,12 +245,12 @@ export function useKeyboardShortcuts() {
             toggleRightSidebar();
             return;
           case "global.toggle-terminal-panel":
-            toggleTerminalPanel();
-            requestAnimationFrame(() => {
-              const visible = useAppStore.getState().terminalPanelVisible;
-              if (visible) focusActiveTerminal();
-              else focusChatPrompt();
-            });
+            void toggleTerminalView().then(() =>
+              requestAnimationFrame(() => {
+                if (selectTerminalViewActive(useAppStore.getState())) focusActiveTerminal();
+                else focusChatPrompt();
+              }),
+            );
             return;
           case "global.open-settings": {
             const store = useAppStore.getState();
@@ -357,7 +359,6 @@ export function useKeyboardShortcuts() {
   }, [
     toggleSidebar,
     toggleRightSidebar,
-    toggleTerminalPanel,
     toggleFuzzyFinder,
     toggleCommandPalette,
     openCommandPaletteFileMode,

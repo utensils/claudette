@@ -71,6 +71,10 @@ export interface PersistedViewStateV1 {
   diffSelectionByWorkspace: Record<string, DiffSelection>;
   tabOrderByWorkspace: Record<string, UnifiedTabEntry[]>;
   activeTerminalTabId: Record<string, number | null>;
+  /** Terminal tab ids opened into each workspace's tab strip. Absent in
+   *  state written before terminals moved into the strip; read as `{}`, so
+   *  terminal rows from that era stay out of the strip until opened. */
+  revealedTerminalTabIds: Record<string, number[]>;
   terminalPaneTrees: Record<number, TerminalPaneNode>;
   activeTerminalPaneId: Record<number, string>;
 }
@@ -199,6 +203,13 @@ function parseTabOrderEntry(value: unknown): UnifiedTabEntry | null {
   if (value.kind === "file" && typeof value.path === "string") {
     return { kind: "file", path: value.path };
   }
+  if (
+    value.kind === "terminal" &&
+    typeof value.terminalTabId === "number" &&
+    Number.isInteger(value.terminalTabId)
+  ) {
+    return { kind: "terminal", terminalTabId: value.terminalTabId };
+  }
   return null;
 }
 
@@ -271,6 +282,18 @@ function parseActiveTerminalTabId(value: unknown): Record<string, number | null>
     else if (typeof tabId === "number" && Number.isInteger(tabId) && tabId > 0) {
       out[workspaceId] = tabId;
     }
+  }
+  return out;
+}
+
+function parseRevealedTerminalTabIds(value: unknown): Record<string, number[]> {
+  if (!isObject(value)) return {};
+  const out: Record<string, number[]> = {};
+  for (const [workspaceId, ids] of Object.entries(value)) {
+    if (!Array.isArray(ids)) continue;
+    out[workspaceId] = ids.filter(
+      (id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0,
+    );
   }
   return out;
 }
@@ -373,6 +396,7 @@ export function parsePersistedViewState(raw: string | null): PersistedViewState 
     diffSelectionByWorkspace: parseDiffSelectionByWorkspace(parsed.diffSelectionByWorkspace),
     tabOrderByWorkspace: parseTabOrderByWorkspace(parsed.tabOrderByWorkspace),
     activeTerminalTabId: parseActiveTerminalTabId(parsed.activeTerminalTabId),
+    revealedTerminalTabIds: parseRevealedTerminalTabIds(parsed.revealedTerminalTabIds),
     terminalPaneTrees: parseTerminalPaneTrees(parsed.terminalPaneTrees),
     activeTerminalPaneId: isStringRecord(parsed.activeTerminalPaneId)
       ? parsed.activeTerminalPaneId
@@ -431,7 +455,10 @@ function filterTabOrderEntries(
   const fileSet = new Set(fileTabs);
   const diffSet = new Set(diffTabs.map(diffTabKey));
   return entries.filter((entry) => {
-    if (entry.kind === "session") return true;
+    // Sessions and terminal tabs load after view state, so their entries
+    // are kept here and reconciled against the live tabs when the strip
+    // renders (`buildWorkspaceTabNavEntries` drops ones that are gone).
+    if (entry.kind === "session" || entry.kind === "terminal") return true;
     if (entry.kind === "file") return fileSet.has(entry.path);
     return diffSet.has(diffTabKey(entry));
   });
@@ -459,7 +486,10 @@ export function buildPersistedViewState(state: AppState): PersistedViewStateV1 {
     version: 1,
     sidebarVisible: state.sidebarVisible,
     rightSidebarVisible: state.rightSidebarVisible,
-    terminalPanelVisible: state.terminalPanelVisible,
+    // The bottom terminal panel is gone (terminals are tabs in the strip).
+    // The key stays in the format so an older build reading this state
+    // still parses it; it opens with its panel closed.
+    terminalPanelVisible: false,
     sidebarWidth: state.sidebarWidth,
     rightSidebarWidth: state.rightSidebarWidth,
     terminalHeight: state.terminalHeight,
@@ -486,6 +516,7 @@ export function buildPersistedViewState(state: AppState): PersistedViewStateV1 {
     diffSelectionByWorkspace,
     tabOrderByWorkspace: state.tabOrderByWorkspace,
     activeTerminalTabId: state.activeTerminalTabId,
+    revealedTerminalTabIds: state.revealedTerminalTabIds,
     terminalPaneTrees,
     activeTerminalPaneId: state.activeTerminalPaneId,
   };
@@ -495,7 +526,6 @@ async function loadLegacyPanelState(): Promise<Partial<AppState>> {
   const [
     sbVis,
     rsbVis,
-    termVis,
     sbW,
     rsbW,
     termH,
@@ -504,7 +534,6 @@ async function loadLegacyPanelState(): Promise<Partial<AppState>> {
   ] = await Promise.all([
     getAppSetting(LEGACY_KEYS.sidebarVisible),
     getAppSetting(LEGACY_KEYS.rightSidebarVisible),
-    getAppSetting(LEGACY_KEYS.terminalPanelVisible),
     getAppSetting(LEGACY_KEYS.sidebarWidth),
     getAppSetting(LEGACY_KEYS.rightSidebarWidth),
     getAppSetting(LEGACY_KEYS.terminalHeight),
@@ -517,8 +546,6 @@ async function loadLegacyPanelState(): Promise<Partial<AppState>> {
   if (sbVisB !== null) updates.sidebarVisible = sbVisB;
   const rsbVisB = parseBool(rsbVis);
   if (rsbVisB !== null) updates.rightSidebarVisible = rsbVisB;
-  const termVisB = parseBool(termVis);
-  if (termVisB !== null) updates.terminalPanelVisible = termVisB;
   const sbWN = parseClampedInt(sbW, 150, 600);
   if (sbWN !== null) updates.sidebarWidth = sbWN;
   const rsbWN = parseClampedInt(rsbW, 150, 600);
@@ -610,7 +637,6 @@ export function applyPersistedViewState(
   useAppStore.setState({
     sidebarVisible: persisted.sidebarVisible,
     rightSidebarVisible: persisted.rightSidebarVisible,
-    terminalPanelVisible: persisted.terminalPanelVisible,
     sidebarWidth: persisted.sidebarWidth,
     rightSidebarWidth: persisted.rightSidebarWidth,
     terminalHeight: persisted.terminalHeight,
@@ -662,6 +688,7 @@ export function applyPersistedViewState(
     diffPreviewError: null,
     tabOrderByWorkspace,
     activeTerminalTabId: filteredRecord(persisted.activeTerminalTabId, activeWorkspaceIds),
+    revealedTerminalTabIds: filteredRecord(persisted.revealedTerminalTabIds, activeWorkspaceIds),
     terminalPaneTrees,
     activeTerminalPaneId,
   });

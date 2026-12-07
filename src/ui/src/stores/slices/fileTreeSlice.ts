@@ -1,7 +1,11 @@
 import type { StateCreator } from "zustand";
+import { leaveTerminalViewPatch } from "./terminalSlice";
 import type { editor as MonacoEditorNs } from "monaco-editor";
 import type { AppState } from "../useAppStore";
-import type { UnifiedTabEntry } from "../../components/chat/sessionTabsLogic";
+import {
+  unifiedTabEntryKey,
+  type UnifiedTabEntry,
+} from "../../components/chat/sessionTabsLogic";
 
 export type FileViewerPreviewMode = "source" | "preview";
 
@@ -503,6 +507,7 @@ export const createFileTreeSlice: StateCreator<AppState, [], [], FileTreeSlice> 
         ? revealExpandedDirs(s.allFilesExpandedDirsByWorkspace, workspaceId, path)
         : s.allFilesExpandedDirsByWorkspace;
       return {
+        ...leaveTerminalViewPatch(s, workspaceId),
         fileTabsByWorkspace: nextTabs,
         activeFileTabByWorkspace: {
           ...s.activeFileTabByWorkspace,
@@ -540,11 +545,14 @@ export const createFileTreeSlice: StateCreator<AppState, [], [], FileTreeSlice> 
     set((s) => {
       const tabs = s.fileTabsByWorkspace[workspaceId] ?? [];
       if (!tabs.includes(path)) return s;
-      if (s.activeFileTabByWorkspace[workspaceId] === path) return s;
+      if (s.activeFileTabByWorkspace[workspaceId] === path) {
+        return leaveTerminalViewPatch(s, workspaceId);
+      }
       const nextExpanded = s.revealActiveFileInTree
         ? revealExpandedDirs(s.allFilesExpandedDirsByWorkspace, workspaceId, path)
         : s.allFilesExpandedDirsByWorkspace;
       return {
+        ...leaveTerminalViewPatch(s, workspaceId),
         activeFileTabByWorkspace: {
           ...s.activeFileTabByWorkspace,
           [workspaceId]: path,
@@ -946,20 +954,11 @@ export const createFileTreeSlice: StateCreator<AppState, [], [], FileTreeSlice> 
       const currentOrder = s.tabOrderByWorkspace[workspaceId] ?? [];
       const currentOrderKeys = new Set(
         currentOrder.map((entry) =>
-          entry.kind === "file"
-            ? `file:${entry.path}`
-            : entry.kind === "diff"
-              ? `diff:${entry.path}:${entry.layer ?? ""}`
-              : `session:${entry.sessionId}`,
+          unifiedTabEntryKey(entry),
         ),
       );
       const restoredOrder = snapshot.tabOrderEntries.filter((entry) => {
-        const key =
-          entry.kind === "file"
-            ? `file:${entry.path}`
-            : entry.kind === "diff"
-              ? `diff:${entry.path}:${entry.layer ?? ""}`
-              : `session:${entry.sessionId}`;
+        const key = unifiedTabEntryKey(entry);
         return !currentOrderKeys.has(key);
       });
       return {

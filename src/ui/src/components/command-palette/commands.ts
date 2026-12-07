@@ -90,6 +90,9 @@ export interface CommandContext {
   // Store actions
   toggleSidebar: () => void;
   toggleTerminalPanel: () => void;
+  /** Show the selected workspace's Claudette terminal tab. Omitted while
+   *  Settings > General > Claudette terminal is off. */
+  showClaudetteTerminal?: () => void;
   toggleRightSidebar: () => void;
   toggleFuzzyFinder: () => void;
   openModal: (name: string, data?: Record<string, unknown>) => void;
@@ -286,6 +289,17 @@ export function buildCommands(ctx: CommandContext): Command[] {
     keywords: ["shell", "console", "pty"],
     execute: () => { ctx.toggleTerminalPanel(); ctx.close(); },
   });
+  if (ctx.selectedWorkspaceId && ctx.showClaudetteTerminal) {
+    const showClaudetteTerminal = ctx.showClaudetteTerminal;
+    cmds.push({
+      id: "show-claudette-terminal",
+      name: i18n.t("palette_cmd_show_claudette_terminal"),
+      category: "ui",
+      icon: "terminal",
+      keywords: ["setup", "provisioning", "environment", "transcript", "output"],
+      execute: () => { showClaudetteTerminal(); ctx.close(); },
+    });
+  }
   cmds.push({
     id: "toggle-changes",
     name: i18n.t("palette_cmd_toggle_changes"),
