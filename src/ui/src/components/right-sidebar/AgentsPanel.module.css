@@ -58,7 +58,7 @@
   cursor: default;
 }
 
-.row:hover {
+.row:not(.rowStatic):hover {
   background: var(--hover-bg);
 }
 
