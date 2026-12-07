@@ -1,5 +1,13 @@
-import { Icon } from "../ui";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+  AgentStatus,
+  Button,
+  FilterChip,
+  FilterChipGroup,
+  Icon,
+  Mascot,
+  SegmentedControl,
+} from "../ui";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { PanelHeader } from "../shared/PanelHeader";
@@ -25,12 +33,34 @@ import {
   taskStatus,
 } from "./schedulerModel";
 import { RunItem, SchedulerTaskRow } from "./SchedulerTaskRow";
+import {
+  type AgendaRow,
+  type SchedulerView,
+  addDays,
+  attentionTasks,
+  buildAgenda,
+  layoutDay,
+  layoutWeek,
+  startOfDay,
+  viewRange,
+  weekDaysForWidth,
+} from "./calendarModel";
+import { type TaskContext, formatDay, formatRange, taskTitle } from "./calendarFormat";
+import { useElementWidth, useMinuteNow, useScheduleCalendar } from "./useScheduleCalendar";
+import { SchedulerWeekView } from "./SchedulerWeekView";
+import { SchedulerDayView } from "./SchedulerDayView";
+import { SchedulerAgenda } from "./SchedulerAgenda";
 import styles from "./SchedulerPage.module.css";
+import calStyles from "./SchedulerCalendar.module.css";
 
 const STATUS_FILTERS: StatusFilter[] = ["all", "active", "paused", "attention"];
+const VIEWS: SchedulerView[] = ["week", "day", "list"];
+/** Below this page width the page opens on List. */
+const LIST_FIRST_WIDTH = 760;
 
 export function SchedulerPage() {
-  const { t } = useTranslation("scheduler");
+  const { t, i18n } = useTranslation("scheduler");
+  const lang = i18n.language;
   const scheduledTasks = useAppStore((s) => s.scheduledTasks);
   const recentRuns = useAppStore((s) => s.recentScheduledRuns);
   const loadScheduledTasks = useAppStore((s) => s.loadScheduledTasks);
@@ -51,6 +81,15 @@ export function SchedulerPage() {
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
   const [workspaceFilter, setWorkspaceFilter] = useState<string | null>(null);
+  // View, range and selection are UI state: never persisted, so the page
+  // opens on this week each time.
+  const [view, setView] = useState<SchedulerView>(() =>
+    typeof window !== "undefined" && window.innerWidth < LIST_FIRST_WIDTH ? "list" : "week",
+  );
+  const [anchor, setAnchor] = useState(() => startOfDay(Date.now()));
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const { ref: layoutRef, width: layoutWidth } = useElementWidth<HTMLDivElement>();
+  const minuteNow = useMinuteNow();
 
   // The list is kept live by the global `scheduled-tasks-changed` listener;
   // this just guarantees fresh data when the page opens.
@@ -92,21 +131,25 @@ export function SchedulerPage() {
   const sessionName = (_workspaceId: string, sessionId: string): string =>
     sessionInfo[sessionId]?.name || sessionId.slice(0, 8);
 
-  const isRunning = (task: ScheduledTask): boolean => {
-    const sid = liveSessionId(task);
-    if (!sid) return false;
-    // Store sessions only: they receive live status updates (the slice
-    // preloads every task workspace); `sessionInfo` is a one-shot snapshot.
-    return (
-      sessionsByWorkspace[task.workspace_id]?.find((s) => s.id === sid)?.agent_status ===
-      "Running"
+  const statusById = useMemo(() => {
+    const isRunning = (task: ScheduledTask): boolean => {
+      const sid = liveSessionId(task);
+      if (!sid) return false;
+      // Store sessions only: they receive live status updates (the slice
+      // preloads every task workspace); `sessionInfo` is a one-shot snapshot.
+      return (
+        sessionsByWorkspace[task.workspace_id]?.find((s) => s.id === sid)?.agent_status ===
+        "Running"
+      );
+    };
+    return new Map<string, TaskStatus>(
+      scheduledTasks.map((task) => [task.id, taskStatus(task, isRunning(task))]),
     );
-  };
-
-  const statusById = new Map<string, TaskStatus>(
-    scheduledTasks.map((task) => [task.id, taskStatus(task, isRunning(task))]),
+  }, [scheduledTasks, sessionsByWorkspace]);
+  const statusOf = useCallback(
+    (task: ScheduledTask): TaskStatus => statusById.get(task.id) ?? "active",
+    [statusById],
   );
-  const statusOf = (task: ScheduledTask): TaskStatus => statusById.get(task.id) ?? "active";
   const summary = summarize(scheduledTasks, statusOf);
 
   const visible = scheduledTasks
@@ -139,10 +182,9 @@ export function SchedulerPage() {
     return agentBackends.find((b) => b.id === task.backend_id)?.label ?? task.backend_id;
   };
 
-  const taskTitle = (taskId: string): string => {
+  const taskTitleById = (taskId: string): string => {
     const task = scheduledTasks.find((x) => x.id === taskId);
-    if (!task) return t("deleted_task");
-    return task.name || task.prompt.split("\n")[0];
+    return task ? taskTitle(task) : t("deleted_task");
   };
 
   const openSession = async (workspaceId: string, sessionId: string) => {
@@ -226,6 +268,99 @@ export function SchedulerPage() {
     </ul>
   );
 
+  // ── Calendar ──────────────────────────────────────────────────
+  const weekDays = weekDaysForWidth(layoutWidth);
+  const dayCount = view === "day" ? 1 : weekDays;
+  const anchorMs = anchor.getTime();
+  const range = useMemo(() => viewRange(new Date(anchorMs), dayCount), [anchorMs, dayCount]);
+  const { calendar, error: calendarError } = useScheduleCalendar(
+    range.from,
+    range.to,
+    scheduledTasks,
+    view !== "list",
+  );
+  const visibleIds = useMemo(
+    () =>
+      new Set(
+        scheduledTasks
+          .filter((task) => matchesFilter(task, statusOf(task), filter, query, workspaceFilter))
+          .map((task) => task.id),
+      ),
+    [scheduledTasks, statusOf, filter, query, workspaceFilter],
+  );
+  const weekLayout = useMemo(
+    () => layoutWeek(calendar, range.days, scheduledTasks, visibleIds, statusOf),
+    [calendar, range, scheduledTasks, visibleIds, statusOf],
+  );
+  const dayLanes = useMemo(
+    () => layoutDay(calendar, range.days[0], scheduledTasks, visibleIds),
+    [calendar, range, scheduledTasks, visibleIds],
+  );
+  const narrow = layoutWidth > 0 && layoutWidth < 1100;
+  // Narrow, the agenda sits above the calendar, so it keeps to five fires.
+  const agenda = useMemo(
+    () => buildAgenda(calendar, scheduledTasks, visibleIds, minuteNow, narrow ? 5 : undefined),
+    [calendar, scheduledTasks, visibleIds, minuteNow, narrow],
+  );
+  const attention = useMemo(
+    () => attentionTasks(scheduledTasks, visibleIds, statusOf),
+    [scheduledTasks, visibleIds, statusOf],
+  );
+  const pausedTasks = useMemo(
+    () => scheduledTasks.filter((task) => visibleIds.has(task.id) && statusOf(task) === "paused"),
+    [scheduledTasks, visibleIds, statusOf],
+  );
+  const keyFor = useCallback(
+    (row: AgendaRow, repeating: boolean) =>
+      view === "day"
+        ? `lane:${row.taskId}`
+        : repeating
+          ? `band:${row.taskId}`
+          : `f:${row.taskId}:${row.atMs}`,
+    [view],
+  );
+  const today = startOfDay(minuteNow).getTime();
+  const showsPast = anchorMs < today;
+
+  // Moving the range or switching view drops the open card.
+  useEffect(() => {
+    setSelectedKey(null);
+  }, [anchorMs, dayCount, view]);
+
+  const taskById = useMemo(() => new Map(scheduledTasks.map((x) => [x.id, x])), [scheduledTasks]);
+  const ctx: TaskContext = useMemo(
+    () => ({
+      byId: taskById,
+      statusOf,
+      workspaceLabel,
+      targetLabel,
+      backendLabel,
+      sessionName,
+      busyId,
+      onOpenSession: (ws, sid) => void openSession(ws, sid),
+      onRun: (x) => void act(x, runScheduledRoutine),
+      onPause: (x) => void act(x, pauseScheduledRoutine),
+      onResume: (x) => void act(x, resumeScheduledRoutine),
+      onDelete: (x) => void act(x, deleteScheduledRoutine),
+      t,
+      lang,
+    }),
+    // The label and action helpers close over these; they are rebuilt each
+    // render but only change meaning when these do.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [taskById, statusOf, workspaces, sessionInfo, agentBackends, busyId, t, lang],
+  );
+
+  const shift = (dir: -1 | 1) => setAnchor((a) => addDays(a, dir * dayCount));
+  const rangeLabel =
+    dayCount === 1
+      ? formatDay(range.days[0], lang)
+      : formatRange(range.days[0], range.days[range.days.length - 1], lang);
+
+  const filterCount = (f: StatusFilter): number =>
+    scheduledTasks.filter((task) => matchesFilter(task, statusOf(task), f, "", workspaceFilter))
+      .length;
+
   return (
     <div className={styles.page}>
       <PanelHeader
@@ -234,210 +369,279 @@ export function SchedulerPage() {
       />
       <BoundedScrollPane className={styles.body}>
         <div className={styles.summary}>
-          <SummaryTile
-            icon={<Icon name="repeat" size={14} />}
-            value={summary.looping}
-            label={t("summary_looping")}
-          />
-          <SummaryTile
-            icon={<Icon name="schedule" size={14} />}
-            value={summary.scheduled}
-            label={t("summary_scheduled")}
-          />
-          <SummaryTile
-            icon={<Icon name="activity" size={14} />}
-            value={summary.running}
-            label={t("summary_running")}
-            tone={summary.running > 0 ? "running" : undefined}
-          />
-          <SummaryTile
-            icon={<Icon name="warning" size={14} />}
-            value={summary.attention}
-            label={t("summary_attention")}
-            tone={summary.attention > 0 ? "attention" : undefined}
-            onClick={summary.attention > 0 ? () => setFilter("attention") : undefined}
-          />
-          <div className={styles.nextUp}>
-            <Icon name="timer" size={14} />
+          <span className={styles.stat}>
+            {summary.running > 0 ? (
+              <AgentStatus state="running" decorative />
+            ) : (
+              <Icon name="activity" size={14} />
+            )}
+            <b>{summary.running}</b> {t("summary_running")}
+          </span>
+          <span className={styles.stat}>
+            <Icon name="repeat" size={14} />
+            <b>{summary.looping}</b> {t("summary_looping")}
+          </span>
+          <span className={styles.stat}>
+            <Icon name="schedule" size={14} />
+            <b>{summary.scheduled}</b> {t("summary_scheduled")}
+          </span>
+          {summary.attention > 0 && (
+            <button
+              type="button"
+              className={`${styles.stat} ${styles.statWarn}`}
+              onClick={() => setFilter("attention")}
+            >
+              <Icon name="warning" size={14} />
+              <b>{summary.attention}</b> {t("summary_attention")}
+            </button>
+          )}
+          <span className={styles.nextUp}>
             {summary.nextUp ? (
-              <span>
-                {t("summary_next_up", {
-                  title: summary.nextUp.name || summary.nextUp.prompt.split("\n")[0],
-                  time: formatCountdown(summary.nextUp.next_fire_at, now),
-                })}
-              </span>
+              <>
+                {t("summary_next_label")} <b>{taskTitle(summary.nextUp)}</b>{" "}
+                <span className={styles.nextUpTime}>
+                  {t("in_time", { time: formatCountdown(summary.nextUp.next_fire_at, now) })}
+                </span>
+              </>
             ) : (
               <span className={styles.faint}>{t("summary_nothing_armed")}</span>
             )}
-          </div>
-        </div>
-
-        <div className={styles.toolbar}>
-          <div className={styles.filterChips} role="group" aria-label={t("filter_label")}>
-            {STATUS_FILTERS.map((f) => (
-              <button
-                key={f}
-                type="button"
-                className={filter === f ? styles.chipActive : styles.chip}
-                aria-pressed={filter === f}
-                onClick={() => setFilter(f)}
-              >
-                {t(`filter_${f}`)}
-                {f === "attention" && summary.attention > 0 && (
-                  <span className={styles.chipCount}>{summary.attention}</span>
-                )}
-                {f === "paused" && summary.paused > 0 && (
-                  <span className={styles.chipCount}>{summary.paused}</span>
-                )}
-              </button>
-            ))}
-          </div>
-          {filterWorkspaces.length > 1 && (
-            <select
-              className={styles.select}
-              value={workspaceFilter ?? ""}
-              onChange={(e) => setWorkspaceFilter(e.target.value || null)}
-              aria-label={t("filter_workspace")}
-            >
-              <option value="">{t("filter_all_workspaces")}</option>
-              {filterWorkspaces.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.branch_name}
-                </option>
-              ))}
-            </select>
-          )}
-          <label className={styles.search}>
-            <Icon name="search" size={14} />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t("search_placeholder")}
-              aria-label={t("search_placeholder")}
-            />
-          </label>
-          <div className={styles.toolbarRight}>
-            {finished.length > 0 && (
-              <button
-                type="button"
-                className={styles.btn}
-                onClick={() => void clearFinished()}
-                title={t("clear_finished_title")}
-              >
-                <Icon name="clear" size={14} />
-                {t("clear_finished", { n: finished.length })}
-              </button>
-            )}
-            <button
-              type="button"
-              className={styles.btn}
+          </span>
+          <span className={styles.summaryActions}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className={styles.iconOnly}
               onClick={() => void loadScheduledTasks()}
               title={t("refresh")}
               aria-label={t("refresh")}
             >
               <Icon name="refresh" size={14} />
-            </button>
-            <button
-              type="button"
-              className={styles.primaryBtn}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Icon name="add" size={14} />}
               onClick={() => openModal("createScheduledTask")}
             >
-              <Icon name="add" size={14} />
               {t("new_btn")}
-            </button>
+            </Button>
+          </span>
+        </div>
+
+        <div className={styles.toolbar}>
+          <SegmentedControl
+            size="sm"
+            aria-label={t("view_label")}
+            value={view}
+            onChange={setView}
+            options={VIEWS.map((v) => ({ value: v, label: t(`view_${v}`) }))}
+          />
+          {view !== "list" && (
+            <div className={styles.dateNav}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={styles.iconOnly}
+                aria-label={t("nav_prev")}
+                title={t("nav_prev")}
+                onClick={() => shift(-1)}
+              >
+                <Icon name="chevron-left" size={14} />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={anchorMs === today}
+                onClick={() => setAnchor(startOfDay(Date.now()))}
+              >
+                {t("nav_today")}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={styles.iconOnly}
+                aria-label={t("nav_next")}
+                title={t("nav_next")}
+                onClick={() => shift(1)}
+              >
+                <Icon name="chevron-right" size={14} />
+              </Button>
+              <span className={styles.rangeLabel}>{rangeLabel}</span>
+            </div>
+          )}
+          <div className={styles.toolbarRight}>
+            <FilterChipGroup aria-label={t("filter_label")}>
+              {STATUS_FILTERS.map((f) => (
+                <FilterChip
+                  key={f}
+                  selected={filter === f}
+                  onSelect={() => setFilter(f)}
+                  count={filterCount(f)}
+                >
+                  {t(`filter_${f}`)}
+                </FilterChip>
+              ))}
+            </FilterChipGroup>
+            {filterWorkspaces.length > 1 && (
+              <select
+                className={styles.select}
+                value={workspaceFilter ?? ""}
+                onChange={(e) => setWorkspaceFilter(e.target.value || null)}
+                aria-label={t("filter_workspace")}
+              >
+                <option value="">{t("filter_all_workspaces")}</option>
+                {filterWorkspaces.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.branch_name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <label className={styles.search}>
+              <Icon name="search" size={14} />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("search_placeholder")}
+                aria-label={t("search_placeholder")}
+              />
+            </label>
+            {finished.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Icon name="clear" size={14} />}
+                onClick={() => void clearFinished()}
+                title={t("clear_finished_title")}
+              >
+                {t("clear_finished", { n: finished.length })}
+              </Button>
+            )}
           </div>
         </div>
 
         {error && <div className={styles.error}>{error}</div>}
+        {calendarError && view !== "list" && (
+          <div className={styles.error}>{t("calendar_error", { error: calendarError })}</div>
+        )}
 
-        <section className={styles.section}>
-          <div className={styles.sectionHeader}>
-            <Icon name="repeat" size={14} />
-            <span>{t("loops_heading")}</span>
-            <span className={styles.count}>{loops.length}</span>
-          </div>
-          {loops.length === 0 ? (
-            <p className={styles.empty}>{hasAny ? t("filtered_empty") : t("loops_empty")}</p>
-          ) : (
-            renderRows(loops)
+        <div ref={layoutRef}>
+          {view !== "list" && !hasAny && (
+            <div className={styles.emptyState}>
+              <Mascot pose="idle" size={64} />
+              <b>{t("empty_title")}</b>
+              <p>
+                {t("empty_body_before")} <code className={styles.kbd}>{t("empty_example")}</code>{" "}
+                {t("empty_body_after")}
+              </p>
+            </div>
           )}
-        </section>
 
-        <section className={styles.section}>
-          <div className={styles.sectionHeader}>
-            <Icon name="schedule" size={14} />
-            <span>{t("schedules_heading")}</span>
-            <span className={styles.count}>{schedules.length}</span>
-          </div>
-          {schedules.length === 0 ? (
-            <p className={styles.empty}>
-              {hasAny ? t("filtered_empty") : t("schedules_empty")}
-            </p>
-          ) : (
-            renderRows(schedules)
+          {view !== "list" && hasAny && (
+            <div
+              className={`${calStyles.layout} ${narrow ? calStyles.layoutNarrow : ""}`}
+              onClick={(e) => {
+                const target = e.target as Element;
+                if (!target.closest("button, [role=dialog], a, input, select")) setSelectedKey(null);
+              }}
+            >
+              {view === "week" ? (
+                <SchedulerWeekView
+                  layout={weekLayout}
+                  now={minuteNow}
+                  ctx={ctx}
+                  selectedKey={selectedKey}
+                  onSelect={setSelectedKey}
+                  showsPast={showsPast}
+                />
+              ) : (
+                <SchedulerDayView
+                  lanes={dayLanes}
+                  day={range.days[0]}
+                  now={minuteNow}
+                  ctx={ctx}
+                  selectedKey={selectedKey}
+                  onSelect={setSelectedKey}
+                />
+              )}
+              <SchedulerAgenda
+                agenda={agenda}
+                attention={attention}
+                paused={pausedTasks}
+                days={dayCount}
+                now={minuteNow}
+                ctx={ctx}
+                keyFor={keyFor}
+                selectedKey={selectedKey}
+                onSelect={setSelectedKey}
+              />
+            </div>
           )}
-        </section>
 
-        <section className={styles.section}>
-          <div className={styles.sectionHeader}>
-            <Icon name="history" size={14} />
-            <span>{t("activity_heading")}</span>
-            <span className={styles.count}>{recentRuns.length}</span>
-          </div>
-          {recentRuns.length === 0 ? (
-            <p className={styles.empty}>{t("activity_empty")}</p>
-          ) : (
-            <ul className={styles.runList}>
-              {recentRuns.map((run) => {
-                const task = scheduledTasks.find((x) => x.id === run.task_id);
-                return (
-                  <RunItem
-                    key={run.id}
-                    run={run}
-                    workspaceId={task?.workspace_id ?? ""}
-                    now={now}
-                    title={taskTitle(run.task_id)}
-                    sessionName={sessionName}
-                    onOpenSession={(ws, sid) => void openSession(ws, sid)}
-                    t={t}
-                  />
-                );
-              })}
-            </ul>
+          {view === "list" && (
+            <>
+              <section className={styles.section}>
+                <div className={styles.sectionHeader}>
+                  <Icon name="repeat" size={14} />
+                  <span>{t("loops_heading")}</span>
+                  <span className={styles.count}>{loops.length}</span>
+                </div>
+                {loops.length === 0 ? (
+                  <p className={styles.empty}>{hasAny ? t("filtered_empty") : t("loops_empty")}</p>
+                ) : (
+                  renderRows(loops)
+                )}
+              </section>
+
+              <section className={styles.section}>
+                <div className={styles.sectionHeader}>
+                  <Icon name="schedule" size={14} />
+                  <span>{t("schedules_heading")}</span>
+                  <span className={styles.count}>{schedules.length}</span>
+                </div>
+                {schedules.length === 0 ? (
+                  <p className={styles.empty}>
+                    {hasAny ? t("filtered_empty") : t("schedules_empty")}
+                  </p>
+                ) : (
+                  renderRows(schedules)
+                )}
+              </section>
+
+              <section className={styles.section}>
+                <div className={styles.sectionHeader}>
+                  <Icon name="history" size={14} />
+                  <span>{t("activity_heading")}</span>
+                  <span className={styles.count}>{recentRuns.length}</span>
+                </div>
+                {recentRuns.length === 0 ? (
+                  <p className={styles.empty}>{t("activity_empty")}</p>
+                ) : (
+                  <ul className={styles.runList}>
+                    {recentRuns.map((run) => {
+                      const task = scheduledTasks.find((x) => x.id === run.task_id);
+                      return (
+                        <RunItem
+                          key={run.id}
+                          run={run}
+                          workspaceId={task?.workspace_id ?? ""}
+                          now={now}
+                          title={taskTitleById(run.task_id)}
+                          sessionName={sessionName}
+                          onOpenSession={(ws, sid) => void openSession(ws, sid)}
+                          t={t}
+                        />
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            </>
           )}
-        </section>
+        </div>
       </BoundedScrollPane>
     </div>
-  );
-}
-
-function SummaryTile({
-  icon,
-  value,
-  label,
-  tone,
-  onClick,
-}: {
-  icon: ReactNode;
-  value: number;
-  label: string;
-  tone?: "running" | "attention";
-  onClick?: () => void;
-}) {
-  const className = `${styles.tile} ${tone ? styles[`tile_${tone}`] : ""}`;
-  const body = (
-    <>
-      <span className={styles.tileIcon}>{icon}</span>
-      <span className={styles.tileValue}>{value}</span>
-      <span className={styles.tileLabel}>{label}</span>
-    </>
-  );
-  return onClick ? (
-    <button type="button" className={className} onClick={onClick}>
-      {body}
-    </button>
-  ) : (
-    <div className={className}>{body}</div>
   );
 }

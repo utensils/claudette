@@ -91,6 +91,33 @@ export function listScheduledTaskRuns(
   });
 }
 
+/** Where one task fires inside a calendar range. */
+export interface TaskProjection {
+  task_id: string;
+  /** RFC3339 UTC instants, ascending. */
+  fires: string[];
+  /** More fires fell in the range than the backend returns. */
+  truncated: boolean;
+  /** The task is paused: these are where it would fire. */
+  paused: boolean;
+}
+
+/** Projected fires and recorded runs for `[from, to)`. */
+export interface ScheduleCalendar {
+  from: string;
+  to: string;
+  projections: TaskProjection[];
+  /** Oldest first. History is capped per task, so a busy loop's older
+   *  runs may be missing. */
+  runs: ScheduledTaskRun[];
+}
+
+/** Every task's fires in `[from, to)` (at most 31 days) plus the runs
+ *  already recorded there. */
+export function listScheduledCalendar(from: string, to: string): Promise<ScheduleCalendar> {
+  return invoke("list_scheduled_calendar", { from, to });
+}
+
 /** Schedule a one-shot wakeup. Either `delaySeconds` or `fireAt` (RFC3339)
  *  must be provided. Target the task either at an existing `sessionId` OR a
  *  workspace with `createNewSession: true` + `workspaceId` (a fresh session is
