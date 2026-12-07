@@ -257,6 +257,9 @@ pub struct AntigravityAcpSession {
     resume_session_id: Option<String>,
     custom_instructions: Option<String>,
     mcp_config: Option<String>,
+    /// This session's child-run credential, used only to scrub stderr and
+    /// RPC error messages; `None` for probes.
+    child_auth: Option<String>,
     capabilities: Arc<tokio::sync::Mutex<AcpCapabilities>>,
     acp_session_id: Arc<tokio::sync::Mutex<Option<String>>>,
     turn_state: Arc<tokio::sync::Mutex<AcpTurnState>>,
@@ -296,7 +299,11 @@ impl AntigravityAcpSession {
         if let Some(env) = options.workspace_env.as_ref() {
             env.apply(&mut cmd);
         }
-        crate::child_run::apply_agent_identity(&mut cmd, options.agent_identity.as_ref());
+        let agent_identity = options.agent_identity.filter(|_| !options.probe_mode);
+        crate::child_run::apply_agent_identity(&mut cmd, agent_identity.as_ref());
+        let child_auth = agent_identity
+            .as_ref()
+            .map(|identity| identity.child_auth().to_string());
 
         let mut child = cmd.spawn().map_err(|e| {
             crate::missing_cli::map_spawn_err(&e, "agy", || {
@@ -337,13 +344,14 @@ impl AntigravityAcpSession {
             resume_session_id: options.resume_session_id,
             custom_instructions: options.custom_instructions,
             mcp_config: options.mcp_config,
+            child_auth: child_auth.clone(),
             capabilities: Arc::new(tokio::sync::Mutex::new(AcpCapabilities::default())),
             acp_session_id: Arc::new(tokio::sync::Mutex::new(None)),
             turn_state: Arc::new(tokio::sync::Mutex::new(AcpTurnState::default())),
         };
 
         session.spawn_stdout_reader(stdout);
-        let stderr_task = session.spawn_stderr_reader(stderr);
+        let stderr_task = session.spawn_stderr_reader(stderr, child_auth);
         session.spawn_exit_watcher(child, stderr_task);
 
         let command_line = crate::agent::args::format_redacted_invocation(
@@ -392,6 +400,7 @@ impl AntigravityAcpSession {
             resume_session_id: None,
             custom_instructions: None,
             mcp_config: None,
+            child_auth: None,
             capabilities: Arc::new(tokio::sync::Mutex::new(AcpCapabilities::default())),
             acp_session_id: Arc::new(tokio::sync::Mutex::new(None)),
             turn_state: Arc::new(tokio::sync::Mutex::new(AcpTurnState::default())),
@@ -462,6 +471,7 @@ impl AntigravityAcpSession {
         let pending = self.pending.clone();
         let event_tx = self.event_tx.clone();
         let turn_state = self.turn_state.clone();
+        let child_auth = self.child_auth.clone();
         let started_at = Instant::now();
 
         let (tx, rx) = oneshot::channel();
@@ -535,7 +545,13 @@ impl AntigravityAcpSession {
                 }
                 Ok(Err(rpc_error)) => AgentEvent::Stream(StreamEvent::Result {
                     subtype: "error".to_string(),
-                    result: Some(format_acp_rpc_error("session/prompt", &rpc_error)),
+                    result: Some(
+                        crate::child_run::redact_child_auth_text(
+                            &format_acp_rpc_error("session/prompt", &rpc_error),
+                            child_auth.as_deref(),
+                        )
+                        .into_owned(),
+                    ),
                     total_cost_usd: None,
                     duration_ms,
                     usage: None,
@@ -905,7 +921,11 @@ impl AntigravityAcpSession {
             )
         })? {
             Ok(response) => Ok(response),
-            Err(error) => Err(format_acp_rpc_error(&request.method, &error)),
+            Err(error) => Err(crate::child_run::redact_child_auth_text(
+                &format_acp_rpc_error(&request.method, &error),
+                self.child_auth.as_deref(),
+            )
+            .into_owned()),
         }
     }
 
@@ -984,6 +1004,7 @@ impl AntigravityAcpSession {
     fn spawn_stderr_reader(
         &self,
         stderr: tokio::process::ChildStderr,
+        child_auth: Option<String>,
     ) -> tokio::task::JoinHandle<()> {
         let event_tx = self.event_tx.clone();
         let pid = self.pid;
@@ -999,14 +1020,16 @@ impl AntigravityAcpSession {
                         if trimmed.is_empty() {
                             continue;
                         }
+                        let scrubbed =
+                            scrub_antigravity_stderr_line(trimmed, child_auth.as_deref());
                         tracing::debug!(
                             target: "claudette::agent",
                             subsystem = "antigravity-acp",
                             pid,
-                            line = trimmed,
+                            line = %scrubbed,
                             "antigravity stderr"
                         );
-                        let _ = event_tx.send(AgentEvent::Stderr(trimmed.to_string()));
+                        let _ = event_tx.send(AgentEvent::Stderr(scrubbed.into_owned()));
                     }
                     Err(err) => {
                         tracing::warn!(
@@ -1063,10 +1086,18 @@ pub fn apply_antigravity_acp_env(cmd: &mut tokio::process::Command, uses_api_key
     cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
     cmd.env_remove("CHROME_CRASHPAD_PIPE_NAME");
     cmd.env_remove("ANTIGRAVITY_HARNESS_PATH");
+    cmd.env_remove(crate::agent_mcp::server::ENV_TOKEN);
     if !uses_api_key_provider {
         cmd.env_remove("GEMINI_API_KEY");
         cmd.env_remove("GOOGLE_API_KEY");
     }
+}
+
+fn scrub_antigravity_stderr_line<'a>(
+    line: &'a str,
+    child_auth: Option<&str>,
+) -> std::borrow::Cow<'a, str> {
+    crate::child_run::redact_child_auth_text(line, child_auth)
 }
 
 /// Check `~/.gemini/antigravity-cli/settings.json` for a configured
@@ -2995,5 +3026,19 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
             envs.iter()
                 .any(|(k, v)| *k == "GOOGLE_API_KEY" && v.is_none())
         );
+        assert!(
+            envs.iter()
+                .any(|(k, v)| *k == crate::agent_mcp::server::ENV_TOKEN && v.is_none())
+        );
+    }
+
+    #[test]
+    fn antigravity_stderr_scrubs_child_auth() {
+        let secret = "f00dfeed1234";
+        let line = format!("env CLAUDETTE_CHILD_AUTH={secret} failed with {secret}");
+        let scrubbed = scrub_antigravity_stderr_line(&line, Some(secret));
+        assert!(!scrubbed.contains(secret), "{scrubbed}");
+        assert!(scrubbed.contains(crate::child_run::REDACTED), "{scrubbed}");
+        assert_eq!(scrub_antigravity_stderr_line("plain", None), "plain");
     }
 }

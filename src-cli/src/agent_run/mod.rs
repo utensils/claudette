@@ -17,9 +17,10 @@
 //! child exits. The credential is sent to the GUI only; it is never printed,
 //! logged or put in a `Debug` value.
 //!
-//! When the command's stdout is Claude Code stream-json or Codex
-//! `exec --json`, the launcher also derives a short progress summary from
-//! a copy of it (see `summary`) and sends it as `child_run.update`.
+//! When the command's stdout is Claude Code stream-json, Codex
+//! `exec --json`, or Antigravity `--output-format stream-json`/`json`, the
+//! launcher also derives a short progress summary from a copy of it (see
+//! `summary`) and sends it as `child_run.update`.
 
 mod platform;
 mod resolve;

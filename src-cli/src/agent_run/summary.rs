@@ -1,9 +1,10 @@
 //! Progress summaries derived from a wrapped agent CLI's JSON-lines output.
 //!
-//! When the command prints Claude Code `--output-format stream-json` or
-//! Codex `exec --json` events on stdout, the launcher turns them into a
-//! short line for the run ("12 tool calls · editing src/foo.rs", then the
-//! first line of the final answer) and sends it as `child_run.update`.
+//! When the command prints Claude Code `--output-format stream-json`,
+//! Codex `exec --json`, or Antigravity `--output-format stream-json`/`json`
+//! events on stdout, the launcher turns them into a short line for the run
+//! ("12 tool calls · editing src/foo.rs", then the first line of the final
+//! answer) and sends it as `child_run.update`.
 //!
 //! This module is pure: it sees a copy of stdout *after* the bytes were
 //! written through, keeps no more than one capped partial line, and never
@@ -81,6 +82,7 @@ impl LineSplitter {
 enum Format {
     Claude,
     Codex,
+    Antigravity,
 }
 
 /// Running state of one run's summary.
@@ -152,19 +154,34 @@ impl Summarizer {
         if start.map(|i| line[i]) != Some(b'{') {
             return;
         }
-        // One format per run: once known, the other's parser is skipped.
-        if self.format != Some(Format::Codex)
+        // One format per run: once known, the other parsers are skipped.
+        if matches!(self.format, None | Some(Format::Claude))
             && let Ok(event) = serde_json::from_slice::<ClaudeEvent>(line)
             && self.claude(event)
         {
             self.format = Some(Format::Claude);
             return;
         }
-        if self.format != Some(Format::Claude)
+        if matches!(self.format, None | Some(Format::Codex))
             && let Ok(event) = serde_json::from_slice::<CodexEvent>(line)
             && self.codex(event)
         {
             self.format = Some(Format::Codex);
+            return;
+        }
+        if matches!(self.format, None | Some(Format::Antigravity)) {
+            if let Ok(event) = serde_json::from_slice::<AntigravityEvent>(line)
+                && self.antigravity(event)
+            {
+                self.format = Some(Format::Antigravity);
+                return;
+            }
+            if self.format.is_none()
+                && let Ok(envelope) = serde_json::from_slice::<AntigravityJsonEnvelope>(line)
+                && self.antigravity_json(envelope)
+            {
+                self.format = Some(Format::Antigravity);
+            }
         }
     }
 
@@ -327,6 +344,89 @@ impl Summarizer {
             _ => false,
         }
     }
+
+    /// Returns whether `event` is an Antigravity `--output-format stream-json`
+    /// event. Each tool step emits both `ACTIVE` and `DONE` with the same
+    /// `step_index`, so tool calls are deduplicated by `step_index`.
+    fn antigravity(&mut self, event: AntigravityEvent) -> bool {
+        let known = self.format == Some(Format::Antigravity);
+        match event.event.as_str() {
+            "init" => event.conversation_id.is_some() && event.init.is_some(),
+            "step_update" => {
+                let Some(step) = event.step_update else {
+                    return false;
+                };
+                let (Some(idx), Some(step_type)) = (step.step_index, step.step_type.as_deref())
+                else {
+                    return false;
+                };
+                match step_type {
+                    "user_input" => {
+                        // Multi-turn `--input-format stream-json`: clear any
+                        // previous turn's final answer.
+                        self.outcome = None;
+                        true
+                    }
+                    "tool" => {
+                        let has_subagent = step.subagent_info.is_some();
+                        let (name, params) = match step.tool_info {
+                            Some(info) => (
+                                step.tool_name
+                                    .as_deref()
+                                    .or(info.name.as_deref())
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                info.parameters,
+                            ),
+                            None => (step.tool_name.unwrap_or_default(), Default::default()),
+                        };
+                        let activity =
+                            antigravity_activity(&name, &params, has_subagent, self.cwd.as_deref());
+                        let id = format!("agy-step-{idx}");
+                        self.tool_call(Some(&id), activity);
+                        true
+                    }
+                    "agent_response" | "checkpoint" => true,
+                    _ => false,
+                }
+            }
+            "result" => {
+                let Some(result) = event.result else {
+                    return false;
+                };
+                let Some(status) = result.status.as_deref() else {
+                    return false;
+                };
+                if result.conversation_id.is_none() || (!known && result.num_turns.is_none()) {
+                    return false;
+                }
+                self.outcome = Some(antigravity_outcome(
+                    status,
+                    result.response.as_deref(),
+                    result.error.as_deref(),
+                ));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Returns whether `envelope` is a single-line Antigravity
+    /// `--output-format json` result envelope.
+    fn antigravity_json(&mut self, envelope: AntigravityJsonEnvelope) -> bool {
+        if !matches!(
+            envelope.status.as_str(),
+            "SUCCESS" | "ERROR" | "CANCELED" | "INTERRUPTED" | "INVALID" | "WAITING" | "RUNNING"
+        ) {
+            return false;
+        }
+        self.outcome = Some(antigravity_outcome(
+            &envelope.status,
+            envelope.response.as_deref(),
+            envelope.error.as_deref(),
+        ));
+        true
+    }
 }
 
 /// When the next update may go out: at most one per
@@ -486,6 +586,94 @@ struct CodexError {
     message: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct AntigravityEvent {
+    event: String,
+    conversation_id: Option<IgnoredAny>,
+    init: Option<AntigravityInit>,
+    step_update: Option<AntigravityStepUpdate>,
+    result: Option<AntigravityResult>,
+}
+
+#[derive(Deserialize)]
+struct AntigravityInit {
+    #[serde(default)]
+    #[allow(dead_code)]
+    tools: Option<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct AntigravityStepUpdate {
+    step_index: Option<u64>,
+    step_type: Option<String>,
+    tool_name: Option<String>,
+    tool_info: Option<AntigravityToolInfo>,
+    subagent_info: Option<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct AntigravityToolInfo {
+    name: Option<String>,
+    #[serde(default)]
+    parameters: AntigravityToolParams,
+}
+
+#[derive(Deserialize, Default)]
+struct AntigravityToolParams {
+    #[serde(rename = "CommandLine", default, deserialize_with = "lenient_string")]
+    command_line: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    command: Option<String>,
+    #[serde(rename = "TargetFile", default, deserialize_with = "lenient_string")]
+    target_file: Option<String>,
+    #[serde(rename = "Path", default, deserialize_with = "lenient_string")]
+    path: Option<String>,
+    #[serde(rename = "AbsolutePath", default, deserialize_with = "lenient_string")]
+    absolute_path: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    file_path: Option<String>,
+    #[serde(rename = "path", default, deserialize_with = "lenient_string")]
+    path_lower: Option<String>,
+    #[serde(rename = "SearchPath", default, deserialize_with = "lenient_string")]
+    search_path: Option<String>,
+    #[serde(
+        rename = "SearchDirectory",
+        default,
+        deserialize_with = "lenient_string"
+    )]
+    search_directory: Option<String>,
+    #[serde(rename = "DirectoryPath", default, deserialize_with = "lenient_string")]
+    directory_path: Option<String>,
+    #[serde(rename = "ServerName", default, deserialize_with = "lenient_string")]
+    server_name: Option<String>,
+    #[serde(rename = "ToolName", default, deserialize_with = "lenient_string")]
+    tool_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AntigravityResult {
+    conversation_id: Option<IgnoredAny>,
+    status: Option<String>,
+    response: Option<String>,
+    error: Option<String>,
+    num_turns: Option<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct AntigravityJsonEnvelope {
+    #[allow(dead_code)]
+    conversation_id: String,
+    status: String,
+    response: Option<String>,
+    error: Option<String>,
+    #[allow(dead_code)]
+    duration_seconds: f64,
+    #[allow(dead_code)]
+    num_turns: u64,
+    #[allow(dead_code)]
+    usage: IgnoredAny,
+}
+
 // -------------------------------------------------------------- helpers
 
 fn claude_activity(name: &str, input: &ToolInput, cwd: Option<&Path>) -> String {
@@ -520,6 +708,102 @@ fn claude_activity(name: &str, input: &ToolInput, cwd: Option<&Path>) -> String 
         "WebFetch" | "WebSearch" => "browsing the web".to_string(),
         "Task" | "Agent" => "running a subagent".to_string(),
         "TodoWrite" => "updating the todo list".to_string(),
+        "" => "using a tool".to_string(),
+        other => format!("using {}", clean(other)),
+    }
+}
+
+fn antigravity_outcome(status: &str, response: Option<&str>, error: Option<&str>) -> String {
+    if status == "SUCCESS" {
+        response
+            .and_then(first_line)
+            .unwrap_or_else(|| "done".to_string())
+    } else {
+        match error.and_then(first_line) {
+            Some(t) => format!("error: {t}"),
+            None => format!("error: {}", clean(status)),
+        }
+    }
+}
+
+fn antigravity_activity(
+    name: &str,
+    params: &AntigravityToolParams,
+    has_subagent: bool,
+    cwd: Option<&Path>,
+) -> String {
+    if has_subagent {
+        return "running a subagent".to_string();
+    }
+    let file_path = || {
+        params
+            .target_file
+            .as_deref()
+            .or(params.path.as_deref())
+            .or(params.absolute_path.as_deref())
+            .or(params.file_path.as_deref())
+            .or(params.path_lower.as_deref())
+            .map(|p| display_path(p, cwd))
+    };
+    let search_path = || {
+        params
+            .search_path
+            .as_deref()
+            .or(params.search_directory.as_deref())
+            .or(params.directory_path.as_deref())
+            .or(params.path.as_deref())
+            .or(params.path_lower.as_deref())
+            .map(|p| display_path(p, cwd))
+    };
+    match name {
+        "write_to_file"
+        | "write_file"
+        | "edit_file"
+        | "replace_file_content"
+        | "multi_replace_file_content"
+        | "sed_file"
+        | "notebook_edit" => match file_path() {
+            Some(p) => format!("editing {p}"),
+            None => "editing files".to_string(),
+        },
+        "read_file" | "view_file" | "view_file_outline" | "view_code_item" => match file_path() {
+            Some(p) => format!("reading {p}"),
+            None => "reading files".to_string(),
+        },
+        "run_command" => {
+            let program = params
+                .command_line
+                .as_deref()
+                .or(params.command.as_deref())
+                .and_then(command_program)
+                .unwrap_or_else(|| "a command".to_string());
+            format!("running {program}")
+        }
+        "grep_search" | "find_by_name" | "list_dir" => match search_path() {
+            Some(p) => format!("searching {p}"),
+            None => "searching".to_string(),
+        },
+        "search_web" | "read_url_content" | "browser_subagent" | "open_browser_url" => {
+            "browsing the web".to_string()
+        }
+        "invoke_subagent" | "run_workflow" => "running a subagent".to_string(),
+        "update_steps" => "updating the task list".to_string(),
+        "call_mcp_tool" => match (
+            params
+                .server_name
+                .as_deref()
+                .map(clean)
+                .filter(|s| !s.is_empty()),
+            params
+                .tool_name
+                .as_deref()
+                .map(clean)
+                .filter(|s| !s.is_empty()),
+        ) {
+            (Some(s), Some(t)) => format!("using {s}.{t}"),
+            (_, Some(t)) => format!("using {t}"),
+            _ => "using an MCP tool".to_string(),
+        },
         "" => "using a tool".to_string(),
         other => format!("using {}", clean(other)),
     }
@@ -593,6 +877,7 @@ mod tests {
     const CLAUDE: &str = include_str!("fixtures/claude-stream.jsonl");
     const CODEX: &str = include_str!("fixtures/codex-exec.jsonl");
     const CODEX_FAILED: &str = include_str!("fixtures/codex-exec-failed.jsonl");
+    const AGY: &str = include_str!("fixtures/agy-stream.jsonl");
 
     fn summarizer() -> Summarizer {
         Summarizer::new(Some("/work/repo".into()))
@@ -695,6 +980,77 @@ mod tests {
         );
         s.finish();
         assert_eq!(s.summary().as_deref(), Some("error: error_max_turns"));
+    }
+
+    #[test]
+    fn agy_stream_json_counts_steps_once_and_ends_with_the_result() {
+        let mut s = summarizer();
+        let mut after = Vec::new();
+        for line in AGY.lines() {
+            s.push(line.as_bytes());
+            s.push(b"\n");
+            after.push(s.summary());
+        }
+        // init + user_input + agent_response: recognised, nothing to say yet.
+        assert_eq!(after[0], None);
+        assert_eq!(
+            after[3].as_deref(),
+            Some("1 tool call · reading src/main.rs")
+        );
+        // DONE for the same step_index does not double-count.
+        assert_eq!(
+            after[4].as_deref(),
+            Some("1 tool call · reading src/main.rs")
+        );
+        assert_eq!(after[5].as_deref(), Some("2 tool calls · running cargo"));
+        assert_eq!(after[6].as_deref(), Some("2 tool calls · running cargo"));
+        assert_eq!(
+            after[7].as_deref(),
+            Some("3 tool calls · editing src/foo.rs")
+        );
+        assert_eq!(
+            after.last().unwrap().as_deref(),
+            Some("Fixed the bug in foo.rs.")
+        );
+        for summary in after.iter().flatten() {
+            assert!(!summary.contains("ghp_secret"), "{summary}");
+            assert!(!summary.contains("GITHUB_TOKEN"), "{summary}");
+        }
+    }
+
+    #[test]
+    fn agy_error_and_single_json_envelope_and_multi_turn_are_handled() {
+        // Error result in stream-json (e.g. invalid model, no prior init).
+        let mut s = summarizer();
+        s.push(
+            br#"{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"invalid model selection\nAvailable models:","duration_seconds":0,"num_turns":0,"usage":{"total_tokens":0}}}"#,
+        );
+        s.finish();
+        assert_eq!(
+            s.summary().as_deref(),
+            Some("error: invalid model selection")
+        );
+
+        // Single-line `--output-format json` envelope.
+        let mut s = summarizer();
+        s.push(
+            br#"{"conversation_id":"c1","status":"SUCCESS","response":"All good.\nDetails","duration_seconds":1.2,"num_turns":1,"usage":{"total_tokens":50}}"#,
+        );
+        s.finish();
+        assert_eq!(s.summary().as_deref(), Some("All good."));
+
+        // Multi-turn `--input-format stream-json`: a new user_input clears the previous outcome.
+        let mut s = summarizer();
+        s.push(AGY.as_bytes());
+        assert_eq!(s.summary().as_deref(), Some("Fixed the bug in foo.rs."));
+        s.push(
+            br#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":6,"state":"DONE","step_type":"user_input"}}
+"#,
+        );
+        assert_eq!(
+            s.summary().as_deref(),
+            Some("3 tool calls · editing src/foo.rs")
+        );
     }
 
     #[test]

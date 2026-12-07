@@ -55,7 +55,7 @@ The launcher passes input, output and the exit code through unchanged, copies th
 | `CLAUDETTE_CHILD_AUTH` | Claudette, on the chat's agent process | Credential that lets commands in this chat register runs. Valid only for this chat and only until Claudette quits. Never shown or stored. |
 | `CLAUDETTE_CHILD_RUN_ID` | `claudette agent run`, on the wrapped command | ID of the run; the default for `claudette agent report --id` |
 
-Claude Code shell commands inherit the first two. Codex receives them through `shell_environment_policy.set` on each Codex thread, never on its command line. For Antigravity they are set on the `agy acp` process. See [Settings](/claudette/features/settings/#environment-variables) for details.
+Claude Code and Antigravity (`agy acp`) shell commands inherit the first two. Codex receives them through `shell_environment_policy.set` on each Codex thread, never on its command line. See [Settings](/claudette/features/settings/#environment-variables) for details.
 
 ## Example: a multi-agent review
 
@@ -76,6 +76,7 @@ Ask the chat's agent to run `./review.sh` (or a `make review` target that calls 
 
 ## Limits
 
+- **Antigravity terminal sandbox:** `agy acp` forwards `CLAUDETTE_CHAT_SESSION_ID` and `CLAUDETTE_CHILD_AUTH` to its shell commands, but when Antigravity's terminal sandbox is active (for example with `enableTerminalSandbox: true` in `~/.gemini/antigravity-cli/settings.json`), the sandbox blocks access to Claudette's data directory and IPC socket, so `claudette agent run` degrades to running the command untracked. Run the script unsandboxed (for example in Full access mode, with `BypassSandbox`, or with an `unsandboxed(claudette …)` rule) to record runs.
 - **Integrated terminal:** Claudette's terminal tabs do not get the chat's identity, so `claudette agent run` typed there runs the command without recording it.
 - **Shared desktops:** paired clients see running processes (names and agent labels only) and launched runs, and can stop a run. A paired client sees only the program a run started (for example `claude`), never its full command line, and not its log path; both stay on the shared machine.
 - **Standalone servers:** a standalone server reports no running processes, and its chats can't record launched runs.

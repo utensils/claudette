@@ -181,7 +181,7 @@ Claudette sets the following `CLAUDETTE_*` environment variables in every subpro
 | `CLAUDETTE_DEFAULT_BRANCH` | Default branch name | `main` |
 | `CLAUDETTE_BRANCH_NAME` | Workspace branch name | `sean/fix-auth-bug` |
 
-Agent processes (Claude Code, Codex and Antigravity chats) also get two chat-scoped variables. Shell commands run by Claude Code inherit them, and Codex receives them as described below. For Antigravity they are set on the `agy acp` process; whether its shell commands receive them is not yet verified.
+Agent processes (Claude Code, Codex and Antigravity chats) also get two chat-scoped variables. Shell commands run by Claude Code and Antigravity (`agy acp`) inherit them, and Codex receives them as described below. When Antigravity's terminal sandbox is active, shell commands still inherit the variables, but the sandbox blocks access to Claudette's data directory and IPC socket, so `claudette agent run` degrades to running untracked unless the command runs unsandboxed.
 
 | Variable | Description | Example |
 |----------|-------------|---------|
