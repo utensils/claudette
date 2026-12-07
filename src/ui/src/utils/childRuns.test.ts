@@ -181,7 +181,7 @@ describe("childRunMeta", () => {
 describe("processRowView", () => {
   it("shows the command line first and the process name in the meta", () => {
     const view = processRowView({ process: proc(10, 1, "zsh", { argv_summary: "zsh -c ./review.sh" }), depth: 1 }, undefined);
-    expect(view).toEqual({ pid: 10, depth: 1, command: "zsh -c ./review.sh", agent: null, name: "zsh", run: null, isAgent: false });
+    expect(view).toEqual({ pid: 10, depth: 1, command: "zsh -c ./review.sh", agent: null, name: "zsh", run: null });
   });
 
   it("falls back to the name without a command line (remote hosts strip it)", () => {
@@ -193,14 +193,12 @@ describe("processRowView", () => {
   it("marks agent CLIs and labels a run launcher by its run", () => {
     expect(processRowView({ process: proc(23, 22, "codex", { agent_cli: "codex" }), depth: 2 }, undefined)).toMatchObject({
       agent: "Codex",
-      isAgent: true,
     });
     const run = makeRun({ pid: 22 });
     expect(processRowView({ process: proc(22, 1, "claudette", { argv_summary: "claudette agent run" }), depth: 0 }, run)).toMatchObject({
       command: "claude review",
       name: "claudette",
       run,
-      isAgent: true,
     });
   });
 });

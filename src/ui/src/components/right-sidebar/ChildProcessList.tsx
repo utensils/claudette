@@ -69,7 +69,8 @@ export function ChildProcessList() {
               data-depth={row.depth}
               title={node.process.argv_summary || undefined}
             >
-              {row.isAgent ? <AgentStatus state="running" decorative /> : <span className={styles.glyphSpace} aria-hidden="true" />}
+              {/* Every row is a live process; the section title says so. */}
+              <AgentStatus state="running" decorative />
               <span className={styles.rowBody}>
                 <span className={styles.command}>{row.command}</span>
                 <span className={`${styles.metaLine} ${styles.mono}`}>{meta.join(" · ")}</span>

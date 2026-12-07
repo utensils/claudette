@@ -160,10 +160,6 @@ export interface ProcessRowView {
   name: string | null;
   /** The run this process launched, while it is running. */
   run: ChildRun | null;
-  /** A running agent: an agent CLI or a run launcher. Only these get the
-   *  running glyph; helpers (shells, MCP servers) stay neutral so a long
-   *  list is not a column of coral. */
-  isAgent: boolean;
 }
 
 export function processRowView(node: ChildProcessNode, run: ChildRun | undefined): ProcessRowView {
@@ -177,6 +173,5 @@ export function processRowView(node: ChildProcessNode, run: ChildRun | undefined
     agent,
     name: command === process.name ? null : process.name,
     run: run ?? null,
-    isAgent: Boolean(agent) || Boolean(run),
   };
 }

@@ -78,14 +78,6 @@
   padding-inline-start: calc(var(--space-2) + var(--depth, 0) * var(--space-3));
 }
 
-/* Holds the glyph column for a row without a status glyph: the 1x
- * AgentStatus is three 3px cells with 1px gaps. */
-.glyphSpace {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-}
-
 .rowBody {
   display: flex;
   flex-direction: column;

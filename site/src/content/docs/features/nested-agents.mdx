@@ -10,7 +10,7 @@ A chat's agent often shells out to other agents. A review script might run `clau
 
 ## Running under this chat
 
-While the selected chat has a running turn or a background task, **Running under this chat** lists the agent's descendants, refreshed about every three seconds and indented under their parent. Each row shows the command line, how long it has been running, and below it the process name and PID. Agent CLIs Claudette recognises (Claude, Codex, Antigravity, Gemini, Cursor Agent, Copilot) are named in that line and get the running status glyph. Nothing is saved; the list clears when the agent goes idle.
+While the selected chat has a running turn or a background task, **Running under this chat** lists the agent's descendants, refreshed about every three seconds and indented under their parent. Each row shows the running status glyph, the command line, how long it has been running, and below it the process name and PID. Agent CLIs Claudette recognises (Claude, Codex, Antigravity, Gemini, Cursor Agent, Copilot) are named in that line. Nothing is saved; the list clears when the agent goes idle.
 
 When an agent CLI or a launched run is among them, the list shows only those processes, what they started, and the processes that started them (for example `zsh` → `make review` → `claude`). Other processes, such as a Claude session's MCP servers, are collapsed behind **Show all processes**; select **Show agents only** to collapse them again.
 
