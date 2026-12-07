@@ -64,6 +64,10 @@ function render(node: React.ReactNode) {
   return root;
 }
 
+const stopButtons = () => [...container.querySelectorAll<HTMLButtonElement>("button[aria-label^='Stop ']")];
+/** Each process row's body (command line, then meta), without the age column. */
+const rowTexts = () => [...container.querySelectorAll("section li")].map((r) => r.children[1]?.textContent);
+
 describe("ChildRunList", () => {
   it("renders nothing without runs", () => {
     const root = render(<ChildRunList />);
@@ -71,7 +75,7 @@ describe("ChildRunList", () => {
     act(() => root.unmount());
   });
 
-  it("shows name, harness, status, elapsed, summary and log path, with Stop only while running", () => {
+  it("shows each run as a sub-agent row: glyph, name, summary, status word and mono meta", () => {
     useAppStore.setState({
       childRuns: {
         [key]: [
@@ -91,20 +95,26 @@ describe("ChildRunList", () => {
       },
     });
     const root = render(<ChildRunList />);
-    const text = container.textContent ?? "";
-    expect(text).toContain("Launched agents");
-    expect(text).toContain("Codex");
-    expect(text).toContain("codex review");
-    expect(text).toContain("Running");
-    expect(text).toContain("1m");
-    expect(text).toContain("3 findings");
-    expect(text).toContain("/data/child-runs/r1.log");
-    expect(text).toContain("make test");
-    expect(text).toContain("Failed");
-    expect(text).toContain("exit 2");
-    const stops = [...container.querySelectorAll("button")].filter((b) => b.textContent === "Stop");
+    expect(container.querySelector("h3")?.textContent).toBe("Launched agents2");
+    const rows = [...container.querySelectorAll("section li")];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector("[data-state]")?.getAttribute("data-state")).toBe("running");
+    expect(rows[0].textContent).toBe("codex review3 findingsRunning · 1m · Codex/data/child-runs/r1.log");
+    expect(rows[1].querySelector("[data-state]")?.getAttribute("data-state")).toBe("stopped");
+    expect(rows[1].textContent).toBe("make testFailed · 1m · exit 2/data/child-runs/r2.log");
+    act(() => root.unmount());
+  });
+
+  it("offers Stop as an icon-only ghost button only while the run is live", () => {
+    useAppStore.setState({ childRuns: { [key]: [makeRun(), makeRun({ id: "r2", name: "done one", status: "completed", exit_code: 0 })] } });
+    const root = render(<ChildRunList />);
+    const stops = stopButtons();
     expect(stops).toHaveLength(1);
     expect(stops[0].getAttribute("aria-label")).toBe("Stop codex review");
+    expect(stops[0].dataset.variant).toBe("ghost");
+    expect(stops[0].textContent).toBe("");
+    expect(stops[0].querySelector('[data-icon="stop"]')).not.toBeNull();
+    expect(stops[0].disabled).toBe(false);
     act(() => root.unmount());
   });
 
@@ -112,12 +122,12 @@ describe("ChildRunList", () => {
     requestChildRunStop.mockResolvedValue(undefined);
     useAppStore.setState({ childRuns: { [key]: [makeRun()] } });
     const root = render(<ChildRunList />);
-    const stop = [...container.querySelectorAll("button")].find((b) => b.textContent === "Stop");
-    await act(async () => stop?.click());
+    await act(async () => stopButtons()[0]?.click());
     expect(requestChildRunStop).toHaveBeenCalledWith("r1", "chat");
     act(() => useAppStore.getState().mergeChildRunRows(null, [makeRun({ stop_requested: true, updated_at: new Date(Date.now() + 1000).toISOString() })]));
-    const button = [...container.querySelectorAll("button")].find((b) => b.textContent === "Stopping…");
-    expect(button?.disabled).toBe(true);
+    expect(stopButtons()[0]?.disabled).toBe(true);
+    expect(stopButtons()[0]?.title).toBe("Stopping…");
+    expect(container.querySelector("section li")?.textContent).toContain("Stopping…");
     act(() => root.unmount());
   });
 
@@ -133,9 +143,25 @@ describe("ChildRunList", () => {
     expect(text).toContain("codex review");
     expect(text).not.toContain("child-runs");
     expect(container.querySelector('[aria-label="Copy log path"]')).toBeNull();
-    const stop = [...container.querySelectorAll("button")].find((b) => b.textContent === "Stop");
-    await act(async () => stop?.click());
+    await act(async () => stopButtons()[0]?.click());
     expect(requestChildRunStop).toHaveBeenCalledWith("r1", "chat");
+    act(() => root.unmount());
+  });
+
+  it("keeps the log path copyable through an icon button", () => {
+    useAppStore.setState({ childRuns: { [key]: [makeRun()] } });
+    const root = render(<ChildRunList />);
+    const copy = container.querySelector<HTMLButtonElement>('[aria-label="Copy log path"]');
+    expect(copy?.querySelector('[data-icon="copy"]')).not.toBeNull();
+    act(() => root.unmount());
+  });
+
+  it("says Lost with a hint for a run whose launcher vanished", () => {
+    useAppStore.setState({ childRuns: { [key]: [makeRun({ status: "lost" })] } });
+    const root = render(<ChildRunList />);
+    const word = [...container.querySelectorAll("span")].find((s) => s.textContent === "Lost");
+    expect(word?.title).toBe("The launcher exited without reporting how the run ended");
+    expect(stopButtons()).toHaveLength(0);
     act(() => root.unmount());
   });
 
@@ -143,8 +169,7 @@ describe("ChildRunList", () => {
     requestChildRunStop.mockRejectedValue("Unknown child run");
     useAppStore.setState({ childRuns: { [key]: [makeRun()] } });
     const root = render(<ChildRunList />);
-    const stop = [...container.querySelectorAll("button")].find((b) => b.textContent === "Stop");
-    await act(async () => stop?.click());
+    await act(async () => stopButtons()[0]?.click());
     expect(container.querySelector("[role=alert]")?.textContent).toContain("Unknown child run");
     act(() => root.unmount());
   });
@@ -175,13 +200,16 @@ describe("ChildProcessList with child runs", () => {
     setProcesses();
     useAppStore.setState({ childRuns: { [key]: [makeRun()] } });
     const root = render(<ChildProcessList />);
-    // Rows end with the process age, e.g. "50s".
-    const rows = [...container.querySelectorAll("section > div")].slice(1).map((r) => r.textContent?.replace(/\d+s$/, ""));
-    expect(rows).toEqual(["zshzsh -c ./review.sh", "Runcodex review", "Codexcodexcodex exec review"]);
-    const toggle = [...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Show all"));
+    expect(rowTexts()).toEqual([
+      "zsh -c ./review.shzsh · PID 20",
+      "codex reviewRun · claudette · PID 22",
+      "codex exec reviewCodex · codex · PID 23",
+    ]);
+    const toggle = [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith("Show all"));
     expect(toggle?.textContent).toBe("Show all processes (1 more)");
+    expect(toggle?.dataset.variant).toBe("ghost");
     act(() => toggle?.click());
-    expect(container.querySelectorAll("section > div").length - 1).toBe(4);
+    expect(container.querySelectorAll("section li")).toHaveLength(4);
     expect(container.textContent).toContain("Show agents only");
     act(() => root.unmount());
   });
@@ -190,9 +218,9 @@ describe("ChildProcessList with child runs", () => {
     setProcesses();
     useAppStore.setState({ childRuns: { [key]: [makeRun({ status: "completed", exit_code: 0 })] } });
     const root = render(<ChildProcessList />);
-    const launcher = [...container.querySelectorAll("section > div")].find((r) => r.textContent?.includes("claudette agent run"));
-    expect(launcher?.textContent?.startsWith("claudette")).toBe(true);
-    expect(launcher?.textContent).not.toMatch(/^Run/);
+    const launcher = [...container.querySelectorAll("section li")].find((r) => r.textContent?.includes("PID 22"));
+    expect(launcher?.textContent?.startsWith("claudette agent run")).toBe(true);
+    expect(launcher?.textContent).not.toContain("Run ·");
     act(() => root.unmount());
   });
 });

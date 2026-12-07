@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import { buildProcessTree, type ChildProcess } from "../types/childProcesses";
 import type { ChildRun } from "../types/childRun";
 import {
+  CHILD_RUN_STATUS_STATE,
   childRunElapsedSeconds,
+  childRunMeta,
   childRunHarnessLabel,
   childRunLabel,
   focusProcessRows,
   mergeChildRuns,
+  processRowView,
   runningChildRunsByPid,
 } from "./childRuns";
 
@@ -141,5 +144,63 @@ describe("focusProcessRows", () => {
   it("survives a parent cycle", () => {
     const cyclic = buildProcessTree([proc(5, 6, "a", { agent_cli: "codex" }), proc(6, 5, "b")]);
     expect(focusProcessRows(cyclic, new Set()).rows).toHaveLength(2);
+  });
+});
+
+describe("CHILD_RUN_STATUS_STATE", () => {
+  it("maps each run status to an AgentStatus glyph", () => {
+    expect(CHILD_RUN_STATUS_STATE).toEqual({
+      running: "running",
+      completed: "done",
+      failed: "stopped",
+      stopped: "stopped",
+      // Over and not resumable, like a disconnected sub-agent.
+      lost: "stopped",
+    });
+  });
+});
+
+describe("childRunMeta", () => {
+  const now = Date.parse("2026-12-02T10:01:04.000Z");
+
+  it("counts a running run up to now, with its harness and no exit code", () => {
+    expect(childRunMeta(makeRun({ exit_code: 3 }), now)).toEqual({ elapsed: "1m", exitCode: null, harness: "Claude" });
+  });
+
+  it("stops the clock at finished_at and shows the exit code once ended", () => {
+    const done = makeRun({ status: "completed", exit_code: 0, finished_at: "2026-12-02T10:00:42.000Z" });
+    expect(childRunMeta(done, now)).toEqual({ elapsed: "42s", exitCode: 0, harness: "Claude" });
+  });
+
+  it("leaves out what is unknown", () => {
+    const lost = makeRun({ status: "lost", harness: null, started_at: "garbage" });
+    expect(childRunMeta(lost, now)).toEqual({ elapsed: null, exitCode: null, harness: null });
+  });
+});
+
+describe("processRowView", () => {
+  it("shows the command line first and the process name in the meta", () => {
+    const view = processRowView({ process: proc(10, 1, "zsh", { argv_summary: "zsh -c ./review.sh" }), depth: 1 }, undefined);
+    expect(view).toEqual({ pid: 10, depth: 1, command: "zsh -c ./review.sh", agent: null, name: "zsh", run: null, isAgent: false });
+  });
+
+  it("falls back to the name without a command line (remote hosts strip it)", () => {
+    const view = processRowView({ process: proc(10, 1, "cargo", { argv_summary: undefined }), depth: 0 }, undefined);
+    expect(view.command).toBe("cargo");
+    expect(view.name).toBeNull();
+  });
+
+  it("marks agent CLIs and labels a run launcher by its run", () => {
+    expect(processRowView({ process: proc(23, 22, "codex", { agent_cli: "codex" }), depth: 2 }, undefined)).toMatchObject({
+      agent: "Codex",
+      isAgent: true,
+    });
+    const run = makeRun({ pid: 22 });
+    expect(processRowView({ process: proc(22, 1, "claudette", { argv_summary: "claudette agent run" }), depth: 0 }, run)).toMatchObject({
+      command: "claude review",
+      name: "claudette",
+      run,
+      isAgent: true,
+    });
   });
 });

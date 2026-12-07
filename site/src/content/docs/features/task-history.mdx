@@ -17,11 +17,11 @@ As an agent works through a long checklist, Claudette keeps the **currently-acti
 
 Auto-follow yields the moment you scroll the list yourself — wheel, trackpad, scrollbar, or keyboard. The list then stays exactly where you put it even as new task transitions arrive, so you can read **History** without being pulled away. A **Jump to current** pill appears at the bottom of the list whenever the active task is off-screen; click it to scroll back to the active task and re-enable auto-follow.
 
-Like every other scroll surface in Claudette, the Tasks list does not elastic-bounce at its top and bottom edges.
+Like every other scroll surface in Claudette, the Agents list does not elastic-bounce at its top and bottom edges.
 
 ## Processes
 
-When the agent starts background commands in the workspace, **Processes** at the top of the **Agents** tab lists them, newest first: the command, a status glyph, how long ago it started, and the agent's summary of the task. Only commands the agent runs in the background appear here; its quick foreground commands still show their output in the Claudette terminal tab but aren't listed. Click a process to open its terminal tab. Claudette does not record process IDs or exit codes, so neither is shown.
+When the agent starts background commands in the workspace, **Processes** in the **Agents** tab lists them, newest first, below the agents (launched agents, subagents and teammate lanes) and above **History**: the command, a status glyph, how long ago it started, and the agent's summary of the task. Only commands the agent runs in the background appear here; its quick foreground commands still show their output in the Claudette terminal tab but aren't listed. Click a process to open its terminal tab. Claudette does not record process IDs or exit codes, so neither is shown.
 
 ## Subagent Tasks
 
@@ -37,9 +37,9 @@ When Codex workers ask questions or request approval, each request has its own c
 
 ![Tasks showing two active agents and the result of a completed test run](../../../assets/screenshots/subagent-runs.png)
 
-## Running Processes
+## Running Under This Chat
 
-While the selected chat has a running turn or a background task, **Tasks** shows a **Running processes** section: every process the agent has started, refreshed about every three seconds. This includes the shells behind its commands and anything those start, such as a `make review` that runs `claude -p` or `codex exec`. Each row shows the process name, a shortened command line (hover for the full summary and PID), and how long it has been running. Children are indented under their parent. Agent CLIs that Claudette recognises (Claude, Codex, Antigravity, Gemini, Cursor Agent, Copilot) get a label.
+While the selected chat has a running turn or a background task, **Agents** shows a **Running under this chat** section after **Processes**: every process the agent has started, refreshed about every three seconds. This includes the shells behind its commands and anything those start, such as a `make review` that runs `claude -p` or `codex exec`. Each row shows a shortened command line (hover for the full one), how long it has been running, and below it the process name and PID. Children are indented under their parent. Agent CLIs that Claudette recognises (Claude, Codex, Antigravity, Gemini, Cursor Agent, Copilot) are named in that line and get the running status glyph.
 
 The list reflects what is running right now and is not saved. It disappears when the agent goes idle, and it is empty when nothing has been started. It works for Claude Code, Codex, and Antigravity chats. When an agent CLI or a [launched agent](#launched-agents) is running, the list shows only those, what they started, and the processes that started them; other processes, such as a Claude session's MCP servers, are collapsed behind **Show all processes**.
 
@@ -48,11 +48,11 @@ The list reflects what is running right now and is not saved. It disappears when
 
 ## Launched Agents
 
-Scripts can register the agents they start with `claudette agent run`. Those runs appear under **Launched agents** with their status, exit code, latest summary and log path, and a **Stop** button while they run. See [Nested Agents](/claudette/features/nested-agents/) for the launcher, the stop behaviour and an example.
+Scripts can register the agents they start with `claudette agent run`. Those runs appear under **Launched agents**, above the subagents, with their status, exit code, latest summary and log path, and a stop button while they run. See [Nested Agents](/claudette/features/nested-agents/) for the launcher, the stop behaviour and an example.
 
 ## Sibling Sessions
 
-TeamCreate teammates run as **sibling chat sessions** in the same workspace. Expand a worker in **Tasks** and select **Open teammate tab** to visit its linked session when available. While a teammate's agent is still running, that session's live tasks (and its own subagents) appear as a dedicated lane in the Tasks panel — distinguished from **Current** by the session name and a pulsing live dot. Only after the teammate goes idle do its leftover tasks graduate into **History** under the session's name.
+TeamCreate teammates run as **sibling chat sessions** in the same workspace. Expand a worker in **Agents** and select **Open teammate tab** to visit its linked session when available. While a teammate's agent is still running, that session's live tasks (and its own subagents) appear as a dedicated lane in the Agents tab — distinguished from **Current** by the session name and a pulsing live dot. Only after the teammate goes idle do its leftover tasks graduate into **History** under the session's name.
 
 The right sidebar remembers which tab (**Files**, **Changes**, or **Agents**) you last selected for each workspace. Switching to a different workspace and back leaves your tab choice intact — every workspace returns to exactly where you left it. On a brand-new workspace, the tab defaults to **Files**; it auto-switches to **Agents** the first time live tasks appear so you don't have to hunt for the tab. Once you've explicitly chosen a tab for that workspace (or the auto-switch has fired), the choice is locked in for the session and no further auto-switches occur. Restarting the app resets all workspaces to **Files**.
 

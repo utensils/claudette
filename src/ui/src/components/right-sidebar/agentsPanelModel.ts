@@ -121,11 +121,24 @@ export function taskListIsEmpty(history: TaskListContents): boolean {
   );
 }
 
-/** The Agents tab renders the task list unless processes are listed above
- *  it and the list would only say it is empty: its empty line ("No agents
- *  or processes yet") would contradict the process rows. While loading it
- *  stays, so the loading line still shows. */
-export function shouldShowTaskList(processCount: number, history: TaskListContents): boolean {
-  if (processCount === 0 || history.loading) return true;
-  return !taskListIsEmpty(history);
+/** Rows the Agents tab lists outside the task history: background
+ *  processes, launched agents (child runs) and the chat's live process
+ *  snapshot. */
+export interface AgentsTabWorkCounts {
+  backgroundProcesses: number;
+  childRuns: number;
+  childProcesses: number;
+}
+
+/** The Agents tab shows its empty line ("No agents or processes yet") only
+ *  when nothing at all is listed: no tasks, sub-agents, sibling lanes or
+ *  history, and none of the other rows. Every source counts, so a chat with
+ *  only a launched agent or a running process never reads as empty. */
+export function agentsTabIsEmpty(history: TaskListContents, work: AgentsTabWorkCounts): boolean {
+  return (
+    work.backgroundProcesses === 0 &&
+    work.childRuns === 0 &&
+    work.childProcesses === 0 &&
+    taskListIsEmpty(history)
+  );
 }

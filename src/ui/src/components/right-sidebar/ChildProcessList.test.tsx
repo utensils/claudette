@@ -56,12 +56,17 @@ describe("ChildProcessList", () => {
       },
     });
     const root = render();
-    const rows = [...container.querySelectorAll("section > div")].slice(1);
-    expect(container.textContent).toContain("Running processes");
+    const rows = [...container.querySelectorAll("section li")];
+    expect(container.querySelector("h3")?.textContent).toBe("Running under this chat2");
     expect(rows.map((row) => row.textContent)).toEqual([
-      "makemake review1m",
-      "Claude2.1.334claude -p review5s",
+      "make reviewmake · PID 101m",
+      "claude -p reviewClaude · 2.1.334 · PID 115s",
     ]);
+    // Nested under its parent; only the agent CLI gets the running glyph.
+    expect(rows.map((row) => row.getAttribute("data-depth"))).toEqual(["0", "1"]);
+    expect(rows[1].getAttribute("style")).toContain("--depth: 1");
+    expect(rows[0].querySelector("[data-state]")).toBeNull();
+    expect(rows[1].querySelector("[data-state]")?.getAttribute("data-state")).toBe("running");
     act(() => root.unmount());
   });
 });

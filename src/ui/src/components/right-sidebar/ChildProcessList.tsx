@@ -1,24 +1,24 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { useChildProcessSync } from "../../hooks/useChildProcessSync";
 import { selectActiveSessionId, useAppStore } from "../../stores/useAppStore";
 import { subagentSessionKey } from "../../types/subagent";
-import {
-  agentCliLabel,
-  buildProcessTree,
-  formatProcessAge,
-  processAgeSeconds,
-} from "../../types/childProcesses";
-import { focusProcessRows, childRunLabel, runningChildRunsByPid } from "../../utils/childRuns";
+import { buildProcessTree, processAgeSeconds } from "../../types/childProcesses";
+import { focusProcessRows, processRowView, runningChildRunsByPid } from "../../utils/childRuns";
+import { formatElapsedCompact } from "../../utils/format";
+import { AgentStatus, Button } from "../ui";
 import { useActiveChildRuns } from "./ChildRunList";
-import taskStyles from "./TaskList.module.css";
-import styles from "./ChildProcessList.module.css";
+import styles from "./AgentsPanel.module.css";
 
-/** "Running processes" section of the Tasks panel: the live descendants of
- * the selected chat's agent process. Renders nothing when there are none.
- * The launcher process of a running child run is shown under the run's
- * name. When agent CLIs or launchers are running, other processes (MCP
- * servers and other helpers) are collapsed behind a "show all" toggle. */
+/** Deepest indentation step; deeper processes line up with it. */
+const MAX_DEPTH = 6;
+
+/** "Running under this chat": the live descendants of the selected chat's
+ * agent process, in the Processes row style. Renders nothing when there
+ * are none. The launcher process of a running child run is shown under the
+ * run's name. When agent CLIs or launchers are running, other processes
+ * (MCP servers and other helpers) are collapsed behind a "show all"
+ * toggle. */
 export function ChildProcessList() {
   useChildProcessSync();
   const { t } = useTranslation("sidebar");
@@ -47,43 +47,42 @@ export function ChildProcessList() {
 
   if (!entry || !hasRows) return null;
   return (
-    <section className={taskStyles.section} aria-label={t("child_processes_aria")}>
-      <div className={taskStyles.sectionHeader}>
-        <span>{t("child_processes_title")}</span>
-        <span className={taskStyles.sectionMeta}>{tree.length}</span>
-      </div>
-      {rows.map(({ process, depth }) => {
-        const agent = agentCliLabel(process.agent_cli);
-        const run = runsByPid.get(process.pid);
-        const age = processAgeSeconds(process, entry.snapshot, entry.receivedAt, now);
-        return (
-          <div
-            key={process.pid}
-            className={styles.row}
-            style={{ paddingInlineStart: 8 + Math.min(depth, 6) * 12 }}
-            title={[t("child_processes_pid", { pid: process.pid }), process.argv_summary]
-              .filter(Boolean)
-              .join("\n")}
-          >
-            {agent && <span className={styles.agent}>{agent}</span>}
-            {run ? (
-              <>
-                <span className={styles.run}>{t("child_runs_run_badge")}</span>
-                <span className={styles.runName}>{childRunLabel(run)}</span>
-              </>
-            ) : (
-              <>
-                <span className={styles.name}>{process.name}</span>
-                {process.argv_summary && <span className={styles.argv}>{process.argv_summary}</span>}
-              </>
-            )}
-            {age !== null && <span className={styles.age}>{formatProcessAge(age)}</span>}
-          </div>
-        );
-      })}
+    <section className={styles.section} aria-label={t("child_processes_aria")}>
+      <h3 className={styles.sectionTitle}>
+        {t("child_processes_title")}
+        <span className={styles.count}>{tree.length}</span>
+      </h3>
+      <ul className={styles.rows}>
+        {rows.map((node) => {
+          const row = processRowView(node, runsByPid.get(node.process.pid));
+          const age = processAgeSeconds(node.process, entry.snapshot, entry.receivedAt, now);
+          const meta = [
+            row.run ? t("child_runs_run_badge") : row.agent,
+            row.name,
+            t("child_processes_pid", { pid: row.pid }),
+          ].filter((part): part is string => Boolean(part));
+          return (
+            <li
+              key={row.pid}
+              className={`${styles.row} ${styles.rowStatic} ${styles.nested}`}
+              style={{ "--depth": Math.min(row.depth, MAX_DEPTH) } as CSSProperties}
+              data-depth={row.depth}
+              title={node.process.argv_summary || undefined}
+            >
+              {row.isAgent ? <AgentStatus state="running" decorative /> : <span className={styles.glyphSpace} aria-hidden="true" />}
+              <span className={styles.rowBody}>
+                <span className={styles.command}>{row.command}</span>
+                <span className={`${styles.metaLine} ${styles.mono}`}>{meta.join(" · ")}</span>
+              </span>
+              {age !== null && <span className={styles.meta}>{formatElapsedCompact(age)}</span>}
+            </li>
+          );
+        })}
+      </ul>
       {focused.hiddenCount > 0 && (
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="sm"
           className={styles.toggle}
           aria-expanded={showAll}
           onClick={() => setShowAll((value) => !value)}
@@ -91,7 +90,7 @@ export function ChildProcessList() {
           {showAll
             ? t("child_processes_show_agents")
             : t("child_processes_show_all", { count: focused.hiddenCount })}
-        </button>
+        </Button>
       )}
     </section>
   );

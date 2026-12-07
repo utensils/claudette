@@ -1,6 +1,8 @@
 import type { AgentCli, ChildProcessNode } from "../types/childProcesses";
 import { agentCliLabel } from "../types/childProcesses";
-import type { ChildRun } from "../types/childRun";
+import type { ChildRun, ChildRunStatus } from "../types/childRun";
+import type { AgentStatusState } from "./agentStatusState";
+import { formatElapsedCompact } from "./format";
 
 const AGENT_CLIS: readonly AgentCli[] = ["claude", "codex", "antigravity", "gemini", "cursor_agent", "copilot"];
 
@@ -110,4 +112,71 @@ export function focusProcessRows(
     if (subtreeDepth !== null || keep.has(node.process.pid)) rows.push(node);
   }
   return { rows, hiddenCount: nodes.length - rows.length };
+}
+
+/**
+ * A run's status → the AgentStatus glyph. `lost` (the launcher exited
+ * without reporting an end) reads as stopped: the run is over and nothing
+ * will resume it, matching how a `disconnected` sub-agent is drawn. The
+ * status word beside the glyph still says "Lost".
+ */
+export const CHILD_RUN_STATUS_STATE: Record<ChildRunStatus, AgentStatusState> = {
+  running: "running",
+  completed: "done",
+  failed: "stopped",
+  stopped: "stopped",
+  lost: "stopped",
+};
+
+export interface ChildRunMeta {
+  /** Compact elapsed time ("45s", "1m", "1h 5m"), or null if unknown. */
+  elapsed: string | null;
+  /** Exit code once the run has ended and reported one. */
+  exitCode: number | null;
+  /** Product label for the harness ("Codex"), or the raw value. */
+  harness: string | null;
+}
+
+/** The mono meta line of a launched-agent row: elapsed · exit code · harness. */
+export function childRunMeta(run: ChildRun, nowMs: number): ChildRunMeta {
+  const seconds = childRunElapsedSeconds(run, nowMs);
+  return {
+    elapsed: seconds === null ? null : formatElapsedCompact(seconds),
+    exitCode: run.status !== "running" ? run.exit_code : null,
+    harness: childRunHarnessLabel(run.harness),
+  };
+}
+
+/** One row of the "Running under this chat" list, ready to render. */
+export interface ProcessRowView {
+  pid: number;
+  depth: number;
+  /** First line, mono: the run's name for a run launcher, else the
+   *  command line, else the process name. */
+  command: string;
+  /** Agent CLI label ("Codex") when the process is one. */
+  agent: string | null;
+  /** The process name when the first line shows something else. */
+  name: string | null;
+  /** The run this process launched, while it is running. */
+  run: ChildRun | null;
+  /** A running agent: an agent CLI or a run launcher. Only these get the
+   *  running glyph; helpers (shells, MCP servers) stay neutral so a long
+   *  list is not a column of coral. */
+  isAgent: boolean;
+}
+
+export function processRowView(node: ChildProcessNode, run: ChildRun | undefined): ProcessRowView {
+  const { process, depth } = node;
+  const agent = agentCliLabel(process.agent_cli);
+  const command = run ? childRunLabel(run) : process.argv_summary || process.name;
+  return {
+    pid: process.pid,
+    depth,
+    command,
+    agent,
+    name: command === process.name ? null : process.name,
+    run: run ?? null,
+    isAgent: Boolean(agent) || Boolean(run),
+  };
 }

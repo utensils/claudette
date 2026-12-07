@@ -145,7 +145,7 @@
   "view_row_branch": "ブランチ",
   "view_filters": "フィルター",
   "view_setting_save_failed": "設定を保存できませんでした: {{error}}",
-  "child_processes_title": "実行中のプロセス",
+  "child_processes_title": "このチャットで実行中",
   "child_processes_aria": "このチャットで実行中のプロセス",
   "child_processes_pid": "PID {{pid}}",
   "child_runs_title": "起動したエージェント",

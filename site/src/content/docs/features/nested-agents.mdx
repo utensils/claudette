@@ -3,39 +3,38 @@ title: Nested Agents
 description: See and stop the agent CLIs a chat's scripts start, such as a review script that runs claude -p, codex exec and cursor-agent.
 ---
 
-A chat's agent often shells out to other agents. A review script might run `claude -p`, `codex exec` and `cursor-agent` one after another for many minutes, and in the chat that shows up as a single Bash command. Claudette gives you two views of that work in the **Tasks** tab of the right sidebar:
+A chat's agent often shells out to other agents. A review script might run `claude -p`, `codex exec` and `cursor-agent` one after another for many minutes, and in the chat that shows up as a single Bash command. Claudette gives you two views of that work in the **Agents** tab of the right sidebar:
 
-- **Running processes** shows every process the agent has started, live, with no setup.
-- **Launched agents** lists the runs a script registered with `claudette agent run`, with their status, exit code, latest summary and log, and lets you stop one.
+- **Launched agents** lists the runs a script registered with `claudette agent run`, with their status, exit code, latest summary and log, and lets you stop one. It sits with the other agents, above the processes.
+- **Running under this chat** shows every process the agent has started, live, with no setup. It follows the workspace's background **Processes**.
 
-## Running processes
+## Running under this chat
 
-While the selected chat has a running turn or a background task, **Running processes** lists the agent's descendants, refreshed about every three seconds and indented under their parent. Agent CLIs Claudette recognises (Claude, Codex, Antigravity, Gemini, Cursor Agent, Copilot) are labelled. Nothing is saved; the list clears when the agent goes idle.
+While the selected chat has a running turn or a background task, **Running under this chat** lists the agent's descendants, refreshed about every three seconds and indented under their parent. Each row shows the command line, how long it has been running, and below it the process name and PID. Agent CLIs Claudette recognises (Claude, Codex, Antigravity, Gemini, Cursor Agent, Copilot) are named in that line and get the running status glyph. Nothing is saved; the list clears when the agent goes idle.
 
 When an agent CLI or a launched run is among them, the list shows only those processes, what they started, and the processes that started them (for example `zsh` → `make review` → `claude`). Other processes, such as a Claude session's MCP servers, are collapsed behind **Show all processes**; select **Show agents only** to collapse them again.
 
 The process of a running `claudette agent run` is shown under its run's name, marked **Run**, with the agent it started nested below.
 
-See [Task History](/claudette/features/task-history/#running-processes) for the platform limits of this view.
+See [Task History](/claudette/features/task-history/#running-under-this-chat) for the platform limits of this view.
 
 ## Launched agents
 
 Runs registered with `claudette agent run` appear under **Launched agents** in the chat that started them, oldest first. Each row shows:
 
-- the run's `--name`, or its command when it has no name (hover the name for the full command)
-- the agent CLI it runs, when Claudette recognises it
-- its status: **Running**, **Completed**, **Failed**, **Stopped**, or **Lost**
-- how long it ran, and its exit code once it has finished
+- a status glyph, then the run's `--name`, or its command when it has no name (hover the name for the full command)
 - the latest summary the run reported with `claudette agent report`
+- its status: **Running**, **Completed**, **Failed**, **Stopped**, or **Lost**, then how long it ran, its exit code once it has finished, and the agent CLI it runs when Claudette recognises it
 - the path of its output log, with a button to copy it
+- a stop button at the end of the row while it runs
 
-**Lost** means the launcher went away without reporting how the run ended, for example because it was killed or Claudette was restarted while it ran. Claudette checks open runs when you open **Tasks**, and every 15 seconds while **Tasks** is open and a run is still running. Lost is Claudette's inference: if the launcher was in fact still running and later reports how the run ended, the run shows that status instead.
+**Lost** means the launcher went away without reporting how the run ended, for example because it was killed or Claudette was restarted while it ran. Claudette checks open runs when you open **Agents**, and every 15 seconds while **Agents** is open and a run is still running. Lost is Claudette's inference: if the launcher was in fact still running and later reports how the run ended, the run shows that status instead.
 
 Runs are saved with the chat, so finished runs stay listed after the agent goes idle and after a restart. Archiving a chat keeps its runs and logs, so a restored chat still has them. Deleting the chat's workspace or repository deletes its runs and their log files; any log left behind (for example one Windows still had open) is removed the next time Claudette starts.
 
 ### Stopping a run
 
-Select **Stop** on a running row. Claudette asks the run's launcher to stop; it does not signal any process itself. Within about two seconds the launcher terminates the command and everything it started, gives them up to five seconds to exit, then kills what remains. While that happens the button reads **Stopping…**, and the run ends as **Stopped**.
+Select the stop button (the square at the end of a running row). Claudette asks the run's launcher to stop; it does not signal any process itself. Within about two seconds the launcher terminates the command and everything it started, gives them up to five seconds to exit, then kills what remains. While that happens the row reads **Stopping…** and the button is disabled, and the run ends as **Stopped**.
 
 ## The launcher
 
@@ -73,7 +72,7 @@ claudette agent run --name "merge reviews" -- \
   claude -p "Merge review-claude.md, review-codex.md and review-cursor.md into one review." > review.md
 ```
 
-Ask the chat's agent to run `./review.sh` (or a `make review` target that calls it). While it runs, **Launched agents** shows the four runs as they start and finish, **Running processes** shows each one's process under its run name, and **Stop** cancels one reviewer without stopping the others. A reviewer can post progress from inside its own command with `claudette agent report "3 blocking findings"`.
+Ask the chat's agent to run `./review.sh` (or a `make review` target that calls it). While it runs, **Launched agents** shows the four runs as they start and finish, **Running under this chat** shows each one's process under its run name, and the stop button cancels one reviewer without stopping the others. A reviewer can post progress from inside its own command with `claudette agent report "3 blocking findings"`.
 
 ## Limits
 

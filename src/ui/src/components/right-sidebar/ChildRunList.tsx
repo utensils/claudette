@@ -1,16 +1,14 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useChildRunSync } from "../../hooks/useChildRunSync";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { requestChildRunStop } from "../../services/tauri/childRuns";
 import { selectActiveSessionId, useAppStore } from "../../stores/useAppStore";
-import { formatProcessAge } from "../../types/childProcesses";
 import type { ChildRun } from "../../types/childRun";
 import { subagentSessionKey } from "../../types/subagent";
-import { childRunElapsedSeconds, childRunHarnessLabel, childRunLabel } from "../../utils/childRuns";
-import taskStyles from "./TaskList.module.css";
-import styles from "./ChildRunList.module.css";
+import { CHILD_RUN_STATUS_STATE, childRunLabel, childRunMeta } from "../../utils/childRuns";
+import { AgentStatus, Button, Icon } from "../ui";
+import styles from "./AgentsPanel.module.css";
 
 const NO_RUNS: readonly ChildRun[] = [];
 
@@ -25,92 +23,95 @@ export function useActiveChildRuns(): readonly ChildRun[] {
   );
 }
 
-function StopButton({ run, label }: { run: ChildRun; label: string }) {
-  const { t } = useTranslation("sidebar");
+/** Stop request state for one run: pending while the request is in
+ *  flight, `stop_requested` once the host has recorded it. */
+function useChildRunStop(run: ChildRun) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const stopping = run.stop_requested || pending;
-  return (
-    <>
-      <button
-        type="button"
-        className={styles.stop}
-        disabled={stopping}
-        aria-label={t("child_runs_stop_aria", { name: label })}
-        onClick={() => {
-          setPending(true);
-          setError(null);
-          requestChildRunStop(run.id, run.session_id)
-            .catch((err: unknown) => setError(String(err)))
-            .finally(() => setPending(false));
-        }}
-      >
-        <Square size={10} aria-hidden="true" />
-        <span>{stopping ? t("child_runs_stopping") : t("child_runs_stop")}</span>
-      </button>
-      {error && (
-        <div className={styles.error} role="alert">
-          {t("child_runs_stop_failed", { error })}
-        </div>
-      )}
-    </>
-  );
+  const stop = () => {
+    setPending(true);
+    setError(null);
+    requestChildRunStop(run.id, run.session_id)
+      .catch((err: unknown) => setError(String(err)))
+      .finally(() => setPending(false));
+  };
+  return { stopping: run.stop_requested || pending, error, stop };
 }
 
 function LogPath({ path }: { path: string }) {
   const { t } = useTranslation("sidebar");
   const { copied, copy } = useCopyToClipboard();
+  const label = copied ? t("child_runs_log_copied") : t("child_runs_copy_log");
   return (
-    <div className={styles.log}>
+    <span className={styles.log}>
       <span className={styles.logPath} title={path}>
         {path}
       </span>
-      <button
-        type="button"
-        className={styles.iconButton}
+      <Button
+        variant="ghost"
+        size="sm"
+        className={styles.iconSmall}
         onClick={() => void copy(path)}
-        aria-label={copied ? t("child_runs_log_copied") : t("child_runs_copy_log")}
-        title={copied ? t("child_runs_log_copied") : t("child_runs_copy_log")}
+        aria-label={label}
+        title={label}
       >
-        {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-      </button>
-    </div>
+        <Icon name={copied ? "check" : "copy"} size={14} />
+      </Button>
+    </span>
   );
 }
 
 function ChildRunRow({ run, now }: { run: ChildRun; now: number }) {
   const { t } = useTranslation("sidebar");
   const label = childRunLabel(run);
-  const harness = childRunHarnessLabel(run.harness);
-  const elapsed = childRunElapsedSeconds(run, now);
+  const meta = childRunMeta(run, now);
+  const running = run.status === "running";
+  const { stopping, error, stop } = useChildRunStop(run);
+  const statusWord = running && stopping ? t("child_runs_stopping") : t(`child_runs_status_${run.status}`);
+  const figures = [
+    meta.elapsed,
+    meta.exitCode !== null ? t("child_runs_exit_code", { code: meta.exitCode }) : null,
+    meta.harness,
+  ].filter((part): part is string => Boolean(part));
   return (
-    <div className={styles.run} data-status={run.status}>
-      <div className={styles.header}>
-        {harness && <span className={styles.harness}>{harness}</span>}
+    <li className={`${styles.row} ${styles.rowStatic}`} data-status={run.status}>
+      {/* The status word below names the state, so the glyph is decorative. */}
+      <AgentStatus state={CHILD_RUN_STATUS_STATE[run.status]} decorative />
+      <span className={styles.rowBody}>
         <span className={styles.name} title={run.command}>
           {label}
         </span>
-        <span
-          className={styles.status}
-          data-status={run.status}
-          title={run.status === "lost" ? t("child_runs_lost_hint") : undefined}
-        >
-          {t(`child_runs_status_${run.status}`)}
+        {run.summary && <span className={styles.summary}>{run.summary}</span>}
+        <span className={styles.metaLine}>
+          <span title={run.status === "lost" ? t("child_runs_lost_hint") : undefined}>{statusWord}</span>
+          {figures.length > 0 && <span className={styles.mono}>{` · ${figures.join(" · ")}`}</span>}
         </span>
-        {run.exit_code !== null && run.status !== "running" && (
-          <span className={styles.meta}>{t("child_runs_exit_code", { code: run.exit_code })}</span>
+        {run.log_path && <LogPath path={run.log_path} />}
+        {error && (
+          <span className={styles.error} role="alert">
+            {t("child_runs_stop_failed", { error })}
+          </span>
         )}
-        {elapsed !== null && <span className={styles.elapsed}>{formatProcessAge(elapsed)}</span>}
-      </div>
-      {run.summary && <div className={styles.summary}>{run.summary}</div>}
-      {run.log_path && <LogPath path={run.log_path} />}
-      {run.status === "running" && <StopButton run={run} label={label} />}
-    </div>
+      </span>
+      {running && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className={styles.iconOnly}
+          disabled={stopping}
+          aria-label={t("child_runs_stop_aria", { name: label })}
+          title={stopping ? t("child_runs_stopping") : t("child_runs_stop")}
+          onClick={stop}
+        >
+          <Icon name="stop" size={14} />
+        </Button>
+      )}
+    </li>
   );
 }
 
-/** "Launched agents" section of the Tasks panel: runs a chat's scripts
- * registered with `claudette agent run`. Renders nothing when there are
+/** "Launched agents": runs a chat's scripts registered with `claudette
+ * agent run`, in the sub-agent row pattern. Renders nothing when there are
  * none. A remote chat's runs come from its paired host, without log paths. */
 export function ChildRunList() {
   useChildRunSync();
@@ -127,14 +128,16 @@ export function ChildRunList() {
 
   if (runs.length === 0) return null;
   return (
-    <section className={taskStyles.section} aria-label={t("child_runs_aria")}>
-      <div className={taskStyles.sectionHeader}>
-        <span>{t("child_runs_title")}</span>
-        <span className={taskStyles.sectionMeta}>{runs.length}</span>
-      </div>
-      {runs.map((run) => (
-        <ChildRunRow key={run.id} run={run} now={now} />
-      ))}
+    <section className={styles.section} aria-label={t("child_runs_aria")}>
+      <h3 className={styles.sectionTitle}>
+        {t("child_runs_title")}
+        <span className={styles.count}>{runs.length}</span>
+      </h3>
+      <ul className={styles.rows}>
+        {runs.map((run) => (
+          <ChildRunRow key={run.id} run={run} now={now} />
+        ))}
+      </ul>
     </section>
   );
 }
