@@ -88,6 +88,7 @@ export function buildResetEffects(): ResetEffects {
     setTerminalFontSize: s.setTerminalFontSize,
     setToolDisplayMode: s.setToolDisplayMode,
     setExtendedToolCallOutput: s.setExtendedToolCallOutput,
+    setRichBlocksEnabled: s.setRichBlocksEnabled,
     setShowSidebarRunningCommands: s.setShowSidebarRunningCommands,
     setEditorGitGutterBase: s.setEditorGitGutterBase,
     setEditorMinimapEnabled: s.setEditorMinimapEnabled,

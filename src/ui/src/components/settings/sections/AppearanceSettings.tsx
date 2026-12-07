@@ -42,6 +42,8 @@ export function AppearanceSettings() {
   const setToolDisplayMode = useAppStore((s) => s.setToolDisplayMode);
   const extendedToolCallOutput = useAppStore((s) => s.extendedToolCallOutput);
   const setExtendedToolCallOutput = useAppStore((s) => s.setExtendedToolCallOutput);
+  const richBlocksEnabled = useAppStore((s) => s.richBlocksEnabled);
+  const setRichBlocksEnabled = useAppStore((s) => s.setRichBlocksEnabled);
 
   const isFollowSystem = themeMode === "system";
 
@@ -330,6 +332,18 @@ export function AppearanceSettings() {
     }
   };
 
+  const handleRichBlocksToggle = async () => {
+    const next = !richBlocksEnabled;
+    setRichBlocksEnabled(next);
+    try {
+      setError(null);
+      await setAppSetting("rich_blocks_enabled", next ? "true" : "false");
+    } catch (e) {
+      setRichBlocksEnabled(!next);
+      setError(String(e));
+    }
+  };
+
   const handleRunningCommandsToggle = async () => {
     const next = !showSidebarRunningCommands;
     setShowSidebarRunningCommands(next);
@@ -507,6 +521,24 @@ export function AppearanceSettings() {
           checked={extendedToolCallOutput}
           label={t("appearance_extended_tool_call_output")}
           onChange={() => void handleExtendedOutputToggle()}
+        />
+      </SettingRow>
+
+      <SettingRow
+        id="rich-blocks"
+        label={t("appearance_rich_blocks")}
+        description={t("appearance_rich_blocks_desc")}
+        modified={isKeyModified("rich_blocks_enabled", String(richBlocksEnabled))}
+        onReset={() => {
+          if (richBlocksEnabled !== defaultBool("rich_blocks_enabled")) {
+            void handleRichBlocksToggle();
+          }
+        }}
+      >
+        <SettingToggle
+          checked={richBlocksEnabled}
+          label={t("appearance_rich_blocks")}
+          onChange={() => void handleRichBlocksToggle()}
         />
       </SettingRow>
 
