@@ -454,6 +454,11 @@ mod tests {
                 &format!("exec codex app-server -c shell_environment_policy.set.Z='{SECRET}'"),
             ]),
             args(&[
+                "zsh",
+                "-lc",
+                &format!("codex -c shell_environment_policy.set.Z={SECRET}"),
+            ]),
+            args(&[
                 "nix",
                 "develop",
                 "--command",
