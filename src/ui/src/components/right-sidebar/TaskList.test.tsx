@@ -492,6 +492,7 @@ describe("AgentsPanel", () => {
       sort_order: 7,
       created_at: new Date(Date.now() - 20_000).toISOString(),
       agent_chat_session_id: "chat",
+      agent_task_id: "bg-1",
       task_status: "running",
       task_summary: null,
     };
