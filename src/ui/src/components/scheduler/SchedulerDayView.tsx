@@ -108,7 +108,10 @@ function Lane({
         type="button"
         className={`${styles.laneHead} ${selected ? styles.laneHeadSelected : ""}`}
         aria-expanded={selected}
-        onClick={() => onSelect(selected ? null : key)}
+        onClick={(e) => {
+          e.currentTarget.focus();
+          onSelect(selected ? null : key);
+        }}
       >
         {status === "running" ? (
           <AgentStatus state="running" />

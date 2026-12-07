@@ -81,6 +81,17 @@ export interface Band {
   truncated: boolean;
 }
 
+/**
+ * Which days a band covers. A truncated projection (the backend caps fires
+ * per task, which an every-minute loop reaches in about a day and a half)
+ * still fires after its last returned fire, so the band runs to the end of
+ * the range instead of looking like the loop stops.
+ */
+export function bandDays(band: Band): boolean[] {
+  const first = band.perDay.findIndex((c) => c > 0);
+  return band.perDay.map((count, i) => count > 0 || (band.truncated && first >= 0 && i > first));
+}
+
 export interface WeekLayout {
   days: Date[];
   /** Chips per day, time order, with overlap lanes. */

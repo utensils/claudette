@@ -1,6 +1,6 @@
 import { type KeyboardEvent, memo } from "react";
 import { AgentStatus, Icon } from "../ui";
-import { type PlacedItem, type WeekLayout, minuteOfDay, startOfDay } from "./calendarModel";
+import { type PlacedItem, type WeekLayout, bandDays, minuteOfDay, startOfDay } from "./calendarModel";
 import { type TaskContext, formatTime, formatWeekday, taskTitle } from "./calendarFormat";
 import { FireCard } from "./FireCard";
 import styles from "./SchedulerCalendar.module.css";
@@ -56,9 +56,6 @@ export const SchedulerWeekView = memo(function SchedulerWeekView({
     chips[next].focus();
   };
 
-  const bandFirst = (perDay: number[]) => perDay.findIndex((c) => c > 0);
-  const bandLast = (perDay: number[]) => perDay.length - 1 - [...perDay].reverse().findIndex((c) => c > 0);
-
   return (
     <div className={styles.week} role="region" aria-label={t("view_week")}>
       <div className={styles.weekHead}>
@@ -84,8 +81,9 @@ export const SchedulerWeekView = memo(function SchedulerWeekView({
             {layout.bands.map((band) => {
               const task = ctx.byId.get(band.taskId);
               if (!task) return null;
-              const first = bandFirst(band.perDay);
-              const last = bandLast(band.perDay);
+              const covered = bandDays(band);
+              const first = covered.indexOf(true);
+              const last = covered.lastIndexOf(true);
               const key = `band:${band.taskId}`;
               const selected = selectedKey === key;
               const perDay = band.perDay[first];
@@ -103,10 +101,13 @@ export const SchedulerWeekView = memo(function SchedulerWeekView({
                     style={{ width: "100%" }}
                     aria-label={`${taskTitle(task)}, ${meta}`}
                     aria-expanded={selected}
-                    onClick={() => onSelect(selected ? null : key)}
+                    onClick={(e) => {
+                      e.currentTarget.focus();
+                      onSelect(selected ? null : key);
+                    }}
                   >
-                    {band.perDay.map((count, i) =>
-                      count > 0 ? (
+                    {covered.map((on, i) =>
+                      on ? (
                         <span
                           key={i}
                           className={`${styles.bandSeg} ${i === first ? styles.bandFirst : ""} ${
@@ -249,7 +250,10 @@ function Chip({
       title={label}
       aria-label={label}
       aria-expanded={selected}
-      onClick={() => onSelect(selected ? null : item.key)}
+      onClick={(e) => {
+        e.currentTarget.focus();
+        onSelect(selected ? null : item.key);
+      }}
     >
       <span className={styles.chipName}>{taskTitle(task)}</span>
       {item.state === "ok" && (
