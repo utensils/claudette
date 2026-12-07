@@ -160,6 +160,7 @@ pub async fn rollback_to_checkpoint(
                 session_fast_mode: false,
                 session_disable_1m_context: false,
                 session_backend_hash: String::new(),
+                session_additional_dirs: Vec::new(),
                 pending_permissions: Default::default(),
                 running_background_tasks: Default::default(),
                 background_wake_active: false,

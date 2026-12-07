@@ -200,6 +200,44 @@ pub async fn dispatch(
             let chat_session_id = param_chat_session_id(&params);
             handle_stop_agent(state, &chat_session_id).await
         }
+        "list_session_additional_dirs" => {
+            let chat_session_id = param_chat_session_id(&params);
+            let db = open_db(state)?;
+            let dirs = claudette::session_dirs::list_session_dirs(&db, &chat_session_id)?;
+            serde_json::to_value(dirs).map_err(|e| e.to_string())
+        }
+        "add_session_additional_dir" => {
+            let chat_session_id = param_chat_session_id(&params);
+            let path = param_str(&params, "path");
+            let db = open_db(state)?;
+            let wt = worktree_path_for_session(&db, &chat_session_id);
+            let res = claudette::session_dirs::add_session_dir(
+                &db,
+                &chat_session_id,
+                &path,
+                wt.as_deref(),
+            )?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "remove_session_additional_dir" => {
+            let chat_session_id = param_chat_session_id(&params);
+            let path = param_str(&params, "path");
+            let db = open_db(state)?;
+            let wt = worktree_path_for_session(&db, &chat_session_id);
+            let res = claudette::session_dirs::remove_session_dir(
+                &db,
+                &chat_session_id,
+                &path,
+                wt.as_deref(),
+            )?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "clear_session_additional_dirs" => {
+            let chat_session_id = param_chat_session_id(&params);
+            let db = open_db(state)?;
+            let count = claudette::session_dirs::clear_session_dirs(&db, &chat_session_id)?;
+            serde_json::to_value(count).map_err(|e| e.to_string())
+        }
         "reset_agent_session" => {
             let chat_session_id = param_chat_session_id(&params);
             let mut agents = state.agents.write().await;
@@ -405,6 +443,16 @@ fn env_drift_requires_reset(
 
 /// Fingerprint of the spawn-time agent flags; a change forces a respawn.
 #[allow(clippy::too_many_arguments)]
+fn worktree_path_for_session(db: &Database, session_id: &str) -> Option<std::path::PathBuf> {
+    let chat_session = db.get_chat_session(session_id).ok().flatten()?;
+    let workspaces = db.list_workspaces().ok()?;
+    let ws = workspaces
+        .into_iter()
+        .find(|w| w.id == chat_session.workspace_id)?;
+    ws.worktree_path.map(std::path::PathBuf::from)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn spawn_signature(
     permission_level: &str,
     model: Option<&str>,
@@ -414,9 +462,10 @@ fn spawn_signature(
     effort: Option<&str>,
     chrome_enabled: Option<bool>,
     disable_1m_context: Option<bool>,
+    additional_dirs: &[String],
 ) -> String {
     format!(
-        "{permission_level}|{}|{}|{}|{}|{}|{}|{}",
+        "{permission_level}|{}|{}|{}|{}|{}|{}|{}|{}",
         model.unwrap_or(""),
         fast_mode.unwrap_or(false),
         thinking_enabled.unwrap_or(false),
@@ -424,6 +473,7 @@ fn spawn_signature(
         effort.unwrap_or(""),
         chrome_enabled.unwrap_or(false),
         disable_1m_context.unwrap_or(false),
+        additional_dirs.join("\x1f"),
     )
 }
 
@@ -818,6 +868,9 @@ async fn handle_send_chat_message(
         session.pending_message_queue.clear();
     }
 
+    let additional_dirs =
+        claudette::session_dirs::list_session_dirs(&db, &chat_session_id).unwrap_or_default();
+
     // The CLI's model, permission and mode flags are fixed at spawn. When
     // the client changes any of them (e.g. plan mode turning off after a
     // plan is approved), restart the process on the same conversation so
@@ -831,6 +884,7 @@ async fn handle_send_chat_message(
         effort.as_deref(),
         chrome_enabled,
         disable_1m_context,
+        &additional_dirs,
     );
     if session.persistent_session.is_some() && session.spawn_signature != spawn_signature {
         tracing::info!(
@@ -883,6 +937,7 @@ async fn handle_send_chat_message(
         backend_runtime: Default::default(),
         hook_bridge: None,
         extra_claude_flags,
+        additional_dirs,
     };
     if backend_id.as_deref().is_some_and(|id| id != "anthropic") {
         tracing::warn!(

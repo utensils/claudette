@@ -234,6 +234,14 @@ pub fn native_command_registry() -> Vec<SlashCommand> {
         argument_hint: Some("[<when>] [<prompt>]".to_string()),
         kind: Some(NativeKind::LocalAction),
     });
+    commands.push(SlashCommand {
+        name: "add-dir".to_string(),
+        description: "Add or manage extra directories in this session's context".to_string(),
+        source: "builtin".to_string(),
+        aliases: Vec::new(),
+        argument_hint: Some("[<path>|list|remove <path>|clear]".to_string()),
+        kind: Some(NativeKind::LocalAction),
+    });
     commands
 }
 

@@ -103,6 +103,11 @@ pub struct AgentSettings {
     /// optional_value)`; boolean flags carry `None`. Appended to argv on
     /// every turn after Claudette's own args.
     pub extra_claude_flags: Vec<(String, Option<String>)>,
+    /// Extra directories added to this session via `/add-dir` or `@add-dir`.
+    /// Passed as `--add-dir <dir>` on every Claude Code spawn (fresh or resumed)
+    /// and forwarded to other harnesses via their native mechanisms.
+    #[serde(default)]
+    pub additional_dirs: Vec<String>,
 }
 
 impl Default for AgentSettings {
@@ -120,6 +125,7 @@ impl Default for AgentSettings {
             backend_runtime: AgentBackendRuntime::default(),
             hook_bridge: None,
             extra_claude_flags: Vec::new(),
+            additional_dirs: Vec::new(),
         }
     }
 }

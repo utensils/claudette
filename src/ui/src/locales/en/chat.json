@@ -521,6 +521,28 @@
   "slash_status_thinking": "Thinking: {{value}}",
   "slash_status_chrome": "Chrome: {{value}}",
   "slash_status_effort": "Effort: {{value}}",
+  "slash_status_additional_dirs": "Additional directories: {{value}}",
+
+  "slash_add_dir_no_session": "/add-dir: no active session",
+  "slash_add_dir_added": "Added directory to session context: `{{path}}`",
+  "slash_add_dir_already": "Directory is already in session context: `{{path}}`",
+  "slash_add_dir_is_workspace": "Directory is already this workspace's root: `{{path}}`",
+  "slash_add_dir_removed": "Removed directory from session context: `{{path}}`",
+  "slash_add_dir_not_found": "/add-dir: directory not in session context: `{{path}}`",
+  "slash_add_dir_cleared_one": "Cleared {{count}} additional directory from session context.",
+  "slash_add_dir_cleared_other": "Cleared {{count}} additional directories from session context.",
+  "slash_add_dir_none_to_clear": "No additional directories to clear.",
+  "slash_add_dir_list_empty": "No additional directories in this session. Usage: `/add-dir <path>` (or `@add-dir <path>`), `/add-dir remove <path>`, `/add-dir clear`.",
+  "slash_add_dir_list_header": "Additional directories in this session:",
+  "slash_add_dir_usage": "Usage: `/add-dir <path>` (or `@add-dir <path>`), `/add-dir list`, `/add-dir remove <path>`, `/add-dir clear`.",
+  "slash_add_dir_picker_title": "Add directory to session context",
+
+  "add_directory": "Add directory…",
+  "add_directory_remote_unsupported": "Use /add-dir <path> on remote workspaces",
+  "mention_add_dir_desc": "Add directory to session context",
+  "mention_add_dir_badge": "action",
+  "session_dir_remove_aria": "Remove directory {{path}} from session context",
+  "session_dir_strip_label": "Additional directories in session context",
 
   "slash_compact_backend_not_ready": "/compact: backend not ready yet — try again in a moment.",
 

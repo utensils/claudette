@@ -14,6 +14,7 @@ Native commands ship with the app and always work. They split into two flavors:
 | Command | Effect |
 |---|---|
 | `/clear` | Clear the chat history (UI-only). |
+| `/add-dir` `[<path>\|list\|remove <path>\|clear]` | Add or manage extra directories in the active session's context (also works as `@add-dir`). With no arguments, opens a folder picker on local workspaces or lists attached directories. Applied across harnesses (`--add-dir` on Claude Code and Antigravity, `writableRoots` + developer context on Codex, and system context on generic ACP). |
 | `/compact` | Compact the conversation. Works on every harness. On Claude Code the CLI handles it natively; on Codex Native Claudette issues the `thread/compact/start` JSON-RPC. The timeline renders a compaction divider when the compaction completes. A failed compaction surfaces a notice instead of a divider. |
 | `/plan` | Toggle plan mode on for the next turn. |
 | `/model` `[<model>]` | Show the active workspace model, or set it inline (`/model opus`, `/model claude-3-5-sonnet`, ...). |

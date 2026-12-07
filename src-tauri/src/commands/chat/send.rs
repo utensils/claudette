@@ -1282,6 +1282,7 @@ pub async fn send_chat_message(
                 session_fast_mode: false,
                 session_disable_1m_context: false,
                 session_backend_hash: String::new(),
+                session_additional_dirs: Vec::new(),
                 pending_permissions: std::collections::HashMap::new(),
                 running_background_tasks: std::collections::HashSet::new(),
                 background_wake_active: false,
@@ -1315,6 +1316,7 @@ pub async fn send_chat_message(
             session_fast_mode: false,
             session_disable_1m_context: false,
             session_backend_hash: String::new(),
+            session_additional_dirs: Vec::new(),
             pending_permissions: std::collections::HashMap::new(),
             running_background_tasks: std::collections::HashSet::new(),
             background_wake_active: false,
@@ -1527,6 +1529,8 @@ pub async fn send_chat_message(
     };
 
     let team_agent_tabs_enabled = team_agent_session_tabs_enabled(&db);
+    let additional_dirs =
+        claudette::session_dirs::list_session_dirs(&db, &chat_session_id).unwrap_or_default();
 
     // Build agent settings from frontend params.
     let agent_settings = AgentSettings {
@@ -1542,6 +1546,7 @@ pub async fn send_chat_message(
         backend_runtime: backend_runtime.clone(),
         hook_bridge: None,
         extra_claude_flags,
+        additional_dirs,
     };
 
     // Tell the frontend toolbar what this turn is actually using so the input
@@ -1580,6 +1585,7 @@ pub async fn send_chat_message(
                 fast_mode: session.session_fast_mode,
                 disable_1m_context: session.session_disable_1m_context,
                 backend_hash: &session.session_backend_hash,
+                additional_dirs: &session.session_additional_dirs,
             },
             RequestedFlags {
                 plan_mode: agent_settings.plan_mode,
@@ -1587,6 +1593,7 @@ pub async fn send_chat_message(
                 fast_mode: agent_settings.fast_mode,
                 disable_1m_context: agent_settings.disable_1m_context,
                 backend_hash: &agent_settings.backend_runtime.hash,
+                additional_dirs: &agent_settings.additional_dirs,
             },
         )
     {
@@ -1607,6 +1614,7 @@ pub async fn send_chat_message(
                 fast_mode: session.session_fast_mode,
                 disable_1m_context: session.session_disable_1m_context,
                 backend_hash: &session.session_backend_hash,
+                additional_dirs: &session.session_additional_dirs,
             },
             RequestedFlags {
                 plan_mode: agent_settings.plan_mode,
@@ -1614,6 +1622,7 @@ pub async fn send_chat_message(
                 fast_mode: agent_settings.fast_mode,
                 disable_1m_context: agent_settings.disable_1m_context,
                 backend_hash: &agent_settings.backend_runtime.hash,
+                additional_dirs: &agent_settings.additional_dirs,
             },
         )
     {
@@ -1636,6 +1645,7 @@ pub async fn send_chat_message(
                 fast_mode: session.session_fast_mode,
                 disable_1m_context: session.session_disable_1m_context,
                 backend_hash: &session.session_backend_hash,
+                additional_dirs: &session.session_additional_dirs,
             },
             RequestedFlags {
                 plan_mode: agent_settings.plan_mode,
@@ -1643,6 +1653,7 @@ pub async fn send_chat_message(
                 fast_mode: agent_settings.fast_mode,
                 disable_1m_context: agent_settings.disable_1m_context,
                 backend_hash: &agent_settings.backend_runtime.hash,
+                additional_dirs: &agent_settings.additional_dirs,
             },
         )
     {
@@ -1656,6 +1667,7 @@ pub async fn send_chat_message(
             fast_mode_drifted = session.session_fast_mode != agent_settings.fast_mode,
             disable_1m_context_drifted = session.session_disable_1m_context != agent_settings.disable_1m_context,
             backend_hash_changed = session.session_backend_hash != agent_settings.backend_runtime.hash,
+            additional_dirs_changed = session.session_additional_dirs != agent_settings.additional_dirs,
             "session flags drifted — tearing down persistent session"
         );
         // Resolve any pending permission requests against the doomed process
@@ -1992,6 +2004,7 @@ pub async fn send_chat_message(
                             reasoning_effort: settings.effort.clone(),
                             resume_thread_id: is_resume.then(|| sid.clone()),
                             custom_instructions: instructions.clone(),
+                            additional_dirs: settings.additional_dirs.clone(),
                             mcp_config: settings.mcp_config.clone(),
                             workspace_env: Some(env.clone()),
                             resolved_env: Some(resolved.clone()),
@@ -2074,6 +2087,7 @@ pub async fn send_chat_message(
                             reasoning_effort: settings.effort.clone(),
                             resume_session_id: is_resume.then(|| sid.clone()),
                             custom_instructions: instructions.clone(),
+                            additional_dirs: settings.additional_dirs.clone(),
                             mcp_config: settings.mcp_config.clone(),
                             workspace_env: Some(env.clone()),
                             resolved_env: Some(resolved.clone()),
@@ -2112,6 +2126,7 @@ pub async fn send_chat_message(
                             reasoning_effort: settings.effort.clone(),
                             resume_session_id: is_resume.then(|| sid.clone()),
                             custom_instructions: instructions.clone(),
+                            additional_dirs: settings.additional_dirs.clone(),
                             mcp_config: settings.mcp_config.clone(),
                             workspace_env: Some(env.clone()),
                             resolved_env: Some(resolved.clone()),
@@ -2313,6 +2328,7 @@ pub async fn send_chat_message(
                 session.session_fast_mode = agent_settings.fast_mode;
                 session.session_disable_1m_context = agent_settings.disable_1m_context;
                 session.session_backend_hash = agent_settings.backend_runtime.hash.clone();
+                session.session_additional_dirs = agent_settings.additional_dirs.clone();
                 // Fresh process — any prior ExitPlanMode observation belongs
                 // to the dead session. Keep this in lockstep with the
                 // spawn-time flags above so the latch can't leak across
@@ -2473,6 +2489,7 @@ pub async fn send_chat_message(
         session.session_fast_mode = agent_settings.fast_mode;
         session.session_disable_1m_context = agent_settings.disable_1m_context;
         session.session_backend_hash = agent_settings.backend_runtime.hash.clone();
+        session.session_additional_dirs = agent_settings.additional_dirs.clone();
         // See the sibling reset above — fresh process, fresh latch.
         session.session_exited_plan = false;
         session.session_resolved_env = resolved_env.vars.clone();
@@ -3545,6 +3562,7 @@ mod tests {
             session_fast_mode: false,
             session_disable_1m_context: false,
             session_backend_hash: String::new(),
+            session_additional_dirs: Vec::new(),
             pending_permissions: Default::default(),
             running_background_tasks: Default::default(),
             background_task_output_paths: Default::default(),

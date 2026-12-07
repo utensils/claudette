@@ -16,6 +16,7 @@ import styles from "./AttachMenu.module.css";
 interface AttachMenuProps {
   repoId: string | undefined;
   onAttachFiles: () => void;
+  onAddDirectory?: () => void;
   onClose: () => void;
   isRemote: boolean;
 }
@@ -37,6 +38,7 @@ function dotColor(state: McpConnectionState | undefined): string {
 export function AttachMenu({
   repoId,
   onAttachFiles,
+  onAddDirectory,
   onClose,
   isRemote,
 }: AttachMenuProps) {
@@ -145,6 +147,22 @@ export function AttachMenu({
               <Icon name="attach" size={14} />
             </span>
             {t("add_files")}
+          </button>
+        )}
+        {browseAvailable && onAddDirectory && (
+          <button
+            type="button"
+            className={styles.menuItem}
+            onClick={onAddDirectory}
+            disabled={isRemote}
+            title={
+              isRemote ? t("add_directory_remote_unsupported") : undefined
+            }
+          >
+            <span className={styles.menuIcon}>
+              <Icon name="folder-new" size={14} />
+            </span>
+            {t("add_directory")}
           </button>
         )}
         {!browseAvailable && (

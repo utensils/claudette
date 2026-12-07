@@ -65,6 +65,10 @@ import {
   type SchedulingSlice,
 } from "./slices/schedulingSlice";
 import {
+  createSessionDirsSlice,
+  type SessionDirsSlice,
+} from "./slices/sessionDirsSlice";
+import {
   createSettingsSlice,
   type SettingsSlice,
 } from "./slices/settingsSlice";
@@ -125,6 +129,7 @@ export type AppState = RepositoriesSlice &
   PinnedPromptsSlice &
   PendingChatPromptsSlice &
   SchedulingSlice &
+  SessionDirsSlice &
   SettingsSlice &
   RemoteSlice &
   SystemSlice &
@@ -153,6 +158,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createPinnedPromptsSlice(...a),
   ...createPendingChatPromptsSlice(...a),
   ...createSchedulingSlice(...a),
+  ...createSessionDirsSlice(...a),
   ...createSettingsSlice(...a),
   ...createRemoteSlice(...a),
   ...createSystemSlice(...a),

@@ -348,6 +348,7 @@ async fn store_deferred_enable_status(
                 session_fast_mode: false,
                 session_disable_1m_context: false,
                 session_backend_hash: String::new(),
+                session_additional_dirs: Vec::new(),
                 pending_permissions: std::collections::HashMap::new(),
                 running_background_tasks: std::collections::HashSet::new(),
                 background_wake_active: false,
@@ -530,34 +531,39 @@ async fn ensure_persistent_session_for_remote_control(
             backend_runtime.harness,
         ));
     }
-    let extra_claude_flags = {
+    let (extra_claude_flags, additional_dirs) = {
         let db = Database::open(db_path).map_err(|e| e.to_string())?;
-        let guard = state.claude_flag_defs.read().await;
-        match &*guard {
-            crate::state::ClaudeFlagDiscovery::Ok(defs) => {
-                match claudette::claude_flags_store::resolve_for_repo(
-                    &db,
-                    defs,
-                    Some(workspace.repository_id.as_str()),
-                ) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        tracing::warn!(
-                            target: "claudette::remote",
-                            repo_id = %workspace.repository_id,
-                            error = %e,
-                            "failed to resolve claude flags"
-                        );
-                        Vec::new()
+        let extra = {
+            let guard = state.claude_flag_defs.read().await;
+            match &*guard {
+                crate::state::ClaudeFlagDiscovery::Ok(defs) => {
+                    match claudette::claude_flags_store::resolve_for_repo(
+                        &db,
+                        defs,
+                        Some(workspace.repository_id.as_str()),
+                    ) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            tracing::warn!(
+                                target: "claudette::remote",
+                                repo_id = %workspace.repository_id,
+                                error = %e,
+                                "failed to resolve claude flags"
+                            );
+                            Vec::new()
+                        }
                     }
                 }
+                crate::state::ClaudeFlagDiscovery::Err(msg) => {
+                    tracing::warn!(target: "claudette::remote", error = %msg, "claude flag discovery failed");
+                    Vec::new()
+                }
+                crate::state::ClaudeFlagDiscovery::Loading => Vec::new(),
             }
-            crate::state::ClaudeFlagDiscovery::Err(msg) => {
-                tracing::warn!(target: "claudette::remote", error = %msg, "claude flag discovery failed");
-                Vec::new()
-            }
-            crate::state::ClaudeFlagDiscovery::Loading => Vec::new(),
-        }
+        };
+        let dirs =
+            claudette::session_dirs::list_session_dirs(&db, &chat_session_id).unwrap_or_default();
+        (extra, dirs)
     };
     let mut agent_settings = AgentSettings {
         model: resolved_model,
@@ -572,6 +578,7 @@ async fn ensure_persistent_session_for_remote_control(
         backend_runtime,
         hook_bridge: None,
         extra_claude_flags,
+        additional_dirs,
     };
     // Inject the Claudette MCP server unconditionally — it carries the
     // always-on scheduling tools (ScheduleWakeup / Cron*) and `Monitor`.
@@ -643,6 +650,7 @@ async fn ensure_persistent_session_for_remote_control(
                 session_fast_mode: false,
                 session_disable_1m_context: false,
                 session_backend_hash: String::new(),
+                session_additional_dirs: Vec::new(),
                 pending_permissions: std::collections::HashMap::new(),
                 running_background_tasks: std::collections::HashSet::new(),
                 background_wake_active: false,
@@ -672,6 +680,7 @@ async fn ensure_persistent_session_for_remote_control(
         session.session_fast_mode = agent_settings.fast_mode;
         session.session_disable_1m_context = agent_settings.disable_1m_context;
         session.session_backend_hash = agent_settings.backend_runtime.hash.clone();
+        session.session_additional_dirs = agent_settings.additional_dirs.clone();
         session.session_exited_plan = false;
         session.session_resolved_env = resolved_env.vars.clone();
         session.session_resolved_env_signature = resolved_env.source_signature();

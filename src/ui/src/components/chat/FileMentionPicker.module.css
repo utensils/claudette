@@ -55,6 +55,16 @@
   font-weight: 600;
 }
 
+.actionDesc {
+  margin-left: 8px;
+  color: var(--text-dim);
+  font-family: var(--font-sans, sans-serif);
+  font-size: var(--type-caption-size);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .dirBadge {
   margin-left: auto;
   padding-left: 8px;

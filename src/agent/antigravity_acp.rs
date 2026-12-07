@@ -42,6 +42,7 @@ pub struct AntigravityAcpOptions {
     pub reasoning_effort: Option<String>,
     pub resume_session_id: Option<String>,
     pub custom_instructions: Option<String>,
+    pub additional_dirs: Vec<String>,
     pub mcp_config: Option<String>,
     pub workspace_env: Option<crate::env::WorkspaceEnv>,
     pub resolved_env: Option<crate::env_provider::ResolvedEnv>,
@@ -61,6 +62,7 @@ impl Default for AntigravityAcpOptions {
             reasoning_effort: None,
             resume_session_id: None,
             custom_instructions: None,
+            additional_dirs: Vec::new(),
             mcp_config: None,
             workspace_env: None,
             resolved_env: None,
@@ -84,6 +86,7 @@ impl From<AntigravityAcpOptions> for AcpSessionOptions {
             reasoning_effort: opts.reasoning_effort,
             resume_session_id: opts.resume_session_id,
             custom_instructions: opts.custom_instructions,
+            additional_dirs: opts.additional_dirs,
             mcp_config: opts.mcp_config,
             workspace_env: opts.workspace_env,
             resolved_env: opts.resolved_env,
@@ -171,6 +174,25 @@ pub fn antigravity_acp_args(
     } else {
         vec!["acp"]
     }
+}
+
+pub fn antigravity_acp_args_with_dirs(
+    permission_level: AntigravityPermissionLevel,
+    plan_mode: bool,
+    probe_mode: bool,
+    additional_dirs: &[String],
+) -> Vec<String> {
+    let mut args: Vec<String> = antigravity_acp_args(permission_level, plan_mode, probe_mode)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    if !probe_mode {
+        for dir in additional_dirs {
+            args.push("--add-dir".to_string());
+            args.push(dir.clone());
+        }
+    }
+    args
 }
 
 /// Apply Antigravity subprocess environment hygiene:
@@ -698,6 +720,26 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
         );
         assert_eq!(
             antigravity_acp_args(AntigravityPermissionLevel::Standard, false, false),
+            vec!["acp"]
+        );
+    }
+
+    #[test]
+    fn antigravity_acp_args_with_dirs_appends_add_dir_except_in_probe() {
+        let dirs = vec!["/extra/a".to_string(), "/extra/b".to_string()];
+        assert_eq!(
+            antigravity_acp_args_with_dirs(AntigravityPermissionLevel::Full, false, false, &dirs),
+            vec![
+                "acp",
+                "--dangerously-skip-permissions",
+                "--add-dir",
+                "/extra/a",
+                "--add-dir",
+                "/extra/b",
+            ]
+        );
+        assert_eq!(
+            antigravity_acp_args_with_dirs(AntigravityPermissionLevel::Full, false, true, &dirs),
             vec!["acp"]
         );
     }

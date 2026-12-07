@@ -78,6 +78,10 @@ const METHODS: &[&str] = &[
     "delete_workspaces_bulk",
     "send_chat_message",
     "steer_queued_chat_message",
+    "list_session_additional_dirs",
+    "add_session_additional_dir",
+    "remove_session_additional_dir",
+    "clear_session_additional_dirs",
     "stop_agent",
     "reset_agent_session",
     "clear_attention",
@@ -449,6 +453,39 @@ pub(crate) async fn dispatch_method(
         "delete_workspaces_bulk" => handle_delete_workspaces_bulk(app, params).await,
         "send_chat_message" => handle_send_chat_message(app, params).await,
         "steer_queued_chat_message" => handle_steer_queued_chat_message(app, params).await,
+        "list_session_additional_dirs" => {
+            let sid = param_chat_session_id(params)?;
+            with_db(app, |db| {
+                let dirs = claudette::session_dirs::list_session_dirs(db, &sid)?;
+                serde_json::to_value(dirs).map_err(|e| e.to_string())
+            })
+        }
+        "add_session_additional_dir" => {
+            let sid = param_chat_session_id(params)?;
+            let path = string_param(params, "path")?;
+            with_db(app, |db| {
+                let wt = crate::commands::session_dirs::worktree_path_for_session(db, &sid);
+                let res = claudette::session_dirs::add_session_dir(db, &sid, &path, wt.as_deref())?;
+                serde_json::to_value(res).map_err(|e| e.to_string())
+            })
+        }
+        "remove_session_additional_dir" => {
+            let sid = param_chat_session_id(params)?;
+            let path = string_param(params, "path")?;
+            with_db(app, |db| {
+                let wt = crate::commands::session_dirs::worktree_path_for_session(db, &sid);
+                let res =
+                    claudette::session_dirs::remove_session_dir(db, &sid, &path, wt.as_deref())?;
+                serde_json::to_value(res).map_err(|e| e.to_string())
+            })
+        }
+        "clear_session_additional_dirs" => {
+            let sid = param_chat_session_id(params)?;
+            with_db(app, |db| {
+                let count = claudette::session_dirs::clear_session_dirs(db, &sid)?;
+                serde_json::to_value(count).map_err(|e| e.to_string())
+            })
+        }
         "stop_agent" => handle_stop_agent(app, params).await,
         "reset_agent_session" => handle_reset_agent_session(app, params).await,
         "clear_attention" => handle_clear_attention(app, params).await,
@@ -1658,6 +1695,7 @@ mod tests {
             session_fast_mode: false,
             session_disable_1m_context: false,
             session_backend_hash: String::new(),
+            session_additional_dirs: Vec::new(),
             pending_permissions: HashMap::new(),
             running_background_tasks: Default::default(),
             background_wake_active: false,
