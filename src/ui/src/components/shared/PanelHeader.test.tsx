@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../stores/useAppStore";
 import { PanelHeader } from "./PanelHeader";
+import { SIDEBAR_TOGGLE_IN_TITLE_BAR } from "./PanelToggles";
 import styles from "./PanelHeader.module.css";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
@@ -99,5 +100,28 @@ describe("PanelHeader", () => {
     const header = container.querySelector(`.${styles.header}`);
 
     expect(header?.classList.contains(styles.noSidebar)).toBe(true);
+  });
+
+  it("leads with the sidebar toggle, outside the drag-starting left slot, off macOS", async () => {
+    // happy-dom does not report a Mac platform, so this is the
+    // Windows/Linux layout; on macOS the toggle is TitleBarSidebarToggle.
+    expect(SIDEBAR_TOGGLE_IN_TITLE_BAR).toBe(false);
+    const container = await renderPanelHeader();
+    const header = container.querySelector(`.${styles.header}`);
+    const first = header?.firstElementChild;
+
+    expect(first?.tagName).toBe("BUTTON");
+    expect(first?.getAttribute("aria-pressed")).toBe("true");
+    expect(header?.querySelector(`.${styles.headerLeft} button`)).toBeNull();
+  });
+
+  it("reserves the unzoomed traffic lights and title-bar toggle on macOS when the sidebar is hidden", () => {
+    const css = readFileSync(resolve(__dirname, "PanelHeader.module.css"), "utf8");
+    const toggleCss = readFileSync(resolve(__dirname, "PanelToggles.module.css"), "utf8");
+
+    expect(css).toMatch(
+      /\[data-platform="mac"\] \.noSidebar\s*\{[^}]*padding-left:\s*calc\(\s*var\(--title-bar-toggle-left\) \/ var\(--ui-zoom\) \+ var\(--title-bar-toggle-size\)/s,
+    );
+    expect(toggleCss).toMatch(/\.titleBar\s*\{[^}]*left:\s*calc\(var\(--title-bar-toggle-left\) \/ var\(--ui-zoom\)\)/s);
   });
 });

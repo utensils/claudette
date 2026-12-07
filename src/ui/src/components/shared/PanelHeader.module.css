@@ -6,7 +6,7 @@
 .header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 12px;
   padding: 10px 20px;
   /* Pin to the shared layout header height so the right-sidebar's tab bar
    * (which uses the same var) lines up with this header's bottom border.
@@ -17,6 +17,9 @@
   border-bottom: 1px solid var(--divider);
   box-shadow: var(--shadow-sm);
   flex-shrink: 0;
+  /* Follow the sidebar's own width animation so the title slides clear of
+     the traffic lights instead of snapping. */
+  transition: padding-left var(--transition-slow);
 }
 
 .headerLeft {
@@ -39,6 +42,7 @@
 }
 
 .headerRight {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -51,8 +55,19 @@
   app-region: no-drag;
 }
 
+/* Sidebar hidden on macOS: clear the traffic lights and the title-bar
+   sidebar toggle pinned after them (PanelToggles.module.css `.titleBar`),
+   plus the header's usual gap. */
 [data-platform="mac"] .noSidebar {
-  padding-left: 80px;
+  padding-left: calc(
+    var(--title-bar-toggle-left) / var(--ui-zoom) + var(--title-bar-toggle-size) + 16px
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .header {
+    transition: none;
+  }
 }
 
 :where([data-platform="mac"]) .header {

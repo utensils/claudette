@@ -153,6 +153,9 @@ export function applyUserFonts(
   // Base size is 13px, so zoom = size/13.
   const zoomLevel = uiFontSize / 13;
   root.style.setProperty("zoom", String(zoomLevel));
+  // Lets CSS convert to unzoomed screen points for geometry that has to
+  // line up with native chrome (the macOS traffic lights).
+  root.style.setProperty("--ui-zoom", String(zoomLevel));
 }
 
 /**

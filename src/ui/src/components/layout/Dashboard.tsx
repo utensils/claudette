@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { RepoIcon } from "../shared/RepoIcon";
 import { PanelHeader } from "../shared/PanelHeader";
-import { PanelToggles } from "../shared/PanelToggles";
+import { RightSidebarToggle } from "../shared/PanelToggles";
 import { BoundedScrollPane } from "../shared/BoundedScrollPane";
 import { StatsStrip, AnalyticsSection } from "../metrics";
 import { WelcomeEmptyState } from "./WelcomeEmptyState";
@@ -273,7 +273,7 @@ export function Dashboard() {
               <span className={styles.headerPath}>{scopedRepo.path}</span>
             </span>
           }
-          right={<PanelToggles />}
+          right={<RightSidebarToggle />}
         />
         <BoundedScrollPane className={styles.scrollBody}>
           <WelcomeEmptyState
@@ -390,7 +390,7 @@ export function Dashboard() {
       <div className={styles.dashboard}>
         <PanelHeader
           left={null}
-          right={<PanelToggles />}
+          right={<RightSidebarToggle />}
         />
         <BoundedScrollPane className={styles.scrollBody}>
           <div className={viewStyles.body}>
@@ -418,7 +418,7 @@ export function Dashboard() {
           the title is DashboardHeader's h1, so the left side is empty. */}
       <PanelHeader
         left={null}
-        right={<PanelToggles />}
+        right={<RightSidebarToggle />}
       />
       <BoundedScrollPane className={styles.scrollBody}>
         <div className={viewStyles.body}>

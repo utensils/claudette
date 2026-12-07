@@ -370,6 +370,19 @@
    * borders form a continuous horizontal divider across the layout.
    */
   --workspace-header-h: 54px;
+  /* UI scale applied as `zoom` on <html> (utils/theme.ts applyUserFonts,
+   * UI font size / 13). Native chrome such as the macOS traffic lights does
+   * not scale, so geometry that must line up with it divides by this. */
+  --ui-zoom: 1;
+  /* macOS title-bar sidebar toggle, pinned just right of the traffic
+   * lights. tauri.conf.json `trafficLightPosition` (x 16 / y 28) centres
+   * the lights on the panel header's middle at the default UI size, and the
+   * toggle sits on that same line, level with the right sidebar toggle.
+   * The green light ends near 76pt; `left` is in unzoomed screen points
+   * because the native lights don't scale with the UI. The panel header's
+   * no-sidebar padding is derived from these. */
+  --title-bar-toggle-left: 86px;
+  --title-bar-toggle-size: 26px;
   /* Second-row height: chat session tab strip and the right-sidebar tab
    * strip when it's pushed under a PR banner. Keeping these matched lets
    * the right side's "PR banner + tabs" stack land its second border

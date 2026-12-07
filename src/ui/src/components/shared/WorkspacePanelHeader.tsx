@@ -6,7 +6,7 @@ import {
   formatWorkspaceTotals,
   useWorkspaceUsageTotals,
 } from "../chat/workspaceUsageTotals";
-import { PanelToggles } from "./PanelToggles";
+import { RightSidebarToggle } from "./PanelToggles";
 import { PanelHeader } from "./PanelHeader";
 import styles from "./WorkspacePanelHeader.module.css";
 import { Icon } from "../ui";
@@ -106,7 +106,7 @@ export function WorkspacePanelHeader() {
             </span>
           )}
           <WorkspaceActions worktreePath={ws?.worktree_path ?? null} />
-          <PanelToggles />
+          <RightSidebarToggle />
         </>
       }
     />

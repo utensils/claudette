@@ -9,14 +9,13 @@
   pointer-events: none;
 }
 
-/* macOS draws an overlay title bar (`titleBarStyle: "Overlay"`) — the
-   top ~38px strip is an OS-owned drag region. Push the toast stack
-   below it so toasts never overlap the drag region (which would steal
-   window-drag from those pixels) and keep the same 16px breathing room
-   the non-mac platforms get from the window edge. 38px matches the
-   title-bar clearance hardcoded elsewhere (sidebar/settings headers). */
+/* macOS draws an overlay title bar (`titleBarStyle: "Overlay"`) whose
+   traffic lights sit on the panel header's row. Push the toast stack
+   below that row so toasts never overlap the drag region (which would
+   steal window-drag from those pixels) and keep the same 16px breathing
+   room the non-mac platforms get from the window edge. */
 [data-platform="mac"] .container {
-  top: 54px;
+  top: calc(var(--workspace-header-h) + 16px);
 }
 
 .toast {

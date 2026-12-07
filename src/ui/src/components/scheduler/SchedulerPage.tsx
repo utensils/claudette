@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { PanelHeader } from "../shared/PanelHeader";
-import { PanelToggles } from "../shared/PanelToggles";
+import { RightSidebarToggle } from "../shared/PanelToggles";
 import { BoundedScrollPane } from "../shared/BoundedScrollPane";
 import type { ChatSession } from "../../types/chat";
 import {
@@ -365,7 +365,7 @@ export function SchedulerPage() {
     <div className={styles.page}>
       <PanelHeader
         left={<span className={styles.title}>{t("title")}</span>}
-        right={<PanelToggles />}
+        right={<RightSidebarToggle />}
       />
       <BoundedScrollPane className={styles.body}>
         <div className={styles.summary}>
