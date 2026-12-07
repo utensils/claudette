@@ -6,10 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
-import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -17,22 +14,17 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { listen } from "@tauri-apps/api/event";
-import { ask } from "@tauri-apps/plugin-dialog";
 import {
   writeText as clipboardWriteText,
   readText as clipboardReadText,
 } from "@tauri-apps/plugin-clipboard-manager";
 import { useAppStore } from "../../stores/useAppStore";
 import { getTerminalTheme } from "../../utils/theme";
-import { isWorkspaceEnvironmentPreparing } from "../../utils/workspaceEnvironment";
-import { getHotkeyLabel, tooltipAttributes } from "../../hotkeys/display";
+import { getHotkeyLabel } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import {
   createTerminalTab,
-  deleteTerminalTab,
-  ensureClaudetteTerminalTab,
   listTerminalTabs,
-  updateTerminalTabOrder,
   openUrl,
   spawnPty,
   writePty,
@@ -40,10 +32,17 @@ import {
   closePty,
   startAgentTaskTail,
   stopAgentTaskTail,
-  stopAgentBackgroundTask,
 } from "../../services/tauri";
+import { selectTerminalViewActive } from "../../stores/slices/terminalSlice";
+import { stripTerminalTabs } from "./terminalStripTabs";
 import {
-  cycleTabId,
+  closeStripTerminalTab,
+  openNewTerminalTab,
+  terminalFocusGuard,
+  toggleTerminalView,
+  waitForWorkspaceEnvironment,
+} from "./terminalTabActions";
+import {
   shouldStopTerminalEventPropagation,
   terminalKeyAction,
   type TerminalKeyAction,
@@ -74,11 +73,6 @@ import {
   type PtySizeSnapshot,
 } from "./terminalPtyResize";
 import {
-  reorderTerminalTabs,
-  tabDropPlacement,
-  type TabDropPlacement,
-} from "./terminalPanelLogic";
-import {
   bufferEarlyPtyOutput,
   flushEarlyPtyOutput,
   type EarlyPtyOutputBuffer,
@@ -88,10 +82,8 @@ import {
   AttachmentContextMenu,
   type AttachmentContextMenuItem,
 } from "../chat/AttachmentContextMenu";
-import { viewportToFixed } from "../../utils/zoom";
 import { adjustTerminalFontSize } from "../../utils/fontSettings";
 import { reclaimScrollLines } from "./terminalReclaim";
-import { useTerminalEnvAutoOpen } from "./useTerminalEnvAutoOpen";
 import "@xterm/xterm/css/xterm.css";
 import styles from "./TerminalPanel.module.css";
 
@@ -103,48 +95,11 @@ interface AgentTaskOutputPayload {
 
 const terminalInputEncoder = new TextEncoder();
 const terminalContextMenuOptions = { capture: true };
-type AppStoreState = ReturnType<typeof useAppStore.getState>;
 
 function encodeTerminalCommand(command: string): number[] {
   const normalized = command.replace(/\r?\n/g, "\r");
   const withReturn = normalized.endsWith("\r") ? normalized : `${normalized}\r`;
   return Array.from(terminalInputEncoder.encode(withReturn));
-}
-
-/**
- * Block until the selected workspace's env-provider layer reaches a
- * terminal state (ready/error). Time-bounded by `TERMINAL_ENV_WAIT_MS`
- * — bumped from the previous 30s ceiling because the runtime's per-
- * plugin timeout now defaults to 120s and a cold Nix flake can run
- * even longer when configured to do so via the per-repo override.
- *
- * The actual visibility of the wait is owned by `TerminalEnvOverlay`,
- * which subscribes to the same store entry and renders a banner with
- * the current plugin name + elapsed seconds. This function still
- * blocks the tab/command dispatch logic so we don't accidentally
- * spawn a PTY (or feed a queued command) into a child that would
- * inherit a stale or partial env.
- */
-const TERMINAL_ENV_WAIT_MS = 5 * 60 * 1000;
-async function waitForWorkspaceEnvironment(workspaceId: string) {
-  const deadline = Date.now() + TERMINAL_ENV_WAIT_MS;
-  while (Date.now() < deadline) {
-    if (!workspaceEnvironmentPending(useAppStore.getState(), workspaceId)) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
-
-// Re-export under the existing in-file name so the rest of TerminalPanel
-// keeps working without churn. The actual gate logic and rationale live
-// in `utils/workspaceEnvironment.ts`, which `ChatPanel` shares — both
-// surfaces must gate identically.
-function workspaceEnvironmentPending(
-  state: AppStoreState,
-  workspaceId: string,
-): boolean {
-  return isWorkspaceEnvironmentPreparing(state, workspaceId);
 }
 
 // Per-leaf xterm + PTY handle. The container is a detached <div> that we
@@ -395,11 +350,6 @@ function forwardPtyResize(
 export const TerminalPanel = memo(function TerminalPanel() {
   const { t } = useTranslation();
   const selectedWorkspaceId = useAppStore((s) => s.selectedWorkspaceId);
-  const workspaceEnvironmentPreparing = useAppStore((s) =>
-    s.selectedWorkspaceId
-      ? workspaceEnvironmentPending(s, s.selectedWorkspaceId)
-      : false,
-  );
   const workspaces = useAppStore((s) => s.workspaces);
   const terminalTabs = useAppStore((s) => s.terminalTabs);
   const pendingTerminalCommands = useAppStore((s) => s.pendingTerminalCommands);
@@ -409,15 +359,12 @@ export const TerminalPanel = memo(function TerminalPanel() {
   const setTerminalTabs = useAppStore((s) => s.setTerminalTabs);
   const addTerminalTab = useAppStore((s) => s.addTerminalTab);
   const completeTerminalCommand = useAppStore((s) => s.completeTerminalCommand);
-  const removeTerminalTab = useAppStore((s) => s.removeTerminalTab);
   const setActiveTerminalTab = useAppStore((s) => s.setActiveTerminalTab);
-  const toggleTerminalPanel = useAppStore((s) => s.toggleTerminalPanel);
-  const setTerminalPanelVisible = useAppStore(
-    (s) => s.setTerminalPanelVisible,
-  );
-  const terminalPanelVisible = useAppStore((s) => s.terminalPanelVisible);
-  const terminalPanelUserDismissed = useAppStore(
-    (s) => s.terminalPanelUserDismissed,
+  // "Visible" now means the selected workspace's terminal view is the main
+  // pane (a terminal tab is selected in the workspace tab strip).
+  const terminalPanelVisible = useAppStore(selectTerminalViewActive);
+  const revealedTerminalTabIds = useAppStore((s) =>
+    s.selectedWorkspaceId ? s.revealedTerminalTabIds[s.selectedWorkspaceId] : undefined,
   );
   const claudetteTerminalEnabled = useAppStore(
     (s) => s.claudetteTerminalEnabled,
@@ -434,11 +381,6 @@ export const TerminalPanel = memo(function TerminalPanel() {
   const detachPanePty = useAppStore((s) => s.detachPanePty);
   const setPaneSpawnError = useAppStore((s) => s.setPaneSpawnError);
   const terminalFontSize = useAppStore((s) => s.terminalFontSize);
-  const selectedSessionId = useAppStore((s) =>
-    s.selectedWorkspaceId
-      ? (s.selectedSessionIdByWorkspaceId[s.selectedWorkspaceId] ?? null)
-      : null,
-  );
   const hotkeyIsMac = isMacHotkeyPlatform();
   const fontFamilyMono = useAppStore((s) => s.fontFamilyMono);
   const currentThemeId = useAppStore((s) => s.currentThemeId);
@@ -449,42 +391,6 @@ export const TerminalPanel = memo(function TerminalPanel() {
     tabId: number;
     leafId?: string;
     hasSelection?: boolean;
-  } | null>(null);
-  // Pointer-event-based tab drag — native HTML5 DnD does not deliver
-  // dragover/drop events under the html `zoom` we apply for UI font scaling
-  // (WebKit-on-macOS quirk), so we hand-roll the drag with pointer events
-  // which work correctly under zoom.
-  const tabDragRef = useRef<{
-    tabId: number;
-    startX: number;
-    startY: number;
-    pointerId: number;
-    active: boolean;
-    offsetX: number;
-    offsetY: number;
-    width: number;
-    height: number;
-    title: string;
-  } | null>(null);
-  const tabDragJustEndedRef = useRef(false);
-  const [draggingTabId, setDraggingTabId] = useState<number | null>(null);
-  const [tabDropTarget, setTabDropTarget] = useState<{
-    tabId: number;
-    placement: TabDropPlacement;
-  } | null>(null);
-  // Cursor position + dragged-tab geometry, captured at drag start so the
-  // floating ghost can mimic the source tab's size and offset relative to
-  // the click point. Coords are event clientX/Y (visual pixels under html
-  // zoom) — the ghost uses viewportToFixed to convert into layout pixels
-  // for `position: fixed`.
-  const [dragGhost, setDragGhost] = useState<{
-    cursorX: number;
-    cursorY: number;
-    offsetX: number;
-    offsetY: number;
-    width: number;
-    height: number;
-    title: string;
   } | null>(null);
   // Per-panel search bar visibility + query. State is panel-local rather than
   // panel-per-pane: the bar lives at the top of the visible pane, so there
@@ -506,10 +412,15 @@ export const TerminalPanel = memo(function TerminalPanel() {
   // this gate, an agent finishing (which updates workspaces) would yank
   // focus out of the chat composer into the terminal.
   const lastFocusKeyRef = useRef<string | null>(null);
-  const terminalTabsRef = useRef(terminalTabs);
-  useEffect(() => {
-    terminalTabsRef.current = terminalTabs;
-  }, [terminalTabs]);
+  // Tab ids whose shells have been started this session. Tabs now load as
+  // soon as a workspace is selected (the strip lists them), so a tab only
+  // gets its xterm and PTY once it is first shown, or a queued command
+  // targets it. Selecting a workspace never spawns shells (or a `nix
+  // develop`) for terminals nobody opened.
+  const [shownTabIds, setShownTabIds] = useState<ReadonlySet<number>>(() => new Set());
+  const markTabShown = useCallback((tabId: number) => {
+    setShownTabIds((prev) => (prev.has(tabId) ? prev : new Set(prev).add(tabId)));
+  }, []);
   const dispatchingTerminalCommandRef = useRef(false);
   const [terminalCommandDrainTick, setTerminalCommandDrainTick] = useState(0);
   const selectedWorkspaceIdRef = useRef(selectedWorkspaceId);
@@ -521,51 +432,33 @@ export const TerminalPanel = memo(function TerminalPanel() {
     activeTerminalTabIdRef.current = activeTerminalTabId;
   }, [activeTerminalTabId]);
 
+  // The selected workspace's tabs as its tab strip shows them. A hidden
+  // Claudette terminal gets no pane tree, so no xterm or tail runs for it
+  // until it is revealed.
   const tabs = useMemo(
     () =>
       selectedWorkspaceId
-        ? (terminalTabs[selectedWorkspaceId] ?? []).filter(
-            (tab) => claudetteTerminalEnabled || tab.kind !== "agent_task",
+        ? stripTerminalTabs(
+            terminalTabs[selectedWorkspaceId],
+            revealedTerminalTabIds,
+            claudetteTerminalEnabled,
           )
         : [],
-    [claudetteTerminalEnabled, selectedWorkspaceId, terminalTabs],
+    [claudetteTerminalEnabled, revealedTerminalTabIds, selectedWorkspaceId, terminalTabs],
   );
 
   const handleCreateTab = useCallback(async () => {
     const wsId = selectedWorkspaceIdRef.current;
     if (!wsId) return;
-    if (workspaceEnvironmentPending(useAppStore.getState(), wsId)) return;
-    try {
-      const tab = await createTerminalTab(wsId);
-      addTerminalTab(wsId, tab);
-    } catch (err) {
-      console.error("Failed to create terminal tab:", err);
-    }
-  }, [addTerminalTab]);
-
-  const cycleActiveTab = useCallback(
-    (offset: 1 | -1) => {
-      const wsId = selectedWorkspaceIdRef.current;
-      if (!wsId) return;
-      const wsTabs = terminalTabsRef.current[wsId] ?? [];
-      const tabIds = wsTabs.map((t) => t.id);
-      const nextId = cycleTabId(tabIds, activeTerminalTabIdRef.current, offset);
-      if (nextId !== null) setActiveTerminalTab(wsId, nextId);
-    },
-    [setActiveTerminalTab],
-  );
+    await openNewTerminalTab(wsId);
+  }, []);
 
   const handleCloseTab = useCallback(
     async (tabId: number) => {
       if (!selectedWorkspaceId) return;
-      try {
-        await deleteTerminalTab(tabId);
-        removeTerminalTab(selectedWorkspaceId, tabId);
-      } catch (err) {
-        console.error("Failed to close terminal tab:", err);
-      }
+      await closeStripTerminalTab(selectedWorkspaceId, tabId);
     },
-    [selectedWorkspaceId, removeTerminalTab],
+    [selectedWorkspaceId],
   );
 
   const dispatchTerminalCommand = useCallback(
@@ -590,6 +483,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
       }
 
       ensurePaneTree(target.id);
+      markTabShown(target.id);
 
       for (let attempt = 0; attempt < 80; attempt += 1) {
         const state = useAppStore.getState();
@@ -618,6 +512,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
       addTerminalTab,
       completeTerminalCommand,
       ensurePaneTree,
+      markTabShown,
       setActiveTerminalTab,
       setTerminalTabs,
     ],
@@ -656,199 +551,57 @@ export const TerminalPanel = memo(function TerminalPanel() {
     terminalCommandDrainTick,
   ]);
 
-  const handleStopAgentTask = useCallback(async (tab: TerminalTab) => {
-    if (!tab.agent_chat_session_id || !tab.agent_task_id) return;
-    const label = tab.task_summary?.trim() || tab.title || tab.agent_task_id;
-    // Tauri 2 webviews silently no-op `window.confirm()` — use the
-    // plugin-dialog's `ask()` so the user actually sees the prompt.
-    const ok = await ask(
-      t("terminal_stop_task_confirm", { label }),
-      {
-        title: t("terminal_stop_task_title"),
-        kind: "warning",
-        okLabel: t("terminal_stop"),
-        cancelLabel: t("cancel"),
-      },
-    );
-    if (!ok) return;
-    try {
-      await stopAgentBackgroundTask(tab.agent_chat_session_id, tab.agent_task_id);
-    } catch (err) {
-      console.error("Failed to stop agent background task:", err);
-    }
-  }, [t]);
-
-  // When the panel gets hidden (most often because the user just closed
-  // the last tab via the X button or Cmd+W on the last pane) clear the
-  // auto-create guard so that the next time the user reveals the panel
-  // with no tabs, the load effect below seeds a fresh tab. Without this
-  // the guard stays keyed on the workspace forever and toggling the
-  // panel back on lands the user on an empty panel.
-  useEffect(() => {
-    if (!terminalPanelVisible) autoCreatedRef.current = null;
-  }, [terminalPanelVisible]);
-
-  // Auto-open the panel AND focus the Claudette Terminal tab when env
-  // provisioning starts on the selected workspace, so the user sees
-  // nix/direnv/setup output stream live without having to discover the
-  // toggle or hunt for the right tab. Tracked across renders so we
-  // only fire on the transition into preparing — re-running
-  // provisioning shouldn't re-open the panel if the user explicitly
-  // closed it.
-  //
-  // Gated on `claudetteTerminalEnabled`: with the read-only mirror
-  // turned off in Settings > General, the only tab in this panel is
-  // whatever PTY the user created manually. Auto-opening the panel for
-  // env-provider output the user opted out of would surface a blank
-  // panel (since `agent_task` tabs are filtered out below) which is
-  // worse than the no-op the opt-out promised.
-  //
-  // Two-step (open → focus) because the tab load is async: the
-  // load-tabs effect below populates `terminalTabs[wsId]` only after
-  // the panel becomes visible, so we apply focus in a follow-up effect
-  // that watches the populated tab list rather than racing it here.
-  useTerminalEnvAutoOpen(
-    selectedWorkspaceId,
-    workspaceEnvironmentPreparing,
-    claudetteTerminalEnabled,
-    terminalPanelVisible,
-    terminalPanelUserDismissed,
-    setTerminalPanelVisible,
-  );
-
-  // Per-workspace set tracking which workspaces we've already auto-focused
-  // the Claudette Terminal for during env preparation. A Set (vs the previous
-  // string | null) ensures that switching away and back doesn't re-focus.
-  const autoFocusedWorkspacesRef = useRef<Set<string>>(new Set());
-  // Set true when our auto-focus effect is about to switch the active
-  // terminal tab to the Claudette Terminal during env preparation.
-  // The focus-management useLayoutEffect below consumes this on its
-  // next run: it updates `lastFocusKeyRef` to the new tab+pane key
-  // (so a later user-driven activation still fires) but skips the
-  // actual `helper.focus(...)` call. Net effect: the user sees the
-  // provisioning output land in view, but keyboard focus stays where
-  // they had it — typically the chat composer.
-  const suppressNextTerminalFocusRef = useRef(false);
-
-  // Follow-up: once the workspace's tab list lands in the store,
-  // promote the Claudette Terminal (the AgentTask-kind tab) to active
-  // so the user lands on the streaming provisioning output even if
-  // their previous active tab in this workspace was a PTY. Fires at
-  // most once per workspace for the lifetime of this mounted component —
-  // if they click away to Terminal 1 mid-resolve we honor that, no reflux.
-  useEffect(() => {
-    if (
-      !selectedWorkspaceId ||
-      !workspaceEnvironmentPreparing ||
-      !claudetteTerminalEnabled
-    )
-      return;
-    if (autoFocusedWorkspacesRef.current.has(selectedWorkspaceId)) return;
-    const tabs = terminalTabs[selectedWorkspaceId];
-    if (!tabs || tabs.length === 0) return;
-    const claudette = tabs.find((tab) => tab.kind === "agent_task");
-    if (!claudette) return;
-    if (useAppStore.getState().activeTerminalTabId[selectedWorkspaceId] === claudette.id) {
-      // Already the active tab — no need to switch, and triggering a
-      // no-op set would still re-fire the focus useLayoutEffect.
-      autoFocusedWorkspacesRef.current.add(selectedWorkspaceId);
-      return;
-    }
-    autoFocusedWorkspacesRef.current.add(selectedWorkspaceId);
-    // Tell the focus layout effect to skip keyboard-focus stealing
-    // for the activation we're about to dispatch. The user's
-    // attention belongs in the chat composer while provisioning runs.
-    suppressNextTerminalFocusRef.current = true;
-    setActiveTerminalTab(selectedWorkspaceId, claudette.id);
-  }, [
-    selectedWorkspaceId,
-    workspaceEnvironmentPreparing,
-    claudetteTerminalEnabled,
-    terminalTabs,
-    setActiveTerminalTab,
-  ]);
-
-  // Load tabs on workspace + panel-visibility change.
-  useEffect(() => {
-    if (!selectedWorkspaceId || !terminalPanelVisible) return;
-    const wsId = selectedWorkspaceId;
-    listTerminalTabs(wsId).then(async (t) => {
-      // Bind the workspace's Claudette Terminal tab to the active
-      // chat session id so background-task code can look up the tab
-      // by session. The tab's `output_path` field is workspace-scoped
-      // (see `workspace_terminal_output_path`) and unchanged by this
-      // call — agent shell, env-provider, and setup-script all write
-      // to that single file so the user gets one unified transcript
-      // per workspace and never loses provisioning history.
-      if (claudetteTerminalEnabled && selectedSessionId) {
-        await ensureClaudetteTerminalTab(wsId, selectedSessionId);
-        t = await listTerminalTabs(wsId);
-      }
-      if (t.length > 0) {
-        setTerminalTabs(wsId, t);
-        const visibleTabs = t.filter(
-          (tab) => claudetteTerminalEnabled || tab.kind !== "agent_task",
-        );
-        const currentActive = useAppStore.getState().activeTerminalTabId[wsId];
-        const activeStillValid =
-          currentActive != null &&
-          visibleTabs.some((tab) => tab.id === currentActive);
-        if (!activeStillValid) {
-          setActiveTerminalTab(wsId, visibleTabs[0]?.id ?? t[0].id);
-        }
-        // Auto-spawn a regular PTY tab so the workspace always has
-        // something writable. Suppress while env is still preparing —
-        // spawning a PTY against an unprimed worktree would race the
-        // env-provider resolve and miss the merged shell env. The
-        // read-only Claudette Terminal above is unaffected: it just
-        // tails a file.
-        if (
-          !workspaceEnvironmentPreparing &&
-          !t.some((tab) => tab.kind !== "agent_task")
-        ) {
-          try {
-            const tab = await createTerminalTab(wsId);
-            addTerminalTab(wsId, tab);
-            setActiveTerminalTab(wsId, claudetteTerminalEnabled ? t[0].id : tab.id);
-          } catch (err) {
-            console.error("Failed to create terminal tab:", err);
-          }
-        }
-      } else if (
-        !workspaceEnvironmentPreparing &&
-        autoCreatedRef.current !== wsId
-      ) {
-        autoCreatedRef.current = wsId;
-        try {
-          const tab = await createTerminalTab(wsId);
-          addTerminalTab(wsId, tab);
-        } catch {
-          autoCreatedRef.current = null;
-        }
-      }
-    });
-  }, [
-    selectedWorkspaceId,
-    selectedSessionId,
-    claudetteTerminalEnabled,
-    terminalPanelVisible,
-    workspaceEnvironmentPreparing,
-    setTerminalTabs,
-    setActiveTerminalTab,
-    addTerminalTab,
-  ]);
-
-  // When the workspace's tab list becomes empty (e.g. user closed the last
-  // tab, triggering the panel to collapse), release the auto-create guard
-  // so the next time the panel opens for this workspace we spawn a fresh
-  // tab instead of showing an empty panel.
+  // Load the selected workspace's terminal tabs so the tab strip can list
+  // them. Nothing is created here: a workspace with no terminals shows
+  // none. The Claudette terminal row the backend keeps for every workspace
+  // stays out of the strip until a setup script (or the Agents panel)
+  // reveals it.
   useEffect(() => {
     if (!selectedWorkspaceId) return;
-    const wsTabs = terminalTabs[selectedWorkspaceId];
-    if (wsTabs && wsTabs.length === 0 && autoCreatedRef.current === selectedWorkspaceId) {
+    const wsId = selectedWorkspaceId;
+    let cancelled = false;
+    listTerminalTabs(wsId)
+      .then((loaded) => {
+        if (cancelled) return;
+        setTerminalTabs(wsId, loaded);
+      })
+      .catch((err) => console.error("Failed to load terminal tabs:", err));
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedWorkspaceId, setTerminalTabs]);
+
+  // Keep the terminal view pointed at a tab the strip shows. With nothing
+  // to show (the view was turned on for a workspace with no terminals, from
+  // the hotkey, the toggle or the Agents panel), open a shell once.
+  useEffect(() => {
+    if (!selectedWorkspaceId || !terminalPanelVisible) {
       autoCreatedRef.current = null;
+      return;
     }
-  }, [selectedWorkspaceId, terminalTabs]);
+    const wsId = selectedWorkspaceId;
+    if (!terminalTabs[wsId]) return; // still loading
+    if (tabs.length === 0) {
+      if (autoCreatedRef.current === wsId) return;
+      autoCreatedRef.current = wsId;
+      void openNewTerminalTab(wsId);
+      return;
+    }
+    if (activeTerminalTabId == null || !tabs.some((t) => t.id === activeTerminalTabId)) {
+      setActiveTerminalTab(wsId, tabs[0].id);
+    }
+  }, [
+    selectedWorkspaceId,
+    terminalPanelVisible,
+    terminalTabs,
+    tabs,
+    activeTerminalTabId,
+    setActiveTerminalTab,
+  ]);
+
+  useEffect(() => {
+    if (terminalPanelVisible && activeTerminalTabId != null) markTabShown(activeTerminalTabId);
+  }, [terminalPanelVisible, activeTerminalTabId, markTabShown]);
 
   // Ensure every tab has a pane tree (ephemeral counterpart to the DB tabs).
   useEffect(() => {
@@ -884,17 +637,26 @@ export const TerminalPanel = memo(function TerminalPanel() {
 
       switch (action.kind) {
         case "cycle":
-          cycleActiveTab(action.direction === "next" ? 1 : -1);
+          // Terminals share the workspace tab strip with chats, diffs and
+          // files, so the terminal's tab-cycle keys walk the whole strip.
+          // Landing on a non-terminal tab hides this terminal; hand focus
+          // to the chat composer rather than leave it in a hidden xterm.
+          useAppStore.getState().cycleWorkspaceTab(action.direction);
+          requestAnimationFrame(() => {
+            if (!selectTerminalViewActive(useAppStore.getState())) focusChatPrompt();
+          });
           return;
         case "new-tab":
           void handleCreateTab();
           return;
         case "toggle-panel":
-          useAppStore.getState().toggleTerminalPanel();
-          requestAnimationFrame(() => {
-            const visible = useAppStore.getState().terminalPanelVisible;
-            if (visible) focusActiveTerminal();
-            else focusChatPrompt();
+          // Leaves the terminal view for the chat (the view is showing,
+          // since a terminal has focus).
+          void toggleTerminalView().then(() => {
+            requestAnimationFrame(() => {
+              if (selectTerminalViewActive(useAppStore.getState())) focusActiveTerminal();
+              else focusChatPrompt();
+            });
           });
           return;
         case "focus-chat":
@@ -961,7 +723,6 @@ export const TerminalPanel = memo(function TerminalPanel() {
       }
     },
     [
-      cycleActiveTab,
       handleCloseTab,
       handleCreateTab,
       splitPane,
@@ -1282,6 +1043,11 @@ export const TerminalPanel = memo(function TerminalPanel() {
       // Remote rows are skipped by the paired server, never here.
       if (!worktreePath || (workspace?.sleeping && !workspace.remote_connection_id)) continue;
       for (const tab of wsTabs) {
+        // The tab on screen counts as shown in this same pass, so it gets
+        // its instance (and focus) without waiting for `markTabShown`.
+        const onScreen =
+          terminalPanelVisible && wsId === selectedWorkspaceId && tab.id === activeTerminalTabId;
+        if (!onScreen && !shownTabIds.has(tab.id)) continue;
         tabSpecs.push({ id: tab.id, workspaceId: wsId, worktreePath });
       }
     }
@@ -1379,13 +1145,10 @@ export const TerminalPanel = memo(function TerminalPanel() {
         ? `${activeTerminalTabId}:${nextFocusedLeafId}`
         : null;
     if (nextFocusKey !== null && nextFocusKey !== lastFocusKeyRef.current) {
-      // Programmatic activation by the env-prep auto-focus effect: the
-      // user should see the new active tab but their typing context
-      // (chat composer) must not be stolen. Record the new focus key
-      // so a later genuine activation still fires, but skip the actual
-      // focus() call.
-      if (suppressNextTerminalFocusRef.current) {
-        suppressNextTerminalFocusRef.current = false;
+      // Selected by arrowing along the tab strip: show it, but leave focus
+      // on the strip. Record the key so a later activation still focuses.
+      if (terminalFocusGuard.skipNextFocus) {
+        terminalFocusGuard.skipNextFocus = false;
         lastFocusKeyRef.current = nextFocusKey;
         return;
       }
@@ -1422,6 +1185,8 @@ export const TerminalPanel = memo(function TerminalPanel() {
     activeTerminalPaneId,
     activeTerminalTabId,
     terminalPanelVisible,
+    selectedWorkspaceId,
+    shownTabIds,
     createInstance,
     destroyInstance,
     detachPanePty,
@@ -1579,172 +1344,6 @@ export const TerminalPanel = memo(function TerminalPanel() {
     t,
   ]);
 
-  const handleTabContextMenu = useCallback(
-    (ev: ReactMouseEvent<HTMLDivElement>, tab: TerminalTab) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (selectedWorkspaceId) setActiveTerminalTab(selectedWorkspaceId, tab.id);
-      setContextMenu({
-        x: ev.clientX,
-        y: ev.clientY,
-        tabId: tab.id,
-      });
-    },
-    [selectedWorkspaceId, setActiveTerminalTab, setContextMenu],
-  );
-
-  const handleTabPointerDown = useCallback(
-    (ev: ReactPointerEvent<HTMLDivElement>, tab: TerminalTab) => {
-      if (ev.button !== 0) return;
-      const target = ev.target as HTMLElement;
-      if (target.closest(`.${styles.tabClose}, .${styles.tabStop}`)) return;
-      const rect = ev.currentTarget.getBoundingClientRect();
-      tabDragRef.current = {
-        tabId: tab.id,
-        startX: ev.clientX,
-        startY: ev.clientY,
-        pointerId: ev.pointerId,
-        active: false,
-        offsetX: ev.clientX - rect.left,
-        offsetY: ev.clientY - rect.top,
-        width: rect.width,
-        height: rect.height,
-        title: tab.title,
-      };
-      try {
-        ev.currentTarget.setPointerCapture(ev.pointerId);
-      } catch {
-        // setPointerCapture can throw if the pointer was already released
-        // synchronously (rare, e.g. during programmatic events) — treat it
-        // as the user not committing to a drag.
-        tabDragRef.current = null;
-      }
-    },
-    [],
-  );
-
-  const handleTabPointerMove = useCallback(
-    (ev: ReactPointerEvent<HTMLDivElement>) => {
-      const drag = tabDragRef.current;
-      if (!drag || drag.pointerId !== ev.pointerId) return;
-      if (!drag.active) {
-        const dx = ev.clientX - drag.startX;
-        const dy = ev.clientY - drag.startY;
-        // 4px hysteresis — anything below is treated as a click.
-        if (dx * dx + dy * dy < 16) return;
-        drag.active = true;
-        setDraggingTabId(drag.tabId);
-      }
-      // Move the floating ghost to follow the cursor, preserving the
-      // offset between the cursor and the source tab's top-left so the
-      // ghost doesn't snap-jump when drag activates.
-      setDragGhost({
-        cursorX: ev.clientX,
-        cursorY: ev.clientY,
-        offsetX: drag.offsetX,
-        offsetY: drag.offsetY,
-        width: drag.width,
-        height: drag.height,
-        title: drag.title,
-      });
-      const overEl = document.elementFromPoint(ev.clientX, ev.clientY);
-      const tabEl = overEl?.closest<HTMLElement>("[data-terminal-tab-id]") ?? null;
-      const overId = tabEl ? Number(tabEl.dataset.terminalTabId) : null;
-      if (overId == null || overId === drag.tabId || !tabEl) {
-        setTabDropTarget((prev) => (prev === null ? prev : null));
-        return;
-      }
-      const r = tabEl.getBoundingClientRect();
-      const placement = tabDropPlacement(ev.clientX, r.left, r.width);
-      setTabDropTarget((prev) =>
-        prev && prev.tabId === overId && prev.placement === placement
-          ? prev
-          : { tabId: overId, placement },
-      );
-    },
-    [],
-  );
-
-  const finishTabDrag = useCallback(
-    (committedHover: typeof tabDropTarget) => {
-      const drag = tabDragRef.current;
-      tabDragRef.current = null;
-      setDraggingTabId(null);
-      setTabDropTarget(null);
-      setDragGhost(null);
-      if (!drag) return;
-      if (!drag.active) {
-        // No movement → click — onClick on the tab handles activation.
-        return;
-      }
-      // Suppress the synthetic click that follows pointerup on the captured
-      // tab, otherwise a drag would also re-activate the source tab.
-      tabDragJustEndedRef.current = true;
-      // Clear the suppressor on the next microtask, after the click handler
-      // has had a chance to run.
-      queueMicrotask(() => {
-        tabDragJustEndedRef.current = false;
-      });
-      if (
-        !committedHover ||
-        committedHover.tabId === drag.tabId ||
-        !selectedWorkspaceId
-      ) {
-        return;
-      }
-      const currentTabs = terminalTabs[selectedWorkspaceId] ?? [];
-      const reordered = reorderTerminalTabs(
-        currentTabs,
-        drag.tabId,
-        committedHover.tabId,
-        committedHover.placement,
-      );
-      if (!reordered) return;
-      setTerminalTabs(selectedWorkspaceId, reordered);
-      setActiveTerminalTab(selectedWorkspaceId, drag.tabId);
-      void updateTerminalTabOrder(
-        selectedWorkspaceId,
-        reordered.map((tab) => tab.id),
-      ).catch((err) =>
-        console.error("Failed to persist terminal tab order:", err),
-      );
-    },
-    [
-      selectedWorkspaceId,
-      setActiveTerminalTab,
-      setTerminalTabs,
-      terminalTabs,
-    ],
-  );
-
-  const handleTabPointerUp = useCallback(
-    (ev: ReactPointerEvent<HTMLDivElement>) => {
-      const drag = tabDragRef.current;
-      if (!drag || drag.pointerId !== ev.pointerId) return;
-      try {
-        ev.currentTarget.releasePointerCapture(ev.pointerId);
-      } catch {
-        // Already released.
-      }
-      finishTabDrag(tabDropTarget);
-    },
-    [finishTabDrag, tabDropTarget],
-  );
-
-  const handleTabPointerCancel = useCallback(
-    (ev: ReactPointerEvent<HTMLDivElement>) => {
-      const drag = tabDragRef.current;
-      if (!drag || drag.pointerId !== ev.pointerId) return;
-      try {
-        ev.currentTarget.releasePointerCapture(ev.pointerId);
-      } catch {
-        // Already released.
-      }
-      finishTabDrag(null);
-    },
-    [finishTabDrag],
-  );
-
   // Destroy everything on unmount.
   useEffect(() => {
     const instances = instancesRef.current;
@@ -1847,83 +1446,6 @@ export const TerminalPanel = memo(function TerminalPanel() {
   return (
     <div className={styles.panel}>
       <TerminalEnvOverlay workspaceId={selectedWorkspaceId} />
-      <div
-        className={styles.tabBar}
-        data-tab-dragging={draggingTabId !== null || undefined}
-      >
-        {tabs.map((tab) => {
-          const isDragging = draggingTabId === tab.id;
-          const dropBefore =
-            tabDropTarget?.tabId === tab.id && tabDropTarget.placement === "before";
-          const dropAfter =
-            tabDropTarget?.tabId === tab.id && tabDropTarget.placement === "after";
-          return (
-          <div
-            key={tab.id}
-            data-terminal-tab-id={tab.id}
-            data-drop-before={dropBefore || undefined}
-            data-drop-after={dropAfter || undefined}
-            className={`${styles.tab} ${activeTerminalTabId === tab.id ? styles.tabActive : ""} ${isDragging ? styles.tabDragging : ""}`}
-            onClick={() => {
-              if (tabDragJustEndedRef.current) return;
-              if (selectedWorkspaceId)
-                setActiveTerminalTab(selectedWorkspaceId, tab.id);
-            }}
-            onContextMenu={(e) => handleTabContextMenu(e, tab)}
-            onPointerDown={(e) => handleTabPointerDown(e, tab)}
-            onPointerMove={handleTabPointerMove}
-            onPointerUp={handleTabPointerUp}
-            onPointerCancel={handleTabPointerCancel}
-          >
-            <span className={styles.tabTitle}>{tab.title}</span>
-            {tab.kind === "agent_task" && tab.task_status && (
-              <span className={styles.tabBadge}>{tab.task_status}</span>
-            )}
-            {tab.kind === "agent_task" &&
-              tab.agent_task_id &&
-              ["starting", "running"].includes((tab.task_status ?? "").toLowerCase()) && (
-                <button
-                  className={styles.tabStop}
-                  title={t("terminal_stop_background_task")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleStopAgentTask(tab);
-                  }}
-                >
-                  ■
-                </button>
-              )}
-            <button
-              className={styles.tabClose}
-              onClick={(e) => {
-                e.stopPropagation();
-                handleCloseTab(tab.id);
-              }}
-            >
-              ×
-            </button>
-          </div>
-          );
-        })}
-        <button
-          className={styles.addTab}
-          onClick={handleCreateTab}
-          disabled={workspaceEnvironmentPreparing}
-          aria-label={t("terminal_new_tab")}
-          {...tooltipAttributes(t("terminal_new_tab"), "terminal.new-tab", keybindings, hotkeyIsMac, "bottom")}
-        >
-          +
-        </button>
-        <div className={styles.spacer} />
-        <button
-          className={styles.hideBtn}
-          onClick={toggleTerminalPanel}
-          aria-label={t("terminal_hide")}
-          {...tooltipAttributes(t("terminal_hide"), "terminal.toggle-panel", keybindings, hotkeyIsMac, "bottom")}
-        >
-          −
-        </button>
-      </div>
       <div className={styles.termContainer}>
         {searchOpen && (
           <TerminalSearchBar
@@ -1964,40 +1486,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
           onClose={() => setContextMenu(null)}
         />
       )}
-      {dragGhost && draggingTabId !== null && <TabDragGhost ghost={dragGhost} />}
     </div>
   );
 });
 
-function TabDragGhost({
-  ghost,
-}: {
-  ghost: {
-    cursorX: number;
-    cursorY: number;
-    offsetX: number;
-    offsetY: number;
-    width: number;
-    height: number;
-    title: string;
-  };
-}) {
-  // Translate the cursor position from event coords (visual pixels under
-  // html zoom) into layout pixels for `position: fixed` placement, then
-  // anchor the ghost at the same offset within the tab where the user
-  // grabbed it. Without this, dragging mid-tab would teleport the ghost's
-  // top-left to the cursor and jitter on first move.
-  const top = viewportToFixed(0, ghost.cursorY - ghost.offsetY).y;
-  const left = viewportToFixed(ghost.cursorX - ghost.offsetX, 0).x;
-  if (typeof document === "undefined") return null;
-  return createPortal(
-    <div
-      className={styles.tabGhost}
-      style={{ left, top, width: ghost.width, height: ghost.height }}
-      aria-hidden
-    >
-      <span className={styles.tabGhostTitle}>{ghost.title}</span>
-    </div>,
-    document.body,
-  );
-}

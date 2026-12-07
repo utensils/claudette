@@ -7,15 +7,25 @@ Claudette includes a full-featured terminal emulator built with **xterm.js** and
 
 ## Opening the Terminal
 
-Toggle the terminal panel with `` ⌘/Ctrl + ` ``. The terminal opens in the current workspace's worktree directory, so you're always in the right context.
+Terminals are tabs in the workspace tab strip, beside your chats, diffs and open files. To open one, click **+** at the end of the tab strip and choose **Terminal**. Each terminal opens in the current workspace's worktree directory, so you're always in the right context.
+
+`` ⌘/Ctrl + ` `` (or the terminal button in the panel toggles) switches the main pane between the chat and the workspace's terminal tabs. If the workspace has no terminal yet, it opens one.
+
+A workspace starts with no terminal tab. The exception is a workspace with a [setup script](/claudette/features/per-repo-settings/): when the script starts, its **Claudette Terminal** tab joins the strip so you can watch the output live. The chat stays selected.
 
 ## Multi-Tab Support
 
-You can open multiple terminal tabs within each workspace. Each tab runs its own shell session in the workspace's worktree.
+You can open as many terminal tabs as you like in each workspace. Each tab runs its own shell session in the workspace's worktree. Terminal tabs behave like the strip's other tabs: click to select, drag to reorder, close with the tab's close button or its right-click menu, and move between tabs with the arrow keys or `⌘⇧[` / `⌘⇧]`.
 
-{/* TODO: Screenshot of terminal panel */}
+Closing a shell tab ends its shell. Closing the read-only Claudette Terminal tab only hides it; its transcript is kept, and it returns the next time a setup script runs, you open a background process from the Agents panel, or you run **Show Claudette terminal** from the command palette.
+
+Bulk closes from a tab's right-click menu stay within their kind, so a shell is never closed by accident: **Close others** and **Close all** on a chat, diff or file tab leave terminals open, and on a terminal tab they close only terminals. `⌘W` closes the selected terminal tab when focus is outside the shell; inside a shell it closes the focused pane, as before.
+
+A terminal tab starts its shell the first time you select it, so opening a workspace never starts shells you haven't looked at.
+
+{/* TODO: Screenshot of terminal tabs in the tab strip */}
 :::note[Screenshot coming soon]
-A screenshot showing the terminal panel with tabs will be added here.
+A screenshot showing terminal tabs beside chat tabs will be added here.
 :::
 
 ## Split Panes

@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { leaveTerminalViewPatch } from "./terminalSlice";
 import type {
   DiffFile,
   DiffFileTab,
@@ -213,8 +214,9 @@ export const createDiffSlice: StateCreator<AppState, [], [], DiffSlice> = (
       const normalizedLayer = layer ?? null;
       const isSameSelection =
         s.diffSelectedFile === path && s.diffSelectedLayer === normalizedLayer;
-      if (isSameSelection) return s;
+      if (isSameSelection) return leaveTerminalViewPatch(s, s.selectedWorkspaceId);
       return {
+        ...leaveTerminalViewPatch(s, s.selectedWorkspaceId),
         diffSelectedFile: path,
         diffSelectedLayer: normalizedLayer,
         diffContent: null,

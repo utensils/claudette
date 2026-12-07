@@ -30,10 +30,13 @@ describe("chrome accent budget (coral is not selection)", () => {
     expect(css).not.toMatch(/accent/);
   });
 
-  it("terminal active tab underline is text-primary", () => {
-    const css = readCss("components/terminal/TerminalPanel.module.css");
-    const body = ruleBody(css, ".tabActive");
-    expect(body).toContain("border-bottom-color: var(--text-primary)");
+  // Terminal tabs moved from the bottom panel into the workspace tab strip
+  // and share its tab chrome; their background-task status is a caption.
+  it("terminal tab status in the strip is a muted caption, never coral", () => {
+    const css = readCss("components/chat/SessionTabs.module.css");
+    const body = ruleBody(css, ".terminalStatus");
+    expect(body).toContain("color: var(--text-muted)");
+    expect(body).not.toMatch(/accent/);
   });
 
   it("settings iconBtn rests without a coral wash", () => {

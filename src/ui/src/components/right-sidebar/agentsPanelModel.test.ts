@@ -110,11 +110,10 @@ describe("processElapsed", () => {
 });
 
 describe("openAgentProcess", () => {
-  it("selects the process's terminal tab and shows the terminal panel", () => {
-    const store = { setActiveTerminalTab: vi.fn(), setTerminalPanelVisible: vi.fn() };
+  it("selects the process's terminal tab in the tab strip", () => {
+    const store = { selectTerminalTab: vi.fn() };
     openAgentProcess(store, "ws-1", 7);
-    expect(store.setActiveTerminalTab).toHaveBeenCalledWith("ws-1", 7);
-    expect(store.setTerminalPanelVisible).toHaveBeenCalledWith(true);
+    expect(store.selectTerminalTab).toHaveBeenCalledWith("ws-1", 7);
   });
 });
 

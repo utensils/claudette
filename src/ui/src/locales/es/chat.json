@@ -149,6 +149,7 @@
   "session_new": "Nueva sesión",
   "session_close": "Cerrar sesión",
   "session_close_diff": "Cerrar diff",
+  "session_close_terminal": "Cerrar terminal",
   "session_running_confirm_close": "Esta sesión sigue en ejecución. ¿Detener y cerrar «{{name}}»?",
   "session_running_confirm_close_multi": "{{count}} sesiones siguen en ejecución. ¿Detener y cerrarlas?",
   "session_active_confirm_close": "¿Cerrar la sesión activa «{{name}}»?",

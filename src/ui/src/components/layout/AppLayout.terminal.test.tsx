@@ -13,9 +13,9 @@ const store = vi.hoisted(() => ({
   setRightSidebarWidth: vi.fn(),
   selectedWorkspaceId: null as string | null,
   diffSelectedFile: null as string | null,
-  terminalPanelVisible: false,
-  terminalHeight: 300,
-  setTerminalHeight: vi.fn(),
+  terminalViewByWorkspace: {} as Record<string, boolean>,
+  activeTerminalTabId: {} as Record<string, number | null>,
+  schedulerOpen: false,
   settingsOpen: false,
   fuzzyFinderOpen: false,
   commandPaletteOpen: false,
@@ -33,6 +33,11 @@ vi.mock("../file-viewer/FileViewer", () => ({ FileViewer: () => <div /> }));
 vi.mock("../terminal/TerminalPanel", () => ({
   TerminalPanel: () => <div data-testid="terminal-panel" />,
 }));
+vi.mock("../shared/WorkspacePanelHeader", () => ({ WorkspacePanelHeader: () => <div /> }));
+vi.mock("../chat/SessionTabs", () => ({
+  SessionTabs: () => <div data-testid="session-tabs" />,
+}));
+vi.mock("../scheduler/SchedulerPage", () => ({ SchedulerPage: () => <div /> }));
 vi.mock("../right-sidebar/RightSidebar", () => ({ RightSidebar: () => <div /> }));
 vi.mock("../fuzzy-finder/FuzzyFinder", () => ({ FuzzyFinder: () => <div /> }));
 vi.mock("../command-palette/CommandPalette", () => ({ CommandPalette: () => <div /> }));
@@ -84,12 +89,35 @@ describe("AppLayout terminal owner", () => {
       container.remove();
     }
     store.selectedWorkspaceId = null;
-    store.terminalPanelVisible = false;
+    store.terminalViewByWorkspace = {};
+    store.activeTerminalTabId = {};
   });
 
   it("keeps TerminalPanel mounted when no workspace is selected", async () => {
     const container = await renderAppLayout();
 
     expect(container.querySelector('[data-testid="terminal-panel"]')).not.toBeNull();
+  });
+
+  it("has no bottom terminal panel: the chat shows until a terminal tab is selected", async () => {
+    store.selectedWorkspaceId = "ws-1";
+    const container = await renderAppLayout();
+
+    const view = container.querySelector('[data-testid="terminal-view"]');
+    expect(view?.getAttribute("aria-hidden")).toBe("true");
+    // Still mounted while hidden, so shells survive.
+    expect(view?.querySelector('[data-testid="terminal-panel"]')).not.toBeNull();
+  });
+
+  it("shows the terminal view with the tab strip when a terminal tab is selected", async () => {
+    store.selectedWorkspaceId = "ws-1";
+    store.terminalViewByWorkspace = { "ws-1": true };
+    store.activeTerminalTabId = { "ws-1": 4 };
+    const container = await renderAppLayout();
+
+    const view = container.querySelector('[data-testid="terminal-view"]');
+    expect(view?.getAttribute("aria-hidden")).toBe("false");
+    expect(view?.querySelector('[data-testid="session-tabs"]')).not.toBeNull();
+    expect(view?.querySelector('[data-testid="terminal-panel"]')).not.toBeNull();
   });
 });

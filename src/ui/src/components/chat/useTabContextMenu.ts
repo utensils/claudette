@@ -76,7 +76,17 @@ export function useTabContextMenu({
         },
         disabled: toRight.length === 0,
       },
-      { label: t("tab_close_all"), onSelect: () => void closeEntries(navEntries) },
+      {
+        label: t("tab_close_all"),
+        // "Close all" never takes shells along unless it was opened on a
+        // terminal tab, and then it closes only terminals.
+        onSelect: () =>
+          void closeEntries(
+            target.kind === "terminal"
+              ? closeScope
+              : navEntries.filter((e) => e.kind !== "terminal"),
+          ),
+      },
     ];
   }, [contextMenu, diffStagedFiles, navEntries, closeEntries, selectEntry, t]);
 

@@ -561,6 +561,10 @@ export const createWorkspacesSlice: StateCreator<
       delete newTerminalTabs[id];
       const newActiveTerminalTabId = { ...s.activeTerminalTabId };
       delete newActiveTerminalTabId[id];
+      const newTerminalView = { ...s.terminalViewByWorkspace };
+      delete newTerminalView[id];
+      const newRevealedTerminalTabs = { ...s.revealedTerminalTabIds };
+      delete newRevealedTerminalTabs[id];
       const newWorkspaceTerminalCommands = { ...s.workspaceTerminalCommands };
       delete newWorkspaceTerminalCommands[id];
       const newPendingTerminalCommands = s.pendingTerminalCommands.filter(
@@ -606,6 +610,8 @@ export const createWorkspacesSlice: StateCreator<
         unreadCompletions: newUnreadCompletions,
         terminalTabs: newTerminalTabs,
         activeTerminalTabId: newActiveTerminalTabId,
+        terminalViewByWorkspace: newTerminalView,
+        revealedTerminalTabIds: newRevealedTerminalTabs,
         workspaceTerminalCommands: newWorkspaceTerminalCommands,
         pendingTerminalCommands: newPendingTerminalCommands,
         terminalPaneTrees: newPaneTrees,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { terminalFocusGuard } from "../terminal/terminalTabActions";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
@@ -16,8 +17,11 @@ import { TabDragGhost } from "../shared/TabDragGhost";
 import {
   buildWorkspaceTabNavEntries,
   type NavEntry,
+  navEntryToUnified,
   splitUnifiedTabOrder,
 } from "./sessionTabsLogic";
+import { stripTerminalTabs } from "../terminal/terminalStripTabs";
+import { TerminalStripTab } from "./TerminalStripTab";
 import { tooltipAttributes } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import { SessionStatusIcon, type SessionStatusKind } from "../shared/SessionStatusIcon";
@@ -42,6 +46,7 @@ import type {
   DiffLayer,
   FileStatus,
   GitFileLayer,
+  TerminalTab,
 } from "../../types";
 import { useModelRegistry } from "./useModelRegistry";
 import { sessionTabModelLabel } from "./sessionTabModel";
@@ -93,6 +98,8 @@ function statusFor(session: ChatSession): SessionStatusKind {
 const EMPTY_SESSIONS: ChatSession[] = [];
 const EMPTY_DIFF_TABS: DiffFileTab[] = [];
 const EMPTY_FILE_TABS: string[] = [];
+const EMPTY_TERMINAL_TABS: TerminalTab[] = [];
+const EMPTY_TAB_IDS: number[] = [];
 
 export function SessionTabs({ workspaceId }: Props) {
   const { t } = useTranslation("chat");
@@ -113,6 +120,34 @@ export function SessionTabs({ workspaceId }: Props) {
   );
   const activeFileTab = useAppStore(
     (s) => s.activeFileTabByWorkspace[workspaceId] ?? null,
+  );
+  // Terminal tabs sit in the strip beside chats; the terminal view shows the
+  // active one in the main pane.
+  const allTerminalTabs = useAppStore(
+    (s) => s.terminalTabs[workspaceId] ?? EMPTY_TERMINAL_TABS,
+  );
+  const revealedTerminalTabIds = useAppStore(
+    (s) => s.revealedTerminalTabIds[workspaceId] ?? EMPTY_TAB_IDS,
+  );
+  const claudetteTerminalEnabled = useAppStore((s) => s.claudetteTerminalEnabled);
+  const activeTerminalTabId = useAppStore(
+    (s) => s.activeTerminalTabId[workspaceId] ?? null,
+  );
+  // Same predicate as AppLayout's main-pane choice.
+  const terminalViewActive = useAppStore(
+    (s) =>
+      s.terminalViewByWorkspace[workspaceId] === true &&
+      (s.activeTerminalTabId[workspaceId] ?? null) !== null,
+  );
+  const selectTerminalTab = useAppStore((s) => s.selectTerminalTab);
+  const terminalTabs = useMemo(
+    () =>
+      stripTerminalTabs(allTerminalTabs, revealedTerminalTabIds, claudetteTerminalEnabled),
+    [allTerminalTabs, revealedTerminalTabIds, claudetteTerminalEnabled],
+  );
+  const terminalTabById = useMemo(
+    () => new Map(terminalTabs.map((tab) => [tab.id, tab])),
+    [terminalTabs],
   );
   const setSessionsForWorkspace = useAppStore((s) => s.setSessionsForWorkspace);
   const updateChatSession = useAppStore((s) => s.updateChatSession);
@@ -199,9 +234,10 @@ export function SessionTabs({ workspaceId }: Props) {
         activeSessions,
         diffTabs,
         fileTabs,
+        terminalTabs,
         tabOrder: tabOrderForWorkspace,
       }),
-    [activeSessions, diffTabs, fileTabs, tabOrderForWorkspace],
+    [activeSessions, diffTabs, fileTabs, terminalTabs, tabOrderForWorkspace],
   );
 
   // Drag-reorder over the unified strip. The hook is generic over an `Id`
@@ -228,6 +264,9 @@ export function SessionTabs({ workspaceId }: Props) {
       if (e.kind === "diff" || e.kind === "file") {
         return e.path.split("/").pop() || e.path;
       }
+      if (e.kind === "terminal") {
+        return terminalTabById.get(e.terminalTabId)?.title ?? "";
+      }
       return "";
     },
     onReorder: (next) => {
@@ -241,13 +280,9 @@ export function SessionTabs({ workspaceId }: Props) {
       // sequence (Copilot review of the second push). Sessions are
       // additionally persisted via reorder_chat_sessions for restart
       // round-tripping.
-      const unified = next.map((e) =>
-        e.kind === "session"
-          ? { kind: "session" as const, sessionId: e.sessionId }
-          : e.kind === "diff"
-            ? { kind: "diff" as const, path: e.path, layer: e.layer }
-            : { kind: "file" as const, path: e.path },
-      );
+      // Terminal tabs keep their place through the unified order alone
+      // (persisted in view state), like file and diff tabs.
+      const unified = next.map(navEntryToUnified);
       setTabOrderForWorkspace(workspaceId, unified);
       const split = splitUnifiedTabOrder(
         unified,
@@ -336,6 +371,22 @@ export function SessionTabs({ workspaceId }: Props) {
       requestCloseFileTabsBatch,
     });
 
+  // Helper to activate a nav entry (session, terminal, diff, or file tab).
+  const selectEntry = useCallback(
+    (entry: NavEntry) => {
+      if (entry.kind === "session") {
+        switchToSession(entry.sessionId);
+      } else if (entry.kind === "diff") {
+        switchToDiff(entry.path, entry.layer);
+      } else if (entry.kind === "terminal") {
+        selectTerminalTab(workspaceId, entry.terminalTabId);
+      } else {
+        selectFileTab(workspaceId, entry.path);
+      }
+    },
+    [switchToSession, switchToDiff, selectFileTab, selectTerminalTab, workspaceId],
+  );
+
   const navigateTabs = useCallback(
     (fromKey: string, direction: NavDirection) => {
       if (navEntries.length === 0) return;
@@ -357,30 +408,19 @@ export function SessionTabs({ workspaceId }: Props) {
           break;
       }
       const target = navEntries[targetIdx];
-      if (target.kind === "session") {
-        switchToSession(target.sessionId);
-      } else if (target.kind === "diff") {
-        switchToDiff(target.path, target.layer);
-      } else {
-        selectFileTab(workspaceId, target.path);
+      // Keyboard focus stays on the strip, not in the terminal's shell.
+      if (target.kind === "terminal") {
+        terminalFocusGuard.skipNextFocus = true;
+        // Don't let an unconsumed guard (the tab was already showing) eat
+        // a later click's focus.
+        setTimeout(() => {
+          terminalFocusGuard.skipNextFocus = false;
+        }, 250);
       }
+      selectEntry(target);
       tabRefs.current.get(target.key)?.focus();
     },
-    [navEntries, switchToSession, switchToDiff, selectFileTab, workspaceId],
-  );
-
-  // Helper to activate a nav entry (session, diff, or file tab).
-  const selectEntry = useCallback(
-    (entry: NavEntry) => {
-      if (entry.kind === "session") {
-        switchToSession(entry.sessionId);
-      } else if (entry.kind === "diff") {
-        switchToDiff(entry.path, entry.layer);
-      } else {
-        selectFileTab(workspaceId, entry.path);
-      }
-    },
-    [switchToSession, switchToDiff, selectFileTab, workspaceId],
+    [navEntries, selectEntry],
   );
 
   const {
@@ -441,7 +481,8 @@ export function SessionTabs({ workspaceId }: Props) {
               isActive={
                 session.id === selectedSessionId &&
                 diffSelectedFile === null &&
-                activeFileTab === null
+                activeFileTab === null &&
+                !terminalViewActive
               }
               onSelect={() => switchToSession(session.id)}
               onClose={() => handleArchive(session)}
@@ -477,6 +518,31 @@ export function SessionTabs({ workspaceId }: Props) {
               isActive={isActive}
               onSelect={() => switchToDiff(tab.path, tab.layer)}
               onClose={() => closeDiffTab(workspaceId, tab.path, tab.layer)}
+              onNavigate={(direction) => navigateTabs(navKey, direction)}
+              onContextMenu={(x, y) => openContextMenu(navKey, x, y)}
+              tabRef={(el) => {
+                if (el) tabRefs.current.set(navKey, el);
+                else tabRefs.current.delete(navKey);
+              }}
+              drag={drag}
+            />
+          );
+        }
+        if (entry.kind === "terminal") {
+          const tab = terminalTabById.get(entry.terminalTabId);
+          if (!tab) return null;
+          return (
+            <TerminalStripTab
+              key={navKey}
+              tab={tab}
+              isActive={
+                terminalViewActive &&
+                activeTerminalTabId === tab.id &&
+                diffSelectedFile === null &&
+                activeFileTab === null
+              }
+              onSelect={() => selectTerminalTab(workspaceId, tab.id)}
+              onClose={() => void closeEntries([entry])}
               onNavigate={(direction) => navigateTabs(navKey, direction)}
               onContextMenu={(x, y) => openContextMenu(navKey, x, y)}
               tabRef={(el) => {

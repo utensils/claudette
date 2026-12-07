@@ -7,12 +7,15 @@ import {
   diffNavKey,
   fileNavKey,
   findActiveNavEntryKey,
+  navEntryToUnified,
   sessionNavKey,
   splitUnifiedTabOrder,
+  terminalNavKey,
+  unifiedTabEntryKey,
   type NavEntry,
   type UnifiedTabEntry,
 } from "./sessionTabsLogic";
-import type { ChatSession, DiffFileTab } from "../../types";
+import type { ChatSession, DiffFileTab, TerminalTab } from "../../types";
 
 const session = (id: string): ChatSession => ({
   id,
@@ -117,6 +120,25 @@ describe("closeScopeForTabContext", () => {
         (entry) => entry.kind === "diff" && entry.key === "d:b.ts",
       ).map((e) => e.key),
     ).toEqual(["f:a.ts", "d:b.ts", "f:c.ts"]);
+  });
+
+  it("keeps terminals out of chat and diff bulk closes, and terminal closes to terminals", () => {
+    const withTerminals = [
+      ...entries,
+      { key: "t:1", kind: "terminal" as const },
+      { key: "t:2", kind: "terminal" as const },
+    ];
+    expect(closeScopeForTabContext(withTerminals, "s:1").map((e) => e.key)).toEqual(
+      entries.map((e) => e.key),
+    );
+    expect(closeScopeForTabContext(withTerminals, "f:a.ts").map((e) => e.key)).toEqual([
+      "f:a.ts",
+      "f:c.ts",
+    ]);
+    expect(closeScopeForTabContext(withTerminals, "t:2").map((e) => e.key)).toEqual([
+      "t:1",
+      "t:2",
+    ]);
   });
 
   it("keeps session and diff tab close actions scoped to the full strip", () => {
@@ -273,5 +295,85 @@ describe("cycleNavEntries", () => {
   it("treats an unknown active key as 'no current tab'", () => {
     expect(cycleNavEntries(entries, "s:bogus", "next")?.key).toBe(sessionNavKey("s1"));
     expect(cycleNavEntries(entries, "f:bogus.ts", "prev")?.key).toBe(fileNavKey("x.ts"));
+  });
+});
+
+describe("terminal tabs in the unified strip", () => {
+  const terminal = (id: number): TerminalTab => ({
+    id,
+    workspace_id: "ws-1",
+    title: `Terminal ${id}`,
+    kind: "pty",
+    is_script_output: false,
+    sort_order: id,
+    created_at: "2026-01-01T00:00:00Z",
+  });
+
+  it("places terminals after chats and before diffs and files by default", () => {
+    const entries = buildWorkspaceTabNavEntries({
+      activeSessions: [session("a")],
+      diffTabs: [diff("d.ts")],
+      fileTabs: ["f.ts"],
+      terminalTabs: [terminal(1), terminal(2)],
+      tabOrder: undefined,
+    });
+    expect(entries.map((e) => e.key)).toEqual([
+      sessionNavKey("a"),
+      terminalNavKey(1),
+      terminalNavKey(2),
+      diffNavKey("d.ts", null),
+      fileNavKey("f.ts"),
+    ]);
+  });
+
+  it("honours a saved order and drops terminals that no longer exist", () => {
+    const entries = buildWorkspaceTabNavEntries({
+      activeSessions: [session("a")],
+      diffTabs: [],
+      fileTabs: [],
+      terminalTabs: [terminal(2)],
+      tabOrder: [
+        { kind: "terminal", terminalTabId: 9 },
+        { kind: "terminal", terminalTabId: 2 },
+        { kind: "session", sessionId: "a" },
+      ],
+    });
+    expect(entries.map((e) => e.key)).toEqual([terminalNavKey(2), sessionNavKey("a")]);
+  });
+
+  it("is the active entry only when no file or diff wins over it", () => {
+    const base = {
+      selectedSessionId: "a",
+      diffSelectedFile: null,
+      diffSelectedLayer: null,
+      activeFileTab: null,
+    };
+    expect(findActiveNavEntryKey({ ...base, activeTerminalTabId: 4 })).toBe(terminalNavKey(4));
+    expect(
+      findActiveNavEntryKey({ ...base, activeFileTab: "f.ts", activeTerminalTabId: 4 }),
+    ).toBe(fileNavKey("f.ts"));
+    expect(findActiveNavEntryKey({ ...base, activeTerminalTabId: null })).toBe(sessionNavKey("a"));
+  });
+
+  it("splits terminal ids out of a reordered strip", () => {
+    const split = splitUnifiedTabOrder(
+      [
+        { kind: "terminal", terminalTabId: 2 },
+        { kind: "session", sessionId: "a" },
+        { kind: "terminal", terminalTabId: 1 },
+      ],
+      [session("a")],
+      [],
+      [],
+    );
+    expect(split.terminalTabIds).toEqual([2, 1]);
+    expect(split.sessionPersistIds).toEqual(["a"]);
+  });
+
+  it("round-trips nav entries to unified entries", () => {
+    const entry: NavEntry = { key: terminalNavKey(3), kind: "terminal", terminalTabId: 3 };
+    const unified = navEntryToUnified(entry);
+    expect(unified).toEqual({ kind: "terminal", terminalTabId: 3 });
+    expect(unifiedTabEntryKey(unified)).toBe(entry.key);
   });
 });

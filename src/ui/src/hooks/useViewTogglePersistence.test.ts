@@ -87,7 +87,7 @@ function resetStore() {
     selectedSessionIdByWorkspaceId: {},
     sidebarVisible: true,
     rightSidebarVisible: false,
-    terminalPanelVisible: false,
+    terminalViewByWorkspace: {},
     sidebarWidth: 260,
     rightSidebarWidth: 250,
     terminalHeight: 300,
@@ -236,6 +236,7 @@ describe("view state persistence", () => {
         tabOrderByWorkspace: {
           "ws-a": [
             { kind: "session", sessionId: "session-2" },
+            { kind: "terminal", terminalTabId: 7 },
             { kind: "file", path: "src/main.ts" },
           ],
         },
@@ -269,6 +270,31 @@ describe("view state persistence", () => {
     });
     expect(state.activeTerminalTabId["ws-a"]).toBe(7);
     expect(state.activeTerminalPaneId[7]).toBe("leaf-2");
+    // Terminal tabs load after view state, so their place in the strip is
+    // kept rather than filtered against an empty tab list.
+    expect(state.tabOrderByWorkspace["ws-a"]).toEqual([
+      { kind: "session", sessionId: "session-2" },
+      { kind: "terminal", terminalTabId: 7 },
+      { kind: "file", path: "src/main.ts" },
+    ]);
+  });
+
+  it("parses terminal entries in the saved tab order and drops malformed ones", () => {
+    const parsed = parsePersistedViewState(
+      JSON.stringify({
+        version: 1,
+        tabOrderByWorkspace: {
+          "ws-a": [
+            { kind: "terminal", terminalTabId: 3 },
+            { kind: "terminal", terminalTabId: "3" },
+            { kind: "terminal" },
+          ],
+        },
+      }),
+    )!;
+    expect(parsed.tabOrderByWorkspace["ws-a"]).toEqual([
+      { kind: "terminal", terminalTabId: 3 },
+    ]);
   });
 
   it("drops stale workspace-scoped state and falls back to the dashboard", () => {

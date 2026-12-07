@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { leaveTerminalViewPatch } from "./terminalSlice";
 import type { ChatSession } from "../../types";
 import type { AppState } from "../useAppStore";
 import { withoutPromptsForSession } from "./pendingChatPromptsSlice";
@@ -167,6 +168,8 @@ export const createChatSessionsSlice: StateCreator<
     }),
   selectSession: (workspaceId, sessionId) =>
     set((s) => ({
+      // A chat tab is the main pane now, not a terminal.
+      ...leaveTerminalViewPatch(s, workspaceId),
       selectedSessionIdByWorkspaceId: {
         ...s.selectedSessionIdByWorkspaceId,
         [workspaceId]: sessionId,

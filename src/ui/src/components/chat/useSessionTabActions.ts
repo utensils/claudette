@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { closeStripTerminalTab } from "../terminal/terminalTabActions";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -298,6 +299,8 @@ export function useSessionTabActions({
           if (session) await archiveSessionImmediate(session);
         } else if (entry.kind === "diff") {
           closeDiffTab(workspaceId, entry.path, entry.layer);
+        } else if (entry.kind === "terminal") {
+          await closeStripTerminalTab(workspaceId, entry.terminalTabId);
         } else {
           filePaths.push(entry.path);
         }

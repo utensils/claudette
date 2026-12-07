@@ -25,6 +25,7 @@ function makeDeps(over: Partial<SetupScriptRecorderDeps> = {}): SetupScriptRecor
     addChatMessage: vi.fn(),
     setRunningSetupScript: vi.fn(),
     addToast: vi.fn(),
+    revealSetupTerminal: vi.fn(),
     ...over,
   };
 }
@@ -111,6 +112,8 @@ describe("runAndRecordSetupScript", () => {
     });
 
     expect(deps.setRunningSetupScript).toHaveBeenCalledWith("sess", "settings");
+    // The setup terminal tab joins the strip as the run starts, not after.
+    expect(deps.revealSetupTerminal).toHaveBeenCalledWith("ws", "sess");
     expect(deps.addChatMessage).not.toHaveBeenCalled();
 
     resolveRun(result({ output: "ok" }));

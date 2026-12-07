@@ -199,6 +199,13 @@ function parseTabOrderEntry(value: unknown): UnifiedTabEntry | null {
   if (value.kind === "file" && typeof value.path === "string") {
     return { kind: "file", path: value.path };
   }
+  if (
+    value.kind === "terminal" &&
+    typeof value.terminalTabId === "number" &&
+    Number.isInteger(value.terminalTabId)
+  ) {
+    return { kind: "terminal", terminalTabId: value.terminalTabId };
+  }
   return null;
 }
 
@@ -431,7 +438,10 @@ function filterTabOrderEntries(
   const fileSet = new Set(fileTabs);
   const diffSet = new Set(diffTabs.map(diffTabKey));
   return entries.filter((entry) => {
-    if (entry.kind === "session") return true;
+    // Sessions and terminal tabs load after view state, so their entries
+    // are kept here and reconciled against the live tabs when the strip
+    // renders (`buildWorkspaceTabNavEntries` drops ones that are gone).
+    if (entry.kind === "session" || entry.kind === "terminal") return true;
     if (entry.kind === "file") return fileSet.has(entry.path);
     return diffSet.has(diffTabKey(entry));
   });
@@ -459,7 +469,10 @@ export function buildPersistedViewState(state: AppState): PersistedViewStateV1 {
     version: 1,
     sidebarVisible: state.sidebarVisible,
     rightSidebarVisible: state.rightSidebarVisible,
-    terminalPanelVisible: state.terminalPanelVisible,
+    // The bottom terminal panel is gone (terminals are tabs in the strip).
+    // The key stays in the format so an older build reading this state
+    // still parses it; it opens with its panel closed.
+    terminalPanelVisible: false,
     sidebarWidth: state.sidebarWidth,
     rightSidebarWidth: state.rightSidebarWidth,
     terminalHeight: state.terminalHeight,
@@ -495,7 +508,6 @@ async function loadLegacyPanelState(): Promise<Partial<AppState>> {
   const [
     sbVis,
     rsbVis,
-    termVis,
     sbW,
     rsbW,
     termH,
@@ -504,7 +516,6 @@ async function loadLegacyPanelState(): Promise<Partial<AppState>> {
   ] = await Promise.all([
     getAppSetting(LEGACY_KEYS.sidebarVisible),
     getAppSetting(LEGACY_KEYS.rightSidebarVisible),
-    getAppSetting(LEGACY_KEYS.terminalPanelVisible),
     getAppSetting(LEGACY_KEYS.sidebarWidth),
     getAppSetting(LEGACY_KEYS.rightSidebarWidth),
     getAppSetting(LEGACY_KEYS.terminalHeight),
@@ -517,8 +528,6 @@ async function loadLegacyPanelState(): Promise<Partial<AppState>> {
   if (sbVisB !== null) updates.sidebarVisible = sbVisB;
   const rsbVisB = parseBool(rsbVis);
   if (rsbVisB !== null) updates.rightSidebarVisible = rsbVisB;
-  const termVisB = parseBool(termVis);
-  if (termVisB !== null) updates.terminalPanelVisible = termVisB;
   const sbWN = parseClampedInt(sbW, 150, 600);
   if (sbWN !== null) updates.sidebarWidth = sbWN;
   const rsbWN = parseClampedInt(rsbW, 150, 600);
@@ -610,7 +619,6 @@ export function applyPersistedViewState(
   useAppStore.setState({
     sidebarVisible: persisted.sidebarVisible,
     rightSidebarVisible: persisted.rightSidebarVisible,
-    terminalPanelVisible: persisted.terminalPanelVisible,
     sidebarWidth: persisted.sidebarWidth,
     rightSidebarWidth: persisted.rightSidebarWidth,
     terminalHeight: persisted.terminalHeight,

@@ -11,12 +11,10 @@
   overflow: hidden;
   --sidebar-w: 260px;
   --right-sidebar-w: 250px;
-  --terminal-h: 300px;
 }
 
 .main[data-resizing="true"] .sidebar,
 .main[data-resizing="true"] .sidebarContent,
-.main[data-resizing="true"] .terminal,
 .main[data-resizing="true"] .rightSidebar,
 .main[data-resizing="true"] .rightSidebarContent {
   transition: none;
@@ -97,28 +95,6 @@
   pointer-events: none;
 }
 
-.terminal {
-  flex-shrink: 0;
-  height: var(--terminal-h);
-  border-top: 1px solid var(--sidebar-border);
-  overflow: hidden;
-  contain: layout style paint;
-  transition:
-    height var(--transition-slow),
-    opacity var(--transition-normal),
-    transform var(--transition-normal),
-    border-color var(--transition-normal);
-  will-change: height, opacity, transform;
-}
-
-.terminalHidden {
-  height: 0;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(10px);
-  border-top-color: transparent;
-}
-
 .rightSidebar {
   flex-shrink: 0;
   width: var(--right-sidebar-w);
@@ -164,8 +140,8 @@
 }
 
 /*
-  Hide a subtree without unmounting it. Used for the terminal panel collapse
-  and the settings/workspace view swap — unmounting either would destroy
+  Hide a subtree without unmounting it. Used for the settings/workspace view
+  swap — unmounting either would destroy
   xterm instances and kill PTY children.
 */
 .hidden {
@@ -175,7 +151,6 @@
 @media (prefers-reduced-motion: reduce) {
   .sidebar,
   .sidebarContent,
-  .terminal,
   .rightSidebar,
   .rightSidebarContent {
     transition: none;
