@@ -64,6 +64,12 @@ Set defaults in `Settings > Models`:
 - **Default thinking** — enable/disable for new sessions
 - **Show thinking blocks** — show/hide by default
 
+## Advisor Consultations
+
+When Claude Code consults its advisor (a stronger reviewer model it can ask for guidance mid-turn), the chat transcript shows the consultation as its own entry, alongside thinking blocks and tool-call groups rather than inside them. The entry reads **Consulting advisor…** with a running glyph while the advisor works, then **Advisor consulted**. If the consultation fails, it reads **Advisor unavailable** with the error code the API returned (for example `max_uses_exceeded`).
+
+Most advisor models return their advice encrypted, so only the model can read it and the entry shows only that the consultation happened. When an advisor returns plain-text advice, the entry gets an expand chevron that reveals it, like a thinking block. Consultations are saved with the turn, so they still show after a reload.
+
 ## Tool Call Details
 
 When `Settings > Appearance > Extended tool call output` is enabled, tool-call rows in the chat timeline include an expand chevron for inspecting the exact input the agent sent to that tool. Code-like inputs such as SQL queries, JavaScript browser evaluations, shell commands, and JSON payloads render in a syntax-highlighted block; plain inputs such as file paths render as monospace text.

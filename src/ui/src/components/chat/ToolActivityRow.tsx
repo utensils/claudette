@@ -28,7 +28,12 @@ import {
 } from "./editActivitySummary";
 import { resolveToolSummary } from "./toolMetadata";
 import { activitySummaryText } from "./agentToolCallRendering";
-import { isSkillActivity, skillActivationName } from "./toolActivityGroups";
+import {
+  isAdvisorActivity,
+  isSkillActivity,
+  skillActivationName,
+} from "./toolActivityGroups";
+import { AdvisorBlock } from "./AdvisorBlock";
 import { parseMcpToolName } from "./mcpToolName";
 import { tryOpenAgentFileTab } from "../../utils/agentFiles";
 import type { DiffLayer } from "../../types/diff";
@@ -51,6 +56,10 @@ interface ToolActivityRowProps {
   /** Set for rows of a grouped tool-call block: renders the row flat with
    *  a meta column (Read line count) and this status glyph at its end. */
   status?: AgentStatusState;
+  /** The row belongs to the running turn. Only the advisor marker reads
+   *  it: a consultation with no result is in progress while the turn runs,
+   *  and was cut off once the turn has ended. */
+  live?: boolean;
 }
 
 interface ToolDetails {
@@ -74,6 +83,16 @@ export const ToolActivityRow = memo(function ToolActivityRow(
         activity={props.activity}
         searchQuery={props.searchQuery}
         inline={props.inline}
+      />
+    );
+  }
+  if (isAdvisorActivity(props.activity)) {
+    return (
+      <AdvisorBlock
+        activity={props.activity}
+        searchQuery={props.searchQuery}
+        inline={props.inline}
+        live={props.live}
       />
     );
   }

@@ -4,10 +4,11 @@ import type { ToolDisplayMode } from "../../stores/slices/settingsSlice";
 import type { ToolActivity } from "../../stores/useAppStore";
 import { parseMcpToolName } from "./mcpToolName";
 import { workflowDisplayName } from "./workflowMeta";
+import { ADVISOR_TOOL_NAME } from "../../hooks/advisorStream";
 
 export type ToolActivityDisplayGroup = {
   key: string;
-  kind: "tools" | "agent" | "agents" | "skill" | "mcp" | "workflow";
+  kind: "tools" | "agent" | "agents" | "skill" | "advisor" | "mcp" | "workflow";
   label: string;
   activities: ToolActivity[];
 };
@@ -82,7 +83,11 @@ export function groupToolActivitiesForDisplay(
     // their own (agents and workflows as collapsible groups, skills as a
     // flat "activated" marker) rather than getting bundled into the
     // "N tool calls" pill.
-    if (isSkillActivity(activity) || isWorkflowActivity(activity)) {
+    if (
+      isSkillActivity(activity) ||
+      isAdvisorActivity(activity) ||
+      isWorkflowActivity(activity)
+    ) {
       flushDirectTools();
       flushMcpRun();
       groups.push(activityDisplayGroup(activity));
@@ -145,6 +150,20 @@ export function isSkillActivity(activity: ToolActivity): boolean {
   return activity.toolName === "Skill";
 }
 
+/** An advisor consultation (the API's `advisor` server tool). */
+export function isAdvisorActivity(activity: ToolActivity): boolean {
+  return activity.toolName === ADVISOR_TOOL_NAME;
+}
+
+/** Display groups that render as one flat transcript entry (a skill or
+ *  advisor marker), never as a collapsible tool group, and so never carry
+ *  the turn footer. */
+export function isFlatMarkerKind(
+  kind: ToolActivityDisplayGroup["kind"] | undefined,
+): boolean {
+  return kind === "skill" || kind === "advisor";
+}
+
 export function isWorkflowActivity(activity: ToolActivity): boolean {
   return activity.toolName === "Workflow";
 }
@@ -191,6 +210,14 @@ function activityDisplayGroup(activity: ToolActivity): ToolActivityDisplayGroup 
       key: `skill:${activity.toolUseId}`,
       kind: "skill",
       label: skillActivationName(activity),
+      activities: [activity],
+    };
+  }
+  if (isAdvisorActivity(activity)) {
+    return {
+      key: `advisor:${activity.toolUseId}`,
+      kind: "advisor",
+      label: i18n.t("chat:advisor_consulted"),
       activities: [activity],
     };
   }
