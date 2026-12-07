@@ -81,10 +81,12 @@ impl JsonRpcResponse {
 // ---------------------------------------------------------------------------
 
 /// Envelope sent from the MCP grandchild to the Tauri parent over the local
-/// socket. Every request is authenticated by the bearer token issued at spawn
-/// time (transmitted via env var `CLAUDETTE_MCP_TOKEN`). The token isn't a
-/// security boundary against a local attacker — it just prevents stray
-/// connections to the socket from being accepted.
+/// socket. Every request carries a bearer credential issued at spawn time:
+/// the full token (env var `CLAUDETTE_MCP_TOKEN`, MCP grandchild only) or the
+/// hook credential (env var `CLAUDETTE_HOOK_TOKEN`, accepted only for
+/// [`BridgePayload::HookEvent`]). Neither is a security boundary against a
+/// local attacker running as the same user; they keep stray connections and
+/// the agent's own tool processes from driving non-hook payloads.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BridgeRequest {
     pub token: String,

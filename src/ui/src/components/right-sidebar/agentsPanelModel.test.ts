@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { TerminalTab } from "../../types/terminal";
 import enCommon from "../../locales/en/common.json";
 import {
+  agentsTabIsEmpty,
+  agentsTabStatusLine,
   deriveAgentProcesses,
   formatElapsedSince,
   openAgentProcess,
   processElapsed,
-  shouldShowTaskList,
   subagentStatusState,
   taskListIsEmpty,
   type TaskListContents,
@@ -132,7 +133,7 @@ describe("openAgentProcess", () => {
   });
 });
 
-describe("shouldShowTaskList", () => {
+describe("agentsTabIsEmpty", () => {
   function history(overrides: Partial<TaskListContents> = {}): TaskListContents {
     return {
       current: { tasks: [], completedCount: 0, totalCount: 0 },
@@ -150,23 +151,40 @@ describe("shouldShowTaskList", () => {
       totalCount: 1,
     },
   });
+  const none = { backgroundProcesses: 0, childRuns: 0, childProcesses: 0 };
 
   it("names what the Agents tab lists in its empty line", () => {
     expect(enCommon.tasks_none).toBe("No agents or processes yet");
   });
 
-  it("shows the list (and its empty line) when there are no processes", () => {
+  it("is empty only when the history and every other source are empty", () => {
     expect(taskListIsEmpty(history())).toBe(true);
-    expect(shouldShowTaskList(0, history())).toBe(true);
-  });
-
-  it("hides an empty list under process rows so it can't claim nothing is running", () => {
-    expect(shouldShowTaskList(2, history())).toBe(false);
-  });
-
-  it("keeps the list under process rows when it has content or is loading", () => {
+    expect(agentsTabIsEmpty(history(), none)).toBe(true);
     expect(taskListIsEmpty(withTask)).toBe(false);
-    expect(shouldShowTaskList(2, withTask)).toBe(true);
-    expect(shouldShowTaskList(2, history({ loading: true }))).toBe(true);
+    expect(agentsTabIsEmpty(withTask, none)).toBe(false);
+  });
+
+  it("is not empty while background processes are listed, so the empty line can't claim nothing runs", () => {
+    expect(agentsTabIsEmpty(history(), { ...none, backgroundProcesses: 2 })).toBe(false);
+    expect(agentsTabStatusLine(history(), { ...none, backgroundProcesses: 2 })).toBeNull();
+  });
+
+  it("keeps the loading line while history loads, even under process rows", () => {
+    expect(agentsTabStatusLine(history({ loading: true }), none)).toBe("loading");
+    expect(agentsTabStatusLine(history({ loading: true }), { ...none, backgroundProcesses: 2 })).toBe("loading");
+    expect(agentsTabStatusLine(history({ loading: true }), { ...none, childRuns: 1 })).toBe("loading");
+    expect(agentsTabStatusLine({ ...withTask, loading: true }, none)).toBeNull();
+  });
+
+  it("shows the empty line only when everything is empty", () => {
+    expect(agentsTabStatusLine(history(), none)).toBe("empty");
+    expect(agentsTabStatusLine(withTask, none)).toBeNull();
+    expect(agentsTabStatusLine(history(), { ...none, childProcesses: 1 })).toBeNull();
+  });
+
+  it("is not empty with only launched agents or only a live process snapshot", () => {
+    expect(agentsTabIsEmpty(history(), { ...none, childRuns: 1 })).toBe(false);
+    expect(agentsTabIsEmpty(history(), { ...none, childProcesses: 3 })).toBe(false);
+    expect(agentsTabIsEmpty(history(), { backgroundProcesses: 1, childRuns: 1, childProcesses: 0 })).toBe(false);
   });
 });

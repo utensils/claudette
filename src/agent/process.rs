@@ -12,7 +12,8 @@ use super::AgentSettings;
 use super::args::{build_claude_args, build_stdin_message};
 use super::binary::resolve_claude_path;
 use super::environment::{
-    apply_artifact_opt_in, apply_teammate_command_override, build_agent_command,
+    apply_artifact_opt_in, apply_hook_bridge_env, apply_teammate_command_override,
+    build_agent_command,
 };
 use super::types::{FileAttachment, StreamEvent, parse_stream_line};
 
@@ -79,6 +80,7 @@ pub async fn run_turn(
     attachments: &[FileAttachment],
     ws_env: Option<&WorkspaceEnv>,
     resolved_env: Option<&crate::env_provider::ResolvedEnv>,
+    agent_identity: Option<&crate::child_run::AgentIdentity>,
 ) -> Result<TurnHandle, String> {
     let has_attachments = !attachments.is_empty();
     let args = build_claude_args(
@@ -122,13 +124,7 @@ pub async fn run_turn(
         cmd.env("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1");
     }
 
-    if let Some(ref bridge) = settings.hook_bridge {
-        cmd.env(
-            crate::agent_mcp::server::ENV_SOCKET_ADDR,
-            &bridge.socket_addr,
-        );
-        cmd.env(crate::agent_mcp::server::ENV_TOKEN, &bridge.token);
-    }
+    apply_hook_bridge_env(&mut cmd, settings.hook_bridge.as_ref());
 
     apply_artifact_opt_in(&mut cmd);
 
@@ -137,6 +133,7 @@ pub async fn run_turn(
     if let Some(env) = ws_env {
         env.apply(&mut cmd);
     }
+    crate::child_run::apply_agent_identity(&mut cmd, agent_identity);
 
     let mut child = cmd.spawn().map_err(|e| {
         crate::missing_cli::map_spawn_err(&e, "claude", || {

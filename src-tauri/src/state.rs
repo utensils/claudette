@@ -555,6 +555,9 @@ pub struct AppState {
     /// Serializes Codex rate-limit probes so concurrent Usage panel
     /// requests share one `codex app-server` spawn instead of racing.
     pub codex_probe_lock: tokio::sync::Mutex<()>,
+    /// In-memory credentials agent processes use to register child runs
+    /// (`claudette agent run`). Never persisted; dies with the app.
+    pub child_auth: claudette::child_run::ChildAuthRegistry,
     /// Short-lived cache for `agy -p /usage` snapshots (`(fetched_at_ms, snapshot)`).
     /// Avoids spawning `agy` on every composer usage poll tick.
     pub antigravity_usage_cache: RwLock<Option<(i64, claudette::usage::UsageSnapshot)>>,
@@ -726,6 +729,7 @@ impl AppState {
             codex_rate_limits: RwLock::new(codex_rate_limits),
             codex_rate_limits_probed_at_ms: AtomicI64::new(0),
             codex_probe_lock: tokio::sync::Mutex::new(()),
+            child_auth: claudette::child_run::ChildAuthRegistry::new(),
             antigravity_usage_cache: RwLock::new(None),
             plugins: RwLock::new(Arc::new(plugins)),
             #[cfg(feature = "voice")]

@@ -30,7 +30,7 @@ pub(crate) fn has_trusted_claude_entry(
         && server["command"].as_str() == Some(exe.to_string_lossy().as_ref())
         && server["args"] == json!(["--agent-mcp"])
         && server["env"][ENV_SOCKET_ADDR].as_str() == Some(&bridge.socket_addr)
-        && server["env"][ENV_TOKEN].as_str() == Some(&bridge.token)
+        && server["env"][ENV_TOKEN].as_str() == Some(&bridge.mcp_server_token)
 }
 
 pub fn definition() -> Value {

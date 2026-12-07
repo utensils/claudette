@@ -18,7 +18,8 @@ use super::args::{
 };
 use super::binary::resolve_claude_path;
 use super::environment::{
-    apply_artifact_opt_in, apply_teammate_command_override, build_agent_command,
+    apply_artifact_opt_in, apply_hook_bridge_env, apply_teammate_command_override,
+    build_agent_command,
 };
 use super::process::{AgentEvent, TurnHandle};
 use super::types::{ControlResponsePayload, FileAttachment, StreamEvent, parse_stream_line};
@@ -80,6 +81,7 @@ impl PersistentSession {
         settings: &AgentSettings,
         ws_env: Option<&WorkspaceEnv>,
         resolved_env: Option<&crate::env_provider::ResolvedEnv>,
+        agent_identity: Option<&crate::child_run::AgentIdentity>,
     ) -> Result<Self, String> {
         let args = build_persistent_args(
             session_id,
@@ -116,13 +118,7 @@ impl PersistentSession {
         if settings.disable_1m_context {
             cmd.env("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1");
         }
-        if let Some(ref bridge) = settings.hook_bridge {
-            cmd.env(
-                crate::agent_mcp::server::ENV_SOCKET_ADDR,
-                &bridge.socket_addr,
-            );
-            cmd.env(crate::agent_mcp::server::ENV_TOKEN, &bridge.token);
-        }
+        apply_hook_bridge_env(&mut cmd, settings.hook_bridge.as_ref());
 
         apply_artifact_opt_in(&mut cmd);
 
@@ -131,6 +127,7 @@ impl PersistentSession {
         if let Some(env) = ws_env {
             env.apply(&mut cmd);
         }
+        crate::child_run::apply_agent_identity(&mut cmd, agent_identity);
 
         // Claude Code's headless SDK path can otherwise let the process exit
         // after a Remote Control-origin turn leaves stdin idle. Claudette owns

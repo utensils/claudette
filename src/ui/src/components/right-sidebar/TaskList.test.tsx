@@ -7,7 +7,14 @@ import type { TaskStatus, TrackedTask } from "../../hooks/useTaskTracker";
 import type { WorkspaceTaskHistoryResult } from "../../hooks/useWorkspaceTaskHistory";
 import "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";
+import { subagentSessionKey } from "../../types/subagent";
+import type { TerminalTab } from "../../types/terminal";
+import enCommon from "../../locales/en/common.json";
+import { AgentsPanel } from "./AgentsPanel";
 import { TaskList } from "./TaskList";
+
+/** The Agents tab's empty line. */
+const EMPTY = enCommon.tasks_none;
 
 const mountedRoots: Root[] = [];
 const mountedContainers: HTMLElement[] = [];
@@ -227,6 +234,46 @@ describe("TaskList", () => {
     expect(container.textContent).not.toContain("Preserve old checklist");
   });
 
+  it("is empty only when there are no tasks, processes or child runs", async () => {
+    useAppStore.setState({
+      selectedWorkspaceId: "ws",
+      selectedSessionIdByWorkspaceId: { ws: "chat" },
+      workspaces: [],
+      childProcesses: {},
+      childRuns: {},
+    });
+    const empty = await render(<TaskList taskHistory={historyWith([])} />);
+    expect(empty.textContent).toContain(EMPTY);
+
+    useAppStore.setState({
+      childRuns: {
+        [subagentSessionKey(null, "chat")]: [{
+          id: "r1", session_id: "chat", name: "probe", command: "sleep 20", harness: null, pid: 7,
+          status: "completed", exit_code: 0, summary: null, log_path: "/data/child-runs/r1.log",
+          started_at: "2026-12-02T10:00:00.000000Z", updated_at: "2026-12-02T10:00:20.000000Z",
+          finished_at: "2026-12-02T10:00:20.000000Z", stop_requested: false,
+        }],
+      },
+    });
+    const withRun = await render(<TaskList taskHistory={historyWith([])} />);
+    expect(withRun.textContent).not.toContain(EMPTY);
+    expect(withRun.textContent).toContain("probe");
+
+    useAppStore.setState({
+      childRuns: {},
+      childProcesses: {
+        [subagentSessionKey(null, "chat")]: {
+          receivedAt: Date.now(),
+          snapshot: { chat_session_id: "chat", sampled_at: 1, processes: [{ pid: 5, ppid: 1, name: "cargo" }] },
+        },
+      },
+    });
+    const withProcess = await render(<TaskList taskHistory={historyWith([])} />);
+    expect(withProcess.textContent).not.toContain(EMPTY);
+    expect(withProcess.textContent).toContain("cargo");
+    useAppStore.setState({ childProcesses: {}, childRuns: {}, selectedWorkspaceId: null, selectedSessionIdByWorkspaceId: {} });
+  });
+
   it("renders subagent buckets under their agent label", async () => {
     const history = taskHistory();
     history.subagents = [
@@ -430,5 +477,93 @@ describe("TaskList", () => {
     });
     expect(scrollIntoView).toHaveBeenCalled();
     expect(jumpToCurrentPill(container)).toBeNull();
+  });
+});
+
+describe("AgentsPanel", () => {
+  const chatKey = subagentSessionKey(null, "chat");
+  function backgroundTab(): TerminalTab {
+    return {
+      id: 7,
+      workspace_id: "ws",
+      title: "bun run dev",
+      kind: "agent_task",
+      is_script_output: false,
+      sort_order: 7,
+      created_at: new Date(Date.now() - 20_000).toISOString(),
+      agent_chat_session_id: "chat",
+      agent_task_id: "bg-1",
+      task_status: "running",
+      task_summary: null,
+    };
+  }
+  function childRun() {
+    return {
+      id: "r1", session_id: "chat", name: "probe", command: "sleep 20", harness: "codex", pid: 7,
+      status: "running" as const, exit_code: null, summary: null, log_path: "/data/child-runs/r1.log",
+      started_at: new Date(Date.now() - 5_000).toISOString(), updated_at: new Date().toISOString(),
+      finished_at: null, stop_requested: false,
+    };
+  }
+  const sectionLabels = (container: HTMLElement) =>
+    [...container.querySelectorAll("section[aria-label]")].map((s) => s.getAttribute("aria-label"));
+
+  beforeEach(() => {
+    useAppStore.setState({
+      selectedWorkspaceId: "ws",
+      selectedSessionIdByWorkspaceId: { ws: "chat" },
+      workspaces: [],
+      childProcesses: {},
+      childRuns: {},
+      agentBackgroundTasksBySessionId: {},
+    });
+  });
+  afterEach(() => {
+    useAppStore.setState({
+      childProcesses: {}, childRuns: {}, agentBackgroundTasksBySessionId: {},
+      selectedWorkspaceId: null, selectedSessionIdByWorkspaceId: {},
+    });
+  });
+
+  it("shows the empty line for a chat with nothing at all", async () => {
+    const container = await render(<AgentsPanel workspaceId="ws" taskHistory={historyWith([])} />);
+    expect(container.textContent).toContain(EMPTY);
+  });
+
+  it("lists launched agents next to background processes when the checklist is empty", async () => {
+    useAppStore.setState({
+      agentBackgroundTasksBySessionId: { chat: [backgroundTab()] },
+      childRuns: { [chatKey]: [childRun()] },
+    });
+    const container = await render(<AgentsPanel workspaceId="ws" taskHistory={historyWith([])} />);
+    expect(container.textContent).toContain("probe");
+    expect(container.textContent).toContain("bun run dev");
+    expect(container.textContent).not.toContain(EMPTY);
+  });
+
+  it("orders the tab like the design: current, agents, processes, history", async () => {
+    const history = taskHistory();
+    history.subagents = [{
+      id: "toolu-A", label: "Agent A: build pagination", tasks: [], completedCount: 0, totalCount: 0, status: "running",
+    }];
+    useAppStore.setState({
+      agentBackgroundTasksBySessionId: { chat: [backgroundTab()] },
+      childRuns: { [chatKey]: [childRun()] },
+      childProcesses: {
+        [chatKey]: {
+          receivedAt: Date.now(),
+          snapshot: { chat_session_id: "chat", sampled_at: 1, processes: [{ pid: 5, ppid: 1, name: "cargo" }] },
+        },
+      },
+    });
+    const container = await render(<AgentsPanel workspaceId="ws" taskHistory={history} />);
+    expect(sectionLabels(container)).toEqual([
+      "Current tasks",
+      "Agents launched from this chat",
+      "Subagent: Agent A: build pagination",
+      "Processes",
+      "Processes running under this chat",
+      "Task history",
+    ]);
   });
 });

@@ -1928,6 +1928,7 @@ pub async fn send_chat_message(
     // so each call site can choose between retry-with-fresh-session and
     // surface-the-structured-error before any event emission happens.
     let ws_env_for_persistent = ws_env.clone();
+    let agent_identity = state.child_auth.identity_for(&chat_session_id);
     let resolved_env_for_persistent = resolved_env.clone();
     let codex_permission_level_for_persistent = codex_permission_level;
     // Pre-cloned for the Codex rate-limit subscriber task spawned
@@ -1943,6 +1944,7 @@ pub async fn send_chat_message(
                                  instructions: Option<String>,
                                  settings: AgentSettings| {
         let env = ws_env_for_persistent.clone();
+        let identity = agent_identity.clone();
         let resolved = resolved_env_for_persistent.clone();
         let app_handle_for_this_call = app_for_persistent.clone();
         async move {
@@ -1967,6 +1969,7 @@ pub async fn send_chat_message(
                         settings: &settings,
                         workspace_env: Some(&env),
                         resolved_env: Some(&resolved),
+                        agent_identity: Some(&identity),
                     })
                     .await?;
                     Ok::<Arc<AgentSession>, String>(Arc::new(AgentSession::from_claude_code(
@@ -1988,6 +1991,7 @@ pub async fn send_chat_message(
                             mcp_config: settings.mcp_config.clone(),
                             workspace_env: Some(env.clone()),
                             resolved_env: Some(resolved.clone()),
+                            agent_identity: Some(identity.clone()),
                             probe_mode: false,
                         },
                     )
@@ -2069,6 +2073,7 @@ pub async fn send_chat_message(
                             mcp_config: settings.mcp_config.clone(),
                             workspace_env: Some(env.clone()),
                             resolved_env: Some(resolved.clone()),
+                            agent_identity: Some(identity.clone()),
                             probe_mode: false,
                         },
                     )
@@ -2482,6 +2487,10 @@ pub async fn send_chat_message(
         }
     }
     drop(agents);
+    let exited = ps_for_remote_control_reenable
+        .as_ref()
+        .map(|ps| ps.subscribe());
+    super::child_processes::watch(&app, &chat_session_id, spawned_pid, exited);
 
     if let Some((rx, controls, generation)) = child_events {
         super::subagents::observe_process(

@@ -10,6 +10,11 @@ import type {
 import type { WorkspaceTaskHistoryResult } from "../../hooks/useWorkspaceTaskHistory";
 import { useActiveTaskScroll } from "../../hooks/useActiveTaskScroll";
 import { SubagentDetails, SubagentStatus } from "./SubagentDetails";
+import { ChildProcessList } from "./ChildProcessList";
+import { ChildRunList } from "./ChildRunList";
+import { useChildWorkCounts } from "../../hooks/useChildWorkCounts";
+import { AgentProcessesSection } from "./AgentProcessesSection";
+import { agentsTabStatusLine, type AgentProcessRow } from "./agentsPanelModel";
 import { BoundedScrollPane } from "../shared/BoundedScrollPane";
 import styles from "./TaskList.module.css";
 
@@ -193,15 +198,29 @@ function RunSummary({
   );
 }
 
+const NO_PROCESSES: readonly AgentProcessRow[] = [];
+
+/**
+ * The Agents tab's scroll pane, in the design's order: the current
+ * checklist; agents (launched agents, sub-agents, teammate lanes);
+ * processes (the workspace's background processes, then the chat's live
+ * process tree); history. Its empty line shows only when every one of
+ * those is empty.
+ */
 export const TaskList = memo(function TaskList({
   taskHistory,
+  workspaceId,
+  backgroundProcesses = NO_PROCESSES,
 }: {
   taskHistory: WorkspaceTaskHistoryResult;
+  /** Owner of `backgroundProcesses`; clicking one opens its terminal tab. */
+  workspaceId?: string;
+  backgroundProcesses?: readonly AgentProcessRow[];
 }) {
   const { t } = useTranslation();
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
   const listRef = useRef<HTMLDivElement>(null);
-  const { current, sessions, siblings, subagents, loading } = taskHistory;
+  const { current, sessions, siblings, subagents } = taskHistory;
 
   // The active task drives auto-scroll: when its id changes the hook brings
   // the matching row into view (unless the user has scrolled away).
@@ -215,14 +234,19 @@ export const TaskList = memo(function TaskList({
   const hasHistory = sessions.length > 0;
   const hasSubagents = subagents.length > 0;
   const hasSiblings = siblings.length > 0;
-  const isEmpty = !hasCurrent && !hasHistory && !hasSubagents && !hasSiblings;
+  const processes = workspaceId ? backgroundProcesses : NO_PROCESSES;
+  const childWork = useChildWorkCounts();
+  const statusLine = agentsTabStatusLine(taskHistory, {
+    backgroundProcesses: processes.length,
+    ...childWork,
+  });
 
   return (
     <div className={styles.container}>
       <BoundedScrollPane ref={listRef} className={styles.list}>
-        {isEmpty && (
+        {statusLine && (
           <div className={styles.empty}>
-            {loading ? t("tasks_loading") : t("tasks_none")}
+            {statusLine === "loading" ? t("tasks_loading") : t("tasks_none")}
           </div>
         )}
 
@@ -245,6 +269,7 @@ export const TaskList = memo(function TaskList({
           </section>
         )}
 
+        <ChildRunList />
         {hasSubagents &&
           subagents.map((run) => <SubagentSection key={run.id} run={run} />)}
 
@@ -275,6 +300,11 @@ export const TaskList = memo(function TaskList({
               ))}
             </section>
           ))}
+
+        {workspaceId && processes.length > 0 && (
+          <AgentProcessesSection workspaceId={workspaceId} processes={processes} />
+        )}
+        <ChildProcessList />
 
         {hasHistory && (
           <section className={styles.section} aria-label={t("tasks_history_aria")}>

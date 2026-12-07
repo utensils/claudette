@@ -348,6 +348,12 @@ pub async fn dispatch(
             )
             .map_err(|e| e.to_string())
         }
+        "list_child_runs" => crate::child_runs::list(state, &param_chat_session_id(&params)),
+        "request_child_run_stop" => crate::child_runs::request_stop(
+            state,
+            &param_chat_session_id(&params),
+            &param_str(&params, "id"),
+        ),
         "get_chat_session" => {
             let chat_session_id = param_chat_session_id(&params);
             handle_get_chat_session(state, &chat_session_id)
@@ -918,6 +924,8 @@ async fn handle_send_chat_message(
                 &agent_settings,
                 Some(&ws_env),
                 Some(&resolved_env),
+                // No local IPC here to register child runs against.
+                None,
             )
             .await
             {

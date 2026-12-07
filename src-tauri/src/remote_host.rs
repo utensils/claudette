@@ -28,6 +28,10 @@ const FORWARDED_EVENTS: &[&str] = &[
     "subagent-run-updated",
     "subagent-control-resolved",
     "subagent-runs-invalidated",
+    // argv is stripped in `outbound_envelope`.
+    claudette::process_watch::EVENT_NAME,
+    // command reduced to its program, log_path dropped, in `outbound_envelope`.
+    crate::commands::chat::child_runs::CHILD_RUN_UPDATED_EVENT,
     "agent-permission-prompt",
     "agent-background-task",
     "agent-task-output",
@@ -115,6 +119,12 @@ fn outbound_envelope(name: &str, raw_payload: &str) -> Option<Value> {
         && let Some(id) = obj.get("chat_session_id").cloned()
     {
         obj.entry("session_id").or_insert(id);
+    }
+    if name == claudette::process_watch::EVENT_NAME {
+        claudette::process_watch::redact_for_remote(&mut payload);
+    }
+    if name == crate::commands::chat::child_runs::CHILD_RUN_UPDATED_EVENT {
+        claudette::child_run::remote::redact_for_remote(&mut payload);
     }
     Some(json!({ "event": name, "payload": payload }))
 }
@@ -221,6 +231,20 @@ impl RpcHost for TauriRpcHost {
                 .await?;
                 Ok(json!(null))
             }
+            "list_chat_child_processes" => {
+                let watch = app.state::<claudette::process_watch::ChildProcessWatch>();
+                let mut value = to_value(watch.snapshot(&chat_session_param(&params)?))?;
+                claudette::process_watch::redact_for_remote(&mut value);
+                Ok(value)
+            }
+            "list_child_runs" => {
+                commands::chat::child_runs::remote_list(app, &chat_session_param(&params)?)
+            }
+            "request_child_run_stop" => commands::chat::child_runs::remote_request_stop(
+                app,
+                &chat_session_param(&params)?,
+                &str_param(&params, "id")?,
+            ),
             "spawn_pty" => self.spawn_pty(&params).await,
             "write_pty" => {
                 let data: Vec<u8> = params
@@ -354,8 +378,42 @@ mod tests {
     }
 
     #[test]
+    fn outbound_envelope_strips_child_process_argv() {
+        let env = outbound_envelope(
+            claudette::process_watch::EVENT_NAME,
+            r#"{"chat_session_id":"c","sampled_at":1,"processes":[{"pid":2,"ppid":1,"name":"claude","argv_summary":"claude -p --key=secret","agent_cli":"claude","started_at_ms":null}]}"#,
+        )
+        .unwrap();
+        assert!(!env.to_string().contains("secret"));
+        assert!(env["payload"]["processes"][0].get("argv_summary").is_none());
+        assert_eq!(env["payload"]["processes"][0]["agent_cli"], "claude");
+    }
+
+    #[test]
     fn outbound_envelope_leaves_other_events_untouched() {
         let env = outbound_envelope("pty-exit", r#"{"pty_id":3}"#).unwrap();
         assert_eq!(env, json!({"event": "pty-exit", "payload": {"pty_id": 3}}));
+    }
+
+    #[test]
+    fn outbound_envelope_reduces_child_runs_to_their_program() {
+        let env = outbound_envelope(
+            crate::commands::chat::child_runs::CHILD_RUN_UPDATED_EVENT,
+            r#"{"id":"r1","session_id":"c","name":"review","command":"/usr/local/bin/claude -p --api-key=s3cret","harness":"claude","pid":42,"status":"running","exit_code":null,"summary":null,"log_path":"/Users/me/Library/claudette/child-runs/r1.log","started_at":"t","updated_at":"t","finished_at":null,"stop_requested":false}"#,
+        )
+        .unwrap();
+        assert!(!env.to_string().contains("s3cret"));
+        assert!(!env.to_string().contains("child-runs"));
+        assert_eq!(env["payload"]["command"], "claude");
+        assert!(env["payload"].get("log_path").is_none());
+        assert_eq!(env["payload"]["session_id"], "c");
+        assert_eq!(env["payload"]["status"], "running");
+    }
+
+    #[test]
+    fn child_run_updates_are_forwarded_to_paired_clients() {
+        assert!(
+            FORWARDED_EVENTS.contains(&crate::commands::chat::child_runs::CHILD_RUN_UPDATED_EVENT)
+        );
     }
 }
