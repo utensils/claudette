@@ -295,6 +295,12 @@
       "Brain"
     ]
   },
+  "advisor": {
+    "svg": "<path d=\"M5.5 10.5V9L3.5 7V4.5L5.5 2.5h5l2 2V7l-2 2v1.5Z\"/><path d=\"M6 13h4\"/><rect class=\"f\" x=\"7.25\" y=\"5.25\" width=\"1.5\" height=\"1.5\"/>",
+    "lucide": [
+      "Lightbulb"
+    ]
+  },
   "chat": {
     "svg": "<path d=\"M2 3h12v8H7l-3 3v-3H2Z\"/>",
     "lucide": [
