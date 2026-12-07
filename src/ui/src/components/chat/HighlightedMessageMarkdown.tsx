@@ -93,9 +93,15 @@ function applyHighlights(root: HTMLElement, query: string): void {
     acceptNode(node) {
       // Skip text already wrapped in a previous mark (defensive — cleanup
       // should have removed them, but the check makes re-runs idempotent).
+      // Also skip drawn data blocks: their DOM is React-owned and re-renders
+      // on sort / hover, so injected marks would fight it (and a <mark>
+      // inside SVG text is invalid).
       let p: Node | null = node.parentNode;
       while (p && p !== root) {
         if ((p as HTMLElement).classList?.contains(SEARCH_MARK_CLASS)) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        if ((p as HTMLElement).hasAttribute?.("data-rich-block")) {
           return NodeFilter.FILTER_REJECT;
         }
         p = p.parentNode;
