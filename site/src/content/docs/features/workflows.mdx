@@ -11,7 +11,7 @@ A workflow appears in the transcript as a card, in place of the tool call that l
 
 - **Header** — the workflow's name (read from the script's `meta.name`), how many agents have finished, total tokens, and a badge for any that failed. A progress rail underneath fills as agents complete, turning green on success or red if any agent errored.
 - **Phase groups** — agents are grouped under the phase that spawned them, in declaration order.
-- **Agent rows** — one per subagent, showing its state (`○` queued, `◐` running, `●` done, `✕` failed), model, token count, tool-call count, and elapsed time. The second line shows the agent's latest tool activity, or its error if it failed.
+- **Agent rows** — one per subagent, showing its state as a pixel status glyph (a dim dot while queued, a moving ring while running, a check when done, an X when failed, a dim crescent when cancelled), model, token count, tool-call count, and elapsed time. The second line shows the agent's latest tool activity, or its error if it failed.
 - **Script** — a collapsed disclosure at the bottom of the card holds the workflow script itself.
 
 Rows carry extra badges where relevant: `cached` when a resumed run served an agent from its prior result instead of re-running it, `retry N` when an agent needed more than one attempt, and `worktree` or `remote` when an agent ran isolated.

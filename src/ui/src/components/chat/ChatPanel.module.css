@@ -998,7 +998,7 @@
 
 .toolName {
   font-weight: 500;
-  color: var(--text-muted);
+  color: var(--text-primary);
   flex-shrink: 0;
   font-family: var(--font-mono);
   font-size: 11px;
@@ -1065,14 +1065,14 @@
 
 .skillActivationIcon {
   flex-shrink: 0;
-  color: var(--accent-primary);
+  color: var(--text-muted);
 }
 
 .skillActivationName {
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 500;
-  color: var(--text-muted);
+  color: var(--text-primary);
 }
 
 .skillActivationSuffix {
@@ -1232,17 +1232,30 @@
   content: " ";
 }
 
+/* Nested call state sits at the row's end, centred on the first line. */
 .agentToolCallStateIcon {
   flex: 0 0 auto;
-  width: 10px;
-  font-size: 9px;
-  line-height: 16px;
+  margin: 4px 0 0 auto;
 }
 
 .agentStateIcon {
   flex: 0 0 auto;
-  width: 10px;
-  font-size: 10px;
+}
+
+/* The Agent header's state sits at the header's end. */
+.agentHeaderState {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* What a tool-call row is, by kind: always muted, never tinted per tool. */
+.toolGlyph {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+
+.agentToolCall .toolGlyph {
+  margin-top: 1px;
 }
 
 /* Subagent type ("Explore", "Plan", …) next to the Agent tool name. */

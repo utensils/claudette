@@ -93,7 +93,7 @@ afterEach(async () => {
 });
 
 describe("AgentToolCallGroup", () => {
-  it("colors only the Agent tool name and leaves the agent description in summary styling", async () => {
+  it("shows the Agent tool name untinted beside its glyph, description in summary styling", async () => {
     const container = await render(
       <AgentToolCallGroup
         activity={activity("Agent", {
@@ -104,15 +104,16 @@ describe("AgentToolCallGroup", () => {
       />,
     );
 
-    const coloredName = container.querySelector("span[style]");
-    expect(coloredName?.textContent).toBe("Agent");
-    expect(coloredName?.getAttribute("style") ?? "").toContain("color:");
+    const name = container.querySelector(`.${styles.toolName}`);
+    expect(name?.textContent).toBe("Agent");
+    expect(name?.getAttribute("style")).toBeNull();
+    expect(name?.previousElementSibling?.classList.contains(styles.toolGlyph)).toBe(true);
 
-    const summary = Array.from(container.querySelectorAll("span")).find(
-      (span) => span.textContent === "AgentRandom",
-    );
-    expect(summary).toBeTruthy();
+    const summary = container.querySelector(`.${styles.toolSummary}`);
+    expect(summary?.textContent).toBe("AgentRandom");
     expect(summary?.getAttribute("style")).toBeNull();
+    // State sits at the header's end as the AgentStatus glyph.
+    expect(container.querySelector(`.${styles.agentHeaderState}`)?.getAttribute("data-state")).toBeTruthy();
   });
 
   it("uses the unbordered inline variant when grouping is disabled", async () => {
@@ -304,7 +305,7 @@ describe("ToolActivitiesSection", () => {
     // two tools collapse into the pill, the skill marker stays visible.
     expect(container.textContent).toContain("2 tool calls");
     expect(container.textContent).toContain("commit-changes");
-    expect(container.textContent).toContain("activated");
+    expect(container.textContent).toContain("Loaded skill");
     expect(renderedToolRows(container)).toBe(0);
     // No collapsible wrapper around the skill marker itself.
     expect(container.querySelector(`.${styles.skillActivation}`)).toBeTruthy();

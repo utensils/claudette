@@ -72,13 +72,15 @@ Most advisor models return their advice encrypted, so only the model can read it
 
 ## Tool Call Details
 
+Each tool-call row starts with a muted icon for the kind of call: reading a file, searching, editing, writing a new file, running a shell command, fetching from the web, or calling an MCP server. Rows inside an MCP server group skip the icon, since the group header already shows it. In a grouped block, a status glyph at the row's end says how the call went.
+
 When `Settings > Appearance > Extended tool call output` is enabled, tool-call rows in the chat timeline include an expand chevron for inspecting the exact input the agent sent to that tool. Code-like inputs such as SQL queries, JavaScript browser evaluations, shell commands, and JSON payloads render in a syntax-highlighted block; plain inputs such as file paths render as monospace text.
 
 The expanded state sticks to each tool call while the chat panel re-renders, so you can keep a long query or command open while later tool activity streams in.
 
 Sub-agent runs from the Agent tool render as their own expandable transcript blocks instead of being mixed into adjacent tool-call groups. Expanding one shows the delegated prompt, captured thinking blocks, nested tool calls, live progress, and the final result returned to the parent agent.
 
-The block's header shows a state glyph (`◐` running, `●` done, `✕` failed, `–` stopped), the sub-agent type when one was requested (e.g. `Explore`, `Plan`), and — once the CLI reports it — the sub-agent's tool-call count, total tokens, and elapsed time. Collapsing the block hides only the nested transcript, so that summary stays visible.
+The block's header shows the sub-agent icon, the sub-agent type when one was requested (e.g. `Explore`, `Plan`), and — once the CLI reports it — the sub-agent's tool-call count, total tokens, and elapsed time, with a pixel status glyph at its end (running, done, failed or cancelled). Nested tool calls show the same glyph. Collapsing the block hides only the nested transcript, so that summary stays visible.
 
 - **Parallel agents** — when the agent launches several sub-agents back to back, they roll up under a single **N agents** header with live per-state counts (`2 running · 1 done`) and the combined token total. Each sub-agent inside stays individually collapsible.
 - **Long transcripts** — only the latest 8 nested tool calls are shown at first; **Show all N tool calls** reveals the rest. Long results are clamped behind **Show full result**. An active chat search reveals everything so matches are never hidden.

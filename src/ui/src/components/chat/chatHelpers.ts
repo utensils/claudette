@@ -25,23 +25,3 @@ export function formatElapsedSeconds(secs: number): string {
 export function formatDurationMs(ms: number): string {
   return formatElapsedSeconds(Math.max(1, Math.floor(ms / 1000)));
 }
-
-/** Semantic colors for tool names — makes tool activity scannable at a glance. */
-export const TOOL_COLORS: Record<string, string> = {
-  Read: "var(--tool-read)",
-  Glob: "var(--tool-read)",
-  Grep: "var(--tool-read)",
-  Write: "var(--tool-write)",
-  Edit: "var(--tool-edit)",
-  Bash: "var(--tool-bash)",
-  WebSearch: "var(--tool-web)",
-  WebFetch: "var(--tool-web)",
-  Agent: "var(--tool-agent)",
-  // Same family as Agent — a workflow is a fan-out of them.
-  Workflow: "var(--tool-agent)",
-  AskUserQuestion: "var(--accent-primary)",
-};
-
-export function toolColor(name: string): string {
-  return TOOL_COLORS[name] ?? "var(--text-muted)";
-}

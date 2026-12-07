@@ -8,7 +8,6 @@ import groupStyles from "./ToolCallGroup.module.css";
 import { TurnFooter } from "./TurnFooter";
 import { TaskProgressBar } from "./TaskProgressBar";
 import { activityMatchesSearch } from "./agentToolCallRendering";
-import { toolColor } from "./chatHelpers";
 import { AgentToolCallGroup } from "./AgentToolCallGroup";
 import { WorkflowCard } from "./WorkflowCard";
 import { ToolActivityRow } from "./ToolActivityRow";
@@ -26,32 +25,6 @@ import {
   type EditSummary,
   summarizeTurnEdits,
 } from "./editActivitySummary";
-
-/// Split the leading "Agent" / "Skill" / "Workflow" prefix on a turn label
-/// into a colored span so the finalized summary matches the accent color
-/// used while the turn was still running. Handles three label shapes:
-///   • bare  — "Agent" / "Skill" / "Workflow"
-///   • prefixed — "Agent <description>" / "Workflow <name>"
-///   • anything else — rendered untouched
-/// Kept inline rather than promoted to a helper module — the only
-/// other consumer of `toolColor` already lives in TurnSummary.
-const COLORED_PREFIX = /^(Agent|Skill|Workflow)(?:\s+(.+))?$/;
-function renderTurnLabel(label: string) {
-  const match = COLORED_PREFIX.exec(label);
-  if (!match) return label;
-  const [, tool, rest] = match;
-  return (
-    <>
-      <span style={{ color: toolColor(tool) }}>{tool}</span>
-      {rest != null && (
-        <>
-          {" "}
-          {rest}
-        </>
-      )}
-    </>
-  );
-}
 
 /**
  * Render a single completed turn summary (collapsible tool call list).
@@ -269,7 +242,7 @@ export function TurnSummary({
             )}
             <span className={groupStyles.turnLabel}>
               {label != null ? (
-                renderTurnLabel(label)
+                label
               ) : (
                 visibleActivities.length === 1
                   ? t("tool_calls_singular", { count: 1 })

@@ -19,7 +19,7 @@ import { AgentStatus } from "../ui/AgentStatus";
 import type { AgentStatusState } from "../../utils/agentStatusState";
 import { toolCallReadLines } from "./toolCallRowMeta";
 import { useTranslation } from "react-i18next";
-import { toolColor } from "./chatHelpers";
+import { toolGlyphName } from "./toolGlyph";
 import { CodeBlock } from "./CodeBlock";
 import { InlineEditSummary } from "./EditChangeSummary";
 import {
@@ -73,7 +73,7 @@ export const ToolActivityRow = memo(function ToolActivityRow(
   props: ToolActivityRowProps,
 ) {
   // Skill invocations get a distinct, non-expandable presentation — a
-  // "<skill> activated" marker with the wand icon — instead of the
+  // "Loaded skill <skill>" marker with the skill glyph — instead of the
   // generic tool row, so a glance at the transcript shows which skills
   // the agent pulled in. Dispatched here (rather than an early return
   // inside the body) so the generic row's hooks stay unconditional.
@@ -108,6 +108,7 @@ function SkillActivationRow({
   searchQuery: string;
   inline?: boolean;
 }) {
+  const { t } = useTranslation("chat");
   const skillName = skillActivationName(activity);
   return (
     <div
@@ -120,15 +121,15 @@ function SkillActivationRow({
             : styles.skillActivation
         }
       >
-        <Icon name="auto-fix"
+        <Icon name="skill"
           size={14}
           aria-hidden="true"
           className={styles.skillActivationIcon}
         />
+        <span className={styles.skillActivationSuffix}>{t("skill_loaded")}</span>
         <span className={styles.skillActivationName}>
           <HighlightedPlainText text={skillName} query={searchQuery} />
         </span>
-        <span className={styles.skillActivationSuffix}> activated</span>
       </div>
     </div>
   );
@@ -240,6 +241,16 @@ function GenericToolActivityRow({
             <Icon name="chevron-right" size={14} aria-hidden="true" />
           </button>
         )}
+        {/* Inside an MCP group the header already carries the connector,
+            and an edit summary draws its own pencil. */}
+        {!mcp && !editSummary && (
+          <Icon
+            name={toolGlyphName(activity.toolName)}
+            size={14}
+            aria-hidden="true"
+            className={styles.toolGlyph}
+          />
+        )}
         {editSummary ? (
           <InlineEditSummary
             summary={editSummary}
@@ -248,12 +259,7 @@ function GenericToolActivityRow({
             onOpenFile={openEditedFile}
           />
         ) : (
-          <span
-            className={styles.toolName}
-            style={{ color: toolColor(activity.toolName) }}
-          >
-            {displayName}
-          </span>
+          <span className={styles.toolName}>{displayName}</span>
         )}
         {!editSummary && summary && (
           <span className={styles.toolSummary}>

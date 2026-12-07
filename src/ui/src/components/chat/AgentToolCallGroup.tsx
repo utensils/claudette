@@ -4,7 +4,7 @@ import type { ToolActivity } from "../../stores/useAppStore";
 import { relativizePath } from "../../hooks/toolSummary";
 import { HighlightedPlainText } from "./HighlightedPlainText";
 import styles from "./ChatPanel.module.css";
-import { formatDurationMs, toolColor } from "./chatHelpers";
+import { formatDurationMs } from "./chatHelpers";
 import { formatTokens } from "./formatTokens";
 import {
   activitySummaryText,
@@ -16,6 +16,8 @@ import { DisclosureHeader } from "./DisclosureHeader";
 import { InlineEditSummary } from "./EditChangeSummary";
 import { summarizeAgentToolCallEdit } from "./editActivitySummary";
 import { TaskStateIcon } from "./TaskStateIcon";
+import { toolGlyphName } from "./toolGlyph";
+import { Icon } from "../ui";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { HighlightedMessageMarkdown } from "./HighlightedMessageMarkdown";
 
@@ -87,17 +89,8 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
 
   const headerContent = (
     <>
-      <TaskStateIcon
-        state={state}
-        label={activity.agentStatus || state}
-        className={styles.agentStateIcon}
-      />
-      <span
-        className={styles.toolName}
-        style={{ color: toolColor(activity.toolName) }}
-      >
-        {activity.toolName}
-      </span>
+      <Icon name={toolGlyphName(activity.toolName)} size={14} className={styles.toolGlyph} />
+      <span className={styles.toolName}>{activity.toolName}</span>
       {subagentType && (
         <span className={styles.agentTypeBadge}>{subagentType}</span>
       )}
@@ -109,6 +102,11 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
           />
         </span>
       )}
+      <TaskStateIcon
+        state={state}
+        label={activity.agentStatus || state}
+        className={styles.agentHeaderState}
+      />
     </>
   );
 
@@ -208,6 +206,30 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
                   const editSummary = summarizeAgentToolCallEdit(call);
                   return (
                     <div key={call.toolUseId} className={styles.agentToolCall}>
+                      {!editSummary && (
+                        <Icon
+                          name={toolGlyphName(call.toolName)}
+                          size={14}
+                          className={styles.toolGlyph}
+                        />
+                      )}
+                      {editSummary ? (
+                        <InlineEditSummary
+                          summary={editSummary}
+                          searchQuery={searchQuery}
+                          worktreePath={worktreePath}
+                        />
+                      ) : (
+                        <span className={styles.agentToolCallName}>{call.toolName}</span>
+                      )}
+                      {!editSummary && callSummary && (
+                        <span className={styles.agentToolCallSummary}>
+                          <HighlightedPlainText
+                            text={relativizePath(callSummary, worktreePath)}
+                            query={searchQuery}
+                          />
+                        </span>
+                      )}
                       <TaskStateIcon
                         state={
                           call.status === "completed"
@@ -219,28 +241,6 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
                         label={call.status}
                         className={styles.agentToolCallStateIcon}
                       />
-                      {editSummary ? (
-                        <InlineEditSummary
-                          summary={editSummary}
-                          searchQuery={searchQuery}
-                          worktreePath={worktreePath}
-                        />
-                      ) : (
-                        <span
-                          className={styles.agentToolCallName}
-                          style={{ color: toolColor(call.toolName) }}
-                        >
-                          {call.toolName}
-                        </span>
-                      )}
-                      {!editSummary && callSummary && (
-                        <span className={styles.agentToolCallSummary}>
-                          <HighlightedPlainText
-                            text={relativizePath(callSummary, worktreePath)}
-                            query={searchQuery}
-                          />
-                        </span>
-                      )}
                     </div>
                   );
                 })}

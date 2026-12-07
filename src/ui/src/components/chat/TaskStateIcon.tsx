@@ -1,46 +1,35 @@
 import { useTranslation } from "react-i18next";
-import styles from "./TaskStateIcon.module.css";
+import { AgentStatus } from "../ui";
+import type { AgentStatusState } from "../../utils/agentStatusState";
 
 /** Normalized lifecycle state shared by workflow agents and subagents. */
 export type TaskState = "queued" | "progress" | "done" | "error" | "stopped";
 
-export function taskStateGlyph(state: string): string {
+/** The AgentStatus glyph for a task state. Each state gets its own glyph,
+ *  so they read apart in greyscale. */
+export function taskStateGlyph(state: string): AgentStatusState {
   switch (state) {
     case "done":
-      return "●";
+      return "done";
     case "error":
-      return "✕";
+      return "stopped";
     case "progress":
-      return "◐";
+      return "running";
     case "stopped":
-      // Reconciled straggler: the run ended before this agent did. Distinct
-      // from "queued" so a cancelled run doesn't read as one that never
-      // started, and from "error" so it doesn't read as a failure.
-      return "–";
+      // Reconciled straggler: the run ended before this agent did. The dim
+      // crescent keeps it apart from "queued" (never started) and from
+      // "error" (a failure).
+      return "sleeping";
     default:
-      // Covers "queued" and any state we don't recognize — both mean
-      // "hasn't produced anything yet" as far as the reader is concerned.
-      return "○";
+      // Covers "queued" and any state we don't recognize: neither has
+      // produced anything yet.
+      return "idle";
   }
 }
 
-function stateClass(state: string): string {
-  switch (state) {
-    case "done":
-      return styles.done;
-    case "error":
-      return styles.error;
-    case "progress":
-      return styles.progress;
-    // "stopped" shares the muted treatment with "queued": neither produced
-    // a result, and neither is a failure worth colouring.
-    default:
-      return styles.queued;
-  }
-}
-
-/** Colored state glyph (● ✕ ◐ – ○) used by workflow agent rows and Agent
- *  tool headers so both read the same at a glance. */
+/** State glyph for workflow agent rows, Agent tool headers and their
+ *  nested calls: the shared AgentStatus pixel glyph, so sub-agents read the
+ *  same as sessions. The accessible name stays the task state. */
 export function TaskStateIcon({
   state,
   label,
@@ -56,12 +45,10 @@ export function TaskStateIcon({
     defaultValue: state || "queued",
   });
   return (
-    <span
-      className={`${styles.icon} ${stateClass(state)}${className ? ` ${className}` : ""}`}
-      role="img"
-      aria-label={label ?? stateLabel}
-    >
-      {taskStateGlyph(state)}
-    </span>
+    <AgentStatus
+      state={taskStateGlyph(state)}
+      label={label ?? stateLabel}
+      className={className}
+    />
   );
 }
