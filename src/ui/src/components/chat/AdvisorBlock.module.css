@@ -1,0 +1,115 @@
+/* Advisor consultation marker. Boxed to match the thinking block and the
+   skill marker it sits among (see ThinkingBlock.module.css and `.skillBlock`
+   in ChatPanel.module.css). */
+.container {
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  margin: 4px 0;
+  overflow: hidden;
+  flex-shrink: 0;
+  transition: border-color var(--transition-fast);
+}
+
+.container:hover {
+  border-color: var(--text-faint);
+}
+
+.containerInline {
+  border: none;
+  border-radius: 0;
+  margin: 0;
+}
+
+.containerInline:hover {
+  border-color: transparent;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  background: transparent;
+  border: none;
+  font-size: var(--type-caption-size);
+  color: var(--text-dim);
+  text-align: left;
+}
+
+.headerInteractive {
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.headerInteractive:hover {
+  background: var(--hover-bg-subtle);
+}
+
+.headerInteractive:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.headerInline {
+  padding: 2px 8px;
+}
+
+.chevron {
+  font-family: var(--font-mono);
+  width: 10px;
+  color: var(--text-faint);
+  transition: transform var(--transition-fast);
+}
+
+.chevronExpanded {
+  transform: rotate(90deg);
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.label {
+  font-weight: 500;
+  color: var(--text-dim);
+}
+
+.errorCode {
+  font-family: var(--font-mono);
+  color: var(--text-faint);
+}
+
+.status {
+  margin-left: auto;
+}
+
+.content {
+  padding: 10px 12px;
+  font-size: var(--type-caption-size);
+  color: var(--text-muted);
+  max-height: 400px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.6;
+  border-top: 1px solid var(--divider);
+  background: var(--chat-input-bg);
+}
+
+.contentInline {
+  padding: 2px 8px 4px 28px;
+  border-top: none;
+  background: transparent;
+  max-height: none;
+  overflow-y: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .container,
+  .chevron,
+  .headerInteractive {
+    transition: none;
+  }
+}

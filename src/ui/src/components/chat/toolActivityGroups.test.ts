@@ -4,6 +4,7 @@ import type { ToolActivity } from "../../stores/useAppStore";
 import {
   groupHasRunningActivity,
   groupToolActivitiesForDisplay,
+  isFlatMarkerKind,
   skillActivationName,
   toolBreakdown,
 } from "./toolActivityGroups";
@@ -231,6 +232,20 @@ describe("toolActivityGroups", () => {
       "inline",
     );
     expect(groups.map((group) => group.kind)).toEqual(["agent", "agent"]);
+  });
+
+  it("renders an advisor consultation as its own flat entry between tool runs", () => {
+    const groups = groupToolActivitiesForDisplay([
+      activity("Read"),
+      activity("advisor", { toolUseId: "srvtoolu_01", inputJson: "" }),
+      activity("Edit"),
+    ]);
+
+    expect(groups.map((group) => group.kind)).toEqual(["tools", "advisor", "tools"]);
+    expect(groups[1].key).toBe("advisor:srvtoolu_01");
+    expect(isFlatMarkerKind(groups[1].kind)).toBe(true);
+    expect(isFlatMarkerKind("skill")).toBe(true);
+    expect(isFlatMarkerKind("tools")).toBe(false);
   });
 });
 

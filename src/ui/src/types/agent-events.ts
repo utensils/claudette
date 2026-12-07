@@ -171,6 +171,32 @@ export type StartContentBlock =
   | { type: "tool_use"; id: string; name: string; input?: unknown }
   | { type: "text" }
   | { type: "thinking" }
+  | ServerToolUseBlock
+  | AdvisorToolResultBlock
+  | { type: "Unknown" };
+
+/** A tool call the API runs itself (e.g. `advisor`). Its result arrives as
+ *  an assistant content block, never as a `user` `tool_result`. Mirrors
+ *  `StartContentBlock::ServerToolUse` in `src/agent/types.rs`. */
+export interface ServerToolUseBlock {
+  type: "server_tool_use";
+  id: string;
+  name: string;
+  input?: unknown;
+}
+
+export interface AdvisorToolResultBlock {
+  type: "advisor_tool_result";
+  tool_use_id: string;
+  content: AdvisorResultContent;
+}
+
+/** Mirrors `AdvisorResultContent` in `src/agent/types.rs`. The encrypted
+ *  advice of `advisor_redacted_result` is dropped on the Rust side. */
+export type AdvisorResultContent =
+  | { type: "advisor_result"; text: string; stop_reason?: string }
+  | { type: "advisor_redacted_result"; stop_reason?: string }
+  | { type: "advisor_tool_result_error"; error_code: string }
   | { type: "Unknown" };
 
 export interface AssistantMessage {
@@ -181,6 +207,8 @@ export type ContentBlock =
   | { type: "text"; text: string }
   | { type: "thinking"; thinking: string }
   | { type: "tool_use"; id: string; name: string }
+  | { type: "server_tool_use"; id: string; name: string }
+  | AdvisorToolResultBlock
   | { type: "Unknown" };
 
 export interface UserEventMessage {

@@ -36,6 +36,7 @@ import { TurnEditSummaryCard } from "./EditChangeSummary";
 import { summarizeTurnEdits } from "./editActivitySummary";
 import {
   groupToolActivitiesForDisplay,
+  isFlatMarkerKind,
   type ToolActivityDisplayGroup,
 } from "./toolActivityGroups";
 import { isClaudeAuthError } from "../auth/claudeAuth";
@@ -290,14 +291,14 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
           toolDisplayMode,
         );
         // The turn footer attaches to the last display group at the
-        // turn's final position — unless that group is a skill marker.
-        // Skills aren't tool calls; they render flat and flush, so the
+        // turn's final position — unless that group is a skill or advisor
+        // marker. Those aren't tool calls; they render flat and flush, so the
         // footer falls through to the standalone path (below) and stays
         // at the bottom of the turn instead of landing above the marker.
         let finalGroupIndex = -1;
         if (position === turn.afterMessageIndex) {
           const last = displayGroups.length - 1;
-          if (last >= 0 && displayGroups[last].kind !== "skill") {
+          if (last >= 0 && !isFlatMarkerKind(displayGroups[last].kind)) {
             finalGroupIndex = last;
           }
         }
@@ -583,13 +584,13 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
       <>
         {groupEntries.map(
           ({ turn, globalIdx, activities, label, kind, showFooter }) => {
-            // Skills aren't tool calls — render the flat "<skill> activated"
-            // marker, never a collapsible TurnSummary. (`showFooter` is
-            // always false for skill groups; see the layout builder.)
-            if (kind === "skill" && activities[0]) {
+            // Skills and advisor consultations aren't tool calls — render
+            // their flat marker, never a collapsible TurnSummary.
+            // (`showFooter` is always false for them; see the layout builder.)
+            if (isFlatMarkerKind(kind) && activities[0]) {
               return (
                 <ToolActivityRow
-                  key={`${turn.id}:${position}:skill:${activities[0].toolUseId}`}
+                  key={`${turn.id}:${position}:${kind}:${activities[0].toolUseId}`}
                   activity={activities[0]}
                   searchQuery={searchQuery}
                   worktreePath={worktreePath}

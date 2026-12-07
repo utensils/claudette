@@ -60,8 +60,9 @@ export const ToolActivitiesSection = memo(function ToolActivitiesSection({
         if (!first) return null;
         switch (group.kind) {
           case "skill":
-            // Skills aren't tool calls — render the flat "<skill> activated"
-            // marker directly, never inside a collapsible group.
+          case "advisor":
+            // Skills and advisor consultations aren't tool calls — render
+            // their flat marker directly, never inside a collapsible group.
             return (
               <ToolActivityRow
                 key={first.toolUseId}
@@ -69,6 +70,7 @@ export const ToolActivitiesSection = memo(function ToolActivitiesSection({
                 searchQuery={searchQuery}
                 worktreePath={worktreePath}
                 inline={inline}
+                live
               />
             );
           case "workflow":

@@ -47,10 +47,10 @@ pub use process::{AgentEvent, TurnHandle, run_turn, stop_agent, stop_agent_grace
 pub use provider_subagents::ChildControlReplay;
 pub use session::PersistentSession;
 pub use types::{
-    AssistantMessage, CompactMetadata, ContentBlock, ControlRequestInner, ControlResponsePayload,
-    Delta, FileAttachment, InnerStreamEvent, StartContentBlock, StreamEvent, TokenUsage,
-    TokenUsageIteration, UserContentBlock, UserEventMessage, UserMessageContent,
-    WorkflowAgentProgress, WorkflowProgressEntry, parse_stream_line,
+    AdvisorResultContent, AssistantMessage, CompactMetadata, ContentBlock, ControlRequestInner,
+    ControlResponsePayload, Delta, FileAttachment, InnerStreamEvent, StartContentBlock,
+    StreamEvent, TokenUsage, TokenUsageIteration, UserContentBlock, UserEventMessage,
+    UserMessageContent, WorkflowAgentProgress, WorkflowProgressEntry, parse_stream_line,
 };
 
 /// Per-turn settings that control CLI flags for the agent subprocess.

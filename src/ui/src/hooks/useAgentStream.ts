@@ -46,6 +46,7 @@ import { extractLatestCallUsage } from "../utils/extractLatestCallUsage";
 import { buildCompactionSentinel } from "../utils/compactionSentinel";
 import { pickMeterUsageFromResult } from "./pickMeterUsageFromResult";
 import { setPlanModeAndPersist } from "../components/chat/planModePersistence";
+import { applyAdvisorBlocks, type AdvisorActivityOps } from "./advisorStream";
 import {
   applyCommandLineEvent,
   approvalDetailValue,
@@ -628,6 +629,19 @@ export function useAgentStream() {
     // briefly coexist with the new one. This flag prevents the stale
     // listener from processing events.
     let active = true;
+    const advisorOps = (sessionId: string): AdvisorActivityOps => ({
+      hasActivity: (id) =>
+        (useAppStore.getState().toolActivities[sessionId] ?? []).some(
+          (a) => a.toolUseId === id,
+        ),
+      add: (activity) => addToolActivity(sessionId, activity),
+      update: (id, updates) => updateToolActivity(sessionId, id, updates),
+    });
+    const currentAssistantOrdinal = (sessionId: string) =>
+      (turnMessageCountRef.current[sessionId] || 0) +
+      ((useAppStore.getState().streamingContent[sessionId] || "").trim().length > 0
+        ? 1
+        : 0);
     const unlisten = listen<AgentStreamPayload>("agent-stream", (event) => {
       if (!active) return;
       const { workspace_id: wsId, chat_session_id: sessionId, event: agentEvent } =
@@ -1040,6 +1054,13 @@ export function useAgentStream() {
                       void setPlanModeAndPersist(sessionId, false);
                     }
                   }
+                  if (inner.content_block) {
+                    applyAdvisorBlocks(
+                      [inner.content_block],
+                      advisorOps(sessionId),
+                      currentAssistantOrdinal(sessionId),
+                    );
+                  }
                   break;
                 }
                 case "content_block_stop": {
@@ -1091,6 +1112,11 @@ export function useAgentStream() {
             // The CLI may fire multiple assistant events per turn: one with
             // thinking blocks only (no text), then one with text. We only
             // add a message and clear thinking when we have actual text.
+            applyAdvisorBlocks(
+              streamEvent.message.content,
+              advisorOps(sessionId),
+              currentAssistantOrdinal(sessionId),
+            );
             const { text, thinking } = extractAssistantMessageParts(
               streamEvent.message.content,
             );
