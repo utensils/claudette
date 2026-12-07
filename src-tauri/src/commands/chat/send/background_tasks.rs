@@ -15,13 +15,10 @@ use claudette::agent::workflow_progress::WorkflowActivityStatusEvent;
 use claudette::agent::{
     AgentEvent, InnerStreamEvent, StartContentBlock, StreamEvent, WorkflowProgressEntry,
 };
-use claudette::chat::{
-    PersistAssistantArgs, assistant_usage_fields_from_result, persist_main_chat_assistant,
-};
 use claudette::db::{CLAUDETTE_TERMINAL_TITLE, Database};
 use claudette::model::{TerminalTab, TerminalTabKind};
 
-use crate::commands::chat::{AgentStreamPayload, now_iso};
+use crate::commands::chat::now_iso;
 use crate::state::{AgentSessionState, AppState};
 
 pub(super) fn emit_agent_background_task_event(
@@ -347,7 +344,7 @@ pub(super) async fn arm_background_task_from_system_notification(
 /// `running_background_tasks` (via [`apply_task_notification_status`]);
 /// non-terminal System notifications re-arm it. Shared by the wake's injected-
 /// turn loop and [`drain_pending_task_notifications`] so both stay in sync.
-async fn apply_stream_task_notification(
+pub(super) async fn apply_stream_task_notification(
     event: &AgentEvent,
     app: &AppHandle,
     db_path: &Path,
@@ -1007,6 +1004,11 @@ pub(super) fn schedule_background_task_wake(
         };
 
         let mut rx = ps.subscribe();
+        // The Claude CLI answers a task notification itself by starting a turn
+        // once idle; the detached-turn watcher records that turn. Count those
+        // from here so the wake only injects its own prompt for a CLI that
+        // does not, instead of sending a duplicate.
+        let detached_turns_before = ps.detached_turns_started();
         let completion = loop {
             let event = match tokio::time::timeout(Duration::from_secs(600), rx.recv()).await {
                 Ok(Ok(event)) => event,
@@ -1127,6 +1129,22 @@ pub(super) fn schedule_background_task_wake(
         )
         .await;
 
+        // Give the CLI a moment to dequeue the notification and start its own
+        // turn before deciding whether a wake prompt is needed at all.
+        tokio::time::sleep(CLI_SELF_CONTINUE_GRACE).await;
+        if ps.detached_turns_started() > detached_turns_before {
+            tracing::debug!(
+                target: "claudette::chat",
+                chat_session_id = %chat_session_id,
+                task_id = %completion.task_id,
+                "CLI answered the background task itself; skipping wake prompt"
+            );
+            // The CLI's own turn holds `active_pid` (via the detached-turn
+            // watcher), so leave it alone.
+            finish_background_wake(app, db_path, workspace_id, chat_session_id, &ps, None).await;
+            return;
+        }
+
         let trusted_output =
             read_background_output_for_prompt(trusted_output_file.as_deref()).await;
         let prompt =
@@ -1179,9 +1197,12 @@ pub(super) fn schedule_background_task_wake(
         crate::tray::rebuild_tray(&app);
 
         let mut turn_rx = handle.event_rx;
-        let mut last_assistant_msg_id: Option<String> = None;
-        let mut pending_thinking: Option<String> = None;
-        let mut latest_usage: Option<claudette::agent::TokenUsage> = None;
+        let mut recorder = super::detached_turns::TurnRecorder::new(
+            app.clone(),
+            db_path.clone(),
+            workspace_id.clone(),
+            chat_session_id.clone(),
+        );
         // Gap 4: a wedged CLI (no Result, no exit) would block this loop forever
         // and leave `background_wake_active` stuck true, permanently rejecting
         // every future wake for the session. A live wake turn streams events
@@ -1203,95 +1224,60 @@ pub(super) fn schedule_background_task_wake(
                     break;
                 }
             };
-
-            apply_stream_task_notification(&event, &app, &db_path, &workspace_id, &chat_session_id)
-                .await;
-
-            super::route_turn_control_request(&app, &workspace_id, &chat_session_id, &event).await;
-
-            if let AgentEvent::Stream(StreamEvent::Stream {
-                event: InnerStreamEvent::MessageDelta { usage: Some(u) },
-            }) = &event
-            {
-                latest_usage = Some(u.clone());
-            }
-
-            if let Some(msg_id) = persist_main_chat_assistant(
-                &event,
-                PersistAssistantArgs {
-                    db_path: &db_path,
-                    workspace_id: &workspace_id,
-                    chat_session_id: &chat_session_id,
-                    pending_thinking: &mut pending_thinking,
-                    latest_usage: &mut latest_usage,
-                    created_at: now_iso(),
-                },
-            ) {
-                last_assistant_msg_id = Some(msg_id);
-            }
-
-            if let AgentEvent::Stream(StreamEvent::Result {
-                total_cost_usd,
-                duration_ms,
-                usage,
-                ..
-            }) = &event
-                && let Ok(db) = Database::open(&db_path)
-                && let Some(ref msg_id) = last_assistant_msg_id
-            {
-                if let Some(usage) = usage {
-                    let usage = assistant_usage_fields_from_result(usage);
-                    let _ = db.update_chat_message_usage_if_missing(
-                        msg_id,
-                        usage.input_tokens,
-                        usage.output_tokens,
-                        usage.cache_read_input_tokens,
-                        usage.cache_creation_input_tokens,
-                    );
-                }
-                if let (Some(cost), Some(dur)) = (total_cost_usd, duration_ms) {
-                    let _ = db.update_chat_message_cost(msg_id, *cost, *dur);
-                }
-            }
-
-            let is_done = matches!(
-                &event,
-                AgentEvent::Stream(StreamEvent::Result { .. }) | AgentEvent::ProcessExited(_)
-            );
-
-            let payload = AgentStreamPayload {
-                workspace_id: workspace_id.clone(),
-                chat_session_id: chat_session_id.clone(),
-                event,
-            };
-            let _ = app.emit("agent-stream", &payload);
-
-            if is_done {
+            if recorder.record(event).await {
                 break;
             }
         }
 
-        let should_retry = {
-            let mut agents = app_state.agents.write().await;
-            if let Some(session) = agents.get_mut(&chat_session_id) {
-                session.background_wake_active = false;
-                if session.active_pid == Some(ps.pid()) {
-                    session.active_pid = None;
-                }
-                !session.running_background_tasks.is_empty() && session.persistent_session.is_some()
-            } else {
-                false
-            }
-        };
-        crate::tray::rebuild_tray(&app);
-
-        // Skip the re-arm if the turn wedged: a duplicate wake stacked behind a
-        // possibly-still-live turn would violate the single-turn invariant.
-        if should_retry && !wake_turn_wedged {
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            schedule_background_task_wake(app, db_path, workspace_id, chat_session_id);
-        }
+        finish_background_wake(
+            app,
+            db_path,
+            workspace_id,
+            chat_session_id,
+            &ps,
+            Some(wake_turn_wedged),
+        )
+        .await;
     });
+}
+
+/// How long the wake waits, after a task's terminal notification, for the CLI
+/// to start its own turn about it.
+const CLI_SELF_CONTINUE_GRACE: Duration = Duration::from_millis(1500);
+
+/// Clear the in-flight wake and re-arm it while other tasks are still running.
+/// `wake_turn` is `Some(wedged)` when the wake ran its own turn (and so holds
+/// `active_pid`), `None` when it skipped its prompt.
+async fn finish_background_wake(
+    app: AppHandle,
+    db_path: PathBuf,
+    workspace_id: String,
+    chat_session_id: String,
+    ps: &std::sync::Arc<claudette::agent::AgentSession>,
+    wake_turn: Option<bool>,
+) {
+    let wake_turn_wedged = wake_turn.unwrap_or(false);
+    let app_state = app.state::<AppState>();
+    let should_retry = {
+        let mut agents = app_state.agents.write().await;
+        if let Some(session) = agents.get_mut(&chat_session_id) {
+            session.background_wake_active = false;
+            if wake_turn.is_some() && session.active_pid == Some(ps.pid()) {
+                session.active_pid = None;
+            }
+            !session.running_background_tasks.is_empty() && session.persistent_session.is_some()
+        } else {
+            false
+        }
+    };
+    crate::tray::rebuild_tray(&app);
+
+    // Skip the re-arm if the turn wedged: a duplicate wake stacked behind a
+    // possibly-still-live turn would violate the single-turn invariant.
+    if should_retry && !wake_turn_wedged {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        schedule_background_task_wake(app, db_path, workspace_id, chat_session_id);
+    }
 }
 
 #[cfg(test)]

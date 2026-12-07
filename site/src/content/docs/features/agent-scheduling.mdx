@@ -34,6 +34,8 @@ The run ID comes from the delegation. Use the Claude agent ID, Codex child threa
 
 When an agent starts work in the background — a Bash command with `run_in_background`, a backgrounded Agent/subagent, or a Workflow — Claudette watches the task and automatically re-invokes the agent when it finishes, so the agent reports the result back to you without needing a manual nudge. This works for every background task type the agent can launch, not just Bash, and long-running tasks are waited on until they complete rather than being abandoned.
 
+Claude Code usually answers a finished task by itself: once the agent is idle, it starts a new turn about the result. Claudette shows those turns in the chat and saves them like any other reply, with the session marked running while they stream. Claudette only sends its own follow-up prompt when the agent has not started a turn about the task within a moment of it finishing.
+
 If the owning workspace is archived, deleted, or otherwise has no worktree when a task comes due, Claudette pauses the task instead of retrying it forever. The Automation settings row and `routine list` payload include the disabled reason and last error so you can delete or recreate the routine deliberately.
 
 ## CLI

@@ -42,6 +42,7 @@ use super::{
 };
 
 mod background_tasks;
+pub(super) mod detached_turns;
 mod team_agents;
 
 use self::background_tasks::{
@@ -2492,6 +2493,17 @@ pub async fn send_chat_message(
         let session = agents.get_mut(&chat_session_id).ok_or("Session lost")?;
         session.active_pid = Some(spawned_pid);
         ps_for_remote_control_reenable = session.persistent_session.clone();
+        // Record turns the CLI starts on its own between sends (answers to
+        // finished background tasks). Idempotent per process.
+        if let Some(ps) = ps_for_remote_control_reenable.as_ref() {
+            detached_turns::watch(
+                &app,
+                state.db_path.clone(),
+                workspace_id.clone(),
+                chat_session_id.clone(),
+                ps,
+            );
+        }
         should_reenable_remote_control = should_reenable_remote_control_after_turn_result(
             restore_remote_control_after_respawn,
             &session.claude_remote_control,

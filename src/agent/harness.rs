@@ -220,6 +220,28 @@ impl AgentSession {
         }
     }
 
+    /// Receiver for turns the Claude CLI starts on its own (see
+    /// [`super::detached_turn`]). `None` for other harnesses, which do not
+    /// start turns by themselves, and after the first call.
+    pub fn take_detached_turns(
+        &self,
+    ) -> Option<tokio::sync::mpsc::UnboundedReceiver<super::detached_turn::DetachedTurnSignal>>
+    {
+        match self {
+            Self::ClaudeCode(session) => session.take_detached_turns(),
+            Self::CodexAppServer(_) | Self::AntigravityAcp(_) | Self::Acp(_) => None,
+        }
+    }
+
+    /// How many turns the process has started on its own. Always 0 for
+    /// harnesses that never do.
+    pub fn detached_turns_started(&self) -> u64 {
+        match self {
+            Self::ClaudeCode(session) => session.detached_turns_started(),
+            Self::CodexAppServer(_) | Self::AntigravityAcp(_) | Self::Acp(_) => 0,
+        }
+    }
+
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<AgentEvent> {
         match self {
             Self::ClaudeCode(session) => session.subscribe(),

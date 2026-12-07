@@ -696,6 +696,13 @@ async fn ensure_persistent_session_for_remote_control(
         child_events,
         ps.child_control_replay(),
     );
+    super::send::detached_turns::watch(
+        app,
+        db_path.to_path_buf(),
+        workspace_id.clone(),
+        chat_session_id.clone(),
+        &ps,
+    );
     Ok((ps, pid))
 }
 
@@ -947,6 +954,11 @@ async fn ensure_remote_control_monitor(
                 // A background sub-agent's own messages are not a prompt
                 // typed on the remote side.
                 if user.is_subagent_message() {
+                    continue;
+                }
+                // Nor is a task notification the CLI fed back to the model:
+                // that turn belongs to the detached-turn watcher.
+                if claudette::agent::detached_turn::is_task_notification(&message.content) {
                     continue;
                 }
                 let Some(text) = user_visible_text(message) else {
