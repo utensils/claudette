@@ -37,6 +37,7 @@ import { selectTerminalViewActive } from "../../stores/slices/terminalSlice";
 import { stripTerminalTabs } from "./terminalStripTabs";
 import {
   closeStripTerminalTab,
+  currentStripTerminalTabs,
   openNewTerminalTab,
   terminalFocusGuard,
   toggleTerminalView,
@@ -360,6 +361,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
   const addTerminalTab = useAppStore((s) => s.addTerminalTab);
   const completeTerminalCommand = useAppStore((s) => s.completeTerminalCommand);
   const setActiveTerminalTab = useAppStore((s) => s.setActiveTerminalTab);
+  const selectTerminalTab = useAppStore((s) => s.selectTerminalTab);
   // "Visible" now means the selected workspace's terminal view is the main
   // pane (a terminal tab is selected in the workspace tab strip).
   const terminalPanelVisible = useAppStore(selectTerminalViewActive);
@@ -471,7 +473,11 @@ export const TerminalPanel = memo(function TerminalPanel() {
       }
 
       const activeTabId = useAppStore.getState().activeTerminalTabId[queued.workspaceId];
-      const ptyTabs = tabs.filter((tab) => tab.kind !== "agent_task");
+      // Run in a shell the strip already shows; a row the user never opened
+      // (an old auto-created "Terminal 1") is not reused behind their back.
+      const ptyTabs = currentStripTerminalTabs(queued.workspaceId).filter(
+        (tab) => tab.kind !== "agent_task",
+      );
       let target =
         ptyTabs.find((tab) => tab.id === activeTabId) ??
         ptyTabs[0];
@@ -479,7 +485,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
         target = await createTerminalTab(queued.workspaceId);
         addTerminalTab(queued.workspaceId, target);
       } else {
-        setActiveTerminalTab(queued.workspaceId, target.id);
+        selectTerminalTab(queued.workspaceId, target.id);
       }
 
       ensurePaneTree(target.id);
@@ -513,7 +519,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
       completeTerminalCommand,
       ensurePaneTree,
       markTabShown,
-      setActiveTerminalTab,
+      selectTerminalTab,
       setTerminalTabs,
     ],
   );

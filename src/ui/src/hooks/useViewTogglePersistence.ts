@@ -71,6 +71,10 @@ export interface PersistedViewStateV1 {
   diffSelectionByWorkspace: Record<string, DiffSelection>;
   tabOrderByWorkspace: Record<string, UnifiedTabEntry[]>;
   activeTerminalTabId: Record<string, number | null>;
+  /** Terminal tab ids opened into each workspace's tab strip. Absent in
+   *  state written before terminals moved into the strip; read as `{}`, so
+   *  terminal rows from that era stay out of the strip until opened. */
+  revealedTerminalTabIds: Record<string, number[]>;
   terminalPaneTrees: Record<number, TerminalPaneNode>;
   activeTerminalPaneId: Record<number, string>;
 }
@@ -282,6 +286,18 @@ function parseActiveTerminalTabId(value: unknown): Record<string, number | null>
   return out;
 }
 
+function parseRevealedTerminalTabIds(value: unknown): Record<string, number[]> {
+  if (!isObject(value)) return {};
+  const out: Record<string, number[]> = {};
+  for (const [workspaceId, ids] of Object.entries(value)) {
+    if (!Array.isArray(ids)) continue;
+    out[workspaceId] = ids.filter(
+      (id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0,
+    );
+  }
+  return out;
+}
+
 function parseTerminalPaneNode(value: unknown): TerminalPaneNode | null {
   if (!isObject(value) || typeof value.id !== "string" || typeof value.kind !== "string") {
     return null;
@@ -380,6 +396,7 @@ export function parsePersistedViewState(raw: string | null): PersistedViewState 
     diffSelectionByWorkspace: parseDiffSelectionByWorkspace(parsed.diffSelectionByWorkspace),
     tabOrderByWorkspace: parseTabOrderByWorkspace(parsed.tabOrderByWorkspace),
     activeTerminalTabId: parseActiveTerminalTabId(parsed.activeTerminalTabId),
+    revealedTerminalTabIds: parseRevealedTerminalTabIds(parsed.revealedTerminalTabIds),
     terminalPaneTrees: parseTerminalPaneTrees(parsed.terminalPaneTrees),
     activeTerminalPaneId: isStringRecord(parsed.activeTerminalPaneId)
       ? parsed.activeTerminalPaneId
@@ -499,6 +516,7 @@ export function buildPersistedViewState(state: AppState): PersistedViewStateV1 {
     diffSelectionByWorkspace,
     tabOrderByWorkspace: state.tabOrderByWorkspace,
     activeTerminalTabId: state.activeTerminalTabId,
+    revealedTerminalTabIds: state.revealedTerminalTabIds,
     terminalPaneTrees,
     activeTerminalPaneId: state.activeTerminalPaneId,
   };
@@ -670,6 +688,7 @@ export function applyPersistedViewState(
     diffPreviewError: null,
     tabOrderByWorkspace,
     activeTerminalTabId: filteredRecord(persisted.activeTerminalTabId, activeWorkspaceIds),
+    revealedTerminalTabIds: filteredRecord(persisted.revealedTerminalTabIds, activeWorkspaceIds),
     terminalPaneTrees,
     activeTerminalPaneId,
   });

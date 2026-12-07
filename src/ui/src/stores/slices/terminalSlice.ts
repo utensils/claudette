@@ -125,11 +125,11 @@ export interface TerminalSlice {
   /// selected" bit. Selecting a chat, diff or file tab clears it.
   /// Ephemeral: after a restart every workspace opens on its chat.
   terminalViewByWorkspace: Record<string, boolean>;
-  /// Per workspace: read-only Claudette terminal (`agent_task`) tab ids the
-  /// strip shows. The backend creates that tab for every workspace, so it is
-  /// hidden until something reveals it: a setup script starting, or the user
-  /// opening it from the Agents panel. User-created PTY tabs always show.
-  /// Ephemeral, like `terminalViewByWorkspace`.
+  /// Per workspace: the terminal tab ids the strip shows (see
+  /// `stripTerminalTabs`). A tab joins when the user opens or selects it, or
+  /// a setup script starts, so rows nobody opened (the backend's Claudette
+  /// terminal, the old bottom panel's auto-created "Terminal 1") stay out of
+  /// the strip. Persisted in view state, so opened tabs survive a restart.
   revealedTerminalTabIds: Record<string, number[]>;
   /// Currently-running foreground commands, keyed by `wsId` then by `ptyId`.
   /// An entry exists only while that PTY's foreground command is running —

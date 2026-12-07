@@ -152,6 +152,7 @@ describe("terminal slice: terminal view", () => {
   it("closing the active tab activates its left neighbour in the strip", () => {
     useAppStore.setState({
       terminalTabs: { [WS_A]: [makeTab(1, WS_A), makeTab(2, WS_A), makeTab(3, WS_A)] },
+      revealedTerminalTabIds: { [WS_A]: [1, 2, 3] },
     });
     useAppStore.getState().selectTerminalTab(WS_A, 3);
     useAppStore.getState().removeTerminalTab(WS_A, 3);
@@ -159,12 +160,18 @@ describe("terminal slice: terminal view", () => {
     expect(useAppStore.getState().terminalViewByWorkspace[WS_A]).toBe(true);
   });
 
-  // The hidden Claudette terminal row must not keep the view alive (or be
-  // picked as the next tab) once the last shell closes.
+  // Rows not in the strip (the hidden Claudette terminal, an unopened
+  // auto-created shell row) must not keep the view alive or be picked as
+  // the next tab once the last opened shell closes.
   it("closing the last strip tab falls back to the chat", () => {
     useAppStore.setState({
       terminalTabs: {
-        [WS_A]: [{ ...makeTab(1, WS_A), kind: "agent_task" }, makeTab(2, WS_A)],
+        [WS_A]: [
+          { ...makeTab(1, WS_A), kind: "agent_task" },
+          makeTab(2, WS_A),
+          // A row the old bottom panel auto-created and nobody opened.
+          makeTab(3, WS_A),
+        ],
       },
     });
     useAppStore.getState().selectTerminalTab(WS_A, 2);
@@ -370,6 +377,9 @@ describe("terminal slice: removeTerminalTab", () => {
     useAppStore.setState({
       terminalTabs: {},
       activeTerminalTabId: {},
+      // The next active tab is picked among strip tabs, which are the
+      // opened ones; these tests treat every tab as opened.
+      revealedTerminalTabIds: { [WS_A]: [1, 2, 3] },
     });
   });
 
