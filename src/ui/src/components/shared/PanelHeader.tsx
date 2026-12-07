@@ -1,6 +1,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useAppStore } from "../../stores/useAppStore";
+import { SIDEBAR_TOGGLE_IN_TITLE_BAR, SidebarToggle } from "./PanelToggles";
 import styles from "./PanelHeader.module.css";
 
 export interface PanelHeaderProps {
@@ -24,8 +25,10 @@ export interface PanelHeaderProps {
  *    blocks accidental text selection that would otherwise inhibit drag,
  *    and the JS handler ensures the drag actually starts even when the
  *    cursor lands on text rather than empty padding.
- *  - Mac-only padding shift when the sidebar is hidden so the traffic
- *    lights don't overlap the title.
+ *  - The left sidebar toggle. On macOS it is pinned beside the traffic
+ *    lights by `TitleBarSidebarToggle` (AppLayout), so when the sidebar is
+ *    hidden the header reserves room for the lights and that toggle. On
+ *    other platforms the header leads with the toggle itself.
  *
  *  Callers compose the visual content via `left` / `right` slots.
  */
@@ -47,6 +50,9 @@ export function PanelHeader({ left, right }: PanelHeaderProps) {
       className={`${styles.header} ${!sidebarVisible ? styles.noSidebar : ""}`}
       data-tauri-drag-region
     >
+      {/* A sibling of `headerLeft`, not a child: that wrapper's mousedown
+          starts a window drag. */}
+      {!SIDEBAR_TOGGLE_IN_TITLE_BAR && <SidebarToggle />}
       <div
         className={styles.headerLeft}
         onMouseDown={handleHeaderLabelMouseDown}

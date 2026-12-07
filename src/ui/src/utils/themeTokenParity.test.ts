@@ -60,6 +60,7 @@ const NON_THEMEABLE_ROOT_TOKENS = new Set<string>([
   // Geometry & motion
   "scrollbar-size", "scrollbar-edge-inset", "scrollbar-thumb", "scrollbar-thumb-hover",
   "workspace-header-h", "tab-bar-h",
+  "ui-zoom", "title-bar-toggle-left", "title-bar-toggle-size",
   "space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-8", "space-10", "space-12", "space-16",
   "transition-fast", "transition-normal", "transition-slow", "ease-out-quick", "pulse-step",
   "sidebar-width",

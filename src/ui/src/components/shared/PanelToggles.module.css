@@ -60,3 +60,22 @@
   fill: currentColor;
   fill-opacity: 0.2;
 }
+
+/* macOS: pinned beside the traffic lights, over the sidebar's title-bar row
+   when it is open and over the panel header's reserved gap when it is
+   closed, so it never moves. Below menus, modals and the palette. */
+.titleBar {
+  position: absolute;
+  /* Vertically centred in the panel header's row (its height less the 1px
+     bottom border), so it is level with the right sidebar toggle. `left`
+     is in unzoomed screen points (see theme.css), so divide by the UI zoom
+     to stay clear of the native lights at any font size. */
+  top: calc((var(--workspace-header-h) - 1px - var(--title-bar-toggle-size)) / 2);
+  left: calc(var(--title-bar-toggle-left) / var(--ui-zoom));
+  width: var(--title-bar-toggle-size);
+  height: var(--title-bar-toggle-size);
+  justify-content: center;
+  z-index: 2;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}

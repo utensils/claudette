@@ -10,6 +10,7 @@ import { DiffViewer } from "../diff/DiffViewer";
 import { FileViewer } from "../file-viewer/FileViewer";
 import { TerminalView } from "../terminal/TerminalView";
 import { RightSidebar } from "../right-sidebar/RightSidebar";
+import { TitleBarSidebarToggle } from "../shared/PanelToggles";
 import { FuzzyFinder } from "../fuzzy-finder/FuzzyFinder";
 import { CommandPalette } from "../command-palette/CommandPalette";
 import { Dashboard } from "./Dashboard";
@@ -119,6 +120,7 @@ export function AppLayout() {
           </div>
         )}
         <div className={`${styles.viewPanel} ${settingsOpen ? styles.hidden : ""}`}>
+          <TitleBarSidebarToggle />
           <div
             className={`${styles.sidebar} ${sidebarVisible ? "" : styles.sidebarHidden}`}
             aria-hidden={!sidebarVisible}
@@ -141,7 +143,7 @@ export function AppLayout() {
             <div className={styles.content}>
               {/* The Loops and Schedules view replaces the workspace/dashboard
                   content but, like the Dashboard, keeps the sidebar +
-                  PanelHeader + PanelToggles chrome in place. */}
+                  PanelHeader + panel toggle chrome in place. */}
               {schedulerOpen ? (
                 <SchedulerPage />
               ) : selectedWorkspaceId ? (

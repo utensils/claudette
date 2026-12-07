@@ -12,8 +12,10 @@
   justify-content: space-between;
 }
 
+/* The traffic lights and the title-bar sidebar toggle share the panel
+   header's row, so the sidebar's own header starts below it. */
 [data-platform="mac"] .header {
-  padding-top: 38px;
+  padding-top: var(--workspace-header-h);
 }
 
 /* Sentence-case caption, not a tracked uppercase label. */

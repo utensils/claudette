@@ -25,6 +25,8 @@
   display: flex;
   flex: 1;
   overflow: hidden;
+  /* Anchors the macOS title-bar sidebar toggle. */
+  position: relative;
 }
 
 .sidebar {
