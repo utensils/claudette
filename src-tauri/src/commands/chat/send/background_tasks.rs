@@ -196,6 +196,42 @@ pub(super) fn mirror_background_task_output(
     });
 }
 
+/// The background task holding the workspace's shared Claudette terminal
+/// tab while it is still live; see
+/// [`crate::commands::terminal::live_agent_shell_task_id`].
+pub(super) async fn live_shell_task_id(
+    app: &AppHandle,
+    db_path: &Path,
+    workspace_id: &str,
+) -> Option<String> {
+    let tab = Database::open(db_path)
+        .ok()?
+        .get_agent_shell_terminal_tab_by_workspace(workspace_id)
+        .ok()??;
+    let app_state = app.state::<AppState>();
+    crate::commands::terminal::live_agent_shell_task_id(&app_state, &tab).await
+}
+
+/// Whether a notification for `task_id` may write the shared terminal tab
+/// while `live_task_id` holds it: only the holder's own notifications may.
+/// The holder can still be bound by its tool-use id, before the tool result
+/// reports the task id.
+fn notification_owns_shell_tab(
+    live_task_id: Option<&str>,
+    task_id: &str,
+    tool_use_id: Option<&str>,
+) -> bool {
+    live_task_id.is_none_or(|live| live == task_id || Some(live) == tool_use_id)
+}
+
+/// The task id to bind the shared terminal tab to for a task notification.
+/// A notification whose task id is its own tool-use id reports a plain
+/// command execution (Codex reports every command this way), not a
+/// background task, so it leaves the tab unbound.
+fn shell_tab_task_id<'a>(task_id: &'a str, tool_use_id: Option<&str>) -> Option<&'a str> {
+    (tool_use_id != Some(task_id)).then_some(task_id)
+}
+
 pub(super) fn get_or_create_agent_shell_terminal_tab(
     db_path: &std::path::Path,
     workspace_id: &str,
@@ -577,12 +613,23 @@ impl BackgroundTaskInputTracker {
         if let Err(err) = append_agent_bash_output(path, echo.into_bytes()).await {
             tracing::warn!(target: "claudette::chat", error = %err, "failed to write agent bash output");
         }
-        if get_or_create_agent_shell_terminal_tab(db_path, workspace_id, chat_session_id).is_some()
+        // A new background command takes the tab over (it lists one task at
+        // a time) and binds it by tool-use id until the tool result reports
+        // the task id, so the row and its command show from the start. A
+        // foreground command leaves a live background task alone.
+        if (start.run_in_background
+            || live_shell_task_id(app, db_path, workspace_id)
+                .await
+                .is_none())
+            && get_or_create_agent_shell_terminal_tab(db_path, workspace_id, chat_session_id)
+                .is_some()
             && let Ok(db) = Database::open(db_path)
         {
             let _ = db.update_agent_shell_terminal_tab_status(
                 chat_session_id,
-                None,
+                start
+                    .run_in_background
+                    .then_some(input.tool_use_id.as_str()),
                 if start.run_in_background {
                     "running"
                 } else {
@@ -705,7 +752,17 @@ pub(super) async fn apply_task_notification_status(
     summary: Option<&str>,
     output_file: Option<&str>,
 ) {
-    let _ = get_or_create_agent_shell_terminal_tab(db_path, workspace_id, chat_session_id);
+    // Rebinding the tab to its session resets the task fields, so skip it
+    // while a live background task holds the tab, and let only that task's
+    // own notifications write the tab. Another task's notification (a
+    // Workflow, a backgrounded Agent, a plain command) leaves it alone.
+    let shell_task_id = shell_tab_task_id(task_id, tool_use_id);
+    let live_task_id = live_shell_task_id(app, db_path, workspace_id).await;
+    let keep_shell_binding =
+        !notification_owns_shell_tab(live_task_id.as_deref(), task_id, tool_use_id);
+    if live_task_id.is_none() {
+        let _ = get_or_create_agent_shell_terminal_tab(db_path, workspace_id, chat_session_id);
+    }
     let Ok(db) = Database::open(db_path) else {
         return;
     };
@@ -757,12 +814,14 @@ pub(super) async fn apply_task_notification_status(
         summary.filter(|s| !s.trim().is_empty()),
         trusted_output_file.as_deref(),
     );
-    let _ = db.update_agent_shell_terminal_tab_status(
-        chat_session_id,
-        Some(task_id),
-        status,
-        summary.filter(|s| !s.trim().is_empty()),
-    );
+    if !keep_shell_binding {
+        let _ = db.update_agent_shell_terminal_tab_status(
+            chat_session_id,
+            shell_task_id,
+            status,
+            summary.filter(|s| !s.trim().is_empty()),
+        );
+    }
     let tab = db
         .get_terminal_tab_by_agent_task(chat_session_id, task_id)
         .ok()
@@ -1038,6 +1097,16 @@ pub(super) fn schedule_background_task_wake(
             let mut agents = app_state.agents.write().await;
             if let Some(session) = agents.get_mut(&chat_session_id) {
                 session.background_wake_active = false;
+                // The process this wake watched is gone: forget its tasks,
+                // unless the session has already moved on to a new process
+                // whose tasks are its own.
+                let process_gone = session
+                    .persistent_session
+                    .as_ref()
+                    .is_none_or(|current| std::sync::Arc::ptr_eq(current, &ps));
+                if process_gone {
+                    session.forget_background_tasks();
+                }
             }
             return;
         };
@@ -1230,7 +1299,8 @@ mod tests {
     use super::{
         BackgroundTaskCompletion, BackgroundTaskInputTracker,
         build_background_task_completion_prompt, is_terminal_task_status, markdown_code_fence_for,
-        should_arm_wake_for_status, should_defer_persistent_restart_for_state, terminal_text,
+        notification_owns_shell_tab, shell_tab_task_id, should_arm_wake_for_status,
+        should_defer_persistent_restart_for_state, terminal_text,
     };
     use claudette::agent::{
         AgentEvent, InnerStreamEvent, StartContentBlock, StreamEvent, UserContentBlock,
@@ -1533,5 +1603,43 @@ mod tests {
 
         let _ = std::fs::remove_file(source);
         let _ = std::fs::remove_file(destination);
+    }
+
+    #[test]
+    fn only_the_live_task_writes_the_shell_tab() {
+        // No live task: any notification may claim the tab.
+        assert!(notification_owns_shell_tab(None, "wf-1", Some("toolu_wf")));
+        // The holder's own notification, by task id or by the tool-use id it
+        // was provisionally bound with.
+        assert!(notification_owns_shell_tab(
+            Some("bg-1"),
+            "bg-1",
+            Some("toolu_1")
+        ));
+        assert!(notification_owns_shell_tab(
+            Some("toolu_1"),
+            "bg-1",
+            Some("toolu_1")
+        ));
+        // Another task (a Workflow finishing, a Codex command) leaves it alone.
+        assert!(!notification_owns_shell_tab(
+            Some("bg-1"),
+            "wf-1",
+            Some("toolu_wf")
+        ));
+        assert!(!notification_owns_shell_tab(
+            Some("bg-1"),
+            "item_7",
+            Some("item_7")
+        ));
+    }
+
+    #[test]
+    fn plain_command_notifications_do_not_bind_the_shell_tab() {
+        // Background Bash: the task id differs from the tool-use id.
+        assert_eq!(shell_tab_task_id("bg-1", Some("toolu_1")), Some("bg-1"));
+        assert_eq!(shell_tab_task_id("bg-1", None), Some("bg-1"));
+        // A command-execution item reported as its own task (Codex).
+        assert_eq!(shell_tab_task_id("item_7", Some("item_7")), None);
     }
 }

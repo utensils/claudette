@@ -56,6 +56,7 @@ import {
 } from "./useAgentStreamLogic";
 import {
   clearPromptStartTimeIfWorkspaceIdle,
+  isRunningBackgroundTask,
   syncWorkspaceTurnStatus,
 } from "../components/chat/chatTurnLifecycle";
 
@@ -1635,10 +1636,7 @@ export function useAgentStream() {
       if (session?.agent_status !== "Running") {
         const hasRunningBackground = (
           nextState.agentBackgroundTasksBySessionId[sessionId] ?? []
-        ).some((taskTab) => {
-          const status = (taskTab.task_status ?? "").toLowerCase();
-          return status === "starting" || status === "running";
-        });
+        ).some(isRunningBackgroundTask);
         nextState.updateChatSession(sessionId, {
           agent_status: hasRunningBackground ? "IdleWithBackground" : "Idle",
         });

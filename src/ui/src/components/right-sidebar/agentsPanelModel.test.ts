@@ -22,6 +22,7 @@ function tab(id: number, overrides: Partial<TerminalTab> = {}): TerminalTab {
     sort_order: id,
     created_at: `2026-12-05T10:0${id}:00Z`,
     agent_chat_session_id: "s-1",
+    agent_task_id: `task-${id}`,
     task_status: "running",
     task_summary: null,
     ...overrides,
@@ -54,6 +55,20 @@ describe("deriveAgentProcesses", () => {
     );
     expect(rows.find((r) => r.tabId === 1)?.status).toBe("stopped");
     expect(rows.find((r) => r.tabId === 2)?.status).toBe("running");
+  });
+
+  it("skips foreground commands that aren't bound to a background task", () => {
+    const rows = deriveAgentProcesses(
+      {
+        s: [
+          tab(1, { agent_task_id: null, task_status: "completed", task_summary: "Command completed" }),
+          tab(2, { agent_task_id: undefined, task_status: "starting" }),
+        ],
+        t: [tab(3)],
+      },
+      "ws-1",
+    );
+    expect(rows.map((r) => r.tabId)).toEqual([3]);
   });
 
   it("is empty when the workspace has no processes", () => {

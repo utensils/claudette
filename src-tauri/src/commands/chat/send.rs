@@ -46,7 +46,7 @@ mod team_agents;
 use self::background_tasks::{
     BackgroundTaskInputTracker, append_agent_bash_output, apply_task_notification_status,
     arm_background_task_from_system_notification, emit_agent_background_task_event,
-    get_or_create_agent_shell_terminal_tab, is_final_terminal_task_status,
+    get_or_create_agent_shell_terminal_tab, is_final_terminal_task_status, live_shell_task_id,
     mirror_background_task_output, schedule_background_task_wake, should_defer_persistent_restart,
     terminal_text,
 };
@@ -415,9 +415,7 @@ async fn reset_persistent_session_after_auth_failure(
         // tracking state or it leaks as phantom entries — perpetual
         // `IdleWithBackground`, and (with the continue-on-timeout wake) a wake
         // that spins forever against a task that will never complete.
-        session.running_background_tasks.clear();
-        session.background_task_output_paths.clear();
-        session.background_wake_active = false;
+        session.forget_background_tasks();
         (pid, ended_sid)
     };
 
@@ -2122,6 +2120,8 @@ pub async fn send_chat_message(
                 );
                 session.claude_remote_control_monitor_pid = None;
                 session.mcp_bridge = None;
+                // The dead process's background tasks can never report back.
+                session.forget_background_tasks();
                 drop(agents);
 
                 let mut respawn_settings = agent_settings.clone();
@@ -3018,7 +3018,11 @@ pub async fn send_chat_message(
                                                 "failed to append agent bash output"
                                             );
                                         }
-                                        if let Ok(db) = Database::open(&db_path) {
+                                        if live_shell_task_id(&app, &db_path, &ws_id)
+                                            .await
+                                            .is_none()
+                                            && let Ok(db) = Database::open(&db_path)
+                                        {
                                             let status = if is_active_bash_tool_result {
                                                 "running"
                                             } else {
@@ -3283,9 +3287,7 @@ pub async fn send_chat_message(
                     // with the continue-on-timeout wake, spin a wake forever).
                     // Also cleanly terminates any in-flight wake: its
                     // `still_pending` check flips false on the next tick.
-                    session.running_background_tasks.clear();
-                    session.background_task_output_paths.clear();
-                    session.background_wake_active = false;
+                    session.forget_background_tasks();
                     ended_own_session = true;
                 }
                 // Close out the agent_sessions row for post-init exits too, so

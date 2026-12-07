@@ -122,6 +122,35 @@ pub fn ensure_workspace_provisioning_terminal_tab(
     Ok(tab)
 }
 
+/// The background task holding the workspace's shared Claudette terminal
+/// tab, if the agent process that started it still tracks it as running.
+///
+/// Every agent Bash call, and every caller that rebinds the tab to a chat
+/// session, writes the tab's task fields. While a background task is live
+/// those writers leave the tab alone: overwriting it would drop the task
+/// from the Agents tab's process list and hide its Stop button. The
+/// in-memory set is the source of truth rather than the stored status,
+/// because teardown clears it when the agent process goes away, so a stale
+/// "running" row heals on the next command.
+pub(crate) async fn live_agent_shell_task_id(
+    state: &AppState,
+    tab: &TerminalTab,
+) -> Option<String> {
+    let task_id = tab.agent_task_id.as_deref()?;
+    let session_id = tab.agent_chat_session_id.as_deref()?;
+    let agents = state.agents.read().await;
+    let session = agents.get(session_id)?;
+    is_live_background_task(Some(task_id), &session.running_background_tasks)
+        .then(|| task_id.to_string())
+}
+
+pub(crate) fn is_live_background_task(
+    bound_task_id: Option<&str>,
+    running: &std::collections::HashSet<String>,
+) -> bool {
+    bound_task_id.is_some_and(|task_id| running.contains(task_id))
+}
+
 #[tauri::command]
 pub async fn ensure_claudette_terminal_tab(
     workspace_id: String,
@@ -147,6 +176,11 @@ pub async fn ensure_claudette_terminal_tab(
         .get_agent_shell_terminal_tab_by_workspace(&workspace_id)
         .map_err(|e| e.to_string())?
     {
+        // Opening the panel must not unbind a background task still running
+        // on the tab (see `live_agent_shell_task_id`).
+        if live_agent_shell_task_id(&state, &tab).await.is_some() {
+            return Ok(tab);
+        }
         db.update_agent_shell_terminal_tab_session(tab.id, &chat_session_id, &output_path)
             .map_err(|e| e.to_string())?;
         tab.title = CLAUDETTE_TERMINAL_TITLE.to_string();
@@ -391,4 +425,23 @@ fn now_iso() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     format!("{}", dur.as_secs())
+}
+
+#[cfg(test)]
+mod live_task_tests {
+    use super::is_live_background_task;
+
+    #[test]
+    fn agent_shell_task_is_live_only_while_the_agent_tracks_it() {
+        let running: std::collections::HashSet<String> = ["task-1".to_string()].into();
+        assert!(is_live_background_task(Some("task-1"), &running));
+        // A binding left behind after the agent process died, or an unbound
+        // tab, lets the next command take the tab back.
+        assert!(!is_live_background_task(Some("task-0"), &running));
+        assert!(!is_live_background_task(None, &running));
+        assert!(!is_live_background_task(
+            Some("task-1"),
+            &Default::default()
+        ));
+    }
 }

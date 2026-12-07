@@ -86,6 +86,7 @@ pub async fn stop_agent(
     // oneshot, not the CLI — drop their channels so a suspended tool call gets a
     // cancelled result instead of hanging after the user stops the session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
+    let mut killed = false;
     if let Some(ps) = interrupt_session {
         if let Err(err) = ps.interrupt_turn().await {
             tracing::warn!(
@@ -95,10 +96,18 @@ pub async fn stop_agent(
             );
             if let Some(pid) = pid_to_kill {
                 agent::stop_agent(pid).await?;
+                killed = true;
             }
         }
     } else if let Some(pid) = pid_to_kill {
         agent::stop_agent(pid).await?;
+        killed = true;
+    }
+    // An interrupt leaves background tasks running; a kill ends them, and
+    // `take_stop_snapshot` already cleared `active_pid`, so the exit handler
+    // won't recognise the process to forget them itself.
+    if killed && let Some(session) = state.agents.write().await.get_mut(&chat_session_id) {
+        session.forget_background_tasks();
     }
 
     // Stop aborts an in-flight turn but deliberately preserves the persisted
@@ -246,6 +255,8 @@ pub(super) fn apply_migration_to_session(
     session.mcp_bridge = None;
     session.claude_remote_control_monitor_pid = None;
     session.claude_remote_control = crate::state::ClaudeRemoteControlStatus::disabled();
+    // The old process is killed, so its background tasks never report back.
+    session.forget_background_tasks();
 
     // `prior_persistent` is needed both for `agent::stop_agent`
     // (handled via `pid_to_kill`) and for `deny_drained_permissions`
@@ -627,6 +638,25 @@ mod tests {
             Some(crate::state::AttentionKind::Ask)
         ));
         assert!(session.attention_notification_sent);
+    }
+
+    #[test]
+    fn apply_migration_forgets_the_killed_process_background_tasks() {
+        // The migration kills the old process, so its background tasks never
+        // report back; a leftover entry would pin the session
+        // `IdleWithBackground` and hold the shared Claudette terminal tab.
+        let mut session = fresh_session("sess-bg", 2, Some(77));
+        session.running_background_tasks.insert("task-1".into());
+        session
+            .background_task_output_paths
+            .insert("task-1".into(), "/tmp/task-1.output".into());
+        session.background_wake_active = true;
+
+        let _snapshot = apply_migration_to_session(&mut session, None);
+
+        assert!(session.running_background_tasks.is_empty());
+        assert!(session.background_task_output_paths.is_empty());
+        assert!(!session.background_wake_active);
     }
 
     #[test]
