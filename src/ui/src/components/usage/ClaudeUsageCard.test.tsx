@@ -108,6 +108,8 @@ describe("claudeUsageBuckets", () => {
         weekAll: "usage_limit_week_all",
         weekSonnet: "usage_limit_week_sonnet",
         weekOpus: "usage_limit_week_opus",
+        weekModel: (model) => `usage_limit_week_model:${model}`,
+        sessionModel: (model) => `usage_limit_session_model:${model}`,
         pctUsed: (pct) => `usage_pct_used:${pct}`,
       },
     );
@@ -120,5 +122,44 @@ describe("claudeUsageBuckets", () => {
     });
     expect(buckets[0].utilization).toBeCloseTo(0.427);
     expect(buckets[1].exhausted).toBe(true);
+  });
+
+  it("appends unmodelled per-model limits after the named ones", () => {
+    const limit = { utilization: 31.4, resets_at: "2999-01-01T00:00:00Z" };
+    const buckets = claudeUsageBuckets(
+      {
+        subscription_type: "max",
+        rate_limit_tier: null,
+        fetched_at: 0,
+        usage: {
+          five_hour: null,
+          seven_day: { utilization: 64, resets_at: "2999-01-01T00:00:00Z" },
+          seven_day_sonnet: null,
+          seven_day_opus: null,
+          extra_usage: null,
+          other_limits: [
+            { key: "five_hour_fable", ...limit },
+            { key: "seven_day_fable", ...limit },
+            { key: "monthly_oauth_apps", ...limit },
+          ],
+        },
+      },
+      {
+        session: "usage_limit_session",
+        weekAll: "usage_limit_week_all",
+        weekSonnet: "usage_limit_week_sonnet",
+        weekOpus: "usage_limit_week_opus",
+        weekModel: (model) => `usage_limit_week_model:${model}`,
+        sessionModel: (model) => `usage_limit_session_model:${model}`,
+        pctUsed: (pct) => `usage_pct_used:${pct}`,
+      },
+    );
+    expect(buckets.map((b) => [b.key, b.label])).toEqual([
+      ["week_all", "usage_limit_week_all"],
+      ["session_5h_fable", "usage_limit_session_model:Fable"],
+      ["week_fable", "usage_limit_week_model:Fable"],
+      ["monthly_oauth_apps", "Monthly Oauth Apps"],
+    ]);
+    expect(buckets[2].primary_text).toBe("usage_pct_used:31");
   });
 });

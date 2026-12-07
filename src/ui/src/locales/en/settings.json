@@ -543,6 +543,8 @@
   "usage_limit_week_all": "Current week (all models)",
   "usage_limit_week_sonnet": "Current week (Sonnet)",
   "usage_limit_week_opus": "Current week (Opus)",
+  "usage_limit_week_model": "Current week ({{model}})",
+  "usage_limit_session_model": "Current session ({{model}})",
   "usage_no_data": "No usage data available yet. Usage appears after your first Claude Code interaction.",
   "usage_last_updated": "Last updated {{time}}",
   "usage_panel_subtitle": "Subscription limits for each provider you use. Reset times are your local time.",

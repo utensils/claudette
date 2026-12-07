@@ -124,6 +124,8 @@ function ClaudeSegment({ refreshToken }: { refreshToken: number }) {
       weekAll: t("usage_limit_week_all"),
       weekSonnet: t("usage_limit_week_sonnet"),
       weekOpus: t("usage_limit_week_opus"),
+      weekModel: (model) => t("usage_limit_week_model", { model }),
+      sessionModel: (model) => t("usage_limit_session_model", { model }),
       pctUsed: (pct) => t("usage_pct_used", { pct }),
     });
     view =

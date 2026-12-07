@@ -348,6 +348,8 @@
   "usage_limit_week_all": "今週（すべてのモデル）",
   "usage_limit_week_sonnet": "今週（Sonnet）",
   "usage_limit_week_opus": "今週（Opus）",
+  "usage_limit_week_model": "今週（{{model}}）",
+  "usage_limit_session_model": "現在のセッション（{{model}}）",
   "usage_no_data": "利用状況データはまだありません。最初の Claude Code とのやり取りの後に表示されます。",
   "usage_last_updated": "最終更新 {{time}}",
   "usage_panel_subtitle": "利用中の各プロバイダーのサブスクリプション上限です。リセット時刻はローカル時間です。",

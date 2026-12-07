@@ -26,7 +26,36 @@ export interface ClaudeBucketLabels {
   weekAll: string;
   weekSonnet: string;
   weekOpus: string;
+  /** "Current week (Fable)" for an API bucket like `seven_day_fable`. */
+  weekModel: (model: string) => string;
+  /** "Current session (Fable)" for an API bucket like `five_hour_fable`. */
+  sessionModel: (model: string) => string;
   pctUsed: (pct: number) => string;
+}
+
+function titleCase(part: string): string {
+  return part
+    .split("_")
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
+/** Row key and label for a bucket the backend passed through in
+ *  `other_limits`. Keys match the Rust `snapshot_from_usage` mapping. */
+function otherLimitRow(
+  apiKey: string,
+  labels: ClaudeBucketLabels,
+): [string, string] {
+  if (apiKey.startsWith("seven_day_")) {
+    const model = apiKey.slice("seven_day_".length);
+    return [`week_${model}`, labels.weekModel(titleCase(model))];
+  }
+  if (apiKey.startsWith("five_hour_")) {
+    const model = apiKey.slice("five_hour_".length);
+    return [`session_5h_${model}`, labels.sessionModel(titleCase(model))];
+  }
+  return [apiKey, titleCase(apiKey)];
 }
 
 /** Map the Anthropic usage payload onto the shared bucket rows. Labels
@@ -41,6 +70,12 @@ export function claudeUsageBuckets(
     ["week_all", labels.weekAll, usage.usage.seven_day],
     ["week_sonnet", labels.weekSonnet, usage.usage.seven_day_sonnet],
     ["week_opus", labels.weekOpus, usage.usage.seven_day_opus],
+    ...(usage.usage.other_limits ?? []).map(
+      (limit): [string, string, UsageLimit] => [
+        ...otherLimitRow(limit.key, labels),
+        limit,
+      ],
+    ),
   ];
   return rows.flatMap(([key, title, limit]) => {
     if (!limit) return [];
@@ -124,6 +159,8 @@ export function ClaudeUsageCard({ refreshToken = 0 }: { refreshToken?: number })
         weekAll: t("usage_limit_week_all"),
         weekSonnet: t("usage_limit_week_sonnet"),
         weekOpus: t("usage_limit_week_opus"),
+        weekModel: (model) => t("usage_limit_week_model", { model }),
+        sessionModel: (model) => t("usage_limit_session_model", { model }),
         pctUsed: (pct) => t("usage_pct_used", { pct }),
       })
     : [];

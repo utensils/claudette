@@ -42,6 +42,7 @@ pub struct OAuthCredentials {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageLimit {
+    #[serde(alias = "used_percentage")]
     pub utilization: f64,
     pub resets_at: serde_json::Value,
 }
@@ -71,6 +72,150 @@ pub struct UsageData {
     pub seven_day_opus: Option<UsageLimit>,
     #[serde(default)]
     pub extra_usage: Option<ExtraUsage>,
+    /// Limit buckets the API returned that we don't model by name, such as
+    /// a per-model weekly limit (`seven_day_fable`). Sorted by key. Filled by
+    /// [`UsageData::from_api_value`]; the API itself never sends this key.
+    #[serde(default)]
+    pub other_limits: Vec<NamedUsageLimit>,
+}
+
+/// A usage limit bucket keyed by the API field it came from.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NamedUsageLimit {
+    pub key: String,
+    #[serde(flatten)]
+    pub limit: UsageLimit,
+}
+
+/// Top-level response keys handled by named [`UsageData`] fields, or
+/// parsed separately (`limits`).
+const KNOWN_USAGE_KEYS: &[&str] = &[
+    "five_hour",
+    "seven_day",
+    "seven_day_sonnet",
+    "seven_day_opus",
+    "extra_usage",
+    "other_limits",
+    "limits",
+];
+
+/// Top-level keys the API has used for the weekly Fable limit, stored under
+/// one canonical key so the same limit never shows twice. The rate-limit
+/// reset API calls the Fable limit `seven_day_overage_included`.
+const FABLE_WEEKLY_ALIASES: &[&str] = &[
+    "fable_weekly",
+    "fable_seven_day",
+    "seven_day_overage_included",
+];
+
+/// One entry of the response's `limits` array, the shape the API uses for
+/// model-scoped limits such as weekly Fable:
+/// `{"kind": "weekly_scoped", "percent": 31, "resets_at": "…",
+///   "scope": {"model": {"display_name": "Fable"}}}`.
+#[derive(Deserialize)]
+struct ScopedLimitEntry {
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    percent: Option<f64>,
+    #[serde(default)]
+    resets_at: serde_json::Value,
+    #[serde(default)]
+    scope: Option<ScopedLimitScope>,
+}
+
+#[derive(Deserialize)]
+struct ScopedLimitScope {
+    #[serde(default)]
+    model: Option<ScopedLimitModel>,
+}
+
+#[derive(Deserialize)]
+struct ScopedLimitModel {
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
+/// Canonical key for a `limits` entry: `weekly_scoped` + model "Fable" ->
+/// `seven_day_fable`, `session_scoped` -> `five_hour_<model>`.
+fn scoped_limit_key(entry: &ScopedLimitEntry) -> Option<String> {
+    let model = entry
+        .scope
+        .as_ref()?
+        .model
+        .as_ref()?
+        .display_name
+        .as_deref()?
+        .trim()
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("_");
+    if model.is_empty() {
+        return None;
+    }
+    let prefix = match entry.kind.as_deref()? {
+        "weekly_scoped" => "seven_day",
+        "session_scoped" | "five_hour_scoped" => "five_hour",
+        _ => return None,
+    };
+    Some(format!("{prefix}_{model}"))
+}
+
+impl UsageData {
+    /// Parse the usage API response. Known buckets land in their named
+    /// fields. Model-scoped limits (the `limits` array, then any other
+    /// top-level value shaped like a limit, `{utilization, resets_at}`) go
+    /// in `other_limits`, so a new per-model bucket shows up without a code
+    /// change. When the same limit appears in more than one place, the
+    /// `limits` array wins.
+    pub fn from_api_value(raw: serde_json::Value) -> Result<Self, serde_json::Error> {
+        let mut data: UsageData = serde_json::from_value(raw.clone())?;
+        data.other_limits.clear();
+        let serde_json::Value::Object(map) = raw else {
+            return Ok(data);
+        };
+        let mut found: std::collections::BTreeMap<String, UsageLimit> = Default::default();
+
+        if let Some(serde_json::Value::Array(entries)) = map.get("limits") {
+            for value in entries {
+                let Ok(entry) = serde_json::from_value::<ScopedLimitEntry>(value.clone()) else {
+                    continue;
+                };
+                let (Some(key), Some(percent)) = (scoped_limit_key(&entry), entry.percent) else {
+                    continue;
+                };
+                if !percent.is_finite() {
+                    continue;
+                }
+                found.entry(key).or_insert(UsageLimit {
+                    utilization: percent,
+                    resets_at: entry.resets_at,
+                });
+            }
+        }
+
+        for (key, value) in map {
+            if KNOWN_USAGE_KEYS.contains(&key.as_str()) || value.is_null() {
+                continue;
+            }
+            let Ok(limit) = serde_json::from_value::<UsageLimit>(value) else {
+                continue;
+            };
+            let key = if FABLE_WEEKLY_ALIASES.contains(&key.as_str()) {
+                "seven_day_fable".to_string()
+            } else {
+                key
+            };
+            found.entry(key).or_insert(limit);
+        }
+
+        data.other_limits = found
+            .into_iter()
+            .map(|(key, limit)| NamedUsageLimit { key, limit })
+            .collect();
+        Ok(data)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -268,14 +413,17 @@ async fn fetch_usage(access_token: &str) -> Result<UsageData, String> {
         .await
         .map_err(|e| format!("Failed to read usage response: {e}"))?;
 
-    // Parse permissively: extract only the fields we care about from
-    // whatever the API returns. Unknown fields are silently ignored.
+    // Parse permissively: named buckets plus any other limit-shaped field;
+    // everything else is ignored.
     let raw: serde_json::Value =
         serde_json::from_str(&body).map_err(|e| format!("Usage API returned invalid JSON: {e}"))?;
 
-    // The response may wrap usage data in a top-level object or return it
-    // directly. Try to extract our known fields from the top-level.
-    serde_json::from_value(raw).map_err(|e| format!("Failed to parse usage data: {e}"))
+    if let serde_json::Value::Object(ref map) = raw {
+        // Key names only: enough to spot a new limit bucket the parser misses.
+        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+        tracing::debug!(target: "claudette::usage", ?keys, "usage API response keys");
+    }
+    UsageData::from_api_value(raw).map_err(|e| format!("Failed to parse usage data: {e}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -461,6 +609,10 @@ pub fn snapshot_from_usage(
     if let Some(ref b) = usage.usage.seven_day_opus {
         buckets.push(bucket("week_opus", "Week (Opus)", b, None));
     }
+    for named in &usage.usage.other_limits {
+        let (key, label) = other_limit_key_and_label(&named.key);
+        buckets.push(bucket(&key, &label, &named.limit, None));
+    }
 
     let source_label = usage
         .subscription_type
@@ -482,6 +634,35 @@ pub fn snapshot_from_usage(
             "Burn-rate weighted: the indicator surfaces whichever limit you'll hit first at your current pace.",
         )),
         fetched_at_ms,
+    }
+}
+
+/// Bucket key and English label for an unmodelled API limit field:
+/// `seven_day_fable` -> (`week_fable`, `Week (Fable)`),
+/// `five_hour_fable` -> (`session_5h_fable`, `Session (5h, Fable)`).
+fn other_limit_key_and_label(api_key: &str) -> (String, String) {
+    fn title(part: &str) -> String {
+        part.split('_')
+            .filter(|w| !w.is_empty())
+            .map(|w| {
+                let mut c = w.chars();
+                match c.next() {
+                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    if let Some(rest) = api_key.strip_prefix("seven_day_") {
+        (format!("week_{rest}"), format!("Week ({})", title(rest)))
+    } else if let Some(rest) = api_key.strip_prefix("five_hour_") {
+        (
+            format!("session_5h_{rest}"),
+            format!("Session (5h, {})", title(rest)),
+        )
+    } else {
+        (api_key.to_string(), title(api_key))
     }
 }
 
@@ -627,9 +808,105 @@ mod tests {
             "some_future_field": "whatever"
         }"#;
         let raw: serde_json::Value = serde_json::from_str(json).unwrap();
-        let data: UsageData = serde_json::from_value(raw).unwrap();
+        let data = UsageData::from_api_value(raw).unwrap();
         assert!(data.five_hour.is_some());
-        // Unknown fields are silently dropped.
+        // Limit-shaped unknown fields are kept; anything else is dropped.
+        assert_eq!(data.other_limits.len(), 1);
+        assert_eq!(data.other_limits[0].key, "seven_day_oauth_apps");
+    }
+
+    #[test]
+    fn parse_usage_keeps_unmodelled_model_buckets() {
+        let json = r#"{
+            "seven_day": {"utilization": 64.0, "resets_at": "2026-12-09T02:00:00Z"},
+            "seven_day_fable": {"utilization": 31.0, "resets_at": "2026-12-09T02:00:00Z"},
+            "seven_day_cowork": null,
+            "five_hour_fable": {"utilization": 7.0, "resets_at": null},
+            "not_a_limit": {"foo": 1},
+            "extra_usage": {"is_enabled": false}
+        }"#;
+        let raw: serde_json::Value = serde_json::from_str(json).unwrap();
+        let data = UsageData::from_api_value(raw).unwrap();
+        let keys: Vec<&str> = data.other_limits.iter().map(|l| l.key.as_str()).collect();
+        assert_eq!(keys, ["five_hour_fable", "seven_day_fable"]);
+        assert!((data.other_limits[1].limit.utilization - 31.0).abs() < f64::EPSILON);
+        assert!(data.extra_usage.is_some());
+    }
+
+    #[test]
+    fn parse_usage_reads_scoped_fable_limit_from_limits_array() {
+        // The shape Orca reads the weekly Fable limit from.
+        let json = r#"{
+            "five_hour": null,
+            "seven_day": {"utilization": 65.0, "resets_at": "2026-12-09T02:00:00Z"},
+            "seven_day_overage_included": {"utilization": 12.0, "resets_at": null},
+            "limits": [
+                {"kind": "weekly", "percent": 65},
+                {"kind": "weekly_scoped", "percent": 31.5, "resets_at": "2026-12-09T02:00:00Z",
+                 "is_active": true, "scope": {"model": {"display_name": "Fable"}}},
+                {"kind": "weekly_scoped", "percent": 4, "scope": {"model": null}},
+                {"kind": "weekly_scoped", "scope": {"model": {"display_name": "Opus"}}}
+            ]
+        }"#;
+        let raw: serde_json::Value = serde_json::from_str(json).unwrap();
+        let data = UsageData::from_api_value(raw).unwrap();
+        assert_eq!(data.other_limits.len(), 1, "{:?}", data.other_limits);
+        assert_eq!(data.other_limits[0].key, "seven_day_fable");
+        // The `limits` entry wins over the top-level alias.
+        assert!((data.other_limits[0].limit.utilization - 31.5).abs() < f64::EPSILON);
+        assert_eq!(
+            data.other_limits[0].limit.resets_at,
+            serde_json::Value::String("2026-12-09T02:00:00Z".into())
+        );
+    }
+
+    #[test]
+    fn parse_usage_maps_fable_aliases_to_one_bucket() {
+        let json = r#"{
+            "fable_weekly": {"used_percentage": 22.0, "resets_at": 1765245600},
+            "seven_day_overage_included": {"utilization": 99.0, "resets_at": null}
+        }"#;
+        let raw: serde_json::Value = serde_json::from_str(json).unwrap();
+        let data = UsageData::from_api_value(raw).unwrap();
+        assert_eq!(data.other_limits.len(), 1);
+        assert_eq!(data.other_limits[0].key, "seven_day_fable");
+        assert!((data.other_limits[0].limit.utilization - 22.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn other_limits_serialize_flat_and_old_payloads_still_parse() {
+        let data = UsageData {
+            other_limits: vec![NamedUsageLimit {
+                key: "seven_day_fable".into(),
+                limit: UsageLimit {
+                    utilization: 31.0,
+                    resets_at: serde_json::Value::String("2026-12-09T02:00:00Z".into()),
+                },
+            }],
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&data).unwrap();
+        assert_eq!(json["other_limits"][0]["key"], "seven_day_fable");
+        assert_eq!(json["other_limits"][0]["utilization"], 31.0);
+        // A payload from a release without `other_limits` still parses.
+        let old: UsageData = serde_json::from_str(r#"{"seven_day": null}"#).unwrap();
+        assert!(old.other_limits.is_empty());
+    }
+
+    #[test]
+    fn other_limit_labels() {
+        assert_eq!(
+            other_limit_key_and_label("seven_day_fable"),
+            ("week_fable".into(), "Week (Fable)".into())
+        );
+        assert_eq!(
+            other_limit_key_and_label("five_hour_fable"),
+            ("session_5h_fable".into(), "Session (5h, Fable)".into())
+        );
+        assert_eq!(
+            other_limit_key_and_label("monthly_thing"),
+            ("monthly_thing".into(), "Monthly Thing".into())
+        );
     }
 
     #[test]
@@ -820,6 +1097,13 @@ mod tests {
                 seven_day_sonnet: None,
                 seven_day_opus: None,
                 extra_usage: None,
+                other_limits: vec![NamedUsageLimit {
+                    key: "seven_day_fable".into(),
+                    limit: UsageLimit {
+                        utilization: 31.0,
+                        resets_at: serde_json::Value::String("2026-05-23T00:00:00Z".into()),
+                    },
+                }],
             },
             fetched_at: 0,
         };
@@ -827,8 +1111,10 @@ mod tests {
         let snap = snapshot_from_usage(&usage, AgentBackendKind::Anthropic, 1_000);
 
         assert_eq!(snap.source_label, "Max");
-        assert_eq!(snap.buckets.len(), 2);
+        assert_eq!(snap.buckets.len(), 3);
         assert_eq!(snap.buckets[0].key, "session_5h");
+        assert_eq!(snap.buckets[2].key, "week_fable");
+        assert_eq!(snap.buckets[2].label, "Week (Fable)");
         assert!((snap.buckets[0].utilization - 0.42).abs() < 0.001);
         assert!(snap.buckets[0].is_bounded);
         assert!(!snap.buckets[0].exhausted);

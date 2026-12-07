@@ -526,6 +526,8 @@
   "usage_limit_week_all": "Aktuelle Woche (alle Modelle)",
   "usage_limit_week_sonnet": "Aktuelle Woche (Sonnet)",
   "usage_limit_week_opus": "Aktuelle Woche (Opus)",
+  "usage_limit_week_model": "Aktuelle Woche ({{model}})",
+  "usage_limit_session_model": "Aktuelle Session ({{model}})",
   "usage_no_data": "Noch keine Nutzungsdaten verfügbar. Nutzung erscheint nach deiner ersten Claude-Code-Interaktion.",
   "usage_last_updated": "Zuletzt aktualisiert {{time}}",
   "usage_panel_subtitle": "Abo-Limits für jeden genutzten Anbieter. Rücksetzzeiten in deiner Ortszeit.",

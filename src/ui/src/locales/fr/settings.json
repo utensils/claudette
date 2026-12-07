@@ -543,6 +543,8 @@
   "usage_limit_week_all": "Semaine en cours (tous modèles)",
   "usage_limit_week_sonnet": "Semaine en cours (Sonnet)",
   "usage_limit_week_opus": "Semaine en cours (Opus)",
+  "usage_limit_week_model": "Semaine en cours ({{model}})",
+  "usage_limit_session_model": "Session en cours ({{model}})",
   "usage_no_data": "Aucune donnée d'utilisation disponible pour l'instant. Les données apparaissent après votre première interaction avec Claude Code.",
   "usage_last_updated": "Dernière mise à jour {{time}}",
   "usage_panel_subtitle": "Limites d'abonnement pour chaque fournisseur utilisé. Les heures de réinitialisation sont en heure locale.",
