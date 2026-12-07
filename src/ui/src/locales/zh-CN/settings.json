@@ -348,6 +348,8 @@
   "usage_limit_week_all": "本周（所有模型）",
   "usage_limit_week_sonnet": "本周（Sonnet）",
   "usage_limit_week_opus": "本周（Opus）",
+  "usage_limit_week_model": "本周（{{model}}）",
+  "usage_limit_session_model": "当前会话（{{model}}）",
   "usage_no_data": "暂无可用的用量数据。在你首次与 Claude Code 交互后将显示用量。",
   "usage_last_updated": "最后更新于 {{time}}",
   "usage_panel_subtitle": "你使用的每个提供商的订阅额度。重置时间为本地时间。",

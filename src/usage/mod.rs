@@ -96,8 +96,8 @@ pub enum AccountUsageProvider {
 // module root so existing callers can keep `claudette::usage::{...}`
 // imports unchanged through the refactor.
 pub use anthropic_oauth::{
-    ClaudeCodeUsage, CredentialFile, ExtraUsage, OAuthCredentials, UsageCacheEntry, UsageData,
-    UsageLimit, get_usage, warm_user_agent_cache_sync,
+    ClaudeCodeUsage, CredentialFile, ExtraUsage, NamedUsageLimit, OAuthCredentials,
+    UsageCacheEntry, UsageData, UsageLimit, get_usage, warm_user_agent_cache_sync,
 };
 
 #[cfg(test)]

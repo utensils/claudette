@@ -348,6 +348,8 @@
   "usage_limit_week_all": "Semana actual (todos los modelos)",
   "usage_limit_week_sonnet": "Semana actual (Sonnet)",
   "usage_limit_week_opus": "Semana actual (Opus)",
+  "usage_limit_week_model": "Semana actual ({{model}})",
+  "usage_limit_session_model": "Sesión actual ({{model}})",
   "usage_no_data": "Aún no hay datos de uso disponibles. El uso aparece tras tu primera interacción con Claude Code.",
   "usage_last_updated": "Última actualización: {{time}}",
   "usage_panel_subtitle": "Límites de suscripción de cada proveedor que usas. Las horas de reinicio están en tu hora local.",

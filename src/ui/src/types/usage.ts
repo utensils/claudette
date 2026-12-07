@@ -16,6 +16,14 @@ export interface UsageData {
   seven_day_sonnet: UsageLimit | null;
   seven_day_opus: UsageLimit | null;
   extra_usage: ExtraUsage | null;
+  /** Limit buckets the API returned beyond the named ones, keyed by API
+   *  field (e.g. `seven_day_fable`), sorted by key. Absent from older
+   *  backends. */
+  other_limits?: NamedUsageLimit[];
+}
+
+export interface NamedUsageLimit extends UsageLimit {
+  key: string;
 }
 
 export interface ClaudeCodeUsage {

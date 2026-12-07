@@ -29,7 +29,7 @@ The Usage panel lists a card per provider you use:
 
 | Provider | Shown when | What it shows | Source |
 |---|---|---|---|
-| Claude | Always | Plan and rate-limit tier, 5-hour session, weekly all-model, weekly Sonnet / Opus, extra usage | Anthropic OAuth Usage API, cached 5 min (2-min backoff after a failed fetch) |
+| Claude | Always | Plan and rate-limit tier, 5-hour session, weekly all-model, weekly Sonnet / Opus, any other per-model limit the API reports (for example weekly Fable), extra usage | Anthropic OAuth Usage API, cached 5 min (2-min backoff after a failed fetch) |
 | Codex | Codex is enabled in **Settings > Models** | Plan, 5-hour session and weekly windows, credits | A short-lived `codex app-server` reads `account/rateLimits/read`; re-read when the panel opens if the last read is over 5 min old |
 | Antigravity | Antigravity is enabled in **Settings > Models** | Quota windows and resets | `agy -p /usage --output-format json`, cached 5 min |
 

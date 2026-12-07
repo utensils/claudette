@@ -33,6 +33,8 @@ export function UsageFooterButton({ className }: { className: string }) {
         weekAll: tSettings("usage_limit_week_all"),
         weekSonnet: tSettings("usage_limit_week_sonnet"),
         weekOpus: tSettings("usage_limit_week_opus"),
+        weekModel: (model) => tSettings("usage_limit_week_model", { model }),
+        sessionModel: (model) => tSettings("usage_limit_session_model", { model }),
         pctUsed: (pct) => tSettings("usage_pct_used", { pct }),
       });
     }
