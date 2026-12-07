@@ -204,6 +204,7 @@ export interface ResetEffects {
   setTerminalFontSize(size: number): void;
   setToolDisplayMode(mode: "grouped" | "inline"): void;
   setExtendedToolCallOutput(enabled: boolean): void;
+  setRichBlocksEnabled(enabled: boolean): void;
   setShowSidebarRunningCommands(enabled: boolean): void;
   setEditorGitGutterBase(base: "head" | "merge_base"): void;
   setEditorMinimapEnabled(enabled: boolean): void;
@@ -493,6 +494,16 @@ export const SETTINGS: readonly SettingDef[] = [
     kind: "bool",
     keys: bool("extended_tool_call_output", "false"),
     afterReset: (fx) => fx.setExtendedToolCallOutput(false),
+  },
+  {
+    id: "rich-blocks",
+    section: "appearance",
+    labelKey: "appearance_rich_blocks",
+    descKey: "appearance_rich_blocks_desc",
+    keywords: ["metrics", "chart", "table", "status", "data"],
+    kind: "bool",
+    keys: bool("rich_blocks_enabled", "true"),
+    afterReset: (fx) => fx.setRichBlocksEnabled(true),
   },
   {
     id: "sidebar-running-commands",

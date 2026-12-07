@@ -55,6 +55,12 @@ export interface SettingsSlice {
   setToolDisplayMode: (mode: ToolDisplayMode) => void;
   extendedToolCallOutput: boolean;
   setExtendedToolCallOutput: (enabled: boolean) => void;
+  /// Draw ```metrics / ```chart / ```table / ```status fences in chat as data
+  /// blocks (and prompt agents to write them). On by default; persisted as
+  /// the `rich_blocks_enabled` app setting, where only "false" turns it off.
+  /// Hydrated in App.tsx at boot; read via `useRichBlocksEnabled`.
+  richBlocksEnabled: boolean;
+  setRichBlocksEnabled: (enabled: boolean) => void;
 
   // Claudette Terminal (read-only mirror of agent shell + workspace provisioning output)
   claudetteTerminalEnabled: boolean;
@@ -189,6 +195,8 @@ export const createSettingsSlice: StateCreator<
   extendedToolCallOutput: false,
   setExtendedToolCallOutput: (enabled) =>
     set({ extendedToolCallOutput: enabled }),
+  richBlocksEnabled: true,
+  setRichBlocksEnabled: (enabled) => set({ richBlocksEnabled: enabled }),
 
   claudetteTerminalEnabled: true,
   setClaudetteTerminalEnabled: (enabled) =>
