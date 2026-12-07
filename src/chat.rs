@@ -42,6 +42,7 @@ pub struct SessionFlags<'a> {
     pub fast_mode: bool,
     pub disable_1m_context: bool,
     pub backend_hash: &'a str,
+    pub additional_dirs: &'a [String],
 }
 
 /// Flags the next turn is asking for. Compared against [`SessionFlags`] to
@@ -52,6 +53,7 @@ pub struct RequestedFlags<'a> {
     pub fast_mode: bool,
     pub disable_1m_context: bool,
     pub backend_hash: &'a str,
+    pub additional_dirs: &'a [String],
 }
 
 /// Detect whether the persistent session's spawn-time flags have drifted
@@ -74,6 +76,7 @@ pub fn persistent_session_flags_drifted(
         || session.fast_mode != requested.fast_mode
         || session.disable_1m_context != requested.disable_1m_context
         || session.backend_hash != requested.backend_hash
+        || session.additional_dirs != requested.additional_dirs
         || (session.plan_mode && session.exited_plan)
 }
 
@@ -550,6 +553,7 @@ mod tests {
             fast_mode: false,
             disable_1m_context: false,
             backend_hash: "",
+            additional_dirs: &[],
         }
     }
 
@@ -560,6 +564,7 @@ mod tests {
             fast_mode: false,
             disable_1m_context: false,
             backend_hash: "",
+            additional_dirs: &[],
         }
     }
 
@@ -671,6 +676,7 @@ mod tests {
                 fast_mode: false,
                 disable_1m_context: false,
                 backend_hash: "",
+                additional_dirs: &[],
             },
             RequestedFlags {
                 plan_mode: false,
@@ -678,6 +684,7 @@ mod tests {
                 fast_mode: false,
                 disable_1m_context: true,
                 backend_hash: "",
+                additional_dirs: &[],
             },
         ));
         assert!(persistent_session_flags_drifted(
@@ -688,6 +695,7 @@ mod tests {
                 fast_mode: false,
                 disable_1m_context: true,
                 backend_hash: "",
+                additional_dirs: &[],
             },
             RequestedFlags {
                 plan_mode: false,
@@ -695,6 +703,7 @@ mod tests {
                 fast_mode: false,
                 disable_1m_context: false,
                 backend_hash: "",
+                additional_dirs: &[],
             },
         ));
     }
@@ -710,6 +719,7 @@ mod tests {
                 fast_mode: false,
                 disable_1m_context: true,
                 backend_hash: "",
+                additional_dirs: &[],
             },
             RequestedFlags {
                 plan_mode: false,
@@ -717,6 +727,7 @@ mod tests {
                 fast_mode: false,
                 disable_1m_context: true,
                 backend_hash: "",
+                additional_dirs: &[],
             },
         ));
     }
@@ -732,6 +743,7 @@ mod tests {
                 fast_mode: false,
                 disable_1m_context: false,
                 backend_hash: "",
+                additional_dirs: &[],
             },
             RequestedFlags {
                 plan_mode: false,
@@ -739,6 +751,7 @@ mod tests {
                 fast_mode: true,
                 disable_1m_context: false,
                 backend_hash: "",
+                additional_dirs: &[],
             },
         ));
     }
@@ -754,6 +767,7 @@ mod tests {
                 fast_mode: false,
                 disable_1m_context: false,
                 backend_hash: "anthropic",
+                additional_dirs: &[],
             },
             RequestedFlags {
                 plan_mode: false,
@@ -761,6 +775,51 @@ mod tests {
                 fast_mode: false,
                 disable_1m_context: false,
                 backend_hash: "ollama",
+                additional_dirs: &[],
+            },
+        ));
+    }
+
+    #[test]
+    fn drift_when_additional_dirs_change() {
+        let tools = s(&["Read"]);
+        let dirs = s(&["/extra/a"]);
+        assert!(persistent_session_flags_drifted(
+            SessionFlags {
+                plan_mode: false,
+                allowed_tools: &tools,
+                exited_plan: false,
+                fast_mode: false,
+                disable_1m_context: false,
+                backend_hash: "",
+                additional_dirs: &[],
+            },
+            RequestedFlags {
+                plan_mode: false,
+                allowed_tools: &tools,
+                fast_mode: false,
+                disable_1m_context: false,
+                backend_hash: "",
+                additional_dirs: &dirs,
+            },
+        ));
+        assert!(!persistent_session_flags_drifted(
+            SessionFlags {
+                plan_mode: false,
+                allowed_tools: &tools,
+                exited_plan: false,
+                fast_mode: false,
+                disable_1m_context: false,
+                backend_hash: "",
+                additional_dirs: &dirs,
+            },
+            RequestedFlags {
+                plan_mode: false,
+                allowed_tools: &tools,
+                fast_mode: false,
+                disable_1m_context: false,
+                backend_hash: "",
+                additional_dirs: &dirs,
             },
         ));
     }

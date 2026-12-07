@@ -18,6 +18,7 @@ import {
 import { tooltipWithHotkey } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import { ComposerAttachmentStrip } from "./composer/ComposerAttachmentStrip";
+import { SessionDirsStrip } from "./composer/SessionDirsStrip";
 import { ComposerSendControls } from "./composer/ComposerSendControls";
 import { ComposerToolbar } from "./composer/ComposerToolbar";
 import { ContextPopover } from "./composer/ContextPopover";
@@ -33,6 +34,7 @@ import { usePinnedPromptLaunch } from "./composer/usePinnedPromptLaunch";
 import { useComposerAppend } from "./composer/useComposerAppend";
 import { ResizeHandle } from "../layout/ResizeHandle";
 import { AttachMenu } from "./AttachMenu";
+import { ADD_DIR_COMMAND_NAME, matchesAddDirMention } from "./addDirCommand";
 import { FileMentionPicker, matchFiles } from "./FileMentionPicker";
 import { PinnedPromptsBar } from "./PinnedPromptsBar";
 import { SlashCommandPicker } from "./SlashCommandPicker";
@@ -403,12 +405,16 @@ export function ChatInputArea({
 
   const mentionQuery =
     composerMode === "prompt" ? extractMentionQuery(chatInput, cursorPos) : null;
+  const showAddDirMention =
+    mentionQuery !== null && matchesAddDirMention(mentionQuery);
   const mentionResults = useMemo(
     () => (mentionQuery === null ? [] : matchFiles(workspaceFiles, mentionQuery)),
     [workspaceFiles, mentionQuery],
   );
+  const totalMentionItems =
+    (filesLoaded ? mentionResults.length : 0) + (showAddDirMention ? 1 : 0);
   const showFilePicker =
-    mentionQuery !== null && mentionResults.length > 0 && !filePickerDismissed && filesLoaded;
+    mentionQuery !== null && totalMentionItems > 0 && !filePickerDismissed;
 
   // Lazy-load file list on first @ trigger.
   useEffect(() => {
@@ -448,6 +454,42 @@ export function ChatInputArea({
       });
     },
     [chatInput, cursorPos],
+  );
+
+  const handleSelectAddDirMention = useCallback(
+    (mode: "execute" | "autocomplete") => {
+      const before = chatInput.slice(0, cursorPos);
+      const atIndex = before.lastIndexOf("@");
+      const after = chatInput.slice(cursorPos);
+      const isStandaloneToken =
+        mode === "execute" &&
+        atIndex >= 0 &&
+        before.slice(0, atIndex).trim() === "" &&
+        after.trim() === "";
+      if (isStandaloneToken) {
+        setChatInput("");
+        setCursorPos(0);
+        void onSend(`@${ADD_DIR_COMMAND_NAME}`);
+        return;
+      }
+      const replacement = `@${ADD_DIR_COMMAND_NAME} `;
+      const newText =
+        atIndex >= 0
+          ? before.slice(0, atIndex) + replacement + after
+          : replacement + chatInput;
+      const newCursor = (atIndex >= 0 ? atIndex : 0) + replacement.length;
+      setChatInput(newText);
+      setCursorPos(newCursor);
+      setFilePickerDismissed(true);
+      requestAnimationFrame(() => {
+        const ta = textareaRef.current;
+        if (ta) {
+          ta.selectionStart = ta.selectionEnd = newCursor;
+          ta.focus();
+        }
+      });
+    },
+    [chatInput, cursorPos, onSend],
   );
 
   // Auto-resize textarea based on content
@@ -583,7 +625,7 @@ export function ChatInputArea({
     if (showFilePicker) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setFilePickerIndex((i) => Math.min(i + 1, mentionResults.length - 1));
+        setFilePickerIndex((i) => Math.min(i + 1, totalMentionItems - 1));
         return;
       }
       if (e.key === "ArrowUp") {
@@ -593,13 +635,23 @@ export function ChatInputArea({
       }
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        const result = mentionResults[filePickerIndex];
+        if (showAddDirMention && filePickerIndex === 0) {
+          handleSelectAddDirMention("execute");
+          return;
+        }
+        const fileIdx = showAddDirMention ? filePickerIndex - 1 : filePickerIndex;
+        const result = mentionResults[fileIdx];
         if (result) insertFileMention(result.file);
         return;
       }
       if (e.key === "Tab" && !e.shiftKey) {
         e.preventDefault();
-        const result = mentionResults[filePickerIndex];
+        if (showAddDirMention && filePickerIndex === 0) {
+          handleSelectAddDirMention("autocomplete");
+          return;
+        }
+        const fileIdx = showAddDirMention ? filePickerIndex - 1 : filePickerIndex;
+        const result = mentionResults[fileIdx];
         if (result) insertFileMention(result.file);
         return;
       }
@@ -698,10 +750,12 @@ export function ChatInputArea({
       />
       {showFilePicker && (
         <FileMentionPicker
-          results={mentionResults}
+          results={filesLoaded ? mentionResults : []}
           selectedIndex={filePickerIndex}
           onSelect={insertFileMention}
           onHover={setFilePickerIndex}
+          showAddDirAction={showAddDirMention}
+          onSelectAddDir={() => handleSelectAddDirMention("execute")}
         />
       )}
       {slashPicker.showSlashPicker && (
@@ -712,6 +766,7 @@ export function ChatInputArea({
           onHover={slashPicker.setSelectedIndex}
         />
       )}
+      <SessionDirsStrip sessionId={sessionId} />
       <ComposerAttachmentStrip
         attachments={pendingAttachments}
         onRemove={removeAttachment}
@@ -799,6 +854,10 @@ export function ChatInputArea({
                 onAttachFiles={() => {
                   setAttachMenuOpen(false);
                   handleAttachClick();
+                }}
+                onAddDirectory={() => {
+                  setAttachMenuOpen(false);
+                  void onSend(`/${ADD_DIR_COMMAND_NAME}`);
                 }}
                 onClose={() => setAttachMenuOpen(false)}
                 isRemote={isRemote}

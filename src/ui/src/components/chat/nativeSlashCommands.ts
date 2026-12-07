@@ -5,11 +5,16 @@ import {
   type SlashCommand,
   scheduleWakeup,
   createCronRoutine,
+  listSessionAdditionalDirs,
+  addSessionAdditionalDir,
+  removeSessionAdditionalDir,
+  clearSessionAdditionalDirs,
 } from "../../services/tauri";
 import type { PermissionLevel } from "../../stores/useAppStore";
 import { parsePluginSlashCommand } from "./pluginSlashCommand";
 import { buildModelRegistry, resolveModelSelection } from "./modelRegistry";
 import { useAppStore } from "../../stores/useAppStore";
+import { ADD_DIR_COMMAND_NAME, executeAddDirCommand } from "./addDirCommand";
 
 export type { NativeSlashKind };
 
@@ -97,6 +102,10 @@ export interface NativeCommandContext {
    * `list_slash_commands` returned for this workspace — do not reconstruct.
    */
   slashCommands: SlashCommand[];
+  /** Additional directories attached to the active session (`/add-dir` / `@add-dir`). */
+  additionalDirs?: string[];
+  /** Optional native OS directory picker for bare `/add-dir` / `@add-dir`. */
+  pickDirectories?: () => Promise<string[] | null>;
 }
 
 /**
@@ -1110,8 +1119,35 @@ const statusHandler: NativeHandler = {
       i18n.t("chat:slash_status_chrome", { value: formatOnOff(ctx.chromeEnabled) }),
       i18n.t("chat:slash_status_effort", { value: ctx.effortLevel }),
     ];
+    if (ctx.additionalDirs && ctx.additionalDirs.length > 0) {
+      lines.push(
+        i18n.t("chat:slash_status_additional_dirs", {
+          value: ctx.additionalDirs.join(", "),
+        }),
+      );
+    }
     ctx.addLocalMessage(lines.join("\n"));
     return handled;
+  },
+};
+
+const addDirHandler: NativeHandler = {
+  name: ADD_DIR_COMMAND_NAME,
+  aliases: [],
+  kind: "local_action",
+  execute: async (ctx, args) => {
+    await executeAddDirCommand(args, {
+      sessionId: ctx.sessionId,
+      listDirs: listSessionAdditionalDirs,
+      addDir: addSessionAdditionalDir,
+      removeDir: removeSessionAdditionalDir,
+      clearDirs: clearSessionAdditionalDirs,
+      setSessionDirs: (sid, dirs) =>
+        useAppStore.getState().setSessionAdditionalDirs(sid, dirs),
+      addLocalMessage: ctx.addLocalMessage,
+      pickDirectories: ctx.pickDirectories,
+    });
+    return { kind: "handled", canonicalName: ADD_DIR_COMMAND_NAME };
   },
 };
 
@@ -1137,6 +1173,7 @@ export const NATIVE_HANDLERS: NativeHandler[] = [
   initHandler,
   loopHandler,
   scheduleHandler,
+  addDirHandler,
 ];
 
 /** Resolve a slash command token (no leading `/`) against the native handler table. */

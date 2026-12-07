@@ -197,6 +197,11 @@ pub struct AgentSessionState {
     /// persistent session. A mismatch means the Claude Code process must
     /// restart so provider/base-url/auth changes take effect.
     pub session_backend_hash: String,
+    /// Per-session additional directories (`/add-dir` / `@add-dir`) baked
+    /// into the current persistent session at spawn. Any change forces a
+    /// teardown + respawn so `--add-dir` / `writableRoots` / context instructions
+    /// take effect on the next turn.
+    pub session_additional_dirs: Vec<String>,
     /// Outstanding `can_use_tool` control requests awaiting a `control_response`,
     /// keyed by tool_use_id. See [`PendingPermission`].
     pub pending_permissions: HashMap<String, PendingPermission>,

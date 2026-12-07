@@ -61,6 +61,7 @@ pub struct CodexAppServerOptions {
     pub reasoning_effort: Option<String>,
     pub resume_thread_id: Option<String>,
     pub custom_instructions: Option<String>,
+    pub additional_dirs: Vec<String>,
     pub mcp_config: Option<String>,
     pub workspace_env: Option<crate::env::WorkspaceEnv>,
     pub resolved_env: Option<crate::env_provider::ResolvedEnv>,
@@ -85,6 +86,7 @@ impl Default for CodexAppServerOptions {
             reasoning_effort: None,
             resume_thread_id: None,
             custom_instructions: None,
+            additional_dirs: Vec::new(),
             mcp_config: None,
             workspace_env: None,
             resolved_env: None,
@@ -125,6 +127,7 @@ pub struct CodexAppServerSession {
     reasoning_effort: Option<String>,
     resume_thread_id: Option<String>,
     custom_instructions: Option<String>,
+    additional_dirs: Vec<String>,
     mcp_config: Option<String>,
     /// Sent with every `thread/start`/`thread/resume`; `None` for probes.
     agent_identity: Option<crate::child_run::AgentIdentity>,
@@ -222,7 +225,11 @@ impl CodexAppServerSession {
             fast_mode: options.fast_mode,
             reasoning_effort: normalize_codex_reasoning_effort(options.reasoning_effort.as_deref()),
             resume_thread_id: options.resume_thread_id,
-            custom_instructions: options.custom_instructions,
+            custom_instructions: crate::session_dirs::append_additional_dirs_instructions(
+                options.custom_instructions.as_deref(),
+                &options.additional_dirs,
+            ),
+            additional_dirs: options.additional_dirs,
             mcp_config: options.mcp_config,
             agent_identity,
             thread_id: Arc::new(tokio::sync::Mutex::new(None)),
@@ -298,6 +305,7 @@ impl CodexAppServerSession {
             reasoning_effort: None,
             resume_thread_id: None,
             custom_instructions: None,
+            additional_dirs: Vec::new(),
             mcp_config: None,
             agent_identity: None,
             thread_id: Arc::new(tokio::sync::Mutex::new(None)),
@@ -378,18 +386,21 @@ impl CodexAppServerSession {
         let mut broadcast_rx = self.event_tx.subscribe();
         let thread_id = self.ensure_thread().await?;
         let response = self
-            .send_request(build_turn_start_request(CodexTurnStartRequest {
-                id: self.next_id(),
-                thread_id: &thread_id,
-                prompt,
-                cwd: &self.working_dir,
-                model: self.model.as_deref(),
-                permission_level: self.permission_level,
-                plan_mode: self.plan_mode,
-                fast_mode: self.fast_mode,
-                reasoning_effort: self.reasoning_effort.as_deref(),
-                attachments,
-            }))
+            .send_request(build_turn_start_request_with_dirs(
+                CodexTurnStartRequest {
+                    id: self.next_id(),
+                    thread_id: &thread_id,
+                    prompt,
+                    cwd: &self.working_dir,
+                    model: self.model.as_deref(),
+                    permission_level: self.permission_level,
+                    plan_mode: self.plan_mode,
+                    fast_mode: self.fast_mode,
+                    reasoning_effort: self.reasoning_effort.as_deref(),
+                    attachments,
+                },
+                &self.additional_dirs,
+            ))
             .await?;
         let turn_id = turn_id_from_response(&response)?;
         *self.active_turn_id.lock().await = Some(turn_id);
@@ -1342,7 +1353,7 @@ pub enum CodexSandboxMode {
     DangerFullAccess,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CodexSandboxPolicy {
     DangerFullAccess,
@@ -1353,10 +1364,12 @@ pub enum CodexSandboxPolicy {
     #[serde(rename_all = "camelCase")]
     WorkspaceWrite {
         network_access: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        writable_roots: Vec<String>,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexPermissionMapping {
     pub approval_policy: CodexApprovalPolicy,
     pub thread_sandbox: CodexSandboxMode,
@@ -1374,6 +1387,10 @@ impl CodexPermissionLevel {
     }
 
     pub fn mapping(self) -> CodexPermissionMapping {
+        self.mapping_with_dirs(&[])
+    }
+
+    pub fn mapping_with_dirs(self, additional_dirs: &[String]) -> CodexPermissionMapping {
         match self {
             Self::Readonly => CodexPermissionMapping {
                 approval_policy: CodexApprovalPolicy::UnlessTrusted,
@@ -1387,6 +1404,7 @@ impl CodexPermissionLevel {
                 thread_sandbox: CodexSandboxMode::WorkspaceWrite,
                 turn_sandbox_policy: CodexSandboxPolicy::WorkspaceWrite {
                     network_access: false,
+                    writable_roots: additional_dirs.to_vec(),
                 },
             },
             Self::Full => CodexPermissionMapping {
@@ -1968,7 +1986,14 @@ pub struct CodexTurnStartRequest<'a> {
 }
 
 pub fn build_turn_start_request(params: CodexTurnStartRequest<'_>) -> JsonRpcRequest {
-    let mapping = params.permission_level.mapping();
+    build_turn_start_request_with_dirs(params, &[])
+}
+
+pub fn build_turn_start_request_with_dirs(
+    params: CodexTurnStartRequest<'_>,
+    additional_dirs: &[String],
+) -> JsonRpcRequest {
+    let mapping = params.permission_level.mapping_with_dirs(additional_dirs);
     let service_tier = params.fast_mode.then_some("priority");
     let collaboration_mode =
         codex_collaboration_mode(params.plan_mode, params.model, params.reasoning_effort);
@@ -3886,7 +3911,8 @@ mod tests {
                 approval_policy: CodexApprovalPolicy::OnRequest,
                 thread_sandbox: CodexSandboxMode::WorkspaceWrite,
                 turn_sandbox_policy: CodexSandboxPolicy::WorkspaceWrite {
-                    network_access: false
+                    network_access: false,
+                    writable_roots: Vec::new(),
                 },
             }
         );
@@ -3939,6 +3965,37 @@ mod tests {
         assert_eq!(value["params"]["approvalPolicy"], "on-request");
         assert_eq!(value["params"]["sandboxPolicy"]["type"], "workspaceWrite");
         assert_eq!(value["params"]["sandboxPolicy"]["networkAccess"], false);
+        assert!(
+            value["params"]["sandboxPolicy"]
+                .get("writableRoots")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn turn_start_request_with_dirs_populates_writable_roots() {
+        let extra = vec!["/extra/lib".to_string(), "/extra/docs".to_string()];
+        let request = build_turn_start_request_with_dirs(
+            CodexTurnStartRequest {
+                id: 8,
+                thread_id: "thread-1",
+                prompt: "hello",
+                cwd: Path::new("/tmp/work"),
+                model: Some("gpt-5.1-codex"),
+                permission_level: CodexPermissionLevel::Standard,
+                plan_mode: false,
+                fast_mode: false,
+                reasoning_effort: None,
+                attachments: &[],
+            },
+            &extra,
+        );
+        let value = serde_json::to_value(request).unwrap();
+        assert_eq!(value["params"]["sandboxPolicy"]["type"], "workspaceWrite");
+        assert_eq!(
+            value["params"]["sandboxPolicy"]["writableRoots"],
+            json!(["/extra/lib", "/extra/docs"])
+        );
     }
 
     #[test]

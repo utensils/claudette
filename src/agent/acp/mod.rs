@@ -25,7 +25,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use crate::agent_backend::AgentBackendModel;
 
 use crate::agent::antigravity_acp::{
-    ANTIGRAVITY_AUTH_REQUIRED_MESSAGE, agy_uses_api_key, antigravity_acp_args,
+    ANTIGRAVITY_AUTH_REQUIRED_MESSAGE, agy_uses_api_key, antigravity_acp_args_with_dirs,
     apply_antigravity_acp_env, extract_cloud_code_assist_message, is_antigravity_retry_notice,
     parse_antigravity_turn_failure_notice,
 };
@@ -121,6 +121,7 @@ pub struct AcpSessionOptions {
     pub reasoning_effort: Option<String>,
     pub resume_session_id: Option<String>,
     pub custom_instructions: Option<String>,
+    pub additional_dirs: Vec<String>,
     pub mcp_config: Option<String>,
     pub workspace_env: Option<crate::env::WorkspaceEnv>,
     pub resolved_env: Option<crate::env_provider::ResolvedEnv>,
@@ -145,6 +146,7 @@ impl Default for AcpSessionOptions {
             reasoning_effort: None,
             resume_session_id: None,
             custom_instructions: None,
+            additional_dirs: Vec::new(),
             mcp_config: None,
             workspace_env: None,
             resolved_env: None,
@@ -255,14 +257,12 @@ impl AcpSession {
                     Some(p) => p,
                     None => crate::agent::binary::resolve_agy_path().await.into(),
                 };
-                let args = antigravity_acp_args(
+                let args = antigravity_acp_args_with_dirs(
                     options.permission_level,
                     options.plan_mode,
                     options.probe_mode,
-                )
-                .into_iter()
-                .map(str::to_string)
-                .collect::<Vec<_>>();
+                    &options.additional_dirs,
+                );
                 (agy_path, args)
             }
             AcpDialect::Generic => {
@@ -349,7 +349,10 @@ impl AcpSession {
             plan_mode: options.plan_mode,
             reasoning_effort: normalize_acp_reasoning_effort(options.reasoning_effort.as_deref()),
             resume_session_id: options.resume_session_id,
-            custom_instructions: options.custom_instructions,
+            custom_instructions: crate::session_dirs::append_additional_dirs_instructions(
+                options.custom_instructions.as_deref(),
+                &options.additional_dirs,
+            ),
             mcp_config: options.mcp_config,
             child_auth: child_auth.clone(),
             capabilities: Arc::new(tokio::sync::Mutex::new(AcpCapabilities::default())),

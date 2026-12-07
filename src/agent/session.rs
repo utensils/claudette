@@ -744,6 +744,19 @@ fn build_persistent_args(
         args.push(instructions.to_string());
     }
 
+    // Per-session additional directories (`/add-dir` / `@add-dir`). Skip any
+    // directory already supplied via `extra_claude_flags`.
+    for dir in &settings.additional_dirs {
+        let already_in_extra = settings
+            .extra_claude_flags
+            .iter()
+            .any(|(name, val)| name == "--add-dir" && val.as_deref() == Some(dir.as_str()));
+        if !already_in_extra {
+            args.push("--add-dir".to_string());
+            args.push(dir.clone());
+        }
+    }
+
     // Append user-toggled extra flags (Settings → Claude flags).
     // Mirrors the loop in `build_claude_args` so persistent sessions and
     // one-shot turns deliver the same argv shape.
@@ -930,6 +943,22 @@ mod tests {
             next.is_empty() || next.starts_with("--"),
             "boolean --debug should not have a value adjacent, got: {next:?}",
         );
+    }
+
+    #[test]
+    fn test_build_persistent_args_includes_additional_dirs() {
+        let settings = AgentSettings {
+            additional_dirs: vec!["/extra/a".to_string(), "/extra/b".to_string()],
+            extra_claude_flags: vec![("--add-dir".to_string(), Some("/extra/a".to_string()))],
+            ..Default::default()
+        };
+        let args = build_persistent_args("sess-1", true, &[], None, &settings);
+        let values: Vec<&str> = args
+            .windows(2)
+            .filter(|w| w[0] == "--add-dir")
+            .map(|w| w[1].as_str())
+            .collect();
+        assert_eq!(values, vec!["/extra/b", "/extra/a"]);
     }
 
     #[test]

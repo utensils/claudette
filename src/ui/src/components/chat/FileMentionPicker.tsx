@@ -1,4 +1,6 @@
+import { useTranslation } from "react-i18next";
 import type { FileEntry } from "../../services/tauri";
+import { ADD_DIR_COMMAND_NAME } from "./addDirCommand";
 import styles from "./FileMentionPicker.module.css";
 
 const MAX_RESULTS = 50;
@@ -14,6 +16,9 @@ interface FileMentionPickerProps {
   selectedIndex: number;
   onSelect: (file: FileEntry) => void;
   onHover: (index: number) => void;
+  /** When true, prepends the `@add-dir` session-directory action at index 0. */
+  showAddDirAction?: boolean;
+  onSelectAddDir?: () => void;
 }
 
 interface ScoredFileMatch extends FileMatchResult {
@@ -31,12 +36,33 @@ export function FileMentionPicker({
   selectedIndex,
   onSelect,
   onHover,
+  showAddDirAction = false,
+  onSelectAddDir,
 }: FileMentionPickerProps) {
-  if (results.length === 0) return null;
+  const { t } = useTranslation("chat");
+  if (results.length === 0 && !showAddDirAction) return null;
+
+  const fileIndexOffset = showAddDirAction ? 1 : 0;
 
   return (
     <div className={styles.picker} role="listbox">
+      {showAddDirAction && onSelectAddDir && (
+        <div
+          key={`__action__${ADD_DIR_COMMAND_NAME}`}
+          role="option"
+          aria-selected={selectedIndex === 0}
+          className={`${styles.item} ${selectedIndex === 0 ? styles.itemSelected : ""}`}
+          onClick={onSelectAddDir}
+          onMouseEnter={() => onHover(0)}
+        >
+          <span className={styles.atSign}>@</span>
+          <span className={styles.highlight}>{ADD_DIR_COMMAND_NAME}</span>
+          <span className={styles.actionDesc}>{t("mention_add_dir_desc")}</span>
+          <span className={styles.dirBadge}>{t("mention_add_dir_badge")}</span>
+        </div>
+      )}
       {results.map(({ file, matchStart, matchEnd }, i) => {
+        const optionIndex = i + fileIndexOffset;
         const pre = file.path.slice(0, matchStart);
         const matched = file.path.slice(matchStart, matchEnd);
         const post = file.path.slice(matchEnd);
@@ -45,10 +71,10 @@ export function FileMentionPicker({
           <div
             key={file.path}
             role="option"
-            aria-selected={i === selectedIndex}
-            className={`${styles.item} ${i === selectedIndex ? styles.itemSelected : ""}`}
+            aria-selected={optionIndex === selectedIndex}
+            className={`${styles.item} ${optionIndex === selectedIndex ? styles.itemSelected : ""}`}
             onClick={() => onSelect(file)}
-            onMouseEnter={() => onHover(i)}
+            onMouseEnter={() => onHover(optionIndex)}
           >
             <span className={styles.atSign}>@</span>
             <span className={styles.pathText}>

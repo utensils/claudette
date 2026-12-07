@@ -241,6 +241,7 @@ pub(super) fn apply_migration_to_session(
     session.turn_count = 0;
     session.persistent_session = None;
     session.session_backend_hash = String::new();
+    session.session_additional_dirs.clear();
     session.pending_history_prelude = prelude;
     // Clear state coupled to the now-dead persistent process. `mcp_bridge`
     // documents itself as "dropped when `persistent_session = None` so the
@@ -376,6 +377,7 @@ pub async fn prepare_cross_harness_migration(
                 session_fast_mode: false,
                 session_disable_1m_context: false,
                 session_backend_hash: String::new(),
+                session_additional_dirs: Vec::new(),
                 pending_permissions: Default::default(),
                 running_background_tasks: Default::default(),
                 background_wake_active: false,
@@ -455,6 +457,7 @@ mod tests {
             session_fast_mode: false,
             session_disable_1m_context: false,
             session_backend_hash: String::new(),
+            session_additional_dirs: Vec::new(),
             pending_permissions: HashMap::new(),
             running_background_tasks: Default::default(),
             background_wake_active: false,

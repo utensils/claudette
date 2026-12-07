@@ -1,3 +1,4 @@
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   clearConversation,
   launchAntigravityLogin,
@@ -22,6 +23,7 @@ import type { Workspace } from "../../types/workspace";
 import { makeChatMessage } from "../../utils/chatMessage";
 import { reconstructCompletedTurns } from "../../utils/reconstructTurns";
 import { applySelectedModel } from "./applySelectedModel";
+import { ADD_DIR_COMMAND_NAME, parseLeadingAddDir } from "./addDirCommand";
 import { parseSlashInput, resolveNativeHandler } from "./nativeSlashCommands";
 import { findLatestPlanFilePath } from "./planFilePath";
 import { setPlanModeAndPersist } from "./planModePersistence";
@@ -85,7 +87,13 @@ export async function dispatchNativeSlash(
   // Native slash command dispatch. Runs before the agent send path so that
   // local_action/settings_route commands never leak to the CLI and
   // prompt_expansion commands can rewrite the prompt before it is sent.
-  const parsedSlash = parseSlashInput(trimmed);
+  // Also accepts `@add-dir` as an alias for `/add-dir`.
+  const leadingAddDir = parseLeadingAddDir(trimmed);
+  const parsedSlash =
+    parseSlashInput(trimmed) ??
+    (leadingAddDir
+      ? { token: ADD_DIR_COMMAND_NAME, args: leadingAddDir.args }
+      : null);
   if (parsedSlash) {
     // A user- or project-defined markdown command with the same name takes
     // priority over non-reserved natives (plugin/marketplace remain reserved
@@ -287,6 +295,19 @@ export async function dispatchNativeSlash(
           clearConversation: clearConversationBound,
           readPlanFile: readPlanFileBound,
           slashCommands: cmds,
+          additionalDirs: state.sessionAdditionalDirs[sessionId] ?? [],
+          pickDirectories:
+            !isRemoteWorkspace && state.fileDialogAvailable !== false
+              ? async () => {
+                  const selected = await open({
+                    directory: true,
+                    multiple: true,
+                    title: i18n.t("chat:slash_add_dir_picker_title"),
+                  });
+                  if (!selected) return null;
+                  return Array.isArray(selected) ? selected : [selected];
+                }
+              : undefined,
         },
         parsedSlash.args,
       );

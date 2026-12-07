@@ -1690,3 +1690,21 @@ describe("/schedule handler", () => {
     );
   });
 });
+
+describe("/add-dir and /status additional dirs", () => {
+  it("registers add-dir in NATIVE_HANDLERS", () => {
+    const handler = resolveNativeHandler("add-dir");
+    expect(handler).not.toBeNull();
+    expect(handler?.name).toBe("add-dir");
+    expect(handler?.kind).toBe("local_action");
+  });
+
+  it("includes additionalDirs in /status output when present", () => {
+    const status = resolveNativeHandler("status")!;
+    const ctx = makeCtx({ additionalDirs: ["/tmp/shared-a", "/tmp/shared-b"] });
+    status.execute(ctx, "");
+    expect(ctx.addLocalMessage).toHaveBeenCalledWith(
+      expect.stringContaining("/tmp/shared-a, /tmp/shared-b"),
+    );
+  });
+});

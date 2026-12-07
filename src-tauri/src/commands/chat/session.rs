@@ -296,6 +296,7 @@ mod tests {
             session_fast_mode: false,
             session_disable_1m_context: false,
             session_backend_hash: String::new(),
+            session_additional_dirs: Vec::new(),
             pending_permissions: Default::default(),
             running_background_tasks: background_tasks
                 .iter()

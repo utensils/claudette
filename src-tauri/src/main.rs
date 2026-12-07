@@ -1176,6 +1176,11 @@ fn main() {
             // Slash commands
             commands::slash_commands::list_slash_commands,
             commands::slash_commands::record_slash_command_usage,
+            // Session additional directories (/add-dir, @add-dir)
+            commands::session_dirs::list_session_additional_dirs,
+            commands::session_dirs::add_session_additional_dir,
+            commands::session_dirs::remove_session_additional_dir,
+            commands::session_dirs::clear_session_additional_dirs,
             // Pinned prompts
             commands::pinned_prompts::get_pinned_prompts,
             commands::pinned_prompts::list_pinned_prompts_in_scope,

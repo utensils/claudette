@@ -212,6 +212,21 @@ pub fn build_claude_args(
         args.push(instructions.to_string());
     }
 
+    // Per-session additional directories (`/add-dir` / `@add-dir`). Emitted
+    // before `--resume`/`--session-id` so the variadic `--add-dir` flag is
+    // terminated by the next `--*` flag and never consumes the trailing prompt.
+    // Skip any directory already supplied via `extra_claude_flags`.
+    for dir in &settings.additional_dirs {
+        let already_in_extra = settings
+            .extra_claude_flags
+            .iter()
+            .any(|(name, val)| name == "--add-dir" && val.as_deref() == Some(dir.as_str()));
+        if !already_in_extra {
+            args.push("--add-dir".to_string());
+            args.push(dir.clone());
+        }
+    }
+
     // User-toggled extra flags (from the Claude flags settings UI). Inserted
     // before --resume/--session-id and the trailing prompt so the prompt
     // remains the last positional arg.
@@ -1330,6 +1345,31 @@ mod tests {
             Some("hello world"),
             "prompt must remain the last positional arg"
         );
+    }
+
+    #[test]
+    fn test_build_args_emits_additional_dirs_before_session_id_and_dedups() {
+        let settings = AgentSettings {
+            additional_dirs: vec!["/extra/one".to_string(), "/extra/two".to_string()],
+            extra_claude_flags: vec![("--add-dir".to_string(), Some("/extra/one".to_string()))],
+            ..Default::default()
+        };
+        let args = build_claude_args("sess-1", "my prompt", true, &[], None, &settings, false);
+
+        let add_dir_values: Vec<&str> = args
+            .windows(2)
+            .filter(|w| w[0] == "--add-dir")
+            .map(|w| w[1].as_str())
+            .collect();
+        assert_eq!(add_dir_values, vec!["/extra/two", "/extra/one"]);
+
+        let resume_idx = args.iter().position(|a| a == "--resume").unwrap();
+        let last_add_dir_idx = args.iter().rposition(|a| a == "--add-dir").unwrap();
+        assert!(
+            last_add_dir_idx < resume_idx,
+            "--add-dir must appear before --resume so it never swallows the prompt"
+        );
+        assert_eq!(args.last().map(String::as_str), Some("my prompt"));
     }
 
     #[test]
