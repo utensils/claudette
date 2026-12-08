@@ -464,4 +464,25 @@ impl FactoryHost for FakeHost {
             .get(name.trim_start_matches('/'))
             .cloned()
     }
+
+    // The built-in backends by label; an unset model is `<backend>-default`.
+    fn agent_identity(
+        &self,
+        backend_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Option<claudette::factory::session_identity::AgentIdentity> {
+        let backend = backend_id.unwrap_or("anthropic");
+        let label = match backend {
+            "anthropic" => "Claude",
+            "codex" => "Codex",
+            "antigravity" => "Antigravity",
+            "unresolvable" => return None,
+            other => other,
+        };
+        Some(claudette::factory::session_identity::AgentIdentity {
+            backend_id: backend.to_string(),
+            label: label.to_string(),
+            model: model.map_or_else(|| format!("{backend}-default"), str::to_string),
+        })
+    }
 }

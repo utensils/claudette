@@ -70,6 +70,7 @@ pub mod review_merge;
 pub mod review_rounds;
 pub mod routing;
 pub mod runs;
+pub mod session_identity;
 pub mod setup;
 pub mod stall;
 pub mod state;

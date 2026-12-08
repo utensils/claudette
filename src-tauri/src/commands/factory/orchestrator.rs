@@ -185,6 +185,23 @@ pub(super) fn send_spec_for_run(run: &FactoryRun) -> SendSpec {
     }
 }
 
+/// `Implement · <task>` or `Fix · <task>`, plus the agent when the role
+/// has more than one it could run on.
+fn worker_session_name(
+    host: &Host,
+    kind: RoleKind,
+    role: &ResolvedRole,
+    task: &FactoryTask,
+    agent: &RecipeAgent,
+) -> String {
+    claudette::factory::session_identity::worker_session_name(
+        kind,
+        &task.title,
+        role,
+        &super::run_identity::agent_name(host, agent),
+    )
+}
+
 pub(super) fn send_spec(agent: &RecipeAgent, permission: String) -> SendSpec {
     SendSpec {
         permission,
@@ -379,6 +396,7 @@ pub(super) async fn send_checked(
         }
         .into());
     }
+    super::run_identity::bind_selection(host, chat_session_id, spec);
     not_the_owner(host.send_prompt(chat_session_id, prompt, spec))
         .await
         .map_err(|e| OrchestratorError::new(codes::SEND_FAILED, e))
@@ -694,7 +712,10 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
         let (workspace_id, session_id, worktree, branch) = match &existing {
             Some(ws) => {
                 let session = host
-                    .create_session(&ws.id, &format!("Implement · {}", task.title))
+                    .create_session(
+                        &ws.id,
+                        &worker_session_name(host, RoleKind::Implement, &role, &task, &agent),
+                    )
                     .await
                     .map_err(|e| OrchestratorError::new(codes::SESSION_CREATE_FAILED, e))?;
                 left_behind = Some(format!("session {session}"));
@@ -940,7 +961,10 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
             Some(session) => session,
             None => {
                 let session = host
-                    .create_session(&workspace_id, &format!("Fix · {}", task.title))
+                    .create_session(
+                        &workspace_id,
+                        &worker_session_name(host, RoleKind::Fix, &fix_role, &task, &agent),
+                    )
                     .await
                     .map_err(|e| OrchestratorError::new(codes::SESSION_CREATE_FAILED, e))?;
                 left_behind = Some(match &left_behind {

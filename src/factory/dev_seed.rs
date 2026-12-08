@@ -812,8 +812,8 @@ fn seed_active(s: &mut Seeder) -> SeedResult<Factory> {
         sealed_at: String::new(),
     };
     review_merge::seal_group(s.db, &group).map_err(err)?;
-    let r1 = s.session(w7, "Review · Review (opus)")?;
-    let r2 = s.session(w7, "Review · Review (gemini-4-neon)")?;
+    let r1 = s.session(w7, "Review · Claude (opus)")?;
+    let r2 = s.session(w7, "Review · Antigravity (gemini-4-neon)")?;
     s.run(
         f,
         t7,
@@ -862,7 +862,7 @@ fn seed_active(s: &mut Seeder) -> SeedResult<Factory> {
             merge_ids.len()
         ));
     }
-    let rm = s.session(w7, "Review · Review (merge)")?;
+    let rm = s.session(w7, "Review · merge")?;
     s.started(
         &merge,
         (w7, &rm),
@@ -887,7 +887,7 @@ fn seed_active(s: &mut Seeder) -> SeedResult<Factory> {
         ),
         None,
     )?;
-    let r3 = s.session(w7, "Review · Review (opus)")?;
+    let r3 = s.session(w7, "Review · Claude (opus)")?;
     s.run(
         f,
         t7,
@@ -927,7 +927,7 @@ fn seed_active(s: &mut Seeder) -> SeedResult<Factory> {
         Some("https://github.com/example/shop/pull/124"),
     )
     .map_err(err)?;
-    let r8 = s.session(w8, "Review · Review (opus)")?;
+    let r8 = s.session(w8, "Review · Claude (opus)")?;
     s.run(
         f,
         t8,
@@ -1003,7 +1003,7 @@ fn seed_active(s: &mut Seeder) -> SeedResult<Factory> {
         Some("https://github.com/example/shop/pull/125"),
     )
     .map_err(err)?;
-    let r9 = s.session(w9, "Review · Review (opus)")?;
+    let r9 = s.session(w9, "Review · Claude (opus)")?;
     s.run(
         f,
         t9,
@@ -1052,7 +1052,7 @@ fn seed_active(s: &mut Seeder) -> SeedResult<Factory> {
         Some("https://github.com/example/shop/pull/126"),
     )
     .map_err(err)?;
-    let r10 = s.session(w10, "Review · Review (opus)")?;
+    let r10 = s.session(w10, "Review · Claude (opus)")?;
     s.run(
         f,
         t10,
@@ -1102,7 +1102,7 @@ fn seed_active(s: &mut Seeder) -> SeedResult<Factory> {
         let mut at = start + 45;
         let rounds = if i == 11 { 2 } else { 0 };
         for round in 0..=rounds {
-            let rs = s.session(&dw, "Review · Review (opus)")?;
+            let rs = s.session(&dw, "Review · Claude (opus)")?;
             let approve = round == rounds;
             s.run(
                 f,

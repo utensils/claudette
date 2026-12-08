@@ -1012,7 +1012,7 @@ async fn a_review_gets_a_fresh_session_at_the_review_level() {
     );
     assert_eq!(
         f.fake
-            .count(|c| matches!(c, Call::CreateSession { name, .. } if name == "Review · Review")),
+            .count(|c| matches!(c, Call::CreateSession { name, .. } if name == "Review · Claude")),
         1
     );
     let sends = f.sends_to(&review.chat_session_id);
@@ -3298,7 +3298,7 @@ async fn two_reviewers_fan_out_then_one_merge_run_and_one_wake() {
         assert_eq!(spec.backend_id.as_deref(), Some(backend));
     }
     assert_eq!(
-        f.fake.count(|c| matches!(c, Call::CreateSession { name, .. } if name.starts_with("Review · Review ("))),
+        f.fake.count(|c| matches!(c, Call::CreateSession { name, .. } if name == "Review · Codex (codex-model)" || name == "Review · Antigravity (antigravity-model)")),
         2
     );
     let groups = claudette::factory::review_merge::groups(&f.db(), &f.factory.id).unwrap();
@@ -3618,6 +3618,60 @@ async fn a_single_agent_review_makes_no_group() {
     assert!(f.lead_sends()[1].contains(&format!("run {}", reviews[0].run.id)));
     settle_wakes().await;
     assert!(runs_of(&f, RoleKind::MergeReview).is_empty());
+}
+
+#[tokio::test]
+async fn each_reviewer_session_is_named_for_and_set_to_its_own_agent() {
+    let f = fx();
+    let mut factory = fstate::get_factory(&f.db(), &f.factory.id).unwrap();
+    for role in &mut factory.recipe.roles {
+        if role.kind == RoleKind::Review {
+            let on = |b: &str| claudette::model::RecipeAgent {
+                backend_id: Some(b.into()),
+                ..Default::default()
+            };
+            role.agents = vec![on("codex"), on("antigravity"), on("anthropic")];
+        }
+    }
+    f.db().update_factory(&factory).unwrap();
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(reviews.len(), 3);
+    let db = f.db();
+    for (r, (backend, name)) in reviews.iter().zip([
+        ("codex", "Review · Codex"),
+        ("antigravity", "Review · Antigravity"),
+        ("anthropic", "Review · Claude"),
+    ]) {
+        let session = db.get_chat_session(&r.chat_session_id).unwrap().unwrap();
+        assert_eq!(session.name, name, "no doubled `Review · Review`");
+        // A null model is the backend's default, never the app's.
+        assert_eq!(
+            claudette::factory::session_identity::read_selection(&db, &r.chat_session_id).unwrap(),
+            Some((backend.to_string(), format!("{backend}-default"))),
+            "the selection the chat UI reads is the run's backend"
+        );
+        assert_eq!(f.run(&r.run.id).backend_id.as_deref(), Some(backend));
+    }
+}
+
+#[tokio::test]
+async fn a_reviewer_session_with_an_explicit_model_is_set_to_that_model() {
+    let f = fx();
+    set_reviewers(&f, &["codex"], None, &[], "review");
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    let db = f.db();
+    let session = db
+        .get_chat_session(&reviews[0].chat_session_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.name, "Review · Codex (codex-model)");
+    assert_eq!(
+        claudette::factory::session_identity::read_selection(&db, &reviews[0].chat_session_id)
+            .unwrap(),
+        Some(("codex".into(), "codex-model".into()))
+    );
 }
 
 #[tokio::test]

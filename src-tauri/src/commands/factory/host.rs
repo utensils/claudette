@@ -172,6 +172,14 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
     /// The text of slash command `name` when it is a command file of the
     /// repository or the user (`command_prompts::read_command_text`).
     fn command_text(&self, repo_path: &Path, name: &str) -> Option<String>;
+    /// The backend and model a send with `backend_id` and `model` (either
+    /// unset for the app's default) runs on, as the model picker names them.
+    /// `None` when they do not resolve (the send then fails on its own).
+    fn agent_identity(
+        &self,
+        backend_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Option<claudette::factory::session_identity::AgentIdentity>;
 
     /// One session's live state, or `None` when it has no agent entry.
     async fn session(&self, chat_session_id: &str) -> Option<SessionLiveness> {
@@ -570,6 +578,15 @@ impl FactoryHost for TauriHost {
 
     fn command_text(&self, repo_path: &Path, name: &str) -> Option<String> {
         claudette::factory::command_prompts::read_command_text(Some(repo_path), name)
+    }
+
+    fn agent_identity(
+        &self,
+        backend_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Option<claudette::factory::session_identity::AgentIdentity> {
+        let db = Database::open(&self.db_path).ok()?;
+        crate::commands::agent_backends::agent_identity(&db, backend_id, model).ok()
     }
 }
 
