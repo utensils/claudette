@@ -1,4 +1,5 @@
 import type { ChatSession } from "../../types";
+import type { SubagentRun } from "../../types/subagent";
 import type { AgentStatus, Workspace } from "../../types/workspace";
 import { isAgentBusy } from "../../utils/agentStatus";
 import { sessionsHaveLiveAgents } from "../../utils/liveAgentTasks";
@@ -54,6 +55,7 @@ export function repoAttention(
   >,
   unreadCompletions: ReadonlySet<string>,
   liveAgentTasks?: Readonly<Record<string, readonly string[]>>,
+  subagentRuns?: Readonly<Record<string, readonly SubagentRun[]>>,
 ): RepoAttention {
   let count = 0;
   let ask = false;
@@ -64,7 +66,7 @@ export function repoAttention(
       sessions,
       unreadCompletions.has(ws.id),
       ws.agent_status,
-      sessionsHaveLiveAgents(liveAgentTasks, sessions),
+      sessionsHaveLiveAgents(liveAgentTasks, sessions, subagentRuns),
     );
     if (!badge) continue;
     count++;

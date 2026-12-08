@@ -6,6 +6,7 @@
 import type { ChatSession } from "../types";
 import type { ScmSummary } from "../types/plugin";
 import type { Repository } from "../types/repository";
+import type { SubagentRun } from "../types/subagent";
 import type { Workspace } from "../types/workspace";
 import {
   cardStatus,
@@ -190,6 +191,8 @@ export interface SidebarActivitySource {
   lastMessages: Record<string, { created_at: string } | undefined>;
   /** Background agents still working, by chat session (`liveAgentTasks`). */
   liveAgentTasks?: Readonly<Record<string, readonly string[]>>;
+  /** Host-tracked subagent runs (includes live Codex/ACP workers). */
+  subagentRuns?: Readonly<Record<string, readonly SubagentRun[]>>;
 }
 
 /** Whether the current view needs agent state or last activity at all. */
@@ -210,7 +213,11 @@ export function sidebarActivityKey(s: SidebarActivitySource): string {
         ws,
         s.sessionsByWorkspace[ws.id],
         s.unreadCompletions.has(ws.id),
-        sessionsHaveLiveAgents(s.liveAgentTasks, s.sessionsByWorkspace[ws.id]),
+        sessionsHaveLiveAgents(
+          s.liveAgentTasks,
+          s.sessionsByWorkspace[ws.id],
+          s.subagentRuns,
+        ),
       );
       const lastUsed = s.lastMessages[ws.id]?.created_at ?? ws.created_at;
       return `${ws.id}\t${state}\t${lastUsed}`;

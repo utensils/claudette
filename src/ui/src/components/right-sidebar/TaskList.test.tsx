@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskStatus, TrackedTask } from "../../hooks/useTaskTracker";
 import type { WorkspaceTaskHistoryResult } from "../../hooks/useWorkspaceTaskHistory";
 import "../../i18n";
+const stopAgentBackgroundTask = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("../../services/tauri/pty", () => ({
+  stopAgentBackgroundTask,
+}));
+
 import { useAppStore } from "../../stores/useAppStore";
 import { subagentSessionKey } from "../../types/subagent";
 import type { TerminalTab } from "../../types/terminal";
@@ -284,7 +289,8 @@ describe("TaskList", () => {
     expect(container.textContent?.split("Reading the session store").length).toBe(2);
   });
 
-  it("renders failed/stopped totals and expands a collapsed agents group when clicked", async () => {
+  it("renders failed/stopped totals, per-agent stop, and jump-to-chat expansion/tab-switch", async () => {
+    stopAgentBackgroundTask.mockClear();
     const a1 = {
       toolUseId: "a1",
       toolName: "Agent",
@@ -293,6 +299,7 @@ describe("TaskList", () => {
       collapsed: true,
       summary: "Live scout",
       agentStatus: "running",
+      agentTaskId: "task-live-1",
     };
     const a2 = {
       toolUseId: "a2",
@@ -315,9 +322,18 @@ describe("TaskList", () => {
     };
     useAppStore.setState({
       selectedSessionIdByWorkspaceId: { "ws-1": "s-1" },
+      activeFileTabByWorkspace: { "ws-1": "src/main.rs" },
       toolActivities: { "s-1": [a1, a2, a3] },
-      collapsedToolGroupsBySession: { "s-1": { "agents:a1": true } },
+      collapsedToolGroupsBySession: { "s-1": { "agents:a1": true, "agent:a2": true } },
     });
+    // Mount a fake chat row target so we can assert scroll + highlight.
+    const fakeRow = document.createElement("div");
+    fakeRow.setAttribute("data-agent-tool-use-id", "a2");
+    const scrollIntoView = vi.fn();
+    fakeRow.scrollIntoView = scrollIntoView;
+    document.body.appendChild(fakeRow);
+    mountedContainers.push(fakeRow);
+
     const history = taskHistory();
     history.sessions = [{
       session: {
@@ -346,14 +362,26 @@ describe("TaskList", () => {
     expect(glyphs).toEqual(["running", "stopped", "sleeping"]);
     expect(pane.textContent).toContain("Disconnected");
 
-    // Clicking an agent whose chat rollup group is collapsed expands that group.
-    const buttons = [...container.querySelectorAll("button")];
+    // Per-agent compact Stop button stops only the running agent.
+    const stopBtn = pane.querySelector('button[aria-label="Stop Live scout"]') as HTMLButtonElement;
+    expect(stopBtn).toBeTruthy();
+    await act(async () => stopBtn.click());
+    expect(stopAgentBackgroundTask).toHaveBeenCalledWith("s-1", "task-live-1");
+
+    // Clicking an agent clears any active file tab, expands both the rollup
+    // group and the individual row, scrolls it into view, and highlights it.
+    const buttons = [...pane.querySelectorAll("button")];
     const target = buttons.find((b) => b.textContent?.includes("Broken scout")) as HTMLButtonElement;
     await act(async () => target.click());
+    expect(useAppStore.getState().activeFileTabByWorkspace["ws-1"]).toBeNull();
     expect(useAppStore.getState().collapsedToolGroupsBySession["s-1"]?.["agents:a1"]).toBe(false);
+    expect(useAppStore.getState().collapsedToolGroupsBySession["s-1"]?.["agent:a2"]).toBe(false);
+    expect(scrollIntoView).toHaveBeenCalled();
+    expect(fakeRow.dataset.highlighted).toBe("true");
 
     useAppStore.setState({
       selectedSessionIdByWorkspaceId: {},
+      activeFileTabByWorkspace: {},
       toolActivities: {},
       collapsedToolGroupsBySession: {},
     });

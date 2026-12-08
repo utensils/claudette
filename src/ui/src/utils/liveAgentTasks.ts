@@ -1,6 +1,8 @@
 import type { AppState, ToolActivity } from "../stores/useAppStore";
 import { findToolActivity } from "../stores/findToolActivity";
 import { isTerminalBackgroundTaskStatus } from "../types/backgroundTaskStatus";
+import type { SubagentRun } from "../types/subagent";
+import { isLiveSubagentStatus } from "../hooks/mergeSubagentTaskRuns";
 import { isBackgroundAgentLaunch } from "../components/chat/agentActivityDisplay";
 import { hostEndedRun } from "../stores/slices/liveAgentTasksSlice";
 
@@ -58,26 +60,59 @@ export function pruneForegroundAgentTasks(state: AppState, sessionId: string): v
   }
 }
 
-/** Whether a chat session has background agents still working. */
+/** Whether a chat session has live non-Claude native workers (Codex, ACP)
+ *  recorded in `subagentRuns`. Claude workers use `liveAgentTasks` so
+ *  foreground calls are pruned at turn end; Codex/ACP workers never emit
+ *  Claude `task_*` events and live exclusively in `subagentRuns`. */
+function sessionHasLiveNativeRuns(
+  subagentRuns: Readonly<Record<string, readonly SubagentRun[]>> | undefined,
+  sessionId: string,
+): boolean {
+  if (!subagentRuns) return false;
+  for (const runs of Object.values(subagentRuns)) {
+    for (const run of runs) {
+      if (
+        run.session_id === sessionId &&
+        run.harness !== "claude" &&
+        isLiveSubagentStatus(run.status)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Whether a chat session has background agents (Claude tasks or native
+ *  Codex/ACP workers) still working. */
 export function sessionHasLiveAgents(state: AppState, sessionId: string): boolean {
-  return (state.liveAgentTasks[sessionId]?.length ?? 0) > 0;
+  return (
+    (state.liveAgentTasks[sessionId]?.length ?? 0) > 0 ||
+    sessionHasLiveNativeRuns(state.subagentRuns, sessionId)
+  );
 }
 
 /** Whether any open session among `sessions` has background agents working. */
 export function sessionsHaveLiveAgents(
   liveAgentTasks: Readonly<Record<string, readonly string[]>> | undefined,
   sessions: readonly { id?: string; status?: string }[] | undefined,
+  subagentRuns?: Readonly<Record<string, readonly SubagentRun[]>>,
 ): boolean {
-  if (!liveAgentTasks) return false;
+  if (!liveAgentTasks && !subagentRuns) return false;
   return (sessions ?? []).some(
     (session) =>
       session.id !== undefined &&
       session.status === "Active" &&
-      (liveAgentTasks[session.id]?.length ?? 0) > 0,
+      ((liveAgentTasks?.[session.id]?.length ?? 0) > 0 ||
+        sessionHasLiveNativeRuns(subagentRuns, session.id)),
   );
 }
 
 /** Whether any open session of a workspace has background agents working. */
 export function workspaceHasLiveAgents(state: AppState, workspaceId: string): boolean {
-  return sessionsHaveLiveAgents(state.liveAgentTasks, state.sessionsByWorkspace[workspaceId]);
+  return sessionsHaveLiveAgents(
+    state.liveAgentTasks,
+    state.sessionsByWorkspace[workspaceId],
+    state.subagentRuns,
+  );
 }

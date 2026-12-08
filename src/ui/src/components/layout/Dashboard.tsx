@@ -64,6 +64,7 @@ export function Dashboard() {
   const unreadCompletions = useAppStore((s) => s.unreadCompletions);
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
   const liveAgentTasks = useAppStore((s) => s.liveAgentTasks);
+  const subagentRuns = useAppStore((s) => s.subagentRuns);
   const openModal = useAppStore((s) => s.openModal);
   const addToast = useAppStore((s) => s.addToast);
   const selectedRepositoryId = useAppStore((s) => s.selectedRepositoryId);
@@ -142,7 +143,7 @@ export function Dashboard() {
         attention.get(ws.id) ?? NO_FLAGS,
         unreadCompletions.has(ws.id),
         ws.sleeping,
-        sessionsHaveLiveAgents(liveAgentTasks, sessionsByWorkspace[ws.id]),
+        sessionsHaveLiveAgents(liveAgentTasks, sessionsByWorkspace[ws.id], subagentRuns),
       ),
       lastUsed: lastUsedById.get(ws.id) ?? ws.created_at,
     }));
@@ -152,7 +153,7 @@ export function Dashboard() {
       return order !== 0 ? order : b.lastUsed.localeCompare(a.lastUsed);
     });
     return rows;
-  }, [activeWorkspaces, attention, unreadCompletions, lastUsedById, repoMap, liveAgentTasks, sessionsByWorkspace]);
+  }, [activeWorkspaces, attention, unreadCompletions, lastUsedById, repoMap, liveAgentTasks, subagentRuns, sessionsByWorkspace]);
 
   // Same buckets as the status chips, so the live line matches them.
   const live = useMemo(() => liveCounts(entries), [entries]);

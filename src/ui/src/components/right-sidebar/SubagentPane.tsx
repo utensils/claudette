@@ -25,18 +25,40 @@ import {
 } from "./agentPaneModel";
 import { groupToolActivitiesForDisplay } from "../chat/toolActivityGroups";
 import { collapsedToolGroupKey } from "../chat/collapsedToolGroupKey";
+import { StopAgentsButton } from "../chat/StopAgentButton";
 import { SubagentDetails, subagentStatusKey } from "./SubagentDetails";
 import styles from "./SubagentPane.module.css";
 
 const NO_ACTIVITIES: readonly ToolActivity[] = [];
 const NO_TURNS: readonly CompletedTurn[] = [];
 
+const HIGHLIGHT_MS = 1_300;
+
+function focusChatAgentRow(selector: string, attemptsLeft = 2): void {
+  const row = document.querySelector<HTMLElement>(selector);
+  if (!row) {
+    if (attemptsLeft > 0) {
+      requestAnimationFrame(() => focusChatAgentRow(selector, attemptsLeft - 1));
+    }
+    return;
+  }
+  row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  delete row.dataset.highlighted;
+  // Force reflow so clicking the same worker twice restarts the highlight.
+  void row.offsetWidth;
+  row.dataset.highlighted = "true";
+  window.setTimeout(() => {
+    if (row.dataset.highlighted === "true") delete row.dataset.highlighted;
+  }, HIGHLIGHT_MS);
+}
+
 /**
  * The agents the parent session is waiting on: "Waiting on N agents", a
  * totals line, then one item per agent with its glyph, title, elapsed,
  * model, type, how long since it was last heard from (or "quiet 74s"), and
  * what it is doing in plain language. Selecting an item marks it with an
- * inset rule and scrolls its row in the chat into view.
+ * inset rule, switches to the chat tab if needed, expands the row (and any
+ * collapsed rollup), scrolls it into view, and briefly highlights it.
  */
 export function SubagentPane({
   workspaceId,
@@ -90,37 +112,36 @@ export function SubagentPane({
 
   const select = (item: AgentPaneItem) => {
     setSelected(item.key);
+    const store = useAppStore.getState();
+    if (workspaceId && sessionId) {
+      store.clearActiveFileTab(workspaceId);
+      store.selectSession(workspaceId, sessionId);
+    }
     const toolUseId = item.activity?.toolUseId ?? item.run?.agent?.toolUseId;
     if (!toolUseId) return;
-    const selector = `[data-agent-tool-use-id="${CSS.escape(toolUseId)}"]`;
-    const row = document.querySelector(selector);
-    if (row) {
-      row.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      return;
-    }
-    if (!sessionId) return;
-    // The row may be hidden inside a collapsed `N agents` rollup group:
-    // expand that group and scroll once it mounts.
-    const store = useAppStore.getState();
-    const lanes: readonly (readonly ToolActivity[])[] = [
-      liveActivities,
-      ...completedTurns.map((turn) => turn.activities),
-    ];
-    for (const lane of lanes) {
-      if (!lane.some((a) => a.toolUseId === toolUseId)) continue;
-      const displayGroups = groupToolActivitiesForDisplay(lane, store.toolDisplayMode);
-      const owner = displayGroups.find(
-        (g) => g.kind === "agents" && g.activities.some((a) => a.toolUseId === toolUseId),
-      );
-      const groupKey = owner ? collapsedToolGroupKey(owner.activities, "agents") : null;
-      if (groupKey) {
-        store.setCollapsedToolGroup(sessionId, groupKey, false);
-        requestAnimationFrame(() => {
-          document.querySelector(selector)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-        });
+    if (sessionId) {
+      const lanes: readonly (readonly ToolActivity[])[] = [
+        liveActivities,
+        ...completedTurns.map((turn) => turn.activities),
+      ];
+      for (const lane of lanes) {
+        const target = lane.find((a) => a.toolUseId === toolUseId);
+        if (!target) continue;
+        // Expand any collapsed `N agents` rollup and the agent row itself so
+        // the jumped-to worker is visible and ready to inspect.
+        const displayGroups = groupToolActivitiesForDisplay(lane, store.toolDisplayMode);
+        const owner = displayGroups.find(
+          (g) => g.kind === "agents" && g.activities.some((a) => a.toolUseId === toolUseId),
+        );
+        const rollupKey = owner ? collapsedToolGroupKey(owner.activities, "agents") : null;
+        if (rollupKey) store.setCollapsedToolGroup(sessionId, rollupKey, false);
+        const rowKey = collapsedToolGroupKey([target]);
+        if (rowKey) store.setCollapsedToolGroup(sessionId, rowKey, false);
+        break;
       }
-      break;
     }
+    const selector = `[data-agent-tool-use-id="${CSS.escape(toolUseId)}"]`;
+    requestAnimationFrame(() => focusChatAgentRow(selector));
   };
 
   return (
@@ -153,6 +174,7 @@ export function SubagentPane({
         {items.map((item) => (
           <SubagentPaneItem
             key={item.key}
+            sessionId={sessionId}
             item={item}
             runStatus={runStatus}
             running={runningKeys.has(item.key)}
@@ -170,6 +192,7 @@ export function SubagentPane({
 }
 
 function SubagentPaneItem({
+  sessionId,
   item,
   runStatus,
   running,
@@ -180,6 +203,7 @@ function SubagentPaneItem({
   onSelect,
   renderRunTasks,
 }: {
+  sessionId?: string;
   item: AgentPaneItem;
   runStatus: ReadonlyMap<string, string>;
   running: boolean;
@@ -217,42 +241,56 @@ function SubagentPaneItem({
     ?? (run?.agent?.model ? { id: run.agent.model, source: "provider" } : null);
   const lastEventAt = row?.lastEventAt ?? run?.agent?.updatedAt ?? null;
   const action = agentPaneAction(row, run, running);
+  const stopTaskId = running && sessionId ? effectiveActivity?.agentTaskId ?? null : null;
 
   return (
     <li
       className={selected ? `${styles.item} ${styles.itemSelected}` : styles.item}
       aria-label={tCommon("tasks_subagent_aria", { label: title })}
     >
-      <button
-        type="button"
-        className={styles.itemButton}
-        aria-current={selected ? "true" : undefined}
-        onClick={onSelect}
-        title={run?.tooltip ?? title}
-      >
-        <span className={styles.line}>
-          <AgentStatus state={glyph} decorative />
-          <span className={styles.title}>{title}</span>
-          {run && run.totalCount > 0 && (
-            <span className={styles.count}>{run.completedCount}/{run.totalCount}</span>
-          )}
-          {row?.elapsedMs ? <span className={styles.elapsed}>{formatDurationMs(row.elapsedMs)}</span> : null}
-        </span>
-        <span className={`${styles.line} ${styles.meta}`}>
-          {model && <SubagentModelChip model={model} subagentType={row?.subagentType} />}
-          {row?.subagentType && <span className={styles.type}>{row.subagentType}</span>}
-          <span className={styles.when}>
-            {status === "needs_approval" ? (
-              <span className={styles.attention}>{t(subagentStatusKey(status))}</span>
-            ) : running ? (
-              <AgentRecencyLabel recency={agentRecency(lastEventAt, now, true)} />
-            ) : finishedStatus ? (
-              t(subagentStatusKey(finishedStatus))
-            ) : null}
+      <div className={styles.itemRow}>
+        <button
+          type="button"
+          className={styles.itemButton}
+          aria-current={selected ? "true" : undefined}
+          onClick={onSelect}
+          title={run?.tooltip ?? title}
+        >
+          <span className={styles.line}>
+            <AgentStatus state={glyph} decorative />
+            <span className={styles.title}>{title}</span>
+            {run && run.totalCount > 0 && (
+              <span className={styles.count}>{run.completedCount}/{run.totalCount}</span>
+            )}
+            {row?.elapsedMs ? <span className={styles.elapsed}>{formatDurationMs(row.elapsedMs)}</span> : null}
           </span>
-        </span>
-        {action && <span className={styles.action}>{action}</span>}
-      </button>
+          <span className={`${styles.line} ${styles.meta}`}>
+            {model && <SubagentModelChip model={model} subagentType={row?.subagentType} />}
+            {row?.subagentType && <span className={styles.type}>{row.subagentType}</span>}
+            <span className={styles.when}>
+              {status === "needs_approval" ? (
+                <span className={styles.attention}>{t(subagentStatusKey(status))}</span>
+              ) : running ? (
+                <AgentRecencyLabel recency={agentRecency(lastEventAt, now, true)} />
+              ) : finishedStatus ? (
+                t(subagentStatusKey(finishedStatus))
+              ) : null}
+            </span>
+          </span>
+          {action && <span className={styles.action}>{action}</span>}
+        </button>
+        {stopTaskId && sessionId && (
+          <div className={styles.itemStop}>
+            <StopAgentsButton
+              sessionId={sessionId}
+              taskIds={[stopTaskId]}
+              mode="single"
+              agentTitle={title}
+              compact
+            />
+          </div>
+        )}
+      </div>
       {run?.agent && <SubagentDetails agent={run.agent} hideLastSeen hideSummary />}
       {run && renderRunTasks(run)}
     </li>

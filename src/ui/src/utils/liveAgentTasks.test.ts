@@ -155,6 +155,26 @@ describe("sessionsHaveLiveAgents", () => {
     expect(sessionsHaveLiveAgents(tasks, [{ id: "c", status: "Active" }])).toBe(false);
     expect(sessionsHaveLiveAgents(undefined, [{ id: "a", status: "Active" }])).toBe(false);
   });
+
+  it("counts live Codex and ACP subagent runs alongside Claude tasks", () => {
+    const codexLive: SubagentRun = { ...run("running"), session_id: "a", harness: "codex" };
+    const codexDone: SubagentRun = { ...run("completed"), session_id: "b", harness: "codex" };
+    const claudeLive: SubagentRun = { ...run("running"), session_id: "c", harness: "claude" };
+    const runs = {
+      "local:a": [codexLive],
+      "local:b": [codexDone],
+      "local:c": [claudeLive],
+    };
+    expect(sessionsHaveLiveAgents({}, [{ id: "a", status: "Active" }], runs)).toBe(true);
+    expect(sessionsHaveLiveAgents({}, [{ id: "a", status: "Archived" }], runs)).toBe(false);
+    expect(sessionsHaveLiveAgents({}, [{ id: "b", status: "Active" }], runs)).toBe(false);
+    // Claude runs are tracked via liveAgentTasks so foreground calls prune cleanly.
+    expect(sessionsHaveLiveAgents({}, [{ id: "c", status: "Active" }], runs)).toBe(false);
+
+    useAppStore.setState({ subagentRuns: runs });
+    expect(sessionHasLiveAgents(useAppStore.getState(), "a")).toBe(true);
+    expect(sessionHasLiveAgents(useAppStore.getState(), "b")).toBe(false);
+  });
 });
 
 describe("workspaceRowBadge", () => {
