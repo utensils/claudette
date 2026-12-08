@@ -52,7 +52,8 @@
     "prompt": "Prompt",
     "permission_lead": "Accès complet",
     "permission_lead_hint": "Le lead s'exécute toujours avec un accès complet : il crée des worktrees, lance les autres agents et exécute git ; un niveau inférieur bloquerait la fabrique.",
-    "permission_lead_fix": "Passer en accès complet (actuellement : {{level}})"
+    "permission_lead_fix": "Passer en accès complet (actuellement : {{level}})",
+    "merge_dissent_hint": "Garde qui a relevé quoi et les désaccords"
   },
   "agent": {
     "model": "Backend et modèle",
@@ -118,7 +119,10 @@
     "delete_confirm": "Supprimer le modèle",
     "keep": "Garder",
     "deleted": "Modèle {{name}} supprimé.",
-    "load_error": "Impossible de lire les modèles : {{message}}"
+    "load_error": "Impossible de lire les modèles : {{message}}",
+    "builtin_title": "Modèles intégrés",
+    "builtin_badge": "Intégré",
+    "builtin_hint": "Les modèles intégrés sont fournis avec Claudette. Appliquez-en un au brouillon ; il ne peut être ni modifié ni supprimé."
   },
   "drawer": {
     "open": "Recette",
@@ -178,5 +182,9 @@
     "state_single": "{{reviewers}} sur {{harnesses}}",
     "state_no_merge": "{{reviewers}} sur {{harnesses}} ; pas encore d'étape de fusion pour consolider leurs rapports",
     "same_read": "Les relecteurs {{reviewers}} utilisent le même backend et le même modèle : ce ne sont pas des lectures indépendantes du changement."
+  },
+  "reviewer": {
+    "same_as_role": "Comme le rôle",
+    "same_as_role_hint": "Utilise le prompt du rôle ci-dessous."
   }
 }

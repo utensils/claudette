@@ -1,14 +1,19 @@
 // Pure helpers for the recipe editor: the edits it makes, how an issue maps to
 // a field, and the `.claudette.json` text. No React, no IPC.
-import type {
-  PromptSource,
-  Recipe,
-  RecipeAgent,
-  RecipeIssue,
-  RecipeMerge,
-  RecipeRole,
-  RoleKind,
+import {
+  FINDING_PRIORITIES,
+  STOP_RULES,
+  type FindingPriority,
+  type PromptSource,
+  type Recipe,
+  type RecipeAgent,
+  type RecipeIssue,
+  type RecipeMerge,
+  type RecipeRole,
+  type ReviewLoop,
+  type RoleKind,
 } from "../../../types/factory";
+import type { DescribeCatalog, ReviewPatch } from "../../../types/factoryRecipe";
 import type { Model } from "../../chat/modelRegistry";
 import { getReasoningLevels, reasoningVariantForModel } from "../../chat/reasoningControls";
 
@@ -240,19 +245,23 @@ export function agentModel(agent: RecipeAgent, registry: readonly Model[]): Mode
   );
 }
 
-/** An agent with the option applied; effort is kept only when the new model supports that level. */
+/**
+ * An agent with the option applied; effort is kept only when the new model supports that level.
+ * Fields the picker does not own (a reviewer's own `prompt`) are kept.
+ */
 export function applyModelOption(
   agent: RecipeAgent,
   key: string,
   options: readonly ModelOption[],
 ): RecipeAgent {
-  if (key === "") return emptyAgent();
+  const owned = agent.prompt ? { prompt: agent.prompt } : {};
+  if (key === "") return { ...emptyAgent(), ...owned };
   const option = options.find((o) => o.key === key);
   if (!option) return agent;
-  if (option.model === "") return { backend_id: option.backend_id, model: null, effort: null };
+  if (option.model === "") return { backend_id: option.backend_id, model: null, effort: null, ...owned };
   const levels = getReasoningLevels(option.model, reasoningVariantForModel(option.entry ?? undefined));
   const effort = agent.effort && levels.some((l) => l.id === agent.effort) ? agent.effort : null;
-  return { backend_id: option.backend_id, model: option.model, effort };
+  return { backend_id: option.backend_id, model: option.model, effort, ...owned };
 }
 
 /** The effort levels the agent's model offers, from the composer's own list. Empty without a known model. */
@@ -400,7 +409,17 @@ export function agentDisplay(
 
 // ----- issues -----
 
-export type IssueField = "recipe" | "id" | "agents" | "merge" | "permission" | "prompt" | "timeout";
+export type IssueField =
+  | "recipe"
+  | "id"
+  | "agents"
+  | "merge"
+  | "permission"
+  | "prompt"
+  | "timeout"
+  | "loop";
+
+export { blockingIssues, isWarningIssue } from "./recipeIssues";
 
 /** The role id and fields of `issue`, as the editor shows it. */
 export function issueTargets(
@@ -433,9 +452,27 @@ export function issueTargets(
       if (names(role?.merge?.prompt)) fields.push("merge");
       return { role: issue.role, fields: fields.length > 0 ? fields : ["prompt"] };
     }
+    case "review_loop_on_non_review_role":
+    case "auto_rounds_out_of_range":
+    case "empty_blocking":
+    case "unknown_loop_value":
+    case "review_overrides_recipe":
+    case "fix_without_loop":
+      return { role: issue.role, fields: ["loop"] };
+    case "reviewer_prompt_on_non_review_role":
+    case "prompt_on_fallback_or_merge_agent":
+    case "unknown_reviewer_builtin":
+    case "unknown_reviewer_skill":
+    case "unknown_reviewer_command":
+      return { role: issue.role, fields: ["agents"] };
     default:
       return { role: null, fields: ["recipe"] };
   }
+}
+
+/** The index of the first review role: where a review setup lands (`apply_patch`). */
+export function reviewRoleIndex(recipe: Recipe): number {
+  return recipe.roles.findIndex((r) => r.kind === "review");
 }
 
 /** The issues that concern `field` of the role with id `roleId` (`null`: the recipe as a whole). */
@@ -489,4 +526,194 @@ export function parseTimeout(text: string): number | null {
   const n = Number(text);
   if (text.trim() === "" || !Number.isFinite(n)) return null;
   return Math.max(0, Math.trunc(n));
+}
+
+// ----- review setup: reviewers, merge and loop, one code path -----
+
+/** `ReviewLoop::default()`: what "Use a review loop" starts from. */
+export function defaultReviewLoop(): ReviewLoop {
+  return {
+    auto_rounds: 1,
+    then: "ask",
+    blocking: ["P0", "P1"],
+    rereview: "delta",
+    stop_early: [...STOP_RULES],
+    fix: "same_session",
+    applies_to: "every_task",
+  };
+}
+
+/** The timeout a review role added by a setup gets (`DEFAULT_REVIEW_TIMEOUT_MINUTES`). */
+const DEFAULT_REVIEW_TIMEOUT_MINUTES = 20;
+
+/**
+ * What a review setup changes on the recipe's review role. `undefined` leaves
+ * a part alone; `review_loop: null` removes the loop (today's one review round
+ * and one fix round). Both the structured controls and "Describe it" apply
+ * their edit through [`applyReviewSetup`].
+ */
+export interface ReviewSetup {
+  agents?: RecipeAgent[];
+  merge_agent?: RecipeAgent;
+  merge_prompt?: PromptSource;
+  review_loop?: ReviewLoop | null;
+}
+
+/** A backend-normalized patch as a setup: empty or null parts leave the role alone. */
+export function setupFromPatch(patch: ReviewPatch): ReviewSetup {
+  return {
+    ...(patch.agents.length > 0 ? { agents: patch.agents } : {}),
+    ...(patch.merge_agent ? { merge_agent: patch.merge_agent } : {}),
+    ...(patch.merge_prompt ? { merge_prompt: patch.merge_prompt } : {}),
+    ...(patch.review_loop ? { review_loop: patch.review_loop } : {}),
+  };
+}
+
+/**
+ * `recipe` with the setup folded into its first review role (`apply_patch` in
+ * core), adding a review role when it has none. Only the parts the setup names
+ * change; every other field of the role is kept.
+ */
+export function applyReviewSetup(recipe: Recipe, setup: ReviewSetup): Recipe {
+  let roles = recipe.roles;
+  let index = reviewRoleIndex(recipe);
+  if (index < 0) {
+    const added: RecipeRole = {
+      ...newRole("review", "Review", recipe.roles),
+      id: uniqueRoleId("review", recipe.roles.map((r) => r.id)),
+      permission: "review",
+      timeout_minutes: DEFAULT_REVIEW_TIMEOUT_MINUTES,
+      use_when: "Every change.",
+    };
+    roles = [...roles, added];
+    index = roles.length - 1;
+  }
+  const role = roles[index];
+  const next: RecipeRole = { ...role };
+  if (setup.agents) next.agents = setup.agents;
+  if (setup.merge_agent || setup.merge_prompt) {
+    const merge = role.merge ?? newMerge();
+    next.merge = {
+      agent: setup.merge_agent ?? merge.agent,
+      prompt: setup.merge_prompt ?? merge.prompt,
+    };
+  }
+  if (setup.review_loop === null) delete next.review_loop;
+  else if (setup.review_loop) next.review_loop = setup.review_loop;
+  return { ...recipe, roles: roles.map((r, i) => (i === index ? next : r)) };
+}
+
+/** A pending patch with the owner's answers to "Describe it"'s open questions folded into its loop. */
+export function answerQuestions(patch: ReviewPatch, answers: Readonly<Record<string, string>>): ReviewPatch {
+  const loop = patch.review_loop;
+  if (!loop) return patch;
+  const next: ReviewLoop = { ...loop };
+  for (const [field, value] of Object.entries(answers)) {
+    switch (field) {
+      case "auto_rounds": {
+        const n = Number(value);
+        if (Number.isInteger(n)) next.auto_rounds = n;
+        break;
+      }
+      case "then":
+        next.then = value as ReviewLoop["then"];
+        break;
+      case "rereview":
+        next.rereview = value as ReviewLoop["rereview"];
+        break;
+      case "blocking": {
+        const list = value
+          .split(",")
+          .map((p) => p.trim().toUpperCase())
+          .filter((p): p is FindingPriority => (FINDING_PRIORITIES as readonly string[]).includes(p));
+        if (list.length > 0) next.blocking = list;
+        break;
+      }
+    }
+  }
+  return { ...patch, review_loop: next };
+}
+
+// ----- review shorthand (`.claudette.json`'s `factory.review`) -----
+
+const THEN_SHORTHAND: Record<string, string> = {
+  ask: "ask_each_round",
+  stop: "stop_and_ask",
+  continue: "accept",
+};
+
+type Json = Record<string, unknown>;
+
+function shorthandPrompt(p: PromptSource | undefined): Json | undefined {
+  if (!p) return undefined;
+  const out: Json = {};
+  if (set(p.skill)) out.skill = p.skill;
+  if (set(p.command)) out.command = `/${p.command.replace(/^\/+/, "")}`;
+  if (set(p.inline)) out.inline = p.inline;
+  if (set(p.builtin)) out.builtin = p.builtin === "reviewer" ? "review" : p.builtin;
+  if (set(p.append)) out.append = p.append;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function shorthandMember(agent: RecipeAgent, prompt: PromptSource | undefined): Json {
+  const out: Json = {};
+  if (agent.backend_id) out.agent = agent.backend_id === "anthropic" ? "claude-code" : agent.backend_id;
+  if (agent.model) out.model = agent.model;
+  if (agent.effort) out.effort = agent.effort;
+  const written = shorthandPrompt(prompt);
+  if (written) out.prompt = written;
+  return out;
+}
+
+/**
+ * The review role as the shorthand `.claudette.json` reads (the shape the
+ * review-loop board shows): the inverse of core's `normalize` for what the
+ * editor produces. `fix` sits beside the loop, not inside it.
+ */
+export function reviewShorthand(role: RecipeRole): Json {
+  const out: Json = {
+    reviewers: role.agents.map((a) => shorthandMember(a, a.prompt)),
+  };
+  if (role.merge) out.merge = shorthandMember(role.merge.agent, role.merge.prompt);
+  const loop = role.review_loop;
+  if (loop) {
+    out.fix = loop.fix;
+    const l: Json = {
+      auto_rounds: loop.auto_rounds,
+      then: THEN_SHORTHAND[loop.then] ?? loop.then,
+      blocking: loop.blocking,
+      rereview: loop.rereview,
+      stop_early: loop.stop_early,
+    };
+    if (loop.applies_to !== "every_task") l.applies_to = loop.applies_to;
+    if (loop.described_as) l.described_as = loop.described_as;
+    out.loop = l;
+  }
+  return out;
+}
+
+/** The text to commit for the repository's review setup, or `null` when the recipe has no review role. */
+export function claudetteReviewJson(recipe: Recipe): string | null {
+  const index = reviewRoleIndex(recipe);
+  if (index < 0) return null;
+  return JSON.stringify({ factory: { review: reviewShorthand(recipe.roles[index]) } }, null, 2);
+}
+
+// ----- per-reviewer prompt -----
+
+/** `agent` with its own prompt set; the default mode with nothing chosen leaves no `prompt` key. */
+export function withReviewerPrompt(agent: RecipeAgent, prompt: PromptSource): RecipeAgent {
+  const { prompt: _previous, ...rest } = agent;
+  void _previous;
+  return promptMode(prompt) === "default" && !set(prompt.append) ? rest : { ...rest, prompt };
+}
+
+/** The backends "Describe it" may recognise by id or label: the ones the model registry offers. */
+export function describeCatalog(registry: readonly Model[]): DescribeCatalog {
+  const seen = new Map<string, string>();
+  for (const m of registry) {
+    const id = m.providerId ?? "anthropic";
+    if (!seen.has(id)) seen.set(id, m.providerLabel ?? m.group);
+  }
+  return { backends: [...seen.entries()].map(([id, label]) => ({ id, label })) };
 }

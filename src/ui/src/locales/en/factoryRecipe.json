@@ -52,7 +52,8 @@
     "prompt": "Prompt",
     "permission_lead": "Full access",
     "permission_lead_hint": "The lead always runs with full access: it creates worktrees, starts the other agents and runs git, so a lower level would stall the factory.",
-    "permission_lead_fix": "Set to Full access (now: {{level}})"
+    "permission_lead_fix": "Set to Full access (now: {{level}})",
+    "merge_dissent_hint": "Keeps who raised what and any dissent"
   },
   "agent": {
     "model": "Backend and model",
@@ -118,7 +119,10 @@
     "delete_confirm": "Delete template",
     "keep": "Keep",
     "deleted": "Deleted the template {{name}}.",
-    "load_error": "Templates could not be read: {{message}}"
+    "load_error": "Templates could not be read: {{message}}",
+    "builtin_title": "Built-in templates",
+    "builtin_badge": "Built-in",
+    "builtin_hint": "Built-in templates ship with Claudette. Apply one to the draft; it cannot be changed or deleted."
   },
   "drawer": {
     "open": "Recipe",
@@ -178,5 +182,9 @@
     "state_single": "{{reviewers}} on {{harnesses}}",
     "state_no_merge": "{{reviewers}} on {{harnesses}}; no merge step yet to consolidate their reports",
     "same_read": "Reviewers {{reviewers}} use the same backend and model, so they are not independent reads of the change."
+  },
+  "reviewer": {
+    "same_as_role": "Same as role",
+    "same_as_role_hint": "Uses the role's prompt below."
   }
 }

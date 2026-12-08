@@ -51,8 +51,8 @@ let container: HTMLElement;
 let onClose: Mock<() => void>;
 let factory: Factory;
 
-const text = () => container.textContent ?? "";
-const save = () => mustField<HTMLButtonElement>("drawer.save", container);
+const text = () => document.body.textContent ?? "";
+const save = () => mustField<HTMLButtonElement>("drawer.save", document.body);
 
 /** Shows the store's factory, as the header does, so a refreshed row reaches the drawer. */
 function Live() {
@@ -71,7 +71,7 @@ async function mount(over: Partial<Factory> = {}) {
 
 /** Edit the fix role's name, which any recipe accepts. */
 const edit = (value = "Address findings") =>
-  setText(mustField<HTMLInputElement>("fix.label", container), value);
+  setText(mustField<HTMLInputElement>("fix.label", document.body), value);
 
 describe("RecipeDrawer", () => {
   beforeEach(() => {
@@ -108,19 +108,19 @@ describe("RecipeDrawer", () => {
     await mount();
     expect(text()).toContain("Recipe of Build factories");
     expect(text()).toContain("Changes apply to runs planned after you save. Agents that are already running keep their settings.");
-    expect(mustField<HTMLInputElement>("fix.label", container).value).toBe("Fix");
+    expect(mustField<HTMLInputElement>("fix.label", document.body).value).toBe("Fix");
     expect(save().disabled).toBe(true);
-    expect(field("drawer.discard", container)).toHaveProperty("disabled", true);
+    expect(field("drawer.discard", document.body)).toHaveProperty("disabled", true);
   });
 
   it("says where the recipe came from when it still matches, and when it does not", async () => {
     await mount();
-    expect(mustField("drawer.origin", container).textContent).toBe("Same as this project's .claudette.json recipe.");
+    expect(mustField("drawer.origin", document.body).textContent).toBe("Same as this project's .claudette.json recipe.");
     act(() => root.unmount());
     root = createRoot(container);
     mocks.getRecipeForNewFactory.mockResolvedValue({ recipe: { roles: [], guidance: "" }, source: "default", issues: [], max_workers: null });
     await mount();
-    expect(mustField("drawer.origin", container).textContent).toBe("Customized for this factory.");
+    expect(mustField("drawer.origin", document.body).textContent).toBe("Customized for this factory.");
   });
 
   describe("saving", () => {
@@ -147,8 +147,8 @@ describe("RecipeDrawer", () => {
 
     it("keeps a guidance-only edit and a model pick in what it sends", async () => {
       await mount();
-      await setText(mustField<HTMLTextAreaElement>("guidance", container), "Changed.");
-      await setSelect(mustField<HTMLSelectElement>("lead.agents.0.model", container), "anthropic::opus");
+      await setText(mustField<HTMLTextAreaElement>("guidance", document.body), "Changed.");
+      await setSelect(mustField<HTMLSelectElement>("lead.agents.0.model", document.body), "anthropic::opus");
       await settle();
       await click(save());
       await flush();
@@ -159,14 +159,14 @@ describe("RecipeDrawer", () => {
 
     it("does not save while the recipe has issues, and says so", async () => {
       await mount();
-      await click(mustField("review.agents.add", container));
+      await click(mustField("review.agents.add", document.body));
       await settle();
       expect(save().disabled).toBe(true);
       expect(text()).toContain("Fix the problems marked above to save.");
       await click(save());
       expect(mocks.updateFactorySettings).not.toHaveBeenCalled();
 
-      await click(mustField("review.merge.add", container));
+      await click(mustField("review.merge.add", document.body));
       await settle();
       expect(save().disabled).toBe(false);
     });
@@ -194,7 +194,7 @@ describe("RecipeDrawer", () => {
       await click(save());
       await flush();
       expect(text()).toContain("factory f1 is archived (invalid)");
-      expect(mustField<HTMLInputElement>("fix.label", container).value).toBe("Address findings");
+      expect(mustField<HTMLInputElement>("fix.label", document.body).value).toBe("Address findings");
       expect(save().disabled).toBe(false);
     });
 
@@ -215,10 +215,10 @@ describe("RecipeDrawer", () => {
   it("is read-only for an archived factory", async () => {
     await mount({ status: "archived" });
     expect(text()).toContain("This factory is archived, so its recipe can be read but not changed.");
-    expect(container.querySelector("fieldset")!.disabled).toBe(true);
+    expect(document.body.querySelector("fieldset")!.disabled).toBe(true);
     expect(save().disabled).toBe(true);
-    expect(field("templates.apply", container)).toBeNull();
-    expect(mustField<HTMLButtonElement>("templates.reset", container).disabled).toBe(true);
+    expect(field("templates.apply", document.body)).toBeNull();
+    expect(mustField<HTMLButtonElement>("templates.reset", document.body).disabled).toBe(true);
   });
 
   it("cannot save once the factory is archived underneath an open draft", async () => {
@@ -242,9 +242,9 @@ describe("RecipeDrawer", () => {
     await edit();
     await settle();
     await click(save());
-    expect(container.querySelector("fieldset")!.disabled).toBe(true);
+    expect(document.body.querySelector("fieldset")!.disabled).toBe(true);
     await act(async () => release(makeFactory("f1", { recipe: cloneRecipe(factory.recipe) })));
-    expect(container.querySelector("fieldset")!.disabled).toBe(false);
+    expect(document.body.querySelector("fieldset")!.disabled).toBe(false);
   });
 
   describe("the recipe changing elsewhere", () => {
@@ -261,15 +261,15 @@ describe("RecipeDrawer", () => {
       await settle();
       expect(save().disabled).toBe(false);
       await rerender(makeFactory("f1", { recipe: { ...makeRecipe(), guidance: "from the CLI" } }));
-      expect(mustField("drawer.changed", container).textContent).toContain("changed somewhere else");
+      expect(mustField("drawer.changed", document.body).textContent).toContain("changed somewhere else");
       expect(save().disabled).toBe(true);
       await click(save());
       expect(mocks.updateFactorySettings).not.toHaveBeenCalled();
 
-      await click(mustField("drawer.reload", container));
-      expect(field("drawer.changed", container)).toBeNull();
-      expect(mustField<HTMLTextAreaElement>("guidance", container).value).toBe("from the CLI");
-      expect(mustField<HTMLInputElement>("fix.label", container).value).toBe("Fix");
+      await click(mustField("drawer.reload", document.body));
+      expect(field("drawer.changed", document.body)).toBeNull();
+      expect(mustField<HTMLTextAreaElement>("guidance", document.body).value).toBe("from the CLI");
+      expect(mustField<HTMLInputElement>("fix.label", document.body).value).toBe("Fix");
       expect(save().disabled).toBe(true); // nothing edited
     });
 
@@ -294,10 +294,10 @@ describe("RecipeDrawer", () => {
       await click(save());
       await flush();
       expect(text()).toContain("Saved.");
-      expect(field("drawer.changed", container)).toBeNull(); // factory still lags the save
+      expect(field("drawer.changed", document.body)).toBeNull(); // factory still lags the save
       await act(async () => finish());
       await settle();
-      expect(field("drawer.changed", container)).toBeNull();
+      expect(field("drawer.changed", document.body)).toBeNull();
     });
   });
 
@@ -309,39 +309,39 @@ describe("RecipeDrawer", () => {
       useAppStore.setState({ factories: [other] });
     });
     await settle();
-    expect(mustField<HTMLInputElement>("fix.label", container).value).toBe("Mine");
-    expect(mustField<HTMLTextAreaElement>("guidance", container).value).toBe(makeRecipe().guidance);
+    expect(mustField<HTMLInputElement>("fix.label", document.body).value).toBe("Mine");
+    expect(mustField<HTMLTextAreaElement>("guidance", document.body).value).toBe(makeRecipe().guidance);
   });
 
   describe("closing", () => {
     it("closes at once when nothing changed", async () => {
       await mount();
-      await click(mustField("drawer.close", container));
+      await click(mustField("drawer.close", document.body));
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
     it("asks before dropping unsaved edits, from the button and from Escape", async () => {
       await mount();
       await edit();
-      await click(mustField("drawer.close", container));
+      await click(mustField("drawer.close", document.body));
       expect(onClose).not.toHaveBeenCalled();
       expect(text()).toContain("Keep editing");
-      await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Keep editing")!);
+      await click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Keep editing")!);
       expect(text()).not.toContain("Discard and close");
 
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
       });
       expect(onClose).not.toHaveBeenCalled();
-      await click(mustField("drawer.discard-close", container));
+      await click(mustField("drawer.discard-close", document.body));
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
     it("discards edits back to the saved recipe", async () => {
       await mount();
       await edit();
-      await click(mustField("drawer.discard", container));
-      expect(mustField<HTMLInputElement>("fix.label", container).value).toBe("Fix");
+      await click(mustField("drawer.discard", document.body));
+      expect(mustField<HTMLInputElement>("fix.label", document.body).value).toBe("Fix");
       expect(save().disabled).toBe(true);
     });
   });
@@ -355,27 +355,27 @@ describe("RecipeDrawer", () => {
       await mount();
       await edit();
       await settle();
-      expect(mustField<HTMLButtonElement>("templates.save", container).disabled).toBe(true); // no name yet
-      await setText(mustField<HTMLInputElement>("templates.name", container), "  Fresh ");
-      await click(mustField("templates.save", container));
+      expect(mustField<HTMLButtonElement>("templates.save", document.body).disabled).toBe(true); // no name yet
+      await setText(mustField<HTMLInputElement>("templates.name", document.body), "  Fresh ");
+      await click(mustField("templates.save", document.body));
       await flush();
       const expected = cloneRecipe(makeRecipe());
       roleOf(expected, "fix").label = "Address findings";
       expect(mocks.saveFactoryRecipeTemplate).toHaveBeenCalledWith("Fresh", expected);
       expect(text()).toContain("Saved the template Fresh.");
 
-      await setText(mustField<HTMLInputElement>("templates.name", container), "fresh");
-      await click(mustField("templates.save", container));
+      await setText(mustField<HTMLInputElement>("templates.name", document.body), "fresh");
+      await click(mustField("templates.save", document.body));
       await flush();
       expect(text()).toContain("Replaced the template fresh.");
     });
 
     it("will not save a template while the recipe has problems", async () => {
       await mount();
-      await click(mustField("review.agents.add", container));
+      await click(mustField("review.agents.add", document.body));
       await settle();
-      await setText(mustField<HTMLInputElement>("templates.name", container), "Broken");
-      expect(mustField<HTMLButtonElement>("templates.save", container).disabled).toBe(true);
+      await setText(mustField<HTMLInputElement>("templates.name", document.body), "Broken");
+      expect(mustField<HTMLButtonElement>("templates.save", document.body).disabled).toBe(true);
       expect(text()).toContain("Fix the problems above to save a template.");
     });
 
@@ -384,8 +384,8 @@ describe("RecipeDrawer", () => {
       await mount();
       await edit();
       await settle();
-      await setText(mustField<HTMLInputElement>("templates.name", container), "X");
-      await click(mustField("templates.save", container));
+      await setText(mustField<HTMLInputElement>("templates.name", document.body), "X");
+      await click(mustField("templates.save", document.body));
       await flush();
       expect(text()).toContain("recipe is invalid: no lead (recipe_invalid)");
     });
@@ -393,11 +393,11 @@ describe("RecipeDrawer", () => {
     it("applies a template to the draft without saving the factory, and marks the first as the default", async () => {
       mocks.listFactoryRecipeTemplates.mockResolvedValue([tpl("Team", "from the team"), tpl("Solo", "from solo")]);
       await mount();
-      const items = container.querySelectorAll("[data-template]");
+      const items = document.body.querySelectorAll("[data-template]");
       expect(items[0].textContent).toContain("default");
       expect(items[1].textContent).not.toContain("default");
       await click(items[1].querySelector<HTMLElement>('[data-field="templates.apply"]')!);
-      expect(mustField<HTMLTextAreaElement>("guidance", container).value).toBe("from solo");
+      expect(mustField<HTMLTextAreaElement>("guidance", document.body).value).toBe("from solo");
       expect(text()).toContain("Applied Solo. Save to keep it.");
       expect(mocks.updateFactorySettings).not.toHaveBeenCalled();
       await settle();
@@ -408,13 +408,13 @@ describe("RecipeDrawer", () => {
       mocks.listFactoryRecipeTemplates.mockResolvedValue([tpl("Team", "a"), tpl("Solo", "b")]);
       mocks.deleteFactoryRecipeTemplate.mockResolvedValue([tpl("Team", "a")]);
       await mount();
-      const solo = () => container.querySelector('[data-template="Solo"]')!;
+      const solo = () => document.body.querySelector('[data-template="Solo"]')!;
       await click(solo().querySelector<HTMLElement>('[data-field="templates.delete"]')!);
       expect(mocks.deleteFactoryRecipeTemplate).not.toHaveBeenCalled();
       await click(solo().querySelector<HTMLElement>('[data-field="templates.delete-confirm"]')!);
       await flush();
       expect(mocks.deleteFactoryRecipeTemplate).toHaveBeenCalledWith("Solo");
-      expect(container.querySelector('[data-template="Solo"]')).toBeNull();
+      expect(document.body.querySelector('[data-template="Solo"]')).toBeNull();
       expect(text()).toContain("Deleted the template Solo.");
     });
 
@@ -422,9 +422,9 @@ describe("RecipeDrawer", () => {
       const builtin: Recipe = { ...makeRecipe(), guidance: "built-in" };
       mocks.getDefaultFactoryRecipe.mockResolvedValue(builtin);
       await mount();
-      await click(mustField("templates.reset", container));
+      await click(mustField("templates.reset", document.body));
       await flush();
-      expect(mustField<HTMLTextAreaElement>("guidance", container).value).toBe("built-in");
+      expect(mustField<HTMLTextAreaElement>("guidance", document.body).value).toBe("built-in");
       expect(text()).toContain("Reset to the built-in default. Save to keep it.");
       expect(mocks.updateFactorySettings).not.toHaveBeenCalled();
     });
@@ -432,8 +432,8 @@ describe("RecipeDrawer", () => {
     it("copies the draft as the .claudette.json text a repository commits", async () => {
       mocks.writeText.mockResolvedValue(undefined);
       await mount();
-      await setText(mustField<HTMLTextAreaElement>("guidance", container), "Share me");
-      await click(mustField("templates.copy", container));
+      await setText(mustField<HTMLTextAreaElement>("guidance", document.body), "Share me");
+      await click(mustField("templates.copy", document.body));
       await flush();
       const copied = mocks.writeText.mock.calls[0][0] as string;
       const draft: Recipe = { ...makeRecipe(), guidance: "Share me" };
@@ -445,7 +445,7 @@ describe("RecipeDrawer", () => {
     it("reports a clipboard that refuses", async () => {
       mocks.writeText.mockRejectedValue(new Error("no clipboard"));
       await mount();
-      await click(mustField("templates.copy", container));
+      await click(mustField("templates.copy", document.body));
       await flush();
       expect(text()).toContain("no clipboard");
     });

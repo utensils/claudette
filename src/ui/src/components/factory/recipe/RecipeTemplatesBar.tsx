@@ -6,6 +6,7 @@ import type { RecipeTemplate } from "../../../types/factoryRecipe";
 import {
   deleteFactoryRecipeTemplate,
   getDefaultFactoryRecipe,
+  listFactoryBuiltinRecipeTemplates,
   listFactoryRecipeTemplates,
   saveFactoryRecipeTemplate,
 } from "../../../services/tauri";
@@ -37,6 +38,8 @@ export function RecipeTemplatesBar({
   const { t } = useTranslation("factoryRecipe");
   const id = useId();
   const [templates, setTemplates] = useState<RecipeTemplate[] | null>(null);
+  // Templates the app ships: applied like any other, never the default, never deletable.
+  const [builtins, setBuiltins] = useState<RecipeTemplate[]>([]);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -56,6 +59,19 @@ export function RecipeTemplatesBar({
           setLoadError(factoryErrorMessage(err));
         }
       });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    // Optional: an older backend may not serve them, and the saved templates must still show.
+    listFactoryBuiltinRecipeTemplates()
+      .then((list) => {
+        if (!cancelled) setBuiltins(list);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -192,6 +208,31 @@ export function RecipeTemplatesBar({
           ))}
         </ul>
       )}
+      {builtins.length > 0 && (
+        <ul className={styles.templateList} aria-label={t("templates.builtin_title")} data-field="templates.builtin-list">
+          {builtins.map((tpl) => (
+            <li key={tpl.name} className={styles.templateItem} data-template={tpl.name} data-builtin="true">
+              <span className={styles.templateName}>
+                {tpl.name}
+                <span className={styles.badge}>{t("templates.builtin_badge")}</span>
+              </span>
+              <button
+                type="button"
+                className={styles.btn}
+                data-field="templates.apply-builtin"
+                onClick={() => {
+                  onApply(cloneRecipe(tpl.recipe));
+                  setNotice(t("templates.applied", { name: tpl.name }));
+                }}
+                disabled={busy || readOnly}
+              >
+                {t("templates.apply")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {builtins.length > 0 && <p className={styles.hint}>{t("templates.builtin_hint")}</p>}
       {templates && templates.length === 0 && <p className={styles.hint}>{t("templates.none")}</p>}
       {templates && templates.length > 0 && <p className={styles.hint}>{t("templates.default_hint")}</p>}
       {notice && (
