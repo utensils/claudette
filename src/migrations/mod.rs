@@ -354,4 +354,14 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261209023826_agent_scheduled_tasks_new_workspace.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261208013039_factory_run_last_activity",
+        sql: include_str!("20261208013039_factory_run_last_activity.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261208013139_factory_proposals",
+        sql: include_str!("20261208013139_factory_proposals.sql"),
+        legacy_version: None,
+    },
 ];
