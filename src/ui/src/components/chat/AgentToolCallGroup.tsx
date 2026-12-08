@@ -2,16 +2,13 @@ import { memo, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ToolActivity } from "../../stores/useAppStore";
 import { relativizePath } from "../../hooks/toolSummary";
+import { useNow } from "../../hooks/useNow";
 import { HighlightedPlainText } from "./HighlightedPlainText";
 import styles from "./ChatPanel.module.css";
+import rowStyles from "./SubagentRow.module.css";
 import { formatDurationMs } from "./chatHelpers";
 import { formatTokens } from "./formatTokens";
-import {
-  activitySummaryText,
-  agentPromptText,
-  agentToolCallSummary,
-} from "./agentToolCallRendering";
-import { agentSubagentType, agentTaskState } from "./agentActivityDisplay";
+import { agentPromptText, agentToolCallSummary } from "./agentToolCallRendering";
 import { DisclosureHeader } from "./DisclosureHeader";
 import { InlineEditSummary } from "./EditChangeSummary";
 import { summarizeAgentToolCallEdit } from "./editActivitySummary";
@@ -20,6 +17,13 @@ import { toolGlyphName } from "./toolGlyph";
 import { Icon } from "../ui";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { HighlightedMessageMarkdown } from "./HighlightedMessageMarkdown";
+import { deriveSubagentRow, type SubagentRow } from "./subagentRowModel";
+import { agentTaskState, isAgentRunningState } from "./agentActivityDisplay";
+import { SubagentModelChip } from "./SubagentModelChip";
+import { AgentRecencyLabel, ToolCallSparkline } from "./SubagentRowParts";
+import { agentActionText } from "../../utils/agentLatestAction";
+import { agentRecency } from "../../utils/agentSilence";
+import { subagentModelLabel } from "../../utils/subagentModel";
 
 /** Nested tool calls shown before the "show all" affordance. Long-running
  *  subagents routinely make 50–200 calls; rendering every row buries the
@@ -46,12 +50,12 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
   inline?: boolean;
   /**
    * Optional collapse state. When `onToggle` is provided alongside this,
-   * the header becomes interactive (chevron + click/keyboard) and the
-   * nested transcript is hidden while `collapsed` is true. The header and
-   * progress row (status, call count, usage) remain visible regardless —
-   * Agent invocations run for minutes and a fully-hidden live agent would
-   * feel dead. The `inline` mode (grouped-tool-calls setting OFF) ignores
-   * both props to preserve the original always-expanded behavior.
+   * the row becomes interactive (chevron + click/keyboard) and the details
+   * are hidden while `collapsed` is true. The row itself (title, model,
+   * latest action, counts) stays visible regardless: Agent invocations run
+   * for minutes and a fully-hidden live agent would feel dead. The `inline`
+   * mode (grouped-tool-calls setting OFF) ignores both props to preserve
+   * the original always-expanded behavior.
    */
   collapsed?: boolean;
   onToggle?: () => void;
@@ -64,18 +68,17 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
   const [showFullResult, setShowFullResult] = useState(false);
   const nestedId = useId();
 
-  const summary = activitySummaryText(activity);
+  const collapsible = !inline && typeof onToggle === "function";
+  const isCollapsed = collapsible && collapsed === true;
+
+  // Tick while the agent runs (elapsed, sparkline, relative call times).
+  const now = useNow(isAgentRunningState(agentTaskState(activity, live)));
+  const row = deriveSubagentRow(activity, { live, now, worktreePath });
+
   const prompt = agentPromptText(activity);
-  const subagentType = agentSubagentType(activity);
-  const state = agentTaskState(activity, live);
   const calls = activity.agentToolCalls ?? [];
   const thinkingBlocks = activity.agentThinkingBlocks ?? [];
   const resultText = activity.agentResultText || activity.resultText;
-  // Inline mode is the legacy "show everything inline" rendering; do
-  // not let collapse semantics leak into it. Only when an explicit
-  // toggle has been wired do we render the chevron and gate the body.
-  const collapsible = !inline && typeof onToggle === "function";
-  const isCollapsed = collapsible && collapsed === true;
 
   // A search query must be able to reach hidden calls and the clamped
   // tail of the result — otherwise the search bar counts hits the user
@@ -87,85 +90,37 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
   const resultClamped =
     !showFullResult && !searching && resultText.length > AGENT_RESULT_CLAMP_CHARS;
 
-  const headerContent = (
-    <>
-      <Icon name={toolGlyphName(activity.toolName)} size={14} className={styles.toolGlyph} />
-      <span className={styles.toolName}>{activity.toolName}</span>
-      {subagentType && (
-        <span className={styles.agentTypeBadge}>{subagentType}</span>
-      )}
-      {summary && (
-        <span className={styles.toolSummary}>
-          <HighlightedPlainText
-            text={relativizePath(summary, worktreePath)}
-            query={searchQuery}
-          />
-        </span>
-      )}
-      <TaskStateIcon
-        state={state}
-        label={activity.agentStatus || state}
-        className={styles.agentHeaderState}
-      />
-    </>
+  const rowContent = (
+    <SubagentRowSummary row={row} now={now} searchQuery={searchQuery} worktreePath={worktreePath} />
   );
 
-  const hasUsage =
-    typeof activity.agentTotalTokens === "number" ||
-    (typeof activity.agentDurationMs === "number" && activity.agentDurationMs > 0);
-
   return (
-    <div className={inline ? styles.agentToolGroupInline : styles.agentToolGroup}>
+    <div
+      className={inline ? styles.agentToolGroupInline : rowStyles.agentRow}
+      data-state={row.state}
+    >
       {collapsible ? (
         <DisclosureHeader
-          className={styles.agentToolGroupHeader}
+          className={rowStyles.agentRowHeader}
           expanded={!isCollapsed}
           onToggle={onToggle}
           ariaLabel={
             isCollapsed
-              ? t("agent_transcript_expand_aria", { tool: activity.toolName })
-              : t("agent_transcript_collapse_aria", { tool: activity.toolName })
+              ? t("agent_transcript_expand_aria", { tool: row.title })
+              : t("agent_transcript_collapse_aria", { tool: row.title })
           }
           ariaControls={nestedId}
         >
-          {headerContent}
+          {rowContent}
         </DisclosureHeader>
       ) : (
-        <div className={styles.agentToolGroupHeader}>{headerContent}</div>
-      )}
-      {(activity.agentStatus ||
-        typeof activity.agentToolUseCount === "number" ||
-        activity.agentLastToolName ||
-        hasUsage) && (
-        <div className={styles.agentToolProgress}>
-          {activity.agentStatus && (
-            <span className={styles.agentToolStatus}>{activity.agentStatus}</span>
-          )}
-          {typeof activity.agentToolUseCount === "number" && (
-            <span>
-              {t("agent_tool_calls", { count: activity.agentToolUseCount })}
-            </span>
-          )}
-          {typeof activity.agentTotalTokens === "number" && (
-            <span>
-              {t("agent_tokens", {
-                tokens: formatTokens(activity.agentTotalTokens),
-                defaultValue: `${formatTokens(activity.agentTotalTokens)} tokens`,
-              })}
-            </span>
-          )}
-          {typeof activity.agentDurationMs === "number" &&
-            activity.agentDurationMs > 0 && (
-              <span>{formatDurationMs(activity.agentDurationMs)}</span>
-            )}
-          {/* "latest" only means something while the agent is working. */}
-          {activity.agentLastToolName && state === "progress" && (
-            <span>{t("agent_nested_latest", { tool: activity.agentLastToolName })}</span>
-          )}
+        <div className={`${rowStyles.agentRowHeader} ${rowStyles.agentRowHeaderStatic}`}>
+          {rowContent}
         </div>
       )}
       {!isCollapsed && (
-        <div id={nestedId} className={styles.agentNestedChat}>
+        <div id={nestedId} className={`${styles.agentNestedChat} ${rowStyles.agentRowBody}`}>
+          <SubagentFacts row={row} />
           {prompt && (
             <div className={styles.agentNestedMessage}>
               <div className={styles.agentNestedRole}>{t("agent_nested_prompt")}</div>
@@ -187,23 +142,20 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
           ))}
           {calls.length > 0 && (
             <div className={styles.agentNestedSection}>
-              <div className={styles.agentNestedRole}>{t("agent_nested_tool_calls")}</div>
+              <div className={styles.agentNestedRole}>
+                {hiddenCallCount > 0
+                  ? t("agent_latest_calls", { count: calls.length })
+                  : t("agent_nested_tool_calls")}
+              </div>
               <div className={styles.agentToolCallList}>
-                {hiddenCallCount > 0 && (
-                  <button
-                    type="button"
-                    className={styles.agentShowMore}
-                    onClick={() => setShowAllCalls(true)}
-                  >
-                    {t("agent_show_all_calls", {
-                      count: calls.length,
-                      defaultValue: `Show all ${calls.length} tool calls`,
-                    })}
-                  </button>
-                )}
                 {visibleCalls.map((call) => {
                   const callSummary = agentToolCallSummary(call);
                   const editSummary = summarizeAgentToolCallEdit(call);
+                  // Relative call times only mean something while the agent
+                  // is live; a replayed transcript would read "5137h".
+                  const age = row.running
+                    ? agentRecency(call.startedAt, now, false)
+                    : null;
                   return (
                     <div key={call.toolUseId} className={styles.agentToolCall}>
                       {!editSummary && (
@@ -241,16 +193,33 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
                         label={call.status}
                         className={styles.agentToolCallStateIcon}
                       />
+                      {age && (
+                        <AgentRecencyLabel
+                          recency={age}
+                          bare
+                          className={rowStyles.callAge}
+                          title={call.startedAt}
+                        />
+                      )}
                     </div>
                   );
                 })}
+                {hiddenCallCount > 0 && (
+                  <button
+                    type="button"
+                    className={styles.agentShowMore}
+                    onClick={() => setShowAllCalls(true)}
+                  >
+                    {t("agent_show_all_calls", { count: calls.length })}
+                  </button>
+                )}
                 {showAllCalls && calls.length > AGENT_VISIBLE_CALLS && (
                   <button
                     type="button"
                     className={styles.agentShowMore}
                     onClick={() => setShowAllCalls(false)}
                   >
-                    {t("agent_show_fewer_calls", { defaultValue: "Show fewer" })}
+                    {t("agent_show_fewer_calls")}
                   </button>
                 )}
               </div>
@@ -266,10 +235,7 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
                     : styles.agentNestedMarkdown
                 }
               >
-                <HighlightedMessageMarkdown
-                  content={resultText}
-                  query={searchQuery}
-                />
+                <HighlightedMessageMarkdown content={resultText} query={searchQuery} />
               </div>
               {resultText.length > AGENT_RESULT_CLAMP_CHARS && !searching && (
                 <button
@@ -277,11 +243,7 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
                   className={styles.agentShowMore}
                   onClick={() => setShowFullResult((v) => !v)}
                 >
-                  {showFullResult
-                    ? t("agent_result_show_less", { defaultValue: "Show less" })
-                    : t("agent_result_show_more", {
-                        defaultValue: "Show full result",
-                      })}
+                  {showFullResult ? t("agent_result_show_less") : t("agent_result_show_more")}
                 </button>
               )}
             </div>
@@ -291,3 +253,127 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
     </div>
   );
 });
+
+/** The two-line row: title and numbers, then model, type and the latest
+ *  action (or, once finished, the first line of the result). */
+function SubagentRowSummary({
+  row,
+  now,
+  searchQuery,
+  worktreePath,
+}: {
+  row: SubagentRow;
+  now: number;
+  searchQuery: string;
+  worktreePath?: string | null;
+}) {
+  const { t } = useTranslation("chat");
+  const recency = row.running ? agentRecency(row.lastEventAt, now, true) : null;
+  const action = row.latest ? agentActionText(row.latest) : null;
+  return (
+    <>
+      <TaskStateIcon state={row.state} className={rowStyles.rowGlyph} />
+      <span className={rowStyles.rowTitle}>
+        <HighlightedPlainText text={relativizePath(row.title, worktreePath)} query={searchQuery} />
+      </span>
+      <span className={rowStyles.rowStats}>
+        {row.sparkline && <ToolCallSparkline counts={row.sparkline} />}
+        {row.callCount !== null && <span>{t("agent_calls", { count: row.callCount })}</span>}
+        {row.tokens !== null && (
+          <span title={t("agent_tokens", { tokens: formatTokens(row.tokens) })}>
+            {formatTokens(row.tokens)}
+          </span>
+        )}
+        {row.elapsedMs !== null && row.elapsedMs > 0 && (
+          <span className={rowStyles.rowElapsed}>{formatDurationMs(row.elapsedMs)}</span>
+        )}
+      </span>
+      <span className={rowStyles.rowMeta}>
+        {row.model && <SubagentModelChip model={row.model} subagentType={row.subagentType} />}
+        {row.subagentType && <span className={rowStyles.rowType}>{row.subagentType}</span>}
+        {(action || row.resultLine) && (row.model || row.subagentType) && (
+          <span className={rowStyles.rowSep} aria-hidden="true">·</span>
+        )}
+        {action && (
+          <span className={rowStyles.rowAction}>
+            <HighlightedPlainText text={action} query={searchQuery} />
+          </span>
+        )}
+        {!action && row.resultLine && (
+          <span className={rowStyles.rowResult}>
+            <HighlightedPlainText text={row.resultLine} query={searchQuery} />
+          </span>
+        )}
+        {recency?.kind === "quiet" && (
+          <AgentRecencyLabel recency={recency} className={rowStyles.rowQuiet} />
+        )}
+      </span>
+    </>
+  );
+}
+
+/** Model and why it was chosen, and context used against the window.
+ *  Cost is not shown: the CLI reports one token total per subagent, not
+ *  the per-type counts a price needs. */
+function SubagentFacts({ row }: { row: SubagentRow }) {
+  const { t } = useTranslation("chat");
+  if (!row.model && !row.context) return null;
+  const why = row.model
+    ? row.model.source === "input"
+      ? t("agent_model_source_input")
+      : row.model.source === "definition"
+        ? row.subagentType
+          ? t("agent_model_source_definition", { type: row.subagentType })
+          : t("agent_model_source_definition_default")
+        : row.model.source === "parent"
+          ? t("agent_model_source_parent")
+          : row.model.source === "provider"
+            ? t("agent_model_source_provider")
+            : null
+    : null;
+  const percent = row.context
+    ? Math.min(100, Math.round((row.context.used / row.context.window) * 100))
+    : 0;
+  return (
+    <dl className={rowStyles.facts}>
+      {row.model && (
+        <div className={rowStyles.fact}>
+          <dt>{t("agent_fact_model")}</dt>
+          <dd>
+            <SubagentModelChip model={row.model} subagentType={row.subagentType} />
+          </dd>
+        </div>
+      )}
+      {why && (
+        <div className={rowStyles.fact}>
+          <dt>{t("agent_fact_why")}</dt>
+          <dd className={rowStyles.factText}>{why}</dd>
+        </div>
+      )}
+      {row.context && (
+        <div className={rowStyles.fact}>
+          <dt>{t("agent_fact_context")}</dt>
+          <dd className={rowStyles.factMono}>
+            {t("agent_context_of", {
+              used: formatTokens(row.context.used),
+              window: formatTokens(row.context.window),
+            })}
+            <span
+              className={rowStyles.meter}
+              role="meter"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={percent}
+              aria-label={t("agent_fact_context_aria", {
+                percent,
+                model: row.model ? subagentModelLabel(row.model.id) : "",
+              })}
+            >
+              <i style={{ width: `${percent}%` }} />
+            </span>
+          </dd>
+        </div>
+      )}
+    </dl>
+  );
+}

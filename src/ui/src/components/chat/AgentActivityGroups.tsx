@@ -1,10 +1,16 @@
-import { memo, useId } from "react";
+import { memo, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ToolActivity } from "../../stores/useAppStore";
-import styles from "./ChatPanel.module.css";
 import groupStyles from "./ToolCallGroup.module.css";
 import { activityMatchesSearch } from "./agentToolCallRendering";
-import { agentTaskState } from "./agentActivityDisplay";
+import { agentTaskState, isAgentRunningState } from "./agentActivityDisplay";
+import rowStyles from "./SubagentRow.module.css";
+import { formatDurationMs } from "./chatHelpers";
+import { summarizeAgentGroup } from "./agentGroupSummary";
+import { useNow } from "../../hooks/useNow";
+import { stopAgentBackgroundTask } from "../../services/tauri/pty";
+import { debugChat } from "../../utils/chatDebug";
+import { Button, Icon } from "../ui";
 import { AgentToolCallGroup } from "./AgentToolCallGroup";
 import { collapsedToolGroupKey } from "./collapsedToolGroupKey";
 import { DisclosureHeader } from "./DisclosureHeader";
@@ -70,11 +76,11 @@ const ROLLUP_STATE_ORDER: readonly TaskState[] = [
 ];
 
 /**
- * Rollup for a fan-out of consecutive Agent calls: one header with
- * per-state counts and total tokens, each agent below as its own
- * collapsible row. Collapse is owned by the caller (store-backed while
- * live, turn-level while completed) so both paths share one key
- * (`agents:<firstToolUseId>`).
+ * Rollup for a fan-out of consecutive Agent calls: one header with a status
+ * glyph per agent, "N agents", per-state counts, total tokens, elapsed and
+ * Stop all; each agent below as its own collapsible row. Collapse is owned
+ * by the caller (store-backed while live, turn-level while completed) so
+ * both paths share one key (`agents:<firstToolUseId>`).
  */
 export const AgentRollupGroup = memo(function AgentRollupGroup({
   sessionId,
@@ -95,30 +101,22 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
 }) {
   const { t } = useTranslation("chat");
   const bodyId = useId();
+  const anyRunning = activities.some((a) => isAgentRunningState(agentTaskState(a, live)));
+  const now = useNow(anyRunning);
+  const summary = summarizeAgentGroup(activities, { live, now });
 
-  const counts = new Map<TaskState, number>();
-  let totalTokens = 0;
-  let hasTokens = false;
-  for (const activity of activities) {
-    const state = agentTaskState(activity, live);
-    counts.set(state, (counts.get(state) ?? 0) + 1);
-    if (typeof activity.agentTotalTokens === "number") {
-      totalTokens += activity.agentTotalTokens;
-      hasTokens = true;
-    }
-  }
   const stateLabel = (state: TaskState, count: number): string => {
     switch (state) {
       case "progress":
-        return t("agents_running", { count, defaultValue: `${count} running` });
+        return t("agents_running", { count });
       case "done":
-        return t("agents_done", { count, defaultValue: `${count} done` });
+        return t("agents_done", { count });
       case "error":
-        return t("agents_failed", { count, defaultValue: `${count} failed` });
+        return t("agents_failed", { count });
       case "stopped":
-        return t("agents_stopped", { count, defaultValue: `${count} stopped` });
+        return t("agents_stopped", { count });
       default:
-        return t("agents_queued", { count, defaultValue: `${count} queued` });
+        return t("agents_queued", { count });
     }
   };
 
@@ -132,37 +130,42 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
 
   return (
     <div className={groupStyles.turnSummary} data-tool-group>
-      <DisclosureHeader
-        className={groupStyles.turnHeader}
-        expanded={isExpanded}
-        onToggle={onToggle}
-        ariaLabel={
-          isExpanded
-            ? t("disclosure_collapse_aria", { label })
-            : t("disclosure_expand_aria", { label })
-        }
-        ariaControls={bodyId}
-      >
-        <span className={groupStyles.turnLabel}>{label}</span>
-        <span className={styles.agentRollupCounts}>
-          {ROLLUP_STATE_ORDER.filter((state) => counts.has(state)).map((state) => (
-            <span key={state} className={styles.agentRollupCount}>
-              <TaskStateIcon state={state} className={styles.agentStateIcon} />
-              {stateLabel(state, counts.get(state) ?? 0)}
-            </span>
-          ))}
-          {hasTokens && (
-            <span className={styles.agentRollupCount}>
-              {t("agent_tokens", {
-                tokens: formatTokens(totalTokens),
-                defaultValue: `${formatTokens(totalTokens)} tokens`,
-              })}
-            </span>
-          )}
-        </span>
-      </DisclosureHeader>
+      <div className={rowStyles.groupHeaderBar}>
+        <DisclosureHeader
+          className={groupStyles.turnHeader}
+          expanded={isExpanded}
+          onToggle={onToggle}
+          ariaLabel={
+            isExpanded
+              ? t("disclosure_collapse_aria", { label })
+              : t("disclosure_expand_aria", { label })
+          }
+          ariaControls={bodyId}
+        >
+          <span className={rowStyles.groupGlyphs}>
+            {summary.states.map((state, index) => (
+              <TaskStateIcon key={index} state={state} />
+            ))}
+          </span>
+          <span className={groupStyles.turnLabel}>{label}</span>
+          <span className={rowStyles.groupCounts}>
+            {ROLLUP_STATE_ORDER.filter((state) => summary.counts.has(state))
+              .map((state) => stateLabel(state, summary.counts.get(state) ?? 0))
+              .join(" · ")}
+          </span>
+          <span className={rowStyles.groupStats}>
+            {summary.tokens !== null && (
+              <span>{t("agent_tokens", { tokens: formatTokens(summary.tokens) })}</span>
+            )}
+            {summary.elapsedMs !== null && summary.elapsedMs > 0 && (
+              <span className={rowStyles.groupElapsed}>{formatDurationMs(summary.elapsedMs)}</span>
+            )}
+          </span>
+        </DisclosureHeader>
+        <StopAllAgentsButton sessionId={sessionId} taskIds={summary.stoppableTaskIds} />
+      </div>
       {isExpanded && (
-        <div id={bodyId} className={styles.agentRollupBody}>
+        <div id={bodyId} className={rowStyles.groupBody}>
           {activities.map((activity) => (
             <CollapsibleAgentActivity
               key={activity.toolUseId}
@@ -178,3 +181,42 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
     </div>
   );
 });
+
+/** Stop every running agent in the group through the same path as a
+ *  background task's stop button. Hidden when nothing can be stopped. */
+function StopAllAgentsButton({
+  sessionId,
+  taskIds,
+}: {
+  sessionId: string;
+  taskIds: readonly string[];
+}) {
+  const { t } = useTranslation("chat");
+  const [stopping, setStopping] = useState(false);
+  if (taskIds.length === 0) return null;
+  const stopAll = () => {
+    setStopping(true);
+    void Promise.allSettled(
+      taskIds.map((taskId) => stopAgentBackgroundTask(sessionId, taskId)),
+    ).then((results) => {
+      setStopping(false);
+      for (const result of results) {
+        if (result.status === "rejected") {
+          debugChat("agents", "stop agent failed", { error: String(result.reason) });
+        }
+      }
+    });
+  };
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      icon={<Icon name="stop" size={12} />}
+      disabled={stopping}
+      onClick={stopAll}
+      aria-label={t("agents_stop_all_aria", { count: taskIds.length })}
+    >
+      {t("agents_stop_all")}
+    </Button>
+  );
+}

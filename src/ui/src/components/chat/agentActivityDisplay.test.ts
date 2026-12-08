@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import type { ToolActivity } from "../../stores/useAppStore";
+import { agentSubagentType, agentTaskState } from "./agentActivityDisplay";
+
+function agent(overrides: Partial<ToolActivity> = {}): ToolActivity {
+  return {
+    toolUseId: "a1",
+    toolName: "Agent",
+    inputJson: JSON.stringify({ description: "Spike", subagent_type: "Explore", model: "haiku" }),
+    resultText: "",
+    collapsed: true,
+    summary: "",
+    ...overrides,
+  };
+}
+
+describe("agentTaskState with model attribution and silence fields", () => {
+  const attributed = {
+    agentModel: "claude-haiku-5-5",
+    agentModelSource: "input",
+    agentContextWindow: 200_000,
+    agentLastEventAt: "2026-01-01T00:00:00Z",
+  };
+
+  it("is unaffected by model fields and a long silence", () => {
+    expect(agentTaskState(agent({ ...attributed, agentStatus: "running" }))).toBe("progress");
+    expect(agentTaskState(agent({ ...attributed, agentStatus: "completed" }))).toBe("done");
+    expect(agentTaskState(agent({ ...attributed, agentStatus: "failed" }))).toBe("error");
+    expect(agentTaskState(agent({ ...attributed, agentStatus: "stopped" }))).toBe("stopped");
+  });
+
+  it("still infers done from a result and progress from a live turn", () => {
+    expect(agentTaskState(agent({ ...attributed, agentResultText: "ok" }))).toBe("done");
+    expect(agentTaskState(agent(attributed), true)).toBe("progress");
+    expect(agentTaskState(agent(attributed), false)).toBe("queued");
+  });
+
+  it("reads the subagent type from the input", () => {
+    expect(agentSubagentType(agent())).toBe("Explore");
+  });
+});
