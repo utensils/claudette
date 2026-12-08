@@ -197,13 +197,14 @@ The lead moves a task to Done only with your approval; see [Approvals](#approval
 
 ### Waking the lead
 
-The lead does not poll. Whenever a run finishes or starts or stops needing attention, the lead gets **one** short message the next time it is idle. Each line names the run, its role, the task, the outcome and the start of the report's summary, and the message ends by pointing the lead at `factory_status`. Everything that happened since the last message goes into one message.
+The lead does not poll. Whenever a run finishes or first needs attention, the lead gets **one** short message the next time it is idle. Each line names the run, its role, the task, the outcome and the start of the report's summary, and the message ends by pointing the lead at `factory_status`. Everything that happened since the last message goes into one message.
 
 - The message never interrupts the lead mid-turn or while it waits on you; it goes out when that turn ends. Background tasks the lead left running do not hold it back.
 - Each line is a single line, with long errors and titles cut short, and one message lists at most 20 items; the rest follow in the next message.
 - If the lead's session no longer exists, Claudette opens one owner action saying so and keeps the messages pending.
 - Pressing Stop in the lead's session holds its messages. The factory log records it, and the board's header says **Lead stopped by you; wakes held until you message the lead or resume**. The hold ends when you send the lead a message from the app, or with the `claudette` CLI in your own terminal, or when you resume the factory. A message through Claude Remote Control, a scheduled send, a monitor or an agent's shell does not end it, and a restart keeps it.
 - **Adding a task wakes the lead.** When you add a task to an active factory, from the board or with `claudette factory task add` in your own terminal, the lead gets a line `Owner added task <id> to the backlog: <title>` and takes one turn to look at it, which uses tokens like any other turn. Tasks you add close together arrive in one message, so they cost one turn, not one each. A task the lead creates itself does not wake it.
+- **A run that needs attention wakes the lead once.** The lead gets one line the first time a run waits on a question, plan or approval. A run that waits again later (a reviewer hitting one approval prompt after another, say) is not reported again, because you answer those prompts, not the lead. A run that stops needing attention does not wake the lead, and a prompt you answer before the lead was told never reaches it. The run's finish is still reported as usual.
 - **A silent run wakes the lead once.** When a run other than the lead's own goes silent (see [Stalled work](/claudette/features/factory-oversight/#stalled-work)), the lead gets a line for it, once for that stretch of silence.
 - A factory whose spend has reached its budget is not woken, apart from one last message; see [When the budget is reached](#when-the-budget-is-reached).
 - A paused, completed or archived factory holds its messages, including the line for a task you added meanwhile. They go out after you resume it.
@@ -283,7 +284,7 @@ If an agent's turn ends without a report, Claudette sends it one reminder in the
 
 - **Stop.** Pressing Stop in a worker's or reviewer's session records its run as stopped. Stopping the lead's session does not end the lead's run. A Stop pressed while Claudette is still sending a run's first message waits for that send (up to two minutes) and then stops the agent; meanwhile the Stop button shows a spinner. For the first three seconds of the spinner further presses are ignored; after that each press sends the stop again.
 - **Errors.** A turn that ends in an error records the run as failed.
-- **Questions and approvals.** A run whose agent is waiting on a question, plan or approval is marked as needing attention, and the lead is told. Answering it puts the run back to running.
+- **Questions and approvals.** A run whose agent is waiting on a question, plan or approval is marked as needing attention, and the lead is told the first time. Answering it puts the run back to running.
 - **Deadlines.** Each role has a time limit: 45 minutes for implement and fix runs and 20 minutes for reviews in the default recipe, and none for the lead. Claudette checks every 30 seconds. An overdue run is recorded as timed out and its agent is stopped.
 
 ### Stalled work
