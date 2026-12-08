@@ -1,11 +1,13 @@
 // Prevents additional console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_mcp_documents;
 mod agent_mcp_sink;
 mod app_info;
 mod boot_probation;
 mod claude_teammate_bridge;
 mod commands;
+mod document_events;
 mod ipc;
 mod mdns;
 mod missing_cli;
