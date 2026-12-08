@@ -2,6 +2,8 @@ import type { CompletedTurn, ToolActivity } from "../../stores/useAppStore";
 import type { SubagentTaskRun } from "../../hooks/useTaskTracker";
 import { agentTaskState, isAgentRunningState } from "../chat/agentActivityDisplay";
 import { isLiveSubagentStatus } from "../../hooks/mergeSubagentTaskRuns";
+import type { SubagentRow } from "../chat/subagentRowModel";
+import { agentActionText } from "../../utils/agentLatestAction";
 
 function isAgentActivity(activity: ToolActivity): boolean {
   return activity.toolName === "Agent" || activity.toolName === "Task";
@@ -70,4 +72,22 @@ export function agentPaneItemRunning(item: AgentPaneItem, live: boolean): boolea
     return isAgentRunningState(agentTaskState(item.activity, live));
   }
   return isLiveSubagentStatus(item.run?.agent?.status ?? item.run?.status);
+}
+
+/**
+ * The one line saying what an agent is doing. While it runs, the newest
+ * report wins: the run's summary (updated on every task event), then the
+ * CLI's progress text, then the latest tool call. Once it is done, the
+ * first line of its result.
+ */
+export function agentPaneAction(
+  row: SubagentRow | null,
+  run: SubagentTaskRun | null,
+  running: boolean,
+): string | null {
+  const summary = run?.agent?.summary || null;
+  if (!row) return summary;
+  const latest = row.latest ? agentActionText(row.latest) : null;
+  if (running) return summary ?? row.progressText ?? latest ?? row.resultLine;
+  return row.resultLine ?? summary ?? row.progressText ?? latest;
 }

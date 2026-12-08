@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { CompletedTurn, ToolActivity } from "../../stores/useAppStore";
 import type { SubagentTaskRun } from "../../hooks/useTaskTracker";
-import { agentPaneItemRunning, agentPaneItems, liveAgentGroup } from "./agentPaneModel";
+import type { SubagentRow } from "../chat/subagentRowModel";
+import { agentPaneAction, agentPaneItemRunning, agentPaneItems, liveAgentGroup } from "./agentPaneModel";
 
 function agent(toolUseId: string, overrides: Partial<ToolActivity> = {}): ToolActivity {
   return {
@@ -92,5 +93,33 @@ describe("agentPaneItemRunning", () => {
   it("reads a native run's status when there is no activity", () => {
     expect(agentPaneItemRunning({ key: "c", activity: null, run: run("c", { agent: { status: "running" } }) }, false)).toBe(true);
     expect(agentPaneItemRunning({ key: "c", activity: null, run: run("c", { agent: { status: "completed" } }) }, false)).toBe(false);
+  });
+});
+
+describe("agentPaneAction", () => {
+  const row = (overrides: Partial<SubagentRow>): SubagentRow => ({
+    progressText: null,
+    latest: null,
+    resultLine: null,
+    ...overrides,
+  }) as SubagentRow;
+  const withSummary = run("a", { agent: { status: "running", summary: "Reading environment.rs" } });
+
+  it("prefers the run's newest summary while running", () => {
+    expect(agentPaneAction(row({ progressText: "Reading mod.rs" }), withSummary, true)).toBe("Reading environment.rs");
+  });
+
+  it("falls back to progress text, then the latest tool call", () => {
+    expect(agentPaneAction(row({ progressText: "Reading mod.rs" }), null, true)).toBe("Reading mod.rs");
+    expect(agentPaneAction(row({ latest: { tool: "Read", target: "src/a.rs:4" } }), null, true)).toBe("Read · src/a.rs:4");
+  });
+
+  it("shows the result's first line once done", () => {
+    expect(agentPaneAction(row({ resultLine: "Found 3 tables" }), withSummary, false)).toBe("Found 3 tables");
+  });
+
+  it("uses the summary for a native run with no chat row", () => {
+    expect(agentPaneAction(null, withSummary, true)).toBe("Reading environment.rs");
+    expect(agentPaneAction(null, null, true)).toBeNull();
   });
 });

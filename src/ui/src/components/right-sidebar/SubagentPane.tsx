@@ -10,10 +10,10 @@ import { AgentRecencyLabel } from "../chat/SubagentRowParts";
 import { taskStateGlyph } from "../chat/TaskStateIcon";
 import { formatDurationMs } from "../chat/chatHelpers";
 import { formatTokens } from "../chat/formatTokens";
-import { agentActionText } from "../../utils/agentLatestAction";
 import { agentRecency } from "../../utils/agentSilence";
 import { subagentStatusState } from "./agentsPanelModel";
 import {
+  agentPaneAction,
   agentPaneItemRunning,
   agentPaneItems,
   liveAgentGroup,
@@ -149,9 +149,7 @@ function SubagentPaneItem({
   const model: SubagentModelInfo | null = row?.model
     ?? (run?.agent?.model ? { id: run.agent.model, source: "provider" } : null);
   const lastEventAt = row?.lastEventAt ?? run?.agent?.updatedAt ?? null;
-  const action = row
-    ? row.progressText ?? (row.latest ? agentActionText(row.latest) : null) ?? row.resultLine
-    : run?.agent?.summary ?? null;
+  const action = agentPaneAction(row, run, running);
 
   return (
     <li
@@ -188,7 +186,7 @@ function SubagentPaneItem({
         </span>
         {action && <span className={styles.action}>{action}</span>}
       </button>
-      {run?.agent && <SubagentDetails agent={run.agent} hideLastSeen hideSummary={action === run.agent.summary} />}
+      {run?.agent && <SubagentDetails agent={run.agent} hideLastSeen hideSummary />}
       {run && renderRunTasks(run)}
     </li>
   );
