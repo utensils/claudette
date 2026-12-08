@@ -534,6 +534,31 @@ pub enum StoryEntry {
         note: String,
         at: String,
     },
+    /// A member's ask routed to the lead (`permission_asks: lead`): raised,
+    /// decided by the lead, handed to the owner, or withdrawn.
+    MemberAsk {
+        event_id: i64,
+        ask_id: String,
+        run_id: String,
+        /// `question` or `command`.
+        ask_kind: String,
+        /// `raised`, `decided`, `escalated` or `withdrawn`.
+        phase: String,
+        /// The question or command asked about, one bounded line.
+        subject: String,
+        /// `decided`: `allow_once`, `refuse` or `answer`. `escalated`:
+        /// `ask_owner`, `timeout` or `lead_unavailable`.
+        #[serde(default)]
+        decision: Option<String>,
+        /// The lead's reason, when it gave one.
+        #[serde(default)]
+        reason: Option<String>,
+        /// `escalated`: `owner` when the owner was asked, `refused` when the
+        /// request was refused as before (a Claude reviewer's command).
+        #[serde(default)]
+        outcome: Option<String>,
+        at: String,
+    },
 }
 
 /// What happens to a task next.

@@ -678,6 +678,8 @@ fn pending_controls_for_session(
     let mut out: Vec<PendingAgentControl> = agent
         .pending_permissions
         .iter()
+        // An ask held for the factory lead is not the owner's to answer.
+        .filter(|(_, pending)| !pending.routed_to_lead)
         .map(|(tool_use_id, pending)| PendingAgentControl {
             child_owned: pending.child_owned,
             tool_use_id: tool_use_id.clone(),
@@ -1982,6 +1984,7 @@ mod tests {
             "toolu_ask".into(),
             crate::state::PendingPermission {
                 child_owned: false,
+                routed_to_lead: false,
                 request_id: "req-1".into(),
                 tool_name: "AskUserQuestion".into(),
                 original_input: json!({"questions": [{"question": "Proceed?"}]}),
@@ -1991,9 +1994,21 @@ mod tests {
             "toolu_plan".into(),
             crate::state::PendingPermission {
                 child_owned: false,
+                routed_to_lead: false,
                 request_id: "req-2".into(),
                 tool_name: "ExitPlanMode".into(),
                 original_input: json!({"plan": "Do it"}),
+            },
+        );
+        // Held for the factory lead (T31): not listed for the owner.
+        agent.pending_permissions.insert(
+            "toolu_held".into(),
+            crate::state::PendingPermission {
+                child_owned: false,
+                routed_to_lead: true,
+                request_id: "req-3".into(),
+                tool_name: "AskUserQuestion".into(),
+                original_input: json!({"questions": [{"question": "Which crate?"}]}),
             },
         );
 

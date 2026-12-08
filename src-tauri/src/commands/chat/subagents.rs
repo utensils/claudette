@@ -37,7 +37,8 @@ pub async fn get_pending_subagent_controls(
     let mut controls: Vec<_> = session
         .pending_permissions
         .iter()
-        .filter(|(_, pending)| pending.child_owned)
+        // An ask held for the factory lead is not the owner's to answer.
+        .filter(|(_, pending)| pending.child_owned && !pending.routed_to_lead)
         .map(|(id, pending)| PendingChildControl {
             tool_use_id: id.clone(),
             tool_name: pending.tool_name.clone(),

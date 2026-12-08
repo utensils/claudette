@@ -177,6 +177,17 @@ impl AgentSession {
         }
     }
 
+    /// The lead's ceiling this session's review gate was spawned with:
+    /// `Some` only for a Codex or Antigravity reviewer at `permission_asks:
+    /// lead`, whose gate defers instead of refusing under it.
+    pub fn lead_ask_ceiling(&self) -> Option<&crate::factory::member_asks::LeadAskCeiling> {
+        match self {
+            Self::CodexAppServer(session) => session.lead_ask_ceiling(),
+            Self::AntigravityAcp(session) => session.lead_ask_ceiling(),
+            Self::ClaudeCode(_) | Self::Acp(_) => None,
+        }
+    }
+
     pub async fn send_turn_with_uuid(
         &self,
         prompt: &str,

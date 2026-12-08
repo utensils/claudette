@@ -41,6 +41,10 @@ pub struct AntigravityAcpOptions {
     /// A factory reviewer (the `review` level): the host answers its
     /// permission requests itself ([`crate::agent::review_gate`]).
     pub review_session: bool,
+    /// A factory reviewer spawned at `permission_asks: lead`: the lead's
+    /// ceiling, which turns the review gate's refusals under it into
+    /// deferrals ([`crate::agent::review_gate`]).
+    pub lead_asks: Option<std::sync::Arc<crate::factory::member_asks::LeadAskCeiling>>,
     pub plan_mode: bool,
     pub reasoning_effort: Option<String>,
     pub resume_session_id: Option<String>,
@@ -62,6 +66,7 @@ impl Default for AntigravityAcpOptions {
             model: None,
             permission_level: AntigravityPermissionLevel::Readonly,
             review_session: false,
+            lead_asks: None,
             plan_mode: false,
             reasoning_effort: None,
             resume_session_id: None,
@@ -87,6 +92,7 @@ impl From<AntigravityAcpOptions> for AcpSessionOptions {
             model: opts.model,
             permission_level: opts.permission_level,
             review_session: opts.review_session,
+            lead_asks: opts.lead_asks,
             plan_mode: opts.plan_mode,
             reasoning_effort: opts.reasoning_effort,
             resume_session_id: opts.resume_session_id,
@@ -122,6 +128,11 @@ impl AntigravityAcpSession {
 
     pub fn pid(&self) -> u32 {
         self.0.pid()
+    }
+
+    /// See [`crate::agent::AgentSession::lead_ask_ceiling`].
+    pub fn lead_ask_ceiling(&self) -> Option<&crate::factory::member_asks::LeadAskCeiling> {
+        self.0.lead_ask_ceiling()
     }
 
     pub(super) fn child_control_replay(&self) -> super::ChildControlReplay {

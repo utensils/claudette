@@ -1158,6 +1158,7 @@ fn the_story_merges_decisions_runs_a_panel_round_and_owner_events_in_time_order(
             StoryEntry::ReviewRound { .. } => "review",
             StoryEntry::OwnerAction { .. } => "owner",
             StoryEntry::ChangeRequest { .. } => "changes",
+            StoryEntry::MemberAsk { .. } => "ask",
         })
         .collect();
     let pos = |k: &str| kinds.iter().position(|x| *x == k).unwrap();
@@ -1242,7 +1243,8 @@ fn the_story_merges_decisions_runs_a_panel_round_and_owner_events_in_time_order(
             | StoryEntry::Run { at, .. }
             | StoryEntry::ReviewRound { at, .. }
             | StoryEntry::OwnerAction { at, .. }
-            | StoryEntry::ChangeRequest { at, .. } => parse_time(at),
+            | StoryEntry::ChangeRequest { at, .. }
+            | StoryEntry::MemberAsk { at, .. } => parse_time(at),
         })
         .collect();
     assert!(ats.windows(2).all(|w| w[0] <= w[1]));

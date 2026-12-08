@@ -743,6 +743,7 @@ mod tests {
                     ..Default::default()
                 }],
                 guidance: "Prefer routine.".into(),
+                ..Recipe::default()
             },
             permissions: FactoryPermissions {
                 push_branches: true,
@@ -1158,6 +1159,7 @@ mod tests {
             recipe: Recipe {
                 roles: vec![],
                 guidance: "New guidance".into(),
+                ..Recipe::default()
             },
             permissions: FactoryPermissions {
                 push_branches: false,

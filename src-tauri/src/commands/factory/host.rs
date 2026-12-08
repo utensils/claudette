@@ -242,6 +242,9 @@ pub(crate) struct FactoryRuntime {
     /// session, the runs last seen silent, and the live sessions as of the
     /// last supervisor tick.
     pub stall: super::stall::StallMemory,
+    /// Members' asks pending on their lead (`member_asks`), in memory only:
+    /// after a restart nothing points at a lead.
+    pub member_asks: claudette::factory::member_asks::AskRegistry,
 }
 
 impl FactoryRuntime {
@@ -257,6 +260,16 @@ impl FactoryRuntime {
             membership: Default::default(),
             ticks: Default::default(),
             stall: Default::default(),
+            member_asks: Default::default(),
+        }
+    }
+
+    /// The stall inputs of a snapshot or a tick: the live sessions as of the
+    /// last tick, and the sessions waiting on their lead.
+    pub fn stall_inputs(&self, threshold: i64) -> claudette::factory::stall::StallInputs {
+        claudette::factory::stall::StallInputs {
+            waiting_on_lead: self.member_asks.waiting_sessions(),
+            ..self.stall.inputs(threshold)
         }
     }
 

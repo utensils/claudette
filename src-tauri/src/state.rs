@@ -69,6 +69,10 @@ pub enum AttentionKind {
 #[derive(Debug, Clone)]
 pub struct PendingPermission {
     pub child_owned: bool,
+    /// Held for the factory lead (`permission_asks: lead`): no owner card,
+    /// no owner attention, until the lead decides or it is handed to the
+    /// owner (`commands::factory::member_asks`).
+    pub routed_to_lead: bool,
     pub request_id: String,
     pub tool_name: String,
     /// Original tool input sent by the model — used verbatim as the base for
@@ -307,17 +311,21 @@ impl AgentSessionState {
 
     /// Answering one worker can leave another worker or the parent waiting.
     pub fn refresh_pending_attention(&mut self) {
-        let pending = &self.pending_permissions;
-        if pending.is_empty() {
+        // An ask held for the factory lead is not the owner's to answer.
+        let mut pending = self
+            .pending_permissions
+            .values()
+            .filter(|p| !p.routed_to_lead)
+            .peekable();
+        if pending.peek().is_none() {
             self.reset_attention();
         } else {
             self.needs_attention = true;
-            self.attention_kind =
-                Some(if pending.values().any(|p| p.tool_name == "ExitPlanMode") {
-                    AttentionKind::Plan
-                } else {
-                    AttentionKind::Ask
-                });
+            self.attention_kind = Some(if pending.any(|p| p.tool_name == "ExitPlanMode") {
+                AttentionKind::Plan
+            } else {
+                AttentionKind::Ask
+            });
         }
     }
 

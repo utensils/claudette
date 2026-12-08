@@ -654,6 +654,7 @@ fn validate_recipe_lists_the_issues() {
             ..Default::default()
         }],
         guidance: String::new(),
+        ..Recipe::default()
     });
     assert!(issues.contains(&RecipeIssue::NoLeadRole));
 }

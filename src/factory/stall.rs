@@ -6,11 +6,13 @@
 //!
 //! 1. `waiting_on_owner`: an open owner action is linked to the task (its
 //!    approval ask, or any other), or one of its runs is `needs_attention`.
-//! 2. `run_silent`: a `running` run has produced no output for at least the
+//! 2. `waiting_on_lead`: an unsettled run has an ask pending on the lead
+//!    (`StallInputs::waiting_on_lead`). Such a run is never silent.
+//! 3. `run_silent`: a `running` run has produced no output for at least the
 //!    silence threshold.
-//! 3. `no_run`: the task is in flight or in review and nothing is working
+//! 4. `no_run`: the task is in flight or in review and nothing is working
 //!    it (the old `stalled` rule), unless its review round is being merged.
-//! 4. `waiting_on_lease`: a ready backlog task needs a lease another run
+//! 5. `waiting_on_lease`: a ready backlog task needs a lease another run
 //!    holds.
 //!
 //! A paused or ended factory reports only `waiting_on_owner`: nothing else
@@ -55,6 +57,9 @@ pub struct StallInputs {
     pub background_sessions: HashSet<String>,
     /// Hot-file keys fold case (as `PlanRun::case_insensitive_paths`).
     pub case_insensitive_paths: bool,
+    /// Sessions with an ask pending on the lead (`member_asks`), with when
+    /// the oldest was raised. Their runs wait on the lead, not silent.
+    pub waiting_on_lead: HashMap<String, String>,
 }
 
 impl Default for StallInputs {
@@ -65,6 +70,7 @@ impl Default for StallInputs {
             busy_sessions: HashSet::new(),
             background_sessions: HashSet::new(),
             case_insensitive_paths: cfg!(any(target_os = "macos", windows)),
+            waiting_on_lead: HashMap::new(),
         }
     }
 }
@@ -168,11 +174,9 @@ pub fn silence(run: &FactoryRun, ctx: &StallContext<'_>) -> Option<i64> {
     if !ctx.moving() {
         return None;
     }
-    if run
-        .chat_session_id
-        .as_ref()
-        .is_some_and(|s| ctx.inputs.background_sessions.contains(s))
-    {
+    if run.chat_session_id.as_ref().is_some_and(|s| {
+        ctx.inputs.background_sessions.contains(s) || ctx.inputs.waiting_on_lead.contains_key(s)
+    }) {
         return None;
     }
     if run.role_kind == RoleKind::Lead
@@ -324,7 +328,25 @@ pub fn task_stall(f: &TaskFacts<'_>, ctx: &StallContext<'_>) -> Option<StallInfo
     if !ctx.moving() {
         return None;
     }
-    // 2. run_silent
+    // 2. waiting_on_lead
+    if let Some((run, since)) = f.runs.iter().rev().find_map(|r| {
+        let since = ctx
+            .inputs
+            .waiting_on_lead
+            .get(r.chat_session_id.as_ref()?)?;
+        is_unsettled(r).then_some((*r, since.as_str()))
+    }) {
+        let mut detail = run_detail(run, ctx);
+        detail.silent_seconds = None;
+        return Some(info(
+            StallCause::WaitingOnLead,
+            since,
+            detail,
+            vec![StallAction::OpenSession],
+            ctx,
+        ));
+    }
+    // 3. run_silent
     if let Some(run) = f
         .runs
         .iter()
@@ -333,7 +355,7 @@ pub fn task_stall(f: &TaskFacts<'_>, ctx: &StallContext<'_>) -> Option<StallInfo
     {
         return Some(silent_info(run, ctx, true));
     }
-    // 3. no_run
+    // 4. no_run
     let active = f.runs.iter().any(|r| is_unsettled(r));
     if matches!(task.stage, TaskStage::InFlight | TaskStage::InReview) && !active {
         if task.stage == TaskStage::InReview && f.review_in_progress {
@@ -375,7 +397,7 @@ pub fn task_stall(f: &TaskFacts<'_>, ctx: &StallContext<'_>) -> Option<StallInfo
         .unwrap_or(&task.updated_at);
         return Some(info(StallCause::NoRun, since, detail, actions, ctx));
     }
-    // 4. waiting_on_lease
+    // 5. waiting_on_lease
     if task.stage == TaskStage::Backlog
         && !f.unmet_deps
         && task.blocked_reason.is_none()

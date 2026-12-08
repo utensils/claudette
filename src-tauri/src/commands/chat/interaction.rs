@@ -111,6 +111,19 @@ pub async fn submit_agent_answer(
         (pending, ps)
     };
 
+    let response = build_answer_response(&pending, &answers, annotations)?;
+    ps.send_control_response(&pending.request_id, response)
+        .await
+}
+
+/// The reply that answers a pending question with `answers` (keyed by
+/// question text), in the harness's own shape. Also how the factory lead's
+/// `ask_decide answer` reaches the member (`commands::factory::member_asks`).
+pub(crate) fn build_answer_response(
+    pending: &PendingPermission,
+    answers: &std::collections::HashMap<String, String>,
+    annotations: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
     // Layer answers (and annotations, if any) onto the original input.
     let mut updated_input = pending.original_input.clone();
     if !updated_input.is_object() {
@@ -118,30 +131,30 @@ pub async fn submit_agent_answer(
     }
     if let Some(obj) = updated_input.as_object_mut() {
         let answers_value =
-            serde_json::to_value(&answers).map_err(|e| format!("Failed to encode answers: {e}"))?;
+            serde_json::to_value(answers).map_err(|e| format!("Failed to encode answers: {e}"))?;
         obj.insert("answers".to_string(), answers_value);
         if let Some(ann) = annotations {
             obj.insert("annotations".to_string(), ann);
         }
     }
 
-    let response = if is_antigravity_acp_control_input(&pending.original_input) {
-        build_antigravity_user_input_response_payload(&pending.original_input, &answers)?
-    } else if pending
-        .original_input
-        .get("codexMethod")
-        .and_then(serde_json::Value::as_str)
-        .is_some()
-    {
-        build_codex_user_input_response_payload(&pending.original_input, &answers)?
-    } else {
-        serde_json::json!({
-            "behavior": "allow",
-            "updatedInput": updated_input,
-        })
-    };
-    ps.send_control_response(&pending.request_id, response)
-        .await
+    Ok(
+        if is_antigravity_acp_control_input(&pending.original_input) {
+            build_antigravity_user_input_response_payload(&pending.original_input, answers)?
+        } else if pending
+            .original_input
+            .get("codexMethod")
+            .and_then(serde_json::Value::as_str)
+            .is_some()
+        {
+            build_codex_user_input_response_payload(&pending.original_input, answers)?
+        } else {
+            serde_json::json!({
+                "behavior": "allow",
+                "updatedInput": updated_input,
+            })
+        },
+    )
 }
 
 /// Resolve a pending control that originated from a Claudette MCP tool
@@ -354,11 +367,15 @@ pub async fn submit_agent_approval(
 pub(super) fn drain_parent_permissions(
     session: &mut AgentSessionState,
 ) -> Option<(Arc<AgentSession>, Vec<PendingPermission>)> {
-    let drained: Vec<_> = session
+    let drained: Vec<(String, PendingPermission)> = session
         .pending_permissions
         .extract_if(|_, p| !p.child_owned)
-        .map(|(_, p)| p)
         .collect();
+    // An ask held for the factory lead waits on nothing once drained.
+    crate::commands::factory::member_asks::note_drained(
+        drained.iter().map(|(id, p)| (id.as_str(), p)),
+    );
+    let drained: Vec<PendingPermission> = drained.into_iter().map(|(_, p)| p).collect();
     if drained.is_empty() {
         return None;
     }
@@ -378,6 +395,13 @@ pub(crate) fn drain_pending_permissions(
     if session.pending_permissions.is_empty() {
         return None;
     }
+    // An ask held for the factory lead waits on nothing once drained.
+    crate::commands::factory::member_asks::note_drained(
+        session
+            .pending_permissions
+            .iter()
+            .map(|(id, p)| (id.as_str(), p)),
+    );
     let Some(ps) = session.persistent_session.clone() else {
         session.pending_permissions.clear();
         return None;
@@ -399,13 +423,20 @@ pub(crate) async fn deny_drained_permissions(
     reason: &str,
 ) {
     for pending in drained {
-        let deny = build_attention_response(&pending, false, Some(reason.to_string()))
-            .unwrap_or_else(|_| {
-                serde_json::json!({
-                    "behavior": "deny",
-                    "message": reason,
-                })
-            });
+        // A Claude reviewer's command held for the factory lead is a tool
+        // call, not a plan: deny it plainly.
+        let held_command = pending.routed_to_lead && pending.tool_name == "Bash";
+        let built = if held_command {
+            Err(String::new())
+        } else {
+            build_attention_response(&pending, false, Some(reason.to_string()))
+        };
+        let deny = built.unwrap_or_else(|_| {
+            serde_json::json!({
+                "behavior": "deny",
+                "message": reason,
+            })
+        });
         if let Err(e) = ps.send_control_response(&pending.request_id, deny).await {
             tracing::warn!(
                 target: "claudette::chat",

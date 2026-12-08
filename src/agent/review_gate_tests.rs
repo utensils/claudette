@@ -597,7 +597,7 @@ async fn codex_intercepted(level: CodexPermissionLevel) -> (bool, usize, usize) 
     let (tx, mut rx) = broadcast::channel(8);
     let stdin = tokio::sync::Mutex::new(Vec::<u8>::new());
     let message = JsonRpcMessage::Request(command_approval("rm x"));
-    let handled = intercept_codex(level, wt(), &message, 1, Some(&stdin), &tx).await;
+    let handled = intercept_codex(level, wt(), None, &message, 1, Some(&stdin), &tx).await;
     let mut events = 0;
     while rx.try_recv().is_ok() {
         events += 1;
@@ -629,7 +629,7 @@ async fn acp_gate_answers_only_review_sessions() {
         let (tx, _rx) = broadcast::channel(8);
         let stdin = tokio::sync::Mutex::new(Vec::<u8>::new());
         let message = AcpRpcMessage::Request(acp_exec("rm -rf src"));
-        let handled = intercept_acp(review, wt(), &message, 1, Some(&stdin), &tx).await;
+        let handled = intercept_acp(review, wt(), None, &message, 1, Some(&stdin), &tx).await;
         assert_eq!(handled, review);
         assert_eq!(stdin.lock().await.is_empty(), !review);
     }

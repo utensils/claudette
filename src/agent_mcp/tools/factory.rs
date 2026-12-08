@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use crate::db::Database;
 use crate::factory::FactoryError;
 use crate::factory::approval;
+use crate::factory::member_asks;
 use crate::factory::runs;
 use crate::factory::state::{self, NewTask, TaskPatch};
 use crate::model::{
@@ -48,6 +49,8 @@ pub const DECISION_RECORD: &str = "decision_record";
 pub const OWNER_ACTION_ADD: &str = "owner_action_add";
 pub const LESSON_RECORD: &str = "lesson_record";
 pub const REPORT_SUBMIT: &str = "report_submit";
+/// The lead decides a member's ask (`crate::factory::member_asks`).
+pub const ASK_DECIDE: &str = "ask_decide";
 /// `report_submit` as Claude Code names it, for permission lists (D33).
 pub const REPORT_SUBMIT_CLAUDE_TOOL: &str = "mcp__claudette__report_submit";
 
@@ -66,6 +69,7 @@ pub const LEAD_TOOLS: &[&str] = &[
     DECISION_RECORD,
     OWNER_ACTION_ADD,
     LESSON_RECORD,
+    ASK_DECIDE,
 ];
 
 /// The tools a worker, reviewer or merge-review session may call.
@@ -344,6 +348,16 @@ struct ReportArgs {
     report: Value,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskDecideArgs {
+    ask_id: String,
+    decision: member_asks::Decision,
+    answer: Option<String>,
+    answers: Option<std::collections::BTreeMap<String, String>>,
+    reason: String,
+}
+
 fn parse<T: DeserializeOwned>(tool: &str, args: Value) -> ToolResult<T> {
     // A call with no arguments arrives as null.
     let args = if args.is_null() { json!({}) } else { args };
@@ -441,6 +455,16 @@ pub enum FactoryCall {
     LessonRecord {
         factory_id: String,
         text: String,
+    },
+    /// Decide a member's ask. The executor checks the ask is pending and
+    /// belongs to `factory_id` (the asks live in memory, not in the
+    /// database this check reads).
+    AskDecide {
+        factory_id: String,
+        ask_id: String,
+        decision: member_asks::Decision,
+        answer: Option<member_asks::AskAnswer>,
+        reason: String,
     },
     /// Settles the session's own run; the executor identifies the run by
     /// this session, never by an id from the agent.
@@ -629,6 +653,36 @@ pub fn authorize(
             FactoryCall::LessonRecord {
                 factory_id,
                 text: a.text,
+            }
+        }
+        ASK_DECIDE => {
+            let a: AskDecideArgs = parse(tool, args)?;
+            let answer = match (a.answer, a.answers) {
+                (Some(_), Some(_)) => {
+                    return Err(ToolError::invalid(
+                        "ask_decide: pass answer or answers, not both",
+                    ));
+                }
+                (Some(text), None) => Some(member_asks::AskAnswer::Text(text)),
+                (None, Some(map)) => Some(member_asks::AskAnswer::PerQuestion(map)),
+                (None, None) => None,
+            };
+            if a.reason.trim().is_empty() {
+                return Err(ToolError::invalid(
+                    "ask_decide: give a reason; the owner reads it in the task's story",
+                ));
+            }
+            if answer.is_some() != (a.decision == member_asks::Decision::Answer) {
+                return Err(ToolError::invalid(
+                    "ask_decide: answer (or answers) goes with decision \"answer\", and only with it",
+                ));
+            }
+            FactoryCall::AskDecide {
+                factory_id,
+                ask_id: a.ask_id,
+                decision: a.decision,
+                answer,
+                reason: a.reason,
             }
         }
         _ => unreachable!("every lead tool is matched above"),

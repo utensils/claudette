@@ -724,3 +724,37 @@ fn a_decision_may_name_a_task_of_the_callers_factory_only() {
         FactoryCall::DecisionRecord { task_id: None, .. }
     ));
 }
+
+// ----- ask_decide (T31) -----
+
+#[test]
+fn only_a_lead_may_call_ask_decide_and_its_arguments_must_fit() {
+    let fx = fx();
+    let args = json!({ "ask_id": "ask-1", "decision": "allow_once", "reason": "fine" });
+    for member in [WORKER, REVIEWER, SETTLED_WORKER, ORDINARY, LEAD_TAB] {
+        let err = authorize(&fx.db, member, ASK_DECIDE, args.clone()).unwrap_err();
+        assert_eq!(err.code, codes::NOT_A_FACTORY_LEAD, "{member}");
+    }
+    let call = authorize(&fx.db, LEAD_A, ASK_DECIDE, args).unwrap();
+    assert_eq!(
+        call,
+        FactoryCall::AskDecide {
+            factory_id: fx.a.id.clone(),
+            ask_id: "ask-1".into(),
+            decision: member_asks::Decision::AllowOnce,
+            answer: None,
+            reason: "fine".into(),
+        }
+    );
+    for bad in [
+        json!({ "ask_id": "a", "decision": "allow_once", "reason": " " }),
+        json!({ "ask_id": "a", "decision": "refuse", "answer": "x", "reason": "r" }),
+        json!({ "ask_id": "a", "decision": "answer", "reason": "r" }),
+        json!({ "ask_id": "a", "decision": "answer", "answer": "x", "answers": {}, "reason": "r" }),
+        json!({ "ask_id": "a", "decision": "allow_always", "reason": "r" }),
+        json!({ "ask_id": "a", "decision": "refuse", "reason": "r", "factory_id": "x" }),
+    ] {
+        let err = authorize(&fx.db, LEAD_A, ASK_DECIDE, bad.clone()).unwrap_err();
+        assert_eq!(err.code, "invalid", "{bad}");
+    }
+}

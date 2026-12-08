@@ -58,6 +58,7 @@ pub mod journal;
 pub mod lead;
 pub mod lead_hold;
 pub mod leases;
+pub mod member_asks;
 pub mod membership;
 pub mod orchestration;
 pub(crate) mod outcome;

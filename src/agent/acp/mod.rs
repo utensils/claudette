@@ -121,6 +121,10 @@ pub struct AcpSessionOptions {
     /// A factory reviewer (the `review` level): the host answers its
     /// permission requests itself ([`crate::agent::review_gate`]).
     pub review_session: bool,
+    /// A factory reviewer spawned at `permission_asks: lead`: the lead's
+    /// ceiling, which turns the review gate's refusals under it into
+    /// deferrals ([`crate::agent::review_gate`]).
+    pub lead_asks: Option<std::sync::Arc<crate::factory::member_asks::LeadAskCeiling>>,
     pub plan_mode: bool,
     pub reasoning_effort: Option<String>,
     pub resume_session_id: Option<String>,
@@ -147,6 +151,7 @@ impl Default for AcpSessionOptions {
             model: None,
             permission_level: AcpPermissionLevel::Readonly,
             review_session: false,
+            lead_asks: None,
             plan_mode: false,
             reasoning_effort: None,
             resume_session_id: None,
@@ -222,6 +227,7 @@ pub struct AcpSession {
     model: Option<String>,
     permission_level: AcpPermissionLevel,
     review_session: bool,
+    lead_asks: Option<Arc<crate::factory::member_asks::LeadAskCeiling>>,
     plan_mode: bool,
     reasoning_effort: Option<String>,
     resume_session_id: Option<String>,
@@ -356,6 +362,7 @@ impl AcpSession {
             model: options.model,
             permission_level: options.permission_level,
             review_session: options.review_session,
+            lead_asks: options.lead_asks,
             plan_mode: options.plan_mode,
             reasoning_effort: normalize_acp_reasoning_effort(options.reasoning_effort.as_deref()),
             resume_session_id: options.resume_session_id,
@@ -420,6 +427,7 @@ impl AcpSession {
             model: None,
             permission_level: AcpPermissionLevel::Readonly,
             review_session: false,
+            lead_asks: None,
             plan_mode: false,
             reasoning_effort: None,
             resume_session_id: None,
@@ -435,6 +443,11 @@ impl AcpSession {
 
     pub fn pid(&self) -> u32 {
         self.pid
+    }
+
+    /// See [`crate::agent::AgentSession::lead_ask_ceiling`].
+    pub fn lead_ask_ceiling(&self) -> Option<&crate::factory::member_asks::LeadAskCeiling> {
+        self.lead_asks.as_deref()
     }
 
     pub fn dialect(&self) -> AcpDialect {
@@ -1132,6 +1145,7 @@ impl AcpSession {
             dialect,
             review_session: self.review_session,
             worktree: self.working_dir.clone(),
+            lead_asks: self.lead_asks.clone(),
             agent_label,
             harness_name,
             event_tx: event_tx.clone(),

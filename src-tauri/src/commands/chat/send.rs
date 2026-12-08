@@ -134,6 +134,7 @@ fn queue_control_prompt(
         tool_use_id,
         PendingPermission {
             child_owned: false,
+            routed_to_lead: false,
             request_id,
             tool_name,
             original_input: input,
@@ -208,6 +209,9 @@ pub(super) async fn route_process_control_request(
         return false;
     };
 
+    // A factory member's ask may be held for its lead (T31). Read before
+    // the agents lock; `None` for every session in no factory.
+    let member = crate::commands::factory::member_asks::member_context(app, chat_session_id);
     let app_state = app.state::<AppState>();
     let mut agents = app_state.agents.write().await;
     if let Some(owner) = owner_pid
@@ -217,6 +221,26 @@ pub(super) async fn route_process_control_request(
             .is_none_or(|ps| ps.pid() != owner)
     {
         return false;
+    }
+    if let Some(session) = agents.get_mut(chat_session_id)
+        && let Some(held) = crate::commands::factory::member_asks::hold(
+            session,
+            member.as_ref(),
+            crate::commands::factory::member_asks::Request {
+                workspace_id,
+                chat_session_id,
+                request_id,
+                tool_name,
+                tool_use_id,
+                input,
+                child_owned: owner_pid.is_some(),
+                mcp: false,
+            },
+        )
+    {
+        drop(agents);
+        crate::commands::factory::member_asks::after_hold(app, held).await;
+        return true;
     }
     let mut permission_response = None;
     let kind = if let Some(session) = agents.get_mut(chat_session_id) {
@@ -250,55 +274,19 @@ pub(super) async fn route_process_control_request(
 
     if let Some(kind) = kind {
         crate::commands::factory::orchestrator::on_attention(app, chat_session_id);
-        let payload = serde_json::json!({
-            "workspace_id": workspace_id,
-            "chat_session_id": chat_session_id,
-            "tool_use_id": tool_use_id,
-            "child_owned": owner_pid.is_some(),
-            "tool_name": tool_name,
-            "input": input,
-        });
-        let _ = app.emit("agent-permission-prompt", &payload);
-
-        // Fire the system notification after the frontend has the data it
-        // needs to render the card. The task is detached, so it re-checks
-        // that the same request is still pending before notifying.
-        let app_for_notify = app.clone();
-        let ws_id_for_notify = workspace_id.to_string();
-        let session_id_for_notify = chat_session_id.to_string();
-        let tool_use_id_for_notify = tool_use_id.clone();
-        let request_id_for_notify = request_id.clone();
-        let tool_name_for_notify = tool_name.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(ATTENTION_NOTIFY_DELAY_MS)).await;
-
-            let app_state = app_for_notify.state::<AppState>();
-            let should_notify = {
-                let mut agents = app_state.agents.write().await;
-                let Some(session) = agents.get_mut(&session_id_for_notify) else {
-                    return;
-                };
-                if session.attention_notification_sent {
-                    false
-                } else {
-                    let still_pending = session
-                        .pending_permissions
-                        .get(&tool_use_id_for_notify)
-                        .is_some_and(|p| {
-                            p.request_id == request_id_for_notify
-                                && p.tool_name == tool_name_for_notify
-                        });
-                    if still_pending {
-                        session.attention_notification_sent = true;
-                    }
-                    still_pending
-                }
-            };
-
-            if should_notify {
-                crate::tray::notify_attention(&app_for_notify, &ws_id_for_notify, kind);
-            }
-        });
+        prompt_owner(
+            app,
+            OwnerPrompt {
+                workspace_id,
+                chat_session_id,
+                request_id,
+                tool_name,
+                tool_use_id,
+                input,
+                child_owned: owner_pid.is_some(),
+                kind,
+            },
+        );
     } else if let Some((ps, response)) = permission_response
         && let Err(e) = ps.send_control_response(request_id, response).await
     {
@@ -311,6 +299,76 @@ pub(super) async fn route_process_control_request(
     }
 
     true
+}
+
+/// A pending request the owner is to answer.
+pub(crate) struct OwnerPrompt<'a> {
+    pub workspace_id: &'a str,
+    pub chat_session_id: &'a str,
+    pub request_id: &'a str,
+    pub tool_name: &'a str,
+    pub tool_use_id: &'a str,
+    pub input: &'a serde_json::Value,
+    pub child_owned: bool,
+    pub kind: crate::state::AttentionKind,
+}
+
+/// Put a request already pending on the session in front of the owner:
+/// the card, and the delayed system notification. The request must already
+/// be in `pending_permissions`; the caller tells the factory first
+/// (`orchestrator::on_attention`).
+pub(crate) fn prompt_owner(app: &AppHandle, p: OwnerPrompt<'_>) {
+    let payload = serde_json::json!({
+        "workspace_id": p.workspace_id,
+        "chat_session_id": p.chat_session_id,
+        "tool_use_id": p.tool_use_id,
+        "child_owned": p.child_owned,
+        "tool_name": p.tool_name,
+        "input": p.input,
+    });
+    let _ = app.emit("agent-permission-prompt", &payload);
+
+    // Fire the system notification after the frontend has the data it
+    // needs to render the card. The task is detached, so it re-checks
+    // that the same request is still pending before notifying.
+    let app_for_notify = app.clone();
+    let ws_id_for_notify = p.workspace_id.to_string();
+    let session_id_for_notify = p.chat_session_id.to_string();
+    let tool_use_id_for_notify = p.tool_use_id.to_string();
+    let request_id_for_notify = p.request_id.to_string();
+    let tool_name_for_notify = p.tool_name.to_string();
+    let kind = p.kind;
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(ATTENTION_NOTIFY_DELAY_MS)).await;
+
+        let app_state = app_for_notify.state::<AppState>();
+        let should_notify = {
+            let mut agents = app_state.agents.write().await;
+            let Some(session) = agents.get_mut(&session_id_for_notify) else {
+                return;
+            };
+            if session.attention_notification_sent {
+                false
+            } else {
+                let still_pending = session
+                    .pending_permissions
+                    .get(&tool_use_id_for_notify)
+                    .is_some_and(|p| {
+                        p.request_id == request_id_for_notify
+                            && p.tool_name == tool_name_for_notify
+                            && !p.routed_to_lead
+                    });
+                if still_pending {
+                    session.attention_notification_sent = true;
+                }
+                still_pending
+            }
+        };
+
+        if should_notify {
+            crate::tray::notify_attention(&app_for_notify, &ws_id_for_notify, kind);
+        }
+    });
 }
 
 fn auth_failure_message_from_stderr(stderr_lines: &[String]) -> Option<String> {
@@ -1975,6 +2033,10 @@ pub async fn send_chat_message(
     let agent_identity = state.child_auth.identity_for(&chat_session_id);
     let resolved_env_for_persistent = resolved_env.clone();
     let codex_permission_level_for_persistent = codex_permission_level;
+    // A Codex or Antigravity reviewer at `permission_asks: lead` defers to
+    // the lead what its gate would refuse under the lead's ceiling (T31).
+    let lead_asks_for_persistent =
+        crate::commands::factory::member_asks::spawn_ceiling(&db, &factory_session, level);
     // Pre-cloned for the Codex rate-limit subscriber task spawned
     // inside the persistent-session closure. The closure may be
     // invoked more than once (initial try + resume fallback), so we
@@ -1991,6 +2053,7 @@ pub async fn send_chat_message(
         let identity = agent_identity.clone();
         let resolved = resolved_env_for_persistent.clone();
         let app_handle_for_this_call = app_for_persistent.clone();
+        let lead_asks = lead_asks_for_persistent.clone();
         async move {
             // Note: do NOT route the error through `crate::missing_cli::handle_err`
             // here. The caller's resume-fallback arm needs to inspect the raw
@@ -2038,6 +2101,7 @@ pub async fn send_chat_message(
                             resolved_env: Some(resolved.clone()),
                             agent_identity: Some(identity.clone()),
                             probe_mode: false,
+                            lead_asks: lead_asks.clone(),
                         },
                     )
                     .await?;
@@ -2126,6 +2190,7 @@ pub async fn send_chat_message(
                             resolved_env: Some(resolved.clone()),
                             agent_identity: Some(identity.clone()),
                             probe_mode: false,
+                            lead_asks: lead_asks.clone(),
                         },
                     )
                     .await?;
@@ -2158,8 +2223,10 @@ pub async fn send_chat_message(
                             model: settings.model.clone(),
                             permission_level,
                             // T27 covers Antigravity only; a generic ACP
-                            // reviewer still asks the owner.
+                            // reviewer still asks the owner, so its gate
+                            // never defers to the lead (T31).
                             review_session: false,
+                            lead_asks: None,
                             plan_mode: settings.plan_mode,
                             reasoning_effort: settings.effort.clone(),
                             resume_session_id: is_resume.then(|| sid.clone()),

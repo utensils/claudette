@@ -250,6 +250,10 @@ pub enum StallCause {
     /// An owner action (approval or a question) is open on it, or a run on
     /// it waits on a person.
     WaitingOnOwner,
+    /// A run on it waits on the lead's decision of one of its asks
+    /// (`permission_asks: lead`). Not silent and not nudged; the run's
+    /// deadline still applies.
+    WaitingOnLead,
 }
 
 /// What can be done about a stall. The first in a list is the suggestion.

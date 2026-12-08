@@ -76,6 +76,10 @@ pub struct CodexAppServerOptions {
     /// subprocesses nor have their global model catalog overridden by an
     /// unrelated repo's `.codex/config.toml`.
     pub probe_mode: bool,
+    /// A factory reviewer spawned at `permission_asks: lead`: the lead's
+    /// ceiling, which turns the review gate's refusals under it into
+    /// deferrals ([`crate::agent::review_gate`]).
+    pub lead_asks: Option<std::sync::Arc<crate::factory::member_asks::LeadAskCeiling>>,
 }
 
 impl Default for CodexAppServerOptions {
@@ -94,6 +98,7 @@ impl Default for CodexAppServerOptions {
             resolved_env: None,
             agent_identity: None,
             probe_mode: false,
+            lead_asks: None,
         }
     }
 }
@@ -124,6 +129,7 @@ pub struct CodexAppServerSession {
     working_dir: PathBuf,
     model: Option<String>,
     permission_level: CodexPermissionLevel,
+    lead_asks: Option<Arc<crate::factory::member_asks::LeadAskCeiling>>,
     plan_mode: bool,
     fast_mode: bool,
     reasoning_effort: Option<String>,
@@ -223,6 +229,7 @@ impl CodexAppServerSession {
             working_dir: working_dir.to_path_buf(),
             model: options.model,
             permission_level: options.permission_level,
+            lead_asks: options.lead_asks,
             plan_mode: options.plan_mode,
             fast_mode: options.fast_mode,
             reasoning_effort: normalize_codex_reasoning_effort(options.reasoning_effort.as_deref()),
@@ -302,6 +309,7 @@ impl CodexAppServerSession {
             working_dir: PathBuf::from("/tmp"),
             model: None,
             permission_level: CodexPermissionLevel::Readonly,
+            lead_asks: None,
             plan_mode: false,
             fast_mode: false,
             reasoning_effort: None,
@@ -319,6 +327,21 @@ impl CodexAppServerSession {
 
     pub fn pid(&self) -> u32 {
         self.pid
+    }
+
+    /// [`Self::new_for_test`] with its review gate armed with `ceiling`.
+    #[doc(hidden)]
+    pub fn with_lead_asks_for_test(
+        mut self,
+        ceiling: crate::factory::member_asks::LeadAskCeiling,
+    ) -> Self {
+        self.lead_asks = Some(Arc::new(ceiling));
+        self
+    }
+
+    /// See [`crate::agent::AgentSession::lead_ask_ceiling`].
+    pub fn lead_ask_ceiling(&self) -> Option<&crate::factory::member_asks::LeadAskCeiling> {
+        self.lead_asks.as_deref()
     }
 
     pub(super) fn child_control_replay(&self) -> super::ChildControlReplay {
@@ -785,6 +808,7 @@ impl CodexAppServerSession {
             pid,
             level: self.permission_level,
             worktree: self.working_dir.clone(),
+            lead_asks: self.lead_asks.clone(),
             event_tx: event_tx.clone(),
             rate_limits_tx,
             pending: pending.clone(),

@@ -21,7 +21,14 @@
 //!
 //! Questions (Codex `item/tool/requestUserInput`, ACP `interaction_*`
 //! permission requests and `elicitation/create` forms) are not approvals and
-//! still go to the owner.
+//! keep their normal route.
+//!
+//! A reviewer spawned at the recipe's `permission_asks: lead` carries the
+//! lead's ceiling ([`crate::factory::member_asks::LeadAskCeiling`]). Its
+//! gate has a third outcome: a command it would refuse that is under the
+//! ceiling is deferred (left to the normal route, where
+//! `crate::factory::member_asks` holds it for the lead) instead of refused.
+//! A command over the ceiling is refused here as before.
 
 use std::path::Path;
 
@@ -38,6 +45,7 @@ use super::acp::{
 use super::codex_app_server::{
     CodexPermissionLevel, JsonRpcMessage, JsonRpcRequest, write_jsonrpc_message,
 };
+use crate::factory::member_asks::{self, LeadAskCeiling};
 
 /// The host's answer to one approval request of a review session.
 #[derive(Debug, Clone, PartialEq)]
@@ -268,7 +276,7 @@ const WRAPPER_SHELLS: &[&str] = &[
 /// command that is not wrapped is returned as it is. The inner command still
 /// has to pass the review read rule, which refuses pipes, `;`, `&&`,
 /// redirects, substitutions and nested shells.
-fn unwrap_shell(command: &str) -> Option<&str> {
+pub(crate) fn unwrap_shell(command: &str) -> Option<&str> {
     let command = command.trim();
     let Some((shell, rest)) = command.split_once(' ') else {
         return Some(command);
@@ -572,7 +580,7 @@ fn acp_review_mcp_tool(label: &str) -> Option<String> {
 /// shaped directory committed in the tree could carry its own git config
 /// (`diff.external`), and the read rule already refuses `-C`/`--git-dir`.
 /// A relative cwd is refused: it would resolve against the host's cwd.
-fn cwd_is_worktree(cwd: Option<&str>, worktree: &Path) -> bool {
+pub(crate) fn cwd_is_worktree(cwd: Option<&str>, worktree: &Path) -> bool {
     let Some(cwd) = cwd.map(str::trim).filter(|c| !c.is_empty()) else {
         return true;
     };
@@ -628,13 +636,27 @@ async fn deliver<W, R>(
     }
 }
 
+/// Log that a refusal was deferred to the lead instead.
+fn log_deferred<R>(harness: &'static str, pid: u32, answer: &ReviewAnswer<R>) {
+    tracing::info!(
+        target: "claudette::agent",
+        harness,
+        pid,
+        subject = %answer.short_subject(),
+        raw = %answer.short_raw(),
+        "review gate deferred a request to the factory lead"
+    );
+}
+
 /// Answer `message` when it is an approval request of a Codex review session
 /// (`level` is [`CodexPermissionLevel::Review`]). Returns `true` when it was
 /// answered; `false` leaves it to the normal route. Other levels are never
-/// touched.
+/// touched. With `lead_asks`, a refusal whose command is under the lead's
+/// ceiling is deferred (`false`) instead.
 pub(crate) async fn intercept_codex<W: AsyncWrite + Unpin>(
     level: CodexPermissionLevel,
     worktree: &Path,
+    lead_asks: Option<&LeadAskCeiling>,
     message: &JsonRpcMessage,
     pid: u32,
     stdin: Option<&tokio::sync::Mutex<W>>,
@@ -649,6 +671,19 @@ pub(crate) async fn intercept_codex<W: AsyncWrite + Unpin>(
     let Some(answer) = codex_review_answer(request, worktree) else {
         return false;
     };
+    if !answer.allowed
+        && lead_asks.is_some_and(|ceiling| {
+            member_asks::codex_request_deferrable(
+                ceiling,
+                &request.method,
+                request.params.as_ref().unwrap_or(&Value::Null),
+                worktree,
+            )
+        })
+    {
+        log_deferred("codex", pid, &answer);
+        return false;
+    }
     deliver("codex", pid, &answer, stdin, event_tx).await;
     true
 }
@@ -656,9 +691,11 @@ pub(crate) async fn intercept_codex<W: AsyncWrite + Unpin>(
 /// Answer `message` when it is a permission request of an ACP review session
 /// (`review_session`). Returns `true` when it was answered; `false` leaves it
 /// to the normal route.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn intercept_acp<W: AsyncWrite + Unpin>(
     review_session: bool,
     worktree: &Path,
+    lead_asks: Option<&LeadAskCeiling>,
     message: &AcpRpcMessage,
     pid: u32,
     stdin: Option<&tokio::sync::Mutex<W>>,
@@ -673,6 +710,16 @@ pub(crate) async fn intercept_acp<W: AsyncWrite + Unpin>(
     let Some(answer) = acp_review_answer(request, worktree) else {
         return false;
     };
+    if !answer.allowed
+        && lead_asks.is_some_and(|ceiling| {
+            request.params.as_ref().is_some_and(|params| {
+                member_asks::acp_request_deferrable(ceiling, params, worktree)
+            })
+        })
+    {
+        log_deferred("acp", pid, &answer);
+        return false;
+    }
     deliver("acp", pid, &answer, stdin, event_tx).await;
     true
 }

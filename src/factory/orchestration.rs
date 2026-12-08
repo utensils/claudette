@@ -324,6 +324,17 @@ pub fn reminder_prompt(kind: RoleKind) -> String {
 /// transition happened writes the note, so racing callers write one.
 /// Returns the run if this call changed it.
 pub fn set_attention(db: &Database, run_id: &str, needs: bool) -> Result<Option<FactoryRun>> {
+    set_attention_about(db, run_id, needs, None)
+}
+
+/// [`set_attention`], naming what the run asks in the needs note's
+/// `question` (the needs-you summary reads it).
+pub fn set_attention_about(
+    db: &Database,
+    run_id: &str,
+    needs: bool,
+    question: Option<&str>,
+) -> Result<Option<FactoryRun>> {
     let changed = if needs {
         runs::mark_needs_attention(db, run_id)
     } else {
@@ -339,13 +350,17 @@ pub fn set_attention(db: &Database, run_id: &str, needs: bool) -> Result<Option<
     } else {
         (RUN_ATTENTION_CLEARED, "Run no longer needs attention")
     };
+    let mut data = serde_json::json!({ "event": key, "run_id": run.id });
+    if let Some(question) = question.filter(|_| needs) {
+        data["question"] = question.into();
+    }
     db.insert_factory_event(
         &run.factory_id,
         run.task_id.as_deref(),
         Some(&run.id),
         FactoryEventKind::Note,
         body,
-        Some(&serde_json::json!({ "event": key, "run_id": run.id })),
+        Some(&data),
     )?;
     Ok(Some(run))
 }
@@ -394,6 +409,7 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
             super::review_merge::REVIEW_GROUP_RESOLVED,
             super::stall::RUN_SILENT,
             super::review_rounds::REVIEW_ROUND_RESOLVED,
+            super::member_asks::MEMBER_ASK_RAISED,
         ],
         WAKE_BATCH_LIMIT,
     )?;
@@ -508,6 +524,9 @@ fn wake_item(
     }
     if note_key(event) == Some(super::review_rounds::REVIEW_ROUND_RESOLVED) {
         return super::review_rounds::resolve::wake_item(db, event);
+    }
+    if note_key(event) == Some(super::member_asks::MEMBER_ASK_RAISED) {
+        return super::member_asks::wake_item(db, event);
     }
     let Some(run_id) = event.run_id.as_deref() else {
         return Ok(None);

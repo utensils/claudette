@@ -182,6 +182,13 @@ pub enum RecipeIssue {
         reviewer: Option<usize>,
         name: String,
     },
+    /// An entry of `lead_allowable_commands` (0-based `index`) is over the
+    /// hard ceiling (`member_asks::ceiling_shape`); `why` says how.
+    LeadCommandOverCeiling {
+        index: usize,
+        command: String,
+        why: String,
+    },
 }
 
 impl RecipeIssue {
@@ -301,6 +308,15 @@ impl fmt::Display for RecipeIssue {
                 f,
                 "nothing in the text describes a review: name the reviewers (for example Codex or \
                  Claude), how many rounds to run, and what to do after"
+            ),
+            Self::LeadCommandOverCeiling {
+                index,
+                command,
+                why,
+            } => write!(
+                f,
+                "lead-allowable command {} ({command:?}) cannot be allowed by the lead: {why}",
+                index + 1
             ),
             Self::CommandPromptNotNative {
                 role,
@@ -605,6 +621,7 @@ pub fn default_recipe() -> Recipe {
         guidance: "Pick the implement role by risk, decided from what the change does. Review \
                    every change once, then send blocking findings back as one fix round."
             .into(),
+        ..Recipe::default()
     }
 }
 
@@ -673,6 +690,13 @@ pub fn validate_recipe(recipe: &Recipe) -> Vec<RecipeIssue> {
             issues.push(RecipeIssue::ZeroTimeout { role: id() });
         }
         crate::factory::review_loop::validate_role(role, &mut issues);
+    }
+    for (index, command, why) in crate::factory::member_asks::recipe_ceiling_issues(recipe) {
+        issues.push(RecipeIssue::LeadCommandOverCeiling {
+            index,
+            command,
+            why: why.to_string(),
+        });
     }
 
     issues
@@ -1164,6 +1188,7 @@ mod tests {
         Recipe {
             roles: vec![role("lead", RoleKind::Lead)],
             guidance: String::new(),
+            ..Recipe::default()
         }
     }
 
@@ -1294,6 +1319,7 @@ mod tests {
         let recipe = Recipe {
             roles: vec![role("impl", RoleKind::Implement)],
             guidance: String::new(),
+            ..Recipe::default()
         };
         assert_eq!(validate_recipe(&recipe), vec![RecipeIssue::NoLeadRole]);
     }
@@ -1886,6 +1912,7 @@ mod tests {
                 ..role("lead", RoleKind::Lead)
             }],
             guidance: String::new(),
+            ..Recipe::default()
         };
         let resolved = resolve_role(&recipe, "lead").unwrap();
         let text = render_prompt(&resolved, &vars(), &skills(&[]))
@@ -2079,6 +2106,7 @@ mod tests {
                 ..role("lead", RoleKind::Lead)
             }],
             guidance: String::new(),
+            ..Recipe::default()
         };
         // One issue per problem: a lead never also gets `UnknownPermission`.
         for bad in ["standard", "readonly", "review", "bypassPermissions"] {

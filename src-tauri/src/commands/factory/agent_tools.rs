@@ -74,7 +74,11 @@ pub(crate) async fn call(
     let orchestrator = OrchestratorHost::for_app(app);
     let state = app.state::<AppState>();
     let manager = manage::TauriHost { app, state: &state };
-    let result = dispatch(&orchestrator, &manager, chat_session_id, name, arguments).await;
+    let result = if name == tools::ASK_DECIDE {
+        ask_decide(app, &manager, chat_session_id, arguments).await
+    } else {
+        dispatch(&orchestrator, &manager, chat_session_id, name, arguments).await
+    };
     match result {
         Ok(data) => BridgeResponse::data(name.to_string(), data),
         Err(e) => {
@@ -104,6 +108,34 @@ pub(crate) async fn dispatch<M: ManageHost>(
         tools::authorize(&db, chat_session_id, name, arguments)?
     };
     execute(orchestrator, manager, call).await
+}
+
+/// `ask_decide`: authorized like every tool, then decided against the asks
+/// pending in memory (`member_asks::decide`), which needs the running app.
+async fn ask_decide<M: ManageHost>(
+    app: &AppHandle,
+    manager: &M,
+    chat_session_id: &str,
+    arguments: Value,
+) -> Result<Value, ToolError> {
+    let call = {
+        let db = Database::open(manager.db_path())?;
+        tools::authorize(&db, chat_session_id, tools::ASK_DECIDE, arguments)?
+    };
+    let FactoryCall::AskDecide {
+        factory_id,
+        ask_id,
+        decision,
+        answer,
+        reason,
+    } = call
+    else {
+        return Err(ToolError::new(
+            "internal",
+            "ask_decide authorized as another tool",
+        ));
+    };
+    super::member_asks::decide(app, &factory_id, &ask_id, decision, answer, &reason).await
 }
 
 fn command(e: CommandError) -> ToolError {
@@ -305,6 +337,12 @@ async fn execute<M: ManageHost>(
                 lead_ops::record_lesson_with(manager, &factory_id, &text).map_err(command)?;
             Ok(json!({ "event_id": event.id }))
         }
+        // Decided against the asks in memory, which only the running app
+        // holds (`call` routes it to `ask_decide`).
+        FactoryCall::AskDecide { .. } => Err(ToolError::new(
+            "internal",
+            "ask_decide needs the running app",
+        )),
         FactoryCall::ReportSubmit {
             chat_session_id,
             report,

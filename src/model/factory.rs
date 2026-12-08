@@ -257,6 +257,39 @@ impl Default for RecipeRole {
 pub struct Recipe {
     pub roles: Vec<RecipeRole>,
     pub guidance: String,
+    /// Who decides a member's questions and a reviewer's refused commands
+    /// (`crate::factory::member_asks`). Left out when `owner`, so recipes
+    /// without it serialize as they always did.
+    #[serde(skip_serializing_if = "PermissionAsks::is_owner")]
+    pub permission_asks: PermissionAsks,
+    /// With `permission_asks: lead`: the exact commands, beyond
+    /// `git diff --check`, a reviewer may ask the lead to run once (for
+    /// example the project's test and lint commands). Owner-written; each
+    /// must pass the hard ceiling (`member_asks::ceiling_shape`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lead_allowable_commands: Vec<String>,
+}
+
+/// Who decides a factory member's permission asks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionAsks {
+    /// Members' questions, and reviewer commands under the hard ceiling, go
+    /// to the factory's lead first.
+    Lead,
+    /// Every ask goes to the owner, as before this setting existed. Also
+    /// what a value this version does not know reads as, so a newer
+    /// recipe never fails to load and never widens who decides. (Last:
+    /// serde's catch-all variant must be.)
+    #[default]
+    #[serde(other)]
+    Owner,
+}
+
+impl PermissionAsks {
+    pub fn is_owner(&self) -> bool {
+        *self == Self::Owner
+    }
 }
 
 /// A row of `factories`.

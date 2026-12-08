@@ -8,6 +8,7 @@ pub mod insights;
 pub mod ipc;
 pub mod lead_ops;
 pub mod manage;
+pub(crate) mod member_asks;
 pub mod orchestrator;
 pub mod proposals;
 pub mod recipes;

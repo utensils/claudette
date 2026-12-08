@@ -42,6 +42,7 @@ pub(crate) fn recipe() -> Recipe {
         })
         .collect(),
         guidance: String::new(),
+        ..Recipe::default()
     }
 }
 

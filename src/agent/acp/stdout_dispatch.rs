@@ -18,6 +18,7 @@ pub(super) struct StdoutDispatch {
     pub(super) dialect: AcpDialect,
     pub(super) review_session: bool,
     pub(super) worktree: PathBuf,
+    pub(super) lead_asks: Option<Arc<crate::factory::member_asks::LeadAskCeiling>>,
     pub(super) agent_label: String,
     pub(super) harness_name: String,
     pub(super) event_tx: broadcast::Sender<AgentEvent>,
@@ -39,6 +40,7 @@ impl StdoutDispatch {
         if review_gate::intercept_acp(
             self.review_session,
             &self.worktree,
+            self.lead_asks.as_deref(),
             &message,
             self.pid,
             self.stdin.as_deref(),
@@ -91,11 +93,22 @@ mod tests {
     use crate::agent::{ControlRequestInner, StreamEvent};
 
     async fn events_for(review_session: bool) -> Vec<AgentEvent> {
+        events_with(review_session, None, "rm -rf src").await
+    }
+
+    /// The events one execute request for `command` produces, in a gate
+    /// armed with `lead_asks`.
+    async fn events_with(
+        review_session: bool,
+        lead_asks: Option<crate::factory::member_asks::LeadAskCeiling>,
+        command: &str,
+    ) -> Vec<AgentEvent> {
         let mut dispatch = StdoutDispatch {
             pid: 1,
             dialect: AcpDialect::Antigravity,
             review_session,
             worktree: std::env::temp_dir(),
+            lead_asks: lead_asks.map(Arc::new),
             agent_label: "Antigravity".to_string(),
             harness_name: "antigravity".to_string(),
             event_tx: broadcast::channel(16).0,
@@ -116,8 +129,8 @@ mod tests {
                 params: Some(json!({
                     "sessionId": "s1",
                     "toolCall": {
-                        "toolCallId": "call_1", "kind": "execute", "title": "rm -rf src",
-                        "rawInput": { "CommandLine": "rm -rf src" }
+                        "toolCallId": "call_1", "kind": "execute", "title": command,
+                        "rawInput": { "CommandLine": command }
                     },
                     "options": [
                         { "optionId": "allow_1", "name": "Allow", "kind": "allow_once" },
@@ -166,5 +179,30 @@ mod tests {
             "a non-review request did not reach the owner"
         );
         assert!(!gate_noticed(&events));
+    }
+
+    #[tokio::test]
+    async fn an_armed_gate_defers_only_an_allowable_command_and_refuses_the_rest() {
+        use crate::factory::member_asks::LeadAskCeiling;
+        let armed = || Some(LeadAskCeiling::from_commands(["cargo test"]));
+
+        // Deferred to the control-request hook, where the app holds it.
+        let events = events_with(true, armed(), "cargo test").await;
+        assert!(asks_owner(&events), "an allowable command was not deferred");
+        assert!(
+            !gate_noticed(&events),
+            "the gate answered a deferred command"
+        );
+
+        // Refused by the gate as before.
+        for (lead_asks, command) in [(armed(), "rm -rf src"), (None, "cargo test")] {
+            let label = format!("{command}, armed={}", lead_asks.is_some());
+            let events = events_with(true, lead_asks, command).await;
+            assert!(!asks_owner(&events), "{label} reached the hook");
+            assert!(
+                gate_noticed(&events),
+                "{label} was not answered by the gate"
+            );
+        }
     }
 }

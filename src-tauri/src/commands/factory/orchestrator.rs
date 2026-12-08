@@ -1224,17 +1224,33 @@ async fn remind(host: &Host, run: &FactoryRun, chat_session_id: &str) -> OrchRes
 /// The chat stream saw a question, plan or approval prompt in a session.
 /// Spawned; never blocks the stream.
 pub(crate) fn on_attention(app: &AppHandle, chat_session_id: &str) {
+    on_attention_about(app, chat_session_id, None);
+}
+
+/// [`on_attention`], naming what the run asks (`question`) in its needs
+/// note, for the needs-you summary.
+pub(crate) fn on_attention_about(app: &AppHandle, chat_session_id: &str, question: Option<String>) {
     if !is_member(super::host::app_runtime(), chat_session_id) {
         return;
     }
     let host = TauriHost::for_app(app);
     let session = chat_session_id.to_string();
     tauri::async_runtime::spawn(async move {
-        on_attention_with(&host, &session).await;
+        on_attention_about_with(&host, &session, question.as_deref()).await;
     });
 }
 
+/// [`on_attention_about_with`] with no question: the tests' entry.
+#[cfg(test)]
 pub(crate) async fn on_attention_with(host: &Host, chat_session_id: &str) {
+    on_attention_about_with(host, chat_session_id, None).await;
+}
+
+pub(crate) async fn on_attention_about_with(
+    host: &Host,
+    chat_session_id: &str,
+    question: Option<&str>,
+) {
     if !is_member(host.runtime(), chat_session_id) {
         return;
     }
@@ -1246,7 +1262,7 @@ pub(crate) async fn on_attention_with(host: &Host, chat_session_id: &str) {
         if run.role_kind == RoleKind::Lead || run.status != RunStatus::Running {
             return Ok(());
         }
-        if orch::set_attention(&db, &run.id, true)?.is_some() {
+        if orch::set_attention_about(&db, &run.id, true, question)?.is_some() {
             drop(db);
             host.emit_factory_updated(&run.factory_id);
             wake::enqueue_with(host, &run.factory_id);

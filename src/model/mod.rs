@@ -35,9 +35,10 @@ pub use chat_session::{AttentionKind, ChatSession, SessionStatus, validate_sessi
 pub use checkpoint::{CheckpointFile, CompletedTurnData, ConversationCheckpoint, TurnToolActivity};
 pub use factory::{
     BlockingFinding, Factory, FactoryEvent, FactoryEventKind, FactoryLease, FactoryPermissions,
-    FactoryRun, FactoryStatus, FactoryTask, LeaseKind, ParseFactoryEnumError, PromptSource, Recipe,
-    RecipeAgent, RecipeMerge, RecipeRole, ReportCheck, ReviewVerdict, ReviewerReport, RiskChecked,
-    RoleKind, RunStatus, TaskRisk, TaskStage, WorkerReport, WorkerReportStatus,
+    FactoryRun, FactoryStatus, FactoryTask, LeaseKind, ParseFactoryEnumError, PermissionAsks,
+    PromptSource, Recipe, RecipeAgent, RecipeMerge, RecipeRole, ReportCheck, ReviewVerdict,
+    ReviewerReport, RiskChecked, RoleKind, RunStatus, TaskRisk, TaskStage, WorkerReport,
+    WorkerReportStatus,
 };
 pub use factory_status::ReviewLoopState;
 pub use factory_status::{

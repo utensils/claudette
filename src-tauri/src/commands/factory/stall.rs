@@ -165,9 +165,7 @@ impl StallMemory {
 /// a paired client and the lead's `factory_status` all read the snapshot
 /// through `manage::get_factory_status_in`).
 pub(crate) fn status_inputs(db: &Database) -> Result<StallInputs, FactoryError> {
-    Ok(super::host::app_runtime()
-        .stall
-        .inputs(stall::silence_threshold(db)?))
+    Ok(super::host::app_runtime().stall_inputs(stall::silence_threshold(db)?))
 }
 
 /// Write each session's unflushed activity to its unsettled run, and
@@ -218,7 +216,7 @@ pub(crate) async fn watch_silence(host: &Host, now: DateTime<Utc>) -> OrchResult
     let mut unsettled_sessions = HashSet::new();
     {
         let db = open(host)?;
-        let inputs = memory.inputs(stall::silence_threshold(&db)?);
+        let inputs = host.runtime().stall_inputs(stall::silence_threshold(&db)?);
         for factory in db_ok(db.list_factories())? {
             // Only an open factory has unsettled runs.
             if !matches!(
@@ -310,7 +308,7 @@ pub(crate) async fn nudge_run_with(host: &Host, run_id: &str) -> OrchResult<Nudg
     let now = memory.now();
     let run = {
         let db = open(host)?;
-        let inputs = memory.inputs(stall::silence_threshold(&db)?);
+        let inputs = host.runtime().stall_inputs(stall::silence_threshold(&db)?);
         if stall::claim_nudge(&db, run_id, &inputs, now)?.is_none() {
             return Ok(NudgeResult {
                 run_id: run_id.to_string(),

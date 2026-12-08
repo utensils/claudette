@@ -124,6 +124,9 @@ pub(crate) fn story(
                 done_at: done_at.get(&e.id).map(|s| s.to_string()),
                 at: at(),
             }),
+            FactoryEventKind::Note if crate::factory::member_asks::story_entry(e).is_some() => {
+                crate::factory::member_asks::story_entry(e)
+            }
             FactoryEventKind::Note if data_str(e, "event") == Some(OWNER_CHANGES_REQUESTED) => {
                 Some(StoryEntry::ChangeRequest {
                     event_id: e.id,

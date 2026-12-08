@@ -386,12 +386,43 @@ async fn block_on_interactive(
 ) -> Result<Value, BridgeResponse> {
     let tool_use_id = uuid::Uuid::new_v4().to_string();
     let state = app.state::<AppState>();
+    // A factory member's `ask_user` may be held for its lead (T31); a
+    // `request_review` always goes to the owner.
+    let member = (mcp_tool == "ask_user")
+        .then(|| crate::commands::factory::member_asks::member_context(app, chat_session_id))
+        .flatten();
 
     // Register the pending control on the session so the existing card renders
     // and the existing CLI responders (`claudette chat answer/approve-plan`)
     // can resolve it too. Bail if the session vanished between turn start and
     // this tool call.
+    let mut held = None;
     {
+        let mut agents = state.agents.write().await;
+        let Some(session) = agents.get_mut(chat_session_id) else {
+            return Err(BridgeResponse::err(
+                "chat session is no longer active".to_string(),
+            ));
+        };
+        if let Some(member) = &member {
+            held = crate::commands::factory::member_asks::hold(
+                session,
+                Some(member),
+                crate::commands::factory::member_asks::Request {
+                    workspace_id,
+                    chat_session_id,
+                    request_id: &tool_use_id,
+                    tool_name,
+                    tool_use_id: &tool_use_id,
+                    input: &input,
+                    child_owned: false,
+                    mcp: true,
+                },
+            )
+            .filter(|h| matches!(h, crate::commands::factory::member_asks::Held::Lead(_)));
+        }
+    }
+    if held.is_none() {
         let mut agents = state.agents.write().await;
         let Some(session) = agents.get_mut(chat_session_id) else {
             return Err(BridgeResponse::err(
@@ -404,6 +435,7 @@ async fn block_on_interactive(
             tool_use_id.clone(),
             PendingPermission {
                 child_owned: false,
+                routed_to_lead: false,
                 // MCP-origin requests have no CLI control_request to answer; the
                 // request_id is unused for routing but kept stable for the
                 // notification dedup check below.
@@ -420,6 +452,20 @@ async fn block_on_interactive(
     let rx = state
         .register_mcp_reply(tool_use_id.clone(), chat_session_id.to_string())
         .await;
+
+    if let Some(held) = held {
+        // Held for the lead: no card and no notification until the ask is
+        // handed to the owner (`member_asks::escalate`).
+        tracing::info!(
+            target: "claudette::agent_mcp",
+            mcp_tool = %mcp_tool,
+            chat_session_id = %chat_session_id,
+            tool_use_id = %tool_use_id,
+            "MCP interactive prompt held for the factory lead"
+        );
+        crate::commands::factory::member_asks::after_hold(app, held).await;
+        return await_interactive(&state, chat_session_id, mcp_tool, &tool_use_id, rx).await;
+    }
 
     // Surface to the UI like a CLI control request, but carry an `origin`
     // discriminator so the frontend / `/claudette-debug` / anyone tailing the
@@ -450,9 +496,48 @@ async fn block_on_interactive(
     );
 
     spawn_attention_notification(app, workspace_id, chat_session_id, &tool_use_id, kind);
+    await_interactive(&state, chat_session_id, mcp_tool, &tool_use_id, rx).await
+}
 
-    // Block until the user responds (no timeout — the human takes as long as
-    // they take). A dropped sender (session torn down) lands in the Err arm.
+/// Put a held `ask_user` in front of the owner: the card and the delayed
+/// notification `block_on_interactive` would have shown. The request must
+/// already be pending on the session with its reply channel registered.
+pub(crate) fn surface_held_prompt(
+    app: &AppHandle,
+    workspace_id: &str,
+    chat_session_id: &str,
+    tool_use_id: &str,
+    tool_name: &str,
+    input: &Value,
+) {
+    let payload = serde_json::json!({
+        "workspace_id": workspace_id,
+        "chat_session_id": chat_session_id,
+        "tool_use_id": tool_use_id,
+        "tool_name": tool_name,
+        "input": input,
+        "origin": "claudette_mcp",
+        "mcp_tool": "ask_user",
+    });
+    let _ = app.emit("agent-permission-prompt", &payload);
+    spawn_attention_notification(
+        app,
+        workspace_id,
+        chat_session_id,
+        tool_use_id,
+        AttentionKind::Ask,
+    );
+}
+
+/// Block until the prompt is answered (no timeout: the human takes as long
+/// as they take). A dropped sender (session torn down) lands in the Err arm.
+async fn await_interactive(
+    state: &tauri::State<'_, AppState>,
+    chat_session_id: &str,
+    mcp_tool: &str,
+    tool_use_id: &str,
+    rx: tokio::sync::oneshot::Receiver<Value>,
+) -> Result<Value, BridgeResponse> {
     match rx.await {
         Ok(answer) => {
             tracing::info!(
@@ -469,7 +554,9 @@ async fn block_on_interactive(
             // tell the agent the interaction was abandoned.
             let mut agents = state.agents.write().await;
             if let Some(session) = agents.get_mut(chat_session_id) {
-                session.pending_permissions.remove(&tool_use_id);
+                if let Some(dropped) = session.pending_permissions.remove(tool_use_id) {
+                    crate::commands::factory::member_asks::note_drained([(tool_use_id, &dropped)]);
+                }
                 if session.pending_permissions.is_empty() {
                     session.reset_attention();
                 }

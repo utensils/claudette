@@ -796,3 +796,48 @@ fn a_silent_run_wakes_the_lead_once_per_episode() {
     let r = db.get_factory_run(&r.id).unwrap().unwrap();
     assert!(note_run_silent(&db, &r, 600).unwrap().is_some());
 }
+
+// ----- waiting_on_lead (T31) -----
+
+/// A run with an ask pending on the lead is waiting, not silent: it gets
+/// `waiting_on_lead` (after `waiting_on_owner`), no nudge and no
+/// `run_silent`, however long it has been quiet.
+#[test]
+fn a_run_waiting_on_the_lead_is_reported_waiting_and_never_silent() {
+    let mut i = inputs();
+    i.waiting_on_lead.insert("s-r1".into(), at(50));
+    let t = task(TaskStage::InReview);
+    let r = run("r1", RoleKind::Review, RunStatus::Running);
+    let runs = [&r];
+    let c = ctx(&i, 10_000);
+    assert_eq!(
+        silence(&r, &c),
+        None,
+        "waiting on the lead counted as silent"
+    );
+    let s = task_stall(&facts(&t, &runs), &c).unwrap();
+    assert_eq!(s.cause, StallCause::WaitingOnLead);
+    assert_eq!(s.since, at(50));
+    assert_eq!(s.actions, [OpenSession]);
+    assert_eq!(s.detail.run_id.as_deref(), Some("r1"));
+    // Without the ask, the same run is silent.
+    let quiet = inputs();
+    let c = ctx(&quiet, 10_000);
+    assert!(silence(&r, &c).is_some());
+    assert_eq!(
+        task_stall(&facts(&t, &runs), &c).unwrap().cause,
+        StallCause::RunSilent
+    );
+    // An open owner action still comes first.
+    let a = action(9, 20);
+    let open = [&a];
+    let with_action = TaskFacts {
+        open_actions: &open,
+        ..facts(&t, &runs)
+    };
+    let c = ctx(&i, 10_000);
+    assert_eq!(
+        task_stall(&with_action, &c).unwrap().cause,
+        StallCause::WaitingOnOwner
+    );
+}
