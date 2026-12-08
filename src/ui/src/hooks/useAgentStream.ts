@@ -778,7 +778,11 @@ export function useAgentStream() {
               }
               if (streamEvent.status) {
                 updates.agentStatus = streamEvent.status;
-              } else if (streamEvent.subtype === "task_progress") {
+              } else if (
+                streamEvent.subtype === "task_progress" ||
+                streamEvent.subtype === "task_started"
+              ) {
+                // A quick agent may never send progress: starting is running.
                 updates.agentStatus = "running";
               }
               updateToolActivity(sessionId, streamEvent.tool_use_id, updates);
