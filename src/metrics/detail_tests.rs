@@ -113,10 +113,7 @@ fn range_boundaries_match_dashboard_local_day_windows() {
     // Another metrics test flips the process-global TZ; hold its lock so the
     // boundaries cannot move mid-test, and force a non-UTC zone so CI (UTC)
     // still exercises the local-day conversion.
-    #[cfg(unix)]
-    let _lock = crate::metrics::tests::ENV_MUTEX
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     // Declared after the lock, so TZ is restored before the lock is released.
     #[cfg(unix)]
     let _tz = crate::metrics::tests::TzEnvGuard::override_with("America/Los_Angeles");
@@ -206,6 +203,7 @@ fn range_boundaries_match_dashboard_local_day_windows() {
 /// count, exactly as the dashboard counts them.
 #[test]
 fn live_and_deleted_data_are_both_counted() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = setup_db();
     let conn = Connection::open(&path).unwrap();
     insert_repo(&conn, "r");
@@ -306,6 +304,7 @@ fn live_and_deleted_data_are_both_counted() {
 
 #[test]
 fn empty_db_returns_zeros_and_empty_lists() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = setup_db();
     for (range, back) in RANGES {
         let days = back as usize + 1;
@@ -343,6 +342,7 @@ fn empty_db_returns_zeros_and_empty_lists() {
 
 #[test]
 fn split_by_repository_fills_daily_splits_and_shares() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = setup_db();
     let conn = Connection::open(&path).unwrap();
     insert_repo(&conn, "a");
@@ -435,6 +435,7 @@ fn split_by_repository_fills_daily_splits_and_shares() {
 
 #[test]
 fn success_excludes_running_sessions_and_counts_them() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = setup_db();
     let conn = Connection::open(&path).unwrap();
     insert_repo(&conn, "r");
@@ -479,6 +480,7 @@ fn success_excludes_running_sessions_and_counts_them() {
 
 #[test]
 fn lists_are_capped_and_report_the_full_count() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = setup_db();
     let conn = Connection::open(&path).unwrap();
     insert_repo(&conn, "r");
@@ -528,6 +530,7 @@ fn lists_are_capped_and_report_the_full_count() {
 
 #[test]
 fn all_time_series_starts_at_first_data_day_and_is_bounded() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = setup_db();
     let conn = Connection::open(&path).unwrap();
     insert_repo(&conn, "r");
@@ -594,6 +597,7 @@ fn today(path: &Path) -> String {
 /// headline keeps matching the dashboard.
 #[test]
 fn far_future_rows_never_stretch_the_series_past_today() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = far_rows_db();
     let today = today(&path);
     let ranges = RANGES.map(|(r, back)| (Some(r), Some(back as usize + 1)));
@@ -631,6 +635,7 @@ fn far_future_rows_never_stretch_the_series_past_today() {
 /// them, for every metric.
 #[test]
 fn all_time_history_outside_the_series_counts_without_daily_points() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = far_rows_db();
     let conn = Connection::open(&path).unwrap();
     let today = today(&path);
@@ -723,6 +728,7 @@ fn all_time_history_outside_the_series_counts_without_daily_points() {
 /// future day.
 #[test]
 fn all_time_series_is_empty_when_every_row_is_after_today() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = setup_db();
     let conn = Connection::open(&path).unwrap();
     insert_repo(&conn, "r");
@@ -739,6 +745,7 @@ fn all_time_series_is_empty_when_every_row_is_after_today() {
 
 #[test]
 fn cost_and_tokens_are_not_available_yet() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = setup_db();
     for m in [MetricKind::Cost, MetricKind::Tokens] {
         for split in [
@@ -758,6 +765,7 @@ fn cost_and_tokens_are_not_available_yet() {
 
 #[test]
 fn session_metrics_reject_usage_only_splits() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = setup_db();
     for m in [
         MetricKind::Sessions,
@@ -784,6 +792,7 @@ fn session_metrics_reject_usage_only_splits() {
 /// get `chat_session_id: None` instead of a backend id.
 #[test]
 fn rows_resolve_the_owning_chat_session_separately_from_the_backend_id() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = setup_db();
     let conn = Connection::open(&path).unwrap();
     insert_repo(&conn, "r");
