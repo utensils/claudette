@@ -222,6 +222,7 @@ export const TaskList = memo(function TaskList({
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
   const listRef = useRef<HTMLDivElement>(null);
   const { current, sessions, siblings, subagents } = taskHistory;
+  const historyRuns = sessions.flatMap((entry) => entry.runs);
 
   // The active task drives auto-scroll: when its id changes the hook brings
   // the matching row into view (unless the user has scrolled away).
@@ -273,6 +274,7 @@ export const TaskList = memo(function TaskList({
         <SubagentPane
           workspaceId={workspaceId}
           runs={subagents}
+          historyRuns={historyRuns}
           renderRunTasks={(run) => <TaskRows tasks={run.tasks} />}
         />
 

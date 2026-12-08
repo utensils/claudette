@@ -10,7 +10,9 @@ function isAgentActivity(activity: ToolActivity): boolean {
 }
 
 /** The tracked status of each run, by the Agent call that launched it. */
-export function runStatusByToolUse(runs: readonly SubagentTaskRun[]): Map<string, string> {
+export function runStatusByToolUse(
+  runs: readonly { id: string; status?: string; agent?: { status: string; toolUseId?: string } }[],
+): Map<string, string> {
   const statuses = new Map<string, string>();
   for (const run of runs) {
     const status = run.agent?.status ?? run.status;
@@ -91,9 +93,16 @@ export function agentPaneItems(
 }
 
 /** Whether an item is still working. */
-export function agentPaneItemRunning(item: AgentPaneItem, live: boolean): boolean {
+export function agentPaneItemRunning(
+  item: AgentPaneItem,
+  live: boolean,
+  runStatus: ReadonlyMap<string, string> = new Map(),
+): boolean {
   if (item.activity) {
-    return activityRunning(item.activity, live, runStatusByToolUse(item.run ? [item.run] : []));
+    const statuses = item.run
+      ? new Map([...runStatus, ...runStatusByToolUse([item.run])])
+      : runStatus;
+    return activityRunning(item.activity, live, statuses);
   }
   return isLiveSubagentStatus(item.run?.agent?.status ?? item.run?.status);
 }

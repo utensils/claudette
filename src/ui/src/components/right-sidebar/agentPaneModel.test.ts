@@ -151,3 +151,14 @@ describe("an agent orphaned by an app restart", () => {
     expect(agentPaneItemRunning({ key: "o", activity: orphan, run: live }, false)).toBe(true);
   });
 });
+
+describe("the pane's run statuses", () => {
+  it("lets an archived disconnected run end its activity", () => {
+    const orphan = agent("o", { agentStatus: "running" });
+    const statuses = runStatusByToolUse([
+      { id: "history-1", agent: { status: "disconnected", toolUseId: "o" } },
+    ]);
+    expect(agentPaneItemRunning({ key: "o", activity: orphan, run: null }, false, statuses)).toBe(false);
+    expect(liveAgentGroup([], [turn("t", [orphan])], statuses).activities).toEqual([]);
+  });
+});

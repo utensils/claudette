@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore, type CompletedTurn, type ToolActivity } from "../../stores/useAppStore";
-import type { SubagentTaskRun } from "../../hooks/useTaskTracker";
+import type { SubagentTaskRun, TaskRun } from "../../hooks/useTaskTracker";
 import { useNow } from "../../hooks/useNow";
 import { AgentStatus } from "../ui";
 import { deriveSubagentRow, type SubagentModelInfo } from "../chat/subagentRowModel";
@@ -36,10 +36,14 @@ const NO_TURNS: readonly CompletedTurn[] = [];
 export function SubagentPane({
   workspaceId,
   runs,
+  historyRuns,
   renderRunTasks,
 }: {
   workspaceId?: string;
   runs: readonly SubagentTaskRun[];
+  /** Archived runs, whose host status (`disconnected` after a restart)
+   *  outlives the stale status on their launching activity. */
+  historyRuns?: readonly TaskRun[];
   /** The run's own checklist, rendered by the task list. */
   renderRunTasks: (run: SubagentTaskRun) => ReactNode;
 }) {
@@ -57,12 +61,19 @@ export function SubagentPane({
   const worktreePath = useAppStore((s) =>
     workspaceId ? s.workspaces.find((w) => w.id === workspaceId)?.worktree_path ?? null : null,
   );
+  const runStatus = useMemo(
+    () => runStatusByToolUse([...(historyRuns ?? []), ...runs]),
+    [runs, historyRuns],
+  );
   const group = useMemo(
-    () => liveAgentGroup(liveActivities, completedTurns, runStatusByToolUse(runs)),
-    [liveActivities, completedTurns, runs],
+    () => liveAgentGroup(liveActivities, completedTurns, runStatus),
+    [liveActivities, completedTurns, runStatus],
   );
   const items = useMemo(() => agentPaneItems(group.activities, runs), [group, runs]);
-  const runningCount = items.filter((item) => agentPaneItemRunning(item, group.live)).length;
+  const runningKeys = new Set(
+    items.filter((item) => agentPaneItemRunning(item, group.live, runStatus)).map((item) => item.key),
+  );
+  const runningCount = runningKeys.size;
   const now = useNow(runningCount > 0);
   const [selected, setSelected] = useState<string | null>(null);
 
@@ -105,6 +116,7 @@ export function SubagentPane({
           <SubagentPaneItem
             key={item.key}
             item={item}
+            running={runningKeys.has(item.key)}
             live={group.live}
             now={now}
             worktreePath={worktreePath}
@@ -120,6 +132,7 @@ export function SubagentPane({
 
 function SubagentPaneItem({
   item,
+  running,
   live,
   now,
   worktreePath,
@@ -128,6 +141,7 @@ function SubagentPaneItem({
   renderRunTasks,
 }: {
   item: AgentPaneItem;
+  running: boolean;
   live: boolean;
   now: number;
   worktreePath: string | null;
@@ -140,7 +154,6 @@ function SubagentPaneItem({
   const row = item.activity ? deriveSubagentRow(item.activity, { live, now, worktreePath }) : null;
   const run = item.run;
   const status = run?.agent?.status;
-  const running = agentPaneItemRunning(item, live);
   const glyph = status === "needs_approval"
     ? "needs-you"
     : row && (running || !status || row.state !== "progress")
