@@ -4,10 +4,10 @@
 //!
 //! Computed once here so the GUI, the CLI and a paired client agree.
 //! Read-only: [`load`] makes one pass over the factory's rows (tasks, runs,
-//! open owner actions, the timeline events, review groups, turn usage)
-//! next to the status snapshot ([`super::status::factory_status_with`]),
-//! and the pure functions below build every part from those facts and
-//! `now`. Stalls come from the snapshot (`stall.rs`); nothing here judges
+//! open owner actions, the timeline events, review groups, each task's
+//! review loop, turn usage) next to the status snapshot
+//! ([`super::status::factory_status_with`]), and the pure functions below
+//! build every part from those facts and `now`. Stalls come from the snapshot (`stall.rs`); nothing here judges
 //! one.
 //!
 //! "Today" and the seven days of [`Pace::done_per_day`] start at the
@@ -34,6 +34,7 @@ use crate::model::{
 use super::orchestration::RUN_NEEDS_ATTENTION;
 use super::owner_review::OWNER_CHANGES_REQUESTED;
 use super::review_merge::GroupIndex;
+use super::review_rounds::{TaskLoop, factory_loops};
 use super::runs::BUDGET_REACHED;
 use super::stall::StallInputs;
 use super::{FactoryError, Result, one_line, parse_time};
@@ -67,6 +68,8 @@ pub(crate) struct Facts {
     /// What each `needs_attention` run asked, by run id: the newest
     /// assistant message in its session (absent when there is none).
     pub questions: HashMap<String, String>,
+    /// Each task's review loop, by task id.
+    pub loops: HashMap<String, TaskLoop>,
 }
 
 /// One read pass for `factory_id`, with the snapshot judged by `inputs`.
@@ -92,6 +95,7 @@ pub(crate) fn load(
         ],
     )?;
     let groups = GroupIndex::load(db, factory_id)?;
+    let loops = factory_loops(db, &factory.recipe, &tasks, &open)?;
     let (run_cost, _) = super::usage::run_costs(db, &factory, &runs)?;
     let mut questions = HashMap::new();
     for run in runs
@@ -119,6 +123,7 @@ pub(crate) fn load(
         run_cost,
         busy_sessions: inputs.busy_sessions.clone(),
         questions,
+        loops,
     })
 }
 
@@ -243,7 +248,12 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
                     .iter()
                     .rev()
                     .find(|u| u.task_id.is_some() && u.task_id == task_id)
-                    .map(tally)
+                    .map(|u| RoundTally {
+                        open_blocking: task_id
+                            .and_then(|t| f.loops.get(t))
+                            .and_then(|l| open_blocking(u, l, &f.runs)),
+                        ..tally(u)
+                    })
             })
             .flatten();
         out.push(NeedItem {
@@ -523,7 +533,7 @@ pub(crate) fn build(f: &Facts, since: DateTime<Utc>, now: DateTime<Utc>) -> Fact
             *task_cost.entry(t).or_default() += c;
         }
     }
-    let progress = progress_of(&f.tasks, &runs_of);
+    let progress = progress_of(&f.tasks, &runs_of, &units);
 
     // Pace and spend.
     let total = f.tasks.len();

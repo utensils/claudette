@@ -114,7 +114,7 @@ A stop that is switched off in `stop_early` never trips. When one does, the ask 
 The loop keeps one list of findings for the task, so a finding is not lost between rounds and a round is not asked to rediscover what it already knows.
 
 - Each finding gets an id, `F<round>-<n>`, the round that first raised it and who raised it. The id stays the same in every later round. A finding a later round raises again, matched by id or by file, line and category, is marked **carried** and keeps its id.
-- Each finding has an outcome: **open**, **fixed**, **declined** (the fixer did not change the code, and says why), **deferred** (you accepted the change with it open), or **carried** (raised again by the latest round).
+- Each finding has an outcome: **open**, **fixed**, **declined** (the fixer did not change the code, and says why), **deferred** (you accepted the change with it open), or **carried** (raised again by the latest round). A finding below the loop's blocking priorities (a P2 under a P0/P1 loop) does not hold the loop: the round can converge with it still open. Once you approve the task, whatever is still open shows as deferred; only a fix run's report marks a finding fixed.
 - When a reviewer filed a finding at a different priority, or dropped it, the merged review keeps that dissent next to the finding, with the reviewer and any reason, instead of losing it.
 - A fix run is given the blocking findings with their ids and lists each in its report as `fixed` or `declined`, with a reason when it declines.
 

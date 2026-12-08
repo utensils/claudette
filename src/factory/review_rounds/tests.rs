@@ -2397,3 +2397,137 @@ fn with_two_loop_roles_the_first_in_the_recipe_governs() {
     );
     assert_eq!(auto(&db), Some(3), "after round 1 under review-b");
 }
+
+/// T29: a P2 under a P0/P1 loop stays `open` when the round converges,
+/// marked not blocking; once the task is `done` (approved with it open)
+/// it shows `deferred`, with no fix assumed.
+#[test]
+fn a_non_blocking_finding_is_marked_and_shows_deferred_once_done() {
+    let (_dir, path, f) = file_db_with_factory();
+    let db = open(&path);
+    with_loop(&db, &f, Some(three_rounds()));
+    let t = add_task(&db, &f, "t");
+    reviewed_round(
+        &db,
+        &f,
+        &t,
+        Some(report(&[finding("src/a.rs", 3, FindingPriority::P2)])),
+    );
+    sweep_now(&path, &f);
+    assert_eq!(state(&db, &t).state(), Some(ReviewLoopState::Converged));
+    let detail = |db: &Database| {
+        let rounds = task_review_rounds(db, &f.id, &t.id).unwrap();
+        assert_eq!(rounds[0].ledger.len(), 1);
+        (
+            rounds[0].ledger[0].outcome,
+            rounds[0].finding_details[0].clone(),
+        )
+    };
+    let (outcome, d) = detail(&db);
+    assert_eq!(
+        (outcome, d.outcome, d.blocking, d.addressed_after_round),
+        (
+            FindingOutcome::Open,
+            FindingOutcome::Open,
+            Some(false),
+            None
+        )
+    );
+    force_stage(&db, &t, TaskStage::Done);
+    let (outcome, d) = detail(&db);
+    assert_eq!(
+        (outcome, d.outcome, d.blocking, d.addressed_after_round),
+        (
+            FindingOutcome::Deferred,
+            FindingOutcome::Deferred,
+            Some(false),
+            None
+        )
+    );
+}
+
+/// A blocking finding a fix report fixed stays `fixed` once the task is
+/// done; without a loop, `blocking` is absent and an open finding shows
+/// `deferred` at `done` as well.
+#[test]
+fn done_keeps_recorded_fixes_and_without_a_loop_blocking_is_absent() {
+    let (_dir, path, f) = file_db_with_factory();
+    let db = open(&path);
+    with_loop(&db, &f, Some(three_rounds()));
+    let t = add_task(&db, &f, "t");
+    reviewed_round(
+        &db,
+        &f,
+        &t,
+        Some(report(&[finding("src/a.rs", 3, FindingPriority::P1)])),
+    );
+    sweep_now(&path, &f);
+    let id = task_review_rounds(&db, &f.id, &t.id).unwrap()[0].finding_details[0]
+        .id
+        .clone();
+    let fix = plan_ok(&db, &f, Some(&t), RoleKind::Fix);
+    runs::settle_run(
+        &db,
+        &fix.id,
+        RunOutcome::Completed {
+            report: Some(serde_json::json!({
+                "status": "completed", "prUrl": null, "branch": "b", "checks": [],
+                "decisions": [], "unverified": [], "summary": "fixed",
+                "findingsAddressed": [{"id": id, "outcome": "fixed"}],
+            })),
+        },
+    )
+    .unwrap();
+    force_stage(&db, &t, TaskStage::Done);
+    let d = task_review_rounds(&db, &f.id, &t.id).unwrap()[0].finding_details[0].clone();
+    assert_eq!((d.outcome, d.blocking), (FindingOutcome::Fixed, Some(true)));
+
+    let t2 = add_task(&db, &f, "no loop");
+    with_loop(&db, &f, None);
+    reviewed_round(
+        &db,
+        &f,
+        &t2,
+        Some(report(&[finding("src/b.rs", 3, FindingPriority::P2)])),
+    );
+    sweep_now(&path, &f);
+    let rounds = task_review_rounds(&db, &f.id, &t2.id).unwrap();
+    assert_eq!(rounds[0].finding_details.len(), 1);
+    let d = rounds[0].finding_details[0].clone();
+    assert_eq!((d.outcome, d.blocking), (FindingOutcome::Open, None));
+    // Approved to `done` with it open, without a loop too: deferred.
+    force_stage(&db, &t2, TaskStage::Done);
+    let rounds = task_review_rounds(&db, &f.id, &t2.id).unwrap();
+    assert_eq!(rounds[0].ledger[0].outcome, FindingOutcome::Deferred);
+    let d = rounds[0].finding_details[0].clone();
+    assert_eq!((d.outcome, d.blocking), (FindingOutcome::Deferred, None));
+}
+
+/// T29 item 6: an owner change request after the loop used its rounds
+/// lets a 4th round run; the round detail reports it as within the
+/// allowance (4 of 4), and a 5th round still needs a new request.
+#[test]
+fn a_round_granted_by_a_change_request_is_reported_within_the_allowance() {
+    let (db, f) = db_with_factory();
+    with_loop(&db, &f, Some(three_rounds()));
+    let t = add_task(&db, &f, "t");
+    for _ in 0..3 {
+        fake_round(&db, &t, Some(LoopStep::Converged), true);
+    }
+    assert!(state(&db, &t).check_review().is_err(), "at the cap");
+    let t = force_stage(&db, &t, TaskStage::AwaitingApproval);
+    crate::factory::owner_review::request_task_changes(&db, &f.id, &t.id, "again").unwrap();
+    assert_eq!(state(&db, &t).check_review(), Ok(()));
+    fake_round(&db, &t, Some(LoopStep::Converged), true);
+    let rounds = task_review_rounds(&db, &f.id, &t.id).unwrap();
+    let last = rounds.last().unwrap();
+    assert_eq!((last.rounds_counted, last.rounds_allowed), (4, Some(4)));
+    let s = state(&db, &t);
+    assert_eq!(s.allowed(), 3, "the gate's allowance is unchanged");
+    let task = db.get_factory_task(&t.id).unwrap().unwrap();
+    let f = db.get_factory(&f.id).unwrap().unwrap();
+    assert!(matches!(
+        ensure_review_round_allowed(&db, &f.recipe, &task, "review"),
+        Err(FactoryError::ReviewRoundCap { .. })
+    ));
+}

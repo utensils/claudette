@@ -547,6 +547,328 @@ fn acceptance_is_the_union_of_the_newest_worker_and_review_reports() {
     assert_eq!(overview(&db, &f).acceptance.len(), 1);
 }
 
+/// A sealed group of reviewers on `t`, each settled with `acceptanceMet`
+/// `mets[i]` (`None`: the member failed without a report), and its merge
+/// run started (queued): the merge run.
+fn group_round(
+    db: &Database,
+    f: &Factory,
+    t: &FactoryTask,
+    mets: &[Option<&[usize]>],
+) -> FactoryRun {
+    use crate::factory::review_merge::{GroupState, MergeStart, group_state, merge_agent};
+    let mut recipe_owner = db.get_factory(&f.id).unwrap().unwrap();
+    for role in &mut recipe_owner.recipe.roles {
+        role.agents = vec![RecipeAgent::default()];
+    }
+    let f = &db.update_factory(&recipe_owner).unwrap().unwrap();
+    let mut members = Vec::new();
+    for n in 0..mets.len() {
+        let mut req = plan(f, Some(t), RoleKind::Review);
+        req.permission = Some("review".into());
+        let run = plan_run(db, req).unwrap();
+        mark_running(db, &run.id, "w1", &format!("rev-{}-{n}", t.id)).unwrap();
+        members.push(run.id);
+    }
+    let g = ReviewGroup {
+        group_id: new_group_id(),
+        factory_id: f.id.clone(),
+        task_id: Some(t.id.clone()),
+        role_id: "review".into(),
+        members: members.clone(),
+        sealed_at: String::new(),
+    };
+    assert_eq!(seal_group(db, &g).unwrap(), SealOutcome::Sealed);
+    for (id, met) in members.iter().zip(mets) {
+        let outcome = match met {
+            Some(met) => completed(review(true, met)),
+            None => RunOutcome::Failed {
+                error: "no report".into(),
+            },
+        };
+        settle_run(db, id, outcome).unwrap();
+    }
+    let state = group_state(db, &g, Utc::now()).unwrap();
+    let GroupState::Merge { role, .. } = state else {
+        panic!("not ready to merge: {state:?}");
+    };
+    let MergeStart::Started(run) =
+        crate::factory::review_merge::start_group_merge(db, &g, &role, merge_agent(&role), None)
+            .unwrap()
+    else {
+        panic!("merge not started");
+    };
+    *run
+}
+
+/// The live case: three reviewers reported `acceptanceMet`, the merge run
+/// did not. The bullets every reporting member marked met count.
+#[test]
+fn a_group_merge_without_acceptance_met_reads_what_every_member_marked() {
+    let (db, f) = db_with_factory();
+    let t = task_with_acceptance(&db, &f, "t", 6);
+    let i = start(&db, &f, &t, RoleKind::Implement, "w1");
+    settle_run(&db, &i.id, completed(worker(&[]))).unwrap();
+    let merge = group_round(
+        &db,
+        &f,
+        &t,
+        &[
+            Some(&[0, 1, 2, 4, 5]),
+            Some(&[0, 1, 2, 3, 4]),
+            Some(&[0, 1, 3, 4, 5]),
+        ],
+    );
+    mark_running(&db, &merge.id, "w1", "merge-s").unwrap();
+    settle_run(&db, &merge.id, completed(review(true, &[]))).unwrap();
+    // Equal to no member's set: the intersection, not any one report.
+    let want = AcceptanceProgress {
+        met: 3,
+        total: 6,
+        indices: vec![0, 1, 4],
+    };
+    assert_eq!(overview(&db, &f).acceptance[&t.id], want);
+    assert_eq!(task_story(&db, &t.id, Utc::now()).unwrap().acceptance, want);
+}
+
+#[test]
+fn a_group_merge_carrying_acceptance_met_wins() {
+    let (db, f) = db_with_factory();
+    let t = task_with_acceptance(&db, &f, "t", 6);
+    let i = start(&db, &f, &t, RoleKind::Implement, "w1");
+    settle_run(&db, &i.id, completed(worker(&[]))).unwrap();
+    let merge = group_round(&db, &f, &t, &[Some(&[0, 1, 2]), Some(&[0, 1, 2, 3])]);
+    mark_running(&db, &merge.id, "w1", "merge-s").unwrap();
+    settle_run(&db, &merge.id, completed(review(true, &[5]))).unwrap();
+    assert_eq!(overview(&db, &f).acceptance[&t.id].indices, [5]);
+}
+
+/// A member that reported with no `acceptanceMet` (an empty list is not
+/// stored) marked none met: the intersection is empty.
+#[test]
+fn a_member_reporting_none_met_empties_the_intersection() {
+    let (db, f) = db_with_factory();
+    let t = task_with_acceptance(&db, &f, "t", 6);
+    let i = start(&db, &f, &t, RoleKind::Implement, "w1");
+    settle_run(&db, &i.id, completed(worker(&[]))).unwrap();
+    let merge = group_round(&db, &f, &t, &[Some(&[]), Some(&[0, 1, 2, 3, 4, 5])]);
+    mark_running(&db, &merge.id, "w1", "merge-s").unwrap();
+    settle_run(&db, &merge.id, completed(review(true, &[]))).unwrap();
+    assert_eq!(
+        overview(&db, &f).acceptance[&t.id],
+        AcceptanceProgress {
+            met: 0,
+            total: 6,
+            indices: vec![]
+        }
+    );
+}
+
+/// A member that failed without a report is skipped, not read as "none".
+#[test]
+fn a_failed_member_is_skipped() {
+    let (db, f) = db_with_factory();
+    let t = task_with_acceptance(&db, &f, "t", 6);
+    let i = start(&db, &f, &t, RoleKind::Implement, "w1");
+    settle_run(&db, &i.id, completed(worker(&[]))).unwrap();
+    let merge = group_round(&db, &f, &t, &[Some(&[0, 1, 2]), None, Some(&[1, 2, 3])]);
+    mark_running(&db, &merge.id, "w1", "merge-s").unwrap();
+    settle_run(&db, &merge.id, completed(review(true, &[]))).unwrap();
+    assert_eq!(overview(&db, &f).acceptance[&t.id].indices, [1, 2]);
+}
+
+/// Until the merge run completes (queued, or failed), the newest member
+/// report counts, as before.
+#[test]
+fn a_pending_or_failed_merge_reads_the_newest_member() {
+    let (db, f) = db_with_factory();
+    let t = task_with_acceptance(&db, &f, "t", 6);
+    let i = start(&db, &f, &t, RoleKind::Implement, "w1");
+    settle_run(&db, &i.id, completed(worker(&[]))).unwrap();
+    let merge = group_round(&db, &f, &t, &[Some(&[0, 1]), Some(&[2, 3])]);
+    assert_eq!(overview(&db, &f).acceptance[&t.id].indices, [2, 3]);
+    mark_running(&db, &merge.id, "w1", "merge-s").unwrap();
+    settle_run(
+        &db,
+        &merge.id,
+        RunOutcome::Failed {
+            error: "merge failed".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(overview(&db, &f).acceptance[&t.id].indices, [2, 3]);
+}
+
+#[test]
+fn a_single_reviewer_without_acceptance_met_still_counts_nothing() {
+    let (db, f) = db_with_factory();
+    let t = task_with_acceptance(&db, &f, "t", 3);
+    let i = start(&db, &f, &t, RoleKind::Implement, "w1");
+    settle_run(&db, &i.id, completed(worker(&[0]))).unwrap();
+    let r = start(&db, &f, &t, RoleKind::Review, "w1");
+    settle_run(&db, &r.id, completed(review(true, &[]))).unwrap();
+    assert_eq!(overview(&db, &f).acceptance[&t.id].indices, [0]);
+}
+
+// ----- an approval's blocking count under a review loop -----
+
+/// Give the review role a loop that blocks on P0 and P1 (the default).
+fn with_p0_p1_loop(db: &Database, f: &Factory) -> Factory {
+    let mut factory = db.get_factory(&f.id).unwrap().unwrap();
+    for role in &mut factory.recipe.roles {
+        if role.kind == RoleKind::Review {
+            role.review_loop = Some(crate::model::factory_review_loop::ReviewLoop {
+                auto_rounds: 3,
+                ..Default::default()
+            });
+        }
+    }
+    db.update_factory(&factory).unwrap().unwrap()
+}
+
+fn review_with(priority: &str) -> serde_json::Value {
+    serde_json::json!({
+        "verdict": "changes_requested",
+        "blocking": [{"path": "src/a.rs", "line": 9, "scenario": "s", "fix": "f",
+            "priority": priority}],
+        "nits": [], "risksChecked": [], "summary": "r",
+    })
+}
+
+/// A task awaiting approval after one review run whose report is `report`,
+/// its round claimed and, with `resolved`, resolved as the engine records
+/// it (the ledger holds the report's one finding, `F1`), then a fix run
+/// with `fix` as its report, when given.
+fn approval_after_review(
+    db: &Database,
+    f: &Factory,
+    report: serde_json::Value,
+    resolved: Option<crate::model::factory_review_loop::LoopStep>,
+    fix: Option<serde_json::Value>,
+) -> FactoryTask {
+    use crate::factory::review_rounds::{
+        REVIEW_ROUND_RESOLVED, RoundOpened, RoundResolved, claim_round, round_key,
+    };
+    use crate::model::factory_review_loop::{LedgerFinding, ReviewRoundRecord};
+    let t = add_task(db, f, "t");
+    let i = start(db, f, &t, RoleKind::Implement, "w1");
+    settle_run(db, &i.id, completed(worker(&[]))).unwrap();
+    let r = start(db, f, &t, RoleKind::Review, "w1");
+    let priority = report["blocking"][0]["priority"].clone();
+    settle_run(db, &r.id, completed(report)).unwrap();
+    let opened = RoundOpened {
+        round: 1,
+        role_id: "review".into(),
+        members: vec![r.id.clone()],
+        loop_on: true,
+        ..Default::default()
+    };
+    let key = claim_round(db, &f.id, &t.id, &opened).unwrap().unwrap();
+    assert_eq!(key, round_key(&t.id, 0, 1));
+    if let Some(step) = resolved {
+        let data = serde_json::to_value(RoundResolved {
+            record: ReviewRoundRecord {
+                round: 1,
+                counts: true,
+                step: Some(step),
+                ..Default::default()
+            },
+            ledger: vec![LedgerFinding {
+                id: "F1".into(),
+                round_raised: 1,
+                priority: serde_json::from_value(priority).ok(),
+                path: "src/a.rs".into(),
+                line: Some(9),
+                scenario: "s".into(),
+                ..Default::default()
+            }],
+            loop_on: true,
+            ..Default::default()
+        })
+        .unwrap();
+        db.resolve_review_round_once(
+            &f.id,
+            &t.id,
+            &key,
+            REVIEW_ROUND_RESOLVED,
+            "resolved",
+            &data,
+            &[],
+        )
+        .unwrap()
+        .unwrap();
+    }
+    if let Some(report) = fix {
+        let run = start(db, f, &t, RoleKind::Fix, "w1");
+        settle_run(db, &run.id, completed(report)).unwrap();
+    }
+    // The review run moved the task to `in_review`.
+    let t = force_stage(db, &t, TaskStage::InReview);
+    move_task(db, &t.id, TaskStage::AwaitingApproval, None).unwrap();
+    add_owner_action(db, &f.id, Some(&t.id), "Approve t").unwrap();
+    t
+}
+
+fn approval_tally(db: &Database, f: &Factory) -> RoundTally {
+    overview(db, f)
+        .needs_you
+        .iter()
+        .find(|n| n.kind == NeedKind::Approval)
+        .and_then(|n| n.review)
+        .expect("an approval with its review")
+}
+
+/// The live case: the loop blocks on P0/P1, the round's only finding was
+/// a P2 and the round converged. The raw count and verdict stay; the
+/// loop's count is 0.
+#[test]
+fn a_p2_under_a_p0_p1_loop_counts_no_open_blocking_finding() {
+    use crate::model::factory_review_loop::LoopStep;
+    for resolved in [Some(LoopStep::Converged), None] {
+        let (db, f) = db_with_factory();
+        let f = with_p0_p1_loop(&db, &f);
+        approval_after_review(&db, &f, review_with("P2"), resolved.clone(), None);
+        let tally = approval_tally(&db, &f);
+        assert_eq!(
+            (tally.blocking, tally.open_blocking, tally.verdict),
+            (1, Some(0), Some(ReviewVerdict::ChangesRequested)),
+            "resolved: {resolved:?}"
+        );
+    }
+}
+
+/// A P1 counts until a fix report says it was fixed.
+#[test]
+fn a_p1_counts_until_a_fix_report_addresses_it() {
+    use crate::model::factory_review_loop::LoopStep;
+    let mut fixed = worker(&[]);
+    fixed["findingsAddressed"] = serde_json::json!([{"id": "F1", "outcome": "fixed"}]);
+    for (fix, want) in [(None, Some(1)), (Some(fixed), Some(0))] {
+        let (db, f) = db_with_factory();
+        let f = with_p0_p1_loop(&db, &f);
+        approval_after_review(
+            &db,
+            &f,
+            review_with("P1"),
+            Some(LoopStep::FixThenReview),
+            fix,
+        );
+        let tally = approval_tally(&db, &f);
+        assert_eq!((tally.blocking, tally.open_blocking), (1, want));
+    }
+}
+
+#[test]
+fn without_a_loop_an_approval_tally_is_as_before() {
+    let (db, f) = db_with_factory();
+    approval_after_review(&db, &f, review_with("P2"), None, None);
+    let tally = approval_tally(&db, &f);
+    assert_eq!(
+        (tally.blocking, tally.open_blocking, tally.verdict),
+        (1, None, Some(ReviewVerdict::ChangesRequested))
+    );
+}
+
 // ----- up next -----
 
 fn waits(o: &FactoryOverview) -> Vec<(String, WaitsOn)> {

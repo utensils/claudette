@@ -175,16 +175,18 @@ impl LaneCtx<'_> {
 }
 
 /// Each task's acceptance progress; `runs_of` is each task's runs, oldest
-/// first.
+/// first, and `units` every review round.
 pub(super) fn progress_of<'a>(
     tasks: &'a [FactoryTask],
     runs_of: &HashMap<&str, Vec<&FactoryRun>>,
+    units: &[ReviewUnit<'_>],
 ) -> HashMap<&'a str, AcceptanceProgress> {
+    let merges = merge_members(units);
     tasks
         .iter()
         .map(|t| {
             let runs = runs_of.get(t.id.as_str()).map(Vec::as_slice).unwrap_or(&[]);
-            (t.id.as_str(), acceptance(t, runs))
+            (t.id.as_str(), acceptance(t, runs, &merges))
         })
         .collect()
 }

@@ -202,7 +202,12 @@ pub(crate) fn story(
 
     // ----- right now -----
     let runs_of = runs_by_task(&f.runs);
-    let ctx = lane_ctx(f, &all_units, progress_of(&f.tasks, &runs_of), now);
+    let ctx = lane_ctx(
+        f,
+        &all_units,
+        progress_of(&f.tasks, &runs_of, &all_units),
+        now,
+    );
     let occ = occupants(&f.runs, &all_units);
     let right_now: Vec<LaneRun> = occ
         .iter()
@@ -308,7 +313,7 @@ pub(crate) fn story(
         risky: task.risk == TaskRisk::Risky,
     };
 
-    let acceptance = acceptance(task, &runs);
+    let acceptance = acceptance(task, &runs, &merge_members(&all_units));
     TaskStory {
         task_id: task.id.clone(),
         factory_id: task.factory_id.clone(),
