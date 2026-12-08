@@ -27,6 +27,8 @@ import { useModelRegistry } from "../../chat/useModelRegistry";
 import { useAppStore } from "../../../stores/useAppStore";
 import { formatBackendError } from "../backendSettingsErrors";
 import { AcpBackendAddForm, parseAcpArgs } from "./AcpBackendAddForm";
+import { ApiEndpointsCard, type EndpointHeading } from "./ApiEndpointsCard";
+import { groupBackendCards, isAddedApiEndpoint } from "../apiEndpoints";
 import {
   planAlternativeBackendDisableCleanup,
   type AlternativeBackendCleanupPlan,
@@ -787,13 +789,32 @@ function BackendSettingsPanel({
         </div>
       </div>
       {anthropicBackend && <ClaudeCodeAuthSetting />}
-      {backends.filter((b) => b.id !== "anthropic").map((backend) => (
-        <BackendCard
-          key={backend.id}
-          backend={backend}
-          onSaved={onBackends}
-        />
-      ))}
+      {groupBackendCards(backends.filter((b) => b.id !== "anthropic")).map((item) =>
+        item.kind === "endpoints" ? (
+          // Every API endpoint lives in this one card, as tabs.
+          <ApiEndpointsCard
+            key="api-endpoints"
+            endpoints={item.endpoints}
+            existingIds={backends.map((b) => b.id)}
+            canAdd={allowCustomAcp}
+            onSaved={onBackends}
+            renderEndpoint={(endpoint, heading) => (
+              <BackendCard
+                key={endpoint.id}
+                backend={endpoint}
+                heading={heading}
+                onSaved={onBackends}
+              />
+            )}
+          />
+        ) : (
+          <BackendCard
+            key={item.backend.id}
+            backend={item.backend}
+            onSaved={onBackends}
+          />
+        ),
+      )}
       {allowCustomAcp && (
         <AcpBackendAddForm
           existingIds={backends.map((b) => b.id)}
@@ -806,9 +827,14 @@ function BackendSettingsPanel({
 
 function BackendCard({
   backend,
+  heading,
   onSaved,
 }: {
   backend: AgentBackendConfig;
+  /** Drawn in place of the card's own title, for a card that shows one of
+   *  several backends: the API endpoints card puts its tabs here, and the
+   *  selected tab renames the endpoint this card is showing. */
+  heading?: EndpointHeading;
   onSaved: (backends: AgentBackendConfig[]) => void;
 }) {
   const { t } = useTranslation("settings");
@@ -1071,23 +1097,37 @@ function BackendCard({
             ("OpenAI API", or one taken from the host) sits in the summary
             line, renamable in place, and heads its models in the chat
             model picker. */}
-        <div className={styles.settingLabel}>
-          {endpointCard ? t("models_backend_api_endpoint") : draft.label}
-        </div>
+        {heading ? (
+          heading({
+            label: draft.label,
+            onRename: (label) => setDraft({ ...draft, label }),
+          })
+        ) : (
+          <div className={styles.settingLabel}>
+            {endpointCard ? t("models_backend_api_endpoints") : draft.label}
+          </div>
+        )}
         <div className={styles.settingDescription}>
-          {endpointCard ? (
-            <>
-              <EditableBackendName
-                label={draft.label}
-                fallback={DEFAULT_OPENAI_API_LABEL}
-                onCommit={(label) => setDraft({ ...draft, label })}
-              />
-              {effectiveProtocol ? ` · ${protocolLabel(effectiveProtocol)}` : ""}
-            </>
+          {/* An API endpoint's name is its tab, so the line starts with the
+              protocol. Shown without tabs, the name leads the line instead. */}
+          {!endpointCard ? (
+            `${draft.kind} · `
           ) : (
-            draft.kind
+            <>
+              {!heading && (
+                <>
+                  <EditableBackendName
+                    label={draft.label}
+                    fallback={DEFAULT_OPENAI_API_LABEL}
+                    onCommit={(label) => setDraft({ ...draft, label })}
+                  />
+                  {" · "}
+                </>
+              )}
+              {effectiveProtocol ? `${protocolLabel(effectiveProtocol)} · ` : ""}
+            </>
           )}
-          {" "}· {displayModelCount} models
+          {displayModelCount} models
           {saving ? ` · ${t("models_backend_status_saving")}` : ""}
           {status ? ` · ${status}` : ""}
         </div>
@@ -1259,7 +1299,7 @@ function BackendCard({
               {t("models_backend_antigravity_login")}
             </button>
           )}
-          {usesCustomAcp && (
+          {(usesCustomAcp || isAddedApiEndpoint(draft)) && (
             <button
               className={styles.iconBtn}
               disabled={busy}

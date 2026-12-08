@@ -708,6 +708,33 @@ describe("modelRegistry", () => {
       expect(findProviderQualifiedModel(registry, "gpt-5.5", "openai-api")).toBeUndefined();
     });
 
+    it("keeps two endpoints with the same name apart in the picker", () => {
+      const first = compatible({ id: "openai-api", label: "example.com" });
+      const second = compatible({
+        id: "endpoint-example-com",
+        label: "example.com",
+        discovered_models: [model("gpt-5.5"), model("only-on-second")],
+      });
+      const other = compatible({ id: "endpoint-other", label: "other.dev" });
+      const registry = buildModelRegistry(true, [first, second, other]);
+      const groupOf = (providerId: string) => [
+        ...new Set(
+          registry.filter((entry) => entry.providerId === providerId).map((entry) => entry.group),
+        ),
+      ];
+
+      expect(groupOf("openai-api")).toEqual(["example.com"]);
+      expect(groupOf("endpoint-example-com")).toEqual(["example.com (2)"]);
+      expect(groupOf("endpoint-other")).toEqual(["other.dev"]);
+      // The same model id on both endpoints stays addressable on each.
+      expect(findProviderQualifiedModel(registry, "gpt-5.5", "openai-api")?.group).toBe(
+        "example.com",
+      );
+      expect(
+        findProviderQualifiedModel(registry, "gpt-5.5", "endpoint-example-com")?.group,
+      ).toBe("example.com (2)");
+    });
+
     it("never demotes a hand-picked or custom model behind the More disclosure", () => {
       const discovered_models = [
         model("gpt-5.5"),

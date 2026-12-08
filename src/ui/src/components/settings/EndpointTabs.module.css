@@ -1,0 +1,177 @@
+/* Underline tabs, sized to sit under a card heading without competing with
+ * it. The rule along the bottom is an inset shadow on the whole strip, so
+ * it runs under the plus as well and the selected tab's underline sits
+ * exactly on it. */
+.strip {
+  display: flex;
+  align-items: center;
+  max-width: 760px;
+  margin: var(--space-1) 0 var(--space-2);
+  box-shadow: inset 0 -1px 0 var(--divider);
+}
+
+/* The scrolling tabs and the arrows laid over their faded edges. The plus
+ * sits outside this, so it never scrolls out of reach. */
+.scrollWrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+/* `position: relative` makes this the offset parent of the tabs, which the
+ * bring-into-view arithmetic relies on. The padding leaves room for focus
+ * rings, which a scrolling box would otherwise clip. */
+.tabs {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-1) 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* A cut-off edge fades out, so it is plain that more tabs lie that way.
+ * The outermost 24px are fully clear: that is where the arrow sits, so it
+ * never overlaps a half-visible tab. */
+.fadeLeft {
+  mask-image: linear-gradient(to right, transparent 24px, black 64px);
+}
+
+.fadeRight {
+  mask-image: linear-gradient(to left, transparent 24px, black 64px);
+}
+
+.fadeLeft.fadeRight {
+  mask-image: linear-gradient(
+    to right,
+    transparent 24px,
+    black 64px,
+    black calc(100% - 64px),
+    transparent calc(100% - 24px)
+  );
+}
+
+/* Arrows over the faded edges: shown only on a side that has hidden tabs,
+ * and laid over the strip so they never change its width. */
+.scrollBtn {
+  position: absolute;
+  top: var(--space-1);
+  bottom: 3px;
+  z-index: 1;
+  width: 24px;
+  display: grid;
+  place-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.scrollBtn:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.scrollBtnLeft {
+  left: 0;
+}
+
+.scrollBtnRight {
+  right: 0;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 220px;
+  height: 32px;
+  padding: 0 var(--space-2);
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text-primary);
+}
+
+.tab:focus-visible,
+.add:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+/* Neutral, not coral: the accent is reserved for primary actions. */
+.tabSelected {
+  color: var(--text-primary);
+  border-bottom-color: var(--text-primary);
+  cursor: default;
+}
+
+.tabNew {
+  font-style: italic;
+}
+
+.tabLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Whether the endpoint is switched on: filled when on, hollow when off. */
+.dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--text-faint);
+  border-radius: 50%;
+}
+
+.dotOn {
+  border-color: currentColor;
+  background: currentColor;
+}
+
+.add {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  margin-left: var(--space-1);
+  display: grid;
+  place-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.add:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+/* The selected tab's name is its rename control. Here it takes the tab's
+ * own colour and size instead of the muted summary-line look, and keeps
+ * its hover highlight as the hint that it can be clicked. */
+.tabName {
+  margin: 0;
+  padding: 2px var(--space-1);
+  color: inherit;
+  max-width: 180px;
+}

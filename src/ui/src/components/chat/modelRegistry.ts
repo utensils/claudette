@@ -311,6 +311,7 @@ export function buildModelRegistry(
   antigravityEnabled = false,
 ): readonly Model[] {
   let models: Model[] | undefined;
+  const groupLabels = distinctBackendLabels(backends);
   for (const backend of backends) {
     if (!shouldExposeBackendModels(
       backend,
@@ -319,9 +320,50 @@ export function buildModelRegistry(
       antigravityEnabled,
     )) continue;
     const target = models ??= [...MODELS];
-    collectFlatBackendModels(backend, resolvePickerModels(backend), target);
+    collectFlatBackendModels(
+      backend,
+      resolvePickerModels(backend),
+      target,
+      groupLabels.get(backend.id) ?? backendGroupLabel(backend),
+    );
   }
   return models ?? MODELS;
+}
+
+function backendGroupLabel(backend: Pick<BackendRegistrySource, "label" | "kind">): string {
+  return backend.kind === "codex_native" ? "Codex" : backend.label;
+}
+
+/**
+ * Display names for `backends`, keyed by id, with repeats numbered: the
+ * second "example.com" becomes "example.com (2)".
+ *
+ * The picker groups models under their provider's name, so two providers
+ * with the same name would be merged into one list with no way to tell
+ * their models apart, which happens as soon as two API endpoints on the
+ * same host are added. Settings uses the same names for its endpoint tabs,
+ * so a tab and its picker group always read alike. Numbering counts every
+ * backend given, enabled or not, which keeps a name stable when another
+ * endpoint is switched off.
+ */
+export function distinctBackendLabels(
+  backends: readonly Pick<BackendRegistrySource, "id" | "label" | "kind">[],
+): Map<string, string> {
+  const seen = new Map<string, number>();
+  const labels = new Map<string, string>();
+  for (const backend of backends) {
+    const label = backendGroupLabel(backend);
+    // The legacy Codex gateway row is never listed anywhere, so it must not
+    // take the plain "Codex" name from the native Codex backend.
+    if (backend.kind === "codex_subscription") {
+      labels.set(backend.id, label);
+      continue;
+    }
+    const count = (seen.get(label) ?? 0) + 1;
+    seen.set(label, count);
+    labels.set(backend.id, count === 1 ? label : `${label} (${count})`);
+  }
+  return labels;
 }
 
 type PickerModels = {
@@ -386,6 +428,7 @@ function collectFlatBackendModels(
   backend: BackendRegistrySource,
   { models: backendModels, chosenIds }: PickerModels,
   target: Model[],
+  providerDisplayLabel: string,
 ): void {
   const rankedModels = rankBackendModels(backendModels);
   const primaryVersions = primaryVersionKeysByPrefix(rankedModels);
@@ -397,7 +440,6 @@ function collectFlatBackendModels(
     if (!model.id || seen.has(model.id)) continue;
     seen.add(model.id);
     const isNativeCodex = backend.kind === "codex_native";
-    const providerDisplayLabel = isNativeCodex ? "Codex" : backend.label;
     // A model the user picked by hand stays in the primary list however
     // old its version band looks: hiding it behind "More" would undo the
     // choice.

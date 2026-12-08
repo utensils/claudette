@@ -4,18 +4,22 @@ import styles from "./EditableBackendName.module.css";
 
 /**
  * A backend's display name that can be renamed in place. It reads as plain
- * text in the card's summary line; hovering (or focusing) it highlights
- * it, and clicking turns it into an input. Enter or blur commits,
+ * text where it sits (the selected endpoint tab); hovering or focusing it
+ * highlights it, and clicking turns it into an input. Enter or blur commits,
  * Escape cancels. An emptied name commits `fallback`, which the backend
  * treats as "use the automatic name".
  */
 export function EditableBackendName({
   label,
+  display,
   fallback,
   className,
   onCommit,
 }: {
   label: string;
+  /** Text shown at rest when it differs from the name being edited, such
+   *  as a name numbered to tell two endpoints apart. Defaults to `label`. */
+  display?: string;
   fallback: string;
   className?: string;
   onCommit: (name: string) => void;
@@ -32,7 +36,7 @@ export function EditableBackendName({
         aria-label={`${label}: ${t("models_backend_rename")}`}
         onClick={() => setDraft(label)}
       >
-        {label}
+        {display ?? label}
       </button>
     );
   }

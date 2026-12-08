@@ -68,7 +68,7 @@ const serviceMocks = vi.hoisted(() => ({
   ),
   launchCodexLogin: vi.fn(() => Promise.resolve()),
   launchAntigravityLogin: vi.fn(() => Promise.resolve()),
-  deleteAgentBackend: vi.fn(() => Promise.resolve([])),
+  deleteAgentBackend: vi.fn(() => Promise.resolve([] as AgentBackendConfig[])),
   defaultHarnessForKind: (kind: AgentBackendConfig["kind"]) => {
     switch (kind) {
       case "anthropic":
@@ -490,11 +490,11 @@ describe("ModelSettings", () => {
       "openai_responses",
     ]);
 
-    // The card is headed "API endpoint". Its summary line carries the
-    // endpoint's name (renamable in place) and the protocol, in place of
-    // the raw kind.
-    expect(container.textContent).toContain("models_backend_api_endpoint");
-    expect(container.textContent).toContain(" · models_backend_protocol_anthropic · ");
+    // The card is headed "API endpoints". The endpoint's name is its tab
+    // (renamable in place), and the summary line leads with the protocol
+    // in place of the raw kind.
+    expect(container.textContent).toContain("models_backend_api_endpoints");
+    expect(container.textContent).toContain("models_backend_protocol_anthropic · ");
     expect(container.textContent).not.toContain("openai_api · ");
     const title = container.querySelector<HTMLButtonElement>(
       'button[title="models_backend_rename"]',
@@ -582,10 +582,10 @@ describe("ModelSettings", () => {
     expect(protocolSelects[0].options[0].textContent).toBe(
       "models_backend_protocol_auto_detected",
     );
-    expect(container.textContent).toContain("OpenAI API · models_backend_protocol_openai · ");
+    expect(container.textContent).toContain("models_backend_protocol_openai · ");
     // OpenAI's own API is an endpoint like any other: same heading, with
     // "OpenAI API" as its name. Exactly one card (not Ollama's) gets it.
-    expect(container.textContent).toContain("models_backend_api_endpoint");
+    expect(container.textContent).toContain("models_backend_api_endpoints");
     const names = container.querySelectorAll('button[title="models_backend_rename"]');
     expect(names).toHaveLength(1);
     expect(names[0].textContent).toBe("OpenAI API");
@@ -639,6 +639,82 @@ describe("ModelSettings", () => {
     expect(serviceMocks.saveAgentBackend).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "openai-api", api_protocol: "anthropic_messages" }),
     );
+  });
+
+  it("keeps every API endpoint in one card, as tabs, with Remove on added ones", async () => {
+    const builtin = backend({
+      id: "openai-api",
+      label: "OpenAI API",
+      kind: "openai_api",
+      base_url: "https://api.openai.com",
+      enabled: false,
+      default_model: null,
+      model_discovery: true,
+    });
+    const codex = backend({ id: "codex", label: "Codex", kind: "codex_native" });
+    const added = backend({
+      id: "endpoint-example-com",
+      label: "example.com",
+      kind: "openai_api",
+      base_url: "https://example.com/v1",
+      enabled: true,
+      default_model: null,
+      model_discovery: true,
+      detected_api_protocol: "anthropic_messages",
+    });
+    appStore.agentBackends = [builtin, codex, added];
+    serviceMocks.listAgentBackends.mockResolvedValue({
+      backends: [builtin, codex, added],
+      default_backend_id: "anthropic",
+      warnings: [],
+    });
+    serviceMocks.deleteAgentBackend.mockClear();
+    serviceMocks.deleteAgentBackend.mockResolvedValue([builtin, codex]);
+
+    const container = await renderModelSettings();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // One card for both endpoints: its heading appears once, with a tab each.
+    const text = () => container.textContent ?? "";
+    expect(text().split("models_backend_api_endpoints").length - 1).toBe(1);
+    const tabs = () => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["OpenAI API", "example.com"]);
+    // Only the selected endpoint's settings are drawn. It opens on the one
+    // that is switched on, and an added endpoint can be removed.
+    const baseUrls = () =>
+      Array.from(container.querySelectorAll<HTMLInputElement>("input"))
+        .map((input) => input.value)
+        .filter((value) => value.startsWith("https://"));
+    expect(baseUrls()).toEqual(["https://example.com/v1"]);
+    const removeButtons = () =>
+      Array.from(container.querySelectorAll("button")).filter(
+        (candidate) => candidate.textContent === "models_acp_remove",
+      );
+    expect(removeButtons()).toHaveLength(1);
+    // The plus for another endpoint is part of the card.
+    expect(
+      container.querySelector('button[aria-label="models_endpoint_add_button"]'),
+    ).not.toBeNull();
+
+    // The built-in endpoint's tab shows its settings, with no Remove.
+    await act(async () => {
+      tabs()[0].click();
+    });
+    expect(baseUrls()).toEqual(["https://api.openai.com"]);
+    expect(removeButtons()).toHaveLength(0);
+
+    // Back on the added endpoint, Remove deletes that endpoint.
+    await act(async () => {
+      tabs()[1].click();
+    });
+    await act(async () => {
+      removeButtons()[0].click();
+      await Promise.resolve();
+    });
+    expect(serviceMocks.deleteAgentBackend).toHaveBeenCalledWith("endpoint-example-com");
   });
 
   it("shows a failed test as an error on the card", async () => {
