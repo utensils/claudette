@@ -1,0 +1,13 @@
+.frame {
+  display: block;
+  width: 100%;
+  border: 0;
+}
+
+.fill {
+  height: 100%;
+}
+
+.auto {
+  min-height: 120px;
+}
