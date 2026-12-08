@@ -196,6 +196,35 @@ pub enum Action {
         #[arg(long)]
         text: bool,
     },
+    /// A task's review loop: its rounds (the default), or your answer when
+    /// the loop stopped to ask, or the task's own loop. Answers and loop
+    /// changes are owner only.
+    #[command(name = "review-loop")]
+    #[command(group(clap::ArgGroup::new("loop_action").args(
+        ["run_round", "accept", "take_over", "loop_file", "clear_loop"]
+    )))]
+    ReviewLoop {
+        /// Factory id or unambiguous name.
+        factory: String,
+        /// Task id.
+        task: String,
+        /// Run one more review round (one yes buys exactly one round).
+        #[arg(long)]
+        run_round: bool,
+        /// Accept the change with its findings open; they become deferred.
+        #[arg(long)]
+        accept: bool,
+        /// Stop the loop and block the task: you take it over.
+        #[arg(long)]
+        take_over: bool,
+        /// Give the task its own loop, from a JSON file holding the
+        /// `review.loop` shorthand (it wins over the recipe's).
+        #[arg(long)]
+        loop_file: Option<PathBuf>,
+        /// Drop the task's own loop; the recipe's applies again.
+        #[arg(long)]
+        clear_loop: bool,
+    },
 }
 
 /// Fields of a task, shared by `task add` and `task update`.
@@ -873,6 +902,61 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
                 Render::Json
             })
         }
+        Action::ReviewLoop {
+            factory,
+            task,
+            run_round,
+            accept,
+            take_over,
+            loop_file,
+            clear_loop,
+        } => {
+            let answer = if run_round {
+                Some("run_round")
+            } else if accept {
+                Some("accept")
+            } else if take_over {
+                Some("take_over")
+            } else {
+                None
+            };
+            match (answer, loop_file, clear_loop) {
+                (Some(answer), _, _) => {
+                    let mut r = Request::new(
+                        "factory_review_loop_answer",
+                        json!({ "task_id": task, "answer": answer }),
+                    )
+                    .of(factory);
+                    r.requires = Some("factory_review_loop_answer");
+                    r
+                }
+                (None, Some(path), _) => {
+                    let mut r = Request::new(
+                        "factory_review_loop_override",
+                        json!({ "task_id": task, "review_loop": read_json_file(&path)? }),
+                    )
+                    .of(factory);
+                    r.requires = Some("factory_review_loop_override");
+                    r
+                }
+                (None, None, true) => {
+                    let mut r = Request::new(
+                        "factory_review_loop_override",
+                        json!({ "task_id": task, "review_loop": null }),
+                    )
+                    .of(factory);
+                    r.requires = Some("factory_review_loop_override");
+                    r
+                }
+                (None, None, false) => {
+                    let mut r =
+                        Request::new("factory_task_review_rounds", json!({ "task_id": task }))
+                            .of(factory);
+                    r.requires = Some("factory_task_review_rounds");
+                    r
+                }
+            }
+        }
     })
 }
 
@@ -1138,6 +1222,14 @@ fn owner_only(action: &Action) -> bool {
         Action::Task {
             action: TaskAction::RequestChanges { .. },
         } => true,
+        Action::ReviewLoop {
+            run_round,
+            accept,
+            take_over,
+            loop_file,
+            clear_loop,
+            ..
+        } => *run_round || *accept || *take_over || loop_file.is_some() || *clear_loop,
         Action::Task {
             action: TaskAction::Move { stage, .. },
         } => stage.trim() == "done",

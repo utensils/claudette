@@ -107,6 +107,31 @@ pub struct TaskSummary {
     /// stuck. `None` for a task that is moving or simply waiting its turn.
     #[serde(default)]
     pub stall: Option<StallInfo>,
+    /// The task's review round, 1-based since its last restart, when its
+    /// review role runs a loop. `None` without a loop or before round 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_round: Option<u32>,
+    /// Where the task's review loop stands. `None` without a loop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_loop_state: Option<ReviewLoopState>,
+}
+
+/// Where a task's review loop stands, for the board and the lead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewLoopState {
+    /// A review round is out.
+    Running,
+    /// The last round asked for a fix, and another round may run after it.
+    Fixing,
+    /// The loop asked the owner (or stopped) and has no answer yet.
+    WaitingOnOwner,
+    /// The last round found nothing blocking.
+    Converged,
+    /// The change was accepted with its findings open.
+    AcceptedOpen,
+    /// The owner took the task over: no further rounds.
+    Stopped,
 }
 
 /// One board column.

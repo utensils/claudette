@@ -197,6 +197,10 @@ pub enum LoopReason {
     Growth { rules: Vec<StopRule> },
     /// The rounds allowed (`auto_rounds` plus owner-granted ones) have run.
     RoundCap { rounds: u32 },
+    /// This many rounds in a row ended with no reviewer report (they do
+    /// not count toward the cap, so the engine asks instead of retrying
+    /// for ever).
+    NoReports { rounds: u32 },
 }
 
 /// What the engine does after a round's merged findings are in.
@@ -278,6 +282,10 @@ pub struct RoundReviewer {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ReviewVerdict>,
     pub blocking: u32,
+    /// The categories of the reviewer's blocking findings, each once, in
+    /// the order first raised (T24; absent from older records).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
 }
 
 /// The merged list of a round, in counts.
@@ -436,6 +444,7 @@ mod tests {
                 run_id: Some("run-1".into()),
                 verdict: Some(ReviewVerdict::ChangesRequested),
                 blocking: 1,
+                categories: Vec::new(),
             }],
             merged: MergedRound {
                 blocking: 1,

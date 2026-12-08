@@ -520,7 +520,10 @@ export type RecipeIssue =
   | { issue: "fix_without_loop"; role: string }
   | { issue: "unknown_agent_name"; name: string }
   | { issue: "command_without_agent"; name: string }
-  | { issue: "nothing_understood" };
+  | { issue: "nothing_understood" }
+  /** Warning: a reviewer (`reviewer`, 0-based) or the merge run (no
+   * `reviewer`) is sent a slash command its agent's harness cannot run. */
+  | { issue: "command_prompt_not_native"; role: string; reviewer?: number; name: string };
 
 export type RecipeSource = "repo" | "template" | "default";
 
@@ -751,7 +754,8 @@ export interface GrowthNumbers {
 
 export type LoopReason =
   | { kind: "growth"; rules: StopRule[] }
-  | { kind: "round_cap"; rounds: number };
+  | { kind: "round_cap"; rounds: number }
+  | { kind: "no_reports"; rounds: number };
 
 export type LoopStep =
   | { step: "converged" }
@@ -854,6 +858,100 @@ export interface Estimate {
   high_hours: number;
   /** Runs behind the samples ("from N past runs"). */
   sample_runs: number;
+}
+
+// ----- The review loop engine (T24) -----
+
+/** Where a task's review loop stands. */
+export type ReviewLoopState =
+  | "running"
+  | "fixing"
+  | "waiting_on_owner"
+  | "converged"
+  | "accepted_open"
+  | "stopped";
+
+export interface TaskSummary {
+  /** The task's newest review round (1-based since its last restart), when
+   *  a review loop applies. Absent from an older backend. */
+  review_round?: number | null;
+  /** Where the loop stands, when one applies. Absent from an older backend. */
+  review_loop_state?: ReviewLoopState | null;
+}
+
+export interface WorkerReport {
+  /** A fix run in a review loop: what became of each ledger finding it
+   *  was sent. Absent otherwise. */
+  findingsAddressed?: { id: string; outcome: "fixed" | "declined"; reason?: string }[];
+}
+
+/** The owner's answer when a review loop stops to ask. */
+export type ReviewLoopAnswer = "run_round" | "accept" | "take_over";
+
+/** One review round as the task drawer reads it: the record (flattened),
+ *  the ledger after it, and the owner's side. */
+export interface ReviewRoundDetail extends ReviewRoundRecord {
+  ledger: LedgerFinding[];
+  /** False while the round's reviewers are still out. */
+  resolved: boolean;
+  /** The round never got a reviewer started (it does not count). */
+  abandoned: boolean;
+  loop_on: boolean;
+  open_blocking: number;
+  answer?: ReviewLoopAnswer;
+  /** The owner action that asked about this round. */
+  ask_action_id?: number;
+  ask_open: boolean;
+  /** The task's total cost when the round resolved. */
+  cost_usd?: number;
+  /** The run to read: the merge run, else the one reviewer that reported. */
+  result_run_id?: string;
+  /** This round waits on the owner's answer now. Absent from an older backend. */
+  waiting?: boolean;
+  /** The answers the owner may give now; empty unless `waiting`. */
+  options?: ReviewLoopAnswer[];
+  /** "Run one more round" is among `options`. */
+  run_round_offered?: boolean;
+  /** Why the round waits, when it does. */
+  waiting_reason?: LoopReason;
+  /** "Round n of m": counted rounds up to and including this one... */
+  rounds_counted?: number;
+  /** ...of the rounds the loop allows now (`auto_rounds` plus grants);
+   * absent without a loop, which caps nothing. */
+  rounds_allowed?: number;
+  /** The loop in force for the task; absent without one. */
+  review_loop?: ReviewLoop;
+  /** The loop in force is the task's own, not the recipe's. */
+  overridden?: boolean;
+  /** This round's cost: the task's spend since the previous round resolved. */
+  round_cost_usd?: number;
+  /** Each finding of the ledger after this round. */
+  finding_details?: RoundFindingDetail[];
+  /** The lead's decision about this round's ask, if they recorded one. */
+  lead_take?: { event_id: number; text: string };
+}
+
+/** One ledger finding in a round's detail. */
+export interface RoundFindingDetail {
+  id: string;
+  priority?: FindingPriority;
+  outcome: FindingOutcome;
+  /** The round after which the fix run that reported it fixed or declined ran. */
+  addressed_after_round?: number;
+}
+
+export interface RoundReviewer {
+  /** Categories of the reviewer's blocking findings, each once. Absent from older records. */
+  categories?: string[];
+}
+
+/** What answering a review loop did. */
+export interface ReviewLoopAnswerOutcome {
+  task_id: string;
+  round: number;
+  answer: ReviewLoopAnswer;
+  closed_action_id?: number;
+  event_id: number;
 }
 
 // ---------------------------------------------------------------------------

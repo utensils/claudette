@@ -35,6 +35,7 @@ const LOOP_ISSUES = new Set<string>([
   "unknown_agent_name",
   "command_without_agent",
   "nothing_understood",
+  "command_prompt_not_native",
 ]);
 
 const isLoopIssue = (issue: RecipeIssue) => LOOP_ISSUES.has(issue.issue);
@@ -115,6 +116,14 @@ function textFor(issue: RecipeIssue, t: TFunction<"factory">, tLoop: TFunction<"
       return tLoop("issue.command_without_agent", { name: issue.name });
     case "nothing_understood":
       return tLoop("issue.nothing_understood");
+    case "command_prompt_not_native":
+      return issue.reviewer === undefined
+        ? tLoop("issue.command_prompt_not_native_merge", { role: issue.role, name: issue.name })
+        : tLoop("issue.command_prompt_not_native", {
+            role: issue.role,
+            n: issue.reviewer + 1,
+            name: issue.name,
+          });
     default:
       return t("create.issue_unknown", {
         issue: String((issue as { issue?: unknown }).issue ?? ""),

@@ -45,7 +45,14 @@ pub fn task_story_with(
     let task = super::super::state::get_task(db, task_id)?;
     let f = load(db, &task.factory_id, now, inputs)?;
     let events = task_events(db, &task.factory_id, task_id)?;
-    Ok(story(&f, &task, &events, now))
+    let mut story = story(&f, &task, &events, now);
+    // The review loop engine's rounds since the task's last restart (T24).
+    story.loop_rounds =
+        super::super::review_rounds::task_review_rounds(db, &task.factory_id, task_id)?
+            .into_iter()
+            .map(|d| d.record)
+            .collect();
+    Ok(story)
 }
 
 /// [`task_story_with`] with the settings' silence threshold and no

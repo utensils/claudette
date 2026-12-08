@@ -1367,3 +1367,22 @@ async fn a_create_without_draft_does_not_ask_for_capabilities() {
         ["list_repositories", "factory_create"]
     );
 }
+
+/// The commands a review loop's ask shows the owner parse with this CLI
+/// into the answer for that factory and task (T24's ask once named only
+/// the task, which the CLI refuses).
+#[test]
+fn a_review_loop_asks_commands_parse_into_their_answers() {
+    let commands =
+        claudette::factory::review_rounds::resolve::answer_commands("fac-1", "task-9", true);
+    assert_eq!(commands.len(), 3);
+    for (command, answer) in commands.iter().zip(["run_round", "accept", "take_over"]) {
+        let words: Vec<&str> = command.split_whitespace().collect();
+        assert_eq!(words[..2], ["claudette", "factory"], "{command}");
+        let (method, params, factory, _) = shape(&words[2..]);
+        assert_eq!(method, "factory_review_loop_answer", "{command}");
+        assert_eq!(factory.as_deref(), Some("fac-1"));
+        assert_eq!(params["task_id"], "task-9");
+        assert_eq!(params["answer"], answer, "{command}");
+    }
+}

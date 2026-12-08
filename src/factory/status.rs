@@ -188,11 +188,28 @@ pub fn factory_status_with(
     let approvals = approval_facts(db, factory_id, &tasks)?;
     let (mut stalls, lead_stall) =
         super::stall::gather(db, &factory, &tasks, &runs, &open, &approvals, inputs, now)?;
+    let loops = super::review_rounds::factory_loops(db, &factory.recipe, &tasks, &open)?;
     let ctx = StallContext {
         factory_status: factory.status,
         inputs,
         now,
     };
+    // A loop that waits on the owner is a stall on the owner whether or not
+    // its ask is open (one closed by hand is asked again by the sweep).
+    for t in &tasks {
+        if let Some(round) = loops.get(&t.id).and_then(|l| l.waiting_round())
+            && t.stage != TaskStage::Done
+            && stalls
+                .get(&t.id)
+                .is_none_or(|s| s.cause != StallCause::WaitingOnOwner)
+        {
+            let since = round.resolved_at.as_deref().unwrap_or(&t.updated_at);
+            stalls.insert(
+                t.id.clone(),
+                super::stall::waiting_on_review_loop(since, round.ask_action_id, &ctx),
+            );
+        }
+    }
     let none = RunFacts::default();
     let stage_of: HashMap<&str, TaskStage> =
         tasks.iter().map(|t| (t.id.as_str(), t.stage)).collect();
@@ -250,6 +267,8 @@ pub fn factory_status_with(
                             .get(&t.id)
                             .and_then(|a| a.changes_requested.clone()),
                         stall,
+                        review_round: loops.get(&t.id).and_then(|l| l.round_number()),
+                        review_loop_state: loops.get(&t.id).and_then(|l| l.state()),
                     }
                 })
                 .collect();

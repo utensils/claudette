@@ -73,6 +73,9 @@ pub(crate) const METHODS: &[&str] = &[
     "factory_overview",
     "factory_run_nudge",
     "factory_describe_review_loop",
+    "factory_review_loop_answer",
+    "factory_review_loop_override",
+    "factory_task_review_rounds",
     "factory_get_overview",
     "factory_task_story",
     "factory_portfolio",
@@ -215,6 +218,23 @@ pub(crate) enum Call {
         catalog: Option<claudette::factory::review_loop::DescribeCatalog>,
         repository_id: Option<String>,
     },
+    /// The owner answers a review loop that stopped to ask (T24).
+    ReviewLoopAnswer {
+        factory_id: String,
+        task_id: String,
+        answer: claudette::factory::review_rounds::LoopAnswer,
+    },
+    /// The owner sets (or with `null`, clears) a task's own review loop.
+    ReviewLoopOverride {
+        factory_id: String,
+        task_id: String,
+        review_loop: Option<claudette::factory::review_loop::LoopInput>,
+    },
+    /// A task's review rounds since its last restart.
+    TaskReviewRounds {
+        factory_id: String,
+        task_id: String,
+    },
     /// One factory's Overview (T26). `since`: RFC 3339; `None` is the
     /// app's local midnight today.
     GetOverview {
@@ -270,6 +290,9 @@ impl Call {
             Self::Overview { .. } => "factory_overview",
             Self::RunNudge { .. } => "factory_run_nudge",
             Self::DescribeReviewLoop { .. } => "factory_describe_review_loop",
+            Self::ReviewLoopAnswer { .. } => "factory_review_loop_answer",
+            Self::ReviewLoopOverride { .. } => "factory_review_loop_override",
+            Self::TaskReviewRounds { .. } => "factory_task_review_rounds",
             Self::GetOverview { .. } => "factory_get_overview",
             Self::TaskStory { .. } => "factory_task_story",
             Self::Portfolio { .. } => "factory_portfolio",
@@ -333,6 +356,8 @@ pub(crate) fn owner_only(method: &str, p: &Value) -> bool {
     match method {
         "factory_owner_action_complete"
         | "factory_task_request_changes"
+        | "factory_review_loop_answer"
+        | "factory_review_loop_override"
         | "factory_complete"
         | "factory_archive" => true,
         "factory_task_move" => p.get("to").and_then(Value::as_str) == Some("done"),
@@ -480,6 +505,20 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
                 text: req(p, "text")?,
                 catalog: opt(p, "catalog")?,
                 repository_id: opt(p, "repository_id")?,
+            },
+            "factory_review_loop_answer" => Call::ReviewLoopAnswer {
+                factory_id: id("factory_id")?,
+                task_id: id("task_id")?,
+                answer: req(p, "answer")?,
+            },
+            "factory_review_loop_override" => Call::ReviewLoopOverride {
+                factory_id: id("factory_id")?,
+                task_id: id("task_id")?,
+                review_loop: opt(p, "review_loop")?,
+            },
+            "factory_task_review_rounds" => Call::TaskReviewRounds {
+                factory_id: id("factory_id")?,
+                task_id: id("task_id")?,
             },
             "factory_get_overview" => Call::GetOverview {
                 factory_id: id("factory_id")?,
@@ -712,6 +751,34 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
             &text,
             catalog,
             repository_id.as_deref(),
+        )),
+        Call::ReviewLoopAnswer {
+            factory_id,
+            task_id,
+            answer,
+        } => to_json(super::review_loop::answer_review_loop_with(
+            mh,
+            &factory_id,
+            &task_id,
+            answer,
+        )),
+        Call::ReviewLoopOverride {
+            factory_id,
+            task_id,
+            review_loop,
+        } => to_json(super::review_loop::set_task_review_loop_with(
+            mh,
+            &factory_id,
+            &task_id,
+            review_loop.as_ref(),
+        )),
+        Call::TaskReviewRounds {
+            factory_id,
+            task_id,
+        } => to_json(super::review_loop::task_review_rounds_in(
+            &open(mh)?,
+            &factory_id,
+            &task_id,
         )),
         Call::GetOverview { factory_id, since } => to_json(insights::get_factory_overview_in(
             &open(mh)?,

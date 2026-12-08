@@ -88,6 +88,8 @@
     "fix_without_loop": "„Korrigieren mit“ gilt nur für eine Review-Schleife. Schalte die Schleife ein, um es zu nutzen.",
     "unknown_agent_name": "{{name}} ist kein Agent, den Claudette kennt.",
     "command_without_agent": "{{name}} ist ein Befehl, aber es wurde kein Agent genannt, der ihn ausführt.",
-    "nothing_understood": "Darin steht nichts, das ein Review beschreibt. Nenne die Agenten und die Anzahl der Runden."
+    "nothing_understood": "Darin steht nichts, das ein Review beschreibt. Nenne die Agenten und die Anzahl der Runden.",
+    "command_prompt_not_native": "Rolle {{role}}, Reviewer {{n}} führt /{{name}} aus, aber sein Agent kann keine Slash-Befehle ausführen. Er erhält den Text des Befehls, wenn /{{name}} eine Befehlsdatei ist, sonst das Reviewer-Briefing mit /{{name}} als Schwerpunkt.",
+    "command_prompt_not_native_merge": "Rolle {{role}}: Die Zusammenführung führt /{{name}} aus, aber ihr Agent kann keine Slash-Befehle ausführen. Sie erhält den Text des Befehls, wenn /{{name}} eine Befehlsdatei ist, sonst das Zusammenführungs-Briefing mit /{{name}} als Schwerpunkt."
   }
 }

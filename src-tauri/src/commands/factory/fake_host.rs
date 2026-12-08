@@ -96,6 +96,11 @@ pub(crate) struct FakeHost {
     pub send_fails_for: Mutex<HashSet<String>>,
     /// Session creation fails for a tab whose name contains this.
     pub fail_session_named: Mutex<Option<String>>,
+    /// Backend ids (`""` for an agent with none) whose harness cannot run
+    /// slash commands, besides the built-in `codex` and `antigravity` ids.
+    pub no_slash_commands: Mutex<HashSet<String>>,
+    /// Command files: name to text.
+    pub command_files: Mutex<HashMap<String, String>>,
 }
 
 impl FakeHost {
@@ -124,6 +129,8 @@ impl FakeHost {
             unavailable: Mutex::default(),
             backend_errors: Mutex::default(),
             send_fails_for: Mutex::default(),
+            no_slash_commands: Mutex::default(),
+            command_files: Mutex::default(),
             fail_session_named: Mutex::default(),
         });
         let _ = host.me.set(Arc::downgrade(&host));
@@ -442,5 +449,19 @@ impl FactoryHost for FakeHost {
         } else {
             BackendCheck::Usable
         }
+    }
+
+    fn lacks_slash_commands(&self, agent: &claudette::model::RecipeAgent) -> bool {
+        let id = agent.backend_id.clone().unwrap_or_default();
+        let builtin = matches!(id.as_str(), "codex" | "codex-subscription" | "antigravity");
+        builtin || self.no_slash_commands.lock().unwrap().contains(&id)
+    }
+
+    fn command_text(&self, _repo_path: &Path, name: &str) -> Option<String> {
+        self.command_files
+            .lock()
+            .unwrap()
+            .get(name.trim_start_matches('/'))
+            .cloned()
     }
 }

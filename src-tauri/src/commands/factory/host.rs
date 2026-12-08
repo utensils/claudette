@@ -166,6 +166,12 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
     /// Whether `agent`'s backend can run a turn. Sign-in and quota are only
     /// found out by sending.
     async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck;
+    /// Whether `agent` (its backend and model, the app's default when
+    /// unset) resolves to a harness that cannot run slash commands.
+    fn lacks_slash_commands(&self, agent: &claudette::model::RecipeAgent) -> bool;
+    /// The text of slash command `name` when it is a command file of the
+    /// repository or the user (`command_prompts::read_command_text`).
+    fn command_text(&self, repo_path: &Path, name: &str) -> Option<String>;
 
     /// One session's live state, or `None` when it has no agent entry.
     async fn session(&self, chat_session_id: &str) -> Option<SessionLiveness> {
@@ -550,6 +556,20 @@ impl FactoryHost for TauriHost {
             }
             Err(e) => classify_backend_error(&e),
         }
+    }
+
+    fn lacks_slash_commands(&self, agent: &claudette::model::RecipeAgent) -> bool {
+        Database::open(&self.db_path).is_ok_and(|db| {
+            crate::commands::agent_backends::lacks_slash_commands(
+                &db,
+                agent.backend_id.as_deref(),
+                agent.model.as_deref(),
+            )
+        })
+    }
+
+    fn command_text(&self, repo_path: &Path, name: &str) -> Option<String> {
+        claudette::factory::command_prompts::read_command_text(Some(repo_path), name)
     }
 }
 

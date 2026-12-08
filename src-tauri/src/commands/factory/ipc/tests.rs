@@ -52,6 +52,9 @@ const SPEC_METHODS: &[&str] = &[
     "factory_overview",
     "factory_run_nudge",
     "factory_describe_review_loop",
+    "factory_review_loop_answer",
+    "factory_review_loop_override",
+    "factory_task_review_rounds",
     "factory_get_overview",
     "factory_task_story",
     "factory_portfolio",
@@ -343,6 +346,18 @@ fn sample(fx: &Fx, method: &str) -> (Value, &'static [&'static str]) {
         "factory_task_story" => (json!({ "task_id": t }), &["task_id"]),
         "factory_portfolio" => (json!({}), &[]),
         "factory_describe_review_loop" => (json!({ "text": "Codex reviews twice." }), &["text"]),
+        "factory_review_loop_answer" => (
+            json!({ "factory_id": f, "task_id": t, "answer": "accept" }),
+            &["factory_id", "task_id", "answer"],
+        ),
+        "factory_review_loop_override" => (
+            json!({ "factory_id": f, "task_id": t, "review_loop": { "auto_rounds": 2 } }),
+            &["factory_id", "task_id"],
+        ),
+        "factory_task_review_rounds" => (
+            json!({ "factory_id": f, "task_id": t }),
+            &["factory_id", "task_id"],
+        ),
         other => panic!("no sample for {other}"),
     }
 }
@@ -847,6 +862,42 @@ async fn every_method_dispatches_to_its_layer() {
     assert_eq!(v["patch"]["agents"][0]["backend_id"], "ollama", "{v}");
     ok("factory_describe_review_loop");
 
+    let v = fx
+        .call(
+            "factory_task_review_rounds",
+            json!({ "factory_id": f, "task_id": fx.t1.id }),
+        )
+        .await
+        .unwrap();
+    assert!(v.is_array(), "{v}");
+    ok("factory_task_review_rounds");
+    let err = fx
+        .call(
+            "factory_review_loop_answer",
+            json!({ "factory_id": f, "task_id": fx.t1.id, "answer": "run_round" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "review_loop_not_waiting", "{err}");
+    ok("factory_review_loop_answer");
+    let v = fx
+        .call(
+            "factory_review_loop_override",
+            json!({ "factory_id": f, "task_id": fx.t1.id, "review_loop": { "auto_rounds": 2 } }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(v["data"]["review_loop"]["auto_rounds"], 2, "{v}");
+    let err = fx
+        .call(
+            "factory_review_loop_override",
+            json!({ "factory_id": f, "task_id": fx.t1.id, "review_loop": { "auto_rounds": 99 } }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid", "{err}");
+    ok("factory_review_loop_override");
+
     // The fix round is still running: complete and archive both refuse.
     for m in ["factory_complete", "factory_archive"] {
         let err = fx
@@ -1040,6 +1091,9 @@ required_params! {
     params_overview => "factory_overview",
     params_run_nudge => "factory_run_nudge",
     params_describe_review_loop => "factory_describe_review_loop",
+    params_review_loop_answer => "factory_review_loop_answer",
+    params_review_loop_override => "factory_review_loop_override",
+    params_task_review_rounds => "factory_task_review_rounds",
     params_get_overview => "factory_get_overview",
     params_task_story => "factory_task_story",
     params_portfolio => "factory_portfolio",
@@ -1205,6 +1259,14 @@ async fn an_agent_caller_cannot_make_owner_only_calls() {
         (
             "factory_task_request_changes",
             json!({ "factory_id": f, "task_id": t, "note": "x" }),
+        ),
+        (
+            "factory_review_loop_answer",
+            json!({ "factory_id": f, "task_id": t, "answer": "run_round" }),
+        ),
+        (
+            "factory_review_loop_override",
+            json!({ "factory_id": f, "task_id": t, "review_loop": null }),
         ),
         (
             "factory_task_move",

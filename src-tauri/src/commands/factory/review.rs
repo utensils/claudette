@@ -30,10 +30,12 @@ use std::path::Path;
 use serde::Deserialize;
 use tauri::AppHandle;
 
+use claudette::factory::command_prompts;
 use claudette::factory::recipe::{self, PromptVars, ResolvedRole};
 use claudette::factory::review_merge::{
     self as groups, GroupOutcome, GroupState, MergeStart, ReviewGroup,
 };
+use claudette::factory::review_rounds::{self as rounds, RoundOpened};
 use claudette::factory::runs::PlanRun;
 use claudette::factory::{FactoryError, orchestration, state as fstate};
 use claudette::model::{Factory, FactoryRun, FactoryTask, RecipeAgent, RoleKind, Workspace};
@@ -43,7 +45,7 @@ use super::host::{Host, TauriHost};
 use super::orchestrator::{
     OrchResult, OrchestratorError, SpawnedRun, SpawningGuard, WorkWorkspace, after_restore,
     base_branch, case_insensitive_paths, codes, db_ok, deadline, fail_spawn, open, permission_for,
-    plan_spawning_by, render, repository_not_found, resolve, restored, send_checked, send_spec,
+    plan_spawning_by, repository_not_found, resolve, restored, send_checked, send_spec,
     start_and_send, task_of, work_workspace,
 };
 use super::wake;
@@ -208,6 +210,9 @@ pub(crate) async fn spawn_review_with(
     host: &Host,
     input: SpawnReviewInput,
 ) -> OrchResult<Vec<SpawnedRun>> {
+    // A round whose reviewers settled is resolved before the loop's gate
+    // reads it.
+    resolve_rounds(host, &input.factory_id).await;
     let (factory, task, role, repo) = {
         let db = open(host)?;
         let factory = fstate::get_factory(&db, &input.factory_id)?;
@@ -219,6 +224,8 @@ pub(crate) async fn spawn_review_with(
         )?;
         let repo = db_ok(db.get_repository(&factory.repository_id))?
             .ok_or_else(|| repository_not_found(&factory.repository_id))?;
+        // The review loop's cap: refused before anything is restored.
+        rounds::ensure_review_round_allowed(&db, &factory.recipe, &task, &role.id)?;
         (factory, task, role, repo)
     };
     let ws_id = task.workspace_id.clone().ok_or_else(|| {
@@ -241,7 +248,8 @@ pub(crate) async fn spawn_review_with(
     vars.base_branch = base_branch(&repo).await;
     let skills = host.skills(Path::new(&repo.path));
     // Rendered now to refuse a bad prompt before anything is restored.
-    render(&role, &vars, &skills)?;
+    let command_text = |name: &str| host.command_text(Path::new(&repo.path), name);
+    member_prompts(&role, &vars, &skills, None, &command_text)?;
     if matches!(found, WorkWorkspace::Archived(_)) {
         // What would refuse the round anyway, read first: nothing is
         // restored for a review that cannot start.
@@ -256,24 +264,162 @@ pub(crate) async fn spawn_review_with(
     vars.worktree_path = workspace.worktree_path.clone().unwrap_or_default();
     vars.branch = workspace.branch_name.clone();
     let noted = after_restore(was_restored, &workspace);
-    let mut prompt = render(&role, &vars, &skills).map_err(&noted)?;
-    if let Some(pr) = pr_line(&task) {
-        prompt.push_str(&pr);
-    }
-    review_in(host, factory, task, role, &workspace, prompt)
+    // The round's commits, read now: a git failure leaves them unknown.
+    let (head_sha, base_sha) = rounds::resolve::branch_shas(
+        workspace.worktree_path.as_deref().unwrap_or_default(),
+        &vars.base_branch,
+    )
+    .await;
+    // From round 2, the ledger and what this round reviews.
+    vars.prior_rounds = open(host)
+        .and_then(|db| {
+            let state = rounds::task_loop(&db, &factory.recipe, &task, Some(&role.id))?;
+            Ok(rounds::prior_for_next_round(
+                &db,
+                &state,
+                head_sha.as_deref(),
+            )?)
+        })
+        .map_err(&noted)?;
+    let prompts = member_prompts(
+        &role,
+        &vars,
+        &skills,
+        pr_line(&task).as_deref(),
+        &command_text,
+    )
+    .map_err(&noted)?;
+    let shas = (head_sha, base_sha);
+    review_in(host, factory, task, role, &workspace, prompts, shas)
         .await
         .map_err(&noted)
 }
 
-/// Start the review round for `task` in its usable `workspace`.
+/// One reviewer's first message, and its form for an agent that cannot
+/// run slash commands when the prompt is one.
+#[derive(Debug, Clone)]
+pub(crate) struct MemberPrompt {
+    pub text: String,
+    pub without_commands: Option<String>,
+}
+
+impl MemberPrompt {
+    /// What `agent` is sent: an agent whose resolved harness cannot run
+    /// slash commands (the member, a fallback standing in for it, or the
+    /// merge run's) never gets a bare `/command` line.
+    pub fn for_agent(&self, host: &Host, agent: &RecipeAgent) -> &str {
+        match &self.without_commands {
+            Some(plain) if host.lacks_slash_commands(agent) => plain,
+            _ => &self.text,
+        }
+    }
+}
+
+/// Each reviewer's first message, in the role's agent order: the member's
+/// own prompt when it has one (`member_prompt`), else the role's, with the
+/// PR line after. A fallback agent is sent the prompt of the member it
+/// stands in for, in the form its harness can run: for a command prompt,
+/// the command file's text (`command_text`), else the reviewer brief with
+/// the command as its focus.
+fn member_prompts(
+    role: &ResolvedRole,
+    vars: &PromptVars,
+    skills: &dyn recipe::SkillLookup,
+    pr: Option<&str>,
+    command_text: &dyn Fn(&str) -> Option<String>,
+) -> OrchResult<Vec<MemberPrompt>> {
+    let invalid =
+        |e: recipe::RecipeError| OrchestratorError::new(codes::PROMPT_INVALID, e.to_string());
+    (0..reviewers(role).len().max(1))
+        .map(|i| {
+            let with_pr = |mut text: String| {
+                if let Some(pr) = pr {
+                    text.push_str(pr);
+                }
+                text
+            };
+            let text = with_pr(
+                recipe::render_member_prompt(role, i, vars, skills)
+                    .map_err(invalid)?
+                    .text,
+            );
+            let file = command_prompts::command_name(&recipe::member_prompt(role, i))
+                .and_then(|name| command_text(&name));
+            let without_commands = command_prompts::render_member_prompt_without_commands(
+                role,
+                i,
+                vars,
+                skills,
+                file.as_deref(),
+            )
+            .map_err(invalid)?
+            .map(|p| with_pr(p.text));
+            Ok(MemberPrompt {
+                text,
+                without_commands,
+            })
+        })
+        .collect()
+}
+
+/// Start the review round for `task` in its usable `workspace`: claim the
+/// round, then run its reviewers. A round claimed but never started is
+/// closed as abandoned (it does not count).
 async fn review_in(
     host: &Host,
     factory: Factory,
     task: FactoryTask,
     role: ResolvedRole,
     workspace: &Workspace,
-    prompt: String,
+    prompts: Vec<MemberPrompt>,
+    shas: (Option<String>, Option<String>),
 ) -> OrchResult<Vec<SpawnedRun>> {
+    let mut claimed = None;
+    let result = review_round(
+        host,
+        &factory,
+        &task,
+        &role,
+        workspace,
+        &prompts,
+        shas,
+        &mut claimed,
+    )
+    .await;
+    let spawned_any = matches!(&result, Ok(s) if !s.is_empty());
+    if let (Some((key, opened)), false) = (&claimed, spawned_any) {
+        let reason = match &result {
+            Err(e) => e.to_string(),
+            Ok(_) => "no reviewer started".to_string(),
+        };
+        if let Err(e) = open(host).and_then(|db| {
+            Ok(rounds::abandon_round(
+                &db,
+                &factory.id,
+                &task.id,
+                key,
+                opened,
+                &reason,
+            )?)
+        }) {
+            tracing::warn!(target: "claudette::factory", error = %e, "could not close an abandoned review round");
+        }
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn review_round(
+    host: &Host,
+    factory: &Factory,
+    task: &FactoryTask,
+    role: &ResolvedRole,
+    workspace: &Workspace,
+    prompts: &[MemberPrompt],
+    shas: (Option<String>, Option<String>),
+    claimed: &mut Option<(String, RoundOpened)>,
+) -> OrchResult<Vec<SpawnedRun>> {
+    let (factory, task, role) = (factory.clone(), task.clone(), role.clone());
     let agents = reviewers(&role);
     let grouped = agents.len() > 1;
     // D35: one review round per task, a group or a single reviewer.
@@ -310,6 +456,30 @@ async fn review_in(
     // The gates a plan would apply, BEFORE sealing: a round that cannot
     // start leaves no group behind.
     open(host).and_then(|db| Ok(groups::ensure_review_can_start(&db, &task)?))?;
+    // Claim the round (once per round number, so two racing spawns claim
+    // one) with its reviewers and commits, before any is planned.
+    {
+        let db = open(host)?;
+        let state = rounds::ensure_review_round_allowed(&db, &factory.recipe, &task, &role.id)?;
+        let opened = RoundOpened {
+            round: state.next_round(),
+            epoch: state.epoch,
+            role_id: role.id.clone(),
+            group_id: group.as_ref().map(|g| g.group_id.clone()),
+            members: member_ids.clone(),
+            labels: choices
+                .iter()
+                .map(|c| groups::agent_label(&c.agent))
+                .collect(),
+            head_sha: shas.0.clone(),
+            base_sha: shas.1.clone(),
+            loop_on: state.is_on(),
+        };
+        match rounds::claim_round(&db, &factory.id, &task.id, &opened)? {
+            Some(key) => *claimed = Some((key, opened)),
+            None => return Err(review_in_progress(&task.id)),
+        }
+    }
     if let Some(group) = &group {
         let sealed = open(host).and_then(|db| Ok(groups::seal_group(&db, group)?))?;
         if sealed == groups::SealOutcome::ReviewInProgress {
@@ -320,9 +490,9 @@ async fn review_in(
         }
     }
 
-    let mut planned: Vec<(FactoryRun, SpawningGuard<'_>, AgentChoice)> = Vec::new();
+    let mut planned: Vec<(FactoryRun, SpawningGuard<'_>, AgentChoice, &MemberPrompt)> = Vec::new();
     let mut first_error = None;
-    for (id, choice) in member_ids.into_iter().zip(choices) {
+    for (index, (id, choice)) in member_ids.into_iter().zip(choices).enumerate() {
         if let Some(reason) = &choice.skip {
             if let Some(group) = &group {
                 record_unplanned(host, group, &id, &choice.agent, reason);
@@ -341,7 +511,7 @@ async fn review_in(
             id.clone(),
             !grouped,
         ) {
-            Ok((run, guard)) => planned.push((run, guard, choice)),
+            Ok((run, guard)) => planned.push((run, guard, choice, &prompts[index])),
             Err(e) => {
                 if let Some(group) = &group {
                     record_unplanned(
@@ -375,7 +545,7 @@ async fn review_in(
 
     let mut spawned = Vec::new();
     let mut last_error = None;
-    for (run, guard, choice) in &planned {
+    for (run, guard, choice, prompt) in &planned {
         if let Some((from, reason)) = &choice.fallback_from {
             note_fallback(host, run, from, reason, None);
         }
@@ -390,7 +560,7 @@ async fn review_in(
             &role,
             &choice.agent,
             &workspace.id,
-            &prompt,
+            prompt,
             &mut taken,
         )
         .await
@@ -497,7 +667,7 @@ async fn spawn_member(
     role: &ResolvedRole,
     agent: &RecipeAgent,
     workspace_id: &str,
-    prompt: &str,
+    prompt: &MemberPrompt,
     taken: &mut HashSet<String>,
 ) -> OrchResult<SpawnedRun> {
     let name = if run.role_kind == RoleKind::MergeReview {
@@ -516,7 +686,8 @@ async fn spawn_member(
             .map_err(|e| OrchestratorError::new(codes::SESSION_CREATE_FAILED, e))?;
         left_behind = Some(format!("session {session}"));
         let spec = send_spec(agent, permission_for(role));
-        match start_and_send(host, guard, run, workspace_id, &session, prompt, &spec).await {
+        let first = prompt.for_agent(host, agent);
+        match start_and_send(host, guard, run, workspace_id, &session, first, &spec).await {
             Ok(started) => Ok(SpawnedRun {
                 run: started,
                 workspace_id: workspace_id.to_string(),
@@ -551,7 +722,7 @@ async fn spawn_member(
                     tracing::warn!(target: "claudette::factory", error = %err, "could not archive the abandoned review tab");
                 }
                 let spec = send_spec(&fallback, permission_for(role));
-                send_checked(host, &rebound, &retry, prompt, &spec).await?;
+                send_checked(host, &rebound, &retry, prompt.for_agent(host, &fallback), &spec).await?;
                 Ok(SpawnedRun {
                     run: rebound,
                     workspace_id: workspace_id.to_string(),
@@ -618,6 +789,29 @@ pub(crate) async fn resolve_groups_with(host: &Host, factory_id: &str) {
                 "could not resolve a review group; retrying on the next trigger"
             );
         }
+    }
+    resolve_rounds(host, factory_id).await;
+}
+
+/// Resolve the factory's review rounds whose reviewers (and merge run)
+/// have settled: after the groups, so a round sees its group's outcome.
+/// Wakes the lead when a round with a loop resolved. Never fails; errors
+/// are logged and retried on the next trigger.
+pub(crate) async fn resolve_rounds(host: &Host, factory_id: &str) {
+    match rounds::resolve::sweep(host.db_path(), factory_id, chrono::Utc::now()).await {
+        Ok(resolved) if !resolved.is_empty() => {
+            host.emit_factory_updated(factory_id);
+            if resolved.iter().any(|r| r.loop_on) {
+                wake::enqueue_with(host, factory_id);
+            }
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(
+            target: "claudette::factory",
+            factory_id = %factory_id,
+            error = %e,
+            "could not resolve review rounds; retrying on the next trigger"
+        ),
     }
 }
 
@@ -714,7 +908,7 @@ async fn merge_prompt(
     group: &ReviewGroup,
     role: &ResolvedRole,
     merge_run: &FactoryRun,
-) -> OrchResult<(Workspace, String)> {
+) -> OrchResult<(Workspace, MemberPrompt)> {
     let (factory, task, repo) = {
         let db = open(host)?;
         let factory = fstate::get_factory(&db, &group.factory_id)?;
@@ -738,24 +932,64 @@ async fn merge_prompt(
     vars.branch = workspace.branch_name.clone();
     vars.base_branch = base_branch(&repo).await;
     let skills = host.skills(Path::new(&repo.path));
+    // From round 2, the merger sees the ledger too.
+    vars.prior_rounds = {
+        let db = open(host)?;
+        let state = rounds::task_loop(&db, &factory.recipe, &task, Some(&group.role_id))?;
+        match state
+            .rounds
+            .iter()
+            .rev()
+            .find(|r| r.opened.group_id.as_deref() == Some(group.group_id.as_str()))
+        {
+            Some(r) => {
+                rounds::prior_for_round(&db, &state, r.opened.round, r.opened.head_sha.as_deref())?
+            }
+            None => String::new(),
+        }
+    };
     // The labels, ids and tallies recorded with the merge run, not a second
     // computation: the merger sees the ids its report is checked against.
     let (inputs, tallies) = groups::planned_merge_inputs(&open(host)?, merge_run)?;
-    let rendered = recipe::render_merge_prompt(role, &vars, &inputs.reports, &skills)
-        .map_err(|e| OrchestratorError::new(codes::PROMPT_INVALID, e.to_string()))?
-        .text;
+    let invalid =
+        |e: recipe::RecipeError| OrchestratorError::new(codes::PROMPT_INVALID, e.to_string());
     // Reviewers are named by backend/model, not `reviewer-N` (D36).
-    let mut prompt = groups::label_merge_prompt(&rendered, &inputs.labels);
-    prompt.push_str("\n\n");
-    prompt.push_str(&groups::panel_section(&tallies, &inputs));
-    if !inputs.omitted.is_empty() {
-        prompt.push_str(&format!(
-            "\n\n## Reports left out\n\nThese reports are over the report size limit and are not included; say so in `summary`: {}",
-            inputs.omitted.join(", ")
-        ));
-    }
-    if let Some(pr) = pr_line(&task) {
-        prompt.push_str(&pr);
-    }
-    Ok((workspace, prompt))
+    let finish = |rendered: String| {
+        let mut prompt = groups::label_merge_prompt(&rendered, &inputs.labels);
+        prompt.push_str("\n\n");
+        prompt.push_str(&groups::panel_section(&tallies, &inputs));
+        if !inputs.omitted.is_empty() {
+            prompt.push_str(&format!(
+                "\n\n## Reports left out\n\nThese reports are over the report size limit and are not included; say so in `summary`: {}",
+                inputs.omitted.join(", ")
+            ));
+        }
+        if let Some(pr) = pr_line(&task) {
+            prompt.push_str(&pr);
+        }
+        prompt
+    };
+    let rendered = recipe::render_merge_prompt(role, &vars, &inputs.reports, &skills)
+        .map_err(invalid)?
+        .text;
+    // A merge agent that cannot run slash commands gets the command's text,
+    // or the merge brief with the command as its focus.
+    let file = command_prompts::merge_command(role)
+        .and_then(|name| host.command_text(Path::new(&repo.path), &name));
+    let without_commands = command_prompts::render_merge_prompt_without_commands(
+        role,
+        &vars,
+        &inputs.reports,
+        &skills,
+        file.as_deref(),
+    )
+    .map_err(invalid)?
+    .map(|p| finish(p.text));
+    Ok((
+        workspace,
+        MemberPrompt {
+            text: finish(rendered),
+            without_commands,
+        },
+    ))
 }

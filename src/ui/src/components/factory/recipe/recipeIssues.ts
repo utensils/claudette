@@ -6,7 +6,8 @@ export function isWarningIssue(issue: RecipeIssue): boolean {
   return (
     issue.issue === "unknown_key" ||
     issue.issue === "review_overrides_recipe" ||
-    issue.issue === "fix_without_loop"
+    issue.issue === "fix_without_loop" ||
+    issue.issue === "command_prompt_not_native"
   );
 }
 

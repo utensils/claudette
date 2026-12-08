@@ -88,6 +88,8 @@
     "fix_without_loop": "Fix with only applies to a review loop. Turn the loop on to use it.",
     "unknown_agent_name": "{{name}} is not an agent Claudette knows.",
     "command_without_agent": "{{name}} is a command, but no agent was named to run it.",
-    "nothing_understood": "Nothing in that describes a review. Name the agents and how many rounds to run."
+    "nothing_understood": "Nothing in that describes a review. Name the agents and how many rounds to run.",
+    "command_prompt_not_native": "Role {{role}}, reviewer {{n}} runs /{{name}}, but its agent cannot run slash commands. It gets the command's text if /{{name}} is a command file, otherwise the reviewer brief with /{{name}} as its focus.",
+    "command_prompt_not_native_merge": "Role {{role}}: the merge runs /{{name}}, but its agent cannot run slash commands. It gets the command's text if /{{name}} is a command file, otherwise the merge brief with /{{name}} as its focus."
   }
 }

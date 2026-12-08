@@ -39,6 +39,21 @@ what is already decided, under "Already decided".
   read more or leave it out. Once you can, report it: that other code has the same flaw changes
   where the fix belongs, not whether you report it.
 
+## Later rounds
+
+When the task context has a "Prior review rounds" section, this is not the first round: the change
+was reviewed, the worker fixed what was found, and you check the result. That section lists the
+findings so far by id, with what became of each, and says what this round reviews:
+
+- **A delta review** covers only what changed since the last round (the `git diff` range it
+  gives). Check that each fix holds and that the fixes broke nothing. Do not re-review the rest of
+  the branch.
+- **A full review** covers the whole branch again.
+
+A finding whose fix does not hold is raised again, at the same path and line, so it keeps its id.
+A finding you do not raise again counts as fixed. Do not raise a finding marked declined or
+deferred again unless the code around it changed.
+
 ## What counts as blocking
 
 A finding is **blocking** only if it is one of:

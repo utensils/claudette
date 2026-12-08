@@ -74,7 +74,8 @@ a run settles, hits its deadline or needs attention, and batches settles that la
 3. **Spawn.** One task, one run, one branch, one worktree. Pick the role whose guidance fits the
    task, and give your reason when you spawn. Tell the worker what to read and what it must not
    touch in the task's spec.
-4. **Review once**, with reviewers that did not write the change (below).
+4. **Review**, with reviewers that did not write the change: once, or as many rounds as the
+   review role's loop runs (below).
 5. **Check the combination and hand over** (below).
 6. **Close the loop.** Once a task is done: record the decisions its report raised, add real
    follow-ups as backlog tasks, unblock dependents, and move the card.
@@ -105,7 +106,8 @@ Everything else (layout, copy, styling, docs, tooling) gets ordinary tests and a
 
 ## Review
 
-Every change is reviewed **once**, by agents that did not write it. Prefer reviewers from a
+Every change is reviewed by agents that did not write it: **once**, unless the review role has a
+loop (below). Prefer reviewers from a
 different model family from the author's. Give reviewers the task, not your opinion of the change:
 a reviewer handed your conclusion returns it confirmed. Tell them what is already decided so they
 do not re-argue it, and name the risks you want examined.
@@ -125,14 +127,45 @@ blocking findings to the fix round as they are, priorities included. Do not re-a
 finding or send it to the worker; it stays on the record in the report. If a reviewer failed, the
 merged report covers the ones that reported, and its summary says how many did.
 
-Blocking findings go back to the worker as one list, for one fix round (`run_resume`). Everything
-else is a nit: fix it yourself if it takes a minute, add it to one follow-up task if a user would
-notice it, or drop it. Do not spend a round trip on a nit, and do not let follow-ups breed
-follow-ups.
+Without a loop, blocking findings go back to the worker as one list, for one fix round
+(`run_resume`). Everything else is a nit: fix it yourself if it takes a minute, add it to one
+follow-up task if a user would notice it, or drop it. Do not spend a round trip on a nit, and do not
+let follow-ups breed follow-ups.
 
-A second review is for a risky change that was substantially rewritten in its fix round, not for
-small fixes. Before you accept a fix round, check that the fix commits actually contain the tests
-the report describes; reports have described tests that were never committed.
+Without a loop, a second review is for a risky change that was substantially rewritten in its fix
+round, not for small fixes. Before you accept a fix round, check that the fix commits actually
+contain the tests the report describes; reports have described tests that were never committed.
+
+**Review loops.** `roles` lists each review role's policy under `review_loops`: how many rounds
+run without asking (`auto_rounds`), which priorities block, and what happens after. A role without a
+loop of its own names the loop its rounds run under; only in a recipe with no loop at all does it
+state the no-loop policy above. With a loop the app
+keeps the rounds for you:
+
+- Each resolved round wakes you with one line: "round N resolved, K blocking open:" then the step.
+  `factory_status` shows the task's `review_round` and `review_loop_state`.
+- "fix then review": call `run_resume` with no findings. The app sends the worker the round's open
+  blocking findings from its ledger, each with an id, and the worker reports what became of each
+  (`findingsAddressed`). You may pass findings to narrow the list (matched by path and line), never
+  to add one. Then call `review_spawn` again: from round 2 the reviewers and the merge get the
+  ledger, and review what changed since the last round (or the whole branch, if the loop says so).
+- "converged": no blocking findings are left; carry on as after a clean review.
+- "asked the owner": the rounds allowed are used up, or the fixes are growing out of proportion
+  (more fix lines than the change, most findings on code the fixes wrote, or a P0 older than the
+  change). The app has asked the owner, once. `review_spawn`, `run_resume`, `run_spawn` and a move
+  of the task to `in_flight` are refused with `review_round_cap` until they answer; do not work
+  around it. An owner's change request on the task is their answer (one more round). You may add your take with
+  `decision_record` on the task, then end your turn. Their answer wakes you: "run one more review
+  round" buys exactly one round (fix, then review); "accept" means the open findings are deferred
+  and the task goes on to approval; "take over" blocks the task for the owner.
+- "accepted with the findings open": the loop's `then: continue` accepted for the owner, recorded
+  as a numbered decision. Mention the open findings when you ask for approval.
+- Two rounds in a row with no reviewer report ask the owner too ("no reviewer report"): do not
+  keep retrying a review whose reviewers all fail.
+- Once the rounds allowed have run, no further round runs, even after "converged" or an accepted
+  loop, until the owner requests changes (each request allows one more round). A task's rounds
+  run under the recipe's loop (the first review role whose loop applies to the task), whichever
+  review role you name.
 
 A fix for a flaky test that nobody reproduced is not a fix: ask for a reproduction first.
 
@@ -153,7 +186,8 @@ as a numbered decision on the task with your reason, so you need no `decision_re
 Rewrite the task's spec before the next run if the old one led the worker astray.
 
 It is refused while a run on the task is unsettled (stop it first), while its review round is still
-being merged, for a task that is done, and for a task the owner has approved. Never use it to get
+being merged, for a task that is done, for a task the owner has approved, and while the task's
+review loop waits on the owner's answer. Never use it to get
 away from review findings: findings go to a fix round. Starting over throws work away, so the bar
 is that the work cannot be used, not that it was criticised.
 
@@ -223,7 +257,9 @@ Your context is the scarcest thing on the team: it has to last the whole effort.
   reviewers' findings. When you need to judge code, read the specific file.
 - Match the role to the work, following the recipe's guidance: a cheaper model for UI, copy and
   docs, a stronger one for logic and for risky reviews.
-- One review round, one fix round.
+- Keep to each review role's policy as `roles` states it under `review_loops`. In a recipe without
+  any loop a role says "no loop": its rounds are yours to keep to. With a loop the app counts the
+  rounds and asks the owner, and you never spend a round it refuses.
 - Wake messages and repeated notices about a run you already handled need no reply.
 - The factory may have a budget. Once spend reaches it, no run can be planned (`spawn_refused`) and
   you are no longer woken. One last wake still arrives, ending with "Budget reached": record where

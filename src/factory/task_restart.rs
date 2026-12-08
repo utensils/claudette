@@ -56,6 +56,9 @@ pub enum RestartRefusal {
     NothingToRestart,
     /// The task's workspace changed while the restart was starting.
     WorkspaceChanged,
+    /// The task's review loop is waiting on the owner; only they may start
+    /// it over (which would reset the round count).
+    ReviewLoopAsk,
 }
 
 impl std::fmt::Display for RestartRefusal {
@@ -77,6 +80,10 @@ impl std::fmt::Display for RestartRefusal {
             Self::WorkspaceChanged => {
                 "its workspace changed while the restart was starting; read factory_status and \
                  try again"
+            }
+            Self::ReviewLoopAsk => {
+                "its review loop is waiting on the owner's answer; a restart would reset the \
+                 rounds, so only the owner may start it over. Wait for their answer"
             }
         })
     }
@@ -166,6 +173,22 @@ pub fn restart_task(
         task_id: task_id.to_string(),
         why,
     };
+    if by == RestartBy::Agent {
+        // The loop waits on the owner even with no ask open (one closed by
+        // hand, before the sweep asks again); the open ask is checked again
+        // inside the transaction.
+        let task = db
+            .get_factory_task(task_id)?
+            .filter(|t| t.factory_id == factory_id);
+        let factory = db.get_factory(factory_id)?;
+        if let (Some(task), Some(factory)) = (task, factory)
+            && super::review_rounds::task_loop(db, &factory.recipe, &task, None)?
+                .waiting_round()
+                .is_some()
+        {
+            return Err(refused(RestartRefusal::ReviewLoopAsk));
+        }
+    }
     let outcome = db.restart_factory_task(&RestartRequest {
         factory_id,
         task_id,
@@ -174,6 +197,7 @@ pub fn restart_task(
         group_keys: (REVIEW_GROUP, REVIEW_GROUP_MERGING, REVIEW_GROUP_RESOLVED),
         event_key: TASK_RESTARTED,
         reason,
+        loop_ask_key: super::review_rounds::REVIEW_LOOP_ASK,
     })?;
     match outcome {
         RestartOutcome::Restarted(done) => Ok(TaskRestart {
@@ -196,6 +220,7 @@ pub fn restart_task(
         RestartOutcome::Approved => Err(refused(RestartRefusal::Approved)),
         RestartOutcome::NothingToRestart => Err(refused(RestartRefusal::NothingToRestart)),
         RestartOutcome::WorkspaceChanged(_) => Err(refused(RestartRefusal::WorkspaceChanged)),
+        RestartOutcome::LoopAskOpen => Err(refused(RestartRefusal::ReviewLoopAsk)),
     }
 }
 

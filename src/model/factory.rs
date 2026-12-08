@@ -432,6 +432,16 @@ pub struct WorkerReport {
     pub decisions: Vec<String>,
     pub unverified: Vec<String>,
     pub summary: String,
+    /// A fix run in a review loop: what became of each ledger finding it
+    /// was sent, by id. Absent (the usual case, and every report written
+    /// before loops) means unknown: the findings stay open until the next
+    /// review round judges them.
+    #[serde(
+        default,
+        rename = "findingsAddressed",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub findings_addressed: Vec<FindingAddressed>,
     /// The task's acceptance bullets (0-based indices) the worker verified.
     /// Optional: reports from before it existed, or that leave it out,
     /// still validate. Left out when empty, so they serialize unchanged.
@@ -441,6 +451,27 @@ pub struct WorkerReport {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub acceptance_met: Vec<usize>,
+}
+
+/// What a fix run did about one ledger finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddressedOutcome {
+    Fixed,
+    Declined,
+}
+
+/// One entry of a worker report's `findingsAddressed`. Unknown keys (a
+/// worker that adds `path` or `note`) are ignored, not refused: a fix
+/// report must never fail validation over its bookkeeping.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingAddressed {
+    /// The ledger finding's id, as the fix brief listed it.
+    pub id: String,
+    pub outcome: AddressedOutcome,
+    /// Why, for a declined finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// How much a review finding matters. `P0` is the most severe; the order of
@@ -840,5 +871,27 @@ mod tests {
     fn a_saved_recipe_json_round_trips_byte_for_byte() {
         let recipe: Recipe = serde_json::from_str(SAVED_RECIPE_JSON).unwrap();
         assert_eq!(serde_json::to_string(&recipe).unwrap(), SAVED_RECIPE_JSON);
+    }
+
+    /// A fix report's `findingsAddressed` entries may carry keys the
+    /// schema does not name: they are ignored, never a failed report.
+    #[test]
+    fn findings_addressed_ignores_unknown_keys() {
+        let report: WorkerReport = serde_json::from_value(serde_json::json!({
+            "status": "completed", "prUrl": null, "branch": "b", "checks": [],
+            "decisions": [], "unverified": [], "summary": "s",
+            "findingsAddressed": [
+                {"id": "F1-1", "outcome": "fixed", "path": "src/a.rs", "note": "done"}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            report.findings_addressed,
+            [FindingAddressed {
+                id: "F1-1".into(),
+                outcome: AddressedOutcome::Fixed,
+                reason: None,
+            }]
+        );
     }
 }

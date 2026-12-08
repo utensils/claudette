@@ -4308,3 +4308,6 @@ fn tools_list_opens_no_database_until_a_factory_run_exists() {
     empty.bind("s");
     assert!(!crate::commands::factory::agent_tools::list_with(&empty, missing, "s").ok);
 }
+
+#[path = "review_loop_tests.rs"]
+mod review_loop;

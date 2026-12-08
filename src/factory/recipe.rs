@@ -171,6 +171,17 @@ pub enum RecipeIssue {
     CommandWithoutAgent { name: String },
     /// "Describe it": nothing in the text describes a review.
     NothingUnderstood,
+    /// Warning: a reviewer (`reviewer`, 0-based) or the merge run (no
+    /// `reviewer`) has a slash-command prompt, and its agent resolves to a
+    /// harness that cannot run slash commands. It is sent the command's
+    /// text when the command is a file, else the reviewer brief with the
+    /// command as its focus.
+    CommandPromptNotNative {
+        role: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reviewer: Option<usize>,
+        name: String,
+    },
 }
 
 impl RecipeIssue {
@@ -182,6 +193,7 @@ impl RecipeIssue {
             Self::UnknownKey { .. }
                 | Self::ReviewOverridesRecipe { .. }
                 | Self::FixWithoutLoop { .. }
+                | Self::CommandPromptNotNative { .. }
         )
     }
 }
@@ -290,6 +302,22 @@ impl fmt::Display for RecipeIssue {
                 "nothing in the text describes a review: name the reviewers (for example Codex or \
                  Claude), how many rounds to run, and what to do after"
             ),
+            Self::CommandPromptNotNative {
+                role,
+                reviewer,
+                name,
+            } => {
+                let who = match reviewer {
+                    Some(n) => format!("reviewer {} of role {role:?}", n + 1),
+                    None => format!("the merge run of role {role:?}"),
+                };
+                write!(
+                    f,
+                    "{who} is sent the slash command /{name}, and its agent cannot run slash \
+                     commands: it gets the command's text if /{name} is a command file, else the \
+                     reviewer brief with /{name} as its focus"
+                )
+            }
         }
     }
 }
@@ -351,6 +379,11 @@ pub struct PromptVars {
     /// The recipe's guidance on choosing between roles, for the lead's
     /// brief. Shown in the context block only; not a template variable.
     pub guidance: String,
+    /// From a review loop's second round on: the findings ledger so far and
+    /// what this round reviews (`crate::factory::review_rounds`), for the
+    /// reviewers and the merge run. Shown in the context block only, under
+    /// "Prior review rounds"; not a template variable. Empty leaves it out.
+    pub prior_rounds: String,
 }
 
 /// Standing permissions shown when the caller supplies none: the safe
@@ -678,7 +711,7 @@ fn default_timeout(kind: RoleKind) -> Option<u32> {
     }
 }
 
-fn has_main_source(prompt: &PromptSource) -> bool {
+pub(crate) fn has_main_source(prompt: &PromptSource) -> bool {
     [
         &prompt.inline,
         &prompt.skill,
@@ -691,7 +724,7 @@ fn has_main_source(prompt: &PromptSource) -> bool {
 
 /// The prompt a role kind gets when its role names no source. `append` is
 /// kept.
-fn default_prompt(kind: RoleKind, append: Option<String>) -> PromptSource {
+pub(crate) fn default_prompt(kind: RoleKind, append: Option<String>) -> PromptSource {
     let mut prompt = match kind {
         RoleKind::Lead => builtin("lead"),
         RoleKind::Implement => builtin("worker"),
@@ -741,7 +774,7 @@ pub fn resolve_role(recipe: &Recipe, role_id: &str) -> Result<ResolvedRole, Reci
     })
 }
 
-fn non_empty(s: &Option<String>) -> Option<&str> {
+pub(crate) fn non_empty(s: &Option<String>) -> Option<&str> {
     s.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
 
@@ -813,6 +846,17 @@ pub fn render_merge_prompt(
         Some(p) if has_main_source(p) => p.clone(),
         other => default_prompt(RoleKind::MergeReview, other.and_then(|p| p.append.clone())),
     };
+    render(
+        RoleKind::MergeReview,
+        &prompt,
+        vars,
+        skills,
+        Some(reports_section(reports)),
+    )
+}
+
+/// The merge run's "Reviewer reports" section.
+pub(crate) fn reports_section(reports: &[String]) -> String {
     let mut section = String::from("## Reviewer reports");
     if reports.is_empty() {
         section.push_str("\n\nNo reviewer reports were supplied.");
@@ -824,10 +868,10 @@ pub fn render_merge_prompt(
             report.trim()
         ));
     }
-    render(RoleKind::MergeReview, &prompt, vars, skills, Some(section))
+    section
 }
 
-fn render(
+pub(crate) fn render(
     kind: RoleKind,
     prompt: &PromptSource,
     vars: &PromptVars,
@@ -1044,6 +1088,7 @@ fn context_block(vars: &PromptVars, include_findings: bool) -> String {
             &format_findings(&vars.blocking_findings),
         );
     }
+    section("Prior review rounds", &vars.prior_rounds);
     // Always present, so briefs can point at it.
     section("Standing permissions", vars.standing_permissions_text());
     out
@@ -1148,6 +1193,7 @@ mod tests {
             decided: vec!["Refunds are full only".into()],
             standing_permissions: String::new(),
             guidance: String::new(),
+            prior_rounds: String::new(),
         }
     }
 

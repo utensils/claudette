@@ -52,6 +52,9 @@ impl Database {
             if task.stage == TaskStage::Done {
                 return Ok(RestartOutcome::Done);
             }
+            if req.by_agent && open_tagged_action_on_task(&tx, req, req.loop_ask_key)? {
+                return Ok(RestartOutcome::LoopAskOpen);
+            }
             if req.by_agent && task.stage == TaskStage::AwaitingApproval {
                 // On `self.conn`, the transaction's own connection.
                 let events = self.list_factory_timeline_events(req.factory_id, ROUND_NOTE_KEYS)?;
@@ -82,6 +85,14 @@ impl Database {
                     .optional()?,
                 None => None,
             };
+            // The owner's restart ends the rounds its loop asked about:
+            // their asks close now, as a system closure.
+            close_tagged_actions_on_task(
+                &tx,
+                req,
+                req.loop_ask_key,
+                crate::factory::owner_review::REVIEW_LOOP_CLOSED_REASON,
+            )?;
             tx.execute(
                 "UPDATE factory_tasks SET workspace_id = NULL, updated_at = ?2 WHERE id = ?1",
                 params![req.task_id, super::now()],
@@ -153,4 +164,61 @@ impl Database {
             |r| r.get(0),
         )
     }
+}
+
+/// Whether an open owner action tagged `event_key` is linked to the task.
+fn open_tagged_action_on_task(
+    conn: &rusqlite::Connection,
+    req: &RestartRequest<'_>,
+    event_key: &str,
+) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM factory_events a
+           WHERE a.factory_id = ?1 AND a.task_id = ?2 AND a.kind = 'owner_action'
+             AND json_valid(a.data_json) AND json_extract(a.data_json, '$.event') = ?3
+             AND NOT EXISTS (
+               SELECT 1 FROM factory_events d
+                WHERE d.factory_id = a.factory_id AND d.kind = 'owner_action_done'
+                  AND json_extract(d.data_json, '$.action_id') = a.id))",
+        params![req.factory_id, req.task_id, event_key],
+        |r| r.get(0),
+    )
+}
+
+/// Close every open owner action on the task tagged `event_key`, each
+/// with `reason` (a system closure).
+fn close_tagged_actions_on_task(
+    conn: &rusqlite::Connection,
+    req: &RestartRequest<'_>,
+    event_key: &str,
+    reason: &str,
+) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(
+        "SELECT a.id FROM factory_events a
+          WHERE a.factory_id = ?1 AND a.task_id = ?2 AND a.kind = 'owner_action'
+            AND json_valid(a.data_json) AND json_extract(a.data_json, '$.event') = ?3
+            AND NOT EXISTS (
+              SELECT 1 FROM factory_events d
+               WHERE d.factory_id = a.factory_id AND d.kind = 'owner_action_done'
+                 AND json_extract(d.data_json, '$.action_id') = a.id)
+          ORDER BY a.id",
+    )?;
+    let open = stmt
+        .query_map(params![req.factory_id, req.task_id, event_key], |r| {
+            r.get::<_, i64>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    for id in open {
+        insert_event_in(
+            conn,
+            req.factory_id,
+            Some(req.task_id),
+            None,
+            FactoryEventKind::OwnerActionDone,
+            reason,
+            Some(&serde_json::json!({ "action_id": id, "reason": reason })),
+        )?;
+    }
+    Ok(())
 }

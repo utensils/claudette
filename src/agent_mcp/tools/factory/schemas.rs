@@ -117,7 +117,9 @@ pub fn definitions() -> Vec<ToolDef> {
                           apply in that order; on an error the message says what was applied. \
                           Moving to done is refused (approval_required) until the owner has \
                           completed an owner action for the task and none for it is open; a \
-                          move to done applies first, so a refused one changes nothing.",
+                          move to done applies first, so a refused one changes nothing. A move \
+                          to in_flight is refused with review_round_cap while the task's review \
+                          loop waits on the owner's answer.",
             input_schema: object(
                 json!({
                     "task_id": { "type": "string", "description": TASK_ID_DESC },
@@ -156,9 +158,9 @@ pub fn definitions() -> Vec<ToolDef> {
                           run_spawn for it gets a fresh workspace. Refused while a run on the \
                           task is unsettled (task_has_active_run: stop it first), and with \
                           task_restart_refused while its review round is still open, for a task \
-                          that is done, for one the owner approved, and for a backlog task with \
-                          no workspace. Never a way around review findings: those go to a fix \
-                          round.",
+                          that is done, for one the owner approved, for a backlog task with no \
+                          workspace, and while its review loop waits on the owner's answer. \
+                          Never a way around review findings: those go to a fix round.",
             input_schema: object(
                 json!({
                     "task_id": { "type": "string", "description": TASK_ID_DESC },
@@ -176,7 +178,9 @@ pub fn definitions() -> Vec<ToolDef> {
             description: "Start an implement run for a task with a role from roles. The app \
                           creates the worker's workspace and branch, takes the leases and sends \
                           the brief, then returns the run id at once; it does not wait for the \
-                          worker. End your turn after spawning; you are woken when runs settle.",
+                          worker. End your turn after spawning; you are woken when runs settle. \
+                          Refused with review_round_cap while the task's review loop waits on \
+                          the owner's answer.",
             input_schema: object(
                 json!({
                     "task_id": { "type": "string", "description": TASK_ID_DESC },
@@ -199,13 +203,16 @@ pub fn definitions() -> Vec<ToolDef> {
             name: RUN_RESUME,
             description: "Start the one fix round for a settled implement or fix run, with the \
                           blocking findings from its review. It continues the worker's own \
-                          session when it can. Returns the new run id at once.",
+                          session when it can. Returns the new run id at once. When the review \
+                          role has a loop, the findings come from the loop's ledger: pass none, \
+                          or some to narrow them; refused with review_round_cap while the loop \
+                          waits on the owner.",
             input_schema: object(
                 json!({
                     "run_id": { "type": "string", "description": "The implement or fix run to continue." },
                     "blocking_findings": {
                         "type": "array",
-                        "description": "The blocking findings to fix, from the review reports.",
+                        "description": "The blocking findings to fix, from the review reports. With a review loop, leave out to send the ledger's open findings, or pass some of them to narrow the list.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -254,7 +261,11 @@ pub fn definitions() -> Vec<ToolDef> {
             description: "Start the review of a task's change with a review role (the recipe's \
                           first review role when role_id is left out). Returns the reviewer run \
                           ids at once. Name the risks to examine and what is already decided; \
-                          do not give your opinion of the change.",
+                          do not give your opinion of the change. With a review loop, refused \
+                          with review_round_cap once the rounds allowed are used up (also after \
+                          the loop converged or was accepted, until the owner requests changes) \
+                          or the loop waits on the owner. Whichever review role you name, a \
+                          task's rounds stay under the loop they started with.",
             input_schema: object(
                 json!({
                     "task_id": { "type": "string", "description": TASK_ID_DESC },

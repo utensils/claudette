@@ -615,7 +615,8 @@ pub struct TaskStory {
     pub acceptance: AcceptanceProgress,
     #[serde(default)]
     pub acceptance_items: Vec<AcceptanceItem>,
-    /// Review-loop rounds (filled by the loop engine; empty for now).
+    /// The task's review rounds since its last restart, oldest first, as
+    /// the loop engine resolved them (empty before round 1).
     #[serde(default)]
     pub loop_rounds: Vec<ReviewRoundRecord>,
 }
