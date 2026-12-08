@@ -26,6 +26,8 @@ of this shape, with no other fields:
   failing check stays in the list with `"passed": false`.
 - `decisions` lists the choices the lead should know about. `unverified` lists what you could not
   check.
+- `acceptanceMet` is optional: the 0-based indices of the task's acceptance bullets you verified,
+  e.g. `[0, 2]`. Leave it out when the task has none.
 - Keep `summary` short. Detail belongs in commit messages, not in the lead's context.
 
 After you submit, stop.

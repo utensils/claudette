@@ -32,6 +32,8 @@ JSON of this shape, with no other fields unless your instructions name them:
 - `risksChecked` has one entry for every risk listed under "Risks to examine" in the task context:
   the `risk` as listed, and a `status` of `ok`, `problem` (with a matching blocking finding) or
   `not_checked` (say why in `summary`). With no risks listed, it is an empty list.
+- `acceptanceMet` is optional: the 0-based indices of the task's acceptance bullets you confirmed
+  the change meets, e.g. `[0, 2]`. Leave it out when the task has none.
 - `summary` is two or three sentences. Do not restate what is fine beyond the risks above.
 
 After you submit, stop.

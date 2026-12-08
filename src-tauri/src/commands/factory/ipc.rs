@@ -73,6 +73,9 @@ pub(crate) const METHODS: &[&str] = &[
     "factory_overview",
     "factory_run_nudge",
     "factory_describe_review_loop",
+    "factory_get_overview",
+    "factory_task_story",
+    "factory_portfolio",
 ];
 
 /// One parsed factory method call.
@@ -212,6 +215,20 @@ pub(crate) enum Call {
         catalog: Option<claudette::factory::review_loop::DescribeCatalog>,
         repository_id: Option<String>,
     },
+    /// One factory's Overview (T26). `since`: RFC 3339; `None` is the
+    /// app's local midnight today.
+    GetOverview {
+        factory_id: String,
+        since: Option<String>,
+    },
+    /// One task's story for the drawer (T26).
+    TaskStory {
+        task_id: String,
+    },
+    /// The all-factories rows and the inbox line (T26).
+    Portfolio {
+        since: Option<String>,
+    },
 }
 
 impl Call {
@@ -253,6 +270,9 @@ impl Call {
             Self::Overview { .. } => "factory_overview",
             Self::RunNudge { .. } => "factory_run_nudge",
             Self::DescribeReviewLoop { .. } => "factory_describe_review_loop",
+            Self::GetOverview { .. } => "factory_get_overview",
+            Self::TaskStory { .. } => "factory_task_story",
+            Self::Portfolio { .. } => "factory_portfolio",
         }
     }
 }
@@ -460,6 +480,16 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
                 text: req(p, "text")?,
                 catalog: opt(p, "catalog")?,
                 repository_id: opt(p, "repository_id")?,
+            },
+            "factory_get_overview" => Call::GetOverview {
+                factory_id: id("factory_id")?,
+                since: opt(p, "since")?,
+            },
+            "factory_task_story" => Call::TaskStory {
+                task_id: id("task_id")?,
+            },
+            "factory_portfolio" => Call::Portfolio {
+                since: opt(p, "since")?,
             },
             _ => unreachable!("checked against METHODS"),
         })
@@ -682,6 +712,18 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
             &text,
             catalog,
             repository_id.as_deref(),
+        )),
+        Call::GetOverview { factory_id, since } => to_json(insights::get_factory_overview_in(
+            &open(mh)?,
+            &factory_id,
+            since.as_deref(),
+        )),
+        Call::TaskStory { task_id } => {
+            to_json(insights::get_factory_task_story_in(&open(mh)?, &task_id))
+        }
+        Call::Portfolio { since } => to_json(insights::get_factories_portfolio_in(
+            &open(mh)?,
+            since.as_deref(),
         )),
     }
 }

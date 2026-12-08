@@ -432,6 +432,15 @@ pub struct WorkerReport {
     pub decisions: Vec<String>,
     pub unverified: Vec<String>,
     pub summary: String,
+    /// The task's acceptance bullets (0-based indices) the worker verified.
+    /// Optional: reports from before it existed, or that leave it out,
+    /// still validate. Left out when empty, so they serialize unchanged.
+    #[serde(
+        default,
+        rename = "acceptanceMet",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub acceptance_met: Vec<usize>,
 }
 
 /// How much a review finding matters. `P0` is the most severe; the order of
@@ -498,6 +507,14 @@ pub struct ReviewerReport {
     /// Merged reports only: the reviewers' findings left out, with reasons.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped: Vec<DroppedFinding>,
+    /// The task's acceptance bullets (0-based indices) the reviewer
+    /// verified. Optional and left out when empty, like `dropped`.
+    #[serde(
+        default,
+        rename = "acceptanceMet",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub acceptance_met: Vec<usize>,
 }
 
 #[cfg(test)]
@@ -770,6 +787,40 @@ mod tests {
         };
         assert!(dropped(false).is_ok());
         assert!(dropped(true).is_err());
+    }
+
+    #[test]
+    fn acceptance_met_is_optional_and_round_trips_under_its_wire_name() {
+        // Old reports (no field) validate and serialize without it.
+        let worker: WorkerReport = serde_json::from_str(WORKER_EXAMPLE).unwrap();
+        assert!(worker.acceptance_met.is_empty());
+        assert!(
+            serde_json::to_value(&worker)
+                .unwrap()
+                .get("acceptanceMet")
+                .is_none()
+        );
+        let reviewer: ReviewerReport = serde_json::from_str(REVIEWER_EXAMPLE).unwrap();
+        assert!(reviewer.acceptance_met.is_empty());
+        // With it: kept, under the camelCase name.
+        let mut w: serde_json::Value = serde_json::from_str(WORKER_EXAMPLE).unwrap();
+        w["acceptanceMet"] = serde_json::json!([0, 2]);
+        let worker: WorkerReport = serde_json::from_value(w.clone()).unwrap();
+        assert_eq!(worker.acceptance_met, [0, 2]);
+        assert_eq!(serde_json::to_value(&worker).unwrap(), w);
+        let mut r: serde_json::Value = serde_json::from_str(REVIEWER_EXAMPLE).unwrap();
+        r["acceptanceMet"] = serde_json::json!([1]);
+        let reviewer: ReviewerReport = serde_json::from_value(r.clone()).unwrap();
+        assert_eq!(reviewer.acceptance_met, [1]);
+        assert_eq!(serde_json::to_value(&reviewer).unwrap(), r);
+        // The snake_case spelling is still an unknown field.
+        let mut bad: serde_json::Value = serde_json::from_str(WORKER_EXAMPLE).unwrap();
+        bad["acceptance_met"] = serde_json::json!([0]);
+        assert!(serde_json::from_value::<WorkerReport>(bad).is_err());
+        // Not a list of indices: refused.
+        let mut bad: serde_json::Value = serde_json::from_str(WORKER_EXAMPLE).unwrap();
+        bad["acceptanceMet"] = serde_json::json!(["first"]);
+        assert!(serde_json::from_value::<WorkerReport>(bad).is_err());
     }
 
     #[test]

@@ -128,6 +128,28 @@ pub(super) fn attributed_turns<'a>(
         .collect())
 }
 
+/// Each run's known cost and the factory's whole spend, from one
+/// [`attributed_turns`] walk. A turn with no `cost_usd` adds nothing, so a
+/// run whose turns are all unpriced is absent from the map.
+pub(super) fn run_costs(
+    db: &Database,
+    factory: &Factory,
+    runs: &[FactoryRun],
+) -> Result<(HashMap<String, f64>, f64)> {
+    let mut by_run: HashMap<String, f64> = HashMap::new();
+    let mut spent = 0.0;
+    for AttributedTurn { turn, run } in attributed_turns(db, factory, runs)? {
+        let Some(cost) = turn.cost_usd else {
+            continue;
+        };
+        spent += cost;
+        if let Some(run) = run {
+            *by_run.entry(run.id.clone()).or_default() += cost;
+        }
+    }
+    Ok((by_run, spent))
+}
+
 /// Spend and tokens of `factory_id`, by role and by task.
 pub fn factory_usage(db: &Database, factory_id: &str) -> Result<FactoryUsage> {
     let factory = get_factory(db, factory_id)?;

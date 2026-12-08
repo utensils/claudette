@@ -52,6 +52,9 @@ const SPEC_METHODS: &[&str] = &[
     "factory_overview",
     "factory_run_nudge",
     "factory_describe_review_loop",
+    "factory_get_overview",
+    "factory_task_story",
+    "factory_portfolio",
 ];
 
 // ----- hosts -----
@@ -336,6 +339,9 @@ fn sample(fx: &Fx, method: &str) -> (Value, &'static [&'static str]) {
         ),
         "factory_insights" => (json!({ "factory_id": f }), &["factory_id"]),
         "factory_overview" => (json!({}), &[]),
+        "factory_get_overview" => (json!({ "factory_id": f }), &["factory_id"]),
+        "factory_task_story" => (json!({ "task_id": t }), &["task_id"]),
+        "factory_portfolio" => (json!({}), &[]),
         "factory_describe_review_loop" => (json!({ "text": "Codex reviews twice." }), &["text"]),
         other => panic!("no sample for {other}"),
     }
@@ -770,6 +776,53 @@ async fn every_method_dispatches_to_its_layer() {
     assert_eq!(err.code, "invalid");
     ok("factory_overview");
 
+    // T26: the Overview, a task's story and the portfolio, through the
+    // same core functions as the Tauri commands.
+    let v = fx
+        .call("factory_get_overview", json!({ "factory_id": f }))
+        .await
+        .unwrap();
+    assert_eq!(v["factory_id"], f.as_str(), "{v}");
+    assert!(
+        v["health"]["kind"].is_string() && v["lanes"].is_array(),
+        "{v}"
+    );
+    let direct =
+        insights::get_factory_overview_in(&Database::open(&fx.rec.db_path).unwrap(), &f, None)
+            .unwrap();
+    assert_eq!(
+        v["health"]["kind"],
+        serde_json::to_value(direct.health.kind).unwrap()
+    );
+    assert_eq!(
+        v["lanes"].as_array().map(Vec::len),
+        Some(direct.lanes.len())
+    );
+    let err = fx
+        .call(
+            "factory_get_overview",
+            json!({ "factory_id": f, "since": "yesterday" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid");
+    ok("factory_get_overview");
+    let v = fx
+        .call("factory_task_story", json!({ "task_id": t1 }))
+        .await
+        .unwrap();
+    assert_eq!(v["task_id"], t1.as_str(), "{v}");
+    assert!(
+        v["entries"].is_array() && v["loop_rounds"].is_array(),
+        "{v}"
+    );
+    ok("factory_task_story");
+    let v = fx.call("factory_portfolio", json!({})).await.unwrap();
+    assert_eq!(v["rows"][0]["factory_id"], f.as_str(), "{v}");
+    assert!(v["rows"][0]["health"]["kind"].is_string(), "{v}");
+    assert!(v["needs_you_total"].is_number(), "{v}");
+    ok("factory_portfolio");
+
     let v = fx
         .call(
             "factory_describe_review_loop",
@@ -858,7 +911,10 @@ async fn an_unknown_id_is_not_found_for_every_method() {
         // No id to get wrong.
         if matches!(
             method,
-            "factory_list" | "factory_overview" | "factory_describe_review_loop"
+            "factory_list"
+                | "factory_overview"
+                | "factory_describe_review_loop"
+                | "factory_portfolio"
         ) {
             continue;
         }
@@ -984,6 +1040,9 @@ required_params! {
     params_overview => "factory_overview",
     params_run_nudge => "factory_run_nudge",
     params_describe_review_loop => "factory_describe_review_loop",
+    params_get_overview => "factory_get_overview",
+    params_task_story => "factory_task_story",
+    params_portfolio => "factory_portfolio",
 }
 
 #[tokio::test]

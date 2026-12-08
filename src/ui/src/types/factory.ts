@@ -192,6 +192,8 @@ export interface WorkerReport {
   decisions: string[];
   unverified: string[];
   summary: string;
+  /** 0-based indices of the acceptance bullets verified; omitted when none. */
+  acceptanceMet?: number[];
 }
 
 export const FINDING_PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
@@ -228,6 +230,8 @@ export interface ReviewerReport {
   summary: string;
   /** Consolidated reports only. */
   dropped?: DroppedFinding[];
+  /** 0-based indices of the acceptance bullets confirmed; omitted when none. */
+  acceptanceMet?: number[];
 }
 
 // ---------------------------------------------------------------------------
@@ -682,6 +686,27 @@ export interface FactoryOverviewRow {
   awaiting_approval: number;
   open_owner_actions: number;
   today: UsageTotals;
+  // T26. Optional: an older app sends none of them.
+  health?: FactoryHealth | null;
+  needs_you?: number;
+  needs_you_oldest_seconds?: number | null;
+  /** Implement and fix runs holding a worker slot (what max_workers limits). */
+  workers_busy?: number;
+  /** Occupied lanes: worker runs plus review rounds; can exceed max_workers. */
+  lanes_busy?: number;
+  max_workers?: number;
+  /** Worker slots free; 0 or less: full. */
+  capacity_left?: number;
+  done?: number;
+  total?: number;
+  spent_usd?: number;
+  budget_usd?: number | null;
+  /** Tasks done on each of the last seven local days, oldest first. */
+  done_per_day?: number[];
+  paused_seconds?: number | null;
+  never_started?: boolean;
+  /** Empty from an older app. */
+  repository_id?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -829,4 +854,347 @@ export interface Estimate {
   high_hours: number;
   /** Runs behind the samples ("from N past runs"). */
   sample_runs: number;
+}
+
+// ---------------------------------------------------------------------------
+// Overview, task story and portfolio (T26). Mirror
+// `src/model/factory_overview.rs` and `FactoriesPortfolio` in
+// `src/factory/insights.rs`. Core gives kinds and numbers; the UI writes the
+// sentences.
+// ---------------------------------------------------------------------------
+
+/** In precedence order: the first that applies wins. */
+export type HealthKind =
+  | "waiting_on_you"
+  | "budget"
+  | "stalled"
+  | "capacity"
+  | "paused"
+  | "never_started"
+  | "done"
+  | "on_track";
+
+/** Which fields are set depends on the kind; the rest are null or false. */
+export interface HealthDetail {
+  /** waiting_on_you: items; stalled: stuck tasks (plus the lead). */
+  count: number | null;
+  oldest_seconds: number | null;
+  blocks_tasks: number | null;
+  spent_usd: number | null;
+  budget_usd: number | null;
+  /** budget: the lead's wakes are held. */
+  held: boolean;
+  longest_seconds: number | null;
+  cause: StallCause | null;
+  /** stalled: the lead itself is silent. */
+  lead: boolean;
+  queued: number | null;
+  /** paused: never populated (always null): a pause does not record who
+   *  paused. Do not read it as "not by the owner". */
+  by_owner: boolean | null;
+  seconds: number | null;
+  eta_seconds: number | null;
+}
+
+export interface FactoryHealth {
+  kind: HealthKind;
+  detail: HealthDetail;
+}
+
+export interface Pace {
+  done_today: number;
+  /** Seven local days, oldest first; the last is today. */
+  done_per_day: number[];
+  median_to_ready_seconds: number | null;
+  /** null under two done tasks. */
+  eta_seconds: number | null;
+}
+
+export interface SpendProjection {
+  spent_usd: number;
+  budget_usd: number | null;
+  /** null under two done tasks. */
+  projected_usd: number | null;
+  over_budget: boolean;
+}
+
+/** A review round's reviewers, counted (Rust `RoundTally`). */
+export interface RoundTally {
+  reviewers: number;
+  reported: number;
+  approve: number;
+  changes_requested: number;
+  /** Still working. */
+  reading: number;
+  failed: number;
+  blocking: number;
+  verdict: ReviewVerdict | null;
+}
+
+export type NeedKind = "approval" | "question" | "action";
+
+export interface NeedItem {
+  kind: NeedKind;
+  task_id: string | null;
+  task_title: string | null;
+  event_id: number | null;
+  run_id: string | null;
+  chat_session_id: string | null;
+  summary: string;
+  since: string;
+  waiting_seconds: number;
+  unblocks: number;
+  pr_number: number | null;
+  pr_url: string | null;
+  review: RoundTally | null;
+  /** approval: approving also merges the PR (standing permission). */
+  merge_after_approval: boolean;
+  /** The factory's budget_reached action: health reads it as "budget". */
+  budget_reached: boolean;
+}
+
+export interface AcceptanceProgress {
+  met: number;
+  /** 0: hide the meter. */
+  total: number;
+  indices: number[];
+}
+
+export interface LaneRun {
+  run_id: string;
+  run_ids: string[];
+  task_id: string | null;
+  task_title: string | null;
+  role: string;
+  role_label: string;
+  role_kind: RoleKind;
+  review_round: number | null;
+  backend_id: string | null;
+  model: string | null;
+  status: RunStatus;
+  age_seconds: number;
+  cost_usd: number;
+  acceptance: AcceptanceProgress;
+  stall: StallInfo | null;
+  /** Join with the webview's live tool activity for "last action". */
+  chat_session_id: string | null;
+  workspace_id: string | null;
+  review: RoundTally | null;
+}
+
+export interface Lane {
+  slot: number;
+  /** null: the slot is free. */
+  run: LaneRun | null;
+}
+
+export type LeadState =
+  | "working"
+  | "waiting_for_run"
+  | "held"
+  | "budget_held"
+  | "stopped"
+  | "silent";
+
+export interface LeadLane {
+  state: LeadState;
+  run_id: string | null;
+  backend_id: string | null;
+  model: string | null;
+  chat_session_id: string | null;
+  stall: StallInfo | null;
+}
+
+export interface TaskRef {
+  id: string;
+  title: string;
+}
+
+/** Precedence: blocked, dependency, owner, lease, slot, ready. */
+export type WaitsOn =
+  | { kind: "ready"; position: number }
+  | { kind: "slot" }
+  | { kind: "dependency"; tasks: TaskRef[] }
+  | {
+      kind: "lease";
+      lease_kind: LeaseKind | null;
+      resource: string;
+      holder_run_id: string | null;
+      holder_task_id: string | null;
+      holder_task_title: string | null;
+    }
+  | { kind: "owner"; event_id: number }
+  | { kind: "blocked"; reason: string };
+
+export interface NextItem {
+  task_id: string;
+  title: string;
+  stage: TaskStage;
+  risk: TaskRisk;
+  waits_on: WaitsOn;
+}
+
+export interface FinishedItem {
+  task_id: string;
+  title: string;
+  stage: TaskStage;
+  finished_at: string | null;
+  cycle_seconds: number | null;
+  fix_rounds: number;
+  cost_usd: number;
+  pr_number: number | null;
+  pr_url: string | null;
+  pending_approval_action_id: number | null;
+  changes_requested: boolean;
+}
+
+export interface FactoryOverview {
+  factory_id: string;
+  name: string;
+  status: FactoryStatus;
+  never_started: boolean;
+  health: FactoryHealth;
+  pace: Pace;
+  spend: SpendProjection;
+  /** Implement and fix runs holding a worker slot (what max_workers limits). */
+  workers_busy: number;
+  /** Occupied lanes: worker runs plus review rounds; can exceed max_workers. */
+  lanes_busy: number;
+  max_workers: number;
+  /** Worker slots free; 0 or less: full. */
+  capacity_left: number;
+  /** When every worker slot last filled up (RFC 3339); null unless full. */
+  full_since: string | null;
+  full_seconds: number | null;
+  done: number;
+  total: number;
+  paused_seconds: number | null;
+  /** Most unblocked first, then oldest first. */
+  needs_you: NeedItem[];
+  /** One per slot; at least max_workers. */
+  lanes: Lane[];
+  lead: LeadLane;
+  up_next: NextItem[];
+  /** Awaiting approval first, then up to 50 done, newest first. */
+  finished: FinishedItem[];
+  /** Tasks with acceptance bullets, by id. */
+  acceptance: Record<string, AcceptanceProgress>;
+  /** Cost so far of each task not done, by id (absent: nothing priced). */
+  task_cost_usd: Record<string, number>;
+}
+
+export interface FactoriesPortfolio {
+  rows: FactoryOverviewRow[];
+  needs_you_total: number;
+  needs_you_oldest_seconds: number | null;
+}
+
+export interface StoryFinding {
+  priority: FindingPriority | null;
+  path: string;
+  line: number | null;
+  scenario: string;
+}
+
+export type StoryEntry =
+  | {
+      kind: "decision";
+      event_id: number;
+      seq: number | null;
+      summary: string;
+      reason: string | null;
+      at: string;
+    }
+  | {
+      kind: "stage_changed";
+      event_id: number;
+      from: TaskStage | null;
+      to: TaskStage | null;
+      at: string;
+    }
+  | {
+      kind: "run";
+      run_id: string;
+      role: string;
+      role_kind: RoleKind;
+      fix_round: number | null;
+      backend_id: string | null;
+      model: string | null;
+      status: RunStatus;
+      checks_passed: number;
+      checks_total: number;
+      unverified: number;
+      finished_at: string | null;
+      at: string;
+    }
+  | {
+      kind: "review_round";
+      round: number;
+      run_ids: string[];
+      tally: RoundTally;
+      findings: StoryFinding[];
+      finished_at: string | null;
+      at: string;
+    }
+  | {
+      kind: "owner_action";
+      event_id: number;
+      summary: string;
+      approval: boolean;
+      done_at: string | null;
+      at: string;
+    }
+  | { kind: "change_request"; event_id: number; note: string; at: string };
+
+export type NextStepKind =
+  | "unblock"
+  | "dependencies"
+  | "implement"
+  | "wait"
+  | "review"
+  | "fix"
+  | "approve"
+  | "nothing";
+
+export interface NextStep {
+  kind: NextStepKind;
+  /** Not computed: true for every task not done (moving to done always
+   *  needs the owner's approval, D32). */
+  owner_asked: boolean;
+  merge_after_approval: boolean;
+  risky: boolean;
+}
+
+export interface CostLine {
+  /** Plain-English default: "Implement", "Review 1 ×2", "Fix 1". */
+  label: string;
+  role_kind: RoleKind;
+  round: number | null;
+  runs: number;
+  usd: number;
+}
+
+export interface AcceptanceItem {
+  text: string;
+  met: boolean;
+}
+
+export interface TaskStory {
+  task_id: string;
+  factory_id: string;
+  title: string;
+  stage: TaskStage;
+  risk: TaskRisk;
+  /** Oldest first; the newest 200 when there are more. */
+  entries: StoryEntry[];
+  /** Older entries were left out. */
+  truncated: boolean;
+  right_now: LaneRun[];
+  next: NextStep;
+  cost_by_run: CostLine[];
+  cost_usd: number;
+  acceptance: AcceptanceProgress;
+  acceptance_items: AcceptanceItem[];
+  /** Review-loop rounds; empty until the loop engine fills them. */
+  loop_rounds: ReviewRoundRecord[];
 }

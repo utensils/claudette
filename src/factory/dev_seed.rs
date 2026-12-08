@@ -124,6 +124,7 @@ fn worker_report(summary: &str, pr: Option<&str>) -> serde_json::Value {
         "decisions": ["Kept the existing public API."],
         "unverified": ["Windows rendering"],
         "summary": summary,
+        "acceptanceMet": [0],
     })
 }
 
@@ -146,6 +147,7 @@ fn review_report(approve: bool, summary: &str) -> serde_json::Value {
         "nits": ["Name the constant."],
         "risksChecked": [{"risk": "concurrency", "status": "checked"}],
         "summary": summary,
+        "acceptanceMet": if approve { serde_json::json!([0, 1]) } else { serde_json::json!([0]) },
     })
 }
 
@@ -1341,6 +1343,53 @@ mod tests {
         assert!(orch::pending_wake(&db, &f.id).unwrap().is_none());
         // A second seed is refused.
         assert!(seed(&db, "/tmp/seed-shop").is_err());
+    }
+
+    #[test]
+    fn the_seeded_factory_has_a_sensible_overview() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claudette.db");
+        seed(&Database::open(&path).unwrap(), "/tmp/seed-shop").unwrap();
+        let db = Database::open(&path).unwrap();
+        let all = db.list_factories().unwrap();
+        let f = all.iter().find(|f| f.name == ACTIVE_NAME).unwrap();
+        let now = Utc::now();
+        let o =
+            crate::factory::overview::factory_overview(&db, &f.id, now - Duration::hours(6), now)
+                .unwrap();
+        // The approval ask and the run asking a question wait on the owner.
+        assert_eq!(
+            o.health.kind,
+            crate::model::factory_overview::HealthKind::WaitingOnYou
+        );
+        assert!(o.needs_you.len() >= 2, "{:?}", o.needs_you);
+        // Four worker slots, every live run in one (a review round is one
+        // lane), past max_workers if need be.
+        assert_eq!(o.max_workers, 4);
+        assert_eq!(o.lanes.len(), 4, "{:#?}", o.lanes);
+        // Two implement runs (running, asking) hold worker slots; a queued
+        // review round is a third lane but takes no slot.
+        assert_eq!((o.workers_busy, o.lanes_busy), (2, 3));
+        assert_eq!(o.capacity_left, 2);
+        // An empty slot's cost is +0.0, never -0.0.
+        assert!(
+            o.lanes
+                .iter()
+                .filter_map(|l| l.run.as_ref())
+                .all(|r| r.cost_usd.is_sign_positive())
+        );
+        assert_eq!((o.done, o.total), (3, 14));
+        assert!(o.acceptance.values().any(|a| a.met > 0));
+        assert!(!o.up_next.is_empty() && !o.finished.is_empty());
+        let rows =
+            crate::factory::insights::factories_overview(&db, now - Duration::hours(6)).unwrap();
+        let row = rows.iter().find(|r| r.factory_id == f.id).unwrap();
+        assert_eq!(row.health.as_ref(), Some(&o.health));
+        assert_eq!(
+            (row.workers_busy, row.lanes_busy, row.capacity_left),
+            (o.workers_busy, o.lanes_busy, o.capacity_left)
+        );
+        assert_eq!(row.repository_id, f.repository_id);
     }
 
     #[test]
