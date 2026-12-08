@@ -90,6 +90,8 @@ function NeedRow({ factoryId, item, primary, waited, onChanged, onOpenTask }: Ne
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<"changes" | "note" | null>(null);
+  // The need is the review loop's ask: its card answers it, so no generic Done or note.
+  const [loopAsk, setLoopAsk] = useState(false);
   // Set synchronously, so a double click sends one command before the buttons render disabled.
   const inFlight = useRef(false);
   const [text, setText] = useState("");
@@ -166,7 +168,7 @@ function NeedRow({ factoryId, item, primary, waited, onChanged, onOpenTask }: Ne
         {view === "other" && item.summary && heading !== item.summary && (
           <div className={styles.needDetail}>{item.summary}</div>
         )}
-        <NeedItemExtra factoryId={factoryId} item={item} />
+        <NeedItemExtra factoryId={factoryId} item={item} onAsk={setLoopAsk} />
         {mode === null && (
           <div className={styles.needActions}>
             {view === "approval" && (
@@ -199,7 +201,7 @@ function NeedRow({ factoryId, item, primary, waited, onChanged, onOpenTask }: Ne
                 {t("needs.open_session")}
               </Button>
             )}
-            {view === "action" && item.event_id !== null && (
+            {view === "action" && item.event_id !== null && !loopAsk && (
               <>
                 <Button size="sm" disabled={busy} onClick={() => void complete(null)}>
                   {t("needs.mark_done")}

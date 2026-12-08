@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon } from "../ui";
+import { AgentStatus, Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
-import { openUrl, updateFactoryTask } from "../../services/tauri";
+import { updateFactoryTask } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
 import {
   TASK_RISKS,
@@ -13,9 +13,17 @@ import {
 } from "../../types/factory";
 import { ApprovalControls } from "./ApprovalControls";
 import { parseLines } from "./factoryModel";
+import { AcceptanceSection, CostSection, ReviewSection } from "./drawer/Sections";
+import { DrawerMeta } from "./drawer/DrawerMeta";
+import { RightNow } from "./drawer/RightNow";
+import { waitingRound } from "./drawer/roundsModel";
+import { StorySection } from "./drawer/StorySection";
+import { useTaskDrawerData } from "./drawer/useTaskDrawerData";
 import { RunHistory } from "./report/RunHistory";
 import { taskHistory } from "./report/reviewRounds";
 import { useFactoryEvents } from "./report/useFactoryEvents";
+import { taskAgentState } from "./shared/runAgentState";
+import drawerStyles from "./drawer/Drawer.module.css";
 import styles from "./FactoryView.module.css";
 
 const NO_RUNS: FactoryRun[] = [];
@@ -28,18 +36,22 @@ interface TaskDrawerProps {
 }
 
 /**
- * Side drawer with everything about one task: its definition, run history
- * with each settled run's report (summary, and the evidence collapsed under
- * it), and the decisions that touch it. A review round with several
- * reviewers is one entry of the history. Backlog tasks can be edited; every
- * other stage is read-only. It reads the stored rows, so a done card whose
- * workspace is archived still opens. The events (decisions, and the notes
- * that tie a review round together) are followed whenever the factory's
- * snapshot changes, so what is recorded while the drawer is open appears
- * without reopening it.
+ * Side drawer with everything about one task, most urgent first: where it
+ * stands and the buttons (open the PR or its session, edit, stop), what is
+ * happening right now (the review loop's question when it waits on you, the
+ * active runs, a stall with its actions), the acceptance checklist, the story
+ * (decisions, runs, review rounds and your own actions in one timeline, ending
+ * with what comes next), the cost by run, and the review rounds with their
+ * findings ledger. Below those, collapsed, are the spec and the full run
+ * reports and decisions. Backlog tasks can be edited; every other stage is
+ * read-only. It reads the stored rows, so a done card whose workspace is
+ * archived still opens. The events and the story are read again whenever the
+ * factory's snapshot changes, so what is recorded while the drawer is open
+ * appears without reopening it.
  */
 export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
   const { t } = useTranslation("factory");
+  const { t: td } = useTranslation("factoryDetail");
   const runs = useAppStore((s) => s.runsByFactory[factoryId]) ?? NO_RUNS;
   const tasks = useAppStore((s) => s.tasksByFactory[factoryId]) ?? NO_TASKS;
   const backends = useAppStore((s) => s.agentBackends);
@@ -53,6 +65,7 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
   // `factory-updated` event triggers: the cue to read what the log gained.
   const snapshot = useAppStore((s) => s.statusByFactory[factoryId]);
   const { events, error: eventsError } = useFactoryEvents(factoryId, task.id, snapshot);
+  const { story, storyError, rounds, roundsError, refresh } = useTaskDrawerData(factoryId, task.id, snapshot);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
 
@@ -66,10 +79,33 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
     [events, task.id],
   );
   const titles = useMemo(() => new Map(tasks.map((x) => [x.id, x.title])), [tasks]);
+  const activeRuns = useMemo(
+    () =>
+      (snapshot?.active_runs ?? []).filter(
+        (r) => r.task_id === task.id && (r.status === "running" || r.status === "queued" || r.status === "needs_attention"),
+      ),
+    [snapshot, task.id],
+  );
+  const summary = useMemo(
+    () => snapshot?.stages.flatMap((c) => c.tasks).find((x) => x.id === task.id),
+    [snapshot, task.id],
+  );
+  const titleOf = useMemo(() => (id: string) => titles.get(id) ?? null, [titles]);
   const now = Date.now();
+  const waiting = waitingRound(rounds);
+  const agentState = waiting
+    ? "needs-you"
+    : taskAgentState(
+        { blocked: !!task.blocked_reason, pending_approval_action_id: approvalActionId },
+        task.stage,
+        activeRuns,
+      );
+  const reviewRound = summary?.review_round ?? (rounds.length > 0 ? rounds[rounds.length - 1].round : null);
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key === "Escape") {
+      // The loop editor is a modal over the drawer: Escape closes that first.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       e.stopPropagation();
       onClose();
     }
@@ -84,6 +120,7 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
       onKeyDown={onKeyDown}
     >
       <div className={styles.drawerHead}>
+        <AgentStatus state={agentState} size="2x" />
         <h3 className={styles.drawerTitle}>{task.title}</h3>
         <button
           type="button"
@@ -96,26 +133,16 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
         </button>
       </div>
       <div className={styles.drawerBody}>
-        <div className={styles.markers}>
-          <span className={styles.marker}>{t(`stage.${task.stage}`)}</span>
-          <span className={`${styles.marker} ${task.risk === "risky" ? styles.marker_risky : ""}`}>
-            {t(`risk.${task.risk}`)}
-          </span>
-          {task.blocked_reason && (
-            <span className={`${styles.marker} ${styles.marker_blocked}`}>
-              {t("card.blocked")}: {task.blocked_reason}
-            </span>
-          )}
-          {task.pr_url && task.pr_number != null && (
-            <button
-              type="button"
-              className={styles.linkBtn}
-              onClick={() => void openUrl(task.pr_url as string).catch(() => {})}
-            >
-              {t("card.pr", { number: task.pr_number })}
-            </button>
-          )}
-        </div>
+        <DrawerMeta
+          factoryId={factoryId}
+          task={task}
+          story={story}
+          activeRuns={activeRuns}
+          reviewRound={reviewRound}
+          now={now}
+          onEdit={task.stage === "backlog" && !editing ? () => setEditing(true) : null}
+          onChanged={refresh}
+        />
 
         {(approvalActionId != null || !!approval?.changes_requested) && (
           <ApprovalControls
@@ -127,111 +154,126 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
           />
         )}
 
-        {editing && task.stage === "backlog" ? (
-          <TaskEditForm
-            task={task}
-            onDone={() => setEditing(false)}
-            factoryId={factoryId}
-          />
-        ) : (
-          <>
-            {task.stage === "backlog" && (
-              <div>
-                <button type="button" className={styles.btn} onClick={() => setEditing(true)}>
-                  {t("drawer.edit")}
-                </button>
-              </div>
-            )}
-            <section className={styles.section}>
-              <h4>{t("drawer.spec")}</h4>
-              {task.spec.trim() ? (
-                <p className={styles.prose}>{task.spec}</p>
+        {editing && task.stage === "backlog" && (
+          <TaskEditForm task={task} onDone={() => setEditing(false)} factoryId={factoryId} />
+        )}
+
+        <RightNow
+          factoryId={factoryId}
+          taskId={task.id}
+          taskTitle={task.title}
+          workspaceId={task.workspace_id}
+          story={story}
+          rounds={rounds}
+          runs={runs}
+          activeRuns={activeRuns}
+          stall={summary?.stall ?? null}
+          backends={backends}
+          titleOf={titleOf}
+          now={now}
+          onChanged={refresh}
+        />
+        <AcceptanceSection task={task} items={story?.acceptance_items ?? null} />
+        <StorySection story={story} error={storyError} runs={runs} backends={backends} />
+        <CostSection lines={story?.cost_by_run ?? []} />
+        <ReviewSection
+          factoryId={factoryId}
+          task={task}
+          events={events ?? []}
+          runs={runs}
+          rounds={rounds}
+          roundsError={roundsError}
+          onChanged={refresh}
+        />
+
+        {!(editing && task.stage === "backlog") && (
+          <details className={drawerStyles.disclosure} data-section="spec">
+            <summary>{td("spec_group.title")}</summary>
+            <div className={drawerStyles.disclosureBody}>
+              <section className={styles.section}>
+                <h4>{t("drawer.spec")}</h4>
+                {task.spec.trim() ? (
+                  <p className={styles.prose}>{task.spec}</p>
+                ) : (
+                  <p className={styles.muted}>{t("drawer.none")}</p>
+                )}
+              </section>
+              <section className={styles.section}>
+                <h4>{t("drawer.out_of_scope")}</h4>
+                {task.out_of_scope.trim() ? (
+                  <p className={styles.prose}>{task.out_of_scope}</p>
+                ) : (
+                  <p className={styles.muted}>{t("drawer.none")}</p>
+                )}
+              </section>
+              <section className={styles.section}>
+                <h4>{t("drawer.depends_on")}</h4>
+                {task.depends_on.length > 0 ? (
+                  <ul>
+                    {task.depends_on.map((id) => (
+                      <li key={id}>{titles.get(id) ?? id}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className={styles.muted}>{t("drawer.none")}</p>
+                )}
+              </section>
+              <section className={styles.section}>
+                <h4>{t("drawer.hot_files")}</h4>
+                {task.hot_files.length > 0 ? (
+                  <ul>
+                    {task.hot_files.map((f) => (
+                      <li key={f}>
+                        <code>{f}</code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className={styles.muted}>{t("drawer.none")}</p>
+                )}
+              </section>
+            </div>
+          </details>
+        )}
+
+        <details className={drawerStyles.disclosure} data-section="records">
+          <summary>{td("records.title")}</summary>
+          <div className={drawerStyles.disclosureBody}>
+            <section className={styles.section} aria-label={t("drawer.history")}>
+              <h4>{t("drawer.history")}</h4>
+              {history.length === 0 ? (
+                <p className={styles.muted}>{t("drawer.no_runs")}</p>
               ) : (
-                <p className={styles.muted}>{t("drawer.none")}</p>
+                <RunHistory entries={history} backends={backends} now={now} />
               )}
             </section>
-            <section className={styles.section}>
-              <h4>{t("drawer.acceptance")}</h4>
-              {task.acceptance.length > 0 ? (
+
+            <section className={styles.section} aria-label={t("drawer.decisions")}>
+              <h4>{t("drawer.decisions")}</h4>
+              {eventsError && (
+                <p className={styles.inlineError} role="alert">
+                  {eventsError}
+                </p>
+              )}
+              {events === null ? (
+                eventsError ? null : (
+                  <p className={styles.muted}>{t("loading")}</p>
+                )
+              ) : decisions.length === 0 ? (
+                <p className={styles.muted}>{t("drawer.no_decisions")}</p>
+              ) : (
                 <ul>
-                  {task.acceptance.map((a, i) => (
-                    <li key={i}>{a}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p className={styles.muted}>{t("drawer.none")}</p>
-              )}
-            </section>
-            <section className={styles.section}>
-              <h4>{t("drawer.out_of_scope")}</h4>
-              {task.out_of_scope.trim() ? (
-                <p className={styles.prose}>{task.out_of_scope}</p>
-              ) : (
-                <p className={styles.muted}>{t("drawer.none")}</p>
-              )}
-            </section>
-            <section className={styles.section}>
-              <h4>{t("drawer.depends_on")}</h4>
-              {task.depends_on.length > 0 ? (
-                <ul>
-                  {task.depends_on.map((id) => (
-                    <li key={id}>{titles.get(id) ?? id}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p className={styles.muted}>{t("drawer.none")}</p>
-              )}
-            </section>
-            <section className={styles.section}>
-              <h4>{t("drawer.hot_files")}</h4>
-              {task.hot_files.length > 0 ? (
-                <ul>
-                  {task.hot_files.map((f) => (
-                    <li key={f}>
-                      <code>{f}</code>
+                  {decisions.map((d) => (
+                    <li key={d.id}>
+                      {d.seq != null ? `D${d.seq} ` : ""}
+                      {d.body}
                     </li>
                   ))}
                 </ul>
-              ) : (
-                <p className={styles.muted}>{t("drawer.none")}</p>
               )}
             </section>
-          </>
-        )}
-
-        <section className={styles.section} aria-label={t("drawer.history")}>
-          <h4>{t("drawer.history")}</h4>
-          {history.length === 0 ? (
-            <p className={styles.muted}>{t("drawer.no_runs")}</p>
-          ) : (
-            <RunHistory entries={history} backends={backends} now={now} />
-          )}
-        </section>
-
-        <section className={styles.section} aria-label={t("drawer.decisions")}>
-          <h4>{t("drawer.decisions")}</h4>
-          {eventsError && (
-            <p className={styles.inlineError} role="alert">
-              {eventsError}
-            </p>
-          )}
-          {events === null ? (
-            eventsError ? null : (
-              <p className={styles.muted}>{t("loading")}</p>
-            )
-          ) : decisions.length === 0 ? (
-            <p className={styles.muted}>{t("drawer.no_decisions")}</p>
-          ) : (
-            <ul>
-              {decisions.map((d) => (
-                <li key={d.id}>
-                  {d.seq != null ? `D${d.seq} ` : ""}
-                  {d.body}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+          </div>
+        </details>
       </div>
     </aside>
   );

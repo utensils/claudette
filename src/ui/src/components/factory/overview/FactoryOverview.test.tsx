@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   getFactoryOverview: vi.fn(),
+  getFactoryTaskReviewRounds: vi.fn(),
   getFactoryStatus: vi.fn(),
   getFactoryUsage: vi.fn(),
   getFactoryInsights: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock("../../chat/chatMessageDispatch", () => ({ dispatchChatMessage: mocks.di
 import "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { FactoryOverview as OverviewData, FactoryStatusSnapshot, StallAction } from "../../../types/factory";
+import { waitingRound } from "../drawer/drawerFixtures";
 import { makeFactory, makeRunSummary, makeSnapshot, makeSummary, makeTask } from "../testFixtures";
 import { FactoryOverview } from "./FactoryOverview";
 import { resetOverviewCache } from "./useFactoryOverview";
@@ -571,6 +573,26 @@ describe("FactoryOverview", () => {
       await type(container.querySelector("textarea")!, "added today");
       await click(button("Mark done with note"));
       expect(mocks.completeFactoryOwnerAction).toHaveBeenCalledWith("f1", 11, "added today");
+    });
+
+    it("a loop ask shows its card and neither Mark done nor Add a note; another action on the task keeps both", async () => {
+      mocks.getFactoryTaskReviewRounds.mockResolvedValue([waitingRound()]);
+      await render(
+        makeOverview({
+          needs_you: [
+            makeNeed({ task_id: "t1", event_id: 41, summary: "Review loop question" }),
+            makeNeed({ task_id: "t1", event_id: 42, summary: "Add the secret" }),
+          ],
+        }),
+      );
+      const rows = [...container.querySelectorAll<HTMLElement>("li[data-need-kind]")];
+      const ask = rows.find((r) => r.textContent?.includes("Review loop question"))!;
+      const other = rows.find((r) => r.textContent?.includes("Add the secret"))!;
+      expect(ask.querySelector("[data-review-loop-ask]")).not.toBeNull();
+      expect(button("Mark done", ask)).toBeNull();
+      expect(button("Add a note", ask)).toBeNull();
+      expect(button("Mark done", other)).not.toBeNull();
+      expect(button("Add a note", other)).not.toBeNull();
     });
 
     it("an unknown kind shows its summary and Open task, which goes to the board", async () => {
