@@ -52,9 +52,11 @@
   outline: none;
 }
 
+/* Translucent over the bars: --hover-bg is opaque in some themes. */
 .hit:hover,
 .hit:focus-visible {
-  fill: var(--hover-bg);
+  fill: var(--text-primary);
+  fill-opacity: 0.08;
 }
 
 .hit:focus-visible {

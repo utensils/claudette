@@ -77,7 +77,8 @@ export function StackedDailyBars({
           className={styles.svg}
           viewBox={`0 0 ${width} ${HEIGHT}`}
           preserveAspectRatio="none"
-          role="img"
+          // An img's children are presentational; day buttons need a group.
+          role={onDayClick ? "group" : "img"}
           aria-label={title}
         >
           {days.map((day, i) => (
