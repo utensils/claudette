@@ -20,6 +20,16 @@
           writable: false,
           configurable: false,
         });
+        // The property lives on the JS wrapper of the handlers object. If
+        // the wrapper were garbage-collected, WebKit would make a fresh one
+        // without it, and `ipc` would be back. A non-configurable reference
+        // from the window keeps this wrapper alive for the frame's lifetime.
+        Object.defineProperty(window, Symbol(), {
+          value: [w, handlers],
+          writable: false,
+          configurable: false,
+          enumerable: false,
+        });
       }
       return;
     }

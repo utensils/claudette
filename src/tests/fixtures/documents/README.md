@@ -57,6 +57,7 @@ Delete the built `src/ui/dist` afterwards.
 |---|---|
 | `probe.html` | The broad sweep: IPC, storage, parent access, network APIs, popups, forms. Everything except `postMessage` to the parent is blocked or inert. |
 | `ipc.html` | `webkit.messageHandlers.ipc` is `undefined` and not restorable in the document, `srcdoc` children and grandchildren. Other child kinds cannot run script. |
+| `gc.html` | `ipc` is still `undefined` in the document and a `srcdoc` child after heavy allocation (the hidden property must survive garbage collection). |
 | `ping.html`, `pingchild.html` | No entries in `net.log` or `con.log` (`<a ping>`, preconnect, dns-prefetch, from the document and a `srcdoc` child). |
 | `nav.html`, `meta.html`, `datanav.html`, `selfnav.html` | The frame stays on its document; nothing in `net.log`; the app log shows `blocked a navigation outside the app`. |
 | `topnav.html` (via `topnav.py`) | See above. |

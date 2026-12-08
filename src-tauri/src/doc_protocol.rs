@@ -88,6 +88,7 @@ fn to_http(response: DocumentResponse) -> Response<Vec<u8>> {
 }
 
 /// The all-frames guard script; see the comments in the file.
+#[cfg(not(windows))]
 const FRAME_GUARD_JS: &str = include_str!("doc_frame_guard.js");
 
 /// A plugin holding the isolation pieces that Tauri only exposes to plugins:
@@ -99,6 +100,7 @@ const FRAME_GUARD_JS: &str = include_str!("doc_frame_guard.js");
 ///   be at its own origin, and a document frame only at a document URL,
 ///   `about:blank` or `about:srcdoc`. wry gives the guard no frame
 ///   information, so one allow-list covers both.
+#[cfg(not(windows))]
 fn isolation_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("claudette-doc-isolation")
         .js_init_script_on_all_frames(FRAME_GUARD_JS)
@@ -128,8 +130,12 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     #[cfg(not(debug_assertions))]
     let source: Arc<dyn DocumentHtmlSource> = Arc::new(protocol::NoDocuments);
 
+    // Not on Windows: documents are off there (D18), and the guard would
+    // only change the app's own navigation, unverified on WebView2.
+    #[cfg(not(windows))]
+    let builder = builder.plugin(isolation_plugin());
+
     builder
-        .plugin(isolation_plugin())
         .manage(DocumentSourceState(source))
         .manage(DocumentsAvailability::default())
         .register_asynchronous_uri_scheme_protocol(
