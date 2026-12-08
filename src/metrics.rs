@@ -14,6 +14,7 @@ mod detail;
 mod range;
 mod usage;
 
+pub use detail::{LIST_LIMIT, MAX_ALL_SERIES_DAYS, MetricDetailError, metric_detail};
 pub use range::MetricsRange;
 pub use usage::{WorkspaceUsageTotals, workspace_usage_totals};
 
@@ -26,9 +27,17 @@ use crate::model::{
 /// 8 turn-count buckets: [1,2], [3,4], [5,8], [9,16], [17,32], [33,64], [65,128], [129+].
 const TURN_BUCKET_UPPER_BOUNDS: [i64; 7] = [2, 4, 8, 16, 32, 64, 128];
 
+/// Every agent session, live or from a deleted workspace. `source` is `live`
+/// (`agent_sessions`), `deleted` (row-level `deleted_agent_sessions`) or
+/// `summary` (a deleted workspace's frozen totals, used only when it has no
+/// row-level rows; `id` is NULL and one row stands for `session_count`
+/// sessions). Aggregate with `SUM(session_count)`, never `COUNT(*)`.
 const MERGED_SESSIONS_CTE: &str = r#"
 WITH merged_sessions AS (
-    SELECT started_at,
+    SELECT id,
+           repository_id,
+           'live' AS source,
+           started_at,
            ended_at,
            completed_ok,
            workspace_id,
@@ -37,7 +46,10 @@ WITH merged_sessions AS (
            CASE WHEN completed_ok THEN 1 ELSE 0 END AS success_count
     FROM agent_sessions
     UNION ALL
-    SELECT started_at,
+    SELECT id,
+           repository_id,
+           'deleted' AS source,
+           started_at,
            ended_at,
            completed_ok,
            workspace_id,
@@ -46,7 +58,10 @@ WITH merged_sessions AS (
            CASE WHEN completed_ok THEN 1 ELSE 0 END AS success_count
     FROM deleted_agent_sessions
     UNION ALL
-    SELECT COALESCE(first_message_at, workspace_created_at) AS started_at,
+    SELECT NULL AS id,
+           repository_id,
+           'summary' AS source,
+           COALESCE(first_message_at, workspace_created_at) AS started_at,
            last_message_at AS ended_at,
            CASE WHEN sessions_completed > 0 THEN 1 ELSE 0 END AS completed_ok,
            workspace_id,
@@ -1309,16 +1324,16 @@ mod tests {
     // a single shared lock would be straightforward to introduce later if
     // multiple modules need it.
     #[cfg(unix)]
-    static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(super) static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[cfg(unix)]
-    struct TzEnvGuard {
+    pub(super) struct TzEnvGuard {
         prev: Option<std::ffi::OsString>,
     }
 
     #[cfg(unix)]
     impl TzEnvGuard {
-        fn override_with(tz: &str) -> Self {
+        pub(super) fn override_with(tz: &str) -> Self {
             let prev = std::env::var_os("TZ");
             unsafe {
                 std::env::set_var("TZ", tz);
