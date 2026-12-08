@@ -9,6 +9,7 @@ mod chat_message;
 mod chat_session;
 mod checkpoint;
 pub mod diff;
+mod document;
 mod metrics;
 mod pinned_prompt;
 mod remote_connection;
@@ -26,6 +27,14 @@ pub use cesp::{
 pub use chat_message::{ChatMessage, ChatRole};
 pub use chat_session::{AttentionKind, ChatSession, SessionStatus, validate_session_name};
 pub use checkpoint::{CheckpointFile, CompletedTurnData, ConversationCheckpoint, TurnToolActivity};
+pub use document::{
+    ClaudeArtifactsMode, ConflictVersion, DiffKind, DiffOp, DiffRow, DiffStats, Document,
+    DocumentAuthor, DocumentConflict, DocumentDiff, DocumentEdit, DocumentMetaResult,
+    DocumentMetaUpdate, DocumentProvenance, DocumentSearch, DocumentSearchHit, DocumentSource,
+    DocumentVersion, DocumentVersionContent, DocumentWarning, DocumentWriteResult,
+    DocumentsUnavailableReason, GuideBundle, MatchRange, NewDocument, SearchScope, SearchSnippet,
+    WarningCode, WriteOrigin, WriteSource,
+};
 pub use metrics::{
     AgentCommit, AgentSession, AnalyticsMetrics, DashboardMetrics, DeletedWorkspaceSummary,
     HeatmapCell, RepoLeaderRow, SessionDot, WorkspaceMetrics,

@@ -122,6 +122,8 @@ mod commands;
 
 mod usage;
 
+mod documents;
+
 #[cfg(test)]
 pub(crate) mod test_support;
 

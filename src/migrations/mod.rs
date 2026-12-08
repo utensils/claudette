@@ -329,4 +329,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261208010855_subagent_model_attribution.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261208162653_documents",
+        sql: include_str!("20261208162653_documents.sql"),
+        legacy_version: None,
+    },
 ];
