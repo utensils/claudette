@@ -10,6 +10,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+mod detail;
 mod range;
 mod usage;
 
