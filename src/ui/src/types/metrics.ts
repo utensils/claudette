@@ -118,7 +118,15 @@ export interface RowList<T> {
  * workspace and cannot be opened.
  */
 export interface SessionRow {
-  sessionId: string;
+  /** The agent backend's session id (`agent_sessions.id`); not a chat id. */
+  agentSessionId: string;
+  /**
+   * The conversation to open (`chat_sessions.id`), or null when it cannot be
+   * resolved: the workspace or chat was deleted, or the chat has since moved
+   * to a new agent session (cleared, rolled back or switched harness).
+   * Never pass `agentSessionId` where a chat id is expected.
+   */
+  chatSessionId: string | null;
   workspaceId: string | null;
   workspaceName: string | null;
   workspaceDeleted: boolean;
@@ -167,7 +175,15 @@ export interface SuccessDetail {
 
 export interface CommitRow {
   sha: string;
-  sessionId: string | null;
+  /** The agent backend session that made the commit, when recorded. */
+  agentSessionId: string | null;
+  /**
+   * The conversation to open (`chat_sessions.id`), or null when it cannot be
+   * resolved: the workspace or chat was deleted, or the chat has since moved
+   * to a new agent session (cleared, rolled back or switched harness).
+   * Never pass `agentSessionId` where a chat id is expected.
+   */
+  chatSessionId: string | null;
   workspaceId: string;
   workspaceName: string | null;
   workspaceDeleted: boolean;
@@ -202,7 +218,15 @@ export interface ChurnDetail {
 export type CostSource = "reported" | "estimated" | "mixed" | "none";
 
 export interface UsageSessionRow {
-  sessionId: string;
+  /** The agent backend's session id (`agent_sessions.id`); not a chat id. */
+  agentSessionId: string;
+  /**
+   * The conversation to open (`chat_sessions.id`), or null when it cannot be
+   * resolved: the workspace or chat was deleted, or the chat has since moved
+   * to a new agent session (cleared, rolled back or switched harness).
+   * Never pass `agentSessionId` where a chat id is expected.
+   */
+  chatSessionId: string | null;
   workspaceId: string | null;
   workspaceName: string | null;
   workspaceDeleted: boolean;

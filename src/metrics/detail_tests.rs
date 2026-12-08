@@ -644,6 +644,18 @@ fn rows_resolve_the_owning_chat_session_separately_from_the_backend_id() {
          INSERT INTO deleted_agent_commits (commit_hash, workspace_id, repository_id, session_id, additions, deletions, files_changed, committed_at)
          VALUES ('c-gone', 'gone', 'r', 'backend-now', 1, 1, 1, datetime('now'));",
     );
+    // Frozen rows whose workspace id and backend id do match a live chat
+    // (only possible if a workspace id were reused) still never resolve: the
+    // UI cannot open a deleted workspace's row.
+    exec(
+        &conn,
+        "INSERT INTO chat_sessions (id, workspace_id, session_id, name, sort_order, status)
+         VALUES ('chat-frozen', 'ws', 'backend-frozen', 'Frozen', 2, 'active');
+         INSERT INTO deleted_agent_sessions (id, workspace_id, repository_id, started_at, last_message_at, ended_at, turn_count, completed_ok)
+         VALUES ('backend-frozen', 'ws', 'r', datetime('now'), datetime('now'), datetime('now'), 1, 0);
+         INSERT INTO deleted_agent_commits (commit_hash, workspace_id, repository_id, session_id, additions, deletions, files_changed, committed_at)
+         VALUES ('c-frozen', 'ws', 'r', 'backend-now', 1, 1, 1, datetime('now'));",
+    );
     let range = Some(MetricsRange::Today);
     let want = |id: &str| -> Option<&'static str> {
         match id {
@@ -653,7 +665,7 @@ fn rows_resolve_the_owning_chat_session_separately_from_the_backend_id() {
     };
 
     let s = sessions(&path, range, None);
-    assert_eq!(s.sessions.total, 4);
+    assert_eq!(s.sessions.total, 5);
     for row in &s.sessions.rows {
         assert_eq!(
             row.chat_session_id.as_deref(),
@@ -667,7 +679,7 @@ fn rows_resolve_the_owning_chat_session_separately_from_the_backend_id() {
         assert_eq!(row.session.chat_session_id.as_deref(), want(id), "{id}");
     }
     let c = commits(&path, range, None);
-    assert_eq!(c.commits.total, 4);
+    assert_eq!(c.commits.total, 5);
     for row in c
         .commits
         .rows
