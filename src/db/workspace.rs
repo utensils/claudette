@@ -10,7 +10,7 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use crate::model::{Workspace, WorkspaceStatus};
+use crate::model::{EndReason, Workspace, WorkspaceStatus};
 
 use super::{Database, PostDeleteHousekeeping, retry_on_busy};
 
@@ -341,30 +341,40 @@ impl Database {
             .optional()
     }
 
-    /// Mark a session as ended. Idempotent — only updates rows with null
-    /// `ended_at`, so multiple teardown paths (init failure, rollback,
-    /// clear_conversation, archive) can all call this safely.
+    /// Mark a session as ended, recording why. `completed_ok` is derived
+    /// from the reason (only [`EndReason::Completed`] is a success).
+    /// Idempotent: only updates rows with null `ended_at`, so the first end
+    /// call's `ended_at`, `completed_ok` and `end_reason` win and multiple
+    /// teardown paths (init failure, rollback, clear_conversation, archive)
+    /// can all call this safely. The guard lives in the single `UPDATE`, so
+    /// concurrent callers cannot interleave a partial write.
     pub fn end_agent_session(
         &self,
         session_id: &str,
-        completed_ok: bool,
+        reason: EndReason,
     ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "UPDATE agent_sessions
-             SET ended_at = datetime('now'), completed_ok = ?1
-             WHERE id = ?2 AND ended_at IS NULL",
-            params![if completed_ok { 1 } else { 0 }, session_id],
+             SET ended_at = datetime('now'), completed_ok = ?1, end_reason = ?2
+             WHERE id = ?3 AND ended_at IS NULL",
+            params![
+                if reason.completed_ok() { 1 } else { 0 },
+                reason.as_str(),
+                session_id
+            ],
         )?;
         Ok(())
     }
 
     /// Re-open a previously ended session so that `update_agent_session_turn`
-    /// can track resumed turns. Called on the `--resume` path when a user
-    /// sends a new message after stopping mid-turn.
+    /// can track resumed turns. Called on every turn dispatch, so a session
+    /// stopped mid-turn is reopened when the user sends a new message. Clears
+    /// `end_reason` with `ended_at` (an open row carries no reason) so the
+    /// next end records its own reason; `completed_ok` is left as it was.
     pub fn reopen_agent_session(&self, session_id: &str) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "UPDATE agent_sessions
-             SET ended_at = NULL
+             SET ended_at = NULL, end_reason = NULL
              WHERE id = ?1 AND ended_at IS NOT NULL",
             params![session_id],
         )?;
@@ -1157,7 +1167,7 @@ mod tests {
             .unwrap();
         assert_eq!(tc, 3);
 
-        db.end_agent_session("s1", true).unwrap();
+        db.end_agent_session("s1", EndReason::Completed).unwrap();
         let (ended_at, completed): (Option<String>, i64) = db
             .conn
             .query_row(
@@ -1170,7 +1180,7 @@ mod tests {
         assert_eq!(completed, 1);
 
         // Idempotent end: second call with completed_ok=false must NOT overwrite.
-        db.end_agent_session("s1", false).unwrap();
+        db.end_agent_session("s1", EndReason::Error).unwrap();
         let completed_after: i64 = db
             .conn
             .query_row(
@@ -1219,6 +1229,144 @@ mod tests {
 
         // Reopen on an already-open session is a no-op.
         db.reopen_agent_session("s1").unwrap();
+    }
+
+    const ALL_END_REASONS: [EndReason; 6] = [
+        EndReason::Completed,
+        EndReason::Error,
+        EndReason::Stopped,
+        EndReason::RolledBack,
+        EndReason::Interrupted,
+        EndReason::Limit,
+    ];
+
+    /// `(ended_at, completed_ok, end_reason)` for one `agent_sessions` row.
+    fn session_end_state(db: &Database, id: &str) -> (Option<String>, i64, Option<String>) {
+        db.conn
+            .query_row(
+                "SELECT ended_at, completed_ok, end_reason FROM agent_sessions WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn test_end_agent_session_writes_each_reason() {
+        let db = setup_db_with_workspace();
+        for reason in ALL_END_REASONS {
+            let sid = format!("s-{}", reason.as_str());
+            db.insert_agent_session(&sid, "w1", "r1").unwrap();
+            assert_eq!(session_end_state(&db, &sid), (None, 0, None));
+
+            db.end_agent_session(&sid, reason).unwrap();
+            let (ended_at, completed_ok, end_reason) = session_end_state(&db, &sid);
+            assert!(ended_at.is_some(), "{reason:?} must set ended_at");
+            assert_eq!(end_reason.as_deref(), Some(reason.as_str()));
+            assert_eq!(completed_ok == 1, reason == EndReason::Completed);
+        }
+    }
+
+    #[test]
+    fn test_end_agent_session_first_reason_wins() {
+        let db = setup_db_with_workspace();
+        for (first, second) in [
+            (EndReason::Stopped, EndReason::Completed),
+            (EndReason::Completed, EndReason::Error),
+            (EndReason::Limit, EndReason::Error),
+        ] {
+            let sid = format!("s-{}-{}", first.as_str(), second.as_str());
+            db.insert_agent_session(&sid, "w1", "r1").unwrap();
+            db.end_agent_session(&sid, first).unwrap();
+            // Pin ended_at to a past instant so an overwrite by the second
+            // call (which would stamp `datetime('now')`) is detectable.
+            db.conn
+                .execute(
+                    "UPDATE agent_sessions SET ended_at = '2000-01-01 00:00:00' WHERE id = ?1",
+                    params![sid],
+                )
+                .unwrap();
+            let before = session_end_state(&db, &sid);
+
+            db.end_agent_session(&sid, second).unwrap();
+            assert_eq!(session_end_state(&db, &sid), before);
+            assert_eq!(before.2.as_deref(), Some(first.as_str()));
+            assert_eq!(before.1 == 1, first.completed_ok());
+        }
+    }
+
+    #[test]
+    fn test_reopen_clears_end_reason_and_next_end_records_new_reason() {
+        let db = setup_db_with_workspace();
+        db.insert_agent_session("s1", "w1", "r1").unwrap();
+        db.end_agent_session("s1", EndReason::Stopped).unwrap();
+
+        db.reopen_agent_session("s1").unwrap();
+        // An open row carries no reason; completed_ok is untouched by reopen.
+        assert_eq!(session_end_state(&db, "s1"), (None, 0, None));
+
+        db.end_agent_session("s1", EndReason::Completed).unwrap();
+        let (ended_at, completed_ok, end_reason) = session_end_state(&db, "s1");
+        assert!(ended_at.is_some());
+        assert_eq!(completed_ok, 1);
+        assert_eq!(end_reason.as_deref(), Some("completed"));
+
+        // Reopen keeps a prior completed_ok, exactly as before end_reason.
+        db.reopen_agent_session("s1").unwrap();
+        assert_eq!(session_end_state(&db, "s1"), (None, 1, None));
+    }
+
+    #[test]
+    fn test_end_agent_session_on_missing_row_is_noop() {
+        let db = setup_db_with_workspace();
+        db.end_agent_session("missing", EndReason::Error).unwrap();
+        assert_eq!(count_rows(&db, "SELECT COUNT(*) FROM agent_sessions"), 0);
+    }
+
+    #[test]
+    fn test_end_agent_session_concurrent_ends_leave_one_consistent_triple() {
+        // Two teardown paths race on separate connections (as the Tauri
+        // commands do). Exactly one end wins; its reason and completed_ok
+        // must come from the same call.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("race.db");
+        {
+            let db = Database::open(&path).unwrap();
+            db.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
+                .unwrap();
+            db.insert_workspace(&make_workspace("w1", "r1", "fix-bug"))
+                .unwrap();
+        }
+        for round in 0..20 {
+            let sid = format!("race-{round}");
+            Database::open(&path)
+                .unwrap()
+                .insert_agent_session(&sid, "w1", "r1")
+                .unwrap();
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let handles: Vec<_> = [EndReason::Completed, EndReason::Stopped]
+                .into_iter()
+                .map(|reason| {
+                    let path = path.clone();
+                    let sid = sid.clone();
+                    let barrier = barrier.clone();
+                    std::thread::spawn(move || {
+                        let db = Database::open(&path).unwrap();
+                        barrier.wait();
+                        db.end_agent_session(&sid, reason).unwrap();
+                    })
+                })
+                .collect();
+            for h in handles {
+                h.join().unwrap();
+            }
+            let db = Database::open(&path).unwrap();
+            let (ended_at, completed_ok, end_reason) = session_end_state(&db, &sid);
+            assert!(ended_at.is_some());
+            let reason = EndReason::parse(end_reason.as_deref().unwrap()).unwrap();
+            assert!(matches!(reason, EndReason::Completed | EndReason::Stopped));
+            assert_eq!(completed_ok == 1, reason.completed_ok());
+        }
     }
 
     #[test]
@@ -1280,7 +1428,7 @@ mod tests {
         // Seed: one session, one commit, a few messages, a slash command.
         db.insert_agent_session("s1", "w1", "r1").unwrap();
         db.update_agent_session_turn("s1", 5).unwrap();
-        db.end_agent_session("s1", true).unwrap();
+        db.end_agent_session("s1", EndReason::Completed).unwrap();
 
         let commit = crate::model::AgentCommit {
             commit_hash: "h1".into(),
@@ -1467,7 +1615,7 @@ mod tests {
     fn test_archive_leaves_metrics_untouched() {
         let db = setup_db_with_workspace();
         db.insert_agent_session("s1", "w1", "r1").unwrap();
-        db.end_agent_session("s1", true).unwrap();
+        db.end_agent_session("s1", EndReason::Completed).unwrap();
         let commit = crate::model::AgentCommit {
             commit_hash: "h1".into(),
             workspace_id: Some("w1".into()),
@@ -1504,7 +1652,7 @@ mod tests {
         for (sid, wid, turns, adds) in [("s1", "w1", 4, 12), ("s2", "w2", 9, 30)] {
             db.insert_agent_session(sid, wid, "r1").unwrap();
             db.update_agent_session_turn(sid, turns).unwrap();
-            db.end_agent_session(sid, true).unwrap();
+            db.end_agent_session(sid, EndReason::Completed).unwrap();
             let commit = crate::model::AgentCommit {
                 commit_hash: format!("hash-{wid}"),
                 workspace_id: Some(wid.into()),

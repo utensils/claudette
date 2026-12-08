@@ -423,7 +423,7 @@ async fn reset_persistent_session_after_auth_failure(
 
     if let Ok(db) = Database::open(db_path) {
         if let Some(sid) = ended_sid.as_deref() {
-            let _ = db.end_agent_session(sid, false);
+            let _ = db.end_agent_session(sid, claudette::model::EndReason::Error);
         }
         let _ = db.clear_chat_session_state(chat_session_id);
     }
@@ -3222,10 +3222,25 @@ pub async fn send_chat_message(
             // When a persistent turn completes (Result event), clear active_pid
             // so the workspace shows as idle. The persistent process stays alive
             // for the next turn — only active_pid is cleared, not persistent_session.
-            if let AgentEvent::Stream(StreamEvent::Result { subtype, .. }) = &event {
+            if let AgentEvent::Stream(StreamEvent::Result {
+                subtype, result, ..
+            }) = &event
+            {
                 let app_state = app.state::<AppState>();
                 let (session_id_for_capture, needs_attention) = {
                     let mut agents = app_state.agents.write().await;
+                    // A turn that failed on a usage/context limit ends the
+                    // session (as Stop does; the next dispatch reopens it).
+                    // Only while this process still owns the turn.
+                    if let Some(reason) =
+                        claudette::model::EndReason::for_turn_result(subtype, result.as_deref())
+                        && let Some(session) = agents.get(&chat_session_id_for_stream)
+                        && session.active_pid == Some(spawned_pid)
+                        && !session.session_id.is_empty()
+                        && let Ok(db) = Database::open(&db_path)
+                    {
+                        let _ = db.end_agent_session(&session.session_id, reason);
+                    }
                     if let Some(session) = agents.get_mut(&chat_session_id_for_stream)
                         && session.active_pid == Some(spawned_pid)
                         && session.persistent_session.is_some()
@@ -3345,7 +3360,7 @@ pub async fn send_chat_message(
                     if let Ok(db) = Database::open(&db_path) {
                         let _ = db.clear_chat_session_state(&chat_session_id_for_stream);
                         if let Some(ref sid) = ended_session_id {
-                            let _ = db.end_agent_session(sid, false);
+                            let _ = db.end_agent_session(sid, claudette::model::EndReason::Error);
                         }
                     }
                 } else if let Some(session) = agents.get_mut(&chat_session_id_for_stream)
@@ -3384,8 +3399,8 @@ pub async fn send_chat_message(
                     && !sid.is_empty()
                     && let Ok(db) = Database::open(&db_path)
                 {
-                    let completed_ok = exit_code == Some(0);
-                    let _ = db.end_agent_session(sid, completed_ok);
+                    let reason = claudette::model::EndReason::from_process_exit(exit_code);
+                    let _ = db.end_agent_session(sid, reason);
                 }
                 // Metrics: final commit scrape on process exit. This catches
                 // anything that wasn't captured by the per-turn `Result`-event

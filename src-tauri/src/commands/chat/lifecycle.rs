@@ -4,7 +4,7 @@ use tauri::{AppHandle, State};
 
 use claudette::agent::{self, AgentSession};
 use claudette::db::Database;
-use claudette::model::{ChatMessage, ChatRole};
+use claudette::model::{ChatMessage, ChatRole, EndReason};
 
 use crate::state::{AgentSessionState, AppState, PendingPermission};
 
@@ -86,6 +86,15 @@ pub async fn stop_agent(
     // oneshot, not the CLI — drop their channels so a suspended tool call gets a
     // cancelled result instead of hanging after the user stops the session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
+    // Stop aborts an in-flight turn but deliberately preserves the persisted
+    // Claude resume UUID and turn count so the next turn can continue the
+    // conversation via `--resume`. Only the agent_sessions audit row is closed
+    // out as a failure. Written before the interrupt so a failed `result`
+    // the interrupted turn emits cannot record its reason ahead of `stopped`
+    // (the first end call wins).
+    if let Some(sid) = ended_sid.as_deref().filter(|s| !s.is_empty()) {
+        let _ = db.end_agent_session(sid, EndReason::Stopped);
+    }
     let mut killed = false;
     if let Some(ps) = interrupt_session {
         if let Err(err) = ps.interrupt_turn().await {
@@ -108,14 +117,6 @@ pub async fn stop_agent(
     // won't recognise the process to forget them itself.
     if killed && let Some(session) = state.agents.write().await.get_mut(&chat_session_id) {
         session.forget_background_tasks();
-    }
-
-    // Stop aborts an in-flight turn but deliberately preserves the persisted
-    // Claude resume UUID and turn count so the next turn can continue the
-    // conversation via `--resume`. Only the agent_sessions audit row is closed
-    // out as a failure.
-    if let Some(sid) = ended_sid.as_deref().filter(|s| !s.is_empty()) {
-        let _ = db.end_agent_session(sid, false);
     }
 
     crate::tray::rebuild_tray(&app);
@@ -189,7 +190,7 @@ pub async fn reset_agent_session(
         .map_err(|e| e.to_string())?;
     let cleanup_sid = ended_sid.or(persisted_sid);
     if let Some(sid) = cleanup_sid.as_deref().filter(|s| !s.is_empty()) {
-        let _ = db.end_agent_session(sid, false);
+        let _ = db.end_agent_session(sid, EndReason::Stopped);
     }
 
     crate::tray::rebuild_tray(&app);
@@ -422,7 +423,7 @@ pub async fn prepare_cross_harness_migration(
         snapshot.prior_session_id.clone()
     };
     if !prior_sid_for_cleanup.is_empty() {
-        let _ = db.end_agent_session(&prior_sid_for_cleanup, false);
+        let _ = db.end_agent_session(&prior_sid_for_cleanup, EndReason::Stopped);
     }
 
     crate::tray::rebuild_tray(&app);

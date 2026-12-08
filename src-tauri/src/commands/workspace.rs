@@ -749,7 +749,7 @@ pub(crate) async fn archive_workspace_inner(
         let _ = claudette::agent::stop_agent(pid).await;
     }
     for sid in &ended_sids {
-        let _ = db.end_agent_session(sid, true);
+        let _ = db.end_agent_session(sid, claudette::model::EndReason::Completed);
     }
 
     // Resolve and run the archive script before removing the worktree so it
