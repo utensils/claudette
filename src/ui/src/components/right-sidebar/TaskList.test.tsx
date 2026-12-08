@@ -284,6 +284,81 @@ describe("TaskList", () => {
     expect(container.textContent?.split("Reading the session store").length).toBe(2);
   });
 
+  it("renders failed/stopped totals and expands a collapsed agents group when clicked", async () => {
+    const a1 = {
+      toolUseId: "a1",
+      toolName: "Agent",
+      inputJson: JSON.stringify({ description: "Live scout" }),
+      resultText: "",
+      collapsed: true,
+      summary: "Live scout",
+      agentStatus: "running",
+    };
+    const a2 = {
+      toolUseId: "a2",
+      toolName: "Agent",
+      inputJson: JSON.stringify({ description: "Broken scout" }),
+      resultText: "",
+      collapsed: true,
+      summary: "Broken scout",
+      agentStatus: "failed",
+      agentResultText: "Rate limit exceeded",
+    };
+    const a3 = {
+      toolUseId: "a3",
+      toolName: "Agent",
+      inputJson: JSON.stringify({ description: "Disconnected scout" }),
+      resultText: "",
+      collapsed: true,
+      summary: "Disconnected scout",
+      agentStatus: "running",
+    };
+    useAppStore.setState({
+      selectedSessionIdByWorkspaceId: { "ws-1": "s-1" },
+      toolActivities: { "s-1": [a1, a2, a3] },
+      collapsedToolGroupsBySession: { "s-1": { "agents:a1": true } },
+    });
+    const history = taskHistory();
+    history.sessions = [{
+      session: {
+        ...history.sessions[0].session,
+        id: "s-1",
+        name: "Chat",
+        status: "Active",
+      },
+      runs: [{
+        id: "h-a3", sequence: 1, label: "Disconnected scout", tasks: [],
+        completedCount: 0, totalCount: 0,
+        agent: { status: "disconnected", toolUseId: "a3" },
+      }],
+    }];
+    const container = await render(<TaskList taskHistory={history} workspaceId="ws-1" />);
+    expect(container.textContent).toContain("1 running");
+    expect(container.textContent).toContain("0 done");
+    expect(container.textContent).toContain("1 failed");
+    expect(container.textContent).toContain("1 stopped");
+    // The disconnected sibling must show its stopped glyph (`sleeping` crescent
+    // via `taskStateGlyph("stopped")`), not a pulsing running glyph.
+    const pane = container.querySelector('section[aria-label="Waiting on 1 agent"]')!;
+    const glyphs = [...pane.querySelectorAll("[data-state]")].map((el) =>
+      el.getAttribute("data-state"),
+    );
+    expect(glyphs).toEqual(["running", "stopped", "sleeping"]);
+    expect(pane.textContent).toContain("Disconnected");
+
+    // Clicking an agent whose chat rollup group is collapsed expands that group.
+    const buttons = [...container.querySelectorAll("button")];
+    const target = buttons.find((b) => b.textContent?.includes("Broken scout")) as HTMLButtonElement;
+    await act(async () => target.click());
+    expect(useAppStore.getState().collapsedToolGroupsBySession["s-1"]?.["agents:a1"]).toBe(false);
+
+    useAppStore.setState({
+      selectedSessionIdByWorkspaceId: {},
+      toolActivities: {},
+      collapsedToolGroupsBySession: {},
+    });
+  });
+
   it("renders subagent buckets under their agent label", async () => {
     const history = taskHistory();
     history.subagents = [

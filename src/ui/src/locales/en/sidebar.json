@@ -17,6 +17,8 @@
   "agent_waiting_on_other": "Waiting on {{count}} agents",
   "agent_totals_running": "running",
   "agent_totals_done": "done",
+  "agent_totals_failed": "failed",
+  "agent_totals_stopped": "stopped",
   "agent_view_tasks": "View agents in Tasks",
   "agent_count_one": "{{count}} agent",
   "agent_count_other": "{{count}} agents",

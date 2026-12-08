@@ -1,6 +1,10 @@
 import type { CompletedTurn, ToolActivity } from "../../stores/useAppStore";
 import type { SubagentTaskRun } from "../../hooks/useTaskTracker";
-import { agentTaskState, isAgentRunningState } from "../chat/agentActivityDisplay";
+import {
+  agentTaskState,
+  isAgentRunningState,
+  withHostAgentStatus,
+} from "../chat/agentActivityDisplay";
 import { isLiveSubagentStatus } from "../../hooks/mergeSubagentTaskRuns";
 import type { SubagentRow } from "../chat/subagentRowModel";
 import { agentActionText } from "../../utils/agentLatestAction";
@@ -105,6 +109,75 @@ export function agentPaneItemRunning(
     return activityRunning(item.activity, live, statuses);
   }
   return isLiveSubagentStatus(item.run?.agent?.status ?? item.run?.status);
+}
+
+/** The host-tracked status for a pane item, preferring its live run over
+ *  the archived map so a resumed run isn't masked by an older entry. */
+export function agentPaneItemHostStatus(
+  item: AgentPaneItem,
+  runStatus: ReadonlyMap<string, string> = new Map(),
+): string | undefined {
+  return (
+    item.run?.agent?.status ??
+    item.run?.status ??
+    (item.activity ? runStatus.get(item.activity.toolUseId) : undefined)
+  );
+}
+
+/** Resolve an item's activity with any host status override applied so a
+ *  disconnected or stopped sibling stops reading as running. */
+export function agentPaneEffectiveActivity(
+  item: AgentPaneItem,
+  runStatus: ReadonlyMap<string, string> = new Map(),
+): ToolActivity | null {
+  if (!item.activity) return null;
+  return withHostAgentStatus(item.activity, agentPaneItemHostStatus(item, runStatus));
+}
+
+export interface AgentPaneTotals {
+  running: number;
+  done: number;
+  failed: number;
+  stopped: number;
+  tokens: number | null;
+}
+
+/** Aggregate per-state counts and reported tokens for the pane header so
+ *  failed or stopped workers are never miscounted as done. */
+export function agentPaneTotals(
+  items: readonly AgentPaneItem[],
+  live: boolean,
+  runStatus: ReadonlyMap<string, string> = new Map(),
+): AgentPaneTotals {
+  let running = 0;
+  let done = 0;
+  let failed = 0;
+  let stopped = 0;
+  let tokens: number | null = null;
+  for (const item of items) {
+    const value = item.activity?.agentTotalTokens;
+    if (typeof value === "number") tokens = (tokens ?? 0) + value;
+    if (agentPaneItemRunning(item, live, runStatus)) {
+      running += 1;
+      continue;
+    }
+    const hostStatus = agentPaneItemHostStatus(item, runStatus)?.toLowerCase();
+    const effective = agentPaneEffectiveActivity(item, runStatus);
+    const state = effective ? agentTaskState(effective, live) : null;
+    if (state === "error" || hostStatus === "failed" || hostStatus === "error") {
+      failed += 1;
+    } else if (
+      state === "stopped" ||
+      hostStatus === "stopped" ||
+      hostStatus === "killed" ||
+      hostStatus === "disconnected"
+    ) {
+      stopped += 1;
+    } else {
+      done += 1;
+    }
+  }
+  return { running, done, failed, stopped, tokens };
 }
 
 /**

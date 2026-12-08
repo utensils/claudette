@@ -1,6 +1,7 @@
 import type { ChatSession } from "../../types";
 import type { AgentStatus, Workspace } from "../../types/workspace";
 import { isAgentBusy } from "../../utils/agentStatus";
+import { sessionsHaveLiveAgents } from "../../utils/liveAgentTasks";
 
 /** The attention badge a sidebar row shows, in precedence order. */
 export type WorkspaceRowBadge = "ask" | "plan" | "done" | null;
@@ -46,17 +47,24 @@ export interface RepoAttention {
 export function repoAttention(
   repositoryId: string,
   workspaces: readonly Pick<Workspace, "id" | "repository_id" | "status" | "agent_status">[],
-  sessionsByWorkspace: Record<string, readonly Pick<ChatSession, "needs_attention" | "attention_kind">[] | undefined>,
+  sessionsByWorkspace: Record<
+    string,
+    readonly (Pick<ChatSession, "needs_attention" | "attention_kind"> &
+      Partial<Pick<ChatSession, "id" | "status">>)[] | undefined
+  >,
   unreadCompletions: ReadonlySet<string>,
+  liveAgentTasks?: Readonly<Record<string, readonly string[]>>,
 ): RepoAttention {
   let count = 0;
   let ask = false;
   for (const ws of workspaces) {
     if (ws.repository_id !== repositoryId || ws.status !== "Active") continue;
+    const sessions = sessionsByWorkspace[ws.id];
     const badge = workspaceRowBadge(
-      sessionsByWorkspace[ws.id],
+      sessions,
       unreadCompletions.has(ws.id),
       ws.agent_status,
+      sessionsHaveLiveAgents(liveAgentTasks, sessions),
     );
     if (!badge) continue;
     count++;

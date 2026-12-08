@@ -121,6 +121,11 @@ describe("repoAttention", () => {
     };
     expect(repoAttention("r1", workspaces, sessions, new Set(["b"]))).toEqual({ count: 2, ask: false });
     expect(repoAttention("r2", workspaces, sessions, new Set())).toEqual({ count: 1, ask: true });
+    // Holding the unread badge while background agents work also holds the repo count.
+    const sessionsWithB = { ...sessions, b: [makeSession("sb", "b")] };
+    expect(
+      repoAttention("r1", workspaces, sessionsWithB, new Set(["b"]), { sb: ["toolu_1"] }),
+    ).toEqual({ count: 1, ask: false });
   });
 });
 

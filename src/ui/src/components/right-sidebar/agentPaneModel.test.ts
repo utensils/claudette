@@ -4,8 +4,10 @@ import type { SubagentTaskRun } from "../../hooks/useTaskTracker";
 import type { SubagentRow } from "../chat/subagentRowModel";
 import {
   agentPaneAction,
+  agentPaneEffectiveActivity,
   agentPaneItemRunning,
   agentPaneItems,
+  agentPaneTotals,
   liveAgentGroup,
   runStatusByToolUse,
 } from "./agentPaneModel";
@@ -160,5 +162,27 @@ describe("the pane's run statuses", () => {
     ]);
     expect(agentPaneItemRunning({ key: "o", activity: orphan, run: null }, false, statuses)).toBe(false);
     expect(liveAgentGroup([], [turn("t", [orphan])], statuses).activities).toEqual([]);
+    expect(
+      agentPaneEffectiveActivity({ key: "o", activity: orphan, run: null }, statuses)?.agentStatus,
+    ).toBe("stopped");
+  });
+
+  it("counts failed and stopped agents separately from done in pane totals", () => {
+    const items = [
+      { key: "r", activity: agent("r", { agentStatus: "running", agentTotalTokens: 100 }), run: null },
+      { key: "d", activity: agent("d", { agentStatus: "completed", agentTotalTokens: 200 }), run: null },
+      { key: "f", activity: agent("f", { agentStatus: "failed", agentTotalTokens: 50 }), run: null },
+      { key: "s", activity: agent("s", { agentStatus: "running" }), run: null },
+    ];
+    const statuses = runStatusByToolUse([
+      { id: "h", agent: { status: "disconnected", toolUseId: "s" } },
+    ]);
+    expect(agentPaneTotals(items, false, statuses)).toEqual({
+      running: 1,
+      done: 1,
+      failed: 1,
+      stopped: 1,
+      tokens: 350,
+    });
   });
 });

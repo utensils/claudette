@@ -14,12 +14,17 @@ import { agentRecency } from "../../utils/agentSilence";
 import { subagentStatusState } from "./agentsPanelModel";
 import {
   agentPaneAction,
+  agentPaneEffectiveActivity,
+  agentPaneItemHostStatus,
   agentPaneItemRunning,
   agentPaneItems,
+  agentPaneTotals,
   liveAgentGroup,
   runStatusByToolUse,
   type AgentPaneItem,
 } from "./agentPaneModel";
+import { groupToolActivitiesForDisplay } from "../chat/toolActivityGroups";
+import { collapsedToolGroupKey } from "../chat/collapsedToolGroupKey";
 import { SubagentDetails, subagentStatusKey } from "./SubagentDetails";
 import styles from "./SubagentPane.module.css";
 
@@ -73,28 +78,49 @@ export function SubagentPane({
   const runningKeys = new Set(
     items.filter((item) => agentPaneItemRunning(item, group.live, runStatus)).map((item) => item.key),
   );
-  const runningCount = runningKeys.size;
-  const now = useNow(runningCount > 0);
+  const totals = agentPaneTotals(items, group.live, runStatus);
+  const now = useNow(totals.running > 0);
   const [selected, setSelected] = useState<string | null>(null);
 
   if (items.length === 0) return null;
 
-  let tokens: number | null = null;
-  for (const item of items) {
-    const value = item.activity?.agentTotalTokens;
-    if (typeof value === "number") tokens = (tokens ?? 0) + value;
-  }
-  const doneCount = items.length - runningCount;
-  const heading = runningCount > 0
-    ? t("agent_waiting_on", { count: runningCount })
+  const heading = totals.running > 0
+    ? t("agent_waiting_on", { count: totals.running })
     : t("agent_count", { count: items.length });
 
   const select = (item: AgentPaneItem) => {
     setSelected(item.key);
     const toolUseId = item.activity?.toolUseId ?? item.run?.agent?.toolUseId;
     if (!toolUseId) return;
-    const row = document.querySelector(`[data-agent-tool-use-id="${CSS.escape(toolUseId)}"]`);
-    row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const selector = `[data-agent-tool-use-id="${CSS.escape(toolUseId)}"]`;
+    const row = document.querySelector(selector);
+    if (row) {
+      row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      return;
+    }
+    if (!sessionId) return;
+    // The row may be hidden inside a collapsed `N agents` rollup group:
+    // expand that group and scroll once it mounts.
+    const store = useAppStore.getState();
+    const lanes: readonly (readonly ToolActivity[])[] = [
+      liveActivities,
+      ...completedTurns.map((turn) => turn.activities),
+    ];
+    for (const lane of lanes) {
+      if (!lane.some((a) => a.toolUseId === toolUseId)) continue;
+      const displayGroups = groupToolActivitiesForDisplay(lane, store.toolDisplayMode);
+      const owner = displayGroups.find(
+        (g) => g.kind === "agents" && g.activities.some((a) => a.toolUseId === toolUseId),
+      );
+      const groupKey = owner ? collapsedToolGroupKey(owner.activities, "agents") : null;
+      if (groupKey) {
+        store.setCollapsedToolGroup(sessionId, groupKey, false);
+        requestAnimationFrame(() => {
+          document.querySelector(selector)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        });
+      }
+      break;
+    }
   };
 
   return (
@@ -104,18 +130,31 @@ export function SubagentPane({
       </div>
       <div className={styles.totals}>
         <span>
-          <b>{runningCount}</b> {t("agent_totals_running")}
+          <b>{totals.running}</b> {t("agent_totals_running")}
         </span>
         <span>
-          <b>{doneCount}</b> {t("agent_totals_done")}
+          <b>{totals.done}</b> {t("agent_totals_done")}
         </span>
-        {tokens !== null && <span>{tc("agent_tokens", { tokens: formatTokens(tokens) })}</span>}
+        {totals.failed > 0 && (
+          <span>
+            <b>{totals.failed}</b> {t("agent_totals_failed")}
+          </span>
+        )}
+        {totals.stopped > 0 && (
+          <span>
+            <b>{totals.stopped}</b> {t("agent_totals_stopped")}
+          </span>
+        )}
+        {totals.tokens !== null && (
+          <span>{tc("agent_tokens", { tokens: formatTokens(totals.tokens) })}</span>
+        )}
       </div>
       <ul className={styles.items}>
         {items.map((item) => (
           <SubagentPaneItem
             key={item.key}
             item={item}
+            runStatus={runStatus}
             running={runningKeys.has(item.key)}
             live={group.live}
             now={now}
@@ -132,6 +171,7 @@ export function SubagentPane({
 
 function SubagentPaneItem({
   item,
+  runStatus,
   running,
   live,
   now,
@@ -141,6 +181,7 @@ function SubagentPaneItem({
   renderRunTasks,
 }: {
   item: AgentPaneItem;
+  runStatus: ReadonlyMap<string, string>;
   running: boolean;
   live: boolean;
   now: number;
@@ -151,9 +192,21 @@ function SubagentPaneItem({
 }) {
   const { t } = useTranslation("sidebar");
   const { t: tCommon } = useTranslation();
-  const row = item.activity ? deriveSubagentRow(item.activity, { live, now, worktreePath }) : null;
+  const effectiveActivity = agentPaneEffectiveActivity(item, runStatus);
+  const row = effectiveActivity
+    ? deriveSubagentRow(effectiveActivity, { live, now, worktreePath })
+    : null;
   const run = item.run;
-  const status = run?.agent?.status;
+  const status = agentPaneItemHostStatus(item, runStatus);
+  const finishedStatus =
+    status ??
+    (row?.state === "done"
+      ? "completed"
+      : row?.state === "error"
+        ? "failed"
+        : row?.state === "stopped"
+          ? "stopped"
+          : undefined);
   const glyph = status === "needs_approval"
     ? "needs-you"
     : row && (running || !status || row.state !== "progress")
@@ -193,8 +246,8 @@ function SubagentPaneItem({
               <span className={styles.attention}>{t(subagentStatusKey(status))}</span>
             ) : running ? (
               <AgentRecencyLabel recency={agentRecency(lastEventAt, now, true)} />
-            ) : status ? (
-              t(subagentStatusKey(status))
+            ) : finishedStatus ? (
+              t(subagentStatusKey(finishedStatus))
             ) : null}
           </span>
         </span>

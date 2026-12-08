@@ -24,6 +24,7 @@ export const RepoAttentionCount = memo(function RepoAttentionCount({
       s.workspaces,
       s.sessionsByWorkspace,
       s.unreadCompletions,
+      s.liveAgentTasks,
     );
     return `${count}:${ask ? 1 : 0}`;
   });
