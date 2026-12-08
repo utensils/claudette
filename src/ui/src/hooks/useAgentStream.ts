@@ -690,6 +690,7 @@ export function useAgentStream() {
         reapInFlightWorkflows(sessionId, updateToolActivity);
         reapInFlightAgents(sessionId, updateToolActivity);
         useAppStore.getState().clearLiveAgentTasks(sessionId);
+        subagentModels.reset(sessionId);
         turnMessageCountRef.current[sessionId] = 0;
         turnFinalizedRef.current[sessionId] = false;
         turnCheckpointIdRef.current[sessionId] = undefined;
@@ -1328,6 +1329,9 @@ export function useAgentStream() {
           updates.agentThinkingBlocks = thinkingBlocks;
         }
         updateToolActivity(sessionId, activity.toolUseId, updates);
+        useAppStore
+          .getState()
+          .setAgentTaskLive(sessionId, activity.toolUseId, false);
         persistBackgroundAgentActivity(sessionId, activity.toolUseId);
         return;
       }

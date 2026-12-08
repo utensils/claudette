@@ -36,9 +36,10 @@ const noopSubscribe = () => () => {};
 const snapshot = () => current;
 
 export function useNow(active: boolean): number {
-  // Inactive callers get the time they mounted at: stable, so React's
-  // external-store snapshot check never sees it change between reads.
+  // Inactive callers (and the very first render before `subscribe` refreshes
+  // `current`) get the mount time so a previously idle clock never flashes a
+  // stale timestamp on mount.
   const [mountedAt] = useState(Date.now);
   const live = useSyncExternalStore(active ? subscribe : noopSubscribe, snapshot);
-  return active ? live : Math.max(mountedAt, live);
+  return Math.max(mountedAt, live);
 }

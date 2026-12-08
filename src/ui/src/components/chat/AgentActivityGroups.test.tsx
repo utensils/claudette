@@ -291,6 +291,21 @@ describe("subagent rows", () => {
     );
   });
 
+  it("also shows the first line of a failed agent's result", async () => {
+    const container = await render(
+      <AgentToolCallGroup
+        activity={agent("a1", {
+          agentStatus: "failed",
+          agentResultText: "Tool call denied by policy.\nMore details",
+        })}
+        searchQuery=""
+      />,
+    );
+    expect(container.querySelector(`.${rowStyles.rowResult}`)?.textContent).toBe(
+      "Tool call denied by policy.",
+    );
+  });
+
   it("shows model, why, and context used in the expanded row", async () => {
     const container = await render(
       <AgentToolCallGroup

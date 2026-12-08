@@ -322,6 +322,7 @@
   "agents_stop_all_failed_one": "Couldn't stop {{count}} agent: {{error}}",
   "agents_stop_all_failed_other": "Couldn't stop {{count}} agents: {{error}}",
   "agent_show_all_calls": "Show all {{count}} calls",
+  "agent_nested_latest": "latest: {{tool}}",
   "agent_nested_prompt": "Prompt",
   "agent_nested_tool_calls": "Tool calls",
   "agent_nested_result": "Result",
@@ -471,6 +472,8 @@
   "disclosure_expand_aria": "Expand {{label}}",
   "agent_transcript_expand_aria": "Expand {{tool}} transcript details",
   "agent_transcript_collapse_aria": "Collapse {{tool}} transcript details",
+  "agent_tool_calls_one": "{{count}} agent tool call",
+  "agent_tool_calls_other": "{{count}} agent tool calls",
   "turn_summary_messages_one": "{{count}} message",
   "turn_summary_messages_other": "{{count}} messages",
 

@@ -184,6 +184,11 @@ fn parse_frontmatter(contents: &str) -> Definition {
         if line.trim_end() == "---" {
             break;
         }
+        // Only top-level YAML keys belong here; indented lines (multiline
+        // descriptions or nested blocks) must not overwrite `name`/`model`.
+        if line.starts_with([' ', '\t']) {
+            continue;
+        }
         let Some((key, value)) = line.split_once(':') else {
             continue;
         };
@@ -300,5 +305,20 @@ mod tests {
         assert_eq!(agent_definition_model("plain", &roots, |_| None), None);
         assert_eq!(agent_definition_model("nofront", &roots, |_| None), None);
         assert_eq!(agent_definition_model("Explore", &roots, |_| None), None);
+    }
+
+    #[test]
+    fn frontmatter_ignores_indented_lines_in_multiline_blocks() {
+        let config = tempfile::tempdir().unwrap();
+        write(
+            config.path(),
+            "agents/reviewer.md",
+            "---\nname: reviewer\nmodel: haiku\ndescription: |\n  name: wrong\n  model: opus\n---\n",
+        );
+        let roots = AgentDefinitionRoots::for_worktree(None, Some(config.path()));
+        assert_eq!(
+            agent_definition_model("reviewer", &roots, |_| None).as_deref(),
+            Some("haiku")
+        );
     }
 }

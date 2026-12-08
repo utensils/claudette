@@ -44,11 +44,19 @@ export interface SubagentModelOps {
   }) => Promise<ResolvedSubagentModel | null>;
 }
 
+/** Minimum gap between `stream_event` heartbeats so token deltas don't
+ *  churn the store while still keeping silence detection accurate. */
+const STREAM_HEARTBEAT_INTERVAL_MS = 2_000;
+
 interface Tracked {
   resolved: { model: string; source: SubagentModelSource } | null;
+  /** Resolution has been requested (or already populated from replay). */
+  started: boolean;
   /** Resolution asked for and not yet answered. */
   pending: boolean;
   observed: string | null;
+  /** Epoch ms of the last heartbeat written to `agentLastEventAt`. */
+  lastHeartbeatMs: number;
 }
 
 export class SubagentModelTracker {
@@ -72,6 +80,10 @@ export class SubagentModelTracker {
         return;
       }
       this.onSubagentMessage(sessionId, parent, model ?? null, now());
+      return;
+    }
+    if (event.type === "stream_event" && event.parent_tool_use_id) {
+      this.onSubagentHeartbeat(sessionId, event.parent_tool_use_id, now());
       return;
     }
     if (event.type === "system" && event.subtype === "task_started" && event.tool_use_id) {
@@ -110,13 +122,13 @@ export class SubagentModelTracker {
       const activity = this.ops.getActivity(sessionId, toolUseId);
       // A replayed or already-attributed activity keeps what it has.
       const source = activity?.agentModelSource;
+      const hasResolved = !!(activity?.agentModel && isSubagentModelSource(source));
       entry = {
-        resolved:
-          activity?.agentModel && isSubagentModelSource(source)
-            ? { model: activity.agentModel, source }
-            : null,
+        resolved: hasResolved ? { model: activity.agentModel!, source } : null,
+        started: hasResolved,
         pending: false,
         observed: null,
+        lastHeartbeatMs: 0,
       };
       this.tracked.set(key, entry);
     }
@@ -127,7 +139,8 @@ export class SubagentModelTracker {
     const activity = this.ops.getActivity(sessionId, toolUseId);
     if (!activity || (activity.toolName !== "Agent" && activity.toolName !== "Task")) return;
     const entry = this.entry(sessionId, toolUseId);
-    if (entry.pending || entry.resolved) return;
+    if (entry.started || entry.pending || entry.resolved) return;
+    entry.started = true;
     entry.pending = true;
     const input = parseToolInput(activity.inputJson);
     void this.ops
@@ -156,7 +169,27 @@ export class SubagentModelTracker {
     if (!activity) return;
     const entry = this.entry(sessionId, toolUseId);
     if (model) entry.observed = model;
+    const parsedAt = Date.parse(at);
+    if (Number.isFinite(parsedAt)) entry.lastHeartbeatMs = parsedAt;
+    // If the subagent's first message arrives before (or without)
+    // `task_started`, kick off resolution now so explicit `input.model` /
+    // agent definitions are not misattributed as inherited.
+    if (!entry.started && !entry.pending && !entry.resolved) {
+      this.start(sessionId, toolUseId);
+    }
     this.apply(sessionId, toolUseId, at);
+  }
+
+  private onSubagentHeartbeat(sessionId: string, toolUseId: string, at: string): void {
+    const activity = this.ops.getActivity(sessionId, toolUseId);
+    if (!activity) return;
+    const entry = this.entry(sessionId, toolUseId);
+    const parsedAt = Date.parse(at);
+    if (Number.isFinite(parsedAt)) {
+      if (parsedAt - entry.lastHeartbeatMs < STREAM_HEARTBEAT_INTERVAL_MS) return;
+      entry.lastHeartbeatMs = parsedAt;
+    }
+    this.ops.update(sessionId, toolUseId, { agentLastEventAt: at });
   }
 
   /** Write the current attribution (and the event time, when given). */

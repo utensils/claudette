@@ -138,7 +138,7 @@ export function deriveSubagentRow(
     else if (activity.agentLastToolName) latest = { tool: activity.agentLastToolName, target: "" };
   }
   const resultText = agentResultText(activity);
-  const resultLine = !running && state === "done" && resultText ? resultFirstLine(resultText) : null;
+  const resultLine = !running && resultText ? resultFirstLine(resultText) : null;
 
   const progress = activity.agentDescription?.trim();
   const progressText = progress && progress !== title ? progress : null;

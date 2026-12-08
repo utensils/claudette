@@ -8,6 +8,7 @@ import {
   reconcileAgentStatesOnTerminal,
   type WorkflowProgressEntry,
 } from "../types/workflow";
+import { isTerminalBackgroundTaskStatus } from "../types/backgroundTaskStatus";
 import { debugChat } from "../utils/chatDebug";
 
 /** Payload of the `workflow-activity-status` Tauri event. Mirrors
@@ -101,6 +102,11 @@ export function useWorkflowActivityStatus() {
           agents: updates.workflowProgress?.length ?? null,
         });
         updateToolActivity(chat_session_id, tool_use_id, updates);
+        if (isTerminalBackgroundTaskStatus(status)) {
+          useAppStore
+            .getState()
+            .setAgentTaskLive(chat_session_id, tool_use_id, false);
+        }
 
         // Write the live tree back when it is the one that survived above.
         // Rust has already recorded the terminal status, so the pill is

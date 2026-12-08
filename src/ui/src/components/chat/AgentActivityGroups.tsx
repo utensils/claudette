@@ -102,7 +102,10 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
 }) {
   const { t } = useTranslation("chat");
   const bodyId = useId();
-  const hostStatuses = useHostAgentStatuses(savedActivities.map((a) => a.toolUseId));
+  const hostStatuses = useHostAgentStatuses(
+    savedActivities.map((a) => a.toolUseId),
+    sessionId,
+  );
   const activities = useMemo(
     () => savedActivities.map((a, i) => withHostAgentStatus(a, hostStatuses[i])),
     [savedActivities, hostStatuses],
@@ -148,7 +151,7 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
           }
           ariaControls={bodyId}
         >
-          <span className={rowStyles.groupGlyphs}>
+          <span className={rowStyles.groupGlyphs} aria-hidden="true">
             {summary.states.map((state, index) => (
               <TaskStateIcon key={index} state={state} />
             ))}

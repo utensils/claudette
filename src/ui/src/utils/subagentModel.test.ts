@@ -34,12 +34,15 @@ describe("modelFamily", () => {
   it("maps ids and aliases to a swatch family", () => {
     expect(modelFamily("claude-opus-5-5")).toBe("opus");
     expect(modelFamily("sonnet")).toBe("sonnet");
+    expect(modelFamily("sonnet[1m]")).toBe("sonnet");
+    expect(modelFamily("claude-haiku-4-5-20251001")).toBe("haiku");
     expect(modelFamily("claude-fable-5-2")).toBe("fable");
     expect(modelFamily("gpt-5.5")).toBe("other");
   });
 
   it("compares families loosely", () => {
     expect(sameModelFamily("sonnet", "claude-sonnet-5-5")).toBe(true);
+    expect(sameModelFamily("sonnet[1m]", "claude-sonnet-4-6")).toBe(true);
     expect(sameModelFamily("haiku", "claude-sonnet-5-5")).toBe(false);
     expect(sameModelFamily("gpt-5.5", "gpt-5.5")).toBe(true);
   });

@@ -92,4 +92,30 @@ describe("SubagentModelTracker", () => {
     expect(activities.agent.agentModel).toBe("claude-opus-5-5");
     expect(activities.agent.agentModelSource).toBe("parent");
   });
+
+  it("refreshes lastEventAt on throttled stream_event heartbeats so streaming agents don't look quiet", () => {
+    const { tracker, activities } = setup(null);
+    const delta: StreamEvent = {
+      type: "stream_event",
+      parent_tool_use_id: "agent",
+      event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "a" } },
+    };
+    tracker.observe("s", delta, () => "2026-12-07T20:00:00.000Z");
+    expect(activities.agent.agentLastEventAt).toBe("2026-12-07T20:00:00.000Z");
+    // Within 2s: throttled so token deltas don't churn the store.
+    tracker.observe("s", delta, () => "2026-12-07T20:00:00.500Z");
+    expect(activities.agent.agentLastEventAt).toBe("2026-12-07T20:00:00.000Z");
+    // Past 2s: refreshes.
+    tracker.observe("s", delta, () => "2026-12-07T20:00:03.000Z");
+    expect(activities.agent.agentLastEventAt).toBe("2026-12-07T20:00:03.000Z");
+  });
+
+  it("resolves attribution if a subagent message arrives before task_started", async () => {
+    const { tracker, ops, activities } = setup({ model: "haiku", source: "input" });
+    tracker.observe("s", subagentMessage("claude-haiku-5-5"));
+    await flush();
+    expect(ops.resolve).toHaveBeenCalledTimes(1);
+    expect(activities.agent.agentModel).toBe("claude-haiku-5-5");
+    expect(activities.agent.agentModelSource).toBe("input");
+  });
 });

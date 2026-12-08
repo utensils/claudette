@@ -45,7 +45,7 @@ function canonicalClaudeId(id: string): string {
 }
 
 export function modelFamily(id: string | null | undefined): ModelFamily {
-  const lower = (id ?? "").toLowerCase();
+  const lower = canonicalClaudeId((id ?? "").trim().toLowerCase());
   return FAMILIES.find((family) => lower === family || lower.includes(`-${family}-`) || lower.startsWith(`${family}-`) || lower.endsWith(`-${family}`)) ?? "other";
 }
 

@@ -7,12 +7,25 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding-right: var(--space-3);
+}
+
+.groupHeaderBar > button {
+  margin-right: var(--space-3);
 }
 
 .groupHeaderBar > [role="button"] {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.groupHeaderBar > [role="button"]:hover {
+  background: var(--hover-bg-subtle);
+}
+
+.groupHeaderBar > [role="button"]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  box-shadow: none;
 }
 
 .groupGlyphs {
@@ -86,6 +99,12 @@
 
 .agentRowHeader[role="button"]:hover {
   background: var(--hover-bg-subtle);
+}
+
+.agentRowHeader[role="button"]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  box-shadow: none;
 }
 
 /* Without a chevron the glyph takes the first column. */
