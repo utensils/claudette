@@ -71,16 +71,7 @@
     "open_board": "打开 {{name}} 的看板"
   },
   "owner": {
-    "budget_held": "已达到预算(已花费 {{spent}},预算 {{budget}}):负责人不再被唤醒,在你提高或取消预算之前,这里不会有进展:",
-    "aria": "需要你处理的事项",
-    "title_one": "{{count}} 件事需要你处理",
-    "title_other": "{{count}} 件事需要你处理",
-    "note_placeholder": "备注(可选)",
-    "note_aria": "“{{action}}”的备注",
-    "done": "完成",
-    "showing": "显示 {{shown}} / {{total}}",
-    "approves": "完成即批准：{{title}}",
-    "task": "任务：{{title}}"
+    "budget_held": "已达到预算(已花费 {{spent}},预算 {{budget}}):负责人不再被唤醒,在你提高或取消预算之前,这里不会有进展:"
   },
   "board": {
     "load_error": "无法加载看板:{{message}}",

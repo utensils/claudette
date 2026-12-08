@@ -71,16 +71,7 @@
     "open_board": "Abrir o quadro de {{name}}"
   },
   "owner": {
-    "budget_held": "Orçamento atingido ({{spent}} de {{budget}}): o lead não está sendo avisado, então nada avança aqui até você aumentar ou remover o orçamento:",
-    "aria": "Ações para você",
-    "title_one": "{{count}} item precisa de você",
-    "title_other": "{{count}} itens precisam de você",
-    "note_placeholder": "Nota (opcional)",
-    "note_aria": "Nota para: {{action}}",
-    "done": "Concluído",
-    "showing": "Mostrando {{shown}} de {{total}}",
-    "approves": "Concluir aprova: {{title}}",
-    "task": "Tarefa: {{title}}"
+    "budget_held": "Orçamento atingido ({{spent}} de {{budget}}): o lead não está sendo avisado, então nada avança aqui até você aumentar ou remover o orçamento:"
   },
   "board": {
     "load_error": "Não foi possível carregar o quadro: {{message}}",

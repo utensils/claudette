@@ -176,6 +176,7 @@
   "factory_attention_pill_one": "{{count}} braucht dich",
   "factory_attention_pill_other": "{{count}} brauchen dich",
   "factory_attention_pill_aria": "Ersten Workspace in {{name}} öffnen, der Aufmerksamkeit braucht",
+  "factory_attention_pill_needs_you": "Workspaces mit einer Sitzung, die Aufmerksamkeit braucht: {{attention}}. Wartet auf Sie in der Factory-Übersicht: {{needs}}.",
   "factory_workspace_count_one": "{{count}} Workspace",
   "factory_workspace_count_other": "{{count}} Workspaces",
   "factory_workers_aria": "Worker in {{name}}",

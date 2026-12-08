@@ -294,61 +294,6 @@
   font-size: var(--fs-sm);
 }
 
-.ownerStrip {
-  border: 1px solid var(--accent-warning-border);
-  border-radius: var(--radius-md);
-  background: var(--accent-warning-bg);
-  padding: var(--space-3) var(--space-4);
-}
-
-.ownerTitle {
-  margin: 0 0 var(--space-2);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--accent-warning-fg);
-}
-
-.ownerList {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.ownerItem {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
-
-.ownerText {
-  flex: 1;
-  min-width: 12ch;
-  font-size: var(--fs-base);
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
-
-.noteInput {
-  width: 20ch;
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--divider);
-  border-radius: var(--radius-sm);
-  background: var(--chat-input-bg);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--fs-sm);
-}
-
-.columnNote {
-  margin: 0;
-  font-size: var(--fs-xs);
-  color: var(--text-dim);
-}
-
 .markers,
 .chips,
 .meta {
@@ -615,8 +560,3 @@ select.input {
   overflow: hidden;
 }
 
-.ownerTask {
-  display: block;
-  font-size: var(--fs-xs);
-  color: var(--text-muted);
-}

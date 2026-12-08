@@ -13,6 +13,7 @@ import { RecipeEditor } from "../../factory/recipe/RecipeEditor";
 import { cloneRecipe } from "../../factory/recipe/recipeModel";
 import { useRecipeIssues } from "../../factory/recipe/useRecipeIssues";
 import settings from "../Settings.module.css";
+import { FactorySilenceSetting } from "./FactorySilenceSetting";
 import styles from "../../factory/recipe/RecipeEditor.module.css";
 
 interface Editing {
@@ -162,6 +163,7 @@ export function FactoriesSettings() {
     <div className={styles.settingsPage}>
       <h2 className={settings.sectionTitle}>{t("settings.title")}</h2>
       <p className={settings.sectionDescription}>{t("settings.description")}</p>
+      <FactorySilenceSetting />
       {error && (
         <p className={styles.issue} role="alert">
           {error}

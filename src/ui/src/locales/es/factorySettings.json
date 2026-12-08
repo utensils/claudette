@@ -1,0 +1,9 @@
+{
+  "silence": {
+    "label": "Umbral de silencio (segundos)",
+    "description": "Cuánto tiempo puede una ejecución de la factory no decir nada antes de considerarse silenciosa y recibir un aviso. Predeterminado {{default}}, mínimo {{min}}.",
+    "too_low": "El umbral de silencio debe ser de al menos {{min}} segundos. El valor guardado no cambia.",
+    "invalid": "Introduce un número entero de segundos. El valor guardado no cambia.",
+    "too_high": "El umbral de silencio puede ser como máximo de {{max}} segundos (un día). El valor guardado no cambia."
+  }
+}

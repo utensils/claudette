@@ -71,16 +71,7 @@
     "open_board": "{{name}} のボードを開く"
   },
   "owner": {
-    "budget_held": "予算に達しました({{budget}} のうち {{spent}})。リードへの通知が止まっているため、予算を引き上げるか解除するまで、ここは進みません:",
-    "aria": "オーナーの対応事項",
-    "title_one": "{{count}} 件の対応が必要です",
-    "title_other": "{{count}} 件の対応が必要です",
-    "note_placeholder": "メモ(任意)",
-    "note_aria": "{{action}} のメモ",
-    "done": "完了",
-    "showing": "{{total}} 件中 {{shown}} 件を表示",
-    "approves": "完了すると承認されます: {{title}}",
-    "task": "タスク: {{title}}"
+    "budget_held": "予算に達しました({{budget}} のうち {{spent}})。リードへの通知が止まっているため、予算を引き上げるか解除するまで、ここは進みません:"
   },
   "board": {
     "load_error": "ボードを読み込めませんでした: {{message}}",

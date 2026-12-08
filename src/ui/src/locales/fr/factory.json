@@ -71,16 +71,7 @@
     "open_board": "Ouvrir le tableau de {{name}}"
   },
   "owner": {
-    "budget_held": "Budget atteint ({{spent}} sur {{budget}}) : le lead n'est plus réveillé, rien n'avance ici tant que vous n'augmentez pas ou ne supprimez pas le budget :",
-    "aria": "Actions pour vous",
-    "title_one": "{{count}} point a besoin de vous",
-    "title_other": "{{count}} points ont besoin de vous",
-    "note_placeholder": "Note (facultatif)",
-    "note_aria": "Note pour : {{action}}",
-    "done": "Terminé",
-    "showing": "{{shown}} affichés sur {{total}}",
-    "approves": "La terminer approuve : {{title}}",
-    "task": "Tâche : {{title}}"
+    "budget_held": "Budget atteint ({{spent}} sur {{budget}}) : le lead n'est plus réveillé, rien n'avance ici tant que vous n'augmentez pas ou ne supprimez pas le budget :"
   },
   "board": {
     "load_error": "Le tableau n'a pas pu être chargé : {{message}}",
