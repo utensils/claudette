@@ -10,6 +10,7 @@
 
 mod elicitation;
 pub mod protocol;
+mod stdout_dispatch;
 mod subagents;
 pub mod tools;
 
@@ -124,6 +125,9 @@ pub struct AcpSessionOptions {
     pub harness_name: Option<String>,
     pub model: Option<String>,
     pub permission_level: AcpPermissionLevel,
+    /// A factory reviewer (the `review` level): the host answers its
+    /// permission requests itself ([`crate::agent::review_gate`]).
+    pub review_session: bool,
     pub plan_mode: bool,
     pub reasoning_effort: Option<String>,
     pub resume_session_id: Option<String>,
@@ -149,6 +153,7 @@ impl Default for AcpSessionOptions {
             harness_name: None,
             model: None,
             permission_level: AcpPermissionLevel::Readonly,
+            review_session: false,
             plan_mode: false,
             reasoning_effort: None,
             resume_session_id: None,
@@ -245,6 +250,7 @@ pub struct AcpSession {
     working_dir: PathBuf,
     model: Arc<tokio::sync::Mutex<Option<String>>>,
     permission_level: Arc<tokio::sync::Mutex<AcpPermissionLevel>>,
+    review_session: bool,
     plan_mode: Arc<tokio::sync::Mutex<bool>>,
     reasoning_effort: Arc<tokio::sync::Mutex<Option<String>>>,
     resume_session_id: Option<String>,
@@ -384,6 +390,7 @@ impl AcpSession {
             working_dir: working_dir.to_path_buf(),
             model: Arc::new(tokio::sync::Mutex::new(options.model)),
             permission_level: Arc::new(tokio::sync::Mutex::new(options.permission_level)),
+            review_session: options.review_session,
             plan_mode: Arc::new(tokio::sync::Mutex::new(options.plan_mode)),
             reasoning_effort: Arc::new(tokio::sync::Mutex::new(normalize_acp_reasoning_effort(
                 options.reasoning_effort.as_deref(),
@@ -452,6 +459,7 @@ impl AcpSession {
             working_dir: PathBuf::from("/tmp"),
             model: Arc::new(tokio::sync::Mutex::new(None)),
             permission_level: Arc::new(tokio::sync::Mutex::new(AcpPermissionLevel::Readonly)),
+            review_session: false,
             plan_mode: Arc::new(tokio::sync::Mutex::new(false)),
             reasoning_effort: Arc::new(tokio::sync::Mutex::new(None)),
             resume_session_id: None,
@@ -1231,45 +1239,32 @@ impl AcpSession {
         let agent_label = self.agent_label.clone();
         let harness_name = self.harness_name.clone();
         let pid = self.pid;
+        let mut dispatch = stdout_dispatch::StdoutDispatch {
+            pid,
+            dialect,
+            review_session: self.review_session,
+            worktree: self.working_dir.clone(),
+            agent_label,
+            harness_name,
+            event_tx: event_tx.clone(),
+            approvals,
+            pending: pending.clone(),
+            stdin,
+            turn_state,
+            available_commands,
+            config_options,
+            current_mode,
+            plan_mode,
+            known_mcp_servers,
+            root_session,
+            resume_session,
+            delegations: subagents::Delegations::default(),
+        };
         tokio::spawn(async move {
             let mut reader = tokio::io::BufReader::new(stdout);
-            let mut delegations = subagents::Delegations::default();
             loop {
                 match read_acp_message(&mut reader).await {
-                    Ok(Some(message)) => {
-                        if let Some(root) = root_session
-                            .lock()
-                            .await
-                            .as_deref()
-                            .or(resume_session.as_deref())
-                            && delegations.route(
-                                &approvals,
-                                &harness_name,
-                                &agent_label,
-                                root,
-                                &message,
-                                &event_tx,
-                            )
-                        {
-                            continue;
-                        }
-                        route_acp_message(
-                            pid,
-                            dialect,
-                            &agent_label,
-                            &event_tx,
-                            &pending,
-                            stdin.as_ref(),
-                            &turn_state,
-                            &available_commands,
-                            &config_options,
-                            &current_mode,
-                            &plan_mode,
-                            &known_mcp_servers,
-                            message,
-                        )
-                        .await;
-                    }
+                    Ok(Some(message)) => dispatch.dispatch(message).await,
                     Ok(None) => {
                         fail_pending_requests(&pending, "ACP stdout closed before responding")
                             .await;

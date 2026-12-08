@@ -3175,6 +3175,22 @@ fn every_consumer_in_send_gets_the_capped_level() {
     );
 }
 
+/// The Antigravity session's review flag comes from the capped level through
+/// the core helper, so a reviewer's permission requests reach the review gate
+/// (T27). Forcing the flag to a constant breaks this.
+#[test]
+fn antigravity_review_flag_comes_from_the_capped_level() {
+    let send = include_str!("../chat/send.rs");
+    let body = between(send, "AntigravityAcpOptions {", "probe_mode: false,");
+    let compact: String = body.split_whitespace().collect();
+    assert!(
+        compact.contains(
+            "review_session:claudette::agent::review_gate::is_review_session(codex_permission_level_for_persistent"
+        ),
+        "the Antigravity review flag is not derived from the level"
+    );
+}
+
 #[test]
 fn remote_control_launches_resolve_their_level_through_the_ceiling() {
     let rc = include_str!("../chat/remote_control.rs");

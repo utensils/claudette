@@ -39,6 +39,9 @@ pub const ANTIGRAVITY_AUTH_REQUIRED_MESSAGE: &str = "Antigravity is not authenti
 pub struct AntigravityAcpOptions {
     pub model: Option<String>,
     pub permission_level: AntigravityPermissionLevel,
+    /// A factory reviewer (the `review` level): the host answers its
+    /// permission requests itself ([`crate::agent::review_gate`]).
+    pub review_session: bool,
     pub plan_mode: bool,
     pub reasoning_effort: Option<String>,
     pub resume_session_id: Option<String>,
@@ -59,6 +62,7 @@ impl Default for AntigravityAcpOptions {
         Self {
             model: None,
             permission_level: AntigravityPermissionLevel::Readonly,
+            review_session: false,
             plan_mode: false,
             reasoning_effort: None,
             resume_session_id: None,
@@ -83,6 +87,7 @@ impl From<AntigravityAcpOptions> for AcpSessionOptions {
             harness_name: Some("antigravity".to_string()),
             model: opts.model,
             permission_level: opts.permission_level,
+            review_session: opts.review_session,
             plan_mode: opts.plan_mode,
             reasoning_effort: opts.reasoning_effort,
             resume_session_id: opts.resume_session_id,
