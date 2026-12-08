@@ -9,6 +9,7 @@
 //! [`AcpDialect`] so the core protocol implementation stays provider-neutral.
 
 pub mod protocol;
+mod stdout_dispatch;
 mod subagents;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -117,6 +118,9 @@ pub struct AcpSessionOptions {
     pub harness_name: Option<String>,
     pub model: Option<String>,
     pub permission_level: AcpPermissionLevel,
+    /// A factory reviewer (the `review` level): the host answers its
+    /// permission requests itself ([`crate::agent::review_gate`]).
+    pub review_session: bool,
     pub plan_mode: bool,
     pub reasoning_effort: Option<String>,
     pub resume_session_id: Option<String>,
@@ -142,6 +146,7 @@ impl Default for AcpSessionOptions {
             harness_name: None,
             model: None,
             permission_level: AcpPermissionLevel::Readonly,
+            review_session: false,
             plan_mode: false,
             reasoning_effort: None,
             resume_session_id: None,
@@ -216,6 +221,7 @@ pub struct AcpSession {
     working_dir: PathBuf,
     model: Option<String>,
     permission_level: AcpPermissionLevel,
+    review_session: bool,
     plan_mode: bool,
     reasoning_effort: Option<String>,
     resume_session_id: Option<String>,
@@ -349,6 +355,7 @@ impl AcpSession {
             working_dir: working_dir.to_path_buf(),
             model: options.model,
             permission_level: options.permission_level,
+            review_session: options.review_session,
             plan_mode: options.plan_mode,
             reasoning_effort: normalize_acp_reasoning_effort(options.reasoning_effort.as_deref()),
             resume_session_id: options.resume_session_id,
@@ -412,6 +419,7 @@ impl AcpSession {
             working_dir: PathBuf::from("/tmp"),
             model: None,
             permission_level: AcpPermissionLevel::Readonly,
+            review_session: false,
             plan_mode: false,
             reasoning_effort: None,
             resume_session_id: None,
@@ -1119,41 +1127,28 @@ impl AcpSession {
         let agent_label = self.agent_label.clone();
         let harness_name = self.harness_name.clone();
         let pid = self.pid;
+        let mut dispatch = stdout_dispatch::StdoutDispatch {
+            pid,
+            dialect,
+            review_session: self.review_session,
+            worktree: self.working_dir.clone(),
+            agent_label,
+            harness_name,
+            event_tx: event_tx.clone(),
+            approvals,
+            pending: pending.clone(),
+            stdin,
+            turn_state,
+            available_commands,
+            root_session,
+            resume_session,
+            delegations: subagents::Delegations::default(),
+        };
         tokio::spawn(async move {
             let mut reader = tokio::io::BufReader::new(stdout);
-            let mut delegations = subagents::Delegations::default();
             loop {
                 match read_acp_message(&mut reader).await {
-                    Ok(Some(message)) => {
-                        if let Some(root) = root_session
-                            .lock()
-                            .await
-                            .as_deref()
-                            .or(resume_session.as_deref())
-                            && delegations.route(
-                                &approvals,
-                                &harness_name,
-                                &agent_label,
-                                root,
-                                &message,
-                                &event_tx,
-                            )
-                        {
-                            continue;
-                        }
-                        route_acp_message(
-                            pid,
-                            dialect,
-                            &agent_label,
-                            &event_tx,
-                            &pending,
-                            stdin.as_ref(),
-                            &turn_state,
-                            &available_commands,
-                            message,
-                        )
-                        .await;
-                    }
+                    Ok(Some(message)) => dispatch.dispatch(message).await,
                     Ok(None) => {
                         fail_pending_requests(&pending, "ACP stdout closed before responding")
                             .await;

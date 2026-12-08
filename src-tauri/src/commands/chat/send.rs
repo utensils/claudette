@@ -2101,7 +2101,9 @@ pub async fn send_chat_message(
                 }
                 AgentBackendRuntimeHarness::AntigravityAcp => {
                     let permission_level = match codex_permission_level_for_persistent {
-                        CodexPermissionLevel::Readonly => AntigravityPermissionLevel::Readonly,
+                        CodexPermissionLevel::Readonly | CodexPermissionLevel::Review => {
+                            AntigravityPermissionLevel::Readonly
+                        }
                         CodexPermissionLevel::Standard => AntigravityPermissionLevel::Standard,
                         CodexPermissionLevel::Full => AntigravityPermissionLevel::Full,
                     };
@@ -2111,6 +2113,9 @@ pub async fn send_chat_message(
                         AntigravityAcpOptions {
                             model: settings.model.clone(),
                             permission_level,
+                            review_session: claudette::agent::review_gate::is_review_session(
+                                codex_permission_level_for_persistent,
+                            ),
                             plan_mode: settings.plan_mode,
                             reasoning_effort: settings.effort.clone(),
                             resume_session_id: is_resume.then(|| sid.clone()),
@@ -2130,7 +2135,9 @@ pub async fn send_chat_message(
                 }
                 AgentBackendRuntimeHarness::Acp => {
                     let permission_level = match codex_permission_level_for_persistent {
-                        CodexPermissionLevel::Readonly => AcpPermissionLevel::Readonly,
+                        CodexPermissionLevel::Readonly | CodexPermissionLevel::Review => {
+                            AcpPermissionLevel::Readonly
+                        }
                         CodexPermissionLevel::Standard => AcpPermissionLevel::Standard,
                         CodexPermissionLevel::Full => AcpPermissionLevel::Full,
                     };
@@ -2150,6 +2157,9 @@ pub async fn send_chat_message(
                             harness_name: Some("acp".to_string()),
                             model: settings.model.clone(),
                             permission_level,
+                            // T27 covers Antigravity only; a generic ACP
+                            // reviewer still asks the owner.
+                            review_session: false,
                             plan_mode: settings.plan_mode,
                             reasoning_effort: settings.effort.clone(),
                             resume_session_id: is_resume.then(|| sid.clone()),
@@ -2756,7 +2766,11 @@ pub async fn send_chat_message(
             ) {
                 continue;
             }
-            if let AgentEvent::Stderr(line) = &event {
+            // Review gate notices quote the agent's own command, so they stay
+            // out of the stderr scans (auth-failure detection).
+            if let AgentEvent::Stderr(line) = &event
+                && !claudette::agent::review_gate::is_review_notice(line)
+            {
                 stderr_lines.push(line.clone());
             }
 

@@ -127,6 +127,8 @@ A reviewer's prompt is sent as written to a Claude Code agent. A Codex or Antigr
 - if the project has `.claude/commands/<name>.md`, or you have `~/.claude/commands/<name>.md`, the agent is sent the text of that file instead (without its front matter, and with `$ARGUMENTS` left empty);
 - otherwise it is sent the built-in reviewer brief (or the merge brief, for a merge run), opened with a line that names the command as its focus.
 
+A reviewer on Codex or Antigravity may read and search files, run the read-only `git` and `gh` commands, and submit its report, and nothing else, so it cannot change files (a read-only command such as `gh pr view` may still reach the network); Claudette answers its approval requests itself, so it never waits for you.
+
 A fallback agent gets the prompt of the reviewer it replaces, in the form its own harness can run. The recipe editor, the setup sheet and **Describe it** show the `command_prompt_not_native` warning (see [Warnings](#warnings)) when a `command` is given to a reviewer on such a harness, so you know it is not run as a command there.
 
 
