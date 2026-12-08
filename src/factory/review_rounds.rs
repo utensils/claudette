@@ -290,6 +290,9 @@ pub struct RoundView {
     /// round cap (it answered a round that had used the allowance up). A
     /// yes to a growth stop below the cap only lets the loop go on.
     pub grant_raises_cap: bool,
+    /// The round counted while an owner change request stood: it used
+    /// that request (which grants a round past the allowance).
+    pub used_change_request: bool,
 }
 
 impl RoundView {
@@ -369,6 +372,8 @@ impl TaskLoop {
         let mut pending: Vec<&FactoryEvent> = Vec::new();
         let mut open_asks = Vec::new();
         let mut owner_requested_changes = false;
+        let mut used_change_request: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
         for e in task_events {
             if e.kind == FactoryEventKind::OwnerAction
                 && note_key(e) == Some(REVIEW_LOOP_ASK)
@@ -382,6 +387,7 @@ impl TaskLoop {
                     rounds.clear();
                     index.clear();
                     pending.clear();
+                    used_change_request.clear();
                     owner_requested_changes = false;
                 }
                 Some(super::owner_review::OWNER_CHANGES_REQUESTED)
@@ -413,6 +419,7 @@ impl TaskLoop {
                         ask_action_id: None,
                         ask_open: false,
                         grant_raises_cap: false,
+                        used_change_request: false,
                     });
                 }
                 Some(REVIEW_ROUND_RESOLVED) if e.kind == FactoryEventKind::Note => {
@@ -421,6 +428,9 @@ impl TaskLoop {
                     // never started, does not.
                     let r: RoundResolved = data_of(e);
                     if r.record.counts && !r.abandoned {
+                        if owner_requested_changes && let Some(key) = e.run_id.clone() {
+                            used_change_request.insert(key);
+                        }
                         owner_requested_changes = false;
                     }
                     pending.push(e)
@@ -430,6 +440,9 @@ impl TaskLoop {
                 }
                 _ => {}
             }
+        }
+        for round in &mut rounds {
+            round.used_change_request = used_change_request.contains(&round.key);
         }
         for e in pending {
             let Some(&i) = e.run_id.as_ref().and_then(|k| index.get(k)) else {
@@ -552,6 +565,30 @@ impl TaskLoop {
             })
     }
 
+    /// The allowance to report ("round n of m"): [`Self::allowed`] plus
+    /// the rounds an owner change request let run past the allowance, so a
+    /// round the gate permitted never reads as over it. Reporting only:
+    /// the gates go by [`Self::allowed`] and `owner_requested_changes`.
+    pub fn reported_allowed(&self) -> u32 {
+        let mut cap = self
+            .review_loop
+            .as_ref()
+            .map_or(no_loop_policy().auto_rounds, |l| l.auto_rounds);
+        let mut counted = 0u32;
+        for round in &self.rounds {
+            if round.counts() {
+                if counted >= cap && round.used_change_request {
+                    cap = cap.saturating_add(1);
+                }
+                counted += 1;
+            }
+            if round.grant_raises_cap {
+                cap = cap.saturating_add(1);
+            }
+        }
+        cap
+    }
+
     /// The newest round, resolved or not.
     pub fn latest(&self) -> Option<&RoundView> {
         self.rounds.last()
@@ -608,11 +645,7 @@ impl TaskLoop {
             .unwrap_or_default();
         apply_fix_reports(&mut ledger, fix_reports);
         if self.closed == Some(LoopClosed::Accepted) {
-            for f in &mut ledger {
-                if is_open(f.outcome) {
-                    f.outcome = FindingOutcome::Deferred;
-                }
-            }
+            defer_open(&mut ledger);
         }
         ledger
     }
@@ -830,6 +863,15 @@ fn is_open(outcome: FindingOutcome) -> bool {
     matches!(outcome, FindingOutcome::Open | FindingOutcome::Carried)
 }
 
+/// Mark what is still open (or carried) `deferred`: accepted open.
+fn defer_open(ledger: &mut [LedgerFinding]) {
+    for f in ledger {
+        if is_open(f.outcome) {
+            f.outcome = FindingOutcome::Deferred;
+        }
+    }
+}
+
 /// Mark ledger findings from fix reports' `findingsAddressed`, in order.
 /// An id the ledger does not have is ignored.
 pub fn apply_fix_reports(ledger: &mut [LedgerFinding], reports: &[WorkerReport]) {
@@ -937,9 +979,19 @@ pub fn fix_reports_since(
     task_id: &str,
     after_event_time: Option<&str>,
 ) -> Result<Vec<WorkerReport>> {
+    let runs = super::runs::list_runs_for_task(db, task_id)?;
+    Ok(fix_reports_after(runs.iter(), after_event_time))
+}
+
+/// [`fix_reports_since`] over runs already read: the worker reports of
+/// the completed fix runs among `runs` that settled after `after`, in the
+/// order given.
+pub fn fix_reports_after<'a>(
+    runs: impl IntoIterator<Item = &'a crate::model::FactoryRun>,
+    after_event_time: Option<&str>,
+) -> Vec<WorkerReport> {
     let after = after_event_time.and_then(super::parse_time);
-    Ok(super::runs::list_runs_for_task(db, task_id)?
-        .into_iter()
+    runs.into_iter()
         .filter(|r| r.role_kind == RoleKind::Fix && r.status == RunStatus::Completed)
         .filter(|r| {
             after.is_none_or(|a| {
@@ -949,8 +1001,8 @@ pub fn fix_reports_since(
                     .is_none_or(|t| t >= a)
             })
         })
-        .filter_map(|r| serde_json::from_value(r.report?).ok())
-        .collect())
+        .filter_map(|r| serde_json::from_value(r.report.clone()?).ok())
+        .collect()
 }
 
 // ----- the gates -----
@@ -1285,11 +1337,7 @@ pub fn prior_for_round(
         .unwrap_or_default();
     apply_fix_reports(&mut ledger, &reports);
     if state.closed == Some(LoopClosed::Accepted) {
-        for f in &mut ledger {
-            if is_open(f.outcome) {
-                f.outcome = FindingOutcome::Deferred;
-            }
-        }
+        defer_open(&mut ledger);
     }
     Ok(prior_section(
         round,
@@ -1477,8 +1525,9 @@ pub struct ReviewRoundDetail {
     /// "Round n of m": the counted rounds up to and including this one...
     #[serde(default)]
     pub rounds_counted: u32,
-    /// ...of the rounds the loop allows now (`auto_rounds` plus grants);
-    /// absent without a loop, which caps nothing.
+    /// ...of the rounds the loop allows now (`auto_rounds` plus the
+    /// owner's grants, a change request that let a round run past the
+    /// allowance included); absent without a loop, which caps nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rounds_allowed: Option<u32>,
     /// The loop in force for the task, `None` without one.
@@ -1508,7 +1557,15 @@ pub struct RoundFindingDetail {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<FindingPriority>,
+    /// `open` stays `open` after a round that converged on a finding the
+    /// loop does not block on (see `blocking`); once the task is `done`,
+    /// what was still open in the newest counted round shows `deferred`.
     pub outcome: FindingOutcome,
+    /// Whether the loop in force counts this finding's priority as
+    /// blocking (a finding without a priority counts); `None` without a
+    /// loop, or from an older build.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocking: Option<bool>,
     /// The round after which the fix run that reported it fixed or
     /// declined ran (`None`: no fix report named it).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1540,12 +1597,18 @@ pub fn task_review_rounds(
     let state = task_loop(db, &factory.recipe, &task, None)?;
     // The newest counted round shows the ledger as it stands now: the fix
     // reports since applied, and `deferred` once the loop was accepted.
+    // A task that reached `done` was approved with what was still open:
+    // that shows as `deferred` (no fix is assumed that no report recorded).
     let newest = state.last_counted();
     let current = match newest {
-        Some(r) => Some((
-            r.key.clone(),
-            state.ledger(&fix_reports_since(db, &task.id, r.resolved_at.as_deref())?),
-        )),
+        Some(r) => {
+            let mut ledger =
+                state.ledger(&fix_reports_since(db, &task.id, r.resolved_at.as_deref())?);
+            if task.stage == crate::model::TaskStage::Done {
+                defer_open(&mut ledger);
+            }
+            Some((r.key.clone(), ledger))
+        }
         None => None,
     };
     let addressed = addressed_after(db, &state)?;
@@ -1604,6 +1667,10 @@ pub fn task_review_rounds(
                 id: f.id.clone(),
                 priority: f.priority,
                 outcome: f.outcome,
+                blocking: state
+                    .review_loop
+                    .as_ref()
+                    .map(|l| f.priority.is_none_or(|p| l.blocking.contains(&p))),
                 addressed_after_round: addressed
                     .iter()
                     .filter(|(round, _)| *round <= r.opened.round)
@@ -1634,7 +1701,7 @@ pub fn task_review_rounds(
             options,
             waiting_reason: waiting.then(|| state.waiting_reason(r)),
             rounds_counted: counted,
-            rounds_allowed: state.is_on().then(|| state.allowed()),
+            rounds_allowed: state.is_on().then(|| state.reported_allowed()),
             review_loop: state.review_loop.clone(),
             overridden: state.overridden,
             round_cost_usd: resolved.as_ref().and_then(|x| x.round_cost_usd),

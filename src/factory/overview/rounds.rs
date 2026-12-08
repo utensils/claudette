@@ -1,6 +1,7 @@
 //! Review rounds: a group's runs as one unit, their tally and findings.
 
 use super::*;
+use crate::factory::review_rounds::{fix_reports_after, is_open_blocking};
 
 /// A review round: a group's members and merge run, or one review run.
 #[derive(Debug, Clone)]
@@ -81,6 +82,14 @@ pub(super) fn review_units<'a>(runs: &'a [FactoryRun], groups: &GroupIndex) -> V
     units.into_iter().map(|(_, u)| u).collect()
 }
 
+/// Each review group's merge run id, with the group's member run ids.
+pub(super) fn merge_members<'a>(units: &'a [ReviewUnit<'_>]) -> HashMap<&'a str, &'a [String]> {
+    units
+        .iter()
+        .filter_map(|u| Some((u.merge.as_deref()?, u.members.as_slice())))
+        .collect()
+}
+
 pub(super) fn severity(v: ReviewVerdict) -> u8 {
     match v {
         ReviewVerdict::Approve => 0,
@@ -130,6 +139,44 @@ pub(super) fn tally(unit: &ReviewUnit<'_>) -> RoundTally {
         t.verdict = worst;
     }
     t
+}
+
+/// The round's blocking findings still open as the task's review loop
+/// counts them; `None` when no loop governs the task.
+///
+/// Once the task's newest round resolved, the loop's ledger after its
+/// newest counted round, with the fix reports since applied: open (or
+/// carried) findings at a priority in the loop's `blocking`. While the
+/// newest round is still resolving, the round's findings at such a
+/// priority.
+pub(super) fn open_blocking(
+    unit: &ReviewUnit<'_>,
+    state: &TaskLoop,
+    runs: &[FactoryRun],
+) -> Option<usize> {
+    let review_loop = state.review_loop.as_ref()?;
+    let resolved = state.latest().is_some_and(|r| r.resolved.is_some());
+    match state.last_counted().filter(|_| resolved) {
+        Some(counted) => {
+            let task_runs = runs
+                .iter()
+                .filter(|r| r.task_id.as_deref() == Some(state.task_id.as_str()));
+            let fixes = fix_reports_after(task_runs, counted.resolved_at.as_deref());
+            Some(
+                state
+                    .ledger(&fixes)
+                    .iter()
+                    .filter(|f| is_open_blocking(review_loop, f))
+                    .count(),
+            )
+        }
+        None => Some(
+            findings(unit)
+                .iter()
+                .filter(|f| f.priority.is_none_or(|p| review_loop.blocking.contains(&p)))
+                .count(),
+        ),
+    }
 }
 
 /// The blocking findings of a round: the merged report's, else every

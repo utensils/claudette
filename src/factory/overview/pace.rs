@@ -159,8 +159,9 @@ pub fn projection(
 
 // ----- acceptance -----
 
-/// A report's `acceptanceMet`, read leniently from the stored JSON.
-fn met_of(run: &FactoryRun) -> Vec<usize> {
+/// A report's `acceptanceMet`, read leniently from the stored JSON;
+/// `None` when the report does not carry the field.
+fn reported_met(run: &FactoryRun) -> Option<Vec<usize>> {
     run.report
         .as_ref()
         .and_then(|r| r.get("acceptanceMet"))
@@ -171,28 +172,69 @@ fn met_of(run: &FactoryRun) -> Vec<usize> {
                 .map(|n| n as usize)
                 .collect()
         })
-        .unwrap_or_default()
+}
+
+/// A report's `acceptanceMet`, empty when it has none.
+fn met_of(run: &FactoryRun) -> Vec<usize> {
+    reported_met(run).unwrap_or_default()
+}
+
+/// What a review group's merge run says was met: its own `acceptanceMet`
+/// when its report carries the field, else the bullets every member that
+/// completed with a report marked met. A member's report without the
+/// field marked none (an empty `acceptanceMet` is not stored); a member
+/// that failed or left no report is skipped. None when no member reported.
+fn merge_met(merge: &FactoryRun, members: &[String], runs: &[&FactoryRun]) -> Vec<usize> {
+    if let Some(met) = reported_met(merge) {
+        return met;
+    }
+    let mut every: Option<BTreeSet<usize>> = None;
+    for id in members {
+        let Some(run) = runs
+            .iter()
+            .find(|r| r.id == *id && r.status == RunStatus::Completed && r.report.is_some())
+        else {
+            continue;
+        };
+        let met: BTreeSet<usize> = met_of(run).into_iter().collect();
+        every = Some(match every {
+            Some(e) => e.intersection(&met).copied().collect(),
+            None => met,
+        });
+    }
+    every.map(|e| e.into_iter().collect()).unwrap_or_default()
 }
 
 /// The union of what the task's newest worker report and newest review
 /// or merge report say they verified. Indices past the task's bullets
-/// are ignored. `runs` are the task's, oldest first.
-pub fn acceptance(task: &FactoryTask, runs: &[&FactoryRun]) -> AcceptanceProgress {
+/// are ignored. `runs` are the task's, oldest first. `merges` maps a
+/// review group's merge run id to its member run ids: a merge report
+/// without `acceptanceMet` stands for what its members agreed on (see
+/// [`merge_met`]). While a group's merge run has not completed, the
+/// newest member report counts, as before.
+pub fn acceptance(
+    task: &FactoryTask,
+    runs: &[&FactoryRun],
+    merges: &HashMap<&str, &[String]>,
+) -> AcceptanceProgress {
     let total = task.acceptance.len();
     let newest = |kinds: &[RoleKind]| {
-        runs.iter()
-            .rev()
-            .find(|r| {
-                kinds.contains(&r.role_kind)
-                    && r.status == RunStatus::Completed
-                    && r.report.is_some()
-            })
-            .map(|r| met_of(r))
-            .unwrap_or_default()
+        runs.iter().rev().find(|r| {
+            kinds.contains(&r.role_kind) && r.status == RunStatus::Completed && r.report.is_some()
+        })
     };
-    let indices: BTreeSet<usize> = newest(&[RoleKind::Implement, RoleKind::Fix])
+    let worker = newest(&[RoleKind::Implement, RoleKind::Fix])
+        .map(|r| met_of(r))
+        .unwrap_or_default();
+    let review = newest(&[RoleKind::Review, RoleKind::MergeReview])
+        .map(|r| match merges.get(r.id.as_str()) {
+            Some(members) => merge_met(r, members, runs),
+            None => met_of(r),
+        })
+        .unwrap_or_default();
+    let indices: BTreeSet<usize> = worker
         .into_iter()
-        .chain(newest(&[RoleKind::Review, RoleKind::MergeReview]))
+        .chain(review)
         .filter(|i| *i < total)
         .collect();
     AcceptanceProgress {

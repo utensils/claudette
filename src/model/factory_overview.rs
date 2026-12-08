@@ -132,6 +132,13 @@ pub struct RoundTally {
     pub blocking: usize,
     /// The round's verdict: the merged one, else the worst reported.
     pub verdict: Option<ReviewVerdict>,
+    /// Blocking findings still open as the task's review loop counts them:
+    /// only priorities in the loop's `blocking`, and not since fixed,
+    /// declined or deferred. Set on an approval's tally (`NeedItem.review`)
+    /// when a loop governs the task; `None` without a loop, or from an
+    /// older build: read `blocking` then. `blocking` keeps the raw count
+    /// and `verdict` the reviewers' raw verdict.
+    pub open_blocking: Option<usize>,
 }
 
 /// What a "needs you" item is.
