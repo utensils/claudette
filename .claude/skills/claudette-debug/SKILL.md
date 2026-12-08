@@ -133,6 +133,42 @@ Default output keys: `toolCount`, `completedTurns`, `agentStatus`, `scrollGap`, 
 
 macOS uses `screencapture -x`. Linux uses `grim` on Wayland, or `import -window root` / `scrot` on X11. Windows (Git Bash) runs `debug-screenshot.ps1` with System.Drawing. The script prints the image path; open it with the Read tool.
 
+## Seeding factories for UI checks (no model calls)
+
+Creating a factory from the UI or CLI sends the lead its brief, which runs a real model. To look at
+the factory surfaces instead, seed the dev instance's database with the debug-only example:
+
+```bash
+make dev ARGS=--new        # prints CLAUDETTE_DATA_DIR; leave it running
+SB=${TMPDIR:-/tmp}/claudette-dev/new-<pid>
+git init -q -b main "$SB/seed-shop" && git -C "$SB/seed-shop" -c user.name=seed \
+  -c user.email=seed@example.invalid commit -q --no-gpg-sign --allow-empty -m init
+cargo run -p claudette --example factory_seed -- seed  "$SB/data/claudette.db" "$SB/seed-shop"
+${CLAUDE_SKILL_DIR}/scripts/debug-eval.sh 'setTimeout(()=>location.reload(),50); return 1'
+```
+
+- It writes an active factory (lead, six workers, 14 tasks in every stage, runs in every status on
+  three backends, a review group with a merge and a fallback, an approval waiting and a change
+  request, usage rows) plus a completed and an archived factory, through the core functions.
+- Every seeded workspace has no worktree, so any send into it (including the lead wake that
+  Approve and Request changes trigger) fails with "Workspace has no worktree" before anything
+  starts. Check for that log line rather than trusting it. This covers seeded workspaces only:
+  `factory run spawn` on a seeded task, or creating a factory in the seed repository, makes a real
+  worktree and sends a brief to a real model.
+- The reload matters: the running app learns about factories another process wrote when the UI
+  lists factories (on load and reload), on any send into one of their sessions, or within about
+  2 minutes from the supervisor's refresh. Until then its hooks skip those sessions.
+- The supervisor fails the running and needs-attention runs within 30 s (no live session) and the
+  queued one after 5 minutes. `cargo run -p claudette --example factory_seed -- rearm <db>` puts
+  them back; look straight after. `-- hold <db>` holds the lead's wakes, as an owner Stop in the
+  lead tab does.
+- It refuses any database outside `${TMPDIR:-/tmp}/claudette-dev/`, and does not exist in a
+  release build (`#[cfg(debug_assertions)]` on `claudette::factory::dev_seed`).
+- Editing files under `src/` (the UI included) while `make dev` runs rebuilds and restarts the app.
+- `debug-screenshot.sh` captures the **whole screen**, other apps included. For the app alone, get
+  its window id (CoreGraphics `CGWindowListCopyWindowInfo` filtered by the app's PID) and run
+  `screencapture -o -x -l <window id> out.png`; keep the images out of git.
+
 ## Reference files
 
 - **[reference/actions.md](reference/actions.md)**: read when you run any action above. It has the full JS for each one.

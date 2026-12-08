@@ -37,6 +37,12 @@
   flex-shrink: 0;
 }
 
+/* Stop while a stop is already in flight (usePendingStop). */
+.runningBtn[aria-disabled="true"] {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .voiceBtn {
   display: inline-flex;
   align-items: center;

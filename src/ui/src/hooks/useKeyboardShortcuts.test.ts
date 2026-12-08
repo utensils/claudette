@@ -280,7 +280,7 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
     expect(selectRepositorySpy).not.toHaveBeenCalled();
   });
 
-  it.each(["repo", "status"] as const)(
+  it.each(["project", "pr"] as const)(
     "%s mode: Cmd+N skips a worker in a collapsed factory and counts it once expanded",
     async (mode) => {
       useAppStore.setState({
@@ -305,7 +305,7 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
       // row 2 under its lead.
       useAppStore.setState({ factoryExpanded: { f1: true } });
       selectWorkspaceSpy.mockClear();
-      await pressJumpKey(mode === "repo" ? 1 : 2);
+      await pressJumpKey(mode === "project" ? 1 : 2);
       expect(selectWorkspaceSpy).toHaveBeenLastCalledWith("worker");
     },
   );

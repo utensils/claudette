@@ -68,6 +68,7 @@ fn workspace(id: &str) -> Workspace {
         created_at: String::new(),
         sort_order: 0,
         input_values: None,
+        sleeping: false,
     }
 }
 
@@ -1852,23 +1853,62 @@ fn the_send_loop_observes_every_event_and_reports_the_turn_end_once() {
     ));
 }
 
+/// The background wake's injected turn and the turns the CLI starts by itself
+/// both run through `detached_turns::TurnRecorder`, which observes every event
+/// before forwarding it. The wake reports its turn's end once its flags are
+/// cleared (never for a wedged turn, nor when it sent no prompt); a
+/// self-started turn reports after releasing `active_pid`, except on a
+/// hand-off, where the sender's loop owns the rest of the turn.
 #[test]
 fn the_background_wake_turn_reports_its_end_after_clearing_the_wake_flags() {
+    let rec = include_str!("../chat/send/detached_turns.rs");
+    assert_eq!(rec.matches("factory_turn.observe(&event);").count(), 1);
+    let record = &rec[rec.find("pub(super) async fn record(").unwrap()..];
+    let observe = record.find("self.factory_turn.observe(&event);").unwrap();
+    let is_done = record.find("let is_done = matches!(").unwrap();
+    let forward = record
+        .find("let _ = self.app.emit(\"agent-stream\", &payload);")
+        .unwrap();
+    assert!(observe < is_done, "observed before the loop can break");
+    assert!(observe < forward, "observed before the event is forwarded");
+
     let bg = include_str!("../chat/send/background_tasks.rs");
-    assert_eq!(bg.matches("factory_turn.observe(&event);").count(), 1);
     assert_eq!(
         bg.matches("factory_turn.finish(&app, &chat_session_id);")
             .count(),
         1
     );
-    let observe = bg.find("factory_turn.observe(&event);").unwrap();
-    let is_done = bg.find("let is_done = matches!(").unwrap();
-    assert!(observe < is_done, "observed before the loop can break");
-    let cleared = bg.find("session.background_wake_active = false;\n                if session.active_pid == Some(ps.pid())").unwrap();
-    let finish = bg
-        .find("factory_turn.finish(&app, &chat_session_id);")
+    assert!(bg.contains("Some(recorder.into_factory_turn()),"));
+    let finish_fn = &bg[bg.find("async fn finish_background_wake(").unwrap()..];
+    let cleared = finish_fn
+        .find("session.background_wake_active = false;\n            if wake_turn.is_some() && session.active_pid == Some(ps.pid())")
+        .unwrap();
+    let finish = finish_fn
+        .find("if !wake_turn_wedged && let Some(factory_turn) = factory_turn {\n        factory_turn.finish(&app, &chat_session_id);")
         .unwrap();
     assert!(cleared < finish);
+    // The skip path (the CLI answered by itself) ran no wake turn.
+    assert!(bg.contains(
+        "finish_background_wake(app, db_path, workspace_id, chat_session_id, &ps, None, None)"
+    ));
+
+    let watch = &rec[rec.find("pub(crate) fn watch(").unwrap()..];
+    assert_eq!(
+        watch
+            .matches("factory_turn.finish(&app, &chat_session_id);")
+            .count(),
+        1
+    );
+    let not_handed_off = watch
+        .find("if end != DetachedTurnEnd::HandedOff {")
+        .unwrap();
+    let released = watch
+        .find("release_turn(&app, &chat_session_id, pid).await;")
+        .unwrap();
+    let reported = watch
+        .find("factory_turn.finish(&app, &chat_session_id);")
+        .unwrap();
+    assert!(not_handed_off < released && released < reported);
 }
 
 #[test]

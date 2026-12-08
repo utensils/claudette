@@ -80,6 +80,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     keywords: ["branch", "prefix", "ci", "auto-fix", "archive", "pull request", "scm"],
   },
   {
+    id: "factories",
+    group: "workspaces",
+    labelKey: "nav_factories",
+    keywords: ["factory", "recipe", "templates", "roles", "lead", "workers", "reviewers"],
+  },
+  {
     id: "storage",
     group: "workspaces",
     labelKey: "nav_storage_worktrees",

@@ -1,6 +1,6 @@
 ---
 name: claudette
-description: Drive the running Claudette desktop app from the command line (the GUI must be open). List, create, archive and purge workspaces; inspect chat transcripts, tool turns and attachments; answer or approve pending agent controls; send or steer prompts; schedule recurring cron-style routines; fan out batch manifests across many workspaces; list pull requests via SCM plugins; invoke plugin operations.
+description: Drive the running Claudette desktop app from the command line (the GUI must be open). List, create, archive and purge workspaces; inspect chat transcripts, tool turns and attachments; answer or approve pending agent controls; send or steer prompts; schedule recurring cron-style routines; fan out batch manifests across many workspaces; list pull requests via SCM plugins; invoke plugin operations; drive factories (a lead agent running worker and reviewer agents over a backlog).
 when_to_use: |
   Trigger when the user mentions Claudette workspaces, sessions, chat transcripts, pending agent questions, plan approvals, completed turns, batch / phase plans, scheduled routines or wakeups, "send this prompt to N workspaces", "get feedback from the other agents", "list my workspaces", "what's running in Claudette", "create a workspace for X", "show me the PR for this workspace", "schedule a routine", "create a recurring prompt", "run this session on a cron", "list my scheduled routines", or asks to invoke a Claudette SCM/env plugin operation. Also use proactively when the user has Claudette open and asks for operations that would obviously route through it (e.g. "fan out these 8 prompts as separate Claudette workspaces").
 allowed-tools: Bash(claudette:*)
@@ -59,6 +59,7 @@ claudette routine list
 | `plugin` | List loaded plugins, invoke any operation directly |
 | `pr` | Friendly shortcut over the active SCM provider plugin |
 | `routine` | Schedule / list / run / pause / resume / delete cron-style recurring prompts that fire through a chat session |
+| `factory` | Create, inspect and steer factories: board, tasks, worker/review runs, decisions, owner actions, events, usage |
 | `rpc` | Raw JSON-RPC escape hatch for methods without a typed wrapper |
 | `completion <shell>` | Generate shell completion script |
 
@@ -96,6 +97,7 @@ Per-turn agent settings (each boolean is tri-state — pass `--flag` to force on
 | Flag | Effect |
 |---|---|
 | `--model <name>` | Model override (e.g. `opus`, `sonnet`) |
+| `--backend <id>` | Agent backend for this turn (e.g. `anthropic`, `codex`, `ollama`); its default model unless `--model` is given; omitted = app default backend |
 | `--plan` / `--no-plan` | Plan mode on/off |
 | `--thinking` / `--no-thinking` | Extended thinking |
 | `--fast` / `--no-fast` | Lower-latency variant when supported |
@@ -206,6 +208,45 @@ claudette routine delete weekday-prs                                 # delete, b
 - `--once` fires a single time at the next matching slot, then disables the routine; omit it for a recurring schedule.
 - `routine list` always emits JSON (ad-hoc wakeups plus recurring routines, each with `enabled`, `disabled_reason`, `failure_count`, `last_error`, and `last_run`), regardless of `--json`. `create` / `run` / `pause` / `resume` / `delete` print a short confirmation line by default and full JSON with `--json`.
 
+### Factories
+
+`factory` drives a factory (a lead agent working a backlog through worker and reviewer agents). `<factory>` takes an id or an unambiguous name; `--repo` takes a repository id or name.
+
+```bash
+claudette factory list                                   # table; --json for raw
+claudette factory show <factory>                         # board, active runs, owner actions, spend; --json = status snapshot
+claudette factory get <factory>                          # stored row (settings, recipe) as JSON
+claudette factory create --repo <repo> --name N --goal @goal.md --task "First" --task "Second"
+claudette factory pause|resume|complete <factory>
+claudette factory archive <factory> --archive-workers
+claudette factory settings <factory> --max-workers 2 --clear-budget
+claudette factory task add <factory> "Title" --spec @spec.md --acceptance "..." --risk risky
+claudette factory task update <task> --title New --clear-hot-files
+claudette factory task move <factory> <task> in_review --reason "PR up"
+claudette factory task block|unblock <factory> <task> ["reason"]
+claudette factory task link <factory> <task> --pr 12 --pr-url <url>
+claudette factory backlog reorder <factory> <task> <task>...
+claudette factory roles <factory>                        # role ids for run spawn
+claudette factory run spawn <factory> <task> implement-routine --reason "small change"
+claudette factory run list <factory> [--task <task>]     # table
+claudette factory run stop <run> --reason "wrong approach"
+claudette factory run resume <run>                       # fix round on a settled worker run
+claudette factory run report <factory> <run>             # the run's validated report
+claudette factory review spawn <factory> <task>
+claudette factory decision add <factory> "text"
+claudette factory lesson add <factory> "text"
+claudette factory owner-action list|add|done <factory> ...
+claudette factory task request-changes <factory> <task> --note "what should change"   # owner only
+claudette factory events <factory> --after <id>          # table, oldest first
+claudette factory usage <factory>                        # spend and tokens by role and task (JSON)
+```
+
+- `show`, `list`, `run list`, `events`, `owner-action list` print tables (JSON with `--json`); every other `factory` command prints the app's JSON.
+- Refusals exit 1 with the reason; with `--json` a `{"code","message"}` is printed on stdout (e.g. `not_found`, `factory_has_active_runs`, `invalid` for bad input, `app_not_running`).
+- `--budget` must be finite and zero or more; use `settings --clear-budget` to remove a limit.
+- Never `run stop` the lead's run: it ends only when the factory is completed or archived.
+- Owner-only from an agent session (`CLAUDETTE_SESSION_ID` set): `owner-action done`, `task request-changes`, `task move … done`, `complete`, `archive`, and `settings` budget/max-workers/recipe changes exit with `owner_only`. Ask the owner through `owner-action add` instead.
+
 ### Pull requests for the current workspace
 
 `pr` resolves the active SCM provider per workspace via the GUI's plugin registry. Set `CLAUDETTE_WORKSPACE_ID` in the shell or pass `--workspace`:
@@ -267,7 +308,7 @@ Inside a Claudette workspace shell it is already set, so `claudette pr list` "ju
 
 ## Output conventions
 
-- Commands with a human-readable renderer (`workspace list`, `repo list`, `pr list`, `plugin list`) default to a table-ish format and switch to JSON when `--json` is set.
+- Commands with a human-readable renderer (`workspace list`, `repo list`, `pr list`, `plugin list`, `factory list` / `show` / `run list` / `events` / `owner-action list`) default to a table-ish format and switch to JSON when `--json` is set.
 - Other commands always emit JSON regardless of `--json` because they don't have a table renderer yet (`capabilities`, `rpc`, `chat list`, `chat show`, the chat control commands except `chat send`, `pr show`, `routine list`, `workspace create` / `archive`).
 - `chat send`, `workspace purge`, and `routine create` / `run` / `delete` print a short plain-text confirmation by default and switch to JSON with `--json`.
 - `batch run` always prints plain-text progress (one `✓ name -> id` or `✗ name: error` line per workspace, then `done`); `batch validate` prints `ok: N workspace(s) in repository '…'`.

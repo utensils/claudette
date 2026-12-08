@@ -259,6 +259,7 @@ impl<'a> Seeder<'a> {
                 created_at: String::new(),
                 sort_order: 0,
                 input_values: None,
+                sleeping: false,
             })
             .map_err(err)?;
         let session = self

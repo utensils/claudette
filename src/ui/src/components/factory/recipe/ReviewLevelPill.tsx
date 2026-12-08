@@ -1,4 +1,4 @@
-import { Lock } from "lucide-react";
+import { Icon } from "../../ui";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { FactoryRun } from "../../../types/factory";
@@ -34,7 +34,7 @@ export function ReviewLevelPill({ sessionId }: { sessionId: string }) {
   if (!review) return null;
   return (
     <span className={styles.levelChip} data-testid="review-level" title={t("level_chip.tooltip")}>
-      <Lock size={12} aria-hidden="true" />
+      <Icon name="key" size={12} />
       {t("level_chip.label")}
     </span>
   );

@@ -43,7 +43,7 @@ use super::{
 mod background_tasks;
 pub(super) mod detached_turns;
 mod team_agents;
-mod turn_usage;
+pub(crate) mod turn_usage;
 
 use self::background_tasks::{
     BackgroundTaskInputTracker, append_agent_bash_output, apply_task_notification_status,
@@ -248,6 +248,7 @@ pub(super) async fn route_process_control_request(
     drop(agents);
 
     if let Some(kind) = kind {
+        crate::commands::factory::orchestrator::on_attention(app, chat_session_id);
         let payload = serde_json::json!({
             "workspace_id": workspace_id,
             "chat_session_id": chat_session_id,
@@ -1198,13 +1199,29 @@ pub async fn send_chat_message(
                 .to_string(),
         );
     }
+    let factory_session =
+        crate::commands::factory::orchestrator::factory_session(&db, &chat_session_id)?;
+    crate::commands::factory::orchestrator::note_factory_session(
+        &factory_session,
+        &chat_session_id,
+    );
+    crate::commands::factory::orchestrator::on_owner_send(
+        &app,
+        &db,
+        &factory_session,
+        prepared_user_send.user_msg.scheduled_task_id.is_some(),
+    );
     persist_user_send(&db, &prepared_user_send)?;
     let user_msg = prepared_user_send.user_msg.clone();
     let image_attachments = prepared_user_send.cli_atts;
 
-    // Resolve allowed tools from permission level.
-    let level = permission_level.as_deref().unwrap_or("full");
-    if !matches!(level, "readonly" | "standard" | "full") {
+    // Resolve allowed tools from permission level. A factory review session
+    // is capped at `review` whoever sends (D31).
+    let level = crate::commands::factory::orchestrator::effective_level(
+        &factory_session,
+        permission_level.as_deref(),
+    );
+    if !claudette::permissions::is_known_level(level) {
         tracing::warn!(
             target: "claudette::chat",
             level = %level,
@@ -1543,6 +1560,7 @@ pub async fn send_chat_message(
         backend_runtime: backend_runtime.clone(),
         hook_bridge: None,
         extra_claude_flags,
+        review_session: level == "review",
         additional_dirs,
     };
 
@@ -1755,7 +1773,11 @@ pub async fn send_chat_message(
         .await
         .unwrap_or_else(|_| "main".to_string()),
     };
-    let ws_env = WorkspaceEnv::from_workspace(ws, repo_path, default_branch);
+    let mut ws_env = WorkspaceEnv::from_workspace(ws, repo_path, default_branch);
+    ws_env.session_vars = crate::commands::factory::orchestrator::session_env_vars(
+        &factory_session,
+        &chat_session_id,
+    );
 
     // Resolve the env-provider layer (direnv / mise / dotenv / nix-devshell)
     // once per turn. The mtime-keyed cache makes this essentially free on
@@ -2732,6 +2754,7 @@ pub async fn send_chat_message(
         let mut stderr_lines: Vec<String> = Vec::new();
         let mut notified_via_result = false;
         let mut assistant_auth_failure_seen = false;
+        let mut factory_turn = crate::commands::factory::orchestrator::TurnObserver::default();
         while let Some(event) = rx.recv().await {
             if matches!(
                 event,
@@ -3362,6 +3385,7 @@ pub async fn send_chat_message(
                     // trying --resume. Must be per-session (not
                     // workspace-scoped) because other tabs in this
                     // workspace may still be live.
+                    turn_usage::forget([&chat_session_id_for_stream]);
                     // A Stop that claimed the turn first records `stopped`
                     // itself; a newer turn's session is left alone.
                     let db = Database::open(&db_path).ok();
@@ -3521,14 +3545,8 @@ pub async fn send_chat_message(
                 }
             }
 
-            turn_usage_tracker.on_event(
-                &db_path,
-                &event,
-                last_assistant_msg_id.as_deref(),
-                |payload| {
-                    let _ = app.emit(turn_usage::METRICS_UPDATED_EVENT, payload);
-                },
-            );
+            factory_turn.observe(&event);
+            let usage_write = turn_usage_tracker.on_event(&event, last_assistant_msg_id.as_deref());
 
             let payload = AgentStreamPayload {
                 workspace_id: ws_id.clone(),
@@ -3536,7 +3554,9 @@ pub async fn send_chat_message(
                 event,
             };
             let _ = app.emit("agent-stream", &payload);
+            turn_usage::write_after_forward(usage_write, &app, &db_path);
         }
+        factory_turn.finish(&app, &chat_session_id_for_stream);
     });
 
     Ok(())
@@ -3707,6 +3727,46 @@ mod tests {
         assert_eq!(pending.request_id, "request-3");
         assert_eq!(pending.tool_name, "AskUserQuestion");
         assert_eq!(pending.original_input["question"], "Ship it?");
+    }
+
+    /// The real control-request route denies every off-list tool for a
+    /// review session, with the reviewer wording, and queues nothing.
+    #[test]
+    fn control_request_route_denies_off_list_tools_for_review() {
+        for (tool, input) in [
+            (
+                "Write",
+                serde_json::json!({"file_path": "a", "content": "x"}),
+            ),
+            ("Edit", serde_json::json!({"file_path": "a"})),
+            ("Bash", serde_json::json!({"command": "rg --pre ./x y"})),
+            (
+                "Bash",
+                serde_json::json!({"command": "git diff --output=/tmp/x"}),
+            ),
+        ] {
+            let mut session = test_agent_session_state();
+            session.session_allowed_tools = claudette::permissions::tools_for_level("review");
+
+            let route = route_control_request_session_state(
+                &mut session,
+                "request-r",
+                tool,
+                "tool-r",
+                &input,
+            );
+
+            let ControlRequestSessionRoute::PermissionResponse { response } = route else {
+                panic!("expected a permission response for {tool}");
+            };
+            assert_eq!(response["behavior"], "deny", "{tool} {input}");
+            assert_eq!(
+                response["message"],
+                format!("{tool} is not available to reviewers.")
+            );
+            assert!(session.pending_permissions.is_empty());
+            assert!(!session.needs_attention);
+        }
     }
 
     #[test]

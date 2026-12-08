@@ -165,5 +165,20 @@
   "child_runs_log_copied": "已复制日志路径",
   "child_runs_run_badge": "运行",
   "child_processes_show_all": "显示所有进程（另有 {{count}} 个）",
-  "child_processes_show_agents": "仅显示代理"
+  "child_processes_show_agents": "仅显示代理",
+  "archive_workspace_failed": "无法归档工作区：{{error}}",
+  "factory_collapse_aria": "折叠工厂 {{name}}",
+  "factory_expand_aria": "展开工厂 {{name}}",
+  "factory_running_pill_one": "{{count}} 个运行中",
+  "factory_running_pill_other": "{{count}} 个运行中",
+  "factory_attention_pill_one": "{{count}} 个需要你处理",
+  "factory_attention_pill_other": "{{count}} 个需要你处理",
+  "factory_attention_pill_aria": "打开 {{name}} 中第一个需要关注的工作区",
+  "factory_workspace_count_one": "{{count}} 个工作区",
+  "factory_workspace_count_other": "{{count}} 个工作区",
+  "factory_workers_aria": "{{name}} 中的工作代理",
+  "context_rename_factory_lead_disabled": "工厂负责人不能重命名",
+  "factory_unread_pill_one": "{{count}} 个已完成",
+  "factory_unread_pill_other": "{{count}} 个已完成",
+  "factory_unread_pill_aria": "打开 {{name}} 中第一个有未查看完成结果的工作区"
 }

@@ -177,5 +177,20 @@
   "child_runs_log_copied": "Chemin du journal copié",
   "child_runs_run_badge": "Exécution",
   "child_processes_show_all": "Afficher tous les processus ({{count}} de plus)",
-  "child_processes_show_agents": "Afficher uniquement les agents"
+  "child_processes_show_agents": "Afficher uniquement les agents",
+  "archive_workspace_failed": "Impossible d'archiver l'espace de travail : {{error}}",
+  "factory_collapse_aria": "Réduire l'usine {{name}}",
+  "factory_expand_aria": "Développer l'usine {{name}}",
+  "factory_running_pill_one": "{{count}} en cours",
+  "factory_running_pill_other": "{{count}} en cours",
+  "factory_attention_pill_one": "{{count}} a besoin de vous",
+  "factory_attention_pill_other": "{{count}} ont besoin de vous",
+  "factory_attention_pill_aria": "Ouvrir le premier espace de travail de {{name}} qui demande de l'attention",
+  "factory_workspace_count_one": "{{count}} espace de travail",
+  "factory_workspace_count_other": "{{count}} espaces de travail",
+  "factory_workers_aria": "Agents de travail de {{name}}",
+  "context_rename_factory_lead_disabled": "Le renommage n'est pas disponible pour le responsable d'une usine",
+  "factory_unread_pill_one": "{{count}} terminé",
+  "factory_unread_pill_other": "{{count}} terminés",
+  "factory_unread_pill_aria": "Ouvrir le premier espace de travail de {{name}} avec un tour terminé non consulté"
 }

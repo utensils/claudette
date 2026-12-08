@@ -39,7 +39,7 @@ describe("Sidebar repository menu: New factory", () => {
     useAppStore.setState({
       repositories: [repo],
       workspaces: [],
-      sidebarGroupBy: "repo",
+      sidebarGroupBy: "project",
       sidebarRepoFilter: "all",
       repoCollapsed: {},
       activeModal: null,

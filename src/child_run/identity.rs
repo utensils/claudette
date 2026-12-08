@@ -343,6 +343,7 @@ mod tests {
             root_path: "/repo".into(),
             default_branch: "main".into(),
             branch_name: "feat/x".into(),
+            session_vars: Vec::new(),
         };
         let args = codex_shell_env_config_args(Some(&ws));
         assert_eq!(args.len(), 12);

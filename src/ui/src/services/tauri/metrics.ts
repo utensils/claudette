@@ -6,6 +6,8 @@ import type {
   MetricKind,
   MetricSplit,
   MetricsRange,
+  UsageBreakdown,
+  UsageRange,
   WorkspaceMetrics,
   WorkspaceUsageTotals,
 } from "../../types/metrics";
@@ -61,4 +63,8 @@ export function getMetricDetail(
     ...(range === undefined ? {} : { range }),
     ...(splitBy === undefined ? {} : { splitBy }),
   });
+}
+
+export function getUsageBreakdown(range: UsageRange): Promise<UsageBreakdown> {
+  return invoke("get_usage_breakdown", { range });
 }

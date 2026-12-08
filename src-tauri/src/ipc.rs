@@ -46,6 +46,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::commands::factory::ipc as factory_ipc;
 use crate::state::AppState;
 
 /// Wire-protocol identifier sent in the `capabilities` response. Distinct
@@ -392,6 +393,9 @@ struct TokenedRequest {
 /// unknown method returns an error that the client surfaces as-is.
 async fn dispatch(app: &AppHandle, req: RpcRequest) -> RpcResponse {
     let id = req.id.clone();
+    if let Some(result) = factory_ipc::dispatch(app, &req.method, &req.params).await {
+        return factory_ipc::rpc_response(id, result);
+    }
     match dispatch_method(app, &req.method, &req.params).await {
         Ok(value) => RpcResponse::ok(id, value),
         Err(msg) => RpcResponse::err(id, msg),
@@ -406,20 +410,16 @@ pub(crate) async fn dispatch_method(
     method: &str,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    // Paired remote clients reach factory methods here, as "code: message".
+    if let Some(result) = factory_ipc::dispatch(app, method, params).await {
+        return result.map_err(|e| e.to_string());
+    }
     match method {
         "capabilities" => Ok(serde_json::to_value(&Capabilities {
             protocol: PROTOCOL_NAME.to_string(),
             version: PROTOCOL_VERSION,
             app_version: env!("CARGO_PKG_VERSION").to_string(),
-            methods: {
-                // `Capabilities.methods` is documented as a sorted list
-                // (see `claudette::rpc`). `METHODS` is in declaration
-                // order for readability — sort here so the wire response
-                // matches the contract.
-                let mut m: Vec<String> = METHODS.iter().map(|s| s.to_string()).collect();
-                m.sort();
-                m
-            },
+            methods: capability_methods(),
         })
         .unwrap_or(serde_json::Value::Null)),
         "version" => Ok(json!({ "version": env!("CARGO_PKG_VERSION") })),
@@ -545,6 +545,19 @@ pub(crate) async fn dispatch_method(
         "child_run.poll" => crate::commands::chat::child_runs::ipc_poll(app, params),
         other => Err(format!("Unknown method: {other}")),
     }
+}
+
+/// `Capabilities.methods` is documented as a sorted list (see
+/// `claudette::rpc`). `METHODS` and the factory group are in declaration
+/// order for readability, so sort here.
+fn capability_methods() -> Vec<String> {
+    let mut m: Vec<String> = METHODS
+        .iter()
+        .chain(factory_ipc::METHODS)
+        .map(|s| s.to_string())
+        .collect();
+    m.sort();
+    m
 }
 
 /// Helper for sync DB operations. Opens a fresh connection (mirrors the
@@ -1018,25 +1031,28 @@ async fn handle_send_chat_message(
     let parsed = parse_send_chat_params(params)?;
 
     let state = app_state(app)?;
-    crate::commands::chat::send::send_chat_message(
-        parsed.session_id,
-        parsed.message_id,
-        parsed.content,
-        parsed.mentioned_files,
-        parsed.permission_level,
-        parsed.model,
-        parsed.fast_mode,
-        parsed.thinking_enabled,
-        parsed.plan_mode,
-        parsed.effort,
-        parsed.chrome_enabled,
-        parsed.disable_1m_context,
-        parsed.backend_id,
-        parsed.attachments,
-        // IPC / CLI sends are user-driven, never scheduler-fired.
-        None,
-        app.clone(),
-        state,
+    crate::commands::factory::orchestrator::as_ipc_caller(
+        params,
+        crate::commands::chat::send::send_chat_message(
+            parsed.session_id,
+            parsed.message_id,
+            parsed.content,
+            parsed.mentioned_files,
+            parsed.permission_level,
+            parsed.model,
+            parsed.fast_mode,
+            parsed.thinking_enabled,
+            parsed.plan_mode,
+            parsed.effort,
+            parsed.chrome_enabled,
+            parsed.disable_1m_context,
+            parsed.backend_id,
+            parsed.attachments,
+            // IPC / CLI sends are user-driven, never scheduler-fired.
+            None,
+            app.clone(),
+            state,
+        ),
     )
     .await?;
     Ok(json!({ "ok": true }))
@@ -1403,7 +1419,11 @@ async fn handle_stop_agent(
 ) -> Result<serde_json::Value, String> {
     let chat_session_id = param_chat_session_id(params)?;
     let state = app_state(app)?;
-    crate::commands::chat::lifecycle::stop_agent(chat_session_id, app.clone(), state).await?;
+    crate::commands::factory::orchestrator::as_ipc_caller(
+        params,
+        crate::commands::chat::lifecycle::stop_agent(chat_session_id, app.clone(), state),
+    )
+    .await?;
     Ok(json!({ "ok": true }))
 }
 
@@ -1905,6 +1925,19 @@ mod tests {
         ] {
             assert!(METHODS.contains(&method), "{method} missing from METHODS");
         }
+    }
+
+    #[test]
+    fn capabilities_advertise_the_factory_group_sorted() {
+        let methods = capability_methods();
+        for m in crate::commands::factory::ipc::METHODS {
+            assert!(methods.iter().any(|x| x == m), "{m} not advertised");
+        }
+        assert!(methods.iter().any(|x| x == "list_workspaces"));
+        assert!(
+            methods.windows(2).all(|w| w[0] < w[1]),
+            "sorted, no duplicates"
+        );
     }
 
     #[test]

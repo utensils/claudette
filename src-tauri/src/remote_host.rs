@@ -17,6 +17,7 @@ use tauri::{AppHandle, EventId, Listener, Manager};
 use tokio::sync::broadcast;
 
 use claudette::db::Database;
+use claudette::rpc::RpcError;
 use claudette_server::RpcHost;
 
 use crate::state::AppState;
@@ -49,6 +50,8 @@ const FORWARDED_EVENTS: &[&str] = &[
     "workflow-activity-status",
     "pty-output",
     "pty-exit",
+    // The factory board's refresh signal; `{factory_id}`.
+    "factory-updated",
 ];
 
 /// Capacity of the outbound event bus. Matches the standalone server.
@@ -291,6 +294,22 @@ impl RpcHost for TauriRpcHost {
         }
     }
 
+    /// Factory methods keep their `{code, message}` error, as over the
+    /// local IPC; everything else is [`Self::dispatch`].
+    async fn dispatch_rpc(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        use crate::commands::factory::ipc as factory_ipc;
+        if let Some(result) = factory_ipc::dispatch(&self.app, method, &params).await {
+            return result.map_err(factory_ipc::rpc_error);
+        }
+        self.dispatch(method, params)
+            .await
+            .map_err(|message| RpcError {
+                code: -1,
+                message,
+                data: None,
+            })
+    }
+
     fn subscribe(&self) -> broadcast::Receiver<Value> {
         self.events.subscribe()
     }
@@ -380,6 +399,49 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn paired_clients_get_factory_updates() {
+        assert!(FORWARDED_EVENTS.contains(&"factory-updated"));
+        let env = outbound_envelope("factory-updated", r#"{"factory_id":"f1"}"#).unwrap();
+        assert_eq!(
+            env,
+            json!({"event": "factory-updated", "payload": {"factory_id": "f1"}})
+        );
+    }
+
+    /// A factory refusal reaches a paired client as the IPC shape: the
+    /// message, plus `{code, message}` in `data`.
+    #[test]
+    fn factory_errors_keep_their_code_for_paired_clients() {
+        let err = crate::commands::factory::manage::CommandError::new("not_found", "no factory");
+        let wire = claudette_server::handler::rpc_envelope_with_data(
+            json!(7),
+            Err(crate::commands::factory::ipc::rpc_error(err)),
+        );
+        assert_eq!(
+            wire,
+            json!({"id": 7, "error": {
+                "code": -1,
+                "message": "no factory",
+                "data": {"code": "not_found", "message": "no factory"},
+            }})
+        );
+    }
+
+    /// `dispatch_rpc` sends factory methods to the factory module before
+    /// anything else, so their errors are never flattened to a string.
+    #[test]
+    fn factory_methods_are_dispatched_with_their_error_shape() {
+        let src = include_str!("remote_host.rs");
+        let body = &src[src.find("async fn dispatch_rpc(").unwrap()..];
+        let factory = body
+            .find("factory_ipc::dispatch(&self.app, method, &params)")
+            .unwrap();
+        let mapped = body.find("result.map_err(factory_ipc::rpc_error)").unwrap();
+        let rest = body.find("self.dispatch(method, params)").unwrap();
+        assert!(factory < mapped && mapped < rest);
     }
 
     #[test]

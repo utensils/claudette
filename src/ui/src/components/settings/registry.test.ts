@@ -47,6 +47,7 @@ const LEGACY_SECTION_IDS = [
   "claude-code-plugins",
   "help",
   "experimental",
+  "factories",
 ];
 
 function effects(): ResetEffects {
@@ -95,7 +96,7 @@ describe("sections", () => {
       "automation",
       "experimental",
     ]);
-    expect(placed("workspaces")).toEqual(["git", "storage", "environment"]);
+    expect(placed("workspaces")).toEqual(["git", "factories", "storage", "environment"]);
     expect(placed("interface")).toEqual(["appearance", "editor", "keyboard", "notifications"]);
     expect(placed("system")).toEqual([
       "general",

@@ -49,6 +49,20 @@ import dashboardJa from "./locales/ja/dashboard.json";
 import dashboardZhCn from "./locales/zh-CN/dashboard.json";
 import dashboardDe from "./locales/de/dashboard.json";
 import dashboardFr from "./locales/fr/dashboard.json";
+import factoryEn from "./locales/en/factory.json";
+import factoryRecipeEn from "./locales/en/factoryRecipe.json";
+import factoryEs from "./locales/es/factory.json";
+import factoryRecipeEs from "./locales/es/factoryRecipe.json";
+import factoryPtBr from "./locales/pt-BR/factory.json";
+import factoryRecipePtBr from "./locales/pt-BR/factoryRecipe.json";
+import factoryJa from "./locales/ja/factory.json";
+import factoryRecipeJa from "./locales/ja/factoryRecipe.json";
+import factoryZhCn from "./locales/zh-CN/factory.json";
+import factoryRecipeZhCn from "./locales/zh-CN/factoryRecipe.json";
+import factoryDe from "./locales/de/factory.json";
+import factoryRecipeDe from "./locales/de/factoryRecipe.json";
+import factoryFr from "./locales/fr/factory.json";
+import factoryRecipeFr from "./locales/fr/factoryRecipe.json";
 
 export const SUPPORTED_LANGUAGES = ["en", "es", "pt-BR", "ja", "zh-CN", "de", "fr"] as const;
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
@@ -61,7 +75,17 @@ void i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
   initAsync: false,
-  ns: ["common", "settings", "chat", "modals", "sidebar", "scheduler", "dashboard"],
+  ns: [
+    "common",
+    "settings",
+    "chat",
+    "modals",
+    "sidebar",
+    "scheduler",
+    "dashboard",
+    "factory",
+    "factoryRecipe",
+  ],
   defaultNS: "common",
   resources: {
     en: {
@@ -72,6 +96,8 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarEn,
       scheduler: schedulerEn,
       dashboard: dashboardEn,
+      factory: factoryEn,
+      factoryRecipe: factoryRecipeEn,
     },
     es: {
       common: commonEs,
@@ -81,6 +107,8 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarEs,
       scheduler: schedulerEs,
       dashboard: dashboardEs,
+      factory: factoryEs,
+      factoryRecipe: factoryRecipeEs,
     },
     "pt-BR": {
       common: commonPtBr,
@@ -90,6 +118,8 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarPtBr,
       scheduler: schedulerPtBr,
       dashboard: dashboardPtBr,
+      factory: factoryPtBr,
+      factoryRecipe: factoryRecipePtBr,
     },
     ja: {
       common: commonJa,
@@ -99,6 +129,8 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarJa,
       scheduler: schedulerJa,
       dashboard: dashboardJa,
+      factory: factoryJa,
+      factoryRecipe: factoryRecipeJa,
     },
     "zh-CN": {
       common: commonZhCn,
@@ -108,6 +140,8 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarZhCn,
       scheduler: schedulerZhCn,
       dashboard: dashboardZhCn,
+      factory: factoryZhCn,
+      factoryRecipe: factoryRecipeZhCn,
     },
     de: {
       common: commonDe,
@@ -117,6 +151,8 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarDe,
       scheduler: schedulerDe,
       dashboard: dashboardDe,
+      factory: factoryDe,
+      factoryRecipe: factoryRecipeDe,
     },
     fr: {
       common: commonFr,
@@ -126,6 +162,8 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarFr,
       scheduler: schedulerFr,
       dashboard: dashboardFr,
+      factory: factoryFr,
+      factoryRecipe: factoryRecipeFr,
     },
   },
   interpolation: {

@@ -315,6 +315,21 @@ pub const MIGRATIONS: &[Migration] = &[
         legacy_version: None,
     },
     Migration {
+        id: "20261125184433_turn_usage",
+        sql: include_str!("20261125184433_turn_usage.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261125184434_factories",
+        sql: include_str!("20261125184434_factories.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261127224927_usage_and_factory_lookup_indexes",
+        sql: include_str!("20261127224927_usage_and_factory_lookup_indexes.sql"),
+        legacy_version: None,
+    },
+    Migration {
         id: "20261204151154_workspace_sleeping",
         sql: include_str!("20261204151154_workspace_sleeping.sql"),
         legacy_version: None,

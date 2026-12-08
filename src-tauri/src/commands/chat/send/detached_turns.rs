@@ -22,7 +22,9 @@ use claudette::chat::{
 use claudette::db::Database;
 
 use super::background_tasks::apply_stream_task_notification;
+use super::turn_usage::TurnUsageTracker;
 use crate::commands::chat::{AgentStreamPayload, now_iso};
+use crate::commands::factory::orchestrator::TurnObserver;
 use crate::state::AppState;
 
 /// Persists and emits the events of one turn that has no `send.rs` loop.
@@ -34,6 +36,11 @@ pub(super) struct TurnRecorder {
     last_assistant_msg_id: Option<String>,
     pending_thinking: Option<String>,
     latest_usage: Option<TokenUsage>,
+    /// Writes the turn's `turn_usage` row, attributed to the session's last
+    /// launch settings.
+    turn_usage: TurnUsageTracker,
+    /// Reports the turn's end to the factory; see [`Self::into_factory_turn`].
+    factory_turn: TurnObserver,
 }
 
 impl TurnRecorder {
@@ -43,6 +50,7 @@ impl TurnRecorder {
         workspace_id: String,
         chat_session_id: String,
     ) -> Self {
+        let turn_usage = TurnUsageTracker::for_running_session(&workspace_id, &chat_session_id);
         Self {
             app,
             db_path,
@@ -51,7 +59,16 @@ impl TurnRecorder {
             last_assistant_msg_id: None,
             pending_thinking: None,
             latest_usage: None,
+            turn_usage,
+            factory_turn: TurnObserver::default(),
         }
+    }
+
+    /// The turn's factory observer, to report the turn end once the caller
+    /// has released the turn (`active_pid`, wake flags), so the factory sees
+    /// the session's real state.
+    pub(super) fn into_factory_turn(self) -> TurnObserver {
+        self.factory_turn
     }
 
     /// Handle one event of the turn. Returns true when it ended the turn
@@ -119,6 +136,10 @@ impl TurnRecorder {
             }
         }
 
+        self.factory_turn.observe(&event);
+        let usage_write = self
+            .turn_usage
+            .on_event(&event, self.last_assistant_msg_id.as_deref());
         let is_done = matches!(
             &event,
             AgentEvent::Stream(StreamEvent::Result { .. }) | AgentEvent::ProcessExited(_)
@@ -130,6 +151,7 @@ impl TurnRecorder {
             event,
         };
         let _ = self.app.emit("agent-stream", &payload);
+        super::turn_usage::write_after_forward(usage_write, &self.app, &self.db_path);
         is_done
     }
 }
@@ -194,10 +216,14 @@ pub(crate) fn watch(
                     }
                 }
                 DetachedTurnSignal::End(end) => {
-                    recorder = None;
-                    // On a hand-off the sender's turn now owns `active_pid`.
+                    let factory_turn = recorder.take().map(TurnRecorder::into_factory_turn);
+                    // On a hand-off the sender's turn now owns `active_pid`,
+                    // and its loop reports the turn end to the factory.
                     if end != DetachedTurnEnd::HandedOff {
                         release_turn(&app, &chat_session_id, pid).await;
+                        if let Some(factory_turn) = factory_turn {
+                            factory_turn.finish(&app, &chat_session_id);
+                        }
                     }
                     if end == DetachedTurnEnd::ProcessExited {
                         break;

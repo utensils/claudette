@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
+  initReactI18next: { type: "3rdParty", init: () => {} },
 }));
 vi.mock("../../services/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../services/tauri")>();

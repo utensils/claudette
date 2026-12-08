@@ -15,6 +15,10 @@ interface ComposerSendControlsProps {
   hasContent: boolean;
   onSend: () => void;
   onStop: () => void | Promise<void>;
+  /** A stop has been in flight long enough to show (`usePendingStop`). */
+  stopPending?: boolean;
+  /** A press on Stop would be ignored right now (`usePendingStop`). */
+  stopBlocked?: boolean;
   sendButtonLabel: string;
   sendButtonTooltip: string;
 }
@@ -31,6 +35,8 @@ export function ComposerSendControls({
   hasContent,
   onSend,
   onStop,
+  stopPending = false,
+  stopBlocked = false,
   sendButtonLabel,
   sendButtonTooltip,
 }: ComposerSendControlsProps) {
@@ -125,10 +131,14 @@ export function ComposerSendControls({
             className={styles.runningBtn}
             onClick={onStop}
             disabled={workspaceEnvironmentPreparing}
+            // Not `disabled`: a focused Stop keeps keyboard focus. The hook
+            // ignores presses while a stop is in flight, for its first 3 s.
+            aria-disabled={stopBlocked ? true : undefined}
+            aria-busy={stopPending ? true : undefined}
             data-tooltip={sendButtonTooltip}
             aria-label={sendButtonLabel}
           >
-            {t("composer_stop")}
+            {stopPending ? <LoadingLabel label={t("composer_stop")} /> : t("composer_stop")}
           </Button>
           <Button
             variant="primary"

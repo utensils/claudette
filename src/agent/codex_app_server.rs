@@ -6101,6 +6101,7 @@ mod tests {
             root_path: "/repo".into(),
             default_branch: "main".into(),
             branch_name: "feat/x".into(),
+            session_vars: Vec::new(),
         };
         let options = CodexAppServerOptions {
             agent_identity: Some(identity.clone()),

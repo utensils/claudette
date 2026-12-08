@@ -323,9 +323,13 @@ mod mcp_inject_tests {
             claudette::agent::build_claude_args("s", "hi", false, &[], None, &settings, false);
         let at = args.iter().position(|a| a == "--settings").unwrap();
         let json: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
+        // Both report tools are pre-approved (D33 for report_submit).
         assert_eq!(
             json["permissions"]["allow"],
-            serde_json::json!(["mcp__claudette__report_agent_progress"])
+            serde_json::json!([
+                "mcp__claudette__report_agent_progress",
+                "mcp__claudette__report_submit",
+            ])
         );
         assert!(!args.iter().any(|a| a.contains(&handle.hook_token)));
     }

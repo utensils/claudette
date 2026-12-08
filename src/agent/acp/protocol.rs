@@ -96,7 +96,9 @@ pub enum AcpPermissionLevel {
 impl AcpPermissionLevel {
     pub fn from_claudette_level(level: &str) -> Self {
         match level {
-            "readonly" => Self::Readonly,
+            // `review` (factory reviewers) maps like `readonly`: ACP `default`
+            // mode, never `--dangerously-skip-permissions`.
+            "readonly" | "review" => Self::Readonly,
             "standard" => Self::Standard,
             "full" => Self::Full,
             _ => Self::Readonly,

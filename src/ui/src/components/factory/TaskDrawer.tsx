@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { X } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import { openUrl, updateFactoryTask } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
@@ -92,7 +92,7 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
           onClick={onClose}
           aria-label={t("drawer.close")}
         >
-          <X size={14} />
+          <Icon name="close" size={14} />
         </button>
       </div>
       <div className={styles.drawerBody}>
