@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ToolActivity } from "../../stores/useAppStore";
-import { agentSubagentType, agentTaskState } from "./agentActivityDisplay";
+import { agentResultText, agentSubagentType, agentTaskState } from "./agentActivityDisplay";
 
 function agent(overrides: Partial<ToolActivity> = {}): ToolActivity {
   return {
@@ -37,5 +37,29 @@ describe("agentTaskState with model attribution and silence fields", () => {
 
   it("reads the subagent type from the input", () => {
     expect(agentSubagentType(agent())).toBe("Explore");
+  });
+});
+
+describe("a background launch's acknowledgement", () => {
+  const launched = (overrides: Partial<ToolActivity> = {}) =>
+    agent({
+      inputJson: JSON.stringify({ description: "Walk", run_in_background: true }),
+      resultText: '[{"text":"Async agent launched successfully."}]',
+      ...overrides,
+    });
+
+  it("is not the agent's result", () => {
+    expect(agentResultText(launched())).toBe("");
+    expect(agentResultText(launched({ agentResultText: "Found 3 tables" }))).toBe("Found 3 tables");
+  });
+
+  it("does not make an agent with no status look done", () => {
+    expect(agentTaskState(launched(), true)).toBe("progress");
+    expect(agentTaskState(launched(), false)).toBe("queued");
+    expect(agentTaskState(launched({ agentStatus: "completed" }))).toBe("done");
+  });
+
+  it("still counts a foreground agent's tool result", () => {
+    expect(agentResultText(agent({ resultText: "ok" }))).toBe("ok");
   });
 });

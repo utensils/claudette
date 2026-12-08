@@ -4,6 +4,18 @@ import { nonEmptyStringField, parseToolInput } from "../../utils/toolInput";
 import type { TaskState } from "./TaskStateIcon";
 
 /**
+ * What the subagent returned. A background launch's tool result only
+ * acknowledges the launch ("Async agent launched successfully…"), so for
+ * those only the subagent's own reported result counts.
+ */
+export function agentResultText(activity: ToolActivity): string {
+  if (activity.agentResultText) return activity.agentResultText;
+  const input = parseToolInput(activity.inputJson);
+  if (input?.run_in_background === true) return "";
+  return activity.resultText ?? "";
+}
+
+/**
  * Collapse an Agent activity's raw `agentStatus` (plus whether a result has
  * landed) into the shared `TaskState` the status glyph renders.
  *
@@ -21,7 +33,7 @@ export function agentTaskState(activity: ToolActivity, live = false): TaskState 
   if (status === "running" || status === "starting") return "progress";
   // Historical rows (and foreground agents whose task events never
   // reported a status) are finished once a result exists.
-  if (activity.agentResultText || activity.resultText) return "done";
+  if (agentResultText(activity)) return "done";
   return live ? "progress" : "queued";
 }
 

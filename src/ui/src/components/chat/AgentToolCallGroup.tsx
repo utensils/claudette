@@ -18,7 +18,7 @@ import { Icon } from "../ui";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { HighlightedMessageMarkdown } from "./HighlightedMessageMarkdown";
 import { deriveSubagentRow, type SubagentRow } from "./subagentRowModel";
-import { agentTaskState, isAgentRunningState } from "./agentActivityDisplay";
+import { agentResultText, agentTaskState, isAgentRunningState } from "./agentActivityDisplay";
 import { SubagentModelChip } from "./SubagentModelChip";
 import { AgentRecencyLabel, ToolCallSparkline } from "./SubagentRowParts";
 import { agentActionText } from "../../utils/agentLatestAction";
@@ -78,7 +78,7 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
   const prompt = agentPromptText(activity);
   const calls = activity.agentToolCalls ?? [];
   const thinkingBlocks = activity.agentThinkingBlocks ?? [];
-  const resultText = activity.agentResultText || activity.resultText;
+  const resultText = agentResultText(activity);
 
   // A search query must be able to reach hidden calls and the clamped
   // tail of the result — otherwise the search bar counts hits the user

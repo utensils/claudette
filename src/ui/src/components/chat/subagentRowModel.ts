@@ -11,7 +11,12 @@ import {
   type SubagentModelSource,
 } from "../../utils/subagentModel";
 import { MODELS } from "./modelRegistry";
-import { agentSubagentType, agentTaskState, isAgentRunningState } from "./agentActivityDisplay";
+import {
+  agentResultText,
+  agentSubagentType,
+  agentTaskState,
+  isAgentRunningState,
+} from "./agentActivityDisplay";
 import type { TaskState } from "./TaskStateIcon";
 
 /** Bars in the tool-calls-over-time sparkline. */
@@ -132,7 +137,7 @@ export function deriveSubagentRow(
     if (lastCall) latest = formatAgentAction(lastCall.toolName, lastCall.input, worktreePath);
     else if (activity.agentLastToolName) latest = { tool: activity.agentLastToolName, target: "" };
   }
-  const resultText = activity.agentResultText || activity.resultText;
+  const resultText = agentResultText(activity);
   const resultLine = !running && state === "done" && resultText ? resultFirstLine(resultText) : null;
 
   const progress = activity.agentDescription?.trim();
