@@ -22,6 +22,7 @@ Native commands ship with the app and always work. They split into two flavors:
 | `/status` | Show session/permission status. |
 | `/help` | Show available commands. |
 | `/init` | Generate a `CLAUDE.md` for the current repo. |
+| `/factory` `[goal \| status]` | Open the **Set up factory** sheet on this chat's project, with the goal filled in and this chat as context for the lead. `/factory status` opens the board of the project's active factory instead; it does not clear a refusal, so an agent still cannot propose again after it. It never sends a prompt to the agent and never starts anything: you finish the sheet. It also lets an agent propose a factory again in this chat after you chose **Keep working here**. Needs a local project. See [Starting a factory](/claudette/features/factories/#starting-a-factory). |
 | `/loop` `<interval> <prompt>` | Schedule a recurring cron routine on this chat session (e.g. `/loop 5m run the tests`). See [Agent Scheduling → Loops and Schedules view](/claudette/features/agent-scheduling/#loops-and-schedules-view). |
 | `/schedule` `[<when>] [<prompt>]` | Schedule a one-shot wakeup on this chat session, or open the New scheduled task dialog if args are missing. |
 | `/login` | Start sign-in for the active model provider. Claude models open the Claude Code browser/manual-code flow; Codex models run `codex login`. |
@@ -97,7 +98,7 @@ Enabled Claude Code plugins (managed via the **Plugins** settings panel) can shi
 
 When the same command name is contributed by multiple sources, the highest-priority one wins:
 
-1. **Built-ins** for `/login`, `/plugin`, and `/marketplace` — reserved; never shadowable.
+1. **Built-ins** for `/login`, `/plugin`, `/marketplace`, and `/factory` — reserved; never shadowable. A project command, user command, skill or plugin command named `factory` is hidden by the built-in `/factory`; rename yours.
 2. **Project commands** (`<repo>/.claude/commands/`) — your repo's customizations.
 3. **Project skills**: `<repo>/.claude/skills/`, then `<repo>/.agents/skills/`, except names that belong to a built-in (see above).
 4. **User skills** (`~/.claude/skills/`), then **user commands** (`~/.claude/commands/`).
