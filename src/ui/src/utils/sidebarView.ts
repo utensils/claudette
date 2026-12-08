@@ -14,6 +14,7 @@ import {
 } from "../components/dashboard/dashboardModel";
 import { workspaceRowBadge } from "../components/sidebar/workspaceRowState";
 import { agentStatusState, type AgentStatusState } from "./agentStatusState";
+import { sessionsHaveLiveAgents } from "./liveAgentTasks";
 import {
   baseBranchMap,
   buildStatusBuckets,
@@ -158,12 +159,15 @@ export function workspaceAgentState(
   ws: Pick<Workspace, "agent_status">,
   sessions: readonly Pick<ChatSession, "needs_attention" | "attention_kind">[] | undefined,
   unreadCompletion: boolean,
+  backgroundAgents = false,
 ): AgentStatusState {
   const badge = workspaceRowBadge(sessions, false, undefined);
   return cardStatus(
     ws.agent_status,
     { question: badge === "ask", plan: badge === "plan" },
     unreadCompletion,
+    false,
+    backgroundAgents,
   );
 }
 
@@ -178,9 +182,14 @@ export function agentBucketForWorkspace(
 /** The store fields the activity key reads. */
 export interface SidebarActivitySource {
   workspaces: readonly Workspace[];
-  sessionsByWorkspace: Record<string, readonly Pick<ChatSession, "needs_attention" | "attention_kind">[] | undefined>;
+  sessionsByWorkspace: Record<
+    string,
+    readonly (Pick<ChatSession, "needs_attention" | "attention_kind"> & Partial<Pick<ChatSession, "id" | "status">>)[] | undefined
+  >;
   unreadCompletions: ReadonlySet<string>;
   lastMessages: Record<string, { created_at: string } | undefined>;
+  /** Background agents still working, by chat session (`liveAgentTasks`). */
+  liveAgentTasks?: Readonly<Record<string, readonly string[]>>;
 }
 
 /** Whether the current view needs agent state or last activity at all. */
@@ -201,6 +210,7 @@ export function sidebarActivityKey(s: SidebarActivitySource): string {
         ws,
         s.sessionsByWorkspace[ws.id],
         s.unreadCompletions.has(ws.id),
+        sessionsHaveLiveAgents(s.liveAgentTasks, s.sessionsByWorkspace[ws.id]),
       );
       const lastUsed = s.lastMessages[ws.id]?.created_at ?? ws.created_at;
       return `${ws.id}\t${state}\t${lastUsed}`;

@@ -3,6 +3,7 @@ import { terminalFocusGuard } from "../terminal/terminalTabActions";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
+import { sessionHasLiveAgents } from "../../utils/liveAgentTasks";
 import {
   fileBufferKey,
   isFileTabDirty,
@@ -82,9 +83,10 @@ const KIND_FOR_STATE: Record<AgentStatusState, SessionStatusKind["kind"]> = {
 // The same derivation as the sidebar row and dashboard card, so a stopped
 // or errored session reads "stopped" here too. No unread completion: that
 // is tracked per workspace, not per tab.
-function statusFor(session: ChatSession): SessionStatusKind {
+function statusFor(session: ChatSession, backgroundAgents: boolean): SessionStatusKind {
   const state = agentStatusState({
     agentStatus: session.agent_status,
+    backgroundAgents,
     needsAttention: session.needs_attention,
     attentionKind: session.attention_kind,
   });
@@ -677,6 +679,7 @@ interface TabProps extends TabShellBaseProps {
 }
 
 function SessionTab({ session, onRename, ...shell }: TabProps) {
+  const backgroundAgents = useAppStore((s) => sessionHasLiveAgents(s, session.id));
   const { t } = useTranslation("chat");
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(session.name);
@@ -750,7 +753,7 @@ function SessionTab({ session, onRename, ...shell }: TabProps) {
       }}
     >
       <span className={`${styles.icon} ${session.needs_attention ? styles.pulse : ""}`}>
-        <SessionStatusIcon status={statusFor(session)} size={12} />
+        <SessionStatusIcon status={statusFor(session, backgroundAgents)} size={12} />
       </span>
       <DangerousFlagBadge active={hasDangerousFlag(resolved)} />
 

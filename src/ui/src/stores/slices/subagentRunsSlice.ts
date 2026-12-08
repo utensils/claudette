@@ -2,6 +2,8 @@ import type { StateCreator } from "zustand";
 import { getSubagentRuns } from "../../services/tauri/subagentRuns";
 import { EMPTY_RUNS, subagentSessionKey, type SubagentRun } from "../../types/subagent";
 import type { AppState } from "../useAppStore";
+import { isLiveSubagentStatus } from "../../hooks/mergeSubagentTaskRuns";
+import { withAgentTaskLive } from "./liveAgentTasksSlice";
 
 export interface SubagentRunsSlice {
   subagentRuns: Record<string, SubagentRun[]>;
@@ -36,7 +38,13 @@ export const createSubagentRunsSlice: StateCreator<AppState, [], [], SubagentRun
     mergeSubagentRuns: (connectionId, runs) => set((state) => {
       const next = { ...state.subagentRuns };
       const changed = new Set<string>();
+      let liveAgentTasks = state.liveAgentTasks;
       for (const run of runs) {
+        // The host ends a run the CLI never reports on (Stop all, a lost
+        // process): it stops counting as live background work.
+        if (run.tool_use_id && !isLiveSubagentStatus(run.status)) {
+          liveAgentTasks = withAgentTaskLive(liveAgentTasks, run.session_id, run.tool_use_id, false);
+        }
         const key = subagentSessionKey(connectionId, run.session_id);
         const rows = next[key] ?? [];
         const index = rows.findIndex((other) => other.harness === run.harness && other.run_id === run.run_id);
@@ -48,7 +56,8 @@ export const createSubagentRunsSlice: StateCreator<AppState, [], [], SubagentRun
         if (index === -1) next[key].push(run);
         else next[key][index] = run;
       }
-      return changed.size ? { subagentRuns: next } : state;
+      if (!changed.size) return liveAgentTasks === state.liveAgentTasks ? state : { liveAgentTasks };
+      return { subagentRuns: next, liveAgentTasks };
     }),
     reloadSubagentRuns: async (connectionId, sessionId, invalidate = false) => {
       const key = subagentSessionKey(connectionId, sessionId);

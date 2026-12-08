@@ -73,6 +73,10 @@ async function mountHook(): Promise<void> {
 }
 
 async function fireStream(streamEvent: Record<string, unknown>): Promise<void> {
+  await fireAgentEvent({ Stream: streamEvent });
+}
+
+async function fireAgentEvent(event: Record<string, unknown>): Promise<void> {
   const handlers = registeredHandlers.get("agent-stream") ?? [];
   expect(handlers.length).toBeGreaterThan(0);
   await act(async () => {
@@ -81,7 +85,7 @@ async function fireStream(streamEvent: Record<string, unknown>): Promise<void> {
         payload: {
           workspace_id: WS_ID,
           chat_session_id: SESSION_ID,
-          event: { Stream: streamEvent },
+          event,
         },
       });
     }
@@ -113,6 +117,7 @@ beforeEach(() => {
     streamingThinking: {},
     promptStartTime: {},
     sessionsByWorkspace: {},
+    liveAgentTasks: {},
   });
 });
 
@@ -150,5 +155,44 @@ describe("useAgentStream — task_started", () => {
     });
 
     expect(statusOf()).toBe("completed");
+  });
+});
+
+describe("useAgentStream — live background agents", () => {
+  const live = () => useAppStore.getState().liveAgentTasks[SESSION_ID] ?? [];
+  const started = { type: "system", subtype: "task_started", task_id: "a1", tool_use_id: AGENT_ID };
+
+  it("counts a background agent from its start until its notification", async () => {
+    useAppStore.setState({ toolActivities: { [SESSION_ID]: [agentActivity()] } });
+    await mountHook();
+
+    await fireStream(started);
+    expect(live()).toEqual([AGENT_ID]);
+
+    await fireStream({ ...started, subtype: "task_notification", status: "completed" });
+    expect(live()).toEqual([]);
+  });
+
+  it("ignores a foreground agent, which ends with its turn", async () => {
+    useAppStore.setState({
+      toolActivities: {
+        [SESSION_ID]: [agentActivity({ inputJson: JSON.stringify({ description: "Scout" }) })],
+      },
+    });
+    await mountHook();
+
+    await fireStream(started);
+
+    expect(live()).toEqual([]);
+  });
+
+  it("forgets every background agent when the CLI process exits", async () => {
+    useAppStore.setState({ toolActivities: { [SESSION_ID]: [agentActivity()] } });
+    await mountHook();
+    await fireStream(started);
+
+    await fireAgentEvent({ ProcessExited: 0 });
+
+    expect(live()).toEqual([]);
   });
 });

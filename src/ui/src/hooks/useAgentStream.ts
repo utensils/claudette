@@ -5,6 +5,7 @@ import {
   findToolActivity,
   findToolActivityWhere,
 } from "../stores/findToolActivity";
+import { noteAgentTaskEvent } from "../utils/liveAgentTasks";
 import { collectInFlightWorkflows } from "../stores/inFlightWorkflows";
 import {
   FAILED_BACKGROUND_TASK_STATUS,
@@ -688,6 +689,7 @@ export function useAgentStream() {
         // (`completedTurns`) and the update has one place to land.
         reapInFlightWorkflows(sessionId, updateToolActivity);
         reapInFlightAgents(sessionId, updateToolActivity);
+        useAppStore.getState().clearLiveAgentTasks(sessionId);
         turnMessageCountRef.current[sessionId] = 0;
         turnFinalizedRef.current[sessionId] = false;
         turnCheckpointIdRef.current[sessionId] = undefined;
@@ -786,6 +788,13 @@ export function useAgentStream() {
                 updates.agentStatus = "running";
               }
               updateToolActivity(sessionId, streamEvent.tool_use_id, updates);
+              noteAgentTaskEvent(
+                useAppStore.getState(),
+                sessionId,
+                streamEvent.tool_use_id,
+                streamEvent.subtype,
+                updates.agentStatus,
+              );
               // A backgrounded Workflow usually finishes after the turn
               // that launched it has already been checkpointed, so its
               // final tree has nowhere to land — `save_turn_tool_activities`

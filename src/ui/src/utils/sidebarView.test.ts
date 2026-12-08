@@ -195,6 +195,23 @@ describe("agent state", () => {
     expect(agentBucketForWorkspace(workspace("x", { agent_status: "Stopped" }), "stopped")).toBe("failed");
   });
 
+  it("reads a workspace with background agents working as running", () => {
+    const key = sidebarActivityKey({
+      workspaces: [workspace("a"), workspace("b")],
+      sessionsByWorkspace: {
+        a: [{ id: "s-a", status: "Active", needs_attention: false, attention_kind: null }],
+        b: [{ id: "s-b", status: "Archived", needs_attention: false, attention_kind: null }],
+      },
+      unreadCompletions: new Set(["a"]),
+      lastMessages: {},
+      liveAgentTasks: { "s-a": ["toolu_1"], "s-b": ["toolu_2"] },
+    });
+    const parsed = parseSidebarActivityKey(key);
+    expect(parsed.states.get("a")).toBe("running");
+    // An archived session's agents are not this workspace's live work.
+    expect(parsed.states.get("b")).toBe("idle");
+  });
+
   it("round-trips through the primitive activity key", () => {
     const key = sidebarActivityKey({
       workspaces: [workspace("a", { agent_status: "Running" }), workspace("b")],

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { isAgentBusy } from "../../utils/agentStatus";
 import { agentStatusState } from "../../utils/agentStatusState";
+import { workspaceHasLiveAgents } from "../../utils/liveAgentTasks";
 import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
 import { formatElapsedCompact } from "../../utils/format";
 import { AgentStatus, Icon } from "../ui";
@@ -80,11 +81,14 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   const { t } = useTranslation("sidebar");
   const ws = useAppStore((s) => s.workspaces.find((w) => w.id === workspaceId));
   const agentStatus = ws?.agent_status;
+  // Background agents still working after the parent's turn ended.
+  const backgroundAgents = useAppStore((s) => workspaceHasLiveAgents(s, workspaceId));
   const badge = useAppStore((s) =>
     workspaceRowBadge(
       s.sessionsByWorkspace[workspaceId],
       s.unreadCompletions.has(workspaceId),
       agentStatus,
+      backgroundAgents,
     ),
   );
   const envPreparing = useAppStore((s) => {
@@ -207,9 +211,15 @@ export const WorkspaceRow = memo(function WorkspaceRow({
         if (ws.sleeping) return <WorkspaceSleepIcon />;
         // The PR is a neutral tag on the right, so the agent glyph owns
         // this slot whether or not there is a PR. Stopped and errored agents read as stopped; anything else at
-        // rest is idle.
-        const state = agentStatusState({ agentStatus: ws.agent_status });
-        const label = state === "stopped" ? t("status_stopped") : t("status_idle");
+        // rest is idle, unless background agents it launched are still
+        // working.
+        const state = agentStatusState({ agentStatus: ws.agent_status, backgroundAgents });
+        const label =
+          state === "running"
+            ? t("status_running")
+            : state === "stopped"
+              ? t("status_stopped")
+              : t("status_idle");
         return (
           <span className={rowStyles.glyph} title={label}>
             <AgentStatus state={state} label={label} />
