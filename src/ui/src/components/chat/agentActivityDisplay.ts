@@ -3,6 +3,22 @@ import { isTerminalBackgroundTaskStatus } from "../../types/backgroundTaskStatus
 import { nonEmptyStringField, parseToolInput } from "../../utils/toolInput";
 import type { TaskState } from "./TaskStateIcon";
 
+/** The tool result the CLI returns when it starts an agent in the
+ *  background, whether the call asked for it (`run_in_background`) or the
+ *  CLI chose to on its own. */
+const ASYNC_LAUNCH_PREFIX = "Async agent launched successfully";
+
+/** Whether an Agent call started its subagent in the background, so the
+ *  subagent outlives the turn and its tool result is only an
+ *  acknowledgement. */
+export function isBackgroundAgentLaunch(activity: ToolActivity): boolean {
+  if (parseToolInput(activity.inputJson)?.run_in_background === true) return true;
+  // The result can arrive as plain text or as JSON content blocks
+  // (`[{"type":"text","text":"Async agent launched…"}]`), so look at its
+  // opening rather than its first character.
+  return (activity.resultText ?? "").slice(0, 64).includes(ASYNC_LAUNCH_PREFIX);
+}
+
 /**
  * What the subagent returned. A background launch's tool result only
  * acknowledges the launch ("Async agent launched successfully…"), so for
@@ -10,8 +26,7 @@ import type { TaskState } from "./TaskStateIcon";
  */
 export function agentResultText(activity: ToolActivity): string {
   if (activity.agentResultText) return activity.agentResultText;
-  const input = parseToolInput(activity.inputJson);
-  if (input?.run_in_background === true) return "";
+  if (isBackgroundAgentLaunch(activity)) return "";
   return activity.resultText ?? "";
 }
 

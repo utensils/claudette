@@ -1,18 +1,17 @@
 import type { AppState, ToolActivity } from "../stores/useAppStore";
 import { findToolActivity } from "../stores/findToolActivity";
 import { isTerminalBackgroundTaskStatus } from "../types/backgroundTaskStatus";
-import { parseToolInput } from "./toolInput";
+import { isBackgroundAgentLaunch } from "../components/chat/agentActivityDisplay";
+import { hostEndedRun } from "../stores/slices/liveAgentTasksSlice";
 
-/** Whether an activity launched agent work that outlives its turn: an
- *  Agent call with `run_in_background`, or a Workflow (which always runs in
- *  the background). Foreground agents are left out: they end with their
- *  turn, and their final status may never arrive as a notification.
- *  Background Bash is left out too: a dev server can run for hours without
- *  anything being "busy". */
-function isBackgroundAgentWork(activity: ToolActivity): boolean {
-  if (activity.toolName === "Workflow") return true;
-  if (activity.toolName !== "Agent" && activity.toolName !== "Task") return false;
-  return parseToolInput(activity.inputJson)?.run_in_background === true;
+/** Tools whose task is agent work. Background Bash is left out on purpose:
+ *  a dev server can run for hours without anything being "busy". */
+const AGENT_TASK_TOOLS = new Set(["Agent", "Task", "Workflow"]);
+
+/** Whether an activity's agent work outlives its turn: a background Agent
+ *  launch, or a Workflow (which always runs in the background). */
+function outlivesTurn(activity: ToolActivity): boolean {
+  return activity.toolName === "Workflow" || isBackgroundAgentLaunch(activity);
 }
 
 /**
@@ -27,10 +26,36 @@ export function noteAgentTaskEvent(
   subtype: string,
   status: string | null | undefined,
 ): void {
+  // Every agent counts from its start: whether the CLI put it in the
+  // background is only known once the launch result arrives, and a
+  // foreground one overlaps a running turn anyway. The turn's end prunes
+  // those (`pruneForegroundAgentTasks`).
   const activity = findToolActivity(state, sessionId, toolUseId);
-  if (!activity || !isBackgroundAgentWork(activity)) return;
-  const live = subtype !== "task_notification" && !isTerminalBackgroundTaskStatus(status);
+  if (!activity || !AGENT_TASK_TOOLS.has(activity.toolName)) return;
+  const live =
+    subtype !== "task_notification" &&
+    !isTerminalBackgroundTaskStatus(status) &&
+    // A progress tick can trail a stop the host already recorded.
+    !hostEndedTask(state, sessionId, toolUseId);
   state.setAgentTaskLive(sessionId, toolUseId, live);
+}
+
+function hostEndedTask(state: AppState, sessionId: string, toolUseId: string): boolean {
+  return Object.values(state.subagentRuns).some((runs) =>
+    runs.some(
+      (run) => run.session_id === sessionId && run.tool_use_id === toolUseId && hostEndedRun(run.status),
+    ),
+  );
+}
+
+/** At the end of the parent's turn, drop the agents that ran in the
+ *  foreground: they finished with the turn, and their final status may
+ *  never arrive as a notification. */
+export function pruneForegroundAgentTasks(state: AppState, sessionId: string): void {
+  for (const toolUseId of state.liveAgentTasks[sessionId] ?? []) {
+    const activity = findToolActivity(state, sessionId, toolUseId);
+    if (!activity || !outlivesTurn(activity)) state.setAgentTaskLive(sessionId, toolUseId, false);
+  }
 }
 
 /** Whether a chat session has background agents still working. */

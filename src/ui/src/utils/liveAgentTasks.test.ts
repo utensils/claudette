@@ -1,9 +1,14 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const getSubagentRuns = vi.hoisted(() => vi.fn());
+vi.mock("../services/tauri/subagentRuns", () => ({ getSubagentRuns }));
+
 import { useAppStore, type ToolActivity } from "../stores/useAppStore";
 import type { SubagentRun } from "../types/subagent";
 import { workspaceRowBadge } from "../components/sidebar/workspaceRowState";
 import {
   noteAgentTaskEvent,
+  pruneForegroundAgentTasks,
   sessionHasLiveAgents,
   sessionsHaveLiveAgents,
 } from "./liveAgentTasks";
@@ -72,19 +77,36 @@ describe("noteAgentTaskEvent", () => {
     expect(live()).toBe(true);
   });
 
-  it("ignores foreground agents, background Bash and unknown tool calls", () => {
+  it("ignores background Bash and unknown tool calls", () => {
     useAppStore.setState({
       toolActivities: {
-        [SID]: [
-          activity("Agent", { description: "fg" }, "toolu_fg"),
-          activity("Bash", { command: "bun dev", run_in_background: true }, "toolu_bash"),
-        ],
+        [SID]: [activity("Bash", { command: "bun dev", run_in_background: true }, "toolu_bash")],
       },
     });
-    note("task_started", undefined, "toolu_fg");
     note("task_started", undefined, "toolu_bash");
     note("task_started", undefined, "toolu_missing");
     expect(live()).toBe(false);
+  });
+});
+
+describe("pruneForegroundAgentTasks", () => {
+  it("drops agents that ran in the foreground when the turn ends", () => {
+    const fg = { ...activity("Agent", { description: "fg" }, "toolu_fg"), resultText: "Found 3 call sites." };
+    const asked = activity("Agent", { run_in_background: true }, "toolu_asked");
+    // The CLI can background an agent on its own: no `run_in_background`,
+    // only the launch acknowledgement says so.
+    const auto = {
+      ...activity("Agent", { description: "auto" }, "toolu_auto"),
+      resultText: "Async agent launched successfully. (internal metadata)",
+    };
+    const workflow = activity("Workflow", {}, "toolu_wf");
+    useAppStore.setState({ toolActivities: { [SID]: [fg, asked, auto, workflow] } });
+    for (const id of ["toolu_fg", "toolu_asked", "toolu_auto", "toolu_wf"]) note("task_started", undefined, id);
+    expect(useAppStore.getState().liveAgentTasks[SID]).toHaveLength(4);
+
+    pruneForegroundAgentTasks(useAppStore.getState(), SID);
+
+    expect(useAppStore.getState().liveAgentTasks[SID]).toEqual(["toolu_asked", "toolu_auto", "toolu_wf"]);
   });
 });
 
@@ -101,9 +123,27 @@ describe("host run updates", () => {
     },
   );
 
-  it.each(["running", "needs_approval"])("leave a %s run live", (status) => {
+  it("end a task the host ended while its update was missed (snapshot reload)", async () => {
+    getSubagentRuns.mockResolvedValueOnce([run("disconnected")]);
+    await useAppStore.getState().reloadSubagentRuns(null, SID);
+    expect(live()).toBe(false);
+  });
+
+  it.each(["running", "needs_approval", "queued", "unknown", ""])("leave a %s run live", (status) => {
     useAppStore.getState().mergeSubagentRuns(null, [run(status)]);
     expect(live()).toBe(true);
+  });
+});
+
+describe("a progress tick after the host ended the run", () => {
+  it("does not bring the task back", () => {
+    useAppStore.setState({
+      toolActivities: { [SID]: [activity("Agent", { run_in_background: true })] },
+      liveAgentTasks: { [SID]: ["toolu_1"] },
+    });
+    useAppStore.getState().mergeSubagentRuns(null, [run("stopped")]);
+    note("task_progress");
+    expect(live()).toBe(false);
   });
 });
 

@@ -5,7 +5,7 @@ import {
   findToolActivity,
   findToolActivityWhere,
 } from "../stores/findToolActivity";
-import { noteAgentTaskEvent } from "../utils/liveAgentTasks";
+import { noteAgentTaskEvent, pruneForegroundAgentTasks } from "../utils/liveAgentTasks";
 import { collectInFlightWorkflows } from "../stores/inFlightWorkflows";
 import {
   FAILED_BACKGROUND_TASK_STATUS,
@@ -1217,6 +1217,7 @@ export function useAgentStream() {
             turnFinalizedRef.current[sessionId] = true;
             turnSawUsageRef.current[sessionId] = false;
             updateChatSession(sessionId, { agent_status: "Idle" });
+            pruneForegroundAgentTasks(useAppStore.getState(), sessionId);
             syncWorkspaceTurnStatus(wsId);
             clearPromptStartTimeIfWorkspaceIdle(wsId);
             useAppStore.getState().markWorkspaceAsUnread(wsId);

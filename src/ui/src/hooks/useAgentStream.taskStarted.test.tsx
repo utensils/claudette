@@ -173,19 +173,6 @@ describe("useAgentStream — live background agents", () => {
     expect(live()).toEqual([]);
   });
 
-  it("ignores a foreground agent, which ends with its turn", async () => {
-    useAppStore.setState({
-      toolActivities: {
-        [SESSION_ID]: [agentActivity({ inputJson: JSON.stringify({ description: "Scout" }) })],
-      },
-    });
-    await mountHook();
-
-    await fireStream(started);
-
-    expect(live()).toEqual([]);
-  });
-
   it("forgets every background agent when the CLI process exits", async () => {
     useAppStore.setState({ toolActivities: { [SESSION_ID]: [agentActivity()] } });
     await mountHook();

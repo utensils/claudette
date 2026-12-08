@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ToolActivity } from "../../stores/useAppStore";
 import {
   agentResultText,
+  isBackgroundAgentLaunch,
   agentSubagentType,
   agentTaskState,
   withHostAgentStatus,
@@ -62,6 +63,17 @@ describe("a background launch's acknowledgement", () => {
     expect(agentTaskState(launched(), true)).toBe("progress");
     expect(agentTaskState(launched(), false)).toBe("queued");
     expect(agentTaskState(launched({ agentStatus: "completed" }))).toBe("done");
+  });
+
+  it("is recognised when the CLI backgrounded the agent on its own", () => {
+    const auto = agent({
+      inputJson: JSON.stringify({ description: "Walk" }),
+      resultText: '[{"type":"text","text":"Async agent launched successfully. (internal metadata)"}]',
+    });
+    expect(isBackgroundAgentLaunch(auto)).toBe(true);
+    expect(agentResultText(auto)).toBe("");
+    expect(isBackgroundAgentLaunch(agent({ resultText: "Async agent launched successfully." }))).toBe(true);
+    expect(isBackgroundAgentLaunch(agent({ resultText: "ok" }))).toBe(false);
   });
 
   it("still counts a foreground agent's tool result", () => {
