@@ -95,10 +95,17 @@ impl EndReason {
     }
 
     /// Whether a turn's `result` event reports a limit. Only a failed turn
-    /// (`subtype != "success"`) qualifies: a successful answer that happens
-    /// to mention "rate limit" must never end the session.
-    pub fn for_turn_result(subtype: &str, result: Option<&str>) -> Option<Self> {
-        if subtype == "success" {
+    /// qualifies: `subtype != "success"` (Codex, ACP) or `is_error: true`
+    /// (Claude Code, which reports usage- and context-limit failures as
+    /// `subtype: "success"`). A successful answer that happens to mention
+    /// "rate limit" must never end the session.
+    pub fn for_turn_result(
+        subtype: &str,
+        is_error: Option<bool>,
+        result: Option<&str>,
+    ) -> Option<Self> {
+        let failed = subtype != "success" || is_error == Some(true);
+        if !failed {
             return None;
         }
         let lower = result?.to_ascii_lowercase();
@@ -178,21 +185,101 @@ mod tests {
             "Usage limit reached",
         ] {
             assert_eq!(
-                EndReason::for_turn_result("error", Some(text)),
+                EndReason::for_turn_result("error", None, Some(text)),
                 Some(EndReason::Limit),
                 "{text}"
             );
         }
         // A generic failure is not a limit: it ends on the exit path instead.
         assert_eq!(
-            EndReason::for_turn_result("error", Some("Codex refused the prompt.")),
+            EndReason::for_turn_result("error", None, Some("Codex refused the prompt.")),
             None
         );
-        assert_eq!(EndReason::for_turn_result("error", None), None);
-        // A successful answer mentioning limits never ends the session.
+        assert_eq!(EndReason::for_turn_result("error", None, None), None);
+        // A successful answer mentioning limits never ends the session,
+        // whether or not the harness sends `is_error`.
+        for is_error in [None, Some(false)] {
+            assert_eq!(
+                EndReason::for_turn_result(
+                    "success",
+                    is_error,
+                    Some("I added rate limit handling; the prompt is too long to inline.")
+                ),
+                None
+            );
+        }
+    }
+
+    /// Classify a raw Claude Code stream-json `result` line exactly as the
+    /// stream loop does: parse it into `StreamEvent`, then hand its fields
+    /// to `for_turn_result`.
+    fn classify_claude_result(line: &str) -> Option<EndReason> {
+        match serde_json::from_str::<crate::agent::StreamEvent>(line).unwrap() {
+            crate::agent::StreamEvent::Result {
+                subtype,
+                is_error,
+                result,
+                ..
+            } => EndReason::for_turn_result(&subtype, is_error, result.as_deref()),
+            other => panic!("not a result event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn claude_limit_results_reported_as_success_with_is_error_are_limits() {
+        for line in [
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"Prompt is too long","duration_ms":812,"total_cost_usd":0}"#,
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|1765213200"}"#,
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit \u00b7 resets 3pm (Europe/London)"}"#,
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"}"#,
+        ] {
+            assert_eq!(
+                classify_claude_result(line),
+                Some(EndReason::Limit),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn claude_successful_and_non_limit_error_results_are_not_limits() {
+        // A real answer, flagged not-an-error, that mentions limits.
         assert_eq!(
-            EndReason::for_turn_result("success", Some("I added rate limit handling.")),
+            classify_claude_result(
+                r#"{"type":"result","subtype":"success","is_error":false,"result":"Added a usage limit check; the context window is fine."}"#
+            ),
             None
+        );
+        // Older CLIs omit is_error on success.
+        assert_eq!(
+            classify_claude_result(
+                r#"{"type":"result","subtype":"success","result":"Hit your limit of three retries."}"#
+            ),
+            None
+        );
+        // A failed turn that is not a limit.
+        assert_eq!(
+            classify_claude_result(
+                r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Tool crashed"}"#
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn result_is_error_round_trips_and_is_omitted_when_absent() {
+        let parsed: crate::agent::StreamEvent = serde_json::from_str(
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"Prompt is too long"}"#,
+        )
+        .unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap()["is_error"], true);
+        let parsed: crate::agent::StreamEvent =
+            serde_json::from_str(r#"{"type":"result","subtype":"success"}"#).unwrap();
+        assert!(
+            serde_json::to_value(&parsed)
+                .unwrap()
+                .get("is_error")
+                .is_none()
         );
     }
 }

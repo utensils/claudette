@@ -13,7 +13,7 @@ use super::now_iso;
 
 /// What `take_stop_snapshot` hands back: permissions to deny, optional harness
 /// interrupt handle, pid fallback, and the session id to mark ended in the DB.
-type StopSnapshot = (
+pub(super) type StopSnapshot = (
     Option<(Arc<AgentSession>, Vec<PendingPermission>)>,
     Option<Arc<AgentSession>>,
     Option<u32>,
@@ -33,7 +33,7 @@ type StopSnapshot = (
 /// continuation contract. For Claude Code specifically, the next
 /// `send_chat_message` can resume via `--resume` if the stopped process had to
 /// be respawned.
-fn take_stop_snapshot(session: &mut AgentSessionState) -> StopSnapshot {
+pub(super) fn take_stop_snapshot(session: &mut AgentSessionState) -> StopSnapshot {
     let drained = drain_pending_permissions(session);
     let ended_sid = Some(session.session_id.clone());
     let pid = session.active_pid.take();

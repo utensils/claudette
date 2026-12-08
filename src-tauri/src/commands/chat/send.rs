@@ -2739,38 +2739,23 @@ pub async fn send_chat_message(
                 if let Some(canonical_sid) = session_id.as_deref().map(str::trim)
                     && !canonical_sid.is_empty()
                 {
+                    // Under the agents lock, so a Stop that claims this turn
+                    // cannot interleave with the row reopen.
                     let app_state = app.state::<AppState>();
-                    let turn_count = {
-                        let mut agents = app_state.agents.write().await;
-                        if let Some(session) = agents.get_mut(&chat_session_id_for_stream) {
-                            if session
-                                .persistent_session
-                                .as_ref()
-                                .is_some_and(|ps| ps.pid() == spawned_pid)
-                                || session.active_pid == Some(spawned_pid)
-                            {
-                                if session.session_id != canonical_sid {
-                                    session.session_id = canonical_sid.to_string();
-                                }
-                                session.turn_count
-                            } else {
-                                0
-                            }
-                        } else {
-                            0
-                        }
-                    };
-                    if turn_count > 0
-                        && let Ok(db) = Database::open(&db_path)
-                    {
-                        let _ = db.save_chat_session_state(
-                            &chat_session_id_for_stream,
+                    let mut agents = app_state.agents.write().await;
+                    if let Some(session) = agents.get_mut(&chat_session_id_for_stream) {
+                        let db = Database::open(&db_path).ok();
+                        super::session_end::reconcile_init_session(
+                            session,
+                            spawned_pid,
                             canonical_sid,
-                            turn_count,
+                            super::session_end::InitIds {
+                                chat_session_id: &chat_session_id_for_stream,
+                                workspace_id: &ws_id,
+                                repository_id: &repo_id_for_mcp,
+                            },
+                            db.as_ref(),
                         );
-                        let _ = db.insert_agent_session(canonical_sid, &ws_id, &repo_id_for_mcp);
-                        let _ = db.reopen_agent_session(canonical_sid);
-                        let _ = db.update_agent_session_turn(canonical_sid, turn_count);
                     }
                 }
             }
@@ -3223,7 +3208,10 @@ pub async fn send_chat_message(
             // so the workspace shows as idle. The persistent process stays alive
             // for the next turn — only active_pid is cleared, not persistent_session.
             if let AgentEvent::Stream(StreamEvent::Result {
-                subtype, result, ..
+                subtype,
+                is_error,
+                result,
+                ..
             }) = &event
             {
                 let app_state = app.state::<AppState>();
@@ -3231,15 +3219,15 @@ pub async fn send_chat_message(
                     let mut agents = app_state.agents.write().await;
                     // A turn that failed on a usage/context limit ends the
                     // session (as Stop does; the next dispatch reopens it).
-                    // Only while this process still owns the turn.
-                    if let Some(reason) =
-                        claudette::model::EndReason::for_turn_result(subtype, result.as_deref())
-                        && let Some(session) = agents.get(&chat_session_id_for_stream)
-                        && session.active_pid == Some(spawned_pid)
-                        && !session.session_id.is_empty()
-                        && let Ok(db) = Database::open(&db_path)
-                    {
-                        let _ = db.end_agent_session(&session.session_id, reason);
+                    if let Ok(db) = Database::open(&db_path) {
+                        super::session_end::end_session_on_limit_result(
+                            agents.get(&chat_session_id_for_stream),
+                            spawned_pid,
+                            subtype,
+                            *is_error,
+                            result.as_deref(),
+                            &db,
+                        );
                     }
                     if let Some(session) = agents.get_mut(&chat_session_id_for_stream)
                         && session.active_pid == Some(spawned_pid)

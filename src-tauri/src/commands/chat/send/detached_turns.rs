@@ -190,6 +190,15 @@ pub(crate) fn watch(
                 }
                 DetachedTurnSignal::Event(event) => {
                     if let Some(recorder) = recorder.as_mut() {
+                        // A limit result or the process exiting mid-turn ends
+                        // the session; no `send.rs` loop is there to see it.
+                        crate::commands::chat::session_end::record_turn_event(
+                            &app,
+                            &chat_session_id,
+                            pid,
+                            &event,
+                        )
+                        .await;
                         recorder.record(event).await;
                     }
                 }

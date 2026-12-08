@@ -14,6 +14,9 @@ use crate::model::{EndReason, Workspace, WorkspaceStatus};
 
 use super::{Database, PostDeleteHousekeeping, retry_on_busy};
 
+/// `(ended_at, completed_ok, end_reason)` of one `agent_sessions` row.
+pub type AgentSessionEnd = (Option<String>, bool, Option<String>);
+
 pub const WORKSPACE_ORDER_MODE_PREFIX: &str = "workspace_order_mode:";
 
 impl Database {
@@ -364,6 +367,22 @@ impl Database {
             ],
         )?;
         Ok(())
+    }
+
+    /// A session row's end state: `(ended_at, completed_ok, end_reason)`, or
+    /// `None` when the row does not exist. `end_reason` is the stored text
+    /// (see [`EndReason::parse`]); NULL for open rows and pre-release rows.
+    pub fn get_agent_session_end(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<AgentSessionEnd>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT ended_at, completed_ok, end_reason FROM agent_sessions WHERE id = ?1",
+                params![session_id],
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get(2)?)),
+            )
+            .optional()
     }
 
     /// Re-open a previously ended session so that `update_agent_session_turn`
@@ -1242,13 +1261,8 @@ mod tests {
 
     /// `(ended_at, completed_ok, end_reason)` for one `agent_sessions` row.
     fn session_end_state(db: &Database, id: &str) -> (Option<String>, i64, Option<String>) {
-        db.conn
-            .query_row(
-                "SELECT ended_at, completed_ok, end_reason FROM agent_sessions WHERE id = ?1",
-                params![id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .unwrap()
+        let (ended_at, ok, reason) = db.get_agent_session_end(id).unwrap().unwrap();
+        (ended_at, i64::from(ok), reason)
     }
 
     #[test]
