@@ -15,6 +15,7 @@ import { TitleBarSidebarToggle } from "../shared/PanelToggles";
 import { FuzzyFinder } from "../fuzzy-finder/FuzzyFinder";
 import { CommandPalette } from "../command-palette/CommandPalette";
 import { Dashboard } from "./Dashboard";
+import { PortfolioPage } from "../factory/portfolio/PortfolioPage";
 import { ModalRouter } from "../modals/ModalRouter";
 import { SettingsPage } from "../settings/SettingsPage";
 import { SchedulerPage } from "../scheduler/SchedulerPage";
@@ -49,6 +50,7 @@ export function AppLayout() {
   );
   const settingsOpen = useAppStore((s) => s.settingsOpen);
   const schedulerOpen = useAppStore((s) => s.schedulerOpen);
+  const factoryPortfolioRepoId = useAppStore((s) => s.factoryPortfolioRepoId);
   const fuzzyFinderOpen = useAppStore((s) => s.fuzzyFinderOpen);
   const commandPaletteOpen = useAppStore((s) => s.commandPaletteOpen);
 
@@ -180,6 +182,8 @@ export function AppLayout() {
                     </FactoryWorkspaceFrame>
                   </div>
                 </>
+              ) : factoryPortfolioRepoId ? (
+                <PortfolioPage repositoryId={factoryPortfolioRepoId} />
               ) : (
                 <Dashboard />
               )}

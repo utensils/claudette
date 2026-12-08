@@ -1,4 +1,4 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useMemo, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
@@ -56,6 +56,7 @@ export const FactoryGroup = memo(function FactoryGroup({
   const toggleFactoryExpanded = useAppStore((s) => s.toggleFactoryExpanded);
   const expandFactory = useAppStore((s) => s.expandFactory);
   const selectWorkspace = useAppStore((s) => s.selectWorkspace);
+  const openFactoryPortfolio = useAppStore((s) => s.openFactoryPortfolio);
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
   const runs = useAppStore((s) => s.runsByFactory[factory.id]);
   const agentBackends = useAppStore((s) => s.agentBackends);
@@ -154,13 +155,25 @@ export const FactoryGroup = memo(function FactoryGroup({
     </>
   );
 
+  // A click on the header (not on its chevron or pills, which are buttons)
+  // opens this project's all-factories page instead of selecting the lead
+  // workspace. The lead stays reachable from a row of that page, from the
+  // attention pill, and from the sidebar's other routes to a workspace.
+  const onHeaderClickCapture = (e: MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    e.stopPropagation();
+    openFactoryPortfolio(factory.repository_id);
+  };
+
   return (
     <div className={styles.factoryGroup}>
-      {renderRow(lead, {
-        dragEnabled,
-        jumpNumber: jumpNumberFor?.(lead.id),
-        lead: { name: factory.name, chevron, pills },
-      })}
+      <div onClickCapture={onHeaderClickCapture} data-factory-header="">
+        {renderRow(lead, {
+          dragEnabled,
+          jumpNumber: jumpNumberFor?.(lead.id),
+          lead: { name: factory.name, chevron, pills },
+        })}
+      </div>
       {expanded && (
         <div role="group" aria-label={t("factory_workers_aria", { name: factory.name })}>
           {children.map((child) =>
