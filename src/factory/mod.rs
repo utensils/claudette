@@ -60,6 +60,7 @@ pub mod leases;
 pub mod membership;
 pub mod orchestration;
 pub(crate) mod outcome;
+pub mod overview;
 pub mod owner_review;
 pub mod proposal;
 pub mod recipe;

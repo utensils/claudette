@@ -5,6 +5,8 @@ import type {
   Factory,
   FactoryEvent,
   FactoryInsights,
+  FactoriesPortfolio,
+  FactoryOverview,
   FactoryMembership,
   FactoryOverviewRow,
   FactoryProposal,
@@ -22,6 +24,7 @@ import type {
   SpawnedRun,
   StoppedRun,
   TaskPatch,
+  TaskStory,
 } from "../../types/factory";
 import type {
   DescribeCatalog,
@@ -318,4 +321,23 @@ export function dismissFactoryProposal(id: string): Promise<FactoryProposal> {
 /** Lets the chat propose again; returns how many dismissals it cleared. */
 export function clearFactoryProposalRefusal(chatSessionId: string): Promise<number> {
   return invoke("clear_factory_proposal_refusal", { chatSessionId });
+}
+
+// ---------------------------------------------------------------------------
+// Overview, task story and portfolio (T26). Reject with `{ code, message }`.
+// `since` (RFC 3339, the local midnight) starts "today"; omitted, the app
+// uses its own local midnight.
+// ---------------------------------------------------------------------------
+
+export function getFactoryOverview(factoryId: string, since?: string): Promise<FactoryOverview> {
+  return invoke("get_factory_overview", { factoryId, since: since ?? null });
+}
+
+export function getFactoryTaskStory(taskId: string): Promise<TaskStory> {
+  return invoke("get_factory_task_story", { taskId });
+}
+
+/** Every active or paused factory's row and the inbox line across them. */
+export function getFactoriesPortfolio(since?: string): Promise<FactoriesPortfolio> {
+  return invoke("get_factories_portfolio", { since: since ?? null });
 }

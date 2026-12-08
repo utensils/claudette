@@ -94,6 +94,10 @@ fn factory_level_commands() {
         shape(&["overview", "--since", "2026-11-27T00:00:00+01:00"]).1,
         json!({ "since": "2026-11-27T00:00:00+01:00" })
     );
+    assert_eq!(
+        shape(&["overview", "--text"]),
+        ("factory_overview", json!({}), None, Render::Overview)
+    );
 }
 
 #[test]
@@ -875,6 +879,193 @@ fn show_says_why_a_task_is_stalled_and_what_to_do() {
     // `--json` passes the new fields through unchanged.
     let json_out: Value = serde_json::from_str(&render(Render::Show, &snap, true)).unwrap();
     assert_eq!(json_out, snap);
+}
+
+#[test]
+fn show_adds_a_health_line_and_keeps_every_old_line_in_order() {
+    let mut snap = snapshot();
+    snap["health"] = json!({ "kind": "waiting_on_you",
+        "detail": { "count": 3, "oldest_seconds": 7800, "blocks_tasks": 2 } });
+    let out = render(Render::Show, &snap, false);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[2],
+        "Health: waiting on you: 3 things, the oldest for 2h 10m, holding up 2 tasks"
+    );
+    // Without the new line the output is exactly the old one.
+    let old = render(Render::Show, &snapshot(), false);
+    let without: String = out
+        .lines()
+        .filter(|l| !l.starts_with("Health: "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_eq!(without, old);
+    // `--json` carries the health.
+    let json_out: Value = serde_json::from_str(&render(Render::Show, &snap, true)).unwrap();
+    assert_eq!(json_out["health"]["kind"], "waiting_on_you");
+}
+
+#[test]
+fn every_health_kind_reads_as_a_sentence() {
+    let line = |health: Value| {
+        let mut snap = snapshot();
+        snap["health"] = health;
+        render(Render::Show, &snap, false)
+            .lines()
+            .find_map(|l| l.strip_prefix("Health: ").map(str::to_string))
+    };
+    for (health, want) in [
+        (
+            json!({ "kind": "budget", "detail": { "spent_usd": 12.0, "budget_usd": 10.0, "held": true } }),
+            "budget reached: $12.00 of $10.00; the lead's wakes are held",
+        ),
+        (
+            json!({ "kind": "stalled", "detail": { "count": 1, "longest_seconds": 2400, "cause": "run_silent" } }),
+            "stalled: 1 thing stuck, no output for 40m",
+        ),
+        (
+            json!({ "kind": "stalled", "detail": { "count": 2, "longest_seconds": 60, "cause": "no_run", "lead": true } }),
+            "stalled: 2 things stuck, no run for 1m; the lead is silent",
+        ),
+        (
+            json!({ "kind": "capacity", "detail": { "queued": 1 } }),
+            "every worker is busy; 1 task waiting for a slot",
+        ),
+        (
+            json!({ "kind": "paused", "detail": { "seconds": 172800 } }),
+            "paused for 48h 0m",
+        ),
+        (
+            json!({ "kind": "paused", "detail": { "by_owner": true } }),
+            "paused by you",
+        ),
+        (
+            json!({ "kind": "never_started" }),
+            "not started yet (a draft)",
+        ),
+        (json!({ "kind": "done", "detail": {} }), "done"),
+        (
+            json!({ "kind": "on_track", "detail": { "eta_seconds": 5400 } }),
+            "on track, about 1h 30m to go",
+        ),
+        (json!({ "kind": "on_track" }), "on track"),
+        (json!({ "kind": "something_new" }), "something new"),
+    ] {
+        assert_eq!(line(health.clone()).as_deref(), Some(want), "{health}");
+    }
+    // Not a health value: no line.
+    assert_eq!(line(json!("on_track")), None);
+}
+
+/// An app that answers `factory_get_overview` (or refuses it like an older
+/// app) and records every call.
+struct OverviewApp {
+    knows_overview: bool,
+    /// Answer with this error instead (an app that knows the method).
+    fails_with: Option<&'static str>,
+    calls: std::sync::Mutex<Vec<(String, Value)>>,
+}
+
+impl AppCall for OverviewApp {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, Box<dyn Error>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((method.to_string(), params.clone()));
+        if !self.knows_overview {
+            return Err(server(&format!("Unknown method: {method}"), None));
+        }
+        if let Some(message) = self.fails_with {
+            return Err(server(message, None));
+        }
+        Ok(
+            json!({ "factory_id": params["factory_id"], "health": { "kind": "on_track", "detail": {} } }),
+        )
+    }
+}
+
+#[tokio::test]
+async fn show_asks_for_the_health_and_an_older_app_prints_as_before() {
+    let new = OverviewApp {
+        knows_overview: true,
+        fails_with: None,
+        calls: Default::default(),
+    };
+    let snap = with_health(&new, snapshot(), Some("agent-s"))
+        .await
+        .unwrap();
+    assert_eq!(snap["health"]["kind"], "on_track");
+    let (method, params) = new.calls.lock().unwrap()[0].clone();
+    assert_eq!(method, "factory_get_overview");
+    assert_eq!(params["factory_id"], "f1");
+    assert_eq!(params["caller_session_id"], "agent-s");
+
+    let old = OverviewApp {
+        knows_overview: false,
+        fails_with: None,
+        calls: Default::default(),
+    };
+    let snap = with_health(&old, snapshot(), None).await.unwrap();
+    assert_eq!(snap, snapshot(), "unchanged");
+    assert_eq!(
+        render(Render::Show, &snap, false),
+        render(Render::Show, &snapshot(), false)
+    );
+}
+
+#[tokio::test]
+async fn show_fails_on_an_overview_error_other_than_an_unknown_method() {
+    for message in ["factory not found: f1", "Unknown method: factory_status"] {
+        let app = OverviewApp {
+            knows_overview: true,
+            fails_with: Some(message),
+            calls: Default::default(),
+        };
+        let err = with_health(&app, snapshot(), None).await.unwrap_err();
+        assert_eq!(err.to_string(), message, "surfaced as any call's error");
+    }
+}
+
+fn overview_rows() -> Value {
+    json!([
+        { "name": "Login", "status": "active", "needs_you": 2,
+          "health": { "kind": "waiting_on_you",
+                      "detail": { "count": 2, "oldest_seconds": 600 } } },
+        { "name": "Docs", "status": "paused", "needs_you": 0,
+          "health": { "kind": "paused", "detail": { "seconds": 7200 } } },
+        { "name": "Draft", "status": "paused", "needs_you": 0,
+          "health": { "kind": "never_started", "detail": {} } },
+        // A row from an app without health.
+        { "name": "Old", "status": "active" }
+    ])
+}
+
+#[test]
+fn overview_text_is_one_sentence_per_factory_and_the_inbox_total() {
+    assert_eq!(
+        render(Render::Overview, &overview_rows(), false),
+        "Login (active): waiting on you: 2 things, the oldest for 10m · 2 need you\n\
+         Docs (paused): paused for 2h 0m · 0 need you\n\
+         Draft (paused): not started yet (a draft) · 0 need you\n\
+         Old (active) · 0 need you\n\
+         2 things waiting on you across every factory\n"
+    );
+    assert_eq!(
+        render(Render::Overview, &json!([]), false),
+        "no active or paused factories\n"
+    );
+}
+
+#[test]
+fn json_wins_over_text_for_the_overview() {
+    let req = req(&["overview", "--text"]);
+    assert_eq!(
+        render(req.render, &overview_rows(), true),
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&overview_rows()).unwrap()
+        )
+    );
 }
 
 #[test]

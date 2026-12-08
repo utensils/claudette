@@ -28,7 +28,35 @@ pub(super) fn render(kind: Render, value: &Value, json: bool) -> String {
         Render::Runs => runs(value),
         Render::Events => events(value),
         Render::OwnerActions => owner_actions(value),
+        Render::Overview => overview(value),
     }
+}
+
+/// `factory overview --text`: one sentence per factory row, then the
+/// inbox total. A row from an app without health prints its name and
+/// status only.
+fn overview(value: &Value) -> String {
+    let rows = items(value);
+    if rows.is_empty() {
+        return "no active or paused factories\n".into();
+    }
+    let mut out = String::new();
+    let mut total = 0;
+    for row in rows {
+        let needs = row.get("needs_you").and_then(Value::as_u64).unwrap_or(0);
+        total += needs;
+        let _ = write!(out, "{} ({})", s(row, "name"), s(row, "status"));
+        if let Some(line) = row.get("health").and_then(health_line) {
+            let _ = write!(out, ": {line}");
+        }
+        let _ = writeln!(out, " · {needs} need you");
+    }
+    let _ = writeln!(
+        out,
+        "{} waiting on you across every factory",
+        plural(total, "thing", "things")
+    );
+    out
 }
 
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -147,6 +175,9 @@ fn status(snap: &Value) -> String {
         spent,
         budget.map_or(String::new(), |b| format!(" of {}", money(Some(b)))),
     );
+    if let Some(line) = snap.get("health").and_then(health_line) {
+        let _ = writeln!(out, "Health: {line}");
+    }
     let _ = writeln!(out, "Lead workspace: {}", s(snap, "lead_workspace_id"));
     if let Some(why) = snap.get("lead_stall").and_then(stall_line) {
         let _ = writeln!(out, "Lead: {why}");
@@ -212,6 +243,81 @@ fn status(snap: &Value) -> String {
         out.push_str(&event_lines(snap.get("recent_decisions"), "D"));
     }
     out
+}
+
+fn plural(n: u64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// A `FactoryHealth` as one sentence. `None` for a value that is not one.
+fn health_line(health: &Value) -> Option<String> {
+    let kind = health.get("kind")?.as_str()?;
+    let d = health.get("detail").unwrap_or(&Value::Null);
+    let n = |key: &str| d.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let secs = |key: &str| d.get(key).and_then(Value::as_i64);
+    Some(match kind {
+        "waiting_on_you" => {
+            let mut line = format!("waiting on you: {}", plural(n("count"), "thing", "things"));
+            if let Some(oldest) = secs("oldest_seconds") {
+                let _ = write!(line, ", the oldest for {}", age(oldest));
+            }
+            if n("blocks_tasks") > 0 {
+                let _ = write!(
+                    line,
+                    ", holding up {}",
+                    plural(n("blocks_tasks"), "task", "tasks")
+                );
+            }
+            line
+        }
+        "budget" => {
+            let mut line = format!(
+                "budget reached: {} of {}",
+                money(d.get("spent_usd").and_then(Value::as_f64)),
+                money(d.get("budget_usd").and_then(Value::as_f64))
+            );
+            if d.get("held").and_then(Value::as_bool) == Some(true) {
+                line.push_str("; the lead's wakes are held");
+            }
+            line
+        }
+        "stalled" => {
+            let mut line = format!("stalled: {} stuck", plural(n("count"), "thing", "things"));
+            if let Some(longest) = secs("longest_seconds") {
+                let why = match d.get("cause").and_then(Value::as_str) {
+                    Some("run_silent") => "no output",
+                    _ => "no run",
+                };
+                let _ = write!(line, ", {why} for {}", age(longest));
+            }
+            if d.get("lead").and_then(Value::as_bool) == Some(true) {
+                line.push_str("; the lead is silent");
+            }
+            line
+        }
+        "capacity" => format!(
+            "every worker is busy; {} waiting for a slot",
+            plural(n("queued"), "task", "tasks")
+        ),
+        "paused" => {
+            let who = if d.get("by_owner").and_then(Value::as_bool) == Some(true) {
+                "paused by you"
+            } else {
+                "paused"
+            };
+            match secs("seconds") {
+                Some(s) => format!("{who} for {}", age(s)),
+                None => who.to_string(),
+            }
+        }
+        "never_started" => "not started yet (a draft)".into(),
+        "done" => "done".into(),
+        "on_track" => match secs("eta_seconds") {
+            Some(eta) => format!("on track, about {} to go", age(eta)),
+            None => "on track".into(),
+        },
+        other => other.replace('_', " "),
+    })
 }
 
 /// A `StallInfo` as one line: the cause and how long, then the suggested

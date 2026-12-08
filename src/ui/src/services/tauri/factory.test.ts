@@ -4,7 +4,14 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 import type { FactoryEvent } from "../../types/factory";
-import { TASK_EVENTS_PAGE, listFactoryEventsPage, listFactoryTaskEvents } from "./factory";
+import {
+  TASK_EVENTS_PAGE,
+  getFactoriesPortfolio,
+  getFactoryOverview,
+  getFactoryTaskStory,
+  listFactoryEventsPage,
+  listFactoryTaskEvents,
+} from "./factory";
 
 const event = (id: number): FactoryEvent => ({
   id,
@@ -52,6 +59,24 @@ describe("factory events reads", () => {
     expect(await listFactoryTaskEvents("f1", "t", 41)).toEqual([]);
     expect(invoke.mock.calls).toEqual([
       ["list_factory_events_page", { factoryId: "f1", afterId: 41, limit: TASK_EVENTS_PAGE, taskId: "t" }],
+    ]);
+  });
+});
+
+describe("overview reads", () => {
+  beforeEach(() => invoke.mockReset());
+
+  it("names the commands and sends null for a missing since", async () => {
+    invoke.mockResolvedValue({});
+    await getFactoryOverview("f1");
+    await getFactoryOverview("f1", "2026-12-07T00:00:00+01:00");
+    await getFactoryTaskStory("t1");
+    await getFactoriesPortfolio();
+    expect(invoke.mock.calls).toEqual([
+      ["get_factory_overview", { factoryId: "f1", since: null }],
+      ["get_factory_overview", { factoryId: "f1", since: "2026-12-07T00:00:00+01:00" }],
+      ["get_factory_task_story", { taskId: "t1" }],
+      ["get_factories_portfolio", { since: null }],
     ]);
   });
 });

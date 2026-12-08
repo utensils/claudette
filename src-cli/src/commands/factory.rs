@@ -191,6 +191,10 @@ pub enum Action {
         /// midnight on the app's machine).
         #[arg(long)]
         since: Option<String>,
+        /// Print one sentence per factory (its health and what needs you)
+        /// and the inbox total instead of JSON. `--json` wins.
+        #[arg(long)]
+        text: bool,
     },
 }
 
@@ -484,6 +488,7 @@ enum Render {
     Runs,
     Events,
     OwnerActions,
+    Overview,
 }
 
 /// One IPC call, before `<factory>` and `--repo` are resolved to ids.
@@ -859,10 +864,14 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
         }
         Action::Usage { factory } => f("factory_usage", factory),
         Action::Insights { factory } => f("factory_insights", factory),
-        Action::Overview { since } => {
+        Action::Overview { since, text } => {
             let mut params = json!({});
             put(&mut params, "since", since);
-            Request::new("factory_overview", params)
+            Request::new("factory_overview", params).render(if text {
+                Render::Overview
+            } else {
+                Render::Json
+            })
         }
     })
 }
@@ -1006,9 +1015,50 @@ async fn run_inner(action: Action, json: bool, caller: Option<&str>) -> Result<(
     let req = request(action)?;
     let info = discovery::read_app_info()?;
     let render = req.render;
-    let value = send(&info, req, caller).await?;
+    let mut value = send(&info, req, caller).await?;
+    if render == Render::Show {
+        value = with_health(&info, value, caller).await?;
+    }
     print!("{}", render::render(render, &value, json));
     Ok(())
+}
+
+/// The method that answers a factory's Overview, health included.
+const OVERVIEW_METHOD: &str = "factory_get_overview";
+
+/// `factory show`: put the factory's health (from [`OVERVIEW_METHOD`]) on
+/// the status snapshot as `health`, for the "Health:" line and `--json`.
+/// An app that predates the method answers "Unknown method": the snapshot
+/// is returned as it was and prints as it always did. Any other error
+/// fails the command, as it would for any call.
+async fn with_health(
+    app: &impl AppCall,
+    mut snap: Value,
+    caller: Option<&str>,
+) -> Result<Value, Box<dyn Error>> {
+    let Some(id) = snap.get("factory_id").and_then(Value::as_str) else {
+        return Ok(snap);
+    };
+    let params = with_caller(OVERVIEW_METHOD, json!({ "factory_id": id }), caller);
+    let overview = match app.call(OVERVIEW_METHOD, params).await {
+        Ok(overview) => overview,
+        Err(e) if is_unknown_method(e.as_ref(), OVERVIEW_METHOD) => return Ok(snap),
+        Err(e) => return Err(e),
+    };
+    if let Some(health) = overview.get("health").filter(|h| h.is_object())
+        && let Some(obj) = snap.as_object_mut()
+    {
+        obj.insert("health".into(), health.clone());
+    }
+    Ok(snap)
+}
+
+/// The app answered that it does not know `method`.
+fn is_unknown_method(err: &(dyn Error + 'static), method: &str) -> bool {
+    matches!(
+        err.downcast_ref::<CallError>(),
+        Some(CallError::Server(e)) if e.message == format!("Unknown method: {method}")
+    )
 }
 
 /// A method only an app that knows drafts (`start: false`) lists.
