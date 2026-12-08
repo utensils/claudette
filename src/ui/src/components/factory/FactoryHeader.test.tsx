@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   listFactoryRuns: vi.fn(),
   getFactoryStatus: vi.fn(),
   getFactoryUsage: vi.fn(),
+  getFactoryOverview: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -30,6 +31,8 @@ import { useAppStore } from "../../stores/useAppStore";
 import type { FactoryViewTab } from "../../stores/slices/factorySlice";
 import type { FactoryStatusSnapshot, FactoryUsage } from "../../types/factory";
 import { FactoryHeader } from "./FactoryHeader";
+import { makeOverview } from "./overview/overviewFixtures";
+import { resetOverviewCache } from "./overview/useFactoryOverview";
 import { makeFactory, makeRunSummary, makeSnapshot, makeSummary } from "./testFixtures";
 
 let root: Root;
@@ -61,11 +64,13 @@ async function render(snapshot?: FactoryStatusSnapshot, u?: FactoryUsage, tab: F
 }
 
 const stats = () => container.querySelector("ul")?.textContent ?? "";
-const stat = (name: string) => container.querySelector(`[data-stat="${name}"]`)?.textContent ?? "";
+const stat = (name: string) => (container.querySelector(`[data-stat="${name}"]`)?.textContent ?? "").trim();
 
 describe("FactoryHeader", () => {
   beforeEach(() => {
     for (const fn of Object.values(mocks)) fn.mockReset();
+    resetOverviewCache();
+    mocks.getFactoryOverview.mockResolvedValue(makeOverview({ lead: { ...makeOverview().lead, state: "working" } }));
     mocks.getFactory.mockResolvedValue(makeFactory("f1"));
     mocks.listFactoryTasks.mockResolvedValue([]);
     mocks.listFactoryRuns.mockResolvedValue([]);
@@ -80,7 +85,7 @@ describe("FactoryHeader", () => {
     container.remove();
   });
 
-  it("shows agents running, tasks done of total, capacity and a dash while nothing is priced", async () => {
+  it("counts workers against max_workers, tasks done of total, and a dash while nothing is priced", async () => {
     const snap = makeSnapshot(
       { backlog: [makeSummary("a")], in_flight: [makeSummary("b")], done: [makeSummary("c"), makeSummary("d")] },
       { active_runs: [makeRunSummary("r", "b"), makeRunSummary("lead", null, { role_kind: "lead" })] },
@@ -89,20 +94,44 @@ describe("FactoryHeader", () => {
     snap.spend.max_workers = 4;
     await render(snap);
 
-    // One worker runs; the lead's own run is not an agent running. The exact
-    // text, so the count cannot pass on the "2 / 4" beside it.
-    expect(stat("agents")).toBe('1 header.agents_running{"count":1}');
-    const text = stats();
-    expect(text).toContain("2 / 4");
-    expect(text).toContain("1 / 4");
-    expect(text).toContain("header.spend_none");
+    // One number for the workers, the same one the capacity limit uses: no
+    // "1 agent running" beside "0 / 4 workers". The lead is its own item.
+    expect(stat("agents")).toBe('header.workers_busy{"busy":1,"max":4}');
+    expect(stat("done")).toBe('header.done{"done":2,"total":4}');
+    expect(stat("spend")).toBe("header.spend_none");
+    expect(stats()).not.toContain("header.agents_running");
+    expect(stat("lead")).toContain("header.lead_working");
   });
 
-  it("shows an idle state, not a count, when the lead is the only unsettled run", async () => {
+  it("shows no busy workers when only the lead is running, and says the lead is held", async () => {
     await render(
-      makeSnapshot({}, { active_runs: [makeRunSummary("lead", null, { role: "lead", role_kind: "lead" })] }),
+      makeSnapshot({}, { active_runs: [makeRunSummary("lead", null, { role: "lead", role_kind: "lead" })], lead_wakes_held: true }),
     );
-    expect(stat("agents")).toBe("header.agents_idle");
+    expect(stat("agents")).toBe('header.workers_busy{"busy":0,"max":3}');
+    expect(stat("lead")).toContain("header.lead_held");
+  });
+
+  it("names the lead's state for a draft, a paused and an ended factory", async () => {
+    await render(makeSnapshot({}, { status: "paused", never_started: true }));
+    expect(stat("lead")).toContain("header.lead_not_started");
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render(makeSnapshot({}, { status: "paused" }));
+    expect(stat("lead")).toContain("header.lead_paused");
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render(makeSnapshot({}, { status: "completed" }));
+    expect(stat("lead")).toContain("header.lead_ended");
+    expect(stats()).not.toContain("header.lead_stopped");
+  });
+
+  it("says spend against the budget when there is one", async () => {
+    const snap = makeSnapshot();
+    snap.spend.budget_usd = 60;
+    await render(snap, usage({ spent_usd: 28.52 }));
+    expect(stat("spend")).toContain("$28.52");
+    expect(stat("spend")).toContain("$60.00");
+    expect(stat("spend")).toContain("header.spend_of");
   });
 
   it("marks spend estimated when any part of it is, and plain when none is", async () => {

@@ -6,7 +6,7 @@ import { factoryErrorMessage } from "../../utils/factoryError";
 import type { FactoryTask, RunSummary, StageColumn, TaskSummary } from "../../types/factory";
 import { BOARD_PANEL_ID } from "./FactoryHeader";
 import { NewTaskForm } from "./NewTaskForm";
-import { OwnerActions } from "./OwnerActions";
+import { NeedsYouLink } from "./overview/NeedsYouLink";
 import { TaskCard, type CardReorder } from "./TaskCard";
 import { TaskDrawer } from "./TaskDrawer";
 import { NO_CARD_DATA, cardDataByTask, columnWorkers } from "./board/cardModel";
@@ -302,11 +302,7 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
             {reorderError}
           </p>
         )}
-        <OwnerActions
-          factoryId={factoryId}
-          actions={snapshot.open_owner_actions}
-          total={snapshot.open_owner_actions_total}
-        />
+        <NeedsYouLink factoryId={factoryId} />
         {totalTasks(snapshot) === 0 && <p className={styles.notice}>{t("board.empty")}</p>}
         <div className={board.columns}>{columns.map(renderColumn)}</div>
       </div>
