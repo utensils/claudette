@@ -38,7 +38,24 @@ The Overview is the page to open first. It reads one summary of the factory from
 
 **Finished.** Tasks that merged or wait for you, with their cycle time, fix rounds and cost.
 
-{/* TODO(lead): task drawer */}
+## Task detail
+
+Click a card on the **Board** (or a title in **Done**) to open the task's drawer. It reads the stored records, so a done task whose workspace is archived still opens, and it refreshes while open. Escape closes it. Under the title it shows the stage (with "round 2" in review), the risk, the pull request, cost and elapsed time, and the buttons **Open PR**, **Open session** (**Open review session** when a review is running), **Edit task** (backlog only) and **Stop**, which asks first. Sections follow, most urgent first.
+
+- **Right now.** What the task is doing: each active run with its agent and age, and during a review round the reviewers, each as "reading", "approve, 0 blocking · done" or "no report". A stalled task has its stall line here with the same actions as on the Overview, such as **Nudge**, **Open session** and **Stop** (see [Stall lines](#stall-lines)). With nothing running it says what the task waits for, for example "Waiting for a free worker slot or a file another task holds." or "Waiting for your approval."
+- **Acceptance criteria.** The task's criteria as a checklist, with the count in the heading ("Acceptance criteria · 2 of 5 met"). Criteria not met yet are muted.
+- **Story.** One timeline of stage moves, runs, review rounds, decisions and what you were asked and answered, ending with a line starting "Next:" that says what happens next. When it is long, only the newest entries are shown and a line says so.
+- **Cost by run.** A bar and the cost for each run, with a review round as one line. The section is left out when nothing was priced.
+- **Review rounds.** One row per round, one column per reviewer, then **Merged**, which says how many blocking findings the merge kept and what became of them (open, fixed, declined, deferred or carried over). Click a round for its findings: id, priority, location, outcome, who raised it and who filed it lower or dropped it, the lead's take, and the cost of the round. It appears once the task has round records. Below it is "Round 2 of 3" while a loop applies, and a note, "Overridden for this task", when the task has its own loop.
+- **Spec** and **All runs and decisions** are collapsed. **Spec** holds the spec, **Out of scope**, **Depends on** and **Hot files**. **All runs and decisions** holds the **Run history** with the run reports and the **Decisions** that touch the task.
+
+### When the loop asks you
+
+When a [review loop](/claudette/features/factory-review-loops/#when-the-loop-asks-you) stops and asks you, its card sits at the top of **Right now** and, as a need, under **Needs you** on the Overview. It is the same card in both places. It gives the reason, the open findings, the size of the original change against the fixes so far, how many findings are on code a fix wrote, the cost of the rounds and the lead's take. It offers only the answers that apply, as buttons: **Run round 3**, **Accept with the finding open** and **Stop and take it over**. A task's loop question has no **Mark done**: it is answered with these. Each extra round is its own click, and a refusal appears on the card.
+
+### Changing the loop for one task
+
+**Change the loop for this task** (in **Review rounds**) opens the loop editor in a dialog. **Save** keeps that loop for this task only, and the recipe's loop stays as it is for every other task. **Use the recipe's loop** clears it. This does not answer a pending question: use the card's buttons for that. The card's own **Change the loop** opens the same dialog.
 
 ## Board cards
 
