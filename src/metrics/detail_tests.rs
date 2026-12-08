@@ -156,7 +156,7 @@ fn range_boundaries_match_dashboard_local_day_windows() {
             .sessions
             .rows
             .iter()
-            .map(|r| r.session_id.as_str())
+            .map(|r| r.agent_session_id.as_str())
             .collect();
         ids.sort();
         assert_eq!(ids, ["s-end", "s-start"], "{range:?}");
@@ -176,7 +176,10 @@ fn range_boundaries_match_dashboard_local_day_windows() {
         );
         assert!((ok.average.rate - dash.success_rate_30d as f64).abs() < 1e-6);
         assert_eq!(ok.failed_sessions.total, 1);
-        assert_eq!(ok.failed_sessions.rows[0].session.session_id, "s-after");
+        assert_eq!(
+            ok.failed_sessions.rows[0].session.agent_session_id,
+            "s-after"
+        );
         assert_eq!(ok.daily.iter().map(|p| p.value.ended).sum::<u64>(), 3);
         assert_eq!(
             ok.daily.len(),
@@ -252,7 +255,7 @@ fn live_and_deleted_data_are_both_counted() {
             .sessions
             .rows
             .iter()
-            .find(|r| r.session_id == "dead")
+            .find(|r| r.agent_session_id == "dead")
             .unwrap();
         assert!(dead.workspace_deleted);
         assert_eq!(dead.workspace_name.as_deref(), Some("gone-ws"));
@@ -260,7 +263,7 @@ fn live_and_deleted_data_are_both_counted() {
             .sessions
             .rows
             .iter()
-            .find(|r| r.session_id == "live")
+            .find(|r| r.agent_session_id == "live")
             .unwrap();
         assert!(!live.workspace_deleted);
         assert_eq!(live.workspace_name.as_deref(), Some("ws"));
@@ -469,7 +472,7 @@ fn success_excludes_running_sessions_and_counts_them() {
         ok.failed_sessions.total, 1,
         "running sessions are not failures"
     );
-    assert_eq!(ok.failed_sessions.rows[0].session.session_id, "bad");
+    assert_eq!(ok.failed_sessions.rows[0].session.agent_session_id, "bad");
     assert_eq!(ok.failed_sessions.rows[0].end_reason, None);
 
     let all = success(&path, None, None);
@@ -503,7 +506,7 @@ fn lists_are_capped_and_report_the_full_count() {
             (s.sessions.rows.len(), s.sessions.total),
             (LIST_LIMIT, n as u64)
         );
-        assert_eq!(s.sessions.rows[0].session_id, "s000", "newest first");
+        assert_eq!(s.sessions.rows[0].agent_session_id, "s000", "newest first");
         let ok = success(&path, range, None);
         assert_eq!(ok.failed_sessions.rows.len(), LIST_LIMIT);
         assert_eq!(ok.failed_sessions.total, n as u64);
@@ -599,4 +602,85 @@ fn session_metrics_reject_usage_only_splits() {
             );
         }
     }
+}
+
+/// Rows carry the backend id as `agent_session_id` and resolve the
+/// conversation to open (`chat_sessions.id`) separately; unresolvable rows
+/// get `chat_session_id: None` instead of a backend id.
+#[test]
+fn rows_resolve_the_owning_chat_session_separately_from_the_backend_id() {
+    let (_dir, path) = setup_db();
+    let conn = Connection::open(&path).unwrap();
+    insert_repo(&conn, "r");
+    insert_workspace(&conn, "ws", "r");
+    insert_workspace(&conn, "other", "r");
+    exec(
+        &conn,
+        "INSERT INTO chat_sessions (id, workspace_id, session_id, name, sort_order, status) VALUES
+             ('chat-main', 'ws', 'backend-now', 'Main', 0, 'active'),
+             ('chat-archived-copy', 'ws', 'backend-now', 'Old', 1, 'archived'),
+             ('chat-other', 'other', 'backend-elsewhere', 'Other', 0, 'active');",
+    );
+    let now = "datetime('now')";
+    // Current backend id of chat-main.
+    session(&conn, "backend-now", "ws", "r", now, Some(false));
+    // An earlier backend id: chat-main has since moved on, so no mapping.
+    session(&conn, "backend-before-clear", "ws", "r", now, Some(false));
+    // Same backend id as a chat in another workspace: must not resolve to it.
+    session(&conn, "backend-elsewhere", "ws", "r", now, Some(false));
+    // A deleted workspace's frozen row never resolves.
+    exec(
+        &conn,
+        "INSERT INTO deleted_agent_sessions (id, workspace_id, repository_id, started_at, last_message_at, ended_at, turn_count, completed_ok)
+         VALUES ('backend-gone', 'gone', 'r', datetime('now'), datetime('now'), datetime('now'), 1, 0)",
+    );
+    commit(&conn, "agent_commits", "c-now", "ws", "r", now, 1);
+    exec(
+        &conn,
+        "UPDATE agent_commits SET session_id = 'backend-now' WHERE commit_hash = 'c-now';
+         INSERT INTO agent_commits (commit_hash, workspace_id, repository_id, session_id, additions, deletions, files_changed, committed_at)
+         VALUES ('c-old', 'ws', 'r', 'backend-before-clear', 1, 1, 1, datetime('now')),
+                ('c-none', 'ws', 'r', NULL, 1, 1, 1, datetime('now'));
+         INSERT INTO deleted_agent_commits (commit_hash, workspace_id, repository_id, session_id, additions, deletions, files_changed, committed_at)
+         VALUES ('c-gone', 'gone', 'r', 'backend-now', 1, 1, 1, datetime('now'));",
+    );
+    let range = Some(MetricsRange::Today);
+    let want = |id: &str| -> Option<&'static str> {
+        match id {
+            "backend-now" | "c-now" => Some("chat-main"),
+            _ => None,
+        }
+    };
+
+    let s = sessions(&path, range, None);
+    assert_eq!(s.sessions.total, 4);
+    for row in &s.sessions.rows {
+        assert_eq!(
+            row.chat_session_id.as_deref(),
+            want(&row.agent_session_id),
+            "{row:?}"
+        );
+    }
+    let failed = success(&path, range, None).failed_sessions;
+    for row in &failed.rows {
+        let id = &row.session.agent_session_id;
+        assert_eq!(row.session.chat_session_id.as_deref(), want(id), "{id}");
+    }
+    let c = commits(&path, range, None);
+    assert_eq!(c.commits.total, 4);
+    for row in c
+        .commits
+        .rows
+        .iter()
+        .chain(churn(&path, range, None).commits.rows.iter())
+    {
+        assert_eq!(row.chat_session_id.as_deref(), want(&row.sha), "{row:?}");
+    }
+    let now_row = c.commits.rows.iter().find(|r| r.sha == "c-now").unwrap();
+    assert_eq!(now_row.agent_session_id.as_deref(), Some("backend-now"));
+
+    let v = serde_json::to_value(detail(&path, MetricKind::Sessions, range)).unwrap();
+    let row = &v["sessions"]["rows"][0];
+    assert!(row.get("agentSessionId").is_some() && row.get("chatSessionId").is_some());
+    assert!(row.get("sessionId").is_none());
 }

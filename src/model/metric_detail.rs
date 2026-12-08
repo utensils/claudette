@@ -133,7 +133,15 @@ pub enum MetricDetail {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRow {
-    pub session_id: String,
+    /// The agent backend's session id (`agent_sessions.id`). Not a chat id:
+    /// open the conversation with `chat_session_id`.
+    pub agent_session_id: String,
+    /// The conversation (`chat_sessions.id`) to open for this row, or `None`
+    /// when it cannot be resolved. Resolved through the chat's current agent
+    /// session id, the only stored link, so it is `None` when the workspace or
+    /// chat was deleted, or when the chat has since moved to a new agent
+    /// session (cleared, rolled back or switched harness).
+    pub chat_session_id: Option<String>,
     pub workspace_id: Option<String>,
     pub workspace_name: Option<String>,
     pub workspace_deleted: bool,
@@ -206,7 +214,14 @@ pub struct SuccessDetail {
 #[serde(rename_all = "camelCase")]
 pub struct CommitRow {
     pub sha: String,
-    pub session_id: Option<String>,
+    /// The agent backend session that made the commit, when recorded.
+    pub agent_session_id: Option<String>,
+    /// The conversation (`chat_sessions.id`) to open for this row, or `None`
+    /// when it cannot be resolved. Resolved through the chat's current agent
+    /// session id, the only stored link, so it is `None` when the workspace or
+    /// chat was deleted, or when the chat has since moved to a new agent
+    /// session (cleared, rolled back or switched harness).
+    pub chat_session_id: Option<String>,
     pub workspace_id: String,
     pub workspace_name: Option<String>,
     pub workspace_deleted: bool,
@@ -266,7 +281,14 @@ pub enum CostSource {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSessionRow {
-    pub session_id: String,
+    /// The agent backend's session id (`agent_sessions.id`).
+    pub agent_session_id: String,
+    /// The conversation (`chat_sessions.id`) to open for this row, or `None`
+    /// when it cannot be resolved. Resolved through the chat's current agent
+    /// session id, the only stored link, so it is `None` when the workspace or
+    /// chat was deleted, or when the chat has since moved to a new agent
+    /// session (cleared, rolled back or switched harness).
+    pub chat_session_id: Option<String>,
     pub workspace_id: Option<String>,
     pub workspace_name: Option<String>,
     pub workspace_deleted: bool,
@@ -359,7 +381,8 @@ mod tests {
     fn failed_row_flattens_session_fields() {
         let row = FailedSessionRow {
             session: SessionRow {
-                session_id: "s".into(),
+                agent_session_id: "s".into(),
+                chat_session_id: None,
                 workspace_id: Some("w".into()),
                 workspace_name: None,
                 workspace_deleted: false,
@@ -373,7 +396,9 @@ mod tests {
             end_reason: None,
         };
         let v = serde_json::to_value(&row).unwrap();
-        assert_eq!(v["sessionId"], "s");
+        assert_eq!(v["agentSessionId"], "s");
+        assert!(v["chatSessionId"].is_null());
+        assert!(v.get("sessionId").is_none());
         assert!(v["endReason"].is_null());
     }
 

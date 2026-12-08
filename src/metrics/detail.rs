@@ -367,6 +367,12 @@ fn count(conn: &Connection, sql: &str) -> Result<u64, rusqlite::Error> {
 /// joined with [`WORKSPACE_NAME_JOINS`].
 const SESSION_ROW_COLUMNS: &str = "
     x.id,
+    (SELECT cs.id FROM chat_sessions cs
+     WHERE x.source = 'live'
+       AND cs.workspace_id = x.workspace_id
+       AND cs.session_id = x.id
+     ORDER BY cs.status = 'active' DESC, cs.sort_order, cs.id
+     LIMIT 1),
     x.workspace_id,
     COALESCE(w.name, dw.workspace_name),
     x.source = 'deleted',
@@ -380,16 +386,17 @@ const SESSION_ROW_COLUMNS: &str = "
 
 fn session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
     Ok(SessionRow {
-        session_id: row.get(0)?,
-        workspace_id: row.get(1)?,
-        workspace_name: row.get(2)?,
-        workspace_deleted: row.get(3)?,
-        repository_id: row.get(4)?,
-        repository_name: row.get(5)?,
-        started_at: row.get(6)?,
-        ended_at: row.get(7)?,
-        turn_count: row.get::<_, i64>(8)?.max(0) as u64,
-        completed_ok: row.get::<_, i64>(9)? != 0,
+        agent_session_id: row.get(0)?,
+        chat_session_id: row.get(1)?,
+        workspace_id: row.get(2)?,
+        workspace_name: row.get(3)?,
+        workspace_deleted: row.get(4)?,
+        repository_id: row.get(5)?,
+        repository_name: row.get(6)?,
+        started_at: row.get(7)?,
+        ended_at: row.get(8)?,
+        turn_count: row.get::<_, i64>(9)?.max(0) as u64,
+        completed_ok: row.get::<_, i64>(10)? != 0,
     })
 }
 
@@ -553,7 +560,14 @@ fn commit_list(
     )?;
     let sql = format!(
         "{MERGED_COMMITS_CTE}
-         SELECT x.commit_hash, x.session_id, x.workspace_id,
+         SELECT x.commit_hash, x.session_id,
+                (SELECT cs.id FROM chat_sessions cs
+                 WHERE x.deleted = 0
+                   AND cs.workspace_id = x.workspace_id
+                   AND cs.session_id = x.session_id
+                 ORDER BY cs.status = 'active' DESC, cs.sort_order, cs.id
+                 LIMIT 1),
+                x.workspace_id,
                 COALESCE(w.name, dw.workspace_name), x.deleted,
                 x.repository_id, r.name,
                 strftime('%Y-%m-%dT%H:%M:%SZ', x.committed_at),
@@ -568,16 +582,17 @@ fn commit_list(
         .query_map([], |row| {
             Ok(CommitRow {
                 sha: row.get(0)?,
-                session_id: row.get(1)?,
-                workspace_id: row.get(2)?,
-                workspace_name: row.get(3)?,
-                workspace_deleted: row.get::<_, i64>(4)? != 0,
-                repository_id: row.get(5)?,
-                repository_name: row.get(6)?,
-                committed_at: row.get(7)?,
-                additions: row.get::<_, i64>(8)?.max(0) as u64,
-                deletions: row.get::<_, i64>(9)?.max(0) as u64,
-                files_changed: row.get::<_, i64>(10)?.max(0) as u64,
+                agent_session_id: row.get(1)?,
+                chat_session_id: row.get(2)?,
+                workspace_id: row.get(3)?,
+                workspace_name: row.get(4)?,
+                workspace_deleted: row.get::<_, i64>(5)? != 0,
+                repository_id: row.get(6)?,
+                repository_name: row.get(7)?,
+                committed_at: row.get(8)?,
+                additions: row.get::<_, i64>(9)?.max(0) as u64,
+                deletions: row.get::<_, i64>(10)?.max(0) as u64,
+                files_changed: row.get::<_, i64>(11)?.max(0) as u64,
             })
         })?
         .collect::<Result<_, _>>()?;
