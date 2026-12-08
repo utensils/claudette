@@ -236,6 +236,11 @@ mod tests {
             "",
             ".com",
             "data:",
+            "example.com.",
+            "cdn.example.com.",
+            "exämple.com",
+            "example.cöm",
+            "xn--exmple-cua.com.",
         ];
         let policy = header_policy(&hostile, &APP_ORIGINS);
         assert_eq!(policy, header_policy::<&str, &str>(&[], &APP_ORIGINS));

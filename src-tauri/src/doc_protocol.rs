@@ -9,15 +9,19 @@
 //! handler to the webview configuration and does no IO until a frame asks
 //! for a document.
 //!
-//! The handler fails closed. Until setup has turned WebRTC off in the main
-//! webview (see [`init_availability`]), and always on Windows (D18), every
-//! request gets the 404 with `default-src 'none'`.
+//! The handler fails closed. Until setup has turned WebRTC off and blocked
+//! `ping` loads in the main webview (see [`init_availability`]), and always
+//! on Windows (D18), every request gets the 404 with `default-src 'none'`.
+//!
+//! [`isolation_plugin`] adds a navigation guard and an all-frames script
+//! around the sandbox.
 
 use std::sync::{Arc, OnceLock};
 
 use claudette::documents::csp::DEFAULT_CDN_ALLOWLIST;
 use claudette::documents::protocol::{
-    self, DocumentHtmlSource, DocumentResponse, ServePolicy, Unavailable,
+    self, DocumentHtmlSource, DocumentResponse, MAIN_WEBVIEW, ServePolicy, Unavailable,
+    WebviewHardening,
 };
 use tauri::http::{Request, Response};
 use tauri::{Manager, Runtime};
@@ -43,10 +47,6 @@ impl DocumentsAvailability {
             .unwrap_or(Err(Unavailable::NotInitialized))
     }
 }
-
-/// The webview that may load documents. Requests from any other webview
-/// (none exist today) get a 404.
-const MAIN_WEBVIEW: &str = "main";
 
 /// The origins the app itself is served from, listed in `frame-ancestors`.
 /// WKWebView does not enforce that directive for this scheme (see
@@ -87,7 +87,38 @@ fn to_http(response: DocumentResponse) -> Response<Vec<u8>> {
     })
 }
 
-/// Adds the `claudette-doc` scheme and its managed state to the builder.
+/// The all-frames guard script; see the comments in the file.
+const FRAME_GUARD_JS: &str = include_str!("doc_frame_guard.js");
+
+/// A plugin holding the isolation pieces that Tauri only exposes to plugins:
+///
+/// - an init script in every frame ([`FRAME_GUARD_JS`]), which removes the
+///   IPC message handler from child frames and stops a document that loads
+///   as the top-level page;
+/// - a navigation guard ([`protocol::navigation_allowed`]): the app may only
+///   be at its own origin, and a document frame only at a document URL,
+///   `about:blank` or `about:srcdoc`. wry gives the guard no frame
+///   information, so one allow-list covers both.
+fn isolation_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("claudette-doc-isolation")
+        .js_init_script_on_all_frames(FRAME_GUARD_JS)
+        .on_navigation(|webview, url| {
+            let allowed =
+                protocol::navigation_allowed(url.as_str(), &app_origins(webview.app_handle()));
+            if !allowed {
+                tracing::warn!(
+                    target: "claudette::documents",
+                    scheme = url.scheme(),
+                    "blocked a navigation outside the app"
+                );
+            }
+            allowed
+        })
+        .build()
+}
+
+/// Adds the `claudette-doc` scheme, its isolation plugin and its managed
+/// state to the builder.
 pub fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     #[cfg(debug_assertions)]
     let (builder, source): (_, Arc<dyn DocumentHtmlSource>) = {
@@ -98,13 +129,14 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     let source: Arc<dyn DocumentHtmlSource> = Arc::new(protocol::NoDocuments);
 
     builder
+        .plugin(isolation_plugin())
         .manage(DocumentSourceState(source))
         .manage(DocumentsAvailability::default())
         .register_asynchronous_uri_scheme_protocol(
             protocol::SCHEME,
             |ctx, request: Request<Vec<u8>>, responder| {
                 let app = ctx.app_handle().clone();
-                let from_main = ctx.webview_label() == MAIN_WEBVIEW;
+                let webview_label = ctx.webview_label().to_string();
                 let available = ctx.app_handle().state::<DocumentsAvailability>().get();
                 let method = request.method().as_str().to_string();
                 let uri = request.uri().to_string();
@@ -117,52 +149,76 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
                             .collect(),
                         frame_ancestors: app_origins(&app),
                     };
-                    // Only the main webview may load documents.
-                    let uri = if from_main { uri.as_str() } else { "" };
-                    let response =
-                        protocol::serve(available, &method, uri, source.as_ref(), &policy);
+                    let response = protocol::serve_request(
+                        &webview_label,
+                        available,
+                        &method,
+                        &uri,
+                        source.as_ref(),
+                        &policy,
+                    );
                     responder.respond(to_http(response));
                 });
             },
         )
 }
 
-/// Decides once whether documents may be served, and turns WebRTC off in
-/// the main webview where that is a precondition. Called from setup.
+/// Decides once whether documents may be served, and hardens the main
+/// webview where that is a precondition. Called from setup.
 ///
-/// The app does not use WebRTC, so it is turned off for the whole app
-/// webview (every frame), and documents are served only once that is done.
+/// The app uses neither WebRTC nor `ping` loads (`<a ping>`,
+/// `<link rel=preconnect|dns-prefetch>`), so both are turned off for the
+/// whole app webview (every frame). Documents are served only once both are
+/// done; if either fails, or never reports back, they stay unavailable.
 ///
-/// - macOS: the private `WKPreferences._setPeerConnectionEnabled:` (the app
-///   already opts into private APIs), sent only when the selector exists.
-///   If it is missing or cannot be applied, documents stay unavailable.
+/// - macOS: WebRTC via the private `WKPreferences._setPeerConnectionEnabled:`
+///   (the app already opts into private APIs), sent only when the selector
+///   exists. `ping` loads via a `WKContentRuleList`, compiled asynchronously;
+///   the decision is recorded in its completion handler.
 /// - Linux: WebKitGTK's `enable-webrtc` setting defaults to off, and wry
 ///   0.54 never sets it (`wry/src/webkitgtk/mod.rs` has no
-///   `set_enable_webrtc` call). Source-read only; not probed on Linux.
+///   `set_enable_webrtc` call); it is read back here. `ping` loads via a
+///   `WebKitUserContentFilter` with the same rule.
 /// - Windows: documents are off in v1 (D18), so every request is refused.
 ///
 /// Nothing here touches a device or permission, so it cannot prompt.
 pub fn init_availability<R: Runtime>(app: &tauri::AppHandle<R>) {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let Some(window) = app.get_webview_window(MAIN_WEBVIEW) else {
             record(app, Err(Unavailable::WebRtcNotDisabled));
             return;
         };
+        #[cfg(target_os = "linux")]
+        let Ok(filter_dir) = app
+            .path()
+            .app_cache_dir()
+            .map(|dir| dir.join("content-filters"))
+        else {
+            record(app, Err(Unavailable::PingNotBlocked));
+            return;
+        };
         let handle = app.clone();
         let dispatched = window.with_webview(move |webview| {
-            let disabled = disable_peer_connections(webview.inner());
-            record(&handle, protocol::availability(true, disabled));
+            #[cfg(target_os = "macos")]
+            macos::harden(webview.inner(), move |hardening| {
+                record(&handle, protocol::availability(true, hardening));
+            });
+            #[cfg(target_os = "linux")]
+            linux::harden(&webview.inner(), &filter_dir, move |hardening| {
+                record(&handle, protocol::availability(true, hardening));
+            });
         });
         if let Err(e) = dispatched {
-            tracing::warn!(target: "claudette::documents", error = %e, "could not reach the webview to disable WebRTC");
+            tracing::warn!(target: "claudette::documents", error = %e, "could not reach the webview to harden it");
             record(app, Err(Unavailable::WebRtcNotDisabled));
         }
     }
-    #[cfg(target_os = "linux")]
-    record(app, protocol::availability(true, true));
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    record(app, protocol::availability(false, false));
+    record(
+        app,
+        protocol::availability(false, WebviewHardening::default()),
+    );
 }
 
 /// Stores the decision (first one wins) and reports a refusal.
@@ -181,38 +237,269 @@ fn mark_unavailable(reason: Unavailable) {
     tracing::warn!(target: "claudette::documents", reason = reason.reason(), "documents are unavailable on this machine");
 }
 
-/// Sends `_setPeerConnectionEnabled:NO` to the WKWebView's preferences.
-/// Returns whether it was applied.
+/// The content rule both platforms install: block every `ping` load. In
+/// WebKit that covers `<a ping>` and the connections `<link rel=preconnect>`
+/// and `rel=dns-prefetch` open, none of which the document's CSP governs.
+/// (`navigator.sendBeacon` is not a `ping` load everywhere; it is governed
+/// by the document's `connect-src`.) It is not scoped to document frames
+/// (no `if-frame-url`), because a document can create frames with other
+/// URLs.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const BLOCK_PING_RULES: &str =
+    r#"[{"trigger":{"url-filter":".*","resource-type":["ping"]},"action":{"type":"block"}}]"#;
+
+/// The identifier the compiled rule list is stored under.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const BLOCK_PING_RULES_ID: &str = "claudette-doc-block-ping-v1";
+
 #[cfg(target_os = "macos")]
-fn disable_peer_connections(wk_webview: *mut std::ffi::c_void) -> bool {
+mod macos {
+    use super::{BLOCK_PING_RULES, BLOCK_PING_RULES_ID, WebviewHardening};
+    use block::ConcreteBlock;
     use objc::runtime::{BOOL, NO, Object};
-    use objc::{msg_send, sel, sel_impl};
-    let wk = wk_webview as *mut Object;
-    if wk.is_null() {
-        return false;
-    }
-    // SAFETY: `wk` is the live WKWebView wry created, used on the main thread
-    // inside `with_webview`. `configuration` and `preferences` are public
-    // API (the preferences object is shared with the live view, not copied);
-    // the private setter is only sent after `respondsToSelector:` confirms it
-    // exists, and read back to confirm it took.
-    unsafe {
-        let config: *mut Object = msg_send![wk, configuration];
-        if config.is_null() {
-            return false;
+    use objc::{class, msg_send, sel, sel_impl};
+
+    /// Turns WebRTC off, then compiles and installs the `ping` rule list,
+    /// and calls `done` once with what took. `done` is not called if WebKit
+    /// never completes the compile, which leaves documents unavailable.
+    ///
+    /// Must run on the main thread (inside `with_webview`).
+    pub(super) fn harden(
+        wk_webview: *mut std::ffi::c_void,
+        done: impl Fn(WebviewHardening) + 'static,
+    ) {
+        let wk = wk_webview as *mut Object;
+        if wk.is_null() {
+            done(WebviewHardening::default());
+            return;
         }
-        let prefs: *mut Object = msg_send![config, preferences];
+        // SAFETY: `wk` is the live WKWebView wry created, used on the main
+        // thread inside `with_webview`. `configuration` returns the view's
+        // own configuration (autoreleased); its `preferences` and
+        // `userContentController` are shared with the live view.
+        let (prefs, controller) = unsafe {
+            let config: *mut Object = msg_send![wk, configuration];
+            if config.is_null() {
+                (std::ptr::null_mut(), std::ptr::null_mut())
+            } else {
+                let prefs: *mut Object = msg_send![config, preferences];
+                let controller: *mut Object = msg_send![config, userContentController];
+                (prefs, controller)
+            }
+        };
+        let webrtc_disabled = disable_peer_connections(prefs);
+        if !webrtc_disabled || controller.is_null() {
+            done(WebviewHardening {
+                webrtc_disabled,
+                pings_blocked: false,
+            });
+            return;
+        }
+        install_ping_block(controller, move |pings_blocked| {
+            done(WebviewHardening {
+                webrtc_disabled,
+                pings_blocked,
+            })
+        });
+    }
+
+    /// Sends `_setPeerConnectionEnabled:NO` to the preferences and reads it
+    /// back. Returns whether it took.
+    fn disable_peer_connections(prefs: *mut Object) -> bool {
         if prefs.is_null() {
             return false;
         }
-        let responds: BOOL = msg_send![prefs, respondsToSelector: sel!(_setPeerConnectionEnabled:)];
-        let can_read: BOOL = msg_send![prefs, respondsToSelector: sel!(_peerConnectionEnabled)];
-        if responds == NO || can_read == NO {
-            return false;
+        // SAFETY: `prefs` is the live view's WKPreferences on the main
+        // thread. The private setter is only sent after `respondsToSelector:`
+        // confirms both it and the getter exist.
+        unsafe {
+            let responds: BOOL =
+                msg_send![prefs, respondsToSelector: sel!(_setPeerConnectionEnabled:)];
+            let can_read: BOOL = msg_send![prefs, respondsToSelector: sel!(_peerConnectionEnabled)];
+            if responds == NO || can_read == NO {
+                return false;
+            }
+            let _: () = msg_send![prefs, _setPeerConnectionEnabled: NO];
+            let still_on: BOOL = msg_send![prefs, _peerConnectionEnabled];
+            still_on == NO
         }
-        let _: () = msg_send![prefs, _setPeerConnectionEnabled: NO];
-        let still_on: BOOL = msg_send![prefs, _peerConnectionEnabled];
-        still_on == NO
+    }
+
+    /// A +1 retained `NSString` copy of `s`. The caller releases it.
+    unsafe fn ns_string(s: &str) -> *mut Object {
+        const NS_UTF8_STRING_ENCODING: usize = 4;
+        unsafe {
+            let alloc: *mut Object = msg_send![class!(NSString), alloc];
+            msg_send![alloc,
+                initWithBytes: s.as_ptr() as *const std::ffi::c_void
+                length: s.len()
+                encoding: NS_UTF8_STRING_ENCODING]
+        }
+    }
+
+    /// Compiles [`BLOCK_PING_RULES`] with the public `WKContentRuleListStore`
+    /// API and adds it to `controller`. Calls `done(true)` only when the
+    /// list compiled and was added.
+    fn install_ping_block(controller: *mut Object, done: impl Fn(bool) + 'static) {
+        // SAFETY: main thread; every object is either a class method result,
+        // an object retained here and released in the completion handler, or
+        // a +1 string released before returning. WebKit calls the completion
+        // handler on the main thread.
+        unsafe {
+            let store: *mut Object = msg_send![class!(WKContentRuleListStore), defaultStore];
+            if store.is_null() {
+                done(false);
+                return;
+            }
+            let _: *mut Object = msg_send![controller, retain];
+            let handler = ConcreteBlock::new(move |list: *mut Object, error: *mut Object| {
+                let ok = error.is_null() && !list.is_null();
+                if ok {
+                    let _: () = msg_send![controller, addContentRuleList: list];
+                } else {
+                    tracing::warn!(target: "claudette::documents", "the ping content rule list did not compile");
+                }
+                let _: () = msg_send![controller, release];
+                done(ok);
+            });
+            let handler = handler.copy();
+            let identifier = ns_string(BLOCK_PING_RULES_ID);
+            let rules = ns_string(BLOCK_PING_RULES);
+            let _: () = msg_send![store,
+                compileContentRuleListForIdentifier: identifier
+                encodedContentRuleList: rules
+                completionHandler: &*handler];
+            let _: () = msg_send![identifier, release];
+            let _: () = msg_send![rules, release];
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::{BLOCK_PING_RULES, BLOCK_PING_RULES_ID, WebviewHardening};
+    use std::ffi::CString;
+    use std::path::Path;
+    use webkit2gtk::glib::translate::ToGlibPtr;
+    use webkit2gtk::{SettingsExt, UserContentManager, WebViewExt, gio, glib};
+
+    type Done = Box<dyn FnOnce(bool)>;
+
+    /// What the save callback needs, boxed through `user_data`.
+    struct Pending {
+        manager: UserContentManager,
+        done: Done,
+    }
+
+    /// Reads back that WebRTC is off, then compiles and installs the `ping`
+    /// content filter, and calls `done` once with what took. `done` is not
+    /// called if WebKit never completes the save, which leaves documents
+    /// unavailable.
+    ///
+    /// Must run on the GTK main thread (inside `with_webview`).
+    pub(super) fn harden(
+        webview: &webkit2gtk::WebView,
+        filter_dir: &Path,
+        done: impl Fn(WebviewHardening) + 'static,
+    ) {
+        let webrtc_disabled = WebViewExt::settings(webview).is_some_and(|s| !s.enables_webrtc());
+        let manager = webview.user_content_manager();
+        let (true, Some(manager)) = (webrtc_disabled, manager) else {
+            done(WebviewHardening {
+                webrtc_disabled,
+                pings_blocked: false,
+            });
+            return;
+        };
+        let installed = install_ping_block(
+            manager,
+            filter_dir,
+            Box::new(move |pings_blocked| {
+                done(WebviewHardening {
+                    webrtc_disabled,
+                    pings_blocked,
+                })
+            }),
+        );
+        if let Err(done) = installed {
+            done(false);
+        }
+    }
+
+    /// Starts compiling [`BLOCK_PING_RULES`] into a filter store under
+    /// `filter_dir`. On success the save callback adds the filter to
+    /// `manager` and calls `done(true)`. Hands `done` back if the save
+    /// could not be started.
+    fn install_ping_block(
+        manager: UserContentManager,
+        filter_dir: &Path,
+        done: Done,
+    ) -> Result<(), Done> {
+        if std::fs::create_dir_all(filter_dir).is_err() {
+            return Err(done);
+        }
+        let (Some(dir), Ok(identifier)) = (
+            filter_dir.to_str().and_then(|d| CString::new(d).ok()),
+            CString::new(BLOCK_PING_RULES_ID),
+        ) else {
+            return Err(done);
+        };
+        let rules = glib::Bytes::from_static(BLOCK_PING_RULES.as_bytes());
+        // SAFETY: GTK main thread. The store is a new +1 reference passed to
+        // the callback (through `source`) and dropped there by
+        // `save_finish`'s caller unref; `identifier` and `rules` are copied
+        // or referenced by the call; `user_data` is a leaked `Box<Pending>`
+        // reclaimed exactly once in `on_saved`.
+        unsafe {
+            let store = webkit2gtk_sys::webkit_user_content_filter_store_new(dir.as_ptr());
+            if store.is_null() {
+                return Err(done);
+            }
+            let pending = Box::into_raw(Box::new(Pending { manager, done }));
+            webkit2gtk_sys::webkit_user_content_filter_store_save(
+                store,
+                identifier.as_ptr(),
+                rules.to_glib_none().0,
+                std::ptr::null_mut(),
+                Some(on_saved),
+                pending.cast(),
+            );
+        }
+        Ok(())
+    }
+
+    unsafe extern "C" fn on_saved(
+        source: *mut glib::gobject_ffi::GObject,
+        result: *mut gio::ffi::GAsyncResult,
+        user_data: glib::ffi::gpointer,
+    ) {
+        // SAFETY: `user_data` is the `Box<Pending>` leaked in
+        // `install_ping_block`, and GIO calls this exactly once. `source` is
+        // the store that started the save, which this callback owns.
+        unsafe {
+            let pending = Box::from_raw(user_data as *mut Pending);
+            let store = source as *mut webkit2gtk_sys::WebKitUserContentFilterStore;
+            let mut error: *mut glib::ffi::GError = std::ptr::null_mut();
+            let filter = webkit2gtk_sys::webkit_user_content_filter_store_save_finish(
+                store, result, &mut error,
+            );
+            let ok = !filter.is_null() && error.is_null();
+            if ok {
+                let manager: *mut webkit2gtk_sys::WebKitUserContentManager =
+                    pending.manager.to_glib_none().0;
+                webkit2gtk_sys::webkit_user_content_manager_add_filter(manager, filter);
+            } else {
+                tracing::warn!(target: "claudette::documents", "the ping content filter did not compile");
+            }
+            if !filter.is_null() {
+                webkit2gtk_sys::webkit_user_content_filter_unref(filter);
+            }
+            if !error.is_null() {
+                glib::ffi::g_error_free(error);
+            }
+            glib::gobject_ffi::g_object_unref(source);
+            (pending.done)(ok);
+        }
     }
 }
 
@@ -221,7 +508,8 @@ fn disable_peer_connections(wk_webview: *mut std::ffi::c_void) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct DocumentsAvailabilityInfo {
     pub available: bool,
-    /// `unsupported_platform`, `webrtc_not_disabled` or `not_initialized`.
+    /// `unsupported_platform`, `webrtc_not_disabled`, `ping_not_blocked` or
+    /// `not_initialized`.
     pub reason: Option<&'static str>,
 }
 

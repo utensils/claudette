@@ -134,6 +134,34 @@ pub fn inject_bridge(html: &str, doc: DocumentRef<'_>) -> String {
     }
 }
 
+/// Whether a webview navigation to `url` may proceed. Tauri calls this for
+/// every frame in the app webview (on macOS and Linux) but does not say
+/// which frame, so the rule is the union of what any frame may load:
+///
+/// - the app itself (`app_origins`, each `scheme://host[:port]`);
+/// - a well-formed document URL (the iframe loading a document);
+/// - `about:blank` and `about:srcdoc` (empty and `srcdoc` child frames).
+///
+/// Everything else is denied: a document frame navigating itself to the
+/// network (including `data:` and `blob:`), and the app being navigated
+/// away to any other site. A document that ends up as the top-level page is
+/// stopped separately, by the all-frames script.
+pub fn navigation_allowed<S: AsRef<str>>(url: &str, app_origins: &[S]) -> bool {
+    if url == "about:blank" || url == "about:srcdoc" || url.starts_with("about:blank#") {
+        return true;
+    }
+    if parse_document_url(url).is_some() {
+        return true;
+    }
+    app_origins.iter().any(|origin| {
+        let origin = origin.as_ref();
+        !origin.is_empty()
+            && url
+                .strip_prefix(origin)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+    })
+}
+
 /// Why documents cannot be shown on this machine. While any of these holds,
 /// every request is refused (fail closed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -143,6 +171,9 @@ pub enum Unavailable {
     UnsupportedPlatform,
     /// WebRTC could not be turned off in the app webview.
     WebRtcNotDisabled,
+    /// The content rule that blocks `ping` loads (`<a ping>`, preconnect,
+    /// DNS prefetch) could not be installed in the app webview.
+    PingNotBlocked,
     /// Setup has not decided yet.
     NotInitialized,
 }
@@ -153,18 +184,34 @@ impl Unavailable {
         match self {
             Unavailable::UnsupportedPlatform => "unsupported_platform",
             Unavailable::WebRtcNotDisabled => "webrtc_not_disabled",
+            Unavailable::PingNotBlocked => "ping_not_blocked",
             Unavailable::NotInitialized => "not_initialized",
         }
     }
 }
 
-/// Whether documents may be served, given the platform and whether the
-/// webview's WebRTC is off.
-pub fn availability(platform_supported: bool, webrtc_disabled: bool) -> Result<(), Unavailable> {
+/// What setup managed to switch off in the app webview. Documents are
+/// served only when every field is `true`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WebviewHardening {
+    /// WebRTC is off in every frame.
+    pub webrtc_disabled: bool,
+    /// `ping` loads are blocked in every frame.
+    pub pings_blocked: bool,
+}
+
+/// Whether documents may be served, given the platform and what setup
+/// switched off in the app webview.
+pub fn availability(
+    platform_supported: bool,
+    hardening: WebviewHardening,
+) -> Result<(), Unavailable> {
     if !platform_supported {
         Err(Unavailable::UnsupportedPlatform)
-    } else if !webrtc_disabled {
+    } else if !hardening.webrtc_disabled {
         Err(Unavailable::WebRtcNotDisabled)
+    } else if !hardening.pings_blocked {
+        Err(Unavailable::PingNotBlocked)
     } else {
         Ok(())
     }
@@ -180,10 +227,29 @@ fn not_found() -> DocumentResponse {
     }
 }
 
-/// Serves one request. Only `GET` of a well-formed document URL whose
-/// version exists, while documents are available, returns 200; everything
-/// else is a 404.
-pub fn serve(
+/// The label of the only webview that may load documents.
+pub const MAIN_WEBVIEW: &str = "main";
+
+/// Serves one request made by the webview labelled `webview_label`. Only
+/// `GET` of a well-formed document URL whose version exists, from the main
+/// webview, while documents are available, returns 200; everything else is
+/// a 404. This is the only public entry point, so the webview check cannot
+/// be skipped by a caller.
+pub fn serve_request(
+    webview_label: &str,
+    available: Result<(), Unavailable>,
+    method: &str,
+    uri: &str,
+    source: &dyn DocumentHtmlSource,
+    policy: &ServePolicy,
+) -> DocumentResponse {
+    if webview_label != MAIN_WEBVIEW {
+        return not_found();
+    }
+    serve(available, method, uri, source, policy)
+}
+
+fn serve(
     available: Result<(), Unavailable>,
     method: &str,
     uri: &str,
@@ -433,6 +499,7 @@ mod tests {
         for reason in [
             Unavailable::UnsupportedPlatform,
             Unavailable::WebRtcNotDisabled,
+            Unavailable::PingNotBlocked,
             Unavailable::NotInitialized,
         ] {
             let source = FakeSource::default();
@@ -455,25 +522,68 @@ mod tests {
         }
     }
 
+    const HARDENED: WebviewHardening = WebviewHardening {
+        webrtc_disabled: true,
+        pings_blocked: true,
+    };
+
     #[test]
     fn unsupported_platform_is_unavailable() {
         assert_eq!(
-            availability(false, true),
+            availability(false, HARDENED),
             Err(Unavailable::UnsupportedPlatform)
         );
         assert_eq!(
-            availability(false, false),
+            availability(false, WebviewHardening::default()),
             Err(Unavailable::UnsupportedPlatform)
         );
     }
 
     #[test]
     fn webrtc_left_on_is_unavailable() {
+        let hardening = WebviewHardening {
+            webrtc_disabled: false,
+            ..HARDENED
+        };
         assert_eq!(
-            availability(true, false),
+            availability(true, hardening),
             Err(Unavailable::WebRtcNotDisabled)
         );
-        assert_eq!(availability(true, true), Ok(()));
+    }
+
+    #[test]
+    fn pings_left_on_is_unavailable() {
+        let hardening = WebviewHardening {
+            pings_blocked: false,
+            ..HARDENED
+        };
+        assert_eq!(
+            availability(true, hardening),
+            Err(Unavailable::PingNotBlocked)
+        );
+        assert_eq!(availability(true, HARDENED), Ok(()));
+    }
+
+    /// Fails if the main-webview check in `serve_request` is removed.
+    #[test]
+    fn only_the_main_webview_is_served() {
+        let uri = format!("claudette-doc://{ID}/v2");
+        let source = FakeSource::default();
+        let ok = serve_request(MAIN_WEBVIEW, Ok(()), "GET", &uri, &source, &policy());
+        assert_eq!(ok.status, 200);
+        for label in ["", "other", "Main", "main ", "popup"] {
+            let source = FakeSource::default();
+            let r = serve_request(label, Ok(()), "GET", &uri, &source, &policy());
+            assert_eq!(r.status, 404, "{label:?}");
+            assert_eq!(
+                header(&r, "Content-Security-Policy"),
+                Some("default-src 'none'")
+            );
+            assert!(
+                source.calls.lock().unwrap().is_empty(),
+                "{label:?} must not read the store"
+            );
+        }
     }
 
     /// The app's own CSP is what stops a document frame from navigating
@@ -491,11 +601,88 @@ mod tests {
             .iter()
             .filter(|d| d.starts_with("frame-src") || d.starts_with("child-src"))
             .collect();
-        assert_eq!(
-            frame_src,
-            vec![&"frame-src claudette-doc: http://claudette-doc.localhost"]
-        );
+        assert_eq!(frame_src, vec![&"frame-src claudette-doc:"]);
         assert!(directives.contains(&"default-src 'self'"));
+    }
+
+    const ORIGINS: [&str; 4] = [
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "http://localhost:14253",
+    ];
+
+    #[test]
+    fn navigation_allows_the_app_documents_and_empty_frames() {
+        for url in [
+            "tauri://localhost",
+            "tauri://localhost/",
+            "tauri://localhost/index.html?x=1#y",
+            "http://tauri.localhost/",
+            "http://localhost:14253/",
+            "about:blank",
+            "about:srcdoc",
+            &format!("claudette-doc://{ID}/v3"),
+        ] {
+            assert!(navigation_allowed(url, &ORIGINS), "{url} should be allowed");
+        }
+    }
+
+    #[test]
+    fn navigation_denies_everything_else() {
+        for url in [
+            "https://example.com/",
+            "http://127.0.0.1:18765/self-nav?d=secret",
+            "http://localhost:14254/",
+            "http://localhost:142530/",
+            "tauri://localhost.evil.com/",
+            "tauri://localhostx/",
+            "http://tauri.localhost.evil.com/",
+            "data:text/html,<p>x",
+            "blob:tauri://localhost/0b8f5c1e",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "about:config",
+            "claudette-doc://not-a-uuid/v1",
+            &format!("claudette-doc://{ID}/v1?x=1"),
+            "http://claudette-doc.localhost/x/v1",
+            "",
+        ] {
+            assert!(!navigation_allowed(url, &ORIGINS), "{url} should be denied");
+        }
+        assert!(!navigation_allowed("tauri://localhost/", &[""]));
+    }
+
+    /// A sandboxed document needs `allow-popups` (spec), and popups stay
+    /// harmless only because no webview has a new-window handler: wry then
+    /// returns no window for `window.open` and `target=_blank`. Adding one
+    /// would hand documents a way to open new webviews; it needs a security
+    /// review of the document isolation first.
+    #[test]
+    fn no_new_window_handler_is_registered() {
+        fn walk(dir: &std::path::Path, hits: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, hits);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for needle in [
+                        "on_new_window",
+                        "new_window_req_handler",
+                        "NewWindowResponse",
+                    ] {
+                        if text.contains(needle) {
+                            hits.push(format!("{}: {needle}", path.display()));
+                        }
+                    }
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut hits = Vec::new();
+        walk(&root.join("src-tauri/src"), &mut hits);
+        assert!(hits.is_empty(), "new-window handler found: {hits:?}");
     }
 
     #[test]
