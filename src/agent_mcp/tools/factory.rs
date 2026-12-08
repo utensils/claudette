@@ -536,6 +536,7 @@ pub fn authorize(
                     risk: a.risk,
                     depends_on: a.depends_on,
                     hot_files: a.hot_files,
+                    depends_on_index: Vec::new(),
                 },
             }
         }

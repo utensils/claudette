@@ -285,12 +285,23 @@ async fn handle_payload(
             .await
         }
         // The caller is this bridge's session; tool arguments never name it.
-        BridgePayload::FactoryToolList => {
-            crate::commands::factory::agent_tools::list(&db_path, &chat_session_id)
-        }
+        BridgePayload::FactoryToolList => crate::commands::factory::proposals::add_proposal_tool(
+            crate::commands::factory::agent_tools::list(&db_path, &chat_session_id),
+            &db_path,
+            &chat_session_id,
+        ),
         BridgePayload::FactoryTool { name, arguments } => {
             crate::commands::factory::agent_tools::call(&app, &chat_session_id, &name, arguments)
                 .await
+        }
+        // Stores a proposal and draws its card; never starts anything.
+        BridgePayload::ProposeFactory { arguments } => {
+            crate::commands::factory::proposals::propose(
+                &app,
+                &db_path,
+                &chat_session_id,
+                arguments,
+            )
         }
     }
 }

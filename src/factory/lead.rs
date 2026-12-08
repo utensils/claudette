@@ -10,6 +10,7 @@ use crate::model::{
 };
 
 use super::outcome::FactoryStatusOutcome;
+use super::setup::check_dependency_indexes;
 use super::state::{
     NewFactory, NewTask, clean_hot_files, clean_title, factory_status_sources, map_create_outcome,
     new_factory_row,
@@ -30,27 +31,65 @@ pub struct NewLeadRun {
 
 /// Create an `active` factory led by `new.lead_workspace_id`, its initial
 /// backlog (in order) and its `running` lead run, all in one transaction.
-/// Validated like `state::create_factory` and `state::create_task`;
-/// initial tasks cannot have dependencies (the ids do not exist yet). On
-/// any error nothing is written.
+/// Validated like `state::create_factory` and `state::create_task`.
+/// Initial tasks cannot name dependencies by id (the ids do not exist
+/// yet); they name them by position with `depends_on_index`, resolved to
+/// the new ids here. On any error nothing is written.
 pub fn create_factory_with_lead(
+    db: &Database,
+    new: NewFactory,
+    tasks: Vec<NewTask>,
+    lead: NewLeadRun,
+) -> Result<(Factory, FactoryRun)> {
+    create_with_lead(db, new, tasks, lead, None)
+}
+
+/// [`create_factory_with_lead`] for "Save as draft": the factory is
+/// written `paused` with its plan and lead run, and marked a draft, so
+/// nothing runs and no brief goes out until the first resume
+/// ([`start_draft`]). The draft marker is written first, so a factory
+/// that exists as a draft is never mistaken for an ordinary paused one;
+/// a creation that fails removes the marker again.
+pub fn create_draft_factory_with_lead(
+    db: &Database,
+    new: NewFactory,
+    tasks: Vec<NewTask>,
+    lead: NewLeadRun,
+    source_chat_session_id: Option<&str>,
+) -> Result<(Factory, FactoryRun)> {
+    create_with_lead(db, new, tasks, lead, Some(source_chat_session_id))
+}
+
+/// `draft`: `Some(source chat)` for a draft.
+fn create_with_lead(
     db: &Database,
     mut new: NewFactory,
     tasks: Vec<NewTask>,
     lead: NewLeadRun,
+    draft: Option<Option<&str>>,
 ) -> Result<(Factory, FactoryRun)> {
     new.lead_session_id = Some(lead.chat_session_id.clone());
-    let factory = new_factory_row(new.clone())?;
-    let mut rows = Vec::with_capacity(tasks.len());
-    for (i, t) in tasks.into_iter().enumerate() {
+    let mut factory = new_factory_row(new.clone())?;
+    if draft.is_some() {
+        factory.status = FactoryStatus::Paused;
+    }
+    for t in &tasks {
         if !t.depends_on.is_empty() {
             return Err(FactoryError::Invalid(format!(
                 "initial task {:?} has dependencies; add them after creation",
                 t.title
             )));
         }
+    }
+    check_dependency_indexes(&tasks)?;
+    let ids: Vec<String> = tasks
+        .iter()
+        .map(|_| uuid::Uuid::new_v4().to_string())
+        .collect();
+    let mut rows = Vec::with_capacity(tasks.len());
+    for (i, t) in tasks.into_iter().enumerate() {
         rows.push(FactoryTask {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: ids[i].clone(),
             factory_id: factory.id.clone(),
             title: clean_title(&t.title)?,
             spec: t.spec,
@@ -59,7 +98,7 @@ pub fn create_factory_with_lead(
             stage: TaskStage::Backlog,
             blocked_reason: None,
             risk: t.risk.unwrap_or(TaskRisk::Routine),
-            depends_on: Vec::new(),
+            depends_on: t.depends_on_index.iter().map(|&d| ids[d].clone()).collect(),
             hot_files: clean_hot_files(&t.hot_files)?,
             workspace_id: None,
             issue_number: None,
@@ -96,12 +135,91 @@ pub fn create_factory_with_lead(
         finished_at: None,
         created_at: String::new(),
     };
-    let outcome = db.create_factory_with_lead_checked(&factory, &rows, &run)?;
-    let factory = map_create_outcome(outcome, new.lead_workspace_id, new.repository_id)?;
+    if let Some(source) = draft {
+        db.insert_factory_draft(&factory.id, source)?;
+    }
+    let written = db
+        .create_factory_with_lead_checked(&factory, &rows, &run)
+        .map_err(FactoryError::from)
+        .and_then(|outcome| {
+            map_create_outcome(
+                outcome,
+                new.lead_workspace_id.clone(),
+                new.repository_id.clone(),
+            )
+        });
+    let factory = match written {
+        Ok(f) => f,
+        Err(e) => {
+            if draft.is_some()
+                && let Err(cleanup) = db.delete_factory_draft(&factory.id)
+            {
+                tracing::warn!(
+                    target: "claudette::factory",
+                    factory_id = %factory.id,
+                    error = %cleanup,
+                    "could not remove the draft marker of a failed creation"
+                );
+            }
+            return Err(e);
+        }
+    };
     let run = db
         .get_factory_run(&run.id)?
         .ok_or_else(|| FactoryError::not_found("run", &run.id))?;
     Ok((factory, run))
+}
+
+/// A draft factory, as [`draft_info`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftInfo {
+    pub source_chat_session_id: Option<String>,
+    /// The first resume has sent the brief.
+    pub started: bool,
+}
+
+/// `Some` when `factory_id` was saved as a draft.
+pub fn draft_info(db: &Database, factory_id: &str) -> Result<Option<DraftInfo>> {
+    Ok(db.get_factory_draft(factory_id)?.map(|d| DraftInfo {
+        source_chat_session_id: d.source_chat_session_id,
+        started: d.started_at.is_some(),
+    }))
+}
+
+/// Whether `factory_id` was saved as a draft and has never been started.
+/// `false` for every factory created before drafts existed.
+pub fn never_started(db: &Database, factory_id: &str) -> Result<bool> {
+    Ok(draft_info(db, factory_id)?.is_some_and(|d| !d.started))
+}
+
+/// What [`start_draft`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftStartOutcome {
+    /// This call started the draft: the caller sends the first brief.
+    Started,
+    /// Not a draft, or already started: resume it the ordinary way.
+    NotADraft,
+}
+
+/// Start a never-started draft: move it `paused` -> `active` and claim its
+/// first start in one transaction, so of two concurrent resumes exactly
+/// one is told to send the brief. The other (and any later resume) gets
+/// [`DraftStartOutcome::NotADraft`]. A draft that is not paused (archived)
+/// is refused.
+pub fn start_draft(db: &Database, factory_id: &str) -> Result<DraftStartOutcome> {
+    use crate::db::DraftStart;
+    match db.start_factory_draft(factory_id)? {
+        DraftStart::Started => Ok(DraftStartOutcome::Started),
+        DraftStart::AlreadyStarted | DraftStart::NotADraft => Ok(DraftStartOutcome::NotADraft),
+        DraftStart::NotPaused => {
+            let f = super::state::get_factory(db, factory_id)?;
+            Err(FactoryError::IllegalFactoryStatus {
+                factory_id: factory_id.to_string(),
+                from: f.status,
+                to: FactoryStatus::Active,
+            })
+        }
+    }
 }
 
 /// Refuse to archive or delete `workspace_id` while it leads a factory
@@ -517,5 +635,198 @@ mod tests {
         archive_factory_with_lead(&db, &f.id).unwrap();
         // The earlier outcome is kept, not overwritten.
         assert_eq!(get_run(&db, &lead.id).unwrap().status, RunStatus::Failed);
+    }
+
+    // ----- dependencies by position and drafts -----
+
+    fn task_after(title: &str, deps: &[usize]) -> NewTask {
+        NewTask {
+            title: title.into(),
+            depends_on_index: deps.to_vec(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn initial_dependencies_by_position_resolve_to_the_new_ids() {
+        let db = Database::open_in_memory().unwrap();
+        seed(&db);
+        let (f, _) = create_factory_with_lead(
+            &db,
+            new_factory("lead"),
+            vec![
+                task_after("a", &[2]),
+                task_after("b", &[0, 2]),
+                task_after("c", &[]),
+            ],
+            lead_input(),
+        )
+        .unwrap();
+        let tasks = crate::factory::state::list_tasks(&db, &f.id).unwrap();
+        let id = |t: &str| tasks.iter().find(|x| x.title == t).unwrap().id.clone();
+        let deps = |t: &str| {
+            tasks
+                .iter()
+                .find(|x| x.title == t)
+                .unwrap()
+                .depends_on
+                .clone()
+        };
+        assert_eq!(deps("a"), [id("c")]);
+        assert_eq!(deps("b"), [id("a"), id("c")]);
+        assert!(deps("c").is_empty());
+    }
+
+    #[test]
+    fn bad_dependencies_by_position_write_nothing() {
+        let db = Database::open_in_memory().unwrap();
+        seed(&db);
+        for tasks in [
+            vec![task_after("a", &[0])],
+            vec![task_after("a", &[1])],
+            vec![task_after("a", &[1]), task_after("b", &[0])],
+        ] {
+            assert!(
+                create_factory_with_lead(&db, new_factory("lead"), tasks, lead_input()).is_err()
+            );
+        }
+        assert_eq!(count(&db, "factories"), 0);
+        // Outside a new factory's plan positions mean nothing: refused.
+        let (db, f) = db_with_factory();
+        let mut t = task_after("x", &[0]);
+        t.factory_id = f.id.clone();
+        assert!(
+            crate::factory::state::create_task(&db, t)
+                .unwrap_err()
+                .to_string()
+                .contains("depends_on_index")
+        );
+    }
+
+    fn draft(db: &Database) -> Factory {
+        create_draft_factory_with_lead(
+            db,
+            new_factory("lead"),
+            vec![new_task("a")],
+            lead_input(),
+            Some("chat-1"),
+        )
+        .unwrap()
+        .0
+    }
+
+    #[test]
+    fn a_draft_is_created_paused_and_never_started() {
+        let db = Database::open_in_memory().unwrap();
+        seed(&db);
+        let f = draft(&db);
+        assert_eq!(f.status, FactoryStatus::Paused);
+        assert!(never_started(&db, &f.id).unwrap());
+        assert_eq!(
+            draft_info(&db, &f.id)
+                .unwrap()
+                .unwrap()
+                .source_chat_session_id
+                .as_deref(),
+            Some("chat-1")
+        );
+        let snap = crate::factory::status::factory_status(&db, &f.id).unwrap();
+        assert!(snap.never_started);
+        // An ordinary factory, and every factory from before drafts, is not.
+        let (db2, ordinary) = db_with_factory();
+        assert!(!never_started(&db2, &ordinary.id).unwrap());
+        assert!(
+            !crate::factory::status::factory_status(&db2, &ordinary.id)
+                .unwrap()
+                .never_started
+        );
+        assert_eq!(
+            start_draft(&db2, &ordinary.id).unwrap(),
+            DraftStartOutcome::NotADraft
+        );
+    }
+
+    #[test]
+    fn a_failed_draft_creation_leaves_no_marker() {
+        let db = Database::open_in_memory().unwrap();
+        seed(&db);
+        // "other" belongs to r2: refused after the marker was written.
+        assert!(
+            create_draft_factory_with_lead(&db, new_factory("other"), vec![], lead_input(), None)
+                .is_err()
+        );
+        assert_eq!(count(&db, "factory_drafts"), 0);
+        assert_eq!(count(&db, "factories"), 0);
+    }
+
+    #[test]
+    fn a_draft_starts_exactly_once_under_concurrent_resumes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claudette.db");
+        let db = Database::open(&path).unwrap();
+        seed(&db);
+        let f = draft(&db);
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let (path, id, barrier) = (path.clone(), f.id.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    let db = Database::open(&path).unwrap();
+                    barrier.wait();
+                    start_draft(&db, &id).unwrap()
+                })
+            })
+            .collect();
+        let started = handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .filter(|o| *o == DraftStartOutcome::Started)
+            .count();
+        assert_eq!(started, 1);
+        assert_eq!(
+            db.get_factory(&f.id).unwrap().unwrap().status,
+            FactoryStatus::Active
+        );
+        assert!(!never_started(&db, &f.id).unwrap());
+        // Pause and resume later: never a second first start.
+        crate::factory::state::pause_factory(&db, &f.id).unwrap();
+        assert_eq!(
+            start_draft(&db, &f.id).unwrap(),
+            DraftStartOutcome::NotADraft
+        );
+        let firsts = db
+            .list_factory_events(&f.id)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.data.as_ref().is_some_and(|d| d["first_start"] == true))
+            .count();
+        assert_eq!(firsts, 1);
+    }
+
+    #[test]
+    fn an_archived_draft_cannot_start_and_archiving_cleans_up_its_marker_with_the_row() {
+        let db = Database::open_in_memory().unwrap();
+        seed(&db);
+        let f = draft(&db);
+        archive_factory_with_lead(&db, &f.id).unwrap();
+        assert!(matches!(
+            start_draft(&db, &f.id),
+            Err(FactoryError::IllegalFactoryStatus { .. })
+        ));
+        assert!(
+            never_started(&db, &f.id).unwrap(),
+            "the refused start claimed nothing"
+        );
+        // The snapshot does not offer a start for a factory not paused.
+        assert!(
+            !super::super::status::factory_status(&db, &f.id)
+                .unwrap()
+                .never_started
+        );
+        // Deleting the factory (its lead workspace going) drops the marker.
+        db.conn()
+            .execute("DELETE FROM factories WHERE id = ?1", [&f.id])
+            .unwrap();
+        assert_eq!(count(&db, "factory_drafts"), 0);
     }
 }

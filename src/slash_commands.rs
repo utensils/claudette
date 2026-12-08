@@ -242,6 +242,15 @@ pub fn native_command_registry() -> Vec<SlashCommand> {
         argument_hint: Some("[<path>|list|remove <path>|clear]".to_string()),
         kind: Some(NativeKind::LocalAction),
     });
+    commands.push(SlashCommand {
+        name: "factory".to_string(),
+        description: "Set up a factory with this goal. The chat comes along as context."
+            .to_string(),
+        source: "builtin".to_string(),
+        aliases: Vec::new(),
+        argument_hint: Some("[goal | status]".to_string()),
+        kind: Some(NativeKind::LocalAction),
+    });
     commands
 }
 
@@ -344,11 +353,16 @@ struct PluginCommandSpec {
 ///
 /// `plugin`/`marketplace` control plugin management and cannot be shadowed —
 /// their aliases are also reserved so the picker never exposes an unreachable
-/// duplicate. Other native commands (`config`, `usage`, `version`, `review`, …)
+/// duplicate. `factory` is reserved too: the owner's `/factory` is how a
+/// person starts a factory from a chat (and clears a declined proposal),
+/// so no file-based command may take it. Other native commands (`config`, `usage`, `version`, `review`, …)
 /// use plausible names that users may already have defined as local markdown
 /// commands, so they yield to file-based entries when a collision exists.
 fn is_reserved_native_name(name: &str) -> bool {
-    matches!(name, "plugin" | "plugins" | "marketplace" | "login")
+    matches!(
+        name,
+        "plugin" | "plugins" | "marketplace" | "login" | "factory"
+    )
 }
 
 fn collect_native_commands(commands: &mut Vec<SlashCommand>) {
@@ -938,6 +952,31 @@ mod tests {
         assert!(names.contains(&"model"));
         assert!(names.contains(&"permissions"));
         assert!(names.contains(&"keep-me"));
+    }
+
+    #[test]
+    fn test_factory_is_a_reserved_local_action() {
+        let natives = native_command_registry();
+        let factory = natives.iter().find(|c| c.name == "factory").unwrap();
+        assert_eq!(factory.source, "builtin");
+        assert_eq!(factory.kind, Some(NativeKind::LocalAction));
+        assert_eq!(factory.argument_hint.as_deref(), Some("[goal | status]"));
+        assert_eq!(
+            factory.description,
+            "Set up a factory with this goal. The chat comes along as context."
+        );
+        assert!(factory.aliases.is_empty());
+        assert!(is_reserved_native_name("factory"));
+
+        // A user or project `factory.md` cannot displace it.
+        let mut commands = vec![
+            SlashCommand::file_based("factory".into(), "My factory".into(), "user"),
+            SlashCommand::file_based("factory".into(), "Project factory".into(), "project"),
+        ];
+        collect_native_commands(&mut commands);
+        let rows: Vec<_> = commands.iter().filter(|c| c.name == "factory").collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].source, "builtin");
     }
 
     #[test]

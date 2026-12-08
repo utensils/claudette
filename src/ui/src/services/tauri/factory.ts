@@ -1,11 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   CreateFactoryInput,
+  Estimate,
   Factory,
   FactoryEvent,
   FactoryInsights,
   FactoryMembership,
   FactoryOverviewRow,
+  FactoryProposal,
   FactorySettingsPatch,
   FactoryStatusSnapshot,
   FactoryRun,
@@ -15,6 +17,7 @@ import type {
   NewTaskInput,
   Recipe,
   RecipeIssue,
+  SetupIssue,
   TaskPatch,
 } from "../../types/factory";
 import type {
@@ -256,4 +259,39 @@ export function describeFactoryReviewLoop(
 /** The templates the app ships ("Three-reviewer loop"), offered beside the saved ones. */
 export function listFactoryBuiltinRecipeTemplates(): Promise<RecipeTemplate[]> {
   return invoke("list_factory_builtin_recipe_templates");
+}
+
+/** Every problem with a setup, as `create_factory` would refuse it. Empty
+ *  when it can be created. */
+export function validateFactorySetup(input: CreateFactoryInput): Promise<SetupIssue[]> {
+  return invoke("validate_factory_setup", { input });
+}
+
+/** `null` until the repository has enough finished runs to go on. */
+export function factorySetupEstimate(
+  repositoryId: string,
+  taskCount: number,
+  riskyCount: number,
+  maxWorkers: number,
+): Promise<Estimate | null> {
+  return invoke("factory_setup_estimate", { repositoryId, taskCount, riskyCount, maxWorkers });
+}
+
+export function getFactoryProposal(id: string): Promise<FactoryProposal> {
+  return invoke("get_factory_proposal", { id });
+}
+
+/** A chat's proposals, oldest first. */
+export function listFactoryProposals(chatSessionId: string): Promise<FactoryProposal[]> {
+  return invoke("list_factory_proposals", { chatSessionId });
+}
+
+/** Also stops the chat proposing again until the owner clears it. */
+export function dismissFactoryProposal(id: string): Promise<FactoryProposal> {
+  return invoke("dismiss_factory_proposal", { id });
+}
+
+/** Lets the chat propose again; returns how many dismissals it cleared. */
+export function clearFactoryProposalRefusal(chatSessionId: string): Promise<number> {
+  return invoke("clear_factory_proposal_refusal", { chatSessionId });
 }

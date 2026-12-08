@@ -552,6 +552,7 @@ fn capability_methods() -> Vec<String> {
     let mut m: Vec<String> = METHODS
         .iter()
         .chain(factory_ipc::METHODS)
+        .chain(crate::commands::factory::start::ipc_methods())
         .map(|s| s.to_string())
         .collect();
     m.sort();

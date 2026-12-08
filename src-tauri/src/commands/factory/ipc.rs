@@ -92,8 +92,10 @@ pub(crate) enum Call {
     Pause {
         factory_id: String,
     },
+    /// `from_agent`: an agent may not start a never-started draft.
     Resume {
         factory_id: String,
+        from_agent: bool,
     },
     Complete {
         factory_id: String,
@@ -315,7 +317,7 @@ pub(crate) fn owner_only(method: &str, p: &Value) -> bool {
     }
 }
 
-fn from_an_agent(p: &Value) -> bool {
+pub(crate) fn from_an_agent(p: &Value) -> bool {
     p.get(CALLER_PARAM)
         .and_then(Value::as_str)
         .is_some_and(|s| !s.trim().is_empty())
@@ -346,6 +348,7 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
             },
             "factory_resume" => Call::Resume {
                 factory_id: id("factory_id")?,
+                from_agent: from_an_agent(p),
             },
             "factory_complete" => Call::Complete {
                 factory_id: id("factory_id")?,
@@ -455,6 +458,14 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
     if !METHODS.contains(&method) {
         return None;
     }
+    // Agents propose, people start: creating a factory is the owner's, and
+    // the refusal points the agent at `propose_factory`.
+    if from_an_agent(p) && method == "factory_create" {
+        return Some(Err(CommandError::new(
+            super::start::AGENT_CANNOT_START,
+            super::start::AGENT_CANNOT_START_MESSAGE,
+        )));
+    }
     if from_an_agent(p) && owner_only(method, p) {
         return Some(Err(CommandError::new(OWNER_ONLY, OWNER_ONLY_MESSAGE)));
     }
@@ -502,7 +513,10 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
             to_json(manage::update_factory_settings_with(mh, &factory_id, patch))
         }
         Call::Pause { factory_id } => to_json(manage::pause_factory_with(mh, &factory_id)),
-        Call::Resume { factory_id } => to_json(manage::resume_factory_with(mh, &factory_id)),
+        Call::Resume {
+            factory_id,
+            from_agent,
+        } => to_json(super::start::resume_or_start_factory_with(mh, &factory_id, from_agent).await),
         Call::Complete { factory_id } => {
             to_json(manage::complete_factory_with(mh, &factory_id).await)
         }
@@ -715,7 +729,14 @@ pub(crate) async fn dispatch(
     params: &Value,
 ) -> Option<CmdResult<Value>> {
     if !METHODS.contains(&method) {
-        return None;
+        // Starting a factory and proposals (`start`, `proposals`).
+        if !super::start::ipc_methods().any(|m| *m == method) {
+            return None;
+        }
+        let Some(state) = app.try_state::<AppState>() else {
+            return Some(Err(CommandError::new("db", "AppState not initialised")));
+        };
+        return super::start::dispatch(app, &state.db_path, method, params);
     }
     let Some(state) = app.try_state::<AppState>() else {
         return Some(Err(CommandError::new("db", "AppState not initialised")));

@@ -334,6 +334,11 @@ pub struct NewTask {
     pub depends_on: Vec<String>,
     /// Repo-relative paths; stored normalized.
     pub hot_files: Vec<String>,
+    /// Only in a factory's initial plan: positions of other tasks in the
+    /// same `tasks` array (earlier or later), resolved to ids as the
+    /// factory is written. Refused anywhere else, where the ids exist.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub depends_on_index: Vec<usize>,
 }
 
 /// A partial edit of a task's definition. `None` leaves a field unchanged.
@@ -458,6 +463,12 @@ fn new_task_row(db: &Database, new: NewTask) -> Result<FactoryTask> {
             "factory \"{}\" is {}; it takes no new tasks",
             factory.name, factory.status
         )));
+    }
+    if !new.depends_on_index.is_empty() {
+        return Err(FactoryError::Invalid(
+            "depends_on_index is only for a new factory's initial tasks; use depends_on with task ids"
+                .into(),
+        ));
     }
     let id = uuid::Uuid::new_v4().to_string();
     let others = db.list_factory_tasks(&factory.id)?;
