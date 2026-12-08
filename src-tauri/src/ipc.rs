@@ -66,6 +66,8 @@ const METHODS: &[&str] = &[
     "list_chat_sessions",
     "get_chat_session",
     "get_subagent_runs",
+    "resolve_subagent_model",
+    "stop_agent_background_task",
     "get_chat_snapshot",
     "load_completed_turns",
     "load_attachments_for_session",
@@ -439,6 +441,39 @@ pub(crate) async fn dispatch_method(
                     .map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())
+        }
+        "resolve_subagent_model" => {
+            let sid = param_chat_session_id(params)?;
+            let subagent_type = params
+                .get("subagent_type")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            let input_model = params
+                .get("input_model")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            let parent_model = params
+                .get("parent_model")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            let state = app_state(app)?;
+            let resolved = crate::commands::subagent_model::resolve_subagent_model(
+                sid,
+                subagent_type,
+                input_model,
+                parent_model,
+                state,
+            )
+            .await?;
+            serde_json::to_value(resolved).map_err(|e| e.to_string())
+        }
+        "stop_agent_background_task" => {
+            let sid = param_chat_session_id(params)?;
+            let task_id = string_param(params, "task_id")?;
+            let state = app_state(app)?;
+            crate::commands::terminal::stop_agent_background_task(sid, task_id, app.clone(), state)
+                .await?;
+            Ok(serde_json::Value::Null)
         }
         "get_chat_session" => handle_get_chat_session(app, params).await,
         "get_chat_snapshot" => handle_get_chat_snapshot(app, params).await,

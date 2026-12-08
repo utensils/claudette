@@ -272,3 +272,48 @@ async fn child_runs_are_listed_and_stopped_redacted_and_scoped_to_their_chat() {
     assert!(event["payload"].get("log_path").is_none());
     assert!(!event.to_string().contains("s3cret"));
 }
+
+#[tokio::test]
+async fn subagent_model_and_background_stop_route_through_dispatch() {
+    let f = setup().await;
+    let created = dispatch(
+        &f.state,
+        "create_workspace",
+        json!({"repository_id": f.repo.id, "name": "remote-agents"}),
+    )
+    .await
+    .unwrap();
+    let session = created["default_session_id"].as_str().unwrap().to_string();
+    let worktree = created["workspace"]["worktree_path"].as_str().unwrap();
+    let agents_dir = Path::new(worktree).join(".claude").join("agents");
+    std::fs::create_dir_all(&agents_dir).unwrap();
+    std::fs::write(
+        agents_dir.join("scout.md"),
+        "---\nname: scout\nmodel: haiku\n---\n",
+    )
+    .unwrap();
+
+    let resolved = dispatch(
+        &f.state,
+        "resolve_subagent_model",
+        json!({
+            "chat_session_id": session,
+            "subagent_type": "scout",
+            "input_model": null,
+            "parent_model": "opus",
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved, json!({"model": "haiku", "source": "definition"}));
+
+    // Stopping a task when no CLI process is active returns a clear error.
+    let err = dispatch(
+        &f.state,
+        "stop_agent_background_task",
+        json!({"chat_session_id": session, "task_id": "t1"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("not running"), "unexpected error: {err}");
+}

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { sendRemoteCommand } from "./remote";
-import { remoteConnectionForWorkspace } from "./remoteRouting";
+import { remoteConnectionForWorkspace, viaSession } from "./remoteRouting";
 
 /**
  * Terminals opened on a paired server, keyed by the local alias ID the
@@ -103,8 +103,14 @@ export function stopAgentBackgroundTask(
   chatSessionId: string,
   taskId: string,
 ): Promise<void> {
-  return invoke("stop_agent_background_task", {
+  return viaSession(
     chatSessionId,
-    taskId,
-  });
+    "stop_agent_background_task",
+    { task_id: taskId },
+    () =>
+      invoke("stop_agent_background_task", {
+        chatSessionId,
+        taskId,
+      }),
+  );
 }

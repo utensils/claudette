@@ -386,6 +386,19 @@ pub async fn dispatch(
             )
             .map_err(|e| e.to_string())
         }
+        "resolve_subagent_model" => crate::subagents::resolve_subagent_model(
+            state,
+            &param_chat_session_id(&params),
+            &params,
+        ),
+        "stop_agent_background_task" => {
+            crate::subagents::stop_agent_background_task(
+                state,
+                &param_chat_session_id(&params),
+                &param_str(&params, "task_id"),
+            )
+            .await
+        }
         "list_child_runs" => crate::child_runs::list(state, &param_chat_session_id(&params)),
         "request_child_run_stop" => crate::child_runs::request_stop(
             state,
