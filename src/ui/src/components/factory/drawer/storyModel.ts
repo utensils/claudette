@@ -14,6 +14,8 @@ export interface FindingLine {
   location: string;
   /** One line. */
   text: string;
+  /** The loop in force does not block on it. */
+  notBlocking?: true;
 }
 
 export type StoryParams = Record<string, string | number>;
@@ -50,6 +52,7 @@ export function findingLine(f: StoryFinding): FindingLine {
     priority: f.priority,
     location: f.line != null ? `${f.path}:${f.line}` : f.path,
     text: oneLine(f.scenario),
+    ...(f.blocking === false ? { notBlocking: true as const } : {}),
   };
 }
 
@@ -117,7 +120,7 @@ export function storyRow(entry: StoryEntry, index: number): StoryRow {
         at: entry.at,
         glyph: { kind: "state", state },
         tkey,
-        params: { round: entry.round, reviewers: t.reviewers, blocking: t.blocking },
+        params: { round: entry.round, reviewers: t.reviewers, blocking: t.open_blocking ?? t.blocking },
         findings: entry.findings.map(findingLine),
       });
     }

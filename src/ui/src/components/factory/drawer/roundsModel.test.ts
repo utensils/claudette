@@ -97,6 +97,26 @@ describe("roundsTable", () => {
   });
 });
 
+describe("loop-aware blocking", () => {
+  it("the merged cell does not count an open finding the loop does not block on", () => {
+    const base = {
+      merged: { blocking: 2, nits: 0, dropped: 0 },
+      findings: ["F1", "F2"],
+      ledger: [makeFinding("F1", { outcome: "open" }), makeFinding("F2", { outcome: "open" })],
+    };
+    const details = [
+      { id: "F1", priority: "P1" as const, outcome: "open" as const, blocking: true },
+      { id: "F2", priority: "P2" as const, outcome: "open" as const, blocking: false },
+    ];
+    const aware = roundsTable([makeRound(1, { ...base, finding_details: details })])!.rows[0];
+    expect(aware.merged.blocking).toBe(1);
+    expect(aware.ledger.map((f) => f.blocking)).toEqual([true, false]);
+    // An older payload: no `blocking` on the details, the count stays.
+    const old = roundsTable([makeRound(1, { ...base, finding_details: details.map(({ blocking: _b, ...d }) => d) })])!.rows[0];
+    expect(old.merged.blocking).toBe(2);
+  });
+});
+
 describe("ledgerRows", () => {
   it("shows id, priority, path:line, who raised it, dissent and the outcome with the round of the fix", () => {
     const round = makeRound(2, {
@@ -129,6 +149,7 @@ describe("ledgerRows", () => {
       { reviewer: "Antigravity", priority: "P2", dropped: false, reason: null },
       { reviewer: "Gemini", priority: null, dropped: true, reason: "no concrete failure" },
     ]);
+    expect(f1.blocking).toBeNull();
     expect(f2).toMatchObject({ location: "src/payments/webhook.ts", outcome: "declined", addressedAfter: 2, priority: "P2" });
   });
 

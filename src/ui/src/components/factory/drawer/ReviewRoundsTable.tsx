@@ -63,7 +63,7 @@ function LedgerItem({ f }: { f: LedgerRow }) {
         {f.priority && <span className={styles.priority}>{f.priority}</span>}
         <code className={styles.mono}>{f.location}</code>
         <span className={styles.outcome} data-outcome={f.outcome}>
-          {td(`rounds.outcome_${f.outcome}`)}
+          {f.outcome === "open" && f.blocking === false ? t("rounds.not_blocking") : td(`rounds.outcome_${f.outcome}`)}
           {f.addressedAfter != null && ` · ${t("rounds.fixed_after", { round: f.addressedAfter })}`}
         </span>
       </div>

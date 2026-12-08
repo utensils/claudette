@@ -147,9 +147,10 @@ function NeedRow({ factoryId, item, primary, waited, onChanged, onOpenTask }: Ne
   if (view === "approval") {
     heading = t("needs.approve_title", { title: title ?? t("needs.untitled") });
     if (item.review && item.review.reviewers > 0) {
-      detail = t(item.review.blocking > 0 ? "needs.review_blocking" : "needs.review_clean", {
+      const blocking = item.review.open_blocking ?? item.review.blocking;
+      detail = t(blocking > 0 ? "needs.review_blocking" : "needs.review_clean", {
         count: item.review.reviewers,
-        blocking: item.review.blocking,
+        blocking,
       });
     }
     if (item.merge_after_approval) detail = detail ? `${detail} ${t("needs.merge_note")}` : t("needs.merge_note");

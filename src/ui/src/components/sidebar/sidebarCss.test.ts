@@ -40,6 +40,17 @@ describe("Sidebar.module.css invariants", () => {
   });
 });
 
+describe("factory header row", () => {
+  it("keeps the factory name from collapsing and lets the count pill shrink first", () => {
+    const css = readCss("Sidebar.module.css");
+    expect(css).toMatch(/\.factoryHeader\s+\.wsInfo\s*{[^}]*min-width:\s*8ch\s*;/);
+    const count = ruleBody(css, ".factoryPillCount");
+    expect(count).toMatch(/flex-shrink:\s*1000\s*;/);
+    expect(count).toMatch(/min-width:\s*0\s*;/);
+    expect(ruleBody(css, ".factoryPill")).toMatch(/flex-shrink:\s*0\s*;/);
+  });
+});
+
 describe("workspace row refresh rules", () => {
   it("keeps rows at least 44px tall and ellipsizes the name and branch", () => {
     const css = readCss("Sidebar.module.css");

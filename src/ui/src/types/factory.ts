@@ -938,6 +938,11 @@ export interface RoundFindingDetail {
   outcome: FindingOutcome;
   /** The round after which the fix run that reported it fixed or declined ran. */
   addressed_after_round?: number;
+  /**
+   * Whether the loop in force blocks on this finding's priority. Absent
+   * without a loop or from an older build.
+   */
+  blocking?: boolean;
 }
 
 export interface RoundReviewer {
@@ -1027,6 +1032,11 @@ export interface RoundTally {
   failed: number;
   blocking: number;
   verdict: ReviewVerdict | null;
+  /**
+   * Blocking findings still open as the task's review loop counts them; null
+   * when no loop governs the task. Absent from older builds: read `blocking`.
+   */
+  open_blocking?: number | null;
 }
 
 export type NeedKind = "approval" | "question" | "action";
@@ -1192,6 +1202,8 @@ export interface StoryFinding {
   path: string;
   line: number | null;
   scenario: string;
+  /** Whether the loop in force blocks on it; absent without a loop. */
+  blocking?: boolean;
 }
 
 export type StoryEntry =
