@@ -1,4 +1,4 @@
-import type { ElementType, ReactNode } from "react";
+import type { ElementType, KeyboardEvent, ReactNode } from "react";
 import { cx } from "./cx";
 import { Icon } from "./Icon";
 import { Surface } from "./Surface";
@@ -49,6 +49,23 @@ export function StatTile({
     );
   }
 
+  // Keys open the tile on the native schedule (Enter on keydown, Space on
+  // keyup) and cancel the browser's own activation so it opens once. A
+  // Space keyup must not reach the modal's first focused control.
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (!e.repeat) onOpen();
+    } else if (e.key === " ") {
+      e.preventDefault();
+    }
+  };
+  const onKeyUp = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== " ") return;
+    e.preventDefault();
+    onOpen();
+  };
+
   // The same level 2 surface as a native button. A button holds phrasing
   // content only, so the parts are spans; the flex column blockifies them.
   return (
@@ -57,6 +74,8 @@ export function StatTile({
       className={cx(surfaceStyles.surface, surfaceStyles.raised, styles.tile, styles.interactive, className)}
       data-level={2}
       onClick={onOpen}
+      onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
       aria-haspopup="dialog"
       data-metric-tile={tileId}
     >

@@ -28,7 +28,7 @@ const placeholderLoad: MetricDetailLoader = () => Promise.resolve(EMPTY_DETAIL);
 
 /** A dashboard tile's detail modal: the shared frame with that tile's
  *  title, split choices, columns and current number. */
-export function MetricDetailModal() {
+export function MetricDetailModal({ load = placeholderLoad }: { load?: MetricDetailLoader } = {}) {
   const { t } = useTranslation("dashboard");
   const modalData = useAppStore((s) => s.modalData);
   const dashboardRange = useAppStore((s) => s.dashboardRange);
@@ -74,7 +74,7 @@ export function MetricDetailModal() {
         context={headline.context}
         initialRange={initialRange}
         splitOptions={splitOptions(config, t)}
-        load={placeholderLoad}
+        load={load}
         columns={detailColumns(config, t)}
         chartTitle={t("detail_chart_title", { metric: title })}
         formatValue={config.formatValue}
