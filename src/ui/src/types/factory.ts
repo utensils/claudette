@@ -58,6 +58,8 @@ export interface RecipeAgent {
   backend_id: string | null;
   model: string | null;
   effort: string | null;
+  /** A review role's member only: this reviewer's own prompt. Absent when unset. */
+  prompt?: PromptSource;
 }
 
 export interface PromptSource {
@@ -84,6 +86,8 @@ export interface RecipeRole {
   timeout_minutes: number | null;
   fallback: RecipeAgent[];
   use_when: string;
+  /** A review role only. Absent means one review round and one fix round. */
+  review_loop?: ReviewLoop;
 }
 
 export interface Recipe {
@@ -395,7 +399,22 @@ export type RecipeIssue =
   | { issue: "unknown_permission"; role: string; permission: string }
   | { issue: "lead_permission_not_full"; role: string }
   | { issue: "unknown_builtin"; role: string; name: string }
-  | { issue: "zero_timeout"; role: string };
+  | { issue: "zero_timeout"; role: string }
+  | { issue: "review_loop_on_non_review_role"; role: string }
+  | { issue: "auto_rounds_out_of_range"; role: string; value: number }
+  | { issue: "empty_blocking"; role: string }
+  | { issue: "unknown_loop_value"; role: string; field: string; value: string }
+  | { issue: "reviewer_prompt_on_non_review_role"; role: string }
+  | { issue: "prompt_on_fallback_or_merge_agent"; role: string }
+  | { issue: "unknown_reviewer_builtin"; role: string; reviewer: number; name: string }
+  | { issue: "unknown_reviewer_skill"; role: string; reviewer: number; name: string }
+  | { issue: "unknown_reviewer_command"; role: string; reviewer: number; name: string }
+  | { issue: "unknown_key"; path: string; key: string }
+  | { issue: "review_overrides_recipe"; role: string; fields: string[] }
+  | { issue: "fix_without_loop"; role: string }
+  | { issue: "unknown_agent_name"; name: string }
+  | { issue: "command_without_agent"; name: string }
+  | { issue: "nothing_understood" };
 
 export type RecipeSource = "repo" | "template" | "default";
 
@@ -403,6 +422,8 @@ export interface NewFactoryRecipe {
   recipe: Recipe;
   source: RecipeSource;
   issues: RecipeIssue[];
+  /** The repository's `factory.review` changed the review role of the `source` recipe. Absent from older backends. */
+  repo_review?: boolean;
   /** The repository's worker limit, when the backend reports one. */
   max_workers?: number | null;
 }
@@ -548,4 +569,98 @@ export interface FactoryOverviewRow {
   awaiting_approval: number;
   open_owner_actions: number;
   today: UsageTotals;
+}
+
+// ---------------------------------------------------------------------------
+// Review loops (`src/model/factory_review_loop.rs`, `src/factory/review_loop.rs`).
+// Enum fields may hold a value a newer app wrote; validation reports it.
+// ---------------------------------------------------------------------------
+
+/** Highest `auto_rounds` a loop may ask for. */
+export const MAX_AUTO_ROUNDS = 10;
+
+/** `ask_each_round`, `stop_and_ask` and `accept` are read as aliases and saved canonically. */
+export const LOOP_THENS = ["ask", "stop", "continue"] as const;
+export type LoopThen = (typeof LOOP_THENS)[number];
+export const REREVIEWS = ["delta", "full"] as const;
+export type Rereview = (typeof REREVIEWS)[number];
+export const STOP_RULES = ["fix_outgrows_change", "findings_on_fix_code", "preexisting_p0"] as const;
+export type StopRule = (typeof STOP_RULES)[number];
+export const FIX_MODES = ["same_session", "fresh"] as const;
+export type FixMode = (typeof FIX_MODES)[number];
+export const LOOP_SCOPES = ["every_task", "risky_only"] as const;
+export type LoopScope = (typeof LOOP_SCOPES)[number];
+
+export interface ReviewLoop {
+  auto_rounds: number;
+  then: LoopThen;
+  blocking: FindingPriority[];
+  rereview: Rereview;
+  stop_early: StopRule[];
+  fix: FixMode;
+  applies_to: LoopScope;
+  /** The owner's own words, from "Describe it". */
+  described_as?: string;
+}
+
+export interface GrowthNumbers {
+  original_lines: number;
+  fix_lines: number;
+  blocking: number;
+  blocking_on_fix_code: number;
+  preexisting_p0: number;
+}
+
+export type LoopReason =
+  | { kind: "growth"; rules: StopRule[] }
+  | { kind: "round_cap"; rounds: number };
+
+export type LoopStep =
+  | { step: "converged" }
+  | { step: "fix_then_review" }
+  | { step: "ask_owner"; reason: LoopReason }
+  | { step: "stop"; reason: LoopReason }
+  | { step: "accept_open" };
+
+export type FindingOutcome = "open" | "fixed" | "declined" | "deferred" | "carried";
+
+export interface FindingDissent {
+  reviewer: string;
+  priority?: FindingPriority;
+  dropped: boolean;
+  reason?: string;
+}
+
+export interface LedgerFinding {
+  id: string;
+  round_raised: number;
+  priority?: FindingPriority;
+  category?: string;
+  path: string;
+  line?: number;
+  scenario: string;
+  raised_by: string[];
+  dissent: FindingDissent[];
+  on_fix_code: boolean;
+  outcome: FindingOutcome;
+  reason?: string;
+}
+
+export interface RoundReviewer {
+  label: string;
+  run_id?: string;
+  verdict?: ReviewVerdict;
+  blocking: number;
+}
+
+export interface ReviewRoundRecord {
+  round: number;
+  head_sha?: string;
+  base_sha?: string;
+  counts: boolean;
+  reviewers: RoundReviewer[];
+  merged: { blocking: number; nits: number; dropped: number };
+  growth?: GrowthNumbers;
+  findings: string[];
+  step?: LoopStep;
 }

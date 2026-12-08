@@ -19,6 +19,7 @@ use claudette::factory::briefs::BUILTIN_BRIEF_NAMES;
 use claudette::factory::recipe::{
     self, PromptVars, RecipeError, RecipeTemplate, describe_standing_permissions,
 };
+use claudette::factory::review_loop::{self, DescribeCatalog, DescribeResult};
 use claudette::factory::templates::{self, PromptProblem, TemplateError};
 use claudette::model::Recipe;
 use claudette::slash_commands::{self, SlashCommand};
@@ -195,6 +196,31 @@ pub(crate) fn check_prompts_in(
     ))
 }
 
+// ----- review loops -----
+
+/// Read a sentence describing a review loop and normalize it, checking a
+/// reviewer's command or skill against what `repository_id` offers (the
+/// same discovery as the prompt check). Nothing is saved; the editor shows
+/// the result and the owner saves it.
+pub(crate) fn describe_review_loop_in(
+    db: &Database,
+    text: &str,
+    catalog: Option<DescribeCatalog>,
+    repository_id: Option<&str>,
+) -> CmdResult<DescribeResult> {
+    let skills = skills_for(db, repository_id)?;
+    Ok(review_loop::describe_and_normalize(
+        text,
+        &catalog.unwrap_or_default(),
+        &skills,
+    ))
+}
+
+/// The templates the app ships, offered beside the owner's saved ones.
+pub(crate) fn builtin_templates_inner() -> Vec<RecipeTemplate> {
+    templates::builtin_templates()
+}
+
 // ----- Tauri commands -----
 
 #[tauri::command]
@@ -257,6 +283,26 @@ pub async fn check_factory_recipe_prompts(
     state: State<'_, AppState>,
 ) -> CmdResult<Vec<PromptProblem>> {
     check_prompts_in(&open_db(&state.db_path)?, &recipe, repository_id.as_deref())
+}
+
+#[tauri::command]
+pub async fn factory_describe_review_loop(
+    text: String,
+    catalog: Option<DescribeCatalog>,
+    repository_id: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<DescribeResult> {
+    describe_review_loop_in(
+        &open_db(&state.db_path)?,
+        &text,
+        catalog,
+        repository_id.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub async fn list_factory_builtin_recipe_templates() -> CmdResult<Vec<RecipeTemplate>> {
+    Ok(builtin_templates_inner())
 }
 
 #[cfg(test)]
@@ -467,6 +513,41 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].role, "implement-routine");
         assert_eq!(problems[0].name, "t12-gone");
+    }
+
+    #[test]
+    fn describe_checks_reviewer_commands_against_the_repository() {
+        let (_dir, db) = db();
+        let repo_dir = tempfile::tempdir().unwrap();
+        repo(&db, repo_dir.path());
+        skill_dir(repo_dir.path(), "t23-known");
+        let text = "Use codex and claude to review 2 times, then ask me.";
+        let got = describe_review_loop_in(&db, text, None, None).unwrap();
+        assert!(got.patch.is_some(), "{got:?}");
+
+        let known = "Use Claude and the /t23-known command, 2 rounds, then ask me.";
+        let got = describe_review_loop_in(&db, known, None, Some("repo-1")).unwrap();
+        assert!(got.patch.is_some(), "{got:?}");
+
+        let missing = "Use Claude and the /t23-missing command, 2 rounds, then ask me.";
+        let got = describe_review_loop_in(&db, missing, None, Some("repo-1")).unwrap();
+        assert_eq!(got.patch, None);
+        assert!(
+            got.described.issues.iter().any(|i| matches!(
+                i,
+                claudette::factory::recipe::RecipeIssue::UnknownReviewerCommand { name, .. }
+                    if name == "t23-missing"
+            )),
+            "{:?}",
+            got.described.issues
+        );
+        assert_eq!(
+            describe_review_loop_in(&db, text, None, Some("missing"))
+                .unwrap_err()
+                .code,
+            "not_found"
+        );
+        assert_eq!(builtin_templates_inner(), templates::builtin_templates());
     }
 
     #[test]

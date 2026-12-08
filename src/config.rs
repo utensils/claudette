@@ -26,6 +26,13 @@ pub struct ClaudetteConfig {
     /// message.
     #[serde(skip)]
     pub warnings: Vec<String>,
+    /// `factory.review` when the file sets no `factory.recipe`: the change to
+    /// the review role of whichever recipe a new factory starts from (the
+    /// first app template, else the default). Applied by
+    /// `recipe::recipe_for_new_factory`. When the file sets a recipe, the
+    /// section is folded into it instead and this is `None`.
+    #[serde(skip)]
+    pub factory_review: Option<crate::factory::review_loop::ReviewPatch>,
 }
 
 /// The `factory` section of `.claudette.json`: what a new factory in this
@@ -54,17 +61,26 @@ struct FactoryProbe {
 /// key is `None` with no warning. A value that cannot be read, or has the
 /// wrong shape, is ignored as a whole; an invalid recipe or a worker limit
 /// below 1 drops just that field. Every problem is pushed to `warnings`.
-fn read_factory(contents: &str, warnings: &mut Vec<String>) -> Option<FactoryConfig> {
+fn read_factory(
+    contents: &str,
+    warnings: &mut Vec<String>,
+    review_patch: &mut Option<crate::factory::review_loop::ReviewPatch>,
+) -> Option<FactoryConfig> {
     let ignore = |e: &dyn std::fmt::Display| {
         format!("Ignoring \"factory\" in {CONFIG_FILE_NAME}: it is not valid: {e}")
     };
-    let value = match serde_json::from_str::<FactoryProbe>(contents) {
+    let mut value = match serde_json::from_str::<FactoryProbe>(contents) {
         Ok(probe) => probe.factory?,
         Err(e) => {
             warnings.push(ignore(&e));
             return None;
         }
     };
+    // `review` is read on its own, so a bad one never costs the rest.
+    let review = value
+        .as_object_mut()
+        .and_then(|o| o.remove("review"))
+        .filter(|v| !v.is_null());
     let mut factory: FactoryConfig = match serde_json::from_value(value) {
         Ok(f) => f,
         Err(e) => {
@@ -72,6 +88,9 @@ fn read_factory(contents: &str, warnings: &mut Vec<String>) -> Option<FactoryCon
             return None;
         }
     };
+    if let Some(review) = review {
+        *review_patch = fold_review(&mut factory, review, warnings);
+    }
     if let Some(recipe) = &factory.recipe {
         let issues = crate::factory::recipe::validate_recipe(recipe);
         if !issues.is_empty() {
@@ -93,6 +112,86 @@ fn read_factory(contents: &str, warnings: &mut Vec<String>) -> Option<FactoryCon
         factory.max_workers = None;
     }
     Some(factory)
+}
+
+/// Read the `factory.review` shorthand. When the file sets a recipe, the
+/// section is folded into its review role here (and validated with it
+/// afterwards, as before). Otherwise the patch is returned, to be applied
+/// to whichever recipe a new factory starts from; it is checked against
+/// the default recipe so an unusable one is reported now. A section that
+/// cannot be read, or has errors, is ignored with a warning; its warnings
+/// (unknown keys, `fix` without `loop`, `review` replacing what `recipe`
+/// set) are pushed but do not stop it.
+fn fold_review(
+    factory: &mut FactoryConfig,
+    review: serde_json::Value,
+    warnings: &mut Vec<String>,
+) -> Option<crate::factory::review_loop::ReviewPatch> {
+    use crate::factory::recipe::RecipeIssue;
+    use crate::factory::review_loop::{self, ReviewInput};
+
+    let list = |issues: &[RecipeIssue]| {
+        issues
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let input: ReviewInput = match serde_json::from_value(review) {
+        Ok(input) => input,
+        Err(e) => {
+            warnings.push(format!(
+                "Ignoring \"factory.review\" in {CONFIG_FILE_NAME}: it is not valid: {e}"
+            ));
+            return None;
+        }
+    };
+    let normalized = match review_loop::normalize(&input) {
+        Ok(n) => n,
+        Err(issues) => {
+            warnings.push(format!(
+                "Ignoring \"factory.review\" in {CONFIG_FILE_NAME}: {}",
+                list(&issues)
+            ));
+            return None;
+        }
+    };
+    if !normalized.warnings.is_empty() {
+        warnings.push(format!(
+            "In \"factory.review\" in {CONFIG_FILE_NAME}: {}",
+            list(&normalized.warnings)
+        ));
+    }
+    let Some(recipe) = factory.recipe.as_mut() else {
+        let mut probe = crate::factory::recipe::default_recipe();
+        review_loop::apply_patch(&mut probe, &normalized.patch);
+        let issues = crate::factory::recipe::validate_recipe(&probe);
+        if !issues.is_empty() {
+            warnings.push(format!(
+                "Ignoring \"factory.review\" in {CONFIG_FILE_NAME}: {}",
+                list(&issues)
+            ));
+            return None;
+        }
+        return Some(normalized.patch);
+    };
+    let replaced = review_loop::apply_patch(recipe, &normalized.patch);
+    if !replaced.is_empty() {
+        let role = recipe
+            .roles
+            .iter()
+            .find(|r| r.kind == crate::model::RoleKind::Review)
+            .map(|r| r.id.clone())
+            .unwrap_or_default();
+        warnings.push(format!(
+            "In {CONFIG_FILE_NAME}: {}",
+            RecipeIssue::ReviewOverridesRecipe {
+                role,
+                fields: replaced
+            }
+        ));
+    }
+    None
 }
 
 /// Script definitions within `.claudette.json`.
@@ -119,7 +218,7 @@ pub fn load_config(repo_path: &Path) -> Result<Option<ClaudetteConfig>, String> 
 
     let mut config: ClaudetteConfig = serde_json::from_str(&contents)
         .map_err(|e| format!("Failed to parse {CONFIG_FILE_NAME}: {e}"))?;
-    config.factory = read_factory(&contents, &mut config.warnings);
+    config.factory = read_factory(&contents, &mut config.warnings, &mut config.factory_review);
 
     for warning in unlogged_warnings(&config_path, &config.warnings) {
         tracing::warn!(target: "claudette::config", path = %config_path.display(), "{warning}");
@@ -438,6 +537,116 @@ mod tests {
         let config = load(r#"{"factory": {"max_workers": 1}}"#);
         assert_eq!(config.factory.unwrap().max_workers, Some(1));
         assert!(config.warnings.is_empty());
+    }
+
+    // --- `factory.review` shorthand ---
+
+    /// The review role of the recipe a new factory would start from.
+    fn review_role(config: &ClaudetteConfig) -> crate::model::RecipeRole {
+        crate::factory::recipe::recipe_for_new_factory(Some(config), &[])
+            .roles
+            .iter()
+            .find(|r| r.kind == crate::model::RoleKind::Review)
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn test_review_shorthand_alone_is_kept_for_the_recipe_a_new_factory_starts_from() {
+        let config = load(
+            r#"{"factory": {"max_workers": 2, "review": {
+                "reviewers": [{"agent": "codex"}, {"agent": "claude-code"}],
+                "merge": {"agent": "claude"},
+                "loop": {"auto_rounds": 2}}}}"#,
+        );
+        assert_eq!(config.warnings, Vec::<String>::new());
+        assert_eq!(config.factory.as_ref().unwrap().max_workers, Some(2));
+        // No recipe is made up: the patch waits for the recipe a new
+        // factory starts from (a template, else the default).
+        assert_eq!(config.factory.as_ref().unwrap().recipe, None);
+        assert!(config.factory_review.is_some());
+        let recipe = crate::factory::recipe::recipe_for_new_factory(Some(&config), &[]);
+        let default = crate::factory::recipe::default_recipe();
+        assert_eq!(recipe.roles.len(), default.roles.len());
+        let review = recipe
+            .roles
+            .iter()
+            .find(|r| r.kind == crate::model::RoleKind::Review)
+            .unwrap()
+            .clone();
+        let backends: Vec<_> = review
+            .agents
+            .iter()
+            .map(|a| a.backend_id.as_deref().unwrap())
+            .collect();
+        assert_eq!(backends, ["codex", "anthropic"]);
+        assert_eq!(review.review_loop.unwrap().auto_rounds, 2);
+    }
+
+    #[test]
+    fn test_review_shorthand_wins_over_the_recipe_role_with_a_warning() {
+        let config = load(
+            r#"{"factory": {
+                "recipe": {"roles": [
+                    {"id": "lead", "kind": "lead", "agents": [{}]},
+                    {"id": "checks", "kind": "review", "agents": [{"backend": "antigravity"}],
+                     "timeout_minutes": 30}
+                ]},
+                "review": {"reviewers": [{"agent": "codex"}], "loop": {"auto_rounds": 2}}}}"#,
+        );
+        assert_eq!(config.warnings.len(), 1, "{:?}", config.warnings);
+        assert!(
+            config.warnings[0].contains("replaced the reviewers, loop of recipe role \"checks\""),
+            "{}",
+            config.warnings[0]
+        );
+        let review = review_role(&config);
+        assert_eq!(review.id, "checks");
+        assert_eq!(review.agents[0].backend_id.as_deref(), Some("codex"));
+        // Fields `review` does not set are the recipe's.
+        assert_eq!(review.timeout_minutes, Some(30));
+    }
+
+    #[test]
+    fn test_review_shorthand_with_errors_is_ignored_and_the_recipe_kept() {
+        for bad in [
+            r#"{"loop": {"then": "sometimes"}}"#,
+            r#"{"loop": {"auto_rounds": 0}}"#,
+            r#"{"reviewers": "codex"}"#,
+            r#"5"#,
+        ] {
+            let config = load(&format!(
+                r#"{{{OTHER_KEYS}, "factory": {{"max_workers": 3,
+                    "recipe": {{"roles": [{{"id": "lead", "kind": "lead", "agents": [{{}}]}}]}},
+                    "review": {bad}}}}}"#
+            ));
+            assert_other_keys_loaded(&config);
+            assert_eq!(config.warnings.len(), 1, "{bad}: {:?}", config.warnings);
+            assert!(
+                config.warnings[0].starts_with("Ignoring \"factory.review\""),
+                "{bad}: {}",
+                config.warnings[0]
+            );
+            let factory = config.factory.unwrap();
+            assert_eq!(factory.max_workers, Some(3));
+            assert_eq!(factory.recipe.unwrap().roles.len(), 1, "{bad}");
+        }
+    }
+
+    #[test]
+    fn test_review_shorthand_unknown_keys_warn_and_still_apply() {
+        let config =
+            load(r#"{"factory": {"review": {"reviewers": [{"agent": "codex", "modle": "x"}]}}}"#);
+        assert_eq!(config.warnings.len(), 1);
+        assert!(
+            config.warnings[0].contains("unknown key \"modle\" in review.reviewers[0]"),
+            "{}",
+            config.warnings[0]
+        );
+        assert_eq!(
+            review_role(&config).agents[0].backend_id.as_deref(),
+            Some("codex")
+        );
     }
 
     #[test]

@@ -50,6 +50,7 @@ const SPEC_METHODS: &[&str] = &[
     "factory_task_request_changes",
     "factory_insights",
     "factory_overview",
+    "factory_describe_review_loop",
 ];
 
 // ----- hosts -----
@@ -332,6 +333,7 @@ fn sample(fx: &Fx, method: &str) -> (Value, &'static [&'static str]) {
         ),
         "factory_insights" => (json!({ "factory_id": f }), &["factory_id"]),
         "factory_overview" => (json!({}), &[]),
+        "factory_describe_review_loop" => (json!({ "text": "Codex reviews twice." }), &["text"]),
         other => panic!("no sample for {other}"),
     }
 }
@@ -734,6 +736,30 @@ async fn every_method_dispatches_to_its_layer() {
     assert_eq!(err.code, "invalid");
     ok("factory_overview");
 
+    let v = fx
+        .call(
+            "factory_describe_review_loop",
+            json!({ "text": "Use codex and claude to review 3 times, then ask me." }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(v["patch"]["review_loop"]["auto_rounds"], 3, "{v}");
+    assert_eq!(
+        v["patch"]["agents"].as_array().map(Vec::len),
+        Some(2),
+        "{v}"
+    );
+    let v = fx
+        .call(
+            "factory_describe_review_loop",
+            json!({ "text": "Use local llama to review.",
+                    "catalog": { "backends": [{ "id": "ollama", "label": "Local Llama" }] } }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(v["patch"]["agents"][0]["backend_id"], "ollama", "{v}");
+    ok("factory_describe_review_loop");
+
     // The fix round is still running: complete and archive both refuse.
     for m in ["factory_complete", "factory_archive"] {
         let err = fx
@@ -796,7 +822,10 @@ async fn an_unknown_id_is_not_found_for_every_method() {
     let mut wrong = Vec::new();
     for &method in METHODS {
         // No id to get wrong.
-        if matches!(method, "factory_list" | "factory_overview") {
+        if matches!(
+            method,
+            "factory_list" | "factory_overview" | "factory_describe_review_loop"
+        ) {
             continue;
         }
         let (mut params, _) = sample(&fx, method);
@@ -919,6 +948,7 @@ required_params! {
     params_task_request_changes => "factory_task_request_changes",
     params_insights => "factory_insights",
     params_overview => "factory_overview",
+    params_describe_review_loop => "factory_describe_review_loop",
 }
 
 #[tokio::test]

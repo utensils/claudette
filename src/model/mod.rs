@@ -11,6 +11,7 @@ mod checkpoint;
 pub mod diff;
 mod end_reason;
 pub mod factory;
+pub mod factory_review_loop;
 pub mod factory_status;
 mod metric_detail;
 mod metrics;

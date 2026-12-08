@@ -290,6 +290,7 @@ fn lead_recipe() -> Recipe {
         backend_id: Some("anthropic".into()),
         model: Some("lead-model".into()),
         effort: Some("high".into()),
+        ..Default::default()
     }];
     recipe
 }

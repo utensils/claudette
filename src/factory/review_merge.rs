@@ -390,6 +390,7 @@ pub fn run_label(run: &FactoryRun) -> String {
         backend_id: run.backend_id.clone(),
         model: run.model.clone(),
         effort: None,
+        prompt: None,
     })
 }
 

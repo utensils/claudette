@@ -17,7 +17,13 @@ import type {
   RecipeIssue,
   TaskPatch,
 } from "../../types/factory";
-import type { PromptPreview, PromptProblem, RecipeTemplate } from "../../types/factoryRecipe";
+import type {
+  DescribeCatalog,
+  DescribedReviewLoop,
+  PromptPreview,
+  PromptProblem,
+  RecipeTemplate,
+} from "../../types/factoryRecipe";
 
 export function listFactories(): Promise<Factory[]> {
   return invoke("list_factories");
@@ -232,4 +238,22 @@ export function checkFactoryRecipePrompts(
   repositoryId: string | null,
 ): Promise<PromptProblem[]> {
   return invoke("check_factory_recipe_prompts", { recipe, repositoryId });
+}
+
+/**
+ * Reads a sentence describing a review loop into the structured loop, without
+ * a model. `catalog` adds backends to recognise by id or label; a reviewer's
+ * command or skill is checked against `repositoryId`'s. Nothing is saved.
+ */
+export function describeFactoryReviewLoop(
+  text: string,
+  catalog: DescribeCatalog | null,
+  repositoryId: string | null,
+): Promise<DescribedReviewLoop> {
+  return invoke("factory_describe_review_loop", { text, catalog, repositoryId });
+}
+
+/** The templates the app ships ("Three-reviewer loop"), offered beside the saved ones. */
+export function listFactoryBuiltinRecipeTemplates(): Promise<RecipeTemplate[]> {
+  return invoke("list_factory_builtin_recipe_templates");
 }
