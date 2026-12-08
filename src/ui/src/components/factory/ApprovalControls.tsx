@@ -4,6 +4,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import { completeFactoryOwnerAction, requestFactoryTaskChanges } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
 import styles from "./FactoryView.module.css";
+import boardStyles from "./board/Board.module.css";
 
 /** Longest change-request note; core enforces the same limit (D38). */
 export const CHANGE_NOTE_MAX_CHARS = 2000;
@@ -17,6 +18,11 @@ interface ApprovalControlsProps {
   actionId: number | null;
   /** Your change request, while it is the round's answer (D38). */
   changesRequested?: string | null;
+  /** `card`: the compact links on a board card, whose own line already says
+   *  what the task waits for. `drawer` (default): the marker and buttons. */
+  variant?: "card" | "drawer";
+  /** Approving also merges the PR: the card's link says so. */
+  mergeAfterApproval?: boolean;
 }
 
 /**
@@ -33,7 +39,10 @@ export function ApprovalControls({
   taskTitle,
   actionId,
   changesRequested,
+  variant = "drawer",
+  mergeAfterApproval = false,
 }: ApprovalControlsProps) {
+  const compact = variant === "card";
   const { t } = useTranslation("factory");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,31 +79,39 @@ export function ApprovalControls({
   };
 
   return (
-    <div className={styles.approval} data-approval-action={actionId}>
+    <div
+      className={compact ? boardStyles.approvalLinks : styles.approval}
+      data-approval-action={actionId}
+    >
       {/* After a change request the task waits on the lead, not on you,
           until its stage changes (D37). */}
-      <span className={`${styles.marker} ${changesRequested ? styles.marker_changes : styles.marker_awaiting}`}>
-        {changesRequested ? t("approval.you_asked_for_changes") : t("approval.awaiting")}
-      </span>
+      {!compact && (
+        <span className={`${styles.marker} ${changesRequested ? styles.marker_changes : styles.marker_awaiting}`}>
+          {changesRequested ? t("approval.you_asked_for_changes") : t("approval.awaiting")}
+        </span>
+      )}
       {changesRequested && (
-        <p className={styles.approvalNote} title={changesRequested}>{t("approval.changes_requested", { note: changesRequested })}</p>
+        <p className={compact ? boardStyles.approvalNote : styles.approvalNote} title={changesRequested}>
+          {t("approval.changes_requested", { note: changesRequested })}
+        </p>
       )}
       {!asking && (
-        <div className={styles.approvalActions}>
+        <div className={compact ? boardStyles.approvalRow : styles.approvalActions}>
           {actionId !== null && (
           <button
             type="button"
-            className={`${styles.btn} ${styles.btnPrimary}`}
+            className={compact ? boardStyles.linkAction : `${styles.btn} ${styles.btnPrimary}`}
             disabled={busy}
             onClick={approve}
             aria-label={t("approval.approve_aria", { title: taskTitle })}
           >
-            {t("approval.approve")}
+            {mergeAfterApproval && compact ? t("approval.approve_merge") : t("approval.approve")}
           </button>
           )}
+          {compact && actionId !== null && <span aria-hidden="true">·</span>}
           <button
             type="button"
-            className={styles.btn}
+            className={compact ? boardStyles.linkAction : styles.btn}
             disabled={busy}
             onClick={() => setAsking(true)}
             aria-label={t("approval.request_changes_aria", { title: taskTitle })}

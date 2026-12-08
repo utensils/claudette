@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getFactoryStatus: vi.fn(),
   getFactoryUsage: vi.fn(),
+  getFactoryOverview: vi.fn(),
   getFactory: vi.fn(),
   listFactoryTasks: vi.fn(),
   listFactoryRuns: vi.fn(),
@@ -34,6 +35,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import type { FactoryStatusSnapshot } from "../../types/factory";
 import { FactoryBoard } from "./FactoryBoard";
 import {
+  makeOverview,
   makeFactory,
   makeRun,
   makeRunSummary,
@@ -91,6 +93,7 @@ describe("FactoryBoard", () => {
       by_role: [],
       by_task: [],
     });
+    mocks.getFactoryOverview.mockRejectedValue(new Error("no overview in this test"));
     mocks.getFactory.mockResolvedValue(makeFactory("f1"));
     mocks.listFactoryTasks.mockResolvedValue([]);
     mocks.listFactoryRuns.mockResolvedValue([]);
@@ -147,7 +150,7 @@ describe("FactoryBoard", () => {
     expect(column("done").querySelector("[aria-label]")?.textContent).toBe("120");
   });
 
-  it("marks blocked, risky and stalled cards, with the blocked reason", async () => {
+  it("marks blocked, risky and stalled cards, with the blocked reason (U2: the badge row is now one line, a mark and an exception line)", async () => {
     await render(
       makeSnapshot({
         in_flight: [
@@ -165,19 +168,89 @@ describe("FactoryBoard", () => {
     );
 
     const a = card("a").textContent ?? "";
-    expect(a).toContain("card.blocked");
-    expect(a).toContain("waiting on the schema");
-    expect(a).toContain("risk.risky");
+    // Blocked and its reason are the card's one line ("Blocked: <reason>"; the
+    // test's t() returns the key).
+    expect(a).toContain("card.line.blocked");
+    // Risky is a warning mark with a tooltip, no chip.
+    expect(card("a").querySelector('[title="risk.risky"]')).not.toBeNull();
+    expect(a).not.toContain("risk.risky");
+    // `stalled` with no `stall` record (older data) keeps the bare word.
     expect(a).toContain("card.stalled");
     expect(a).toContain("card.fix_rounds:2");
-    expect(a).toContain("verdict.changes_requested");
+    // The reviewer-verdict chip is gone: it maps to the glyph and the line.
+    expect(a).not.toContain("verdict.changes_requested");
     const b = card("b").textContent ?? "";
-    expect(b).not.toContain("card.blocked");
-    expect(b).not.toContain("risk.risky");
+    expect(b).not.toContain("card.line.blocked");
+    expect(card("b").querySelector('[title="risk.risky"]')).toBeNull();
     expect(b).not.toContain("card.stalled");
   });
 
-  it("a run chip selects that run's workspace and session", async () => {
+  it("titles the approval column Awaiting you and shows the workers in the busy columns, keeping the stage keys", async () => {
+    await render(
+      makeSnapshot(
+        {
+          in_flight: [makeSummary("a"), makeSummary("b")],
+          in_review: [makeSummary("c")],
+          awaiting_approval: [makeSummary("d", { pending_approval_action_id: 5 })],
+        },
+        {
+          active_runs: [
+            makeRunSummary("r1", "a"),
+            makeRunSummary("r2", "b", { status: "needs_attention" }),
+            makeRunSummary("r3", "c", { role_kind: "review" }),
+          ],
+        },
+      ),
+    );
+
+    expect(column("awaiting_approval").querySelector("h3")?.textContent).toBe("column.awaiting_approval");
+    expect(column("backlog").querySelector("h3")?.textContent).toBe("stage.backlog");
+    expect(column("in_flight").textContent).toContain("column.workers:2");
+    expect(column("in_review").textContent).toContain("column.workers:1");
+    // No runs in a column: no capacity text.
+    expect(column("awaiting_approval").textContent).not.toContain("column.workers");
+    expect(column("backlog").textContent).not.toContain("column.workers");
+  });
+
+  it("collapses Done to a narrow list that Show all expands to full cards", async () => {
+    useAppStore.setState({ tasksByFactory: { f1: [makeTask("d1", "f1", { title: "Copy pass", stage: "done" })] } });
+    await render(makeSnapshot({ done: [makeSummary("d1", { title: "Copy pass", pr_number: 4, pr_url: "u" }), makeSummary("d2")] }));
+
+    const done = column("done");
+    expect(done.querySelectorAll("li[data-task-id]")).toHaveLength(2);
+    expect(done.textContent).toContain("Copy pass");
+    expect(done.textContent).not.toContain("card.pr");
+    // The list rows still open the drawer.
+    await click(done.querySelector("li[data-task-id='d1'] button")!);
+    await flush();
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    await act(async () => {
+      container.querySelector('[role="dialog"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+
+    await click(button(done, "column.done_show_all"));
+    expect(column("done").textContent).toContain("card.pr");
+    await click(button(column("done"), "column.done_show_fewer"));
+    expect(column("done").textContent).not.toContain("card.pr");
+  });
+
+  it("feeds cards from the overview: what a backlog task waits on, and cost", async () => {
+    mocks.getFactoryOverview.mockResolvedValue(
+      makeOverview({
+        up_next: [{ task_id: "a", title: "A", stage: "backlog", risk: "routine", waits_on: { kind: "ready", position: 1 } }],
+        task_cost_usd: { b: 3.1 },
+        acceptance: { b: { met: 1, total: 4, indices: [0] } },
+      }),
+    );
+    await render(makeSnapshot({ backlog: [makeSummary("a")], in_flight: [makeSummary("b")] }));
+    await flush();
+
+    expect(card("a").textContent).toContain("card.line.ready_next");
+    expect(card("b").textContent).toContain("$3.10");
+    expect(card("b").textContent).toContain("1/4");
+  });
+
+  it("the card's run line selects that run's workspace and session", async () => {
     await render(
       makeSnapshot(
         { in_flight: [makeSummary("a")] },
@@ -186,8 +259,11 @@ describe("FactoryBoard", () => {
     );
 
     const chip = card("a").querySelector<HTMLButtonElement>("button[title]")!;
-    expect(chip.textContent).toContain("role_kind.implement");
-    expect(chip.textContent).toContain("run_chip.running");
+    // The run's role, agent and elapsed time are the line (the test's t()
+    // returns the key); its status is the glyph's name.
+    expect(chip.textContent).toContain("card.line.run");
+    expect(chip.getAttribute("title")).toBe("card.open_run");
+    expect(card("a").querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("run_chip.running");
     await click(chip);
 
     const s = useAppStore.getState();

@@ -110,7 +110,58 @@
     "pr": "PR #{{number}}",
     "age": "{{age}}",
     "move_up": "{{title}} nach oben",
-    "move_down": "{{title}} nach unten"
+    "move_down": "{{title}} nach unten",
+    "question": "Worker fragt: {{question}}",
+    "acceptance_aria": "{{met}} von {{total}} Akzeptanzkriterien erfüllt",
+    "line": {
+      "run": "{{role}} · {{agent}} · {{elapsed}}",
+      "review": "Review",
+      "review_round": "Review-Runde {{round}}",
+      "review_queued": "Review wartet · wartet auf einen Platz",
+      "ready_next": "Bereit · als Nächstes",
+      "ready_position": "Bereit · Nummer {{position}} in der Reihe",
+      "waits_dependency": "Wartet auf {{tasks}}",
+      "waits_lease": "Wartet auf {{path}}",
+      "waits_lease_held": "Wartet auf {{path}}, gehalten von {{task}}",
+      "waits_slot": "Wartet auf einen freien Worker-Platz",
+      "waits_owner": "Wartet auf dich",
+      "blocked": "Blockiert: {{reason}}",
+      "approved": "Reviewer haben zugestimmt · wartet auf deine Freigabe",
+      "approved_merge": "Reviewer haben zugestimmt · Merge nach deiner Freigabe",
+      "fixing": "Behebt deine gewünschten Änderungen · {{agent}}"
+    },
+    "stall": {
+      "no_run": {
+        "failed": "Läuft nicht: der letzte Lauf ist fehlgeschlagen",
+        "missing_report": "Läuft nicht: der letzte Lauf endete ohne Bericht",
+        "timed_out": "Läuft nicht: beim letzten Lauf trat ein Timeout auf",
+        "stopped": "Läuft nicht: der letzte Lauf wurde gestoppt",
+        "completed": "Läuft nicht: der letzte Lauf ist beendet und nichts folgte",
+        "gone": "Läuft nicht: der Workspace existiert nicht mehr",
+        "unknown": "Läuft nicht"
+      },
+      "run_silent": "Keine Ausgabe seit {{duration}}",
+      "lease": "Wartet auf {{path}}",
+      "lease_held": "Wartet auf {{path}}, gehalten von {{task}}",
+      "lease_unknown": "Wartet auf eine Datei, die eine andere Aufgabe hält",
+      "waiting_on_owner": "Wartet auf dich"
+    },
+    "action": {
+      "nudge": "Anstupsen",
+      "stop": "Stoppen",
+      "resume": "Fortsetzen",
+      "open_session": "Sitzung öffnen",
+      "answer": "Antworten",
+      "nudged": "Angestupst: dem Worker wurde eine Nachricht gesendet",
+      "already_nudged": "Für diese Stille bereits angestupst"
+    },
+    "action_aria": {
+      "nudge": "Worker bei {{title}} anstupsen",
+      "stop": "Lauf bei {{title}} stoppen",
+      "resume": "{{title}} fortsetzen",
+      "open_session": "Sitzung von {{title}} öffnen",
+      "answer": "Dem Worker bei {{title}} antworten"
+    }
   },
   "verdict": {
     "approve": "Genehmigt",
@@ -319,7 +370,8 @@
     "note_aria": "Angeforderte Änderungen für {{title}}",
     "send": "Senden",
     "changes_requested": "Du hast Änderungen angefordert: {{note}}",
-    "you_asked_for_changes": "Von dir angeforderte Änderungen"
+    "you_asked_for_changes": "Von dir angeforderte Änderungen",
+    "approve_merge": "Freigeben und mergen"
   },
   "report": {
     "details_worker": "Berichtsdetails · Prüfungen ({{checks}})",
@@ -367,5 +419,13 @@
     "reviewers_other": "{{count}} Reviewer",
     "harnesses_one": "{{count}} Harness",
     "harnesses_other": "{{count}} Harnesses"
+  },
+  "column": {
+    "awaiting_approval": "Wartet auf dich",
+    "workers_one": "{{count}} Worker",
+    "workers_other": "{{count}} Worker",
+    "done_list_aria": "Erledigte Aufgaben",
+    "done_show_all": "Alle anzeigen",
+    "done_show_fewer": "Weniger anzeigen"
   }
 }

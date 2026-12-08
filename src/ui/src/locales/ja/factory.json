@@ -110,7 +110,58 @@
     "pr": "PR #{{number}}",
     "age": "{{age}}",
     "move_up": "{{title}} を上へ移動",
-    "move_down": "{{title}} を下へ移動"
+    "move_down": "{{title}} を下へ移動",
+    "question": "ワーカーからの質問: {{question}}",
+    "acceptance_aria": "受け入れ基準 {{total}} 件中 {{met}} 件を達成",
+    "line": {
+      "run": "{{role}} · {{agent}} · {{elapsed}}",
+      "review": "レビュー",
+      "review_round": "レビュー {{round}} 回目",
+      "review_queued": "レビュー待ち · 空きを待機中",
+      "ready_next": "準備完了 · 次",
+      "ready_position": "準備完了 · 待ち順 {{position}} 番",
+      "waits_dependency": "{{tasks}} を待機中",
+      "waits_lease": "{{path}} を待機中",
+      "waits_lease_held": "{{path}} を待機中（{{task}} が保持）",
+      "waits_slot": "空きワーカー枠を待機中",
+      "waits_owner": "あなたの対応待ち",
+      "blocked": "ブロック中: {{reason}}",
+      "approved": "レビュアーは承認済み · あなたの承認待ち",
+      "approved_merge": "レビュアーは承認済み · あなたの承認後にマージ",
+      "fixing": "ご依頼の変更を修正中 · {{agent}}"
+    },
+    "stall": {
+      "no_run": {
+        "failed": "停止中: 直前の実行が失敗しました",
+        "missing_report": "停止中: 直前の実行がレポートなしで終了しました",
+        "timed_out": "停止中: 直前の実行がタイムアウトしました",
+        "stopped": "停止中: 直前の実行が停止されました",
+        "completed": "停止中: 直前の実行は完了し、後続がありません",
+        "gone": "停止中: ワークスペースがありません",
+        "unknown": "停止中"
+      },
+      "run_silent": "{{duration}} 出力なし",
+      "lease": "{{path}} を待機中",
+      "lease_held": "{{path}} を待機中（{{task}} が保持）",
+      "lease_unknown": "他のタスクが保持しているファイルを待機中",
+      "waiting_on_owner": "あなたの対応待ち"
+    },
+    "action": {
+      "nudge": "催促",
+      "stop": "停止",
+      "resume": "再開",
+      "open_session": "セッションを開く",
+      "answer": "回答",
+      "nudged": "催促しました: ワーカーにメッセージを送信",
+      "already_nudged": "この無出力状態では催促済みです"
+    },
+    "action_aria": {
+      "nudge": "{{title}} のワーカーに催促",
+      "stop": "{{title}} の実行を停止",
+      "resume": "{{title}} を再開",
+      "open_session": "{{title}} のセッションを開く",
+      "answer": "{{title}} のワーカーに回答"
+    }
   },
   "verdict": {
     "approve": "承認",
@@ -319,7 +370,8 @@
     "note_aria": "{{title}} への変更依頼",
     "send": "送信",
     "changes_requested": "変更を依頼済み: {{note}}",
-    "you_asked_for_changes": "あなたが変更を依頼"
+    "you_asked_for_changes": "あなたが変更を依頼",
+    "approve_merge": "承認してマージ"
   },
   "report": {
     "details_worker": "レポートの詳細 · チェック ({{checks}})",
@@ -367,5 +419,13 @@
     "reviewers_other": "レビュアー {{count}} 人",
     "harnesses_one": "{{count}} 個のハーネス",
     "harnesses_other": "{{count}} 個のハーネス"
+  },
+  "column": {
+    "awaiting_approval": "あなたの対応待ち",
+    "workers_one": "ワーカー {{count}} 件",
+    "workers_other": "ワーカー {{count}} 件",
+    "done_list_aria": "完了したタスク",
+    "done_show_all": "すべて表示",
+    "done_show_fewer": "表示を減らす"
   }
 }

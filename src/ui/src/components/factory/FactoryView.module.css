@@ -343,103 +343,10 @@
   font-size: var(--fs-sm);
 }
 
-.columns {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(200px, 1fr));
-  gap: var(--space-3);
-  align-items: start;
-  min-width: 1040px;
-}
-
-.column {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--divider);
-  border-radius: var(--radius-lg);
-  background: var(--hover-bg-subtle);
-  min-width: 0;
-}
-
-.columnHead {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.columnTitle {
-  margin: 0;
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.count {
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  color: var(--text-dim);
-}
-
-.columnAction {
-  margin-left: auto;
-}
-
-.cards {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
 .columnNote {
   margin: 0;
   font-size: var(--fs-xs);
   color: var(--text-dim);
-}
-
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--divider);
-  border-radius: var(--radius-md);
-  background: var(--app-bg);
-  min-width: 0;
-}
-
-.cardDraggable {
-  cursor: grab;
-}
-
-.cardDragging {
-  opacity: 0.5;
-}
-
-.cardDropBefore {
-  box-shadow: 0 -2px 0 var(--accent-primary);
-}
-
-.cardTitle {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--fs-base);
-  font-weight: var(--fw-medium);
-  text-align: left;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-
-.cardTitle:hover {
-  text-decoration: underline;
 }
 
 .markers,
@@ -473,75 +380,15 @@
   color: var(--accent-error-fg);
 }
 
-.marker_approve {
-  border-color: var(--accent-success-border);
-  background: var(--accent-success-bg);
-  color: var(--accent-success-fg);
-}
-
 .marker_changes {
   border-color: var(--accent-warning-border);
   background: var(--accent-warning-bg);
   color: var(--accent-warning-fg);
 }
 
-.blockedReason {
-  margin: 0;
-  font-size: var(--fs-xs);
-  color: var(--accent-warning-fg);
-  overflow-wrap: anywhere;
-}
-
-.runChip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  max-width: 100%;
-  padding: 1px var(--space-3);
-  border: 1px solid var(--divider);
-  border-radius: var(--radius-pill);
-  background: var(--hover-bg-subtle);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--fs-xs);
-}
-
-button.runChip {
-  cursor: pointer;
-}
-
-button.runChip:hover {
-  background: var(--hover-bg);
-}
-
-.runChipLabel {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.runStatus_running {
-  color: var(--status-running);
-}
-
-.runStatus_needs_attention {
-  color: var(--accent-warning);
-  font-weight: var(--fw-semibold);
-}
-
-.runStatus_queued {
-  color: var(--text-dim);
-}
-
 .meta {
   font-size: var(--fs-xs);
   color: var(--text-dim);
-}
-
-.reorder {
-  margin-left: auto;
-  display: inline-flex;
-  gap: var(--space-1);
 }
 
 .iconBtn {
