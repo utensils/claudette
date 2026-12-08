@@ -1113,6 +1113,7 @@ pub(crate) async fn create_factory_inner(
     create_factory_with(&TauriHost { app, state }, input).await
 }
 
+#[cfg(test)]
 pub(crate) fn validate_factory_recipe_inner(recipe: &Recipe) -> Vec<RecipeIssue> {
     recipe::validate_recipe(recipe)
 }
