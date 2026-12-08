@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ToolActivity } from "../../stores/useAppStore";
-import { agentResultText, agentSubagentType, agentTaskState } from "./agentActivityDisplay";
+import {
+  agentResultText,
+  agentSubagentType,
+  agentTaskState,
+  withHostAgentStatus,
+} from "./agentActivityDisplay";
 
 function agent(overrides: Partial<ToolActivity> = {}): ToolActivity {
   return {
@@ -61,5 +66,24 @@ describe("a background launch's acknowledgement", () => {
 
   it("still counts a foreground agent's tool result", () => {
     expect(agentResultText(agent({ resultText: "ok" }))).toBe("ok");
+  });
+});
+
+describe("withHostAgentStatus", () => {
+  it("ends a running activity the host marked disconnected", () => {
+    const orphan = agent({ agentStatus: "running" });
+    expect(agentTaskState(withHostAgentStatus(orphan, "disconnected"))).toBe("stopped");
+  });
+
+  it("takes a terminal host status over a stale running one", () => {
+    expect(withHostAgentStatus(agent({ agentStatus: "running" }), "completed").agentStatus).toBe("completed");
+  });
+
+  it("leaves live and already-finished activities alone", () => {
+    const live = agent({ agentStatus: "running" });
+    expect(withHostAgentStatus(live, "running")).toBe(live);
+    expect(withHostAgentStatus(live, null)).toBe(live);
+    const done = agent({ agentStatus: "completed" });
+    expect(withHostAgentStatus(done, "disconnected")).toBe(done);
   });
 });

@@ -1,4 +1,4 @@
-import { memo, useId, useState } from "react";
+import { memo, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ToolActivity } from "../../stores/useAppStore";
 import { relativizePath } from "../../hooks/toolSummary";
@@ -18,7 +18,13 @@ import { Icon } from "../ui";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { HighlightedMessageMarkdown } from "./HighlightedMessageMarkdown";
 import { deriveSubagentRow, type SubagentRow } from "./subagentRowModel";
-import { agentResultText, agentTaskState, isAgentRunningState } from "./agentActivityDisplay";
+import {
+  agentResultText,
+  agentTaskState,
+  isAgentRunningState,
+  withHostAgentStatus,
+} from "./agentActivityDisplay";
+import { useHostAgentStatuses } from "../../hooks/useHostAgentStatus";
 import { SubagentModelChip } from "./SubagentModelChip";
 import { AgentRecencyLabel, ToolCallSparkline } from "./SubagentRowParts";
 import { agentActionText } from "../../utils/agentLatestAction";
@@ -36,7 +42,7 @@ export const AGENT_VISIBLE_CALLS = 8;
 const AGENT_RESULT_CLAMP_CHARS = 1200;
 
 export const AgentToolCallGroup = memo(function AgentToolCallGroup({
-  activity,
+  activity: savedActivity,
   searchQuery,
   worktreePath,
   inline = false,
@@ -64,6 +70,11 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
   live?: boolean;
 }) {
   const { t } = useTranslation("chat");
+  const [hostStatus] = useHostAgentStatuses([savedActivity.toolUseId]);
+  const activity = useMemo(
+    () => withHostAgentStatus(savedActivity, hostStatus),
+    [savedActivity, hostStatus],
+  );
   const [showAllCalls, setShowAllCalls] = useState(false);
   const [showFullResult, setShowFullResult] = useState(false);
   const nestedId = useId();

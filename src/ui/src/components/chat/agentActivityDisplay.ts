@@ -16,6 +16,23 @@ export function agentResultText(activity: ToolActivity): string {
 }
 
 /**
+ * The activity as the host last saw it. A run the host has ended (or marked
+ * `disconnected` after its process died with the app) overrides an activity
+ * that still says it is running, which would otherwise read "quiet" forever
+ * and offer a stop that can only fail. Display only: nothing is persisted.
+ */
+export function withHostAgentStatus(
+  activity: ToolActivity,
+  hostStatus: string | null | undefined,
+): ToolActivity {
+  const host = hostStatus?.toLowerCase();
+  if (!host || isTerminalBackgroundTaskStatus(activity.agentStatus)) return activity;
+  if (host === "disconnected") return { ...activity, agentStatus: "stopped" };
+  if (isTerminalBackgroundTaskStatus(host)) return { ...activity, agentStatus: host };
+  return activity;
+}
+
+/**
  * Collapse an Agent activity's raw `agentStatus` (plus whether a result has
  * landed) into the shared `TaskState` the status glyph renders.
  *

@@ -1,9 +1,10 @@
-import { memo, useId, useState } from "react";
+import { memo, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore, type ToolActivity } from "../../stores/useAppStore";
 import groupStyles from "./ToolCallGroup.module.css";
 import { activityMatchesSearch } from "./agentToolCallRendering";
-import { agentTaskState, isAgentRunningState } from "./agentActivityDisplay";
+import { agentTaskState, isAgentRunningState, withHostAgentStatus } from "./agentActivityDisplay";
+import { useHostAgentStatuses } from "../../hooks/useHostAgentStatus";
 import rowStyles from "./SubagentRow.module.css";
 import { formatDurationMs } from "./chatHelpers";
 import { summarizeAgentGroup } from "./agentGroupSummary";
@@ -84,7 +85,7 @@ const ROLLUP_STATE_ORDER: readonly TaskState[] = [
  */
 export const AgentRollupGroup = memo(function AgentRollupGroup({
   sessionId,
-  activities,
+  activities: savedActivities,
   collapsed,
   onToggle,
   searchQuery,
@@ -101,6 +102,11 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
 }) {
   const { t } = useTranslation("chat");
   const bodyId = useId();
+  const hostStatuses = useHostAgentStatuses(savedActivities.map((a) => a.toolUseId));
+  const activities = useMemo(
+    () => savedActivities.map((a, i) => withHostAgentStatus(a, hostStatuses[i])),
+    [savedActivities, hostStatuses],
+  );
   const anyRunning = activities.some((a) => isAgentRunningState(agentTaskState(a, live)));
   const now = useNow(anyRunning);
   const summary = summarizeAgentGroup(activities, { live, now });

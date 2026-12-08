@@ -25,6 +25,7 @@ import {
   type CompletedTurn,
   type ToolActivity,
 } from "../../stores/useAppStore";
+import { subagentSessionKey } from "../../types/subagent";
 import styles from "./ChatPanel.module.css";
 import rowStyles from "./SubagentRow.module.css";
 import { AgentRollupGroup } from "./AgentActivityGroups";
@@ -369,6 +370,39 @@ describe("subagent rows", () => {
     expect(useAppStore.getState().toasts.map((toast) => toast.message)).toEqual([
       "Couldn't stop 1 agent: Error: Agent session is not running",
     ]);
+  });
+
+  it("treats an agent the host marked disconnected as stopped", async () => {
+    useAppStore.setState({
+      workspaces: [{
+        id: "w", repository_id: "r", name: "w", branch_name: "b", worktree_path: null,
+        status: "Active", agent_status: "Idle", status_line: "", created_at: "",
+        sort_order: 0, input_values: null, remote_connection_id: null,
+      }],
+      selectedWorkspaceId: "w",
+      selectedSessionIdByWorkspaceId: { w: "s" },
+      subagentRuns: {
+        [subagentSessionKey(null, "s")]: [{
+          session_id: "s", run_id: "t1", linked_session_id: null, harness: "claude",
+          parent_run_id: null, assignment: null, status: "disconnected", summary: null,
+          tool_use_id: "a1", report_kind: null, report_summary: null, updated_at: "", revision: 1,
+        }],
+      },
+    });
+    const container = await render(
+      <AgentRollupGroup
+        sessionId="s"
+        activities={[agent("a1", { agentStatus: "running", agentTaskId: "t1" })]}
+        collapsed={false}
+        onToggle={() => {}}
+        searchQuery=""
+      />,
+    );
+    expect(
+      [...container.querySelectorAll("button")].some((b) => b.textContent === "Stop all"),
+    ).toBe(false);
+    expect(container.textContent).toContain("1 stopped");
+    useAppStore.setState({ subagentRuns: {}, workspaces: [], selectedWorkspaceId: null });
   });
 
   it("hides Stop all when nothing is running", async () => {
