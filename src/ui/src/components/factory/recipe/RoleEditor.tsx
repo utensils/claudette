@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../ui";
 import type { RecipeAgent, RecipeRole } from "../../../types/factory";
@@ -37,6 +37,10 @@ interface RoleEditorProps {
   messages: Record<IssueField, string[]>;
   onPreview: (merge: boolean) => void;
   previews: { prompt?: PreviewState; merge?: PreviewState };
+  /** The review loop's section, shown inside the first review role. */
+  reviewExtra?: ReactNode;
+  /** Localized problems with a reviewer's own prompt, by position. */
+  reviewerMessages?: Readonly<Record<number, readonly string[]>>;
 }
 
 function PreviewBox({ state }: { state: PreviewState | undefined }) {
@@ -98,6 +102,8 @@ export function RoleEditor({
   messages,
   onPreview,
   previews,
+  reviewExtra,
+  reviewerMessages,
 }: RoleEditorProps) {
   const { t } = useTranslation("factoryRecipe");
   const id = useId();
@@ -173,6 +179,9 @@ export function RoleEditor({
           registry={registry}
           issues={messages.agents}
           agentLabel={agentLabel}
+          builtins={builtins}
+          skills={skills}
+          reviewerMessages={reviewerMessages}
         />
       ) : (
         <div className={styles.block}>
@@ -225,6 +234,7 @@ export function RoleEditor({
         <div className={styles.block}>
           <h4 className={styles.blockTitle}>{t("role.merge")}</h4>
           <p className={styles.hint}>{t("role.merge_hint")}</p>
+          <p className={styles.hint}>{t("role.merge_dissent_hint")}</p>
           {merge ? (
             <>
               <AgentRow
@@ -272,6 +282,8 @@ export function RoleEditor({
           )}
         </div>
       )}
+
+      {reviewExtra}
 
       <div className={styles.row}>
         <div className={styles.agentField}>

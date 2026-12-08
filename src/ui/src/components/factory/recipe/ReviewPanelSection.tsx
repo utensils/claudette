@@ -4,14 +4,18 @@ import { useAppStore } from "../../../stores/useAppStore";
 import type { RecipeAgent, RecipeRole } from "../../../types/factory";
 import type { Model } from "../../chat/modelRegistry";
 import { AgentRow } from "./AgentRow";
+import { PromptSourceEditor } from "./PromptSourceEditor";
 import {
   addReviewerPerHarness,
   agentDisplay,
   emptyAgent,
+  emptyPrompt,
   modelOptions,
   reviewPanelState,
+  withReviewerPrompt,
 } from "./recipeModel";
 import styles from "./RecipeEditor.module.css";
+import loopStyles from "./ReviewLoop.module.css";
 
 interface ReviewPanelSectionProps {
   role: RecipeRole;
@@ -21,6 +25,11 @@ interface ReviewPanelSectionProps {
   issues: readonly string[];
   /** What reviewer `n` (from 0) is called, for screen readers. */
   agentLabel: (n: number) => string;
+  /** Built-in brief names and skill / command names the reviewers' own prompts may pick. */
+  builtins: readonly string[];
+  skills: readonly string[];
+  /** Localized problems with reviewer `n`'s own prompt, by position. */
+  reviewerMessages?: Readonly<Record<number, readonly string[]>>;
 }
 
 /**
@@ -32,7 +41,16 @@ interface ReviewPanelSectionProps {
  * reviewers on how many harnesses there are and who consolidates them. Two
  * reviewers on the same backend and model get a hint, not an error.
  */
-export function ReviewPanelSection({ role, onChange, registry, issues, agentLabel }: ReviewPanelSectionProps) {
+export function ReviewPanelSection({
+  role,
+  onChange,
+  registry,
+  issues,
+  agentLabel,
+  builtins,
+  skills,
+  reviewerMessages = {},
+}: ReviewPanelSectionProps) {
   const { t } = useTranslation("factoryRecipe");
   // The two counted nouns live in `factory`, the namespace that carries plural forms.
   const { t: tCount } = useTranslation("factory");
@@ -75,16 +93,30 @@ export function ReviewPanelSection({ role, onChange, registry, issues, agentLabe
       <h4 className={styles.blockTitle}>{t("role.agents")}</h4>
       <p className={styles.hint}>{t("role.agents_hint_review")}</p>
       {role.agents.map((agent, i) => (
-        <AgentRow
-          key={i}
-          agent={agent}
-          label={agentLabel(i)}
-          field={`${f}.agents.${i}`}
-          registry={registry}
-          harness={t("agent.harness", { harness: harnessName(state.harnessOf[i] ?? null) })}
-          onChange={(next) => setAgents(role.agents.map((a, j) => (j === i ? next : a)))}
-          onRemove={() => setAgents(role.agents.filter((_, j) => j !== i))}
-        />
+        <div key={i} className={loopStyles.reviewer} data-reviewer={i}>
+          <AgentRow
+            agent={agent}
+            label={agentLabel(i)}
+            field={`${f}.agents.${i}`}
+            registry={registry}
+            harness={t("agent.harness", { harness: harnessName(state.harnessOf[i] ?? null) })}
+            onChange={(next) => setAgents(role.agents.map((a, j) => (j === i ? next : a)))}
+            onRemove={() => setAgents(role.agents.filter((_, j) => j !== i))}
+          />
+          <PromptSourceEditor
+            prompt={agent.prompt ?? emptyPrompt()}
+            onChange={(prompt) =>
+              setAgents(role.agents.map((a, j) => (j === i ? withReviewerPrompt(a, prompt) : a)))
+            }
+            builtins={builtins}
+            skills={skills}
+            field={`${f}.agents.${i}.prompt`}
+            defaultLabel={t("reviewer.same_as_role")}
+            defaultHint={t("reviewer.same_as_role_hint")}
+            showAppend={false}
+            messages={reviewerMessages[i] ?? []}
+          />
+        </div>
       ))}
       <div className={styles.panelActions}>
         <button

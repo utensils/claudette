@@ -3,6 +3,7 @@ import { checkFactoryRecipePrompts, validateFactoryRecipe } from "../../../servi
 import { factoryErrorMessage } from "../../../utils/factoryError";
 import type { Recipe, RecipeIssue } from "../../../types/factory";
 import type { PromptProblem } from "../../../types/factoryRecipe";
+import { blockingIssues } from "./recipeIssues";
 
 export const VALIDATION_DEBOUNCE_MS = 300;
 
@@ -70,6 +71,6 @@ export function useRecipeIssues(
     problems: settled?.problems ?? [],
     error: settled?.error ?? null,
     pending: !current,
-    ok: !!current && !current.error && current.issues.length === 0 && current.problems.length === 0,
+    ok: !!current && !current.error && blockingIssues(current.issues).length === 0 && current.problems.length === 0,
   };
 }

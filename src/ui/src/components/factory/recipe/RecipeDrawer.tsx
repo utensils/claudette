@@ -5,6 +5,7 @@ import { useAppStore } from "../../../stores/useAppStore";
 import { getRecipeForNewFactory, updateFactorySettings } from "../../../services/tauri";
 import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
 import type { Factory, Recipe, RecipeSource } from "../../../types/factory";
+import { Modal } from "../../modals/Modal";
 import { RecipeEditor } from "./RecipeEditor";
 import { RecipeTemplatesBar } from "./RecipeTemplatesBar";
 import { cloneRecipe, sameRecipe } from "./recipeModel";
@@ -97,17 +98,6 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
     else onClose();
   };
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      if (dirty) setConfirmClose(true);
-      else onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [dirty, onClose]);
-
   const edit = (next: Recipe) => {
     setDraft(next);
     setSaved(false);
@@ -154,127 +144,122 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
   };
 
   return (
-    <aside
-      className={styles.drawer}
-      role="dialog"
-      aria-labelledby="recipe-drawer-title"
-      data-testid="recipe-drawer"
-    >
-      <header className={styles.drawerHead}>
-        <div className={styles.drawerTitleBlock}>
-          <h2 id="recipe-drawer-title" className={styles.drawerTitle}>
-            {t("drawer.title", { name: factory.name })}
-          </h2>
-          <p className={styles.hint}>{t("drawer.applies_later")}</p>
-          {origin && (
-            <p className={styles.hint} data-field="drawer.origin">
-              {t(`drawer.origin_${origin}`)}
+    // A wide modal, not a drawer over the board; Escape and a click outside both ask first when dirty.
+    <Modal title={t("drawer.title", { name: factory.name })} onClose={requestClose} wide>
+      <div className={styles.drawer} data-testid="recipe-drawer">
+        <header className={styles.drawerHead}>
+          <div className={styles.drawerTitleBlock}>
+            <p className={styles.hint}>{t("drawer.applies_later")}</p>
+            {origin && (
+              <p className={styles.hint} data-field="drawer.origin">
+                {t(`drawer.origin_${origin}`)}
+              </p>
+            )}
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            className={styles.iconBtn}
+            data-field="drawer.close"
+            onClick={requestClose}
+            aria-label={t("drawer.close")}
+            title={t("drawer.close")}
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </header>
+
+        <div className={styles.drawerBody}>
+          {restored && (
+            <p className={styles.hint} role="status" data-field="drawer.restored">
+              {t("drawer.restored")}
             </p>
           )}
+          {changedElsewhere && (
+            <div className={styles.warning} role="alert" data-field="drawer.changed">
+              <span>{t("drawer.changed_elsewhere")}</span>{" "}
+              <button type="button" className={styles.btn} data-field="drawer.reload" onClick={reload}>
+                {t("drawer.reload")}
+              </button>
+            </div>
+          )}
+          {archived && (
+            <p className={styles.warning} role="status">
+              {t("drawer.archived")}
+            </p>
+          )}
+          <RecipeTemplatesBar
+            recipe={draft}
+            onApply={edit}
+            canSaveTemplate={live.ok}
+            readOnly={archived || saving}
+          />
+          <RecipeEditor
+            recipe={draft}
+            onChange={edit}
+            issues={live.issues}
+            problems={live.problems}
+            repositoryId={factory.repository_id}
+            factoryId={factory.id}
+            readOnly={archived || saving}
+          />
         </div>
-        <button
-          ref={closeRef}
-          type="button"
-          className={styles.iconBtn}
-          data-field="drawer.close"
-          onClick={requestClose}
-          aria-label={t("drawer.close")}
-          title={t("drawer.close")}
-        >
-          <Icon name="close" size={16} />
-        </button>
-      </header>
 
-      <div className={styles.drawerBody}>
-        {restored && (
-          <p className={styles.hint} role="status" data-field="drawer.restored">
-            {t("drawer.restored")}
-          </p>
-        )}
-        {changedElsewhere && (
-          <div className={styles.warning} role="alert" data-field="drawer.changed">
-            <span>{t("drawer.changed_elsewhere")}</span>{" "}
-            <button type="button" className={styles.btn} data-field="drawer.reload" onClick={reload}>
-              {t("drawer.reload")}
-            </button>
+        <footer className={styles.drawerFoot}>
+          <div className={styles.footStatus} aria-live="polite">
+            {live.error && (
+              <span className={styles.issue} role="alert">
+                {t("drawer.validation_error", { message: live.error })}
+              </span>
+            )}
+            {!live.error && live.pending && dirty && <span className={styles.hint}>{t("drawer.checking")}</span>}
+            {!live.error && !live.pending && !live.ok && dirty && (
+              <span className={styles.issue}>{t("drawer.fix_issues")}</span>
+            )}
+            {saved && !dirty && <span className={styles.hint}>{t("drawer.saved")}</span>}
+            {dirty && !confirmClose && <span className={styles.hint}>{t("drawer.unsaved")}</span>}
+            {error && (
+              <span className={styles.issue} role="alert">
+                {error}
+              </span>
+            )}
           </div>
-        )}
-        {archived && (
-          <p className={styles.warning} role="status">
-            {t("drawer.archived")}
-          </p>
-        )}
-        <RecipeTemplatesBar
-          recipe={draft}
-          onApply={edit}
-          canSaveTemplate={live.ok}
-          readOnly={archived || saving}
-        />
-        <RecipeEditor
-          recipe={draft}
-          onChange={edit}
-          issues={live.issues}
-          problems={live.problems}
-          repositoryId={factory.repository_id}
-          factoryId={factory.id}
-          readOnly={archived || saving}
-        />
+          {confirmClose ? (
+            <div className={styles.footActions}>
+              <button type="button" className={styles.btnDanger} data-field="drawer.discard-close" onClick={discardAndClose}>
+                {t("drawer.discard_close")}
+              </button>
+              <button type="button" className={styles.btn} onClick={() => setConfirmClose(false)}>
+                {t("drawer.keep_editing")}
+              </button>
+            </div>
+          ) : (
+            <div className={styles.footActions}>
+              <button
+                type="button"
+                className={styles.btn}
+                data-field="drawer.discard"
+                disabled={!dirty || saving}
+                onClick={() => {
+                  latest.current.discard = false;
+                  edit(cloneRecipe(baseline));
+                }}
+              >
+                {t("drawer.discard")}
+              </button>
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                data-field="drawer.save"
+                disabled={!canSave}
+                onClick={() => void save()}
+              >
+                {saving ? t("drawer.saving") : t("drawer.save")}
+              </button>
+            </div>
+          )}
+        </footer>
       </div>
-
-      <footer className={styles.drawerFoot}>
-        <div className={styles.footStatus} aria-live="polite">
-          {live.error && (
-            <span className={styles.issue} role="alert">
-              {t("drawer.validation_error", { message: live.error })}
-            </span>
-          )}
-          {!live.error && live.pending && dirty && <span className={styles.hint}>{t("drawer.checking")}</span>}
-          {!live.error && !live.pending && !live.ok && dirty && (
-            <span className={styles.issue}>{t("drawer.fix_issues")}</span>
-          )}
-          {saved && !dirty && <span className={styles.hint}>{t("drawer.saved")}</span>}
-          {dirty && !confirmClose && <span className={styles.hint}>{t("drawer.unsaved")}</span>}
-          {error && (
-            <span className={styles.issue} role="alert">
-              {error}
-            </span>
-          )}
-        </div>
-        {confirmClose ? (
-          <div className={styles.footActions}>
-            <button type="button" className={styles.btnDanger} data-field="drawer.discard-close" onClick={discardAndClose}>
-              {t("drawer.discard_close")}
-            </button>
-            <button type="button" className={styles.btn} onClick={() => setConfirmClose(false)}>
-              {t("drawer.keep_editing")}
-            </button>
-          </div>
-        ) : (
-          <div className={styles.footActions}>
-            <button
-              type="button"
-              className={styles.btn}
-              data-field="drawer.discard"
-              disabled={!dirty || saving}
-              onClick={() => {
-                latest.current.discard = false;
-                edit(cloneRecipe(baseline));
-              }}
-            >
-              {t("drawer.discard")}
-            </button>
-            <button
-              type="button"
-              className={styles.btnPrimary}
-              data-field="drawer.save"
-              disabled={!canSave}
-              onClick={() => void save()}
-            >
-              {saving ? t("drawer.saving") : t("drawer.save")}
-            </button>
-          </div>
-        )}
-      </footer>
-    </aside>
+    </Modal>
   );
 }

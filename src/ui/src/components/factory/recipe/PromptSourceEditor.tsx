@@ -25,6 +25,10 @@ interface PromptSourceEditorProps {
   messages: readonly string[];
   onPreview?: () => void;
   previewLabel?: string;
+  /** What the "default" source is called (a reviewer's reads "Same as role"). */
+  defaultLabel?: string;
+  /** Show the "append" box. A reviewer's own prompt leaves it out. */
+  showAppend?: boolean;
 }
 
 /**
@@ -44,6 +48,8 @@ export function PromptSourceEditor({
   messages,
   onPreview,
   previewLabel,
+  defaultLabel,
+  showAppend = true,
 }: PromptSourceEditorProps) {
   const { t } = useTranslation("factoryRecipe");
   const id = useId();
@@ -67,7 +73,7 @@ export function PromptSourceEditor({
           >
             {PROMPT_MODES.map((m) => (
               <option key={m} value={m}>
-                {t(`prompt.mode_${m}`)}
+                {m === "default" && defaultLabel ? defaultLabel : t(`prompt.mode_${m}`)}
               </option>
             ))}
           </select>
@@ -133,6 +139,7 @@ export function PromptSourceEditor({
           <p className={styles.hint}>{t("prompt.inline_hint", { vars: "{{task_title}}, {{branch}}" })}</p>
         </div>
       )}
+      {showAppend && (
       <div>
         <label className={styles.fieldLabel} htmlFor={`${id}-append`}>
           {t("prompt.append")}
@@ -147,6 +154,7 @@ export function PromptSourceEditor({
         />
         <p className={styles.hint}>{t("prompt.append_hint", { prefix: APPEND_BUILTIN_PREFIX })}</p>
       </div>
+      )}
       {messages.map((m) => (
         <p key={m} className={styles.issue} role="alert">
           {m}

@@ -52,7 +52,8 @@
     "prompt": "プロンプト",
     "permission_lead": "フルアクセス",
     "permission_lead_hint": "リードは常にフルアクセスで実行されます。ワークツリーの作成、他のエージェントの起動、git の実行を行うため、これより低いレベルではファクトリーが止まります。",
-    "permission_lead_fix": "フルアクセスに設定 (現在: {{level}})"
+    "permission_lead_fix": "フルアクセスに設定 (現在: {{level}})",
+    "merge_dissent_hint": "誰が何を指摘したか、および反対意見を残します"
   },
   "agent": {
     "model": "バックエンドとモデル",
@@ -118,7 +119,10 @@
     "delete_confirm": "テンプレートを削除",
     "keep": "残す",
     "deleted": "テンプレート {{name}} を削除しました。",
-    "load_error": "テンプレートを読み込めませんでした: {{message}}"
+    "load_error": "テンプレートを読み込めませんでした: {{message}}",
+    "builtin_title": "組み込みテンプレート",
+    "builtin_badge": "組み込み",
+    "builtin_hint": "組み込みテンプレートは Claudette に付属しています。下書きに適用できますが、変更や削除はできません。"
   },
   "drawer": {
     "open": "レシピ",
@@ -178,5 +182,9 @@
     "state_single": "{{harnesses}}に{{reviewers}}",
     "state_no_merge": "{{harnesses}}に{{reviewers}}。レポートを統合する統合ステップがまだありません",
     "same_read": "レビュアー {{reviewers}} は同じバックエンドとモデルを使っているため、変更を独立に読んだことにはなりません。"
+  },
+  "reviewer": {
+    "same_as_role": "ロールと同じ",
+    "same_as_role_hint": "下のロールのプロンプトを使います。"
   }
 }

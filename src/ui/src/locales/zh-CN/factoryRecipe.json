@@ -52,7 +52,8 @@
     "prompt": "提示词",
     "permission_lead": "完全访问",
     "permission_lead_hint": "负责人始终以完全访问权限运行:它要创建工作树、启动其他代理并运行 git,更低的级别会让工厂停滞。",
-    "permission_lead_fix": "设为完全访问(当前:{{level}})"
+    "permission_lead_fix": "设为完全访问(当前:{{level}})",
+    "merge_dissent_hint": "保留谁提出了什么以及任何异议"
   },
   "agent": {
     "model": "后端和模型",
@@ -118,7 +119,10 @@
     "delete_confirm": "删除模板",
     "keep": "保留",
     "deleted": "已删除模板 {{name}}。",
-    "load_error": "无法读取模板:{{message}}"
+    "load_error": "无法读取模板:{{message}}",
+    "builtin_title": "内置模板",
+    "builtin_badge": "内置",
+    "builtin_hint": "内置模板随 Claudette 一起提供。可应用到草稿,但不能修改或删除。"
   },
   "drawer": {
     "open": "配方",
@@ -178,5 +182,9 @@
     "state_single": "{{reviewers}},分布在 {{harnesses}} 上",
     "state_no_merge": "{{reviewers}},分布在 {{harnesses}} 上;尚无合并步骤来合并报告",
     "same_read": "评审者 {{reviewers}} 使用相同的后端和模型,因此不是对变更的独立审阅。"
+  },
+  "reviewer": {
+    "same_as_role": "与角色相同",
+    "same_as_role_hint": "使用下方角色的提示词。"
   }
 }

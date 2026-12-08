@@ -52,7 +52,8 @@
     "prompt": "Prompt",
     "permission_lead": "Vollzugriff",
     "permission_lead_hint": "Der Lead läuft immer mit Vollzugriff: Er legt Worktrees an, startet die anderen Agenten und führt git aus. Eine niedrigere Stufe würde die Fabrik blockieren.",
-    "permission_lead_fix": "Auf Vollzugriff setzen (derzeit: {{level}})"
+    "permission_lead_fix": "Auf Vollzugriff setzen (derzeit: {{level}})",
+    "merge_dissent_hint": "Behält, wer was gemeldet hat, und abweichende Meinungen"
   },
   "agent": {
     "model": "Backend und Modell",
@@ -118,7 +119,10 @@
     "delete_confirm": "Vorlage löschen",
     "keep": "Behalten",
     "deleted": "Vorlage {{name}} gelöscht.",
-    "load_error": "Vorlagen konnten nicht gelesen werden: {{message}}"
+    "load_error": "Vorlagen konnten nicht gelesen werden: {{message}}",
+    "builtin_title": "Eingebaute Vorlagen",
+    "builtin_badge": "Eingebaut",
+    "builtin_hint": "Eingebaute Vorlagen werden mit Claudette geliefert. Wende eine auf den Entwurf an; sie kann nicht geändert oder gelöscht werden."
   },
   "drawer": {
     "open": "Rezept",
@@ -178,5 +182,9 @@
     "state_single": "{{reviewers}} auf {{harnesses}}",
     "state_no_merge": "{{reviewers}} auf {{harnesses}}; noch kein Zusammenführungsschritt für ihre Berichte",
     "same_read": "Die Reviewer {{reviewers}} nutzen dasselbe Backend und Modell und sind daher keine unabhängigen Lesarten der Änderung."
+  },
+  "reviewer": {
+    "same_as_role": "Wie die Rolle",
+    "same_as_role_hint": "Nutzt den Prompt der Rolle unten."
   }
 }

@@ -339,18 +339,11 @@
 
 /* ── Drawer ──────────────────────────────────────────────────────── */
 
+/* The recipe editor's content inside a wide modal (`Modal`); the card scrolls and the footer sticks. */
 .drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 50;
   display: flex;
   flex-direction: column;
-  width: min(640px, 100%);
-  border-left: 1px solid var(--divider);
-  background: var(--app-bg);
-  box-shadow: var(--shadow-lg);
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
   text-align: left;
 }
 
@@ -376,9 +369,6 @@
 }
 
 .drawerBody {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -386,6 +376,9 @@
 }
 
 .drawerFoot {
+  position: sticky;
+  bottom: 0;
+  background: var(--app-bg);
   display: flex;
   flex-wrap: wrap;
   align-items: center;

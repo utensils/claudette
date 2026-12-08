@@ -1,9 +1,27 @@
 import "../../../i18n";
 import { describe, expect, it } from "vitest";
-import type { Recipe, RecipeAgent, RecipeIssue, RecipeMerge } from "../../../types/factory";
+import type {
+  PromptSource,
+  Recipe,
+  RecipeAgent,
+  RecipeIssue,
+  RecipeMerge,
+  ReviewLoop,
+} from "../../../types/factory";
+import type { DescribedReviewLoop, ReviewPatch } from "../../../types/factoryRecipe";
 import { MODELS, buildModelRegistry, type BackendRegistrySource } from "../../chat/modelRegistry";
 import {
   addReviewerPerHarness,
+  answerQuestions,
+  applyReviewSetup,
+  blockingIssues,
+  claudetteReviewJson,
+  defaultReviewLoop,
+  isWarningIssue,
+  reviewRoleIndex,
+  reviewShorthand,
+  setupFromPatch,
+  withReviewerPrompt,
   agentDisplay,
   agentHarness,
   agentKey,
@@ -25,6 +43,7 @@ import {
   uniqueRoleId,
 } from "./recipeModel";
 import fixtureText from "./claudetteJson.fixture.json?raw";
+import reviewFixtureText from "./claudetteJsonReview.fixture.json?raw";
 import { fixtureRecipe } from "./recipeFixture";
 import { emptyPromptSource, makeRecipe, makeRole, roleOf } from "./recipeTestKit";
 
@@ -305,5 +324,262 @@ describe("sameRecipe", () => {
     const b = cloneRecipe(a);
     b.roles[0].agents[0].model = "opus";
     expect(a.roles[0].agents[0].model).toBeNull();
+  });
+});
+
+// ----- review setup: reviewers, merge and loop (U6) -----
+
+const SENTENCE =
+  "After implementation use the codex + antigravity to perform a review of Claude's work. Use Claude and the /security-review command. Incorporate findings from all 3 agents and run them again. Loop them 3 times without asking, after 3 ask me if I want to continue to iterate.";
+
+const prompt = (over: Partial<PromptSource>): PromptSource => ({ ...emptyPromptSource, ...over });
+const agent = (backend_id: string, model: string | null, p?: PromptSource): RecipeAgent => ({
+  backend_id,
+  model,
+  effort: null,
+  ...(p ? { prompt: p } : {}),
+});
+
+const boardLoop: ReviewLoop = {
+  auto_rounds: 3,
+  then: "ask",
+  blocking: ["P0", "P1"],
+  rereview: "delta",
+  stop_early: ["fix_outgrows_change", "findings_on_fix_code", "preexisting_p0"],
+  fix: "same_session",
+  applies_to: "every_task",
+};
+
+/** What `factory_describe_review_loop` returns for the board's sentence: no models, the words kept. */
+function describedBoardSentence(): DescribedReviewLoop {
+  const patch: ReviewPatch = {
+    agents: [
+      agent("codex", null, prompt({ builtin: "reviewer" })),
+      agent("antigravity", null, prompt({ builtin: "reviewer" })),
+      agent("anthropic", null, prompt({ command: "security-review" })),
+    ],
+    merge_agent: { backend_id: "anthropic", model: null, effort: null },
+    merge_prompt: null,
+    review_loop: { ...boardLoop, described_as: SENTENCE },
+  };
+  return {
+    review: {},
+    understood: [],
+    open_questions: [
+      { field: "rereview", text: "Later rounds review:", options: ["delta", "full"], default: "delta" },
+      { field: "blocking", text: "A round is needed for:", options: ["P0,P1", "P0,P1,P2,P3"], default: "P0,P1" },
+    ],
+    added: [],
+    issues: [],
+    patch,
+  };
+}
+
+/** The structured editor's way to the same setup: reviewers with models, merge, then the loop controls. */
+function structuredBoardDraft(): Recipe {
+  let draft = makeRecipe();
+  draft = applyReviewSetup(draft, {
+    agents: [
+      agent("codex", "gpt-6-sol", prompt({ builtin: "reviewer" })),
+      agent("antigravity", "gemini-4-neon", prompt({ builtin: "reviewer" })),
+      agent("anthropic", "opus", prompt({ command: "security-review" })),
+    ],
+    merge_agent: { backend_id: "anthropic", model: "opus", effort: null },
+  });
+  return applyReviewSetup(draft, { review_loop: { ...boardLoop, auto_rounds: 3 } });
+}
+
+/** Like core's `comparable`: the sentence names no models and only it has the owner's words. */
+function comparable(recipe: Recipe) {
+  const role = structuredClone(roleOf(recipe, "review"));
+  for (const a of role.agents) a.model = null;
+  if (role.merge) role.merge.agent.model = null;
+  if (role.review_loop) delete role.review_loop.described_as;
+  return role;
+}
+
+describe("the same review object, three ways in", () => {
+  it("the structured draft serializes to T23's fixture", () => {
+    const draft = structuredBoardDraft();
+    expect(JSON.parse(claudetteReviewJson(draft)!)).toEqual(JSON.parse(reviewFixtureText));
+  });
+
+  it("applying the describe result gives the structured draft's review role, and the words are kept", () => {
+    const described = describedBoardSentence();
+    const applied = applyReviewSetup(makeRecipe(), setupFromPatch(answerQuestions(described.patch!, { rereview: "delta", blocking: "P0,P1" })));
+    expect(comparable(applied)).toEqual(comparable(structuredBoardDraft()));
+    expect(roleOf(applied, "review").review_loop?.described_as).toBe(SENTENCE);
+  });
+
+  it("with the models the owner picks, the applied sentence serializes to the fixture", () => {
+    const described = describedBoardSentence();
+    const applied = applyReviewSetup(makeRecipe(), setupFromPatch(described.patch!));
+    // Pick the models afterwards, through the same function the model pickers' edits use.
+    const models = ["gpt-6-sol", "gemini-4-neon", "opus"];
+    const role = roleOf(applied, "review");
+    const withModels = applyReviewSetup(applied, {
+      agents: role.agents.map((a, i) => ({ ...a, model: models[i] })),
+      merge_agent: { ...role.merge!.agent, model: "opus" },
+    });
+    const text = JSON.parse(claudetteReviewJson(withModels)!);
+    delete text.factory.review.loop.described_as;
+    expect(text).toEqual(JSON.parse(reviewFixtureText));
+  });
+});
+
+describe("applyReviewSetup", () => {
+  it("changes only what the setup names", () => {
+    const base = structuredBoardDraft();
+    const next = applyReviewSetup(base, { review_loop: { ...boardLoop, auto_rounds: 5 } });
+    const role = roleOf(next, "review");
+    expect(role.review_loop?.auto_rounds).toBe(5);
+    expect(role.agents).toEqual(roleOf(base, "review").agents);
+    expect(role.merge).toEqual(roleOf(base, "review").merge);
+    expect(role.timeout_minutes).toBe(20);
+  });
+
+  it("removes the loop key when switched off, so the draft equals one that never had a loop", () => {
+    const plain = makeRecipe();
+    const on = applyReviewSetup(plain, { review_loop: defaultReviewLoop() });
+    const off = applyReviewSetup(on, { review_loop: null });
+    expect("review_loop" in roleOf(off, "review")).toBe(false);
+    expect(JSON.stringify(off)).toBe(JSON.stringify(plain));
+  });
+
+  it("adds a review role when the recipe has none", () => {
+    const noReview: Recipe = { ...makeRecipe(), roles: makeRecipe().roles.filter((r) => r.kind !== "review") };
+    expect(reviewRoleIndex(noReview)).toBe(-1);
+    const next = applyReviewSetup(noReview, { review_loop: defaultReviewLoop() });
+    expect(roleOf(next, "review").kind).toBe("review");
+  });
+
+  it("a switch-on loop equals core's default", () => {
+    expect(defaultReviewLoop()).toEqual({
+      auto_rounds: 1,
+      then: "ask",
+      blocking: ["P0", "P1"],
+      rereview: "delta",
+      stop_early: ["fix_outgrows_change", "findings_on_fix_code", "preexisting_p0"],
+      fix: "same_session",
+      applies_to: "every_task",
+    });
+  });
+});
+
+describe("answerQuestions", () => {
+  it("updates the pending loop with the chosen options", () => {
+    const patch = describedBoardSentence().patch!;
+    const next = answerQuestions(patch, { rereview: "full", blocking: "P0,P1,P2,P3", auto_rounds: "2", then: "stop" });
+    expect(next.review_loop).toMatchObject({
+      rereview: "full",
+      blocking: ["P0", "P1", "P2", "P3"],
+      auto_rounds: 2,
+      then: "stop",
+    });
+    expect(patch.review_loop?.rereview).toBe("delta");
+  });
+
+  it("ignores a question about something that is not a loop field", () => {
+    const patch = describedBoardSentence().patch!;
+    expect(answerQuestions(patch, { reviewers: "keep" }).review_loop).toEqual(patch.review_loop);
+  });
+});
+
+describe("a reviewer's own prompt survives agent edits", () => {
+  const options = modelOptions(MODELS, "default");
+  const own = prompt({ command: "security-review" });
+  const reviewer: RecipeAgent = { backend_id: "anthropic", model: "opus", effort: null, prompt: own };
+
+  it("changing the model keeps it", () => {
+    const key = options.find((o) => o.model !== "" && o.model !== "opus")!.key;
+    expect(applyModelOption(reviewer, key, options).prompt).toEqual(own);
+  });
+
+  it("choosing a backend's default model keeps it", () => {
+    const key = options.find((o) => o.model === "")!.key;
+    expect(applyModelOption(reviewer, key, options).prompt).toEqual(own);
+  });
+
+  it("choosing the app default keeps it", () => {
+    expect(applyModelOption(reviewer, "", options)).toEqual({
+      backend_id: null,
+      model: null,
+      effort: null,
+      prompt: own,
+    });
+  });
+
+  it("an agent without a prompt gets no prompt key", () => {
+    const plain = { backend_id: "anthropic", model: "opus", effort: null };
+    const key = options.find((o) => o.model !== "" && o.model !== "opus")!.key;
+    expect("prompt" in applyModelOption(plain, key, options)).toBe(false);
+  });
+});
+
+describe("withReviewerPrompt", () => {
+  const base: RecipeAgent = { backend_id: "codex", model: null, effort: null };
+  it("'same as role' leaves no prompt key", () => {
+    const withOwn = withReviewerPrompt(base, prompt({ builtin: "reviewer" }));
+    expect(withOwn.prompt).toEqual(prompt({ builtin: "reviewer" }));
+    expect("prompt" in withReviewerPrompt(withOwn, emptyPromptSource)).toBe(false);
+  });
+  it("keeps every other field of the agent", () => {
+    const extra = { ...base, extra_field: "kept" } as RecipeAgent;
+    expect(withReviewerPrompt(extra, prompt({ builtin: "reviewer" }))).toMatchObject({ extra_field: "kept" });
+    expect(withReviewerPrompt(extra, emptyPromptSource)).toMatchObject({ extra_field: "kept" });
+  });
+  it("keeps a picked source whose text is still empty on screen", () => {
+    expect(withReviewerPrompt(base, prompt({ skill: "" })).prompt).toEqual(prompt({ skill: "" }));
+  });
+});
+
+describe("shorthand", () => {
+  it("spells the loop the way the board does and keeps an unknown value as written", () => {
+    const recipe = applyReviewSetup(makeRecipe(), {
+      agents: [agent("anthropic", null)],
+      review_loop: { ...defaultReviewLoop(), then: "stop", applies_to: "risky_only", described_as: "words" },
+    });
+    const out = reviewShorthand(roleOf(recipe, "review")) as { fix: string; loop: Record<string, unknown>; reviewers: unknown[] };
+    expect(out.reviewers).toEqual([{ agent: "claude-code" }]);
+    expect(out.fix).toBe("same_session");
+    expect(out.loop).toMatchObject({ then: "stop_and_ask", applies_to: "risky_only", described_as: "words" });
+    expect("fix" in out.loop).toBe(false);
+    const odd = { ...defaultReviewLoop(), then: "later" as ReviewLoop["then"] };
+    const role = roleOf(applyReviewSetup(makeRecipe(), { review_loop: odd }), "review");
+    expect((reviewShorthand(role).loop as { then: string }).then).toBe("later");
+  });
+
+  it("writes no loop or fix without a loop", () => {
+    const out = reviewShorthand(roleOf(makeRecipe(), "review"));
+    expect("loop" in out || "fix" in out).toBe(false);
+  });
+
+  it("is null for a recipe without a review role", () => {
+    const none: Recipe = { ...makeRecipe(), roles: makeRecipe().roles.filter((r) => r.kind !== "review") };
+    expect(claudetteReviewJson(none)).toBeNull();
+  });
+});
+
+describe("issues", () => {
+  it("only unknown keys, review-wins and fix-without-loop are warnings", () => {
+    expect(isWarningIssue({ issue: "unknown_key", path: "review", key: "x" })).toBe(true);
+    expect(isWarningIssue({ issue: "review_overrides_recipe", role: "review", fields: ["loop"] })).toBe(true);
+    expect(isWarningIssue({ issue: "fix_without_loop", role: "review" })).toBe(true);
+    expect(isWarningIssue({ issue: "empty_blocking", role: "review" })).toBe(false);
+    expect(blockingIssues([{ issue: "unknown_key", path: "p", key: "k" }, { issue: "nothing_understood" }])).toEqual([
+      { issue: "nothing_understood" },
+    ]);
+  });
+
+  it("loop issues land on the loop and reviewer issues on the agents", () => {
+    const r = makeRecipe();
+    expect(issueTargets({ issue: "auto_rounds_out_of_range", role: "review", value: 99 }, r)).toEqual({
+      role: "review",
+      fields: ["loop"],
+    });
+    expect(issueTargets({ issue: "unknown_reviewer_skill", role: "review", reviewer: 1, name: "x" }, r)).toEqual({
+      role: "review",
+      fields: ["agents"],
+    });
   });
 });

@@ -5,11 +5,14 @@ import type { PromptProblem } from "../../../types/factoryRecipe";
 import { previewFactoryPrompt } from "../../../services/tauri";
 import { factoryErrorMessage } from "../../../utils/factoryError";
 import { useModelRegistry } from "../../chat/useModelRegistry";
+import { ReviewLoopSection } from "./ReviewLoopSection";
 import { RoleEditor, type PreviewState } from "./RoleEditor";
 import { promptProblemText, recipeIssueText } from "./recipeIssueText";
 import {
   ADDABLE_KINDS,
+  isWarningIssue,
   issuesForField,
+  reviewRoleIndex,
   newRole,
   updateRole,
   type AddableKind,
@@ -32,7 +35,10 @@ interface RecipeEditorProps {
   readOnly?: boolean;
 }
 
-const FIELDS: IssueField[] = ["recipe", "id", "agents", "merge", "permission", "prompt", "timeout"];
+const FIELDS: IssueField[] = ["recipe", "id", "agents", "merge", "permission", "prompt", "timeout", "loop"];
+
+/** The position of the reviewer an issue is about, when it names one. */
+const reviewerOf = (issue: RecipeIssue): number | null => ("reviewer" in issue ? issue.reviewer : null);
 
 /**
  * The editable recipe: its guidance and one editor per role. Controlled:
@@ -52,6 +58,7 @@ export function RecipeEditor({
 }: RecipeEditorProps) {
   const { t } = useTranslation("factoryRecipe");
   const { t: tFactory } = useTranslation("factory");
+  const { t: tLoop } = useTranslation("factoryLoop");
   const id = useId();
   const registry = useModelRegistry();
   const catalog = useRecipeCatalog(repositoryId);
@@ -82,7 +89,9 @@ export function RecipeEditor({
   const messagesFor = (roleId: string | null): Record<IssueField, string[]> => {
     const out = Object.fromEntries(FIELDS.map((f) => [f, [] as string[]])) as Record<IssueField, string[]>;
     for (const field of FIELDS) {
-      out[field] = issuesForField(issues, recipe, roleId, field).map((i) => recipeIssueText(i, tFactory));
+      out[field] = issuesForField(issues, recipe, roleId, field)
+        .filter((i) => !isWarningIssue(i) && reviewerOf(i) === null)
+        .map((i) => recipeIssueText(i, tFactory, tLoop));
     }
     for (const p of problems) {
       if (p.role === roleId) out[p.field === "merge" ? "merge" : "prompt"].push(promptProblemText(p, t));
@@ -90,6 +99,19 @@ export function RecipeEditor({
     return out;
   };
   const recipeMessages = messagesFor(null).recipe;
+  // Warnings leave the recipe usable: shown, never blocking.
+  const warningMessages = issues
+    .filter((i) => isWarningIssue(i) && issuesForField(issues, recipe, null, "recipe").includes(i))
+    .map((i) => recipeIssueText(i, tFactory, tLoop));
+  const reviewerMessagesFor = (roleId: string): Record<number, string[]> => {
+    const out: Record<number, string[]> = {};
+    for (const issue of issuesForField(issues, recipe, roleId, "agents")) {
+      const at = reviewerOf(issue);
+      if (at !== null) (out[at] ??= []).push(recipeIssueText(issue, tFactory, tLoop));
+    }
+    return out;
+  };
+  const loopRole = reviewRoleIndex(recipe);
 
   return (
     <fieldset className={styles.editor} disabled={readOnly} data-testid="recipe-editor">
@@ -101,6 +123,11 @@ export function RecipeEditor({
       )}
       {recipeMessages.map((m) => (
         <p key={m} className={styles.issue} role="alert">
+          {m}
+        </p>
+      ))}
+      {warningMessages.map((m) => (
+        <p key={m} className={styles.warning} role="status" data-field="recipe.warning">
           {m}
         </p>
       ))}
@@ -133,6 +160,24 @@ export function RecipeEditor({
               prompt: results[`${role.id}:prompt`],
               merge: results[`${role.id}:merge`],
             }}
+            reviewerMessages={reviewerMessagesFor(role.id)}
+            reviewExtra={
+              index === loopRole ? (
+                <ReviewLoopSection
+                  recipe={recipe}
+                  role={role}
+                  onChange={onChange}
+                  registry={registry}
+                  repositoryId={repositoryId}
+                  errors={issuesForField(issues, recipe, role.id, "loop")
+                    .filter((i) => !isWarningIssue(i))
+                    .map((i) => recipeIssueText(i, tFactory, tLoop))}
+                  warnings={issuesForField(issues, recipe, role.id, "loop")
+                    .filter(isWarningIssue)
+                    .map((i) => recipeIssueText(i, tFactory, tLoop))}
+                />
+              ) : undefined
+            }
             onPreview={(merge) => preview(role.id, merge)}
             onChange={(next) => onChange(updateRole(recipe, index, next))}
             onRemove={

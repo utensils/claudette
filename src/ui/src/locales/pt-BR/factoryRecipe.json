@@ -52,7 +52,8 @@
     "prompt": "Prompt",
     "permission_lead": "Acesso total",
     "permission_lead_hint": "O líder sempre é executado com acesso total: ele cria worktrees, inicia os outros agentes e executa git, então um nível menor travaria a fábrica.",
-    "permission_lead_fix": "Definir como acesso total (agora: {{level}})"
+    "permission_lead_fix": "Definir como acesso total (agora: {{level}})",
+    "merge_dissent_hint": "Mantém quem levantou o quê e qualquer divergência"
   },
   "agent": {
     "model": "Backend e modelo",
@@ -118,7 +119,10 @@
     "delete_confirm": "Excluir modelo",
     "keep": "Manter",
     "deleted": "Modelo {{name}} excluído.",
-    "load_error": "Não foi possível ler os modelos: {{message}}"
+    "load_error": "Não foi possível ler os modelos: {{message}}",
+    "builtin_title": "Modelos integrados",
+    "builtin_badge": "Integrado",
+    "builtin_hint": "Os modelos integrados vêm com o Claudette. Aplique um ao rascunho; ele não pode ser alterado nem excluído."
   },
   "drawer": {
     "open": "Receita",
@@ -178,5 +182,9 @@
     "state_single": "{{reviewers}} em {{harnesses}}",
     "state_no_merge": "{{reviewers}} em {{harnesses}}; ainda não há etapa de mesclagem para consolidar os relatórios",
     "same_read": "Os revisores {{reviewers}} usam o mesmo backend e modelo, então não são leituras independentes da alteração."
+  },
+  "reviewer": {
+    "same_as_role": "Igual ao papel",
+    "same_as_role_hint": "Usa o prompt do papel abaixo."
   }
 }
