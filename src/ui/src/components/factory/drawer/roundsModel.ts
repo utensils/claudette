@@ -46,6 +46,8 @@ export interface LedgerRow {
   /** "who filed it lower or dropped it", one entry per dissenter. */
   dissent: { reviewer: string; priority: string | null; dropped: boolean; reason: string | null }[];
   outcome: FindingOutcome;
+  /** The loop in force blocks on its priority; null when unknown (no loop, older build). */
+  blocking: boolean | null;
   /** The round whose fix settled it (after that round), when fixed or declined. */
   addressedAfter: number | null;
   onFixCode: boolean;
@@ -116,6 +118,7 @@ export function ledgerRows(round: ReviewRoundDetail): LedgerRow[] {
         reason: x.reason ?? null,
       })),
       outcome: d?.outcome ?? f.outcome,
+      blocking: d?.blocking ?? null,
       addressedAfter: d?.addressed_after_round ?? null,
       onFixCode: f.on_fix_code,
       roundRaised: f.round_raised,
@@ -132,8 +135,10 @@ function mergedCell(round: ReviewRoundDetail, ledger: readonly LedgerRow[]): Mer
   for (const f of raised) if (f.outcome !== "open") counts.set(f.outcome, (counts.get(f.outcome) ?? 0) + 1);
   const open = raised.filter((f) => f.outcome === "open");
   const onFix = open.length > 0 && open.every((f) => f.onFixCode);
+  // A finding the loop in force does not block on is not a blocker, however the merge counted it.
+  const notBlocking = ledger.filter((f) => ids.has(f.id) && f.blocking === false).length;
   return {
-    blocking: round.merged.blocking,
+    blocking: Math.max(0, round.merged.blocking - notBlocking),
     sharedBy: sharedCounts.length > 0 ? Math.max(...sharedCounts) : null,
     shared: sharedCounts.length,
     outcomes: [...counts].map(([outcome, count]) => ({ outcome, count })),

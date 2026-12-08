@@ -84,6 +84,25 @@ describe("storyRows", () => {
     ]);
   });
 
+  it("a finding the loop does not block on is tagged, and the line counts open_blocking", () => {
+    const [row] = storyRows([
+      {
+        kind: "review_round",
+        round: 1,
+        run_ids: [],
+        tally: { reviewers: 3, reported: 3, approve: 2, changes_requested: 1, reading: 0, failed: 0, blocking: 1, open_blocking: 0, verdict: "changes_requested" },
+        findings: [
+          { priority: "P2", path: "a.ts", line: 1, scenario: "x", blocking: false },
+          { priority: "P1", path: "b.ts", line: 2, scenario: "y", blocking: true },
+        ],
+        finished_at: "2026-12-08T14:40:00Z",
+        at: "2026-12-08T14:00:00Z",
+      },
+    ]);
+    expect(row.params.blocking).toBe(0);
+    expect(row.findings.map((f) => f.notBlocking)).toEqual([true, undefined]);
+  });
+
   it("a round still being read is running, an approved one done, one nobody reported on stopped", () => {
     const base = {
       kind: "review_round" as const,

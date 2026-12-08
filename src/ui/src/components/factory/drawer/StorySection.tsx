@@ -53,6 +53,7 @@ function RowText({ row, run, backends }: { row: StoryRow; run: FactoryRun | null
           {f.priority && <span className={styles.priority}>{f.priority}</span>}
           <code className={styles.mono}>{f.location}</code>
           <span>{f.text}</span>
+          {f.notBlocking && <span className={styles.notBlocking}>{t("story.not_blocking")}</span>}
         </div>
       ))}
       {row.findings.length > STORY_FINDINGS_SHOWN && (

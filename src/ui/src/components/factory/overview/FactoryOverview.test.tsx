@@ -565,6 +565,42 @@ describe("FactoryOverview", () => {
       expect(text()).toContain("Reviewed by 2 agents, no blocking findings.");
     });
 
+    it("counts the blockers the review loop counts, not every finding", async () => {
+      await render(
+        makeOverview({
+          needs_you: [
+            approval({
+              review: {
+                reviewers: 3,
+                reported: 3,
+                approve: 2,
+                changes_requested: 1,
+                reading: 0,
+                failed: 0,
+                blocking: 1,
+                open_blocking: 0,
+                verdict: "changes_requested",
+              },
+            }),
+          ],
+        }),
+      );
+      expect(text()).toContain("Reviewed by 3 agents, no blocking findings.");
+    });
+
+    it("an old payload without open_blocking reads the raw blocking count", async () => {
+      await render(
+        makeOverview({
+          needs_you: [
+            approval({
+              review: { reviewers: 3, reported: 3, approve: 2, changes_requested: 1, reading: 0, failed: 0, blocking: 1, verdict: "changes_requested" },
+            }),
+          ],
+        }),
+      );
+      expect(text()).toContain("Reviewed by 3 agents, 1 blocking.");
+    });
+
     it("shows the refusal message when a command is refused", async () => {
       mocks.completeFactoryOwnerAction.mockRejectedValue({ code: "not_found", message: "That action is already closed." });
       await render(makeOverview({ needs_you: [approval()] }));

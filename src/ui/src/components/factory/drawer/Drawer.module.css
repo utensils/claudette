@@ -436,6 +436,11 @@
   color: var(--text-muted);
 }
 
+.notBlocking {
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+}
+
 .numbers {
   display: grid;
   grid-template-columns: auto auto auto auto;

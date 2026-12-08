@@ -502,6 +502,11 @@
   gap: 6px;
 }
 
+/* The factory's name keeps a floor of its own; the pills give way first. */
+.factoryHeader .wsInfo {
+  min-width: 8ch;
+}
+
 .wsChild {
   padding-left: 40px;
 }
@@ -576,6 +581,10 @@
 .factoryPillCount {
   color: var(--text-dim);
   font-weight: 500;
+  /* The "N workspaces" count is the first to shrink away when space is short. */
+  flex-shrink: 1000;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .wsBranch {

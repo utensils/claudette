@@ -433,6 +433,24 @@ describe("TaskDrawer sections", () => {
       expect(text(ledger)).toContain("$1.20");
     });
 
+    it("an open finding the loop does not block on reads 'not blocking', not open", async () => {
+      await open({
+        rounds: [
+          makeRound(1, {
+            ledger: [makeFinding("F1", { outcome: "open" }), makeFinding("F2", { outcome: "open" })],
+            finding_details: [
+              { id: "F1", priority: "P2", outcome: "open", blocking: false },
+              { id: "F2", priority: "P1", outcome: "open" },
+            ],
+          }),
+        ],
+      });
+      await click(button("Round 1", container));
+      const ledger = container.querySelector('[data-round-ledger="1"]')!;
+      expect(text(ledger.querySelector('[data-finding-id="F1"]')!)).toContain("not blocking");
+      expect(text(ledger.querySelector('[data-finding-id="F2"]')!)).not.toContain("not blocking");
+    });
+
     it("a round's detail shows the lead's take on it", async () => {
       await open({ rounds: [makeRound(2, { lead_take: { event_id: 3, text: "one more round is fine" } })] });
       await click(button("Round 2", container));
