@@ -20,6 +20,7 @@ describe("formatAge", () => {
     expect(formatAge(119_999)).toBe("119s");
     expect(formatAge(120_000)).toBe("2m");
     expect(formatAge(65 * 60_000)).toBe("1h 5m");
+    expect(formatAge(72 * 3_600_000)).toBe("3d");
     expect(formatAge(-5)).toBe("0s");
   });
 });

@@ -894,7 +894,12 @@ function deriveTaskStateFromEntries(
     const entry = latestAgentByToolUseId.get(toolUseId)!;
     const run = deriveSubagentRunFromActivity(entry.act, nextSyntheticId);
     const status = run.status?.toLowerCase() ?? (entry.act.agentResultText ? "completed" : entry.turnId ? "unknown" : "delegated");
-    run.agent = { status, nativeId: entry.act.agentTaskId ?? undefined, summary: entry.act.agentResultText ?? undefined };
+    run.agent = {
+      status,
+      nativeId: entry.act.agentTaskId ?? undefined,
+      summary: entry.act.agentResultText ?? undefined,
+      toolUseId: entry.act.toolUseId,
+    };
     run.status = status;
     // Normalize the agent status before deciding live-vs-archived.
     // Upstream emits both `"running"` and `"Running"` depending on the

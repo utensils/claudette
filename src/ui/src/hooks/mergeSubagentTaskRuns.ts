@@ -10,6 +10,10 @@ export interface AgentDetails {
   updatedAt?: string;
   parentLabel?: string;
   linkedSessionId?: string;
+  /** The launching Agent tool call, joining this run to its chat row. */
+  toolUseId?: string;
+  /** Model the provider reported for a native worker (Codex). */
+  model?: string;
 }
 
 export function isLiveSubagentStatus(status?: string | null): boolean {
@@ -64,6 +68,8 @@ export function mergeSubagentTaskRuns(
         report: row.report_summary ?? undefined, reportKind: row.report_kind ?? undefined,
         linkedSessionId: row.linked_session_id ?? undefined,
         updatedAt: row.updated_at, parentLabel: parent?.assignment ?? row.parent_run_id ?? undefined,
+        toolUseId: row.tool_use_id ?? previous?.agent?.toolUseId,
+        model: row.model ?? previous?.agent?.model,
       },
     };
     if (isLiveSubagentStatus(status)) current.push(run);

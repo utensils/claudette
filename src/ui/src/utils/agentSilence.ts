@@ -12,14 +12,16 @@ export const AGENT_QUIET_THRESHOLD_MS = 60_000;
 /** Under this, an event reads as "now" rather than "Ns ago". */
 const NOW_WINDOW_MS = 2_000;
 
-/** Compact age: 4s, 74s, 3m, 1h 5m. Seconds stay exact up to two minutes
- *  so a silence counter visibly counts. */
+/** Compact age: 4s, 74s, 3m, 1h 5m, 3d. Seconds stay exact up to two
+ *  minutes so a silence counter visibly counts. */
 export function formatAge(ms: number): string {
   const secs = Math.max(0, Math.floor(Number.isFinite(ms) ? ms / 1000 : 0));
   if (secs < 120) return `${secs}s`;
   const minutes = Math.floor(secs / 60);
   if (minutes < 60) return `${minutes}m`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h ${minutes % 60}m`;
+  return `${Math.floor(hours / 24)}d`;
 }
 
 export type AgentRecency =

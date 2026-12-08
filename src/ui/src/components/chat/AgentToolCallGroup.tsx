@@ -98,6 +98,7 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
     <div
       className={inline ? styles.agentToolGroupInline : rowStyles.agentRow}
       data-state={row.state}
+      data-agent-tool-use-id={activity.toolUseId}
     >
       {collapsible ? (
         <DisclosureHeader

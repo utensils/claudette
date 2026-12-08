@@ -560,7 +560,7 @@ describe("AgentsPanel", () => {
     expect(sectionLabels(container)).toEqual([
       "Current tasks",
       "Agents launched from this chat",
-      "Subagent: Agent A: build pagination",
+      "Waiting on 1 agent",
       "Processes",
       "Processes running under this chat",
       "Task history",
