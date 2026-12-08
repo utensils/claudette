@@ -24,8 +24,8 @@ use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
 use crate::db::Database;
 use crate::model::{
     DiffStats, Document, DocumentAuthor, DocumentEdit, DocumentMetaResult, DocumentMetaUpdate,
-    DocumentProvenance, DocumentSource, DocumentVersion, DocumentWarning, DocumentWriteResult,
-    NewDocument, WriteOrigin,
+    DocumentSource, DocumentVersion, DocumentWarning, DocumentWriteResult, NewDocument,
+    WriteOrigin,
 };
 
 use super::blob::BlobDir;
@@ -230,7 +230,6 @@ impl<'a> DocumentStore<'a> {
                 change_summary,
                 author: origin.author.clone(),
             },
-            author,
             &at,
         )?;
         reindex(&tx, &id)?;
@@ -386,10 +385,9 @@ impl<'a> DocumentStore<'a> {
         }
         // Under Base::Current the content never depends on the base, so a
         // version that became current after phase 1 is fine to build on.
-        let provenance = resolve_provenance(&tx, &meta.author)?;
         let number = base_version + 1;
         let at = now();
-        let placed = self.place_version(&tx, id, number, &prepared, meta, provenance, &at);
+        let placed = self.place_version(&tx, id, number, &prepared, meta, &at);
         let (version, placed) = match placed {
             Err(DocumentError::Conflict(_)) => {
                 drop(tx);
@@ -426,9 +424,9 @@ impl<'a> DocumentStore<'a> {
         number: u32,
         p: &Prepared,
         meta: VersionMeta,
-        provenance: DocumentProvenance,
         at: &str,
     ) -> Result<(DocumentVersion, PlacedBlob), DocumentError> {
+        let provenance = resolve_provenance(tx, &meta.author)?;
         let staged = self.blobs.stage(id, &p.html)?;
         let version = DocumentVersion {
             id: uuid::Uuid::new_v4().to_string(),
