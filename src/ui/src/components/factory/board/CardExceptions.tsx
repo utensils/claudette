@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useAppStore } from "../../../stores/useAppStore";
@@ -45,24 +45,40 @@ interface CardExceptionProps {
 export function CardException({ factoryId, taskTitle, line, onOpenTask }: CardExceptionProps) {
   const { t, i18n } = useTranslation("factory");
   const [busy, setBusy] = useState(false);
+  // `busy` only disables the button after a render; a fast second click can land before it.
+  const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+
+  // A different cause is a different problem: what the last action said about
+  // the old one no longer applies.
+  const cause = line.kind === "stall" ? `stall:${line.sentence.cause}` : line.kind;
+  const [seenCause, setSeenCause] = useState(cause);
+  if (seenCause !== cause) {
+    setSeenCause(cause);
+    setNote(null);
+    setError(null);
+  }
 
   const text =
     line.kind === "stall"
       ? stallText(t, i18n.language, line.sentence)
       : line.kind === "question"
         ? t("card.question", { question: line.summary })
-        : t("card.stalled");
+        : line.kind === "reviewers_changes"
+          ? t("card.reviewers_changes")
+          : t("card.stalled");
   const ask =
     line.kind === "question" || (line.kind === "stall" && line.sentence.cause === "waiting_on_owner");
-  const action = line.kind === "stalled_legacy" ? null : line.action;
+  const action = line.kind === "stall" || line.kind === "question" ? line.action : null;
 
   const run = async (act: CardAction) => {
     setError(null);
     setNote(null);
     if (act.kind === "open_session") return openRunSession(act.workspaceId, act.sessionId);
     if (act.kind === "open_task") return onOpenTask();
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
       if (act.kind === "nudge") {
@@ -77,6 +93,7 @@ export function CardException({ factoryId, taskTitle, line, onOpenTask }: CardEx
     } catch (err) {
       setError(factoryErrorMessage(err));
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };

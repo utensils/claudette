@@ -191,6 +191,7 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
       }}
       onSelectRun={selectRun}
       factoryId={factoryId}
+      factoryStatus={snapshot.status}
     />
   );
 

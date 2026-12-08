@@ -4,6 +4,9 @@
 import type {
   FactoryRun,
   FactoryTask,
+  Lane,
+  NeedItem,
+  NextItem,
   ReviewVerdict,
   RunStatus,
   TaskStage,
@@ -222,20 +225,21 @@ export interface TimeWindow {
  * span (or an hour ago when nothing has happened).
  */
 export function timeWindow(zoom: Zoom, rows: readonly TrackRow[], now: number): TimeWindow {
-  let span: number;
+  let earliest = now;
   if (zoom === "all") {
-    let earliest = now;
     for (const row of rows) {
       for (const s of row.segments) earliest = Math.min(earliest, s.start);
       for (const m of row.markers) earliest = Math.min(earliest, m.at);
       for (const s of row.spans) earliest = Math.min(earliest, s.start);
     }
-    span = Math.max(now - earliest, HOUR);
-  } else {
-    span = ZOOM_MS[zoom];
   }
-  const pad = span * 0.03;
-  return { start: now - span, end: now + pad };
+  return windowFor(zoom, earliest, now);
+}
+
+/** The window for a preset; `earliest` only matters for "all". `pad` is the share of the span drawn after "now". */
+export function windowFor(zoom: Zoom, earliest: number, now: number, pad = 0.03): TimeWindow {
+  const span = zoom === "all" ? Math.max(now - earliest, HOUR) : ZOOM_MS[zoom];
+  return { start: now - span, end: now + span * pad };
 }
 
 /** Where `t` falls in the window, as a percentage clamped to 0..100. */
@@ -263,4 +267,300 @@ export function axisTicks(w: TimeWindow, target = 6): number[] {
 export function durationParts(ms: number): { h: number; m: number; s: number } {
   const total = Math.max(0, Math.round(ms / 1000));
   return { h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60), s: total % 60 };
+}
+
+// ---------------------------------------------------------------------------
+// By task: rows with nothing to draw collapse into one line.
+// ---------------------------------------------------------------------------
+
+/**
+ * Rows with something to draw in the window (a run, a waiting-on-you or
+ * attention span, a stage or verdict marker), and how many others were left out.
+ */
+export function splitIdleRows(rows: readonly TrackRow[], w: TimeWindow): { active: TrackRow[]; idle: number } {
+  const active = rows.filter(
+    (row) =>
+      row.segments.some((s) => inWindow(s.start, s.end, w)) ||
+      row.spans.some((s) => inWindow(s.start, s.end, w)) ||
+      row.markers.some((m) => inWindow(m.at, m.at, w)),
+  );
+  return { active, idle: rows.length - active.length };
+}
+
+// ---------------------------------------------------------------------------
+// By worker: one row per slot, then the lead, then the owner.
+// ---------------------------------------------------------------------------
+
+/** How a run bar reads; carried by its outline, never by fill alone. */
+export type BarState = "finished" | "running" | "stalled" | "waiting";
+
+export interface WorkerBar {
+  run: FactoryRun;
+  /** 1-based worker slot. */
+  slot: number;
+  taskTitle: string;
+  start: number;
+  end: number;
+  live: boolean;
+  queued: boolean;
+  state: BarState;
+  /** Appended to the title: a reviewer's or a fix run's bar says so. */
+  suffix: "review" | "fix" | null;
+}
+
+export interface LeadBar {
+  run: FactoryRun;
+  start: number;
+  end: number;
+  live: boolean;
+}
+
+export interface YouBar {
+  /** The timeline event or the need's event id; stable across reloads. */
+  key: string;
+  label: string;
+  /** An approval asks for a decision (solid); anything else is a task to do (dashed). */
+  approval: boolean;
+  taskId: string | null;
+  start: number;
+  end: number;
+  /** Stacked sub-row (0-based) when asks overlap. */
+  row: number;
+}
+
+export interface UpNextBar {
+  taskId: string;
+  title: string;
+  slot: number;
+  start: number;
+  end: number;
+}
+
+export interface WorkerTracks {
+  /** Index 0 is slot 1. */
+  slots: WorkerBar[][];
+  lead: LeadBar[];
+  you: YouBar[];
+  youRows: number;
+  upNext: UpNextBar[];
+  /** Earliest start of anything drawn, for the "All" window. */
+  earliest: number;
+}
+
+export interface WorkerTracksInput {
+  tasks: readonly FactoryTask[];
+  runs: readonly FactoryRun[];
+  timeline: readonly TimelineEvent[];
+  /** The overview's lanes (1-based `slot`); empty without an overview. */
+  lanes: readonly Lane[];
+  needsYou: readonly NeedItem[];
+  upNext: readonly NextItem[];
+  /** Worker slots; the overview's `max_workers`, never the lane count. */
+  maxWorkers: number;
+  now: number;
+}
+
+const DEFAULT_NEXT_MS = 30 * 60_000;
+
+const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) =>
+  a.start < b.end && b.start < a.end;
+
+/**
+ * Slot of every non-lead run. A live run in an overview lane keeps the
+ * lane's slot, so this view and the overview agree. Every other run, in
+ * start order, takes the lowest slot with nothing overlapping it (the rule
+ * the overview uses for live lanes). Each member of a review panel takes
+ * its own slot.
+ */
+export function assignWorkerSlots(
+  runs: readonly { id: string; start: number; end: number; live: boolean }[],
+  lanes: readonly Lane[],
+): Map<string, number> {
+  const slotOf = new Map<string, number>();
+  const taken = new Map<number, { start: number; end: number }[]>();
+  const put = (slot: number, iv: { start: number; end: number }) => {
+    const list = taken.get(slot) ?? [];
+    list.push(iv);
+    taken.set(slot, list);
+  };
+  const pinned = new Map<string, number>();
+  for (const lane of lanes) if (lane.run) pinned.set(lane.run.run_id, lane.slot);
+  for (const r of runs) {
+    const slot = r.live ? pinned.get(r.id) : undefined;
+    if (slot !== undefined) {
+      slotOf.set(r.id, slot);
+      put(slot, r);
+    }
+  }
+  for (const r of [...runs].sort((a, b) => a.start - b.start || a.end - b.end)) {
+    if (slotOf.has(r.id)) continue;
+    let slot = 1;
+    while ((taken.get(slot) ?? []).some((iv) => overlaps(iv, r))) slot++;
+    slotOf.set(r.id, slot);
+    put(slot, r);
+  }
+  return slotOf;
+}
+
+/** Greedy packing of `[start, end]` spans into the fewest stacked rows. */
+function packRows<T extends { start: number; end: number }>(items: T[]): number[] {
+  const ends: number[] = [];
+  const rows = new Map<T, number>();
+  for (const it of [...items].sort((a, b) => a.start - b.start)) {
+    let row = ends.findIndex((e) => e <= it.start);
+    if (row === -1) {
+      row = ends.length;
+      ends.push(it.end);
+    } else {
+      ends[row] = it.end;
+    }
+    rows.set(it, row);
+  }
+  return items.map((it) => rows.get(it) ?? 0);
+}
+
+export function buildWorkerTracks({
+  tasks,
+  runs,
+  timeline,
+  lanes,
+  needsYou,
+  upNext,
+  maxWorkers,
+  now,
+}: WorkerTracksInput): WorkerTracks {
+  const titleOf = new Map(tasks.map((t) => [t.id, t.title]));
+  const silent = new Set(
+    lanes.flatMap((l) => (l.run?.stall?.cause === "run_silent" ? [l.run.run_id] : [])),
+  );
+
+  const timed: WorkerBar[] = [];
+  const lead: LeadBar[] = [];
+  for (const run of runs) {
+    const started = parseTime(run.started_at);
+    const start = started ?? parseTime(run.created_at);
+    if (start === null) continue;
+    const live = isUnsettled(run.status);
+    const end = Math.max(start, live ? now : (parseTime(run.finished_at) ?? start));
+    if (run.role_kind === "lead") {
+      lead.push({ run, start, end, live });
+      continue;
+    }
+    if (!run.task_id) continue;
+    const state: BarState =
+      run.status === "needs_attention"
+        ? "waiting"
+        : live && silent.has(run.id)
+          ? "stalled"
+          : live
+            ? "running"
+            : "finished";
+    timed.push({
+      run,
+      slot: 0,
+      taskTitle: titleOf.get(run.task_id) ?? run.task_id,
+      start,
+      end,
+      live,
+      queued: started === null,
+      state,
+      suffix:
+        run.role_kind === "review" || run.role_kind === "merge_review"
+          ? "review"
+          : run.role_kind === "fix"
+            ? "fix"
+            : null,
+    });
+  }
+  lead.sort((a, b) => a.start - b.start);
+
+  const slotOf = assignWorkerSlots(
+    timed.map((b) => ({ id: b.run.id, start: b.start, end: b.end, live: b.live })),
+    lanes,
+  );
+  let slotCount = Math.max(1, maxWorkers);
+  for (const bar of timed) {
+    bar.slot = slotOf.get(bar.run.id) ?? 1;
+    slotCount = Math.max(slotCount, bar.slot);
+  }
+  const slots: WorkerBar[][] = Array.from({ length: slotCount }, () => []);
+  for (const bar of timed.sort((a, b) => a.start - b.start)) slots[bar.slot - 1].push(bar);
+
+  // What waits on the owner: open owner actions from the timeline, plus any
+  // need the timeline window did not include.
+  const done = new Set(timeline.filter((e) => e.kind === "owner_action_done" && e.action_id !== null).map((e) => e.action_id));
+  const needByEvent = new Map(needsYou.filter((n) => n.event_id !== null).map((n) => [n.event_id as number, n]));
+  const asks: Omit<YouBar, "row">[] = [];
+  const seen = new Set<number>();
+  for (const e of timeline) {
+    if (e.kind !== "owner_action" || done.has(e.id)) continue;
+    const at = parseTime(e.created_at);
+    if (at === null) continue;
+    const need = needByEvent.get(e.id);
+    seen.add(e.id);
+    asks.push({
+      key: `event-${e.id}`,
+      label: need?.summary || e.summary,
+      approval: need?.kind === "approval",
+      taskId: e.task_id,
+      start: at,
+      end: Math.max(at, now),
+    });
+  }
+  for (const n of needsYou) {
+    if (n.event_id !== null && seen.has(n.event_id)) continue;
+    const at = parseTime(n.since);
+    if (at === null) continue;
+    asks.push({
+      key: n.event_id !== null ? `event-${n.event_id}` : `need-${n.run_id ?? n.task_id ?? at}`,
+      label: n.summary,
+      approval: n.kind === "approval",
+      taskId: n.task_id,
+      start: at,
+      end: Math.max(at, now),
+    });
+  }
+  asks.sort((a, b) => a.start - b.start);
+  const youRowOf = packRows(asks);
+  const you = asks.map((a, i) => ({ ...a, row: youRowOf[i] }));
+
+  // Up next: the first ready tasks, in the slots that free first (idle now,
+  // then the longest-running), as a sketch the width of a typical run.
+  const finishedMs = timed.filter((b) => !b.live).map((b) => b.end - b.start).sort((a, b) => a - b);
+  const typical = finishedMs.length > 0 ? finishedMs[Math.floor(finishedMs.length / 2)] : DEFAULT_NEXT_MS;
+  const order = slots
+    .map((bars, i) => ({ slot: i + 1, live: bars.find((b) => b.live) ?? null }))
+    .sort((a, b) => (a.live ? 1 : 0) - (b.live ? 1 : 0) || (a.live?.start ?? 0) - (b.live?.start ?? 0) || a.slot - b.slot);
+  const ready = upNext.filter((n) => n.waits_on.kind === "ready").slice(0, order.length);
+  const placed: UpNextBar[] = ready.map((n, i) => ({
+    taskId: n.task_id,
+    title: n.title,
+    slot: order[i].slot,
+    start: now,
+    end: now + Math.max(typical, 60_000),
+  }));
+
+  let earliest = now;
+  for (const b of timed) earliest = Math.min(earliest, b.start);
+  for (const b of lead) earliest = Math.min(earliest, b.start);
+  for (const y of you) earliest = Math.min(earliest, y.start);
+
+  return {
+    slots,
+    lead,
+    you,
+    youRows: Math.max(1, ...you.map((y) => y.row + 1)),
+    upNext: placed,
+    earliest,
+  };
+}
+
+/** Per time bucket up to now, how many slots have a run in it. */
+export function busyBuckets(slots: readonly (readonly { start: number; end: number }[])[], w: TimeWindow, now: number, buckets = 24): number[] {
+  const width = (w.end - w.start) / buckets;
+  return Array.from({ length: buckets }, (_, i) => {
+    const b = { start: w.start + i * width, end: w.start + (i + 1) * width };
+    if (b.start >= now) return 0;
+    return slots.filter((bars) => bars.some((bar) => overlaps(bar, b))).length;
+  });
 }

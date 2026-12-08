@@ -128,7 +128,8 @@
       "blocked": "Blockiert: {{reason}}",
       "approved": "Reviewer haben zugestimmt · wartet auf deine Freigabe",
       "approved_merge": "Reviewer haben zugestimmt · Merge nach deiner Freigabe",
-      "fixing": "Behebt deine gewünschten Änderungen · {{agent}}"
+      "fixing": "Behebt deine gewünschten Änderungen · {{agent}}",
+      "run_queued": "{{role}} · {{agent}} · in Warteschlange"
     },
     "stall": {
       "no_run": {
@@ -161,7 +162,8 @@
       "resume": "{{title}} fortsetzen",
       "open_session": "Sitzung von {{title}} öffnen",
       "answer": "Dem Worker bei {{title}} antworten"
-    }
+    },
+    "reviewers_changes": "Reviewer haben Änderungen angefordert"
   },
   "verdict": {
     "approve": "Genehmigt",
@@ -287,7 +289,44 @@
     "rows_aria": "Aufgaben im Zeitverlauf",
     "empty": "Noch keine Aufgaben.",
     "load_error": "Die Zeitleiste konnte nicht geladen werden: {{message}}",
-    "show_more": "Mehr anzeigen ({{shown}} von {{total}} sichtbar)"
+    "show_more": "Mehr anzeigen ({{shown}} von {{total}} sichtbar)",
+    "layout_aria": "Ansicht",
+    "layout": {
+      "worker": "Nach Worker",
+      "task": "Nach Aufgabe"
+    },
+    "worker_rows_aria": "Läufe nach Worker-Slot",
+    "slot": "Slot {{n}}",
+    "lead_row": "Lead",
+    "you_row": "Du",
+    "busy_slots": "Belegte Slots",
+    "busy_bucket_one": "{{count}} Slot belegt",
+    "busy_bucket_other": "{{count}} Slots belegt",
+    "legend_finished": "beendeter Lauf",
+    "legend_running": "läuft",
+    "legend_stalled": "hängt",
+    "legend_waiting": "wartet auf dich",
+    "legend_next": "als Nächstes",
+    "bar_title": "{{task}} · {{suffix}}",
+    "bar_suffix": {
+      "review": "Review",
+      "fix": "Korrektur"
+    },
+    "state": {
+      "finished": "beendet",
+      "running": "läuft",
+      "stalled": "hängt, keine Ausgabe",
+      "waiting": "wartet auf dich",
+      "queued": "in Warteschlange"
+    },
+    "next_bar": "als Nächstes: {{task}}",
+    "next_aria": "Als Nächstes (Skizze): {{task}}",
+    "you_bar": "{{label}} · {{duration}}",
+    "you_bar_aria": "{{label}}, wartet seit {{duration}} auf dich",
+    "lead_bar_aria": "Lead-Lauf, {{duration}}",
+    "idle_tasks_one": "{{count}} Aufgabe ohne Läufe in diesem Zeitraum",
+    "idle_tasks_other": "{{count}} Aufgaben ohne Läufe in diesem Zeitraum",
+    "lanes_unavailable": "Live-Lane-Daten sind nicht verfügbar, daher fehlen Hänger-Umrisse und Skizzen für „Als Nächstes“."
   },
   "dashboard": {
     "tiles_aria": "Factory-Kennzahlen",

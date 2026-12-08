@@ -20,7 +20,7 @@ vi.mock("../../../services/tauri", async (importOriginal) => {
 
 import i18n from "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
-import type { RunSummary, TaskStage, TaskSummary } from "../../../types/factory";
+import type { FactoryStatus, RunSummary, TaskStage, TaskSummary } from "../../../types/factory";
 import { TaskCard } from "../TaskCard";
 import { makeRunSummary, makeStall, makeSummary } from "../testFixtures";
 import { NO_CARD_DATA, type CardData } from "./cardModel";
@@ -42,6 +42,7 @@ async function draw(
   runs: RunSummary[] = [],
   data: Partial<CardData> = {},
   titleOf: (id: string) => string | null = () => null,
+  factoryStatus?: FactoryStatus,
 ) {
   await act(async () => {
     root.render(
@@ -58,6 +59,7 @@ async function draw(
           onOpen={onOpen}
           onSelectRun={onSelectRun}
           factoryId="f1"
+          factoryStatus={factoryStatus}
         />
       </ul>,
     );
@@ -321,5 +323,108 @@ describe("TaskCard stalls", () => {
     expect(exception()).toBeNull();
     expect(text()).toContain("Awaiting your approval");
     expect(text()).toContain("Approve");
+  });
+});
+
+describe("TaskCard review fixes", () => {
+  it("shows the reviewers' request for changes as an exception line when no fix run is active", async () => {
+    const task = makeSummary("a", { latest_review_verdict: "changes_requested" });
+    await draw(task, "in_review", []);
+    expect(exception()?.textContent).toBe("Reviewers asked for changes");
+    expect(exception()?.querySelector("button")).toBeNull();
+
+    await draw(task, "in_review", [makeRunSummary("fx", "a", { role_kind: "fix" })]);
+    expect(exception()).toBeNull();
+    // The re-review after a fix replaces the old verdict: no claim while a review runs.
+    await draw(task, "in_review", [makeRunSummary("rv", "a", { role_kind: "review" })]);
+    expect(exception()).toBeNull();
+    // Done tasks and the owner's own request have their own say.
+    await draw(task, "done", []);
+    expect(exception()).toBeNull();
+    await draw(makeSummary("a", { latest_review_verdict: "changes_requested", changes_requested: "more tests" }), "awaiting_approval", []);
+    expect(exception()).toBeNull();
+  });
+
+  it("lists a second run with no workspace as plain text, and one with a workspace as a link", async () => {
+    const runs = [
+      makeRunSummary("r1", "a", { role_kind: "implement" }),
+      makeRunSummary("r2", "a", { role_kind: "review", workspace_id: null, chat_session_id: null, backend_id: "codex", model: null }),
+      makeRunSummary("r3", "a", { role_kind: "fix", workspace_id: "ws-3", backend_id: "claude", model: null }),
+    ];
+    await draw(makeSummary("a"), "in_flight", runs);
+    const links = card().querySelector(".runLinks, [class*='runLinks']")!;
+    expect(links.textContent).toContain("Review · Codex");
+    expect(links.textContent).toContain("Claude Code");
+    expect([...links.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Address findings · Claude Code"]);
+  });
+
+  it("never shows a running glyph in a paused factory, though the snapshot still lists a running run", async () => {
+    const run = makeRunSummary("r1", "a", { status: "running" });
+    await draw(makeSummary("a"), "in_flight", [run], {}, () => null, "paused");
+    expect(glyph().getAttribute("data-state")).toBe("sleeping");
+    await draw(makeSummary("a"), "in_flight", [run], {}, () => null, "active");
+    expect(glyph().getAttribute("data-state")).toBe("running");
+    await draw(makeSummary("a"), "in_flight", [makeRunSummary("r2", "a", { status: "needs_attention" })], {}, () => null, "paused");
+    expect(glyph().getAttribute("data-state")).toBe("needs-you");
+  });
+
+  it("says queued in words on the line", async () => {
+    await draw(makeSummary("a"), "in_flight", [makeRunSummary("r1", "a", { status: "queued", backend_id: "codex", model: null })]);
+    expect(text()).toContain("Implement · Codex · queued");
+  });
+});
+
+describe("TaskCard stall actions", () => {
+  it("a double click on an action sends one call", async () => {
+    const task = makeSummary("a", { stall: makeStall("run_silent", { actions: ["nudge"], detail: { run_id: "r1", silent_seconds: 900 } }) });
+    let release: (v: { run_id: string; sent: boolean }) => void = () => {};
+    mocks.nudgeFactoryRun.mockReturnValue(new Promise((r) => (release = r)));
+    await draw(task, "in_flight", [makeRunSummary("r1", "a")]);
+    const button = btn("Nudge")!;
+    await act(async () => {
+      button.click();
+      button.click();
+    });
+    expect(mocks.nudgeFactoryRun).toHaveBeenCalledTimes(1);
+    await act(async () => release({ run_id: "r1", sent: true }));
+  });
+
+  it("clicking an action does not open the drawer", async () => {
+    const task = makeSummary("a", { stall: makeStall("run_silent", { actions: ["nudge"], detail: { run_id: "r1", silent_seconds: 900 } }) });
+    mocks.nudgeFactoryRun.mockResolvedValue({ run_id: "r1", sent: true });
+    await draw(task, "in_flight", [makeRunSummary("r1", "a")]);
+    await click(btn("Nudge"));
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no_run", ["reassign"], "Not running"],
+    ["run_silent", ["wait_for_lease"], "No output for"],
+    ["waiting_on_lease", ["wait_for_lease"], "Waits for"],
+    ["waiting_on_owner", [], "waiting on you"],
+  ] as const)("a %s stall whose actions have no command shows the cause and no button", async (cause, actions, words) => {
+    const task = makeSummary("a", {
+      stall: makeStall(cause, { actions: [...actions] as never, detail: { lease_resource: "src/x.ts", silent_seconds: 900, last_run_end: "failed" } }),
+    });
+    await draw(task, "in_flight", []);
+    expect(exception()?.textContent?.toLowerCase()).toContain(words.toLowerCase());
+    expect(exception()?.querySelector("button")).toBeNull();
+  });
+
+  it("forgets a nudge note and a refusal when the stall cause changes", async () => {
+    const silent = makeSummary("a", { stall: makeStall("run_silent", { actions: ["nudge"], detail: { run_id: "r1", silent_seconds: 900 } }) });
+    mocks.nudgeFactoryRun.mockResolvedValue({ run_id: "r1", sent: true });
+    await draw(silent, "in_flight", [makeRunSummary("r1", "a")]);
+    await click(btn("Nudge"));
+    expect(exception()?.textContent).toContain("Nudged");
+    const lease = makeSummary("a", { stall: makeStall("waiting_on_lease", { actions: [], detail: { lease_resource: "src/x.ts" } }) });
+    await draw(lease, "in_flight", []);
+    expect(exception()?.textContent).not.toContain("Nudged");
+    mocks.nudgeFactoryRun.mockRejectedValueOnce({ code: "run_not_steerable", message: "refused" });
+    await draw(silent, "in_flight", [makeRunSummary("r1", "a")]);
+    await click(btn("Nudge"));
+    expect(exception()?.querySelector('[role="alert"]')?.textContent).toBe("refused");
+    await draw(lease, "in_flight", []);
+    expect(exception()?.querySelector('[role="alert"]')).toBeNull();
   });
 });

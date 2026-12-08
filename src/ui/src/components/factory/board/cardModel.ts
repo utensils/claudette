@@ -5,6 +5,7 @@
 import type {
   AcceptanceProgress,
   FactoryOverview,
+  FactoryStatus,
   RunSummary,
   StallAction,
   StallInfo,
@@ -90,10 +91,13 @@ export function cardGlyph(
   task: TaskSummary,
   stage: TaskStage,
   runs: readonly RunSummary[],
+  factoryStatus?: FactoryStatus,
 ): FactoryAgentState {
   const unattended = task.stall ? task.stall.cause === "no_run" : task.stalled;
   if (unattended && stage !== "done") return "stopped";
-  return taskAgentState(task, stage, runs);
+  const state = taskAgentState(task, stage, runs);
+  // A paused factory runs nothing, whatever its last snapshot still lists.
+  return factoryStatus === "paused" && state === "running" ? "sleeping" : state;
 }
 
 /** The one line under the title. `null`: nothing to say. */
@@ -235,7 +239,9 @@ export type ExceptionLine =
   /** A question with no stall record (older data). */
   | { kind: "question"; summary: string; action: CardAction | null }
   /** `stalled` with no `stall` (older data): the bare word. */
-  | { kind: "stalled_legacy" };
+  | { kind: "stalled_legacy" }
+  /** The reviewers asked for changes and no fix run is active. */
+  | { kind: "reviewers_changes" };
 
 /**
  * The stall or question line under the title, or null. An approval wait gets
@@ -247,6 +253,24 @@ export function exceptionLine(
   data: CardData,
   titleOf: (taskId: string) => string | null,
   runs: readonly RunSummary[] = [],
+): ExceptionLine | null {
+  const found = stallOrQuestionLine(task, stage, data, titleOf, runs);
+  if (found || stage === "done" || stage === "backlog") return found;
+  // The owner's own change request has its line already (`changes_asked`, `fixing`).
+  const fixing = runs.some((r) => isActive(r) && r.role_kind !== "review" && r.role_kind !== "merge_review");
+  // A review running now is the re-review after a fix: the old verdict is being replaced.
+  const reviewing = runs.some((r) => isActive(r) && (r.role_kind === "review" || r.role_kind === "merge_review"));
+  return task.latest_review_verdict === "changes_requested" && !task.changes_requested && !fixing && !reviewing
+    ? { kind: "reviewers_changes" }
+    : null;
+}
+
+function stallOrQuestionLine(
+  task: TaskSummary,
+  stage: TaskStage,
+  data: CardData,
+  titleOf: (taskId: string) => string | null,
+  runs: readonly RunSummary[],
 ): ExceptionLine | null {
   if (stage === "done") return null;
   const stall = task.stall;

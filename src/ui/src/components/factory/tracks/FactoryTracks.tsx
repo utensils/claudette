@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { FactoryRun, FactoryTask, UsageTotals } from "../../../types/factory";
+import { SegmentedControl } from "../../ui";
+import { useOverviewLoad } from "../board/useBoardOverview";
 import { TRACKS_PANEL_ID } from "../FactoryHeader";
 import { agentLabel } from "../factoryModel";
 import { useFormatters } from "../dashboard/useFormatters";
@@ -10,14 +12,23 @@ import {
   ZOOM_PRESETS,
   axisTicks,
   buildTrackRows,
+  buildWorkerTracks,
   inWindow,
   percentAt,
+  splitIdleRows,
   timeWindow,
+  windowFor,
   type TrackRow,
   type TrackSegment,
   type Zoom,
 } from "./tracksModel";
+import { WorkerRows } from "./WorkerRows";
 import styles from "./Tracks.module.css";
+
+/** The by-worker layout leaves this share of the window after "now" for the up-next sketches. */
+const WORKER_PAD = 0.15;
+
+type Layout = "worker" | "task";
 
 const NO_TASKS: FactoryTask[] = [];
 const NO_RUNS: FactoryRun[] = [];
@@ -47,7 +58,11 @@ export function FactoryTracks({ factoryId, visible }: FactoryTracksProps) {
   const insightsError = useAppStore((s) => s.insightsErrors[factoryId]);
   const backends = useAppStore((s) => s.agentBackends);
   const workspaces = useAppStore((s) => s.workspaces);
+  const snapshot = useAppStore((s) => s.statusByFactory[factoryId]);
+  const maxWorkersSetting = useAppStore((s) => s.factories.find((f) => f.id === factoryId)?.max_workers);
 
+  // UI-only: not persisted, not shared with other factories' tabs.
+  const [layout, setLayout] = useState<Layout>("worker");
   const [zoom, setZoom] = useState<Zoom>("6h");
   const [limit, setLimit] = useState(TRACK_ROW_PAGE);
   const [now, setNow] = useState(() => Date.now());
@@ -58,6 +73,7 @@ export function FactoryTracks({ factoryId, visible }: FactoryTracksProps) {
     setNow(Date.now());
     const s = useAppStore.getState();
     if (!(factoryId in s.tasksByFactory)) void s.loadFactory(factoryId);
+    if (!(factoryId in s.statusByFactory)) void s.loadFactoryStatus(factoryId);
     void s.loadFactoryInsights(factoryId);
     const timer = setInterval(() => setNow(Date.now()), TICK_MS);
     return () => clearInterval(timer);
@@ -71,10 +87,33 @@ export function FactoryTracks({ factoryId, visible }: FactoryTracksProps) {
     () => buildTrackRows({ tasks, runs, timeline: insights?.timeline ?? [], runUsage, now }),
     [tasks, runs, insights, runUsage, now],
   );
-  const win = useMemo(() => timeWindow(zoom, rows, now), [zoom, rows, now]);
+  // The same overview load the board makes: lanes, needs and the ready queue.
+  const { overview, unavailable } = useOverviewLoad(factoryId, snapshot);
+  const worker = useMemo(
+    () =>
+      buildWorkerTracks({
+        tasks,
+        runs,
+        timeline: insights?.timeline ?? [],
+        lanes: overview?.lanes ?? [],
+        needsYou: overview?.needs_you ?? [],
+        upNext: overview?.up_next ?? [],
+        maxWorkers: overview?.max_workers ?? maxWorkersSetting ?? 0,
+        now,
+      }),
+    [tasks, runs, insights, overview, maxWorkersSetting, now],
+  );
+  const win = useMemo(
+    () =>
+      layout === "worker"
+        ? windowFor(zoom, worker.earliest, now, WORKER_PAD)
+        : timeWindow(zoom, rows, now),
+    [layout, zoom, worker.earliest, rows, now],
+  );
+  const { active: activeRows, idle: idleRows } = useMemo(() => splitIdleRows(rows, win), [rows, win]);
   const ticks = useMemo(() => axisTicks(win), [win]);
   const liveWorkspaces = useMemo(() => new Set(workspaces.map((w) => w.id)), [workspaces]);
-  const shown = rows.slice(0, limit);
+  const shown = activeRows.slice(0, limit);
   const nowPct = percentAt(now, win);
 
   const openRun = (run: FactoryRun) => {
@@ -223,6 +262,16 @@ export function FactoryTracks({ factoryId, visible }: FactoryTracksProps) {
   return (
     <div className={styles.pane} id={TRACKS_PANEL_ID} role="tabpanel" aria-labelledby="factory-tab-tracks">
       <div className={styles.toolbar}>
+        <SegmentedControl<Layout>
+          size="sm"
+          aria-label={t("tracks.layout_aria")}
+          value={layout}
+          onChange={setLayout}
+          options={[
+            { value: "worker", label: t("tracks.layout.worker") },
+            { value: "task", label: t("tracks.layout.task") },
+          ]}
+        />
         <div className={styles.zoom} role="group" aria-label={t("tracks.zoom_aria")}>
           {ZOOM_PRESETS.map((z) => (
             <button
@@ -237,21 +286,48 @@ export function FactoryTracks({ factoryId, visible }: FactoryTracksProps) {
           ))}
         </div>
         <ul className={styles.legend} aria-label={t("tracks.legend_aria")}>
-          {(["implement", "review", "merge_review", "fix"] as const).map((k) => (
-            <li key={k}>
-              <i className={`${styles.swatch} ${styles[`segment_${k}`]}`} aria-hidden="true" />
-              {t(`tracks.role_short.${k}`)} = {t(`role_kind.${k}`)}
-            </li>
-          ))}
-          <li>
-            <i className={`${styles.swatch} ${styles.spanAttention}`} aria-hidden="true" />! = {t("tracks.attention")}
-          </li>
-          <li>
-            <i className={`${styles.swatch} ${styles.spanWaiting}`} aria-hidden="true" />
-            {t("tracks.you")} = {t("tracks.waiting_on_you")}
-          </li>
-          <li>│ = {t("tracks.legend_stage")}</li>
-          <li>✓ ✗ = {t("tracks.legend_verdict")}</li>
+          {layout === "worker" ? (
+            <>
+              <li>
+                <i className={`${styles.swatch} ${styles.swatchFinished}`} aria-hidden="true" />
+                {t("tracks.legend_finished")}
+              </li>
+              <li>
+                <i className={`${styles.swatch} ${styles.swatchRunning}`} aria-hidden="true" />
+                {t("tracks.legend_running")}
+              </li>
+              <li>
+                <i className={`${styles.swatch} ${styles.swatchStalled}`} aria-hidden="true" />
+                {t("tracks.legend_stalled")}
+              </li>
+              <li>
+                <i className={`${styles.swatch} ${styles.swatchWaiting}`} aria-hidden="true" />
+                {t("tracks.legend_waiting")}
+              </li>
+              <li>
+                <i className={`${styles.swatch} ${styles.swatchNext}`} aria-hidden="true" />
+                {t("tracks.legend_next")}
+              </li>
+            </>
+          ) : (
+            <>
+              {(["implement", "review", "merge_review", "fix"] as const).map((k) => (
+                <li key={k}>
+                  <i className={`${styles.swatch} ${styles[`segment_${k}`]}`} aria-hidden="true" />
+                  {t(`tracks.role_short.${k}`)} = {t(`role_kind.${k}`)}
+                </li>
+              ))}
+              <li>
+                <i className={`${styles.swatch} ${styles.spanAttention}`} aria-hidden="true" />! = {t("tracks.attention")}
+              </li>
+              <li>
+                <i className={`${styles.swatch} ${styles.spanWaiting}`} aria-hidden="true" />
+                {t("tracks.you")} = {t("tracks.waiting_on_you")}
+              </li>
+              <li>│ = {t("tracks.legend_stage")}</li>
+              <li>✓ ✗ = {t("tracks.legend_verdict")}</li>
+            </>
+          )}
         </ul>
       </div>
 
@@ -292,13 +368,37 @@ export function FactoryTracks({ factoryId, visible }: FactoryTracksProps) {
                 )}
               </div>
             </div>
-            <ul className={styles.rows} aria-label={t("tracks.rows_aria")}>
-              {shown.map(renderRow)}
-            </ul>
-            {rows.length > shown.length && (
-              <button type="button" className={styles.more} onClick={() => setLimit((n) => n + TRACK_ROW_PAGE)}>
-                {t("tracks.show_more", { shown: shown.length, total: rows.length })}
-              </button>
+            {layout === "worker" && unavailable && (
+              <p className={styles.notice} data-testid="lanes-unavailable">
+                {t("tracks.lanes_unavailable")}
+              </p>
+            )}
+            {layout === "worker" ? (
+              <WorkerRows
+                model={worker}
+                win={win}
+                now={now}
+                backends={backends}
+                canOpen={(run) => !!run.workspace_id && liveWorkspaces.has(run.workspace_id)}
+                onOpenRun={openRun}
+                onOpenOverview={() => useAppStore.getState().setFactoryViewTab(factoryId, "overview")}
+              />
+            ) : (
+              <>
+                <ul className={styles.rows} aria-label={t("tracks.rows_aria")}>
+                  {shown.map(renderRow)}
+                </ul>
+                {activeRows.length > shown.length && (
+                  <button type="button" className={styles.more} onClick={() => setLimit((n) => n + TRACK_ROW_PAGE)}>
+                    {t("tracks.show_more", { shown: shown.length, total: activeRows.length })}
+                  </button>
+                )}
+                {idleRows > 0 && (
+                  <p className={styles.notice} data-testid="idle-tasks">
+                    {t("tracks.idle_tasks", { count: idleRows })}
+                  </p>
+                )}
+              </>
             )}
           </>
         )}

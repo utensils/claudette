@@ -128,7 +128,8 @@
       "blocked": "已阻塞：{{reason}}",
       "approved": "评审者已通过 · 等待你的批准",
       "approved_merge": "评审者已通过 · 你批准后合并",
-      "fixing": "正在修复你要求的更改 · {{agent}}"
+      "fixing": "正在修复你要求的更改 · {{agent}}",
+      "run_queued": "{{role}} · {{agent}} · 排队中"
     },
     "stall": {
       "no_run": {
@@ -161,7 +162,8 @@
       "resume": "恢复 {{title}}",
       "open_session": "打开 {{title}} 的会话",
       "answer": "回答 {{title}} 的工作代理"
-    }
+    },
+    "reviewers_changes": "审查者要求修改"
   },
   "verdict": {
     "approve": "已批准",
@@ -287,7 +289,44 @@
     "rows_aria": "任务时间线",
     "empty": "还没有任务。",
     "load_error": "无法加载时间线：{{message}}",
-    "show_more": "显示更多（已显示 {{shown}}/{{total}}）"
+    "show_more": "显示更多（已显示 {{shown}}/{{total}}）",
+    "layout_aria": "布局",
+    "layout": {
+      "worker": "按工作者",
+      "task": "按任务"
+    },
+    "worker_rows_aria": "按工作者槽位显示的运行",
+    "slot": "槽位 {{n}}",
+    "lead_row": "Lead",
+    "you_row": "你",
+    "busy_slots": "占用的槽位",
+    "busy_bucket_one": "{{count}} 个槽位占用",
+    "busy_bucket_other": "{{count}} 个槽位占用",
+    "legend_finished": "已完成的运行",
+    "legend_running": "运行中",
+    "legend_stalled": "停滞",
+    "legend_waiting": "等待你处理",
+    "legend_next": "接下来",
+    "bar_title": "{{task}} · {{suffix}}",
+    "bar_suffix": {
+      "review": "审查",
+      "fix": "修复"
+    },
+    "state": {
+      "finished": "已完成",
+      "running": "运行中",
+      "stalled": "停滞,无输出",
+      "waiting": "等待你处理",
+      "queued": "排队中"
+    },
+    "next_bar": "接下来:{{task}}",
+    "next_aria": "接下来(示意):{{task}}",
+    "you_bar": "{{label}} · {{duration}}",
+    "you_bar_aria": "{{label}},已等待你 {{duration}}",
+    "lead_bar_aria": "Lead 运行,{{duration}}",
+    "idle_tasks_one": "此时间段内有 {{count}} 个任务没有运行",
+    "idle_tasks_other": "此时间段内有 {{count}} 个任务没有运行",
+    "lanes_unavailable": "无法获取实时通道数据,因此不显示停滞轮廓和“接下来”示意。"
   },
   "dashboard": {
     "tiles_aria": "工厂指标",
