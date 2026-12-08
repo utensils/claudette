@@ -7,7 +7,9 @@ import {
   createRateLimiter,
   documentFrameSrc,
   hasUserActivation,
+  isOpenLinkAttempt,
   parseDocumentFrameMessage,
+  splitUrlForDisplay,
   toOpenableUrl,
 } from "./documentFrameMessages";
 
@@ -208,8 +210,40 @@ describe("hasUserActivation", () => {
     expect(hasUserActivation({ userActivation: { isActive: true } } as unknown as Navigator)).toBe(true);
   });
 
-  it("falls back to the rate limit alone when the API is missing", () => {
-    expect(hasUserActivation({} as Navigator)).toBe(true);
-    expect(hasUserActivation(undefined)).toBe(true);
+  it("fails closed when the API is missing or malformed", () => {
+    expect(hasUserActivation({} as Navigator)).toBe(false);
+    expect(hasUserActivation(undefined)).toBe(false);
+    expect(hasUserActivation({ userActivation: { isActive: "yes" } } as unknown as Navigator)).toBe(false);
+  });
+});
+
+describe("isOpenLinkAttempt", () => {
+  it("counts any open-link post, valid or not", () => {
+    expect(isOpenLinkAttempt({ kind: "open-link", url: "javascript:alert(1)" })).toBe(true);
+    expect(isOpenLinkAttempt({ kind: "open-link" })).toBe(true);
+    expect(isOpenLinkAttempt({ kind: "selection" })).toBe(false);
+    expect(isOpenLinkAttempt("open-link")).toBe(false);
+    expect(isOpenLinkAttempt(null)).toBe(false);
+  });
+});
+
+describe("splitUrlForDisplay", () => {
+  it("separates the host of a normalised URL", () => {
+    expect(splitUrlForDisplay("https://example.com:8443/a?b#c")).toEqual({
+      prefix: "https://",
+      host: "example.com:8443",
+      rest: "/a?b#c",
+    });
+    expect(splitUrlForDisplay("https://xn--exmple-cua.com/")).toEqual({
+      prefix: "https://",
+      host: "xn--exmple-cua.com",
+      rest: "/",
+    });
+  });
+
+  it("refuses anything that is not already normalised and openable", () => {
+    expect(splitUrlForDisplay("https://EXAMPLE.com")).toBeNull();
+    expect(splitUrlForDisplay("https://user@example.com/")).toBeNull();
+    expect(splitUrlForDisplay("javascript:alert(1)")).toBeNull();
   });
 });

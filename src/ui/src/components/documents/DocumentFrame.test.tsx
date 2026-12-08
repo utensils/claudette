@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actUi, cleanupUi, renderUi } from "../ui/test-render";
+import "../../i18n";
 
 const openUrl = vi.fn((_url: string) => Promise.resolve());
 vi.mock("../../services/tauri", () => ({ openUrl: (url: string) => openUrl(url) }));
@@ -26,11 +27,39 @@ async function post(source: unknown, data: Record<string, unknown>) {
   });
 }
 
-function setActivation(isActive: boolean) {
+function setActivation(isActive: boolean | undefined) {
   Object.defineProperty(navigator, "userActivation", {
     configurable: true,
-    value: { isActive, hasBeenActive: isActive },
+    value: isActive === undefined ? undefined : { isActive, hasBeenActive: isActive },
   });
+}
+
+// Which element the app document reports as focused. Clicking inside a
+// frame makes the frame element the parent's active element.
+let focused: Element | null = null;
+Object.defineProperty(document, "activeElement", {
+  configurable: true,
+  get: () => focused,
+});
+
+function button(label: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find((b) => b.textContent === label);
+  if (!found) throw new Error(`no button ${label}`);
+  return found;
+}
+
+function shownUrl(): HTMLElement | null {
+  return document.querySelector('[data-testid="document-open-link-url"]');
+}
+
+/** Renders a frame that has focus, and returns its window. */
+async function focusedFrame(props: { onOpenLink?: (url: string) => void } = {}) {
+  const { container } = await renderUi(
+    <DocumentFrame documentId={ID} version={2} title="Report" {...props} />,
+  );
+  const frame = frameOf(container);
+  focused = frame;
+  return frame.contentWindow;
 }
 
 // happy-dom would otherwise try to fetch the frame's URL over the network.
@@ -56,10 +85,13 @@ Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
 beforeEach(() => {
   openUrl.mockClear();
   setActivation(true);
+  focused = null;
+  vi.useFakeTimers({ toFake: ["Date"] });
 });
 
 afterEach(async () => {
   await cleanupUi();
+  vi.useRealTimers();
 });
 
 describe("DocumentFrame", () => {
@@ -101,18 +133,92 @@ describe("DocumentFrame", () => {
   });
 
   it("opens a link only with user activation, at most once a second", async () => {
-    const { container } = await renderUi(<DocumentFrame documentId={ID} version={2} title="Report" />);
-    const source = frameOf(container).contentWindow;
+    const onOpenLink = vi.fn();
+    const source = await focusedFrame({ onOpenLink });
 
     setActivation(false);
     await post(source, { kind: "open-link", url: "https://example.com/" });
-    expect(openUrl).not.toHaveBeenCalled();
+    expect(onOpenLink).not.toHaveBeenCalled();
 
+    vi.advanceTimersByTime(1000);
     setActivation(true);
     await post(source, { kind: "open-link", url: "https://example.com/" });
     await post(source, { kind: "open-link", url: "https://example.com/again" });
-    expect(openUrl).toHaveBeenCalledTimes(1);
-    expect(openUrl).toHaveBeenCalledWith("https://example.com/");
+    expect(onOpenLink).toHaveBeenCalledTimes(1);
+    expect(onOpenLink).toHaveBeenCalledWith("https://example.com/");
+  });
+
+  it("refuses a link when the frame does not have focus, even with activation", async () => {
+    const onOpenLink = vi.fn();
+    const { container } = await renderUi(
+      <DocumentFrame documentId={ID} version={2} title="Report" onOpenLink={onOpenLink} />,
+    );
+    const elsewhere = document.createElement("button");
+    document.body.appendChild(elsewhere);
+    focused = elsewhere;
+    await post(frameOf(container).contentWindow, { kind: "open-link", url: "https://example.com/" });
+    expect(onOpenLink).not.toHaveBeenCalled();
+    elsewhere.remove();
+  });
+
+  it("refuses a link where the user activation API is missing", async () => {
+    const onOpenLink = vi.fn();
+    const source = await focusedFrame({ onOpenLink });
+    setActivation(undefined);
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    expect(onOpenLink).not.toHaveBeenCalled();
+  });
+
+  it("keeps refusing while refused posts keep arriving", async () => {
+    const onOpenLink = vi.fn();
+    const source = await focusedFrame({ onOpenLink });
+    // A flood of posts that each fail a check: no gesture, a bad URL, or
+    // the frame not focused. None opens anything.
+    for (let i = 0; i < 50; i++) {
+      setActivation(false);
+      await post(source, { kind: "open-link", url: "https://example.com/" });
+      setActivation(true);
+      await post(source, { kind: "open-link", url: "javascript:alert(1)" });
+      focused = null;
+      await post(source, { kind: "open-link", url: "https://example.com/" });
+      focused = document.querySelector("iframe");
+      vi.advanceTimersByTime(250);
+    }
+    expect(onOpenLink).not.toHaveBeenCalled();
+
+    // The refused posts spent the allowance: a post that passes every
+    // check right after the flood is refused too...
+    setActivation(false);
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    setActivation(true);
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    expect(onOpenLink).not.toHaveBeenCalled();
+
+    // ...until the window has passed.
+    vi.advanceTimersByTime(1000);
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    expect(onOpenLink).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before opening and shows the full normalised URL", async () => {
+    const source = await focusedFrame();
+    await post(source, { kind: "open-link", url: "https://EXAMPLE.com:443/a/../b?q=1#f" });
+    expect(openUrl).not.toHaveBeenCalled();
+    expect(shownUrl()?.textContent).toBe("https://example.com/b?q=1#f");
+    expect(shownUrl()?.querySelector("strong")?.textContent).toBe("example.com");
+
+    await actUi(() => button("Open in browser").click());
+    expect(openUrl).toHaveBeenCalledWith("https://example.com/b?q=1#f");
+    expect(shownUrl()).toBeNull();
+  });
+
+  it("opens nothing when the confirmation is cancelled", async () => {
+    const source = await focusedFrame();
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    expect(shownUrl()).not.toBeNull();
+    await actUi(() => button("Cancel").click());
+    expect(shownUrl()).toBeNull();
+    expect(openUrl).not.toHaveBeenCalled();
   });
 
   it("never opens a link that fails validation", async () => {

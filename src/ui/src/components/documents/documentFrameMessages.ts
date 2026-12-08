@@ -168,10 +168,38 @@ export const LINK_WINDOW_MS = 1000;
  * coarse: it does not prove the gesture was on a link in the document, only
  * that a link posted with no recent gesture anywhere is refused. Per the
  * HTML spec a click inside the frame also activates the app window. Where
- * the API is missing, the rate limit is the only guard.
+ * the API is missing, nothing is opened (fail closed).
  */
 export function hasUserActivation(nav: Navigator | undefined): boolean {
-  const activation = (nav as (Navigator & { userActivation?: { isActive: boolean } }) | undefined)
+  const activation = (nav as (Navigator & { userActivation?: { isActive: unknown } }) | undefined)
     ?.userActivation;
-  return activation === undefined ? true : activation.isActive;
+  return activation?.isActive === true;
+}
+
+/**
+ * Whether a raw message is an attempt to open a link, valid or not. Every
+ * attempt is charged to the link rate limit before any other check, so a
+ * document cannot probe the checks with a flood of refused posts.
+ */
+export function isOpenLinkAttempt(data: unknown): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    (data as { kind?: unknown }).kind === "open-link"
+  );
+}
+
+/**
+ * Splits a normalised http(s) URL for display, so the host can be shown
+ * emphasised: `prefix` is the scheme and `//`, `rest` the path, query and
+ * fragment. Returns null for anything `toOpenableUrl` would not return.
+ */
+export function splitUrlForDisplay(
+  href: string,
+): { prefix: string; host: string; rest: string } | null {
+  if (toOpenableUrl(href) !== href) return null;
+  const url = new URL(href);
+  const prefix = `${url.protocol}//`;
+  if (!href.startsWith(prefix + url.host)) return null;
+  return { prefix, host: url.host, rest: href.slice(prefix.length + url.host.length) };
 }

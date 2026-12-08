@@ -9,11 +9,18 @@ import {
   createRateLimiter,
   documentFrameSrc,
   hasUserActivation,
+  isOpenLinkAttempt,
   parseDocumentFrameMessage,
 } from "./documentFrameMessages";
+import { OpenLinkConfirm } from "./OpenLinkConfirm";
 import styles from "./DocumentFrame.module.css";
 
 export interface DocumentSelection {
+  /**
+   * The selected text as the document reported it. The document is
+   * agent-written and can post any text here, not only what the user
+   * selected: treat it as untrusted input (length-capped, nothing more).
+   */
   quote: string;
   documentId: string;
   version: number;
@@ -27,9 +34,17 @@ export interface DocumentFrameProps {
   className?: string;
   /** Size the frame to the document's reported height instead of filling its container. */
   autoHeight?: boolean;
-  /** Called with the selected text; an empty quote means the selection was cleared. */
+  /**
+   * Called with the selected text; an empty quote means the selection was
+   * cleared. The quote is attacker-controlled (see `DocumentSelection`).
+   */
   onSelection?: (selection: DocumentSelection) => void;
-  /** Called with a validated http(s) URL. Defaults to opening it in the system browser. */
+  /**
+   * Called with a validated, normalised http(s) URL the user asked to open
+   * from inside the document. The default asks for confirmation, showing
+   * the full URL, then opens it in the system browser. A replacement must
+   * show the user where the link goes before opening it.
+   */
   onOpenLink?: (url: string) => void;
 }
 
@@ -51,6 +66,8 @@ export function DocumentFrame({
 }: DocumentFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number | null>(null);
+  const [pendingLink, setPendingLink] = useState<string | null>(null);
+  const pendingLinkRef = useRef<string | null>(null);
   const src = useMemo(
     () => documentFrameSrc(documentId, version, getHotkeyPlatform()),
     [documentId, version],
@@ -66,6 +83,8 @@ export function DocumentFrame({
 
   useEffect(() => {
     setHeight(null);
+    pendingLinkRef.current = null;
+    setPendingLink(null);
     const mounted = { documentId, version };
     const messages = createRateLimiter(MESSAGES_PER_SECOND, 1000);
     const links = createRateLimiter(LINKS_PER_WINDOW, LINK_WINDOW_MS);
@@ -74,6 +93,8 @@ export function DocumentFrame({
       const frameWindow = frameRef.current?.contentWindow ?? null;
       if (frameWindow === null || event.source !== frameWindow) return;
       if (!messages.allow()) return;
+      // Charge every link attempt, valid or not, before checking it.
+      const linkAllowed = isOpenLinkAttempt(event.data) ? links.allow() : false;
       const message = parseDocumentFrameMessage(event, frameWindow, mounted);
       if (message === null) return;
       switch (message.kind) {
@@ -88,10 +109,16 @@ export function DocumentFrame({
           });
           break;
         case "open-link": {
-          if (!hasUserActivation(navigator) || !links.allow()) return;
+          // Only for a recent gesture while this frame has focus, i.e. the
+          // user is interacting with this document right now.
+          if (!linkAllowed || !hasUserActivation(navigator)) return;
+          if (frameRef.current === null || document.activeElement !== frameRef.current) return;
           const open = onOpenLinkRef.current;
           if (open) open(message.url);
-          else void openUrl(message.url).catch((err) => console.warn("openUrl failed:", err));
+          else if (pendingLinkRef.current === null) {
+            pendingLinkRef.current = message.url;
+            setPendingLink(message.url);
+          }
           break;
         }
       }
@@ -101,22 +128,37 @@ export function DocumentFrame({
     return () => window.removeEventListener("message", onMessage);
   }, [documentId, version]);
 
+  const closeLink = () => {
+    pendingLinkRef.current = null;
+    setPendingLink(null);
+  };
+  const confirmLink = () => {
+    const url = pendingLinkRef.current;
+    closeLink();
+    if (url !== null) void openUrl(url).catch((err) => console.warn("openUrl failed:", err));
+  };
+
   const style = autoHeight && height !== null ? { height: `${height}px` } : undefined;
 
   return (
-    <iframe
-      // A new element per version, so a message from the previous document's
-      // window can never be taken for this one.
-      key={src}
-      ref={frameRef}
-      src={src}
-      title={title}
-      sandbox={DOCUMENT_FRAME_SANDBOX}
-      referrerPolicy="no-referrer"
-      className={[styles.frame, autoHeight ? styles.auto : styles.fill, className]
-        .filter(Boolean)
-        .join(" ")}
-      style={style}
-    />
+    <>
+      <iframe
+        // A new element per version, so a message from the previous document's
+        // window can never be taken for this one.
+        key={src}
+        ref={frameRef}
+        src={src}
+        title={title}
+        sandbox={DOCUMENT_FRAME_SANDBOX}
+        referrerPolicy="no-referrer"
+        className={[styles.frame, autoHeight ? styles.auto : styles.fill, className]
+          .filter(Boolean)
+          .join(" ")}
+        style={style}
+      />
+      {pendingLink !== null && (
+        <OpenLinkConfirm url={pendingLink} onOpen={confirmLink} onCancel={closeLink} />
+      )}
+    </>
   );
 }
