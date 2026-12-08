@@ -224,6 +224,7 @@ export function spendSeries(points: readonly { hour: string; cost: number }[]): 
 export type LeadLineKey =
   | "working"
   | "waiting_for_run"
+  | "idle"
   | "held"
   | "budget_held"
   | "stopped"
@@ -240,7 +241,7 @@ export type LeadLineKey =
  */
 export function leadLine(
   snapshot: FactoryStatusSnapshot,
-  overviewLead: LeadState | null,
+  overviewLead: LeadState | "idle" | null,
 ): LeadLineKey | null {
   if (snapshot.never_started) return "not_started";
   if (snapshot.status === "paused") return "paused";
@@ -250,6 +251,18 @@ export function leadLine(
   if (snapshot.budget_wakes_held) return "budget_held";
   if (snapshot.lead_stall) return "silent";
   return overviewLead;
+}
+
+/**
+ * The lead's state as the owner should read it. The backend says
+ * `waiting_for_run` whenever the lead is not mid-turn; with no worker busy and
+ * nothing queued for a slot there is no run to wait for, so say "idle".
+ */
+export function overviewLeadState(o: FactoryOverview): LeadState | "idle" {
+  const state = o.lead.state;
+  if (state !== "waiting_for_run") return state;
+  const queued = o.up_next.some((n) => n.waits_on.kind === "slot");
+  return o.workers_busy === 0 && o.lanes_busy === 0 && !queued ? "idle" : state;
 }
 
 export function leadAgentGlyph(state: LeadLineKey | null): FactoryAgentState {
@@ -265,6 +278,7 @@ export function leadAgentGlyph(state: LeadLineKey | null): FactoryAgentState {
     case "stopped":
       return "stopped";
     case "not_started":
+    case "idle":
       return "idle";
     case "paused":
       return "sleeping";

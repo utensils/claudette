@@ -8,7 +8,7 @@ import { factoryErrorMessage } from "../../utils/factoryError";
 import type { Factory } from "../../types/factory";
 import { SPAWN_BLOCK_KEYS, doneTasks, formatUsd, spendFigure, totalTasks } from "./factoryModel";
 import { formatDuration } from "./shared/duration";
-import { leadAgentGlyph, leadLine } from "./overview/overviewModel";
+import { leadAgentGlyph, leadLine, overviewLeadState } from "./overview/overviewModel";
 import { useFactoryOverview } from "./overview/useFactoryOverview";
 import { BudgetHeldNote } from "./BudgetHeldNote";
 import { RecipeDrawerButton } from "./recipe/RecipeDrawerButton";
@@ -53,7 +53,7 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
   const spend = snapshot?.spend;
   // The lead is counted apart from the workers; whether it is mid-turn comes from the overview.
   const overview = useFactoryOverview(factory.id).data;
-  const lead = snapshot ? leadLine(snapshot, overview?.lead.state ?? null) : null;
+  const lead = snapshot ? leadLine(snapshot, overview ? overviewLeadState(overview) : null) : null;
 
   // A draft saved from the setup sheet: paused, never started. Only that
   // state offers "Start"; the action is `resume_factory` either way.
@@ -92,7 +92,7 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
 
   let spendText: string | null = null;
   if (snapshot) {
-    const figure = spendFigure(snapshot, usage);
+    const figure = spendFigure(snapshot, usage, overview?.spend.spent_usd);
     spendText =
       figure.kind === "none"
         ? t("header.spend_none")

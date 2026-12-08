@@ -1,3 +1,4 @@
+import { oneLine } from "../shared/oneLine";
 import { useAppStore } from "../../../stores/useAppStore";
 import type {
   FactoryRun,
@@ -65,7 +66,7 @@ function ReviewerLine({ reviewer, run, now }: { reviewer: RoundReviewer; run: Fa
   const sessionId = run?.chat_session_id ?? null;
   const activities = useAppStore((s) => (sessionId ? s.toolActivities[sessionId] : undefined)) ?? NO_ACTIVITIES;
   const latest = activities.length > 0 ? activities[activities.length - 1] : null;
-  const action = latest ? [latest.toolName, latest.summary].filter(Boolean).join(" ") : null;
+  const action = latest ? oneLine([latest.toolName, latest.summary].filter(Boolean).join(" ")) : null;
   // A round in flight has no verdicts yet: a finished member's report is on its run.
   const reported = reviewer.verdict
     ? { verdict: reviewer.verdict, blocking: reviewer.blocking }
@@ -91,7 +92,7 @@ function ReviewerLine({ reviewer, run, now }: { reviewer: RoundReviewer; run: Fa
     });
   }
   return (
-    <li data-reviewer={reviewer.label}>
+    <li data-reviewer={reviewer.label} className={styles.oneLine} title={text}>
       <span className={styles.mono}>{reviewer.label}</span> · {text}
     </li>
   );

@@ -485,3 +485,31 @@
   line-height: var(--type-caption-lh);
   color: var(--text-muted);
 }
+
+/* The live last action is one line, however long the command was. */
+.laneActionLine {
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A task title that opens the task's drawer. */
+.titleLink {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.titleLink:hover {
+  text-decoration: underline;
+}
+
+.titleLink:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

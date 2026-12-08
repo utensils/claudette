@@ -568,4 +568,37 @@ describe("FactoryBoard", () => {
     await render(makeSnapshot());
     expect(container.querySelector('[data-testid="needs-you-link"]')).toBeNull();
   });
+
+  describe("a task another tab asked to open", () => {
+    const dialog = () => container.querySelector('[role="dialog"]');
+
+    it("opens its drawer, then clears the request so a later visit does not reopen it", async () => {
+      useAppStore.setState({
+        tasksByFactory: { f1: [makeTask("t1", "f1", { title: "Requested task" })] },
+        requestedTaskByFactory: { f1: "t1" },
+      });
+      await render(makeSnapshot({ backlog: [makeSummary("t1", { title: "Requested task" })] }));
+      expect(dialog()).not.toBeNull();
+      expect(dialog()?.textContent).toContain("Requested task");
+      expect(useAppStore.getState().requestedTaskByFactory.f1).toBeUndefined();
+    });
+
+    it("an unknown task opens no drawer, does not crash, and is still cleared", async () => {
+      useAppStore.setState({ requestedTaskByFactory: { f1: "no-such-task" } });
+      await render(makeSnapshot({ backlog: [makeSummary("a")] }));
+      expect(dialog()).toBeNull();
+      expect(card("a")).not.toBeNull();
+      expect(useAppStore.getState().requestedTaskByFactory.f1).toBeUndefined();
+    });
+
+    it("another factory's request neither opens a drawer here nor is consumed", async () => {
+      useAppStore.setState({
+        tasksByFactory: { f1: [makeTask("t1", "f1")] },
+        requestedTaskByFactory: { f2: "t1" },
+      });
+      await render(makeSnapshot({ backlog: [makeSummary("t1")] }));
+      expect(dialog()).toBeNull();
+      expect(useAppStore.getState().requestedTaskByFactory.f2).toBe("t1");
+    });
+  });
 });

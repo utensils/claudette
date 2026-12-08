@@ -7,6 +7,14 @@ import styles from "./Drawer.module.css";
 
 type Fmt = ReturnType<typeof useDrawerFormat>;
 
+/** Reviewers past this many scroll sideways instead of squeezing. */
+const WIDE_AFTER = 4;
+
+/** A reviewer column's label: the default model adds nothing, so `codex/default` reads `codex`. */
+export function reviewerColumnLabel(label: string): string {
+  return label.replace(/\/default$/, "");
+}
+
 function cellText(cell: ReviewerCell, t: Fmt["t"]): { text: string; tone: "ok" | "bad" | null } {
   switch (cell.kind) {
     case "approve":
@@ -131,17 +139,20 @@ export function ReviewRoundsTable({
   const table = roundsTable(rounds, live);
   if (!table) return null;
   const style = { "--reviewer-count": table.columns.length } as CSSProperties;
+  const wide = table.columns.length > WIDE_AFTER;
   return (
-    <div className={styles.rounds} data-rounds-table>
+    <div className={`${styles.rounds} ${wide ? styles.roundsWide : ""}`} data-rounds-table>
       <div className={`${styles.roundRow} ${styles.roundHead}`} style={style}>
         <span />
         <span />
         {table.columns.map((c) => (
-          <span key={c} className={styles.mono}>
-            {c}
+          <span key={c} className={`${styles.mono} ${styles.roundCell}`} title={c} data-reviewer-column={c}>
+            {reviewerColumnLabel(c)}
           </span>
         ))}
-        <span>{t("rounds.merged")}</span>
+        <span className={styles.roundCell} title={t("rounds.merged")}>
+          {t("rounds.merged")}
+        </span>
       </div>
       {table.rows.map((row) => {
         const expanded = open === row.round;

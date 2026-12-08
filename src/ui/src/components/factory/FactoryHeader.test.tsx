@@ -31,7 +31,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import type { FactoryViewTab } from "../../stores/slices/factorySlice";
 import type { FactoryStatusSnapshot, FactoryUsage } from "../../types/factory";
 import { FactoryHeader } from "./FactoryHeader";
-import { makeOverview } from "./overview/overviewFixtures";
+import { makeNext, makeOverview } from "./overview/overviewFixtures";
 import { resetOverviewCache } from "./overview/useFactoryOverview";
 import { makeFactory, makeRunSummary, makeSnapshot, makeSummary } from "./testFixtures";
 
@@ -61,6 +61,13 @@ async function render(snapshot?: FactoryStatusSnapshot, u?: FactoryUsage, tab: F
     root.render(<FactoryHeader factory={makeFactory("f1")} tab={tab} onTab={onTab} />);
   });
   return onTab;
+}
+
+/** The overview the tile reads, with this spend: the header shows the same figure. */
+function overviewSpending(spent_usd: number) {
+  mocks.getFactoryOverview.mockResolvedValue(
+    makeOverview({ spend: { spent_usd, budget_usd: null, projected_usd: null, over_budget: false } }),
+  );
 }
 
 const stats = () => container.querySelector("ul")?.textContent ?? "";
@@ -128,13 +135,44 @@ describe("FactoryHeader", () => {
   it("says spend against the budget when there is one", async () => {
     const snap = makeSnapshot();
     snap.spend.budget_usd = 60;
+    overviewSpending(28.52);
     await render(snap, usage({ spent_usd: 28.52 }));
     expect(stat("spend")).toContain("$28.52");
     expect(stat("spend")).toContain("$60.00");
     expect(stat("spend")).toContain("header.spend_of");
   });
 
+  it("shows the overview's spend, the figure the Spend tile reads, not an older usage read", async () => {
+    mocks.getFactoryOverview.mockResolvedValue(
+      makeOverview({ spend: { spent_usd: 0.87, budget_usd: 20, projected_usd: null, over_budget: false } }),
+    );
+    await render(makeSnapshot(), usage({ spent_usd: 0.43 }));
+    expect(stat("spend")).toContain("$0.87");
+    expect(stat("spend")).not.toContain("$0.43");
+  });
+
+  it("falls back to the usage spend while the overview is not loaded", async () => {
+    mocks.getFactoryOverview.mockRejectedValue(new Error("not yet"));
+    await render(makeSnapshot(), usage({ spent_usd: 3.21 }));
+    expect(stat("spend")).toContain("$3.21");
+  });
+
+  it("does not say the lead is idle while something is queued for a slot", async () => {
+    mocks.getFactoryOverview.mockResolvedValue(makeOverview({ up_next: [makeNext("q1", { kind: "slot" })] }));
+    await render(makeSnapshot());
+    expect(stat("lead")).toContain("header.lead_waiting_for_run");
+    expect(stat("lead")).not.toContain("header.lead_idle");
+  });
+
+  it("says the lead is idle, not waiting for a run, when nothing runs or is queued", async () => {
+    mocks.getFactoryOverview.mockResolvedValue(makeOverview());
+    await render(makeSnapshot());
+    expect(stat("lead")).toContain("header.lead_idle");
+    expect(stat("lead")).not.toContain("header.lead_waiting_for_run");
+  });
+
   it("marks spend estimated when any part of it is, and plain when none is", async () => {
+    overviewSpending(12.5);
     await render(makeSnapshot(), usage({ spent_usd: 12.5, estimated_usd: 2 }));
     expect(stats()).toContain("header.spend_estimated");
     expect(stats()).toContain("$12.50");

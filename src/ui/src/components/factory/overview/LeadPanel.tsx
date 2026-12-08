@@ -6,7 +6,7 @@ import { factoryErrorMessage } from "../../../utils/factoryError";
 import type { FactoryOverview, FactoryStatusSnapshot } from "../../../types/factory";
 import { agentLabel, formatAge } from "../factoryModel";
 import { Panel } from "../shared/Panel";
-import { leadAgentGlyph, leadLine } from "./overviewModel";
+import { leadAgentGlyph, leadLine, overviewLeadState } from "./overviewModel";
 import { StallControls } from "./StallControls";
 import { useOverviewFormat } from "./useOverviewFormat";
 import styles from "./FactoryOverview.module.css";
@@ -36,7 +36,7 @@ export function LeadPanel({ factoryId, overview, snapshot, now, onChanged }: Lea
   const inFlight = useRef(false);
 
   const lead = overview.lead;
-  const line = snapshot ? leadLine(snapshot, lead.state) : lead.state;
+  const line = snapshot ? leadLine(snapshot, overviewLeadState(overview)) : overviewLeadState(overview);
   const sessionId = lead.chat_session_id ?? snapshot?.lead_session_id ?? null;
   const agent = agentLabel(lead.backend_id, lead.model, backends, "");
   const decisions = (snapshot?.recent_decisions ?? []).slice(0, DECISIONS);

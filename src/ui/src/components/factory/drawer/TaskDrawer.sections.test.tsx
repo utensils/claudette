@@ -349,6 +349,25 @@ describe("TaskDrawer sections", () => {
       expect(container.querySelector('section[aria-label="Run history"]')).not.toBeNull();
     });
 
+    it("labels three reviewers and Merged apart: default models drop their suffix, the full label is the title", async () => {
+      await open({
+        rounds: [
+          makeRound(1, {
+            reviewers: [
+              makeReviewer("codex/default", { verdict: "approve", blocking: 0 }),
+              makeReviewer("antigravity/default", { verdict: "approve", blocking: 0 }),
+              makeReviewer("anthropic/opus", { verdict: "approve", blocking: 0 }),
+            ],
+            merged: { blocking: 0, nits: 0, dropped: 0 },
+          }),
+        ],
+      });
+      const cols = [...container.querySelectorAll<HTMLElement>("[data-reviewer-column]")];
+      expect(cols.map((c) => c.textContent)).toEqual(["codex", "antigravity", "anthropic/opus"]);
+      expect(cols.map((c) => c.title)).toEqual(["codex/default", "antigravity/default", "anthropic/opus"]);
+      expect(text(container.querySelector("[data-rounds-table]")!)).toContain("Merged");
+    });
+
     it("rounds in flight: one row per round, one column per reviewer, merged last", async () => {
       await open({
         rounds: [

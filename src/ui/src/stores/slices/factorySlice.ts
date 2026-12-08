@@ -49,6 +49,11 @@ export interface FactorySlice {
    *  without an entry shows the board. */
   factoryViewTab: Record<string, FactoryViewTab>;
   setFactoryViewTab: (factoryId: string, tab: FactoryViewTab) => void;
+  /** UI-only: a task another tab asked the board to open; the board takes it and clears it. */
+  requestedTaskByFactory: Record<string, string>;
+  /** Switch to the board with this task's drawer open. */
+  openFactoryTask: (factoryId: string, taskId: string) => void;
+  clearRequestedTask: (factoryId: string) => void;
   /** UI-only: a recipe being edited in a factory's recipe drawer, kept while
    *  the drawer is closed or another factory is shown. Never persisted; an
    *  entry is removed when its edits are saved or discarded. */
@@ -119,6 +124,7 @@ export const createFactorySlice: StateCreator<AppState, [], [], FactorySlice> = 
     usageByFactory: {},
     statusErrors: {},
     factoryViewTab: {},
+    requestedTaskByFactory: {},
     insightsByFactory: {},
     insightsErrors: {},
     usageErrors: {},
@@ -136,6 +142,16 @@ export const createFactorySlice: StateCreator<AppState, [], [], FactorySlice> = 
 
     setFactoryViewTab: (factoryId, tab) =>
       set((s) => ({ factoryViewTab: { ...s.factoryViewTab, [factoryId]: tab } })),
+    openFactoryTask: (factoryId, taskId) =>
+      set((s) => ({
+        factoryViewTab: { ...s.factoryViewTab, [factoryId]: "board" },
+        requestedTaskByFactory: { ...s.requestedTaskByFactory, [factoryId]: taskId },
+      })),
+    clearRequestedTask: (factoryId) =>
+      set((s) => {
+        const { [factoryId]: _drop, ...rest } = s.requestedTaskByFactory;
+        return { requestedTaskByFactory: rest };
+      }),
 
     loadFactoryStatus: async (factoryId) => {
       const token = Symbol();
