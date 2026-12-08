@@ -218,6 +218,27 @@ fn info(
     }
 }
 
+/// `waiting_on_owner` for a task whose review loop waits on the owner's
+/// answer (`review_rounds::TaskLoop::waiting_round`), since the round
+/// resolved, with the round's ask when there is one.
+pub(crate) fn waiting_on_review_loop(
+    since: &str,
+    ask_action_id: Option<i64>,
+    ctx: &StallContext<'_>,
+) -> StallInfo {
+    let detail = StallDetail {
+        owner_action_ids: ask_action_id.into_iter().collect(),
+        ..StallDetail::default()
+    };
+    info(
+        StallCause::WaitingOnOwner,
+        since,
+        detail,
+        vec![StallAction::AnswerOwnerAction],
+        ctx,
+    )
+}
+
 fn silent_info(run: &FactoryRun, ctx: &StallContext<'_>, can_stop: bool) -> StallInfo {
     let steerable = run
         .chat_session_id

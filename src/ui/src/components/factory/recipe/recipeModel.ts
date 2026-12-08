@@ -465,6 +465,8 @@ export function issueTargets(
     case "unknown_reviewer_skill":
     case "unknown_reviewer_command":
       return { role: issue.role, fields: ["agents"] };
+    case "command_prompt_not_native":
+      return { role: issue.role, fields: issue.reviewer === undefined ? ["merge"] : ["agents"] };
     default:
       return { role: null, fields: ["recipe"] };
   }

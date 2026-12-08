@@ -133,6 +133,8 @@ pub(crate) enum OwnerActionOutcome {
     Completed(FactoryEvent),
     AlreadyDone,
     NotFound,
+    /// The action is a review loop's ask: it is answered, not completed.
+    ReviewLoopAsk(Option<String>, bool),
 }
 
 /// What `Database::close_round_and_note` did (D38).
@@ -161,6 +163,9 @@ pub(crate) struct RestartRequest<'a> {
     /// `data.event` of the event written.
     pub event_key: &'a str,
     pub reason: &'a str,
+    /// `data.event` of a review loop's ask: an agent may not start a task
+    /// over while one is open on it.
+    pub loop_ask_key: &'a str,
 }
 
 pub(crate) use super::task_restart::DetachedWorkspace;
@@ -190,6 +195,8 @@ pub(crate) enum RestartOutcome {
     Approved,
     /// In `backlog` with no workspace: already as a restart leaves it.
     NothingToRestart,
+    /// The caller is an agent and the task's review loop asks the owner.
+    LoopAskOpen,
     /// The task's workspace is now this, not the one the caller expected.
     WorkspaceChanged(Option<String>),
 }

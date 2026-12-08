@@ -323,6 +323,36 @@ export function clearFactoryProposalRefusal(chatSessionId: string): Promise<numb
   return invoke("clear_factory_proposal_refusal", { chatSessionId });
 }
 
+// ----- The review loop engine (T24) -----
+
+/** A task's review rounds since its last restart, oldest first. */
+export function getFactoryTaskReviewRounds(
+  factoryId: string,
+  taskId: string,
+): Promise<import("../../types/factory").ReviewRoundDetail[]> {
+  return invoke("get_factory_task_review_rounds", { factoryId, taskId });
+}
+
+/** The owner's answer to the review round waiting on them. Refused with
+ *  `review_loop_not_waiting` when no round waits, or it was answered. */
+export function answerFactoryReviewLoop(
+  factoryId: string,
+  taskId: string,
+  answer: import("../../types/factory").ReviewLoopAnswer,
+): Promise<import("../../types/factory").ReviewLoopAnswerOutcome> {
+  return invoke("answer_factory_review_loop", { factoryId, taskId, answer });
+}
+
+/** Give a task its own review loop (it wins over the recipe's), or clear
+ *  it with `null`. */
+export function setFactoryTaskReviewLoop(
+  factoryId: string,
+  taskId: string,
+  reviewLoop: import("../../types/factoryRecipe").ReviewLoopInput | null,
+): Promise<FactoryEvent> {
+  return invoke("set_factory_task_review_loop", { factoryId, taskId, reviewLoop });
+}
+
 // ---------------------------------------------------------------------------
 // Overview, task story and portfolio (T26). Reject with `{ code, message }`.
 // `since` (RFC 3339, the local midnight) starts "today"; omitted, the app

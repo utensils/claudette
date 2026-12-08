@@ -11,6 +11,10 @@ reviewers were asked to examine.
 
 ## Rules
 
+- **Later rounds.** When the task context has a "Prior review rounds" section, keep a finding at the
+  path and line the reviewers gave, so it keeps its id from round to round. Do not drop a finding
+  only because it was raised before: raised again means its fix did not hold.
+
 - **Do not review the change again, and add no findings of your own.** Every finding in your
   report comes from at least one reviewer's finding. If you notice something nobody raised, leave
   it out.

@@ -38,7 +38,7 @@ interface RecipeEditorProps {
 const FIELDS: IssueField[] = ["recipe", "id", "agents", "merge", "permission", "prompt", "timeout", "loop"];
 
 /** The position of the reviewer an issue is about, when it names one. */
-const reviewerOf = (issue: RecipeIssue): number | null => ("reviewer" in issue ? issue.reviewer : null);
+const reviewerOf = (issue: RecipeIssue): number | null => ("reviewer" in issue ? (issue.reviewer ?? null) : null);
 
 /**
  * The editable recipe: its guidance and one editor per role. Controlled:

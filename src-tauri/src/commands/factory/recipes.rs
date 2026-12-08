@@ -16,8 +16,9 @@ use tauri::State;
 use claudette::db::Database;
 use claudette::factory::FactoryError;
 use claudette::factory::briefs::BUILTIN_BRIEF_NAMES;
+use claudette::factory::command_prompts;
 use claudette::factory::recipe::{
-    self, PromptVars, RecipeError, RecipeTemplate, describe_standing_permissions,
+    self, PromptVars, RecipeError, RecipeIssue, RecipeTemplate, describe_standing_permissions,
 };
 use claudette::factory::review_loop::{self, DescribeCatalog, DescribeResult};
 use claudette::factory::templates::{self, PromptProblem, TemplateError};
@@ -198,6 +199,29 @@ pub(crate) fn check_prompts_in(
 
 // ----- review loops -----
 
+/// Whether `agent` resolves to a harness without slash commands, read
+/// from the app's backend settings.
+fn lacks_commands(db: &Database) -> impl Fn(&claudette::model::RecipeAgent) -> bool + '_ {
+    move |agent| {
+        crate::commands::agent_backends::lacks_slash_commands(
+            db,
+            agent.backend_id.as_deref(),
+            agent.model.as_deref(),
+        )
+    }
+}
+
+/// `recipe::validate_recipe`, plus the warning for a slash-command prompt
+/// whose agent resolves to a harness that cannot run slash commands.
+pub(crate) fn validate_recipe_in(db: &Database, recipe: &Recipe) -> CmdResult<Vec<RecipeIssue>> {
+    let mut issues = recipe::validate_recipe(recipe);
+    issues.extend(command_prompts::check_command_prompts_native(
+        recipe,
+        &lacks_commands(db),
+    ));
+    Ok(issues)
+}
+
 /// Read a sentence describing a review loop and normalize it, checking a
 /// reviewer's command or skill against what `repository_id` offers (the
 /// same discovery as the prompt check). Nothing is saved; the editor shows
@@ -209,11 +233,22 @@ pub(crate) fn describe_review_loop_in(
     repository_id: Option<&str>,
 ) -> CmdResult<DescribeResult> {
     let skills = skills_for(db, repository_id)?;
-    Ok(review_loop::describe_and_normalize(
-        text,
-        &catalog.unwrap_or_default(),
-        &skills,
-    ))
+    let mut result =
+        review_loop::describe_and_normalize(text, &catalog.unwrap_or_default(), &skills);
+    // The described reviewers as they would run: a command one whose agent
+    // cannot run slash commands is a warning (the patch still applies).
+    if let Some(patch) = &result.patch {
+        let mut recipe = recipe::default_recipe();
+        review_loop::apply_patch(&mut recipe, patch);
+        result
+            .described
+            .issues
+            .extend(command_prompts::check_command_prompts_native(
+                &recipe,
+                &lacks_commands(db),
+            ));
+    }
+    Ok(result)
 }
 
 /// The templates the app ships, offered beside the owner's saved ones.
@@ -548,6 +583,41 @@ mod tests {
             "not_found"
         );
         assert_eq!(builtin_templates_inner(), templates::builtin_templates());
+    }
+
+    /// G3: validation and "describe it" warn when a reviewer is sent a
+    /// slash command and its agent resolves to a harness without them (here
+    /// an unset agent on a Codex default); the recipe stays valid.
+    #[test]
+    fn a_command_prompt_on_a_harness_without_commands_is_a_warning() {
+        let (_dir, db) = db();
+        let repo_dir = tempfile::tempdir().unwrap();
+        repo(&db, repo_dir.path());
+        skill_dir(repo_dir.path(), "t23-known");
+        let mut recipe = recipe::default_recipe();
+        for r in &mut recipe.roles {
+            if r.kind == claudette::model::RoleKind::Review {
+                r.agents[0].backend_id = None;
+                r.agents[0].prompt = Some(PromptSource {
+                    command: Some("t23-known".into()),
+                    ..PromptSource::default()
+                });
+            }
+        }
+        let native = |i: &RecipeIssue| matches!(i, RecipeIssue::CommandPromptNotNative { .. });
+        assert!(!validate_recipe_in(&db, &recipe).unwrap().iter().any(native));
+        db.set_app_setting("alternative_backends_enabled", "true")
+            .unwrap();
+        db.set_app_setting("default_agent_backend", "codex")
+            .unwrap();
+        let issues = validate_recipe_in(&db, &recipe).unwrap();
+        assert!(issues.iter().any(native), "{issues:?}");
+        assert!(issues.iter().all(RecipeIssue::is_warning), "{issues:?}");
+
+        let text = "Use Codex and the /t23-known command, 2 rounds, then ask me.";
+        let got = describe_review_loop_in(&db, text, None, Some("repo-1")).unwrap();
+        assert!(got.patch.is_some(), "{got:?}");
+        assert!(got.described.issues.iter().any(native), "{got:?}");
     }
 
     #[test]

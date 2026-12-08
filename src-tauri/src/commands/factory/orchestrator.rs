@@ -628,6 +628,9 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
         let factory = fstate::get_factory(&db, &input.factory_id)?;
         let task = task_of(&db, &factory, &input.task_id)?;
         let role = resolve(&factory, &input.role_id, RoleKind::Implement)?;
+        // While the task's review loop waits on the owner, no implement
+        // run (a fix the loop never allowed): `review_round_cap`.
+        claudette::factory::review_rounds::ensure_no_owner_wait(&db, &factory.recipe, &task)?;
         let repo = db_ok(db.get_repository(&factory.repository_id))?
             .ok_or_else(|| repository_not_found(&factory.repository_id))?;
         (factory, task, role, repo)
@@ -811,6 +814,17 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
             .ok_or_else(|| repository_not_found(&factory.repository_id))?;
         (parent, factory, task, fix_role, repo)
     };
+    // The review loop's gate: with a loop in progress the findings come
+    // from its ledger, and a fix needs the last round to ask for one. A
+    // round whose reviewers settled is resolved first, so the gate never
+    // reads a round the sweep has not reached yet.
+    super::review::resolve_rounds(host, &factory.id).await;
+    let fix = claudette::factory::review_rounds::fix_findings(
+        &open(host)?,
+        &factory.recipe,
+        &task,
+        &input.blocking_findings,
+    )?;
     let ws_id = task
         .workspace_id
         .clone()
@@ -838,6 +852,8 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
             .filter(|s| s.status == SessionStatus::Active && s.workspace_id == ws.id)
             .map(|s| s.id),
     };
+    // `fix: fresh`: a fresh session with the resume brief.
+    let parent_session_open = parent_session_open.filter(|_| !fix.fresh);
     let reuse = match parent_session_open {
         Some(session) => match host.session(&session).await {
             // No live agent entry (say, after a restart) is idle too.
@@ -849,7 +865,7 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
     };
 
     let mut vars = PromptVars::for_task(&factory, &task);
-    vars.blocking_findings = input.blocking_findings.clone();
+    vars.blocking_findings = fix.findings.clone();
     vars.worktree_path = found.row().worktree_path.clone().unwrap_or_default();
     vars.branch = found.row().branch_name.clone();
     vars.base_branch = base_branch(&repo).await;
@@ -871,7 +887,8 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .map(|note| format!("\n\n## Note from the lead\n\n{note}"))
-        .unwrap_or_default();
+        .unwrap_or_default()
+        + &claudette::factory::review_rounds::fix_ids_note(&fix.ids);
     // Rendered now to refuse a bad prompt before anything exists.
     render(&prompt_role, &vars, &skills)?;
 

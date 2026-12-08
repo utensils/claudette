@@ -88,6 +88,8 @@
     "fix_without_loop": "“修复方式”仅适用于评审循环。请先开启循环再使用。",
     "unknown_agent_name": "{{name}} 不是 Claudette 认识的代理。",
     "command_without_agent": "{{name}} 是一个命令,但没有指定运行它的代理。",
-    "nothing_understood": "其中没有描述评审的内容。请指明代理以及运行的轮数。"
+    "nothing_understood": "其中没有描述评审的内容。请指明代理以及运行的轮数。",
+    "command_prompt_not_native": "角色 {{role}} 的评审者 {{n}} 运行 /{{name}}，但其代理无法运行斜杠命令。如果 /{{name}} 是命令文件，它会收到该命令的文本，否则收到以 /{{name}} 为重点的评审说明。",
+    "command_prompt_not_native_merge": "角色 {{role}}：合并运行 /{{name}}，但其代理无法运行斜杠命令。如果 /{{name}} 是命令文件，它会收到该命令的文本，否则收到以 /{{name}} 为重点的合并说明。"
   }
 }

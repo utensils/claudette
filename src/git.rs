@@ -837,6 +837,67 @@ pub async fn head_commit(repo_path: &str) -> Result<String, GitError> {
     run_git(repo_path, &["rev-parse", "HEAD"]).await
 }
 
+/// `(path, added, deleted)` per file changed between two commits
+/// (`git diff --numstat`, renames off). A binary file counts 0 and 0.
+pub async fn diff_numstat(
+    repo_path: &str,
+    from: &str,
+    to: &str,
+) -> Result<Vec<(String, u64, u64)>, GitError> {
+    let text = run_git(
+        repo_path,
+        &["diff", "--numstat", "--no-renames", from, to, "--"],
+    )
+    .await?;
+    Ok(text
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let added = parts.next()?.parse().unwrap_or(0);
+            let deleted = parts.next()?.parse().unwrap_or(0);
+            Some((parts.next()?.to_string(), added, deleted))
+        })
+        .collect())
+}
+
+/// `(path, added, deleted)` per file per commit of `from..to` that is not
+/// a merge and not reachable from `exclude` (`git log --no-merges
+/// --numstat`): the lines the branch's own commits changed, leaving out
+/// what a merge of the base branch brought in. A file changed by two
+/// commits is listed twice.
+pub async fn log_numstat_own_commits(
+    repo_path: &str,
+    from: &str,
+    to: &str,
+    exclude: &str,
+) -> Result<Vec<(String, u64, u64)>, GitError> {
+    let range = format!("{from}..{to}");
+    let not = format!("^{exclude}");
+    let text = run_git(
+        repo_path,
+        &[
+            "log",
+            "--no-merges",
+            "--numstat",
+            "--no-renames",
+            "--format=",
+            &range,
+            &not,
+            "--",
+        ],
+    )
+    .await?;
+    Ok(text
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let added = parts.next()?.parse().unwrap_or(0);
+            let deleted = parts.next()?.parse().unwrap_or(0);
+            Some((parts.next()?.to_string(), added, deleted))
+        })
+        .collect())
+}
+
 /// Get the current branch name for a worktree or repository.
 /// Returns an error if in a detached HEAD state.
 pub async fn current_branch(repo_path: &str) -> Result<String, GitError> {

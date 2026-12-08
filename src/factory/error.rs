@@ -166,6 +166,29 @@ pub enum FactoryError {
         factory_name: String,
         status: FactoryStatus,
     },
+    /// The task's review loop has no round left to run (`review_spawn`) or
+    /// is not waiting on a fix (`run_resume`): its rounds are used up, a
+    /// growth stop is waiting on the owner, or the loop is closed. Wait for
+    /// the owner.
+    ReviewRoundCap {
+        task_id: String,
+        why: String,
+    },
+    /// The owner answered a review loop that is not waiting on them (no
+    /// round asked, or that round was answered already).
+    ReviewLoopNotWaiting {
+        task_id: String,
+        why: String,
+    },
+    /// "Done" on a review loop's ask: it is answered (run one more round,
+    /// accept, or take it over), never ticked off.
+    ReviewLoopAskNeedsAnswer {
+        factory_id: String,
+        task_id: String,
+        action_id: i64,
+        /// Whether the ask offers "run one more round".
+        offered: bool,
+    },
 }
 
 /// The serializable form of a [`FactoryError`] for the CLI, IPC and MCP
@@ -208,6 +231,9 @@ impl FactoryError {
             Self::ApprovalRequired { .. } => super::approval::APPROVAL_REQUIRED,
             Self::RunNotSteerable { .. } => "run_not_steerable",
             Self::RunNotSilent { .. } => "run_not_silent",
+            Self::ReviewRoundCap { .. } => "review_round_cap",
+            Self::ReviewLoopNotWaiting { .. } => "review_loop_not_waiting",
+            Self::ReviewLoopAskNeedsAnswer { .. } => "review_loop_ask_needs_answer",
         }
     }
 
@@ -242,6 +268,9 @@ impl FactoryError {
         "task_restart_refused",
         "run_not_steerable",
         "run_not_silent",
+        "review_round_cap",
+        "review_loop_not_waiting",
+        "review_loop_ask_needs_answer",
     ];
 
     pub fn to_body(&self) -> FactoryErrorBody {
@@ -411,6 +440,26 @@ impl std::fmt::Display for FactoryError {
                 "run {run_id} is not silent (no output for {silent_seconds}s; a nudge needs \
                  {threshold_seconds}s, no background task running and an active factory)"
             ),
+            Self::ReviewRoundCap { task_id, why } => {
+                write!(f, "no review round for task {task_id} now: {why}")
+            }
+            Self::ReviewLoopNotWaiting { task_id, why } => {
+                write!(
+                    f,
+                    "the review loop of task {task_id} is not waiting on you: {why}"
+                )
+            }
+            Self::ReviewLoopAskNeedsAnswer {
+                factory_id,
+                task_id,
+                action_id,
+                offered,
+            } => write!(
+                f,
+                "owner action {action_id} is the review loop's question about task {task_id}; \
+                 answer it instead of marking it done: {}",
+                super::review_rounds::resolve::answer_command(factory_id, task_id, *offered)
+            ),
         }
     }
 }
@@ -495,6 +544,9 @@ mod tests {
                 "task_restart_refused",
                 "run_not_steerable",
                 "run_not_silent",
+                "review_round_cap",
+                "review_loop_not_waiting",
+                "review_loop_ask_needs_answer",
             ]
         );
         let mut codes = FactoryError::CODES.to_vec();

@@ -571,14 +571,24 @@ pub fn move_task(
 /// move to `done` also needs the owner's approval of the task's current
 /// round (D32, D38), read inside the same transaction as the stage change,
 /// so an approval the owner withdrew a moment ago never finishes the task.
-/// Refused with `ApprovalRequired`, writing nothing. Other moves are
-/// [`move_task`]. The owner's own surfaces (app, CLI) call [`move_task`].
+/// Refused with `ApprovalRequired`, writing nothing. A move to
+/// `in_flight` is refused with `review_round_cap` while the task's review
+/// loop waits on the owner. Other moves are [`move_task`]. The owner's
+/// own surfaces (app, CLI) call [`move_task`].
 pub fn move_task_for_agent(
     db: &Database,
     task_id: &str,
     to: TaskStage,
     reason: Option<&str>,
 ) -> Result<FactoryTask> {
+    if to == TaskStage::InFlight {
+        // Back to work while the review loop waits on the owner would be
+        // a fix the loop never allowed: refused until they answer.
+        let task = get_task(db, task_id)?;
+        if let Some(factory) = db.get_factory(&task.factory_id)? {
+            super::review_rounds::ensure_no_owner_wait(db, &factory.recipe, &task)?;
+        }
+    }
     move_task_inner(db, task_id, to, reason, to == TaskStage::Done)
 }
 

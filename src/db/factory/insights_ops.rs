@@ -72,6 +72,21 @@ impl Database {
                     return Ok(ChangeRequestOutcome::Existing(note));
                 }
             }
+            // The change request is the owner's answer to a loop that
+            // waits on them: one more round, so the loop does not ask
+            // again.
+            {
+                use crate::factory::review_rounds::{REVIEW_LOOP_ANSWER, REVIEW_LOOP_ASK};
+                super::review_loop_ops::settle_asks_in(
+                    &tx,
+                    factory_id,
+                    task_id,
+                    REVIEW_LOOP_ASK,
+                    REVIEW_LOOP_ANSWER,
+                    reason,
+                    &serde_json::json!({ "answer": "run_round", "by": "change_request" }),
+                )?;
+            }
             close_actions_in(
                 &tx,
                 factory_id,
@@ -119,7 +134,11 @@ impl Database {
 
 /// The id of the task's latest move into `awaiting_approval` (0 if none):
 /// its approval round starts after it.
-fn round_start(conn: &Connection, factory_id: &str, task_id: &str) -> rusqlite::Result<i64> {
+pub(super) fn round_start(
+    conn: &Connection,
+    factory_id: &str,
+    task_id: &str,
+) -> rusqlite::Result<i64> {
     conn.query_row(
         "SELECT COALESCE(MAX(id), 0) FROM factory_events
           WHERE factory_id = ?1 AND task_id = ?2 AND kind = 'stage_changed'
@@ -131,7 +150,7 @@ fn round_start(conn: &Connection, factory_id: &str, task_id: &str) -> rusqlite::
 
 /// Owner actions on the task created after `round_start` and still open,
 /// oldest first.
-fn open_round_actions(
+pub(super) fn open_round_actions(
     conn: &Connection,
     factory_id: &str,
     task_id: &str,

@@ -391,6 +391,7 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
             OWNER_TASK_ADDED,
             super::review_merge::REVIEW_GROUP_RESOLVED,
             super::stall::RUN_SILENT,
+            super::review_rounds::REVIEW_ROUND_RESOLVED,
         ],
         WAKE_BATCH_LIMIT,
     )?;
@@ -426,6 +427,9 @@ fn wake_item(
     }
     if note_key(event) == Some(super::review_merge::REVIEW_GROUP_RESOLVED) {
         return group_item(db, event);
+    }
+    if note_key(event) == Some(super::review_rounds::REVIEW_ROUND_RESOLVED) {
+        return super::review_rounds::resolve::wake_item(db, event);
     }
     let Some(run_id) = event.run_id.as_deref() else {
         return Ok(None);

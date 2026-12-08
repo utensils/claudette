@@ -88,6 +88,8 @@
     "fix_without_loop": "« Corriger avec » ne s'applique qu'à une boucle de revue. Activez la boucle pour l'utiliser.",
     "unknown_agent_name": "{{name}} n'est pas un agent connu de Claudette.",
     "command_without_agent": "{{name}} est une commande, mais aucun agent n'a été nommé pour l'exécuter.",
-    "nothing_understood": "Rien ici ne décrit une revue. Nommez les agents et le nombre de tours."
+    "nothing_understood": "Rien ici ne décrit une revue. Nommez les agents et le nombre de tours.",
+    "command_prompt_not_native": "Rôle {{role}}, relecteur {{n}} exécute /{{name}}, mais son agent ne peut pas exécuter de commandes slash. Il reçoit le texte de la commande si /{{name}} est un fichier de commande, sinon les consignes de relecture avec /{{name}} comme axe.",
+    "command_prompt_not_native_merge": "Rôle {{role}} : la fusion exécute /{{name}}, mais son agent ne peut pas exécuter de commandes slash. Elle reçoit le texte de la commande si /{{name}} est un fichier de commande, sinon les consignes de fusion avec /{{name}} comme axe."
   }
 }

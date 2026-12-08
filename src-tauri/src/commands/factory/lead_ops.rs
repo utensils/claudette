@@ -298,6 +298,11 @@ pub(crate) fn role_options_with<H: FactoryHost>(
 pub(crate) struct RoleMenu {
     pub guidance: String,
     pub roles: Vec<RoleOption>,
+    /// Each review role's loop, by role id, in one line: how many rounds
+    /// run without asking and what happens after. A review role with none
+    /// states the no-loop policy (`review_rounds::no_loop_policy`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub review_loops: std::collections::BTreeMap<String, String>,
 }
 
 pub(crate) fn role_menu_with<H: FactoryHost>(host: &H, factory_id: &str) -> CmdResult<RoleMenu> {
@@ -305,6 +310,7 @@ pub(crate) fn role_menu_with<H: FactoryHost>(host: &H, factory_id: &str) -> CmdR
     let recipe = factory(&db, factory_id)?.recipe;
     Ok(RoleMenu {
         roles: list_role_options(&recipe),
+        review_loops: claudette::factory::review_rounds::review_loop_lines(&recipe),
         guidance: recipe.guidance,
     })
 }

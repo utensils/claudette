@@ -88,6 +88,8 @@
     "fix_without_loop": "«Corregir con» solo se aplica a un ciclo de revisión. Activa el ciclo para usarlo.",
     "unknown_agent_name": "{{name}} no es un agente que Claudette conozca.",
     "command_without_agent": "{{name}} es un comando, pero no se indicó ningún agente que lo ejecute.",
-    "nothing_understood": "Nada de eso describe una revisión. Indica los agentes y cuántas rondas."
+    "nothing_understood": "Nada de eso describe una revisión. Indica los agentes y cuántas rondas.",
+    "command_prompt_not_native": "Rol {{role}}, revisor {{n}} ejecuta /{{name}}, pero su agente no puede ejecutar comandos de barra. Recibe el texto del comando si /{{name}} es un archivo de comando; si no, las instrucciones de revisor con /{{name}} como foco.",
+    "command_prompt_not_native_merge": "Rol {{role}}: la fusión ejecuta /{{name}}, pero su agente no puede ejecutar comandos de barra. Recibe el texto del comando si /{{name}} es un archivo de comando; si no, las instrucciones de fusión con /{{name}} como foco."
   }
 }

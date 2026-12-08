@@ -42,6 +42,7 @@ pub use factory::{
     RecipeAgent, RecipeMerge, RecipeRole, ReportCheck, ReviewVerdict, ReviewerReport, RiskChecked,
     RoleKind, RunStatus, TaskRisk, TaskStage, WorkerReport, WorkerReportStatus,
 };
+pub use factory_status::ReviewLoopState;
 pub use factory_status::{
     DEFAULT_SILENCE_THRESHOLD_SECONDS, LastRunEnd, MIN_SILENCE_THRESHOLD_SECONDS,
     SILENCE_THRESHOLD_SETTING, StallAction, StallCause, StallDetail, StallInfo,

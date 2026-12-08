@@ -1,4 +1,4 @@
-import "../../../i18n";
+import i18n from "../../../i18n";
 import { describe, expect, it } from "vitest";
 import type {
   PromptSource,
@@ -9,6 +9,7 @@ import type {
   ReviewLoop,
 } from "../../../types/factory";
 import type { DescribedReviewLoop, ReviewPatch } from "../../../types/factoryRecipe";
+import { recipeIssueText } from "./recipeIssueText";
 import { MODELS, buildModelRegistry, type BackendRegistrySource } from "../../chat/modelRegistry";
 import {
   addReviewerPerHarness,
@@ -569,6 +570,19 @@ describe("issues", () => {
     expect(blockingIssues([{ issue: "unknown_key", path: "p", key: "k" }, { issue: "nothing_understood" }])).toEqual([
       { issue: "nothing_understood" },
     ]);
+  });
+
+  it("a command prompt its agent cannot run is a warning on the agents, worded per reviewer or merge", () => {
+    const reviewer = { issue: "command_prompt_not_native", role: "review", reviewer: 0, name: "audit" } as const;
+    const merge = { issue: "command_prompt_not_native", role: "review", name: "audit" } as const;
+    expect(isWarningIssue(reviewer)).toBe(true);
+    expect(blockingIssues([reviewer, merge])).toEqual([]);
+    expect(issueTargets(reviewer, makeRecipe())).toEqual({ role: "review", fields: ["agents"] });
+    expect(issueTargets(merge, makeRecipe())).toEqual({ role: "review", fields: ["merge"] });
+    const t = i18n.getFixedT("en", "factory");
+    const tLoop = i18n.getFixedT("en", "factoryLoop");
+    expect(recipeIssueText(reviewer, t, tLoop)).toContain("reviewer 1 runs /audit");
+    expect(recipeIssueText(merge, t, tLoop)).toContain("the merge runs /audit");
   });
 
   it("loop issues land on the loop and reviewer issues on the agents", () => {

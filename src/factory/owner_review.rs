@@ -23,6 +23,9 @@ pub const LEFT_AWAITING_APPROVAL_REASON: &str = "task left awaiting approval";
 /// `data.reason` (and body) of a `budget_reached` action closed because the
 /// owner raised or cleared the budget (D44).
 pub const BUDGET_RAISED_REASON: &str = "budget raised or cleared";
+/// `data.reason` (and body) of a review loop's ask closed because its
+/// round no longer stands (the task was started over).
+pub const REVIEW_LOOP_CLOSED_REASON: &str = "review loop round closed";
 /// `data.event` of the system note recording that closure.
 pub const APPROVAL_ACTIONS_CLOSED: &str = "approval_actions_closed";
 
@@ -32,7 +35,12 @@ pub const APPROVAL_ACTIONS_CLOSED: &str = "approval_actions_closed";
 pub fn is_system_closure(reason: Option<&str>) -> bool {
     matches!(
         reason,
-        Some(CHANGES_REQUESTED_REASON | LEFT_AWAITING_APPROVAL_REASON | BUDGET_RAISED_REASON)
+        Some(
+            CHANGES_REQUESTED_REASON
+                | LEFT_AWAITING_APPROVAL_REASON
+                | BUDGET_RAISED_REASON
+                | REVIEW_LOOP_CLOSED_REASON
+        )
     )
 }
 

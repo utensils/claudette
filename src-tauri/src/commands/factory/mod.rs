@@ -12,6 +12,7 @@ pub mod orchestrator;
 pub mod proposals;
 pub mod recipes;
 pub mod review;
+pub mod review_loop;
 pub mod stall;
 pub mod start;
 pub mod supervisor;

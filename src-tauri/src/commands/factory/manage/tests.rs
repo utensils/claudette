@@ -2018,3 +2018,78 @@ mod start {
         );
     }
 }
+
+/// Ending a factory sweeps its review rounds at once (T24): a review
+/// loop's ask on it is closed then, not at the next launch.
+#[tokio::test]
+async fn ending_a_factory_closes_its_review_loop_asks() {
+    use claudette::factory::review_rounds::{
+        self as rounds, REVIEW_LOOP_ASK, REVIEW_ROUND_RESOLVED, RoundOpened,
+    };
+    let fx = fixture().await;
+    let host = TestHost {
+        send_error: Some("backend offline".into()),
+        ..fx.host()
+    };
+    let factory = create_factory_with(&host, fx.input("F")).await.unwrap();
+    let db = fx.db();
+    let mut with_loop = db.get_factory(&factory.id).unwrap().unwrap();
+    for role in &mut with_loop.recipe.roles {
+        if role.kind == RoleKind::Review {
+            role.review_loop = Some(Default::default());
+        }
+    }
+    db.update_factory(&with_loop).unwrap();
+    let task = claudette::factory::state::create_task(
+        &db,
+        claudette::factory::state::NewTask {
+            factory_id: factory.id.clone(),
+            title: "t".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Round 1 resolved at the cap with its ask open, as the engine writes it.
+    let opened = RoundOpened {
+        round: 1,
+        role_id: "review".into(),
+        loop_on: true,
+        ..Default::default()
+    };
+    let key = rounds::claim_round(&db, &factory.id, &task.id, &opened)
+        .unwrap()
+        .unwrap();
+    db.insert_factory_event(
+        &factory.id,
+        Some(&task.id),
+        Some(&key),
+        FactoryEventKind::Note,
+        "resolved",
+        Some(&serde_json::json!({
+            "event": REVIEW_ROUND_RESOLVED,
+            "record": {"round": 1, "counts": true,
+                       "step": {"step": "ask_owner", "reason": {"kind": "round_cap", "rounds": 1}}},
+            "loop_on": true, "open_blocking": 1,
+        })),
+    )
+    .unwrap();
+    let ask = db
+        .insert_factory_event(
+            &factory.id,
+            Some(&task.id),
+            Some(&key),
+            FactoryEventKind::OwnerAction,
+            "ask",
+            Some(&serde_json::json!({ "event": REVIEW_LOOP_ASK, "round": 1 })),
+        )
+        .unwrap();
+    let open = |db: &Database| {
+        journal::list_open_owner_actions(db, &factory.id)
+            .unwrap()
+            .iter()
+            .any(|e| e.id == ask.id)
+    };
+    assert!(open(&db));
+    complete_factory_with(&host, &factory.id).await.unwrap();
+    assert!(!open(&fx.db()), "closed when the factory ended");
+}

@@ -55,7 +55,10 @@ pub fn add_owner_action(
 }
 
 /// Close an owner action by its event id, exactly once: a second call
-/// fails with `OwnerActionAlreadyDone` and writes nothing.
+/// fails with `OwnerActionAlreadyDone` and writes nothing. A review loop's
+/// ask is refused (`review_loop_ask_needs_answer`): it is answered. On a
+/// task awaiting approval, completing (approving) closes the task's open
+/// loop asks in the same transaction and records the loop accepted.
 pub fn complete_owner_action(
     db: &Database,
     factory_id: &str,
@@ -69,6 +72,14 @@ pub fn complete_owner_action(
             "owner action",
             &action_id.to_string(),
         )),
+        OwnerActionOutcome::ReviewLoopAsk(task_id, offered) => {
+            Err(FactoryError::ReviewLoopAskNeedsAnswer {
+                factory_id: factory_id.to_string(),
+                task_id: task_id.unwrap_or_default(),
+                action_id,
+                offered,
+            })
+        }
     }
 }
 

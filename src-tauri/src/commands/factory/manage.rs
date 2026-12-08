@@ -708,6 +708,26 @@ async fn stop_lead<H: FactoryHost>(host: &H, factory: &Factory) {
     }
 }
 
+/// Resolve an ended factory's settled review rounds and close its review
+/// loop asks now, not at the next launch: an ended factory waits on no
+/// one. Never fails the end.
+async fn sweep_ended<H: FactoryHost>(host: &H, factory_id: &str) {
+    if let Err(e) = claudette::factory::review_rounds::resolve::sweep(
+        host.db_path(),
+        factory_id,
+        chrono::Utc::now(),
+    )
+    .await
+    {
+        tracing::warn!(
+            target: "claudette::factory",
+            factory_id,
+            error = %e,
+            "could not sweep the ended factory's review rounds"
+        );
+    }
+}
+
 /// Complete a factory, settling its lead run `completed` (D22), then stop
 /// the lead's agent (D28).
 pub(crate) async fn complete_factory_with<H: FactoryHost>(
@@ -718,6 +738,7 @@ pub(crate) async fn complete_factory_with<H: FactoryHost>(
         let db = open_db(host.db_path())?;
         claudette::factory::lead::complete_factory_with_lead(&db, factory_id)?
     };
+    sweep_ended(host, factory_id).await;
     reload_membership(host);
     host.factory_updated(factory_id);
     stop_lead(host, &factory).await;
@@ -756,6 +777,7 @@ pub(crate) async fn archive_factory_with<H: FactoryHost>(
         };
         (factory, workers, retry)
     };
+    sweep_ended(host, factory_id).await;
     reload_membership(host);
     if !retry {
         stop_lead(host, &factory).await;
@@ -1311,8 +1333,11 @@ pub async fn get_recipe_for_new_factory(
 }
 
 #[tauri::command]
-pub async fn validate_factory_recipe(recipe: Recipe) -> CmdResult<Vec<RecipeIssue>> {
-    Ok(validate_factory_recipe_inner(&recipe))
+pub async fn validate_factory_recipe(
+    recipe: Recipe,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<RecipeIssue>> {
+    super::recipes::validate_recipe_in(&open_db(&state.db_path)?, &recipe)
 }
 
 #[tauri::command]

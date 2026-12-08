@@ -1419,22 +1419,56 @@ impl Database {
     ) -> rusqlite::Result<OwnerActionOutcome> {
         retry_on_busy(|| {
             let tx = self.conn.unchecked_transaction()?;
-            let action: Option<(Option<String>, i64)> = tx
+            type Action = (Option<String>, i64, Option<String>, Option<String>);
+            let action: Option<Action> = tx
                 .query_row(
                     "SELECT task_id, (SELECT COUNT(*) FROM factory_events d
                         WHERE d.factory_id = a.factory_id AND d.kind = 'owner_action_done'
-                          AND json_extract(d.data_json, '$.action_id') = a.id)
+                          AND json_extract(d.data_json, '$.action_id') = a.id),
+                        CASE WHEN json_valid(a.data_json)
+                             THEN json_extract(a.data_json, '$.event') END,
+                        CASE WHEN json_valid(a.data_json)
+                             THEN json_extract(a.data_json, '$.options') END
                      FROM factory_events a
                      WHERE a.id = ?1 AND a.factory_id = ?2 AND a.kind = 'owner_action'",
                     params![action_event_id, factory_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()?;
-            let Some((task_id, done)) = action else {
+            let Some((task_id, done, tag, options)) = action else {
                 return Ok(OwnerActionOutcome::NotFound);
             };
             if done > 0 {
                 return Ok(OwnerActionOutcome::AlreadyDone);
+            }
+            use crate::factory::review_rounds::{REVIEW_LOOP_ANSWER, REVIEW_LOOP_ASK};
+            if tag.as_deref() == Some(REVIEW_LOOP_ASK) {
+                // A loop's ask is answered, never ticked off: "done" would
+                // leave the loop waiting with nothing to answer.
+                // The answers the ask offers: "one more round" only when
+                // its options list it (older asks carry no list).
+                let offered = options
+                    .and_then(|o| serde_json::from_str::<Vec<String>>(&o).ok())
+                    .is_none_or(|o| o.iter().any(|a| a == "run_round"));
+                return Ok(OwnerActionOutcome::ReviewLoopAsk(task_id, offered));
+            }
+            if let Some(task) = task_id.as_deref()
+                && get_task_in(&tx, task)?
+                    .is_some_and(|t| t.stage == crate::model::TaskStage::AwaitingApproval)
+                && completes_approval(&tx, factory_id, task, action_event_id)?
+            {
+                // The owner approves the task while its loop waits on
+                // them: the approval settles the loop (accepted), so the
+                // ask closes and is never asked again.
+                super::review_loop_ops::settle_asks_in(
+                    &tx,
+                    factory_id,
+                    task,
+                    REVIEW_LOOP_ASK,
+                    REVIEW_LOOP_ANSWER,
+                    crate::factory::owner_review::REVIEW_LOOP_CLOSED_REASON,
+                    &serde_json::json!({ "answer": "accept", "by": "approval" }),
+                )?;
             }
             let event = insert_event_in(
                 &tx,
@@ -1502,4 +1536,36 @@ impl Database {
             )
             .optional()
     }
+}
+
+/// Whether completing `action_id` approves `task`'s current round in
+/// `awaiting_approval`: the action was added in that round and is the
+/// last of the round's open owner actions (loop asks aside).
+fn completes_approval(
+    conn: &rusqlite::Connection,
+    factory_id: &str,
+    task_id: &str,
+    action_id: i64,
+) -> rusqlite::Result<bool> {
+    let start = super::insights_ops::round_start(conn, factory_id, task_id)?;
+    if action_id <= start {
+        return Ok(false);
+    }
+    let mut others = 0;
+    for id in super::insights_ops::open_round_actions(conn, factory_id, task_id, start)? {
+        if id == action_id {
+            continue;
+        }
+        let tag: Option<String> = conn.query_row(
+            "SELECT CASE WHEN json_valid(data_json)
+                         THEN json_extract(data_json, '$.event') END
+               FROM factory_events WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        if tag.as_deref() != Some(crate::factory::review_rounds::REVIEW_LOOP_ASK) {
+            others += 1;
+        }
+    }
+    Ok(others == 0)
 }
