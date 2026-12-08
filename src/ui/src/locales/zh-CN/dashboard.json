@@ -117,5 +117,6 @@
   "detail_col_removed": "删除",
   "detail_col_input": "输入",
   "detail_col_output": "输出",
-  "detail_col_cached": "缓存"
+  "detail_col_cached": "缓存",
+  "detail_copy_failed": "无法复制到剪贴板。"
 }

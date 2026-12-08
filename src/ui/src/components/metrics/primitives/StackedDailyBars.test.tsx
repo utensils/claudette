@@ -62,6 +62,30 @@ describe("StackedDailyBars", () => {
     expect(container.querySelector("[role=button]")).toBeNull();
   });
 
+  it("draws a zero average on the baseline of an all-zero range", async () => {
+    const zeros: StackDay[] = [
+      { date: "2026-12-01", values: {} },
+      { date: "2026-12-02", values: { opus: 0 } },
+    ];
+    const { container } = await renderUi(
+      <StackedDailyBars series={series} days={zeros} title="t" average={{ value: 0, label: "$0 / day average" }} />,
+    );
+    const line = container.querySelector("[data-testid=chart-average]");
+    expect(line).not.toBeNull();
+    expect(line!.getAttribute("y1")).toBe("100");
+    expect(container.textContent).toContain("$0 / day average");
+  });
+
+  it("draws no average line for a non-finite or negative average", async () => {
+    for (const value of [Number.NaN, -1]) {
+      const { container } = await renderUi(
+        <StackedDailyBars series={series} days={days} title="t" average={{ value, label: "avg" }} />,
+      );
+      expect(container.querySelector("[data-testid=chart-average]")).toBeNull();
+      await cleanupUi();
+    }
+  });
+
   it("omits the marker when its date isn't in the range", async () => {
     const { container } = await renderUi(
       <StackedDailyBars series={series} days={days} title="t" marker={{ date: "2025-01-01", label: "x" }} />,

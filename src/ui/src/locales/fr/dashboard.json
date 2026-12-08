@@ -117,5 +117,6 @@
   "detail_col_removed": "Supprimées",
   "detail_col_input": "Entrée",
   "detail_col_output": "Sortie",
-  "detail_col_cached": "En cache"
+  "detail_col_cached": "En cache",
+  "detail_copy_failed": "Impossible de copier dans le presse-papiers."
 }

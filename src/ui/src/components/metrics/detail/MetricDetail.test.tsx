@@ -152,7 +152,7 @@ describe("detail table", () => {
       { date: "2026-12-02", values: { opus: 2 } },
     ],
     rows: [
-      { id: "1", workspaceId: "w1", sessionId: "s1", date: "2026-12-01", cells: { session: "Checkout", repository: "shop", cost: 5, cost_source: null } },
+      { id: "1", workspaceId: "w1", sessionId: "s1", date: "2026-12-01", cells: { session: "Checkout", repository: "shop", cost: 5, cost_source: null, models: "Opus" } },
       { id: "2", workspaceId: "w2", sessionId: "s2", date: "2026-12-02", cells: { session: "Docs", repository: "site", cost: 2, cost_source: "" } },
     ],
   };
@@ -167,7 +167,7 @@ describe("detail table", () => {
   it("hides a column that is empty in every row", async () => {
     await open();
     const headers = [...document.querySelectorAll("th")].map((th) => th.textContent);
-    expect(headers).toEqual(["Session", "Repository", "Cost"]);
+    expect(headers).toEqual(["Session", "Repository", "Models", "Cost"]);
     expect(document.querySelector("td")?.textContent).toBe("Checkout");
   });
 
@@ -186,12 +186,31 @@ describe("detail table", () => {
     await open();
     const copy = [...document.querySelectorAll("button")].find((b) => b.textContent === "Copy CSV")!;
     await actUi(() => copy.click());
-    expect(writeText).toHaveBeenLastCalledWith("Session,Repository,Cost\r\nCheckout,shop,$5.00\r\nDocs,site,$2.00");
+    expect(writeText).toHaveBeenLastCalledWith(
+      "Session,Repository,Models,Cost\r\nCheckout,shop,Opus,$5.00\r\nDocs,site,,$2.00",
+    );
     const day = document.querySelector('[data-day="2026-12-02"]')!;
     await actUi(() => day.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     expect(document.querySelectorAll("tbody tr")).toHaveLength(1);
+    // Day 2 has no models: the column goes, from the table and the CSV.
+    expect([...document.querySelectorAll("th")].map((th) => th.textContent)).toEqual([
+      "Session",
+      "Repository",
+      "Cost",
+    ]);
+    expect(document.body.textContent).not.toContain("—");
     const copyAgain = [...document.querySelectorAll("button")].find((b) => /Copy CSV|Copied/.test(b.textContent ?? ""))!;
     await actUi(() => copyAgain.click());
     expect(writeText).toHaveBeenLastCalledWith("Session,Repository,Cost\r\nDocs,site,$2.00");
+  });
+
+  it("says when the clipboard write fails, without claiming it copied", async () => {
+    writeText.mockImplementationOnce(() => Promise.reject(new Error("denied")));
+    await open();
+    const copy = [...document.querySelectorAll("button")].find((b) => b.textContent === "Copy CSV")!;
+    await actUi(() => copy.click());
+    await settle();
+    expect(document.querySelector("[role=alert]")?.textContent).toBe("Couldn't copy to the clipboard.");
+    expect(copy.textContent).toBe("Copy CSV");
   });
 });

@@ -43,18 +43,41 @@ describe("StatTile with onOpen", () => {
     expect(row.children[1].classList.contains(styles.openIcon)).toBe(true);
   });
 
-  it("opens on click, Enter (keydown) and Space (keyup), once each", async () => {
+  /** Like a browser: Enter activates on keydown, Space on keyup, unless
+   *  the handler cancelled it. Returns the events for cancellation checks. */
+  function pressLikeBrowser(el: HTMLElement, k: "Enter" | " ") {
+    const down = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
+    el.dispatchEvent(down);
+    if (k === "Enter" && !down.defaultPrevented) el.click();
+    const up = new KeyboardEvent("keyup", { key: k, bubbles: true, cancelable: true });
+    el.dispatchEvent(up);
+    if (k === " " && !up.defaultPrevented) el.click();
+    return { down, up };
+  }
+
+  it("opens once on click", async () => {
+    const onOpen = vi.fn();
+    const { container } = await renderUi(<StatTile caption="Cost" metric="$1" onOpen={onOpen} />);
+    await actUi(() => container.querySelector("button")!.click());
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["Enter", "Enter"],
+    ["Space", " "],
+  ] as const)("opens exactly once on a full %s press and cancels the native activation", async (_n, k) => {
     const onOpen = vi.fn();
     const { container } = await renderUi(<StatTile caption="Cost" metric="$1" onOpen={onOpen} />);
     const tile = container.querySelector("button")!;
-    await actUi(() => tile.click());
+    let events: ReturnType<typeof pressLikeBrowser> | undefined;
+    await actUi(() => {
+      events = pressLikeBrowser(tile, k);
+    });
     expect(onOpen).toHaveBeenCalledTimes(1);
-    await actUi(() => key(tile, "keydown", "Enter"));
-    expect(onOpen).toHaveBeenCalledTimes(2);
-    await actUi(() => key(tile, "keydown", " "));
-    expect(onOpen).toHaveBeenCalledTimes(2);
-    await actUi(() => key(tile, "keyup", " "));
-    expect(onOpen).toHaveBeenCalledTimes(3);
+    // Enter's activation is on keydown; Space's is on keyup, and its
+    // keydown is cancelled too so the page doesn't scroll.
+    expect(events!.down.defaultPrevented).toBe(true);
+    if (k === " ") expect(events!.up.defaultPrevented).toBe(true);
   });
 
   it("keeps the static section when there is no onOpen", async () => {

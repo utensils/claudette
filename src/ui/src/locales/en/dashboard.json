@@ -117,5 +117,6 @@
   "detail_col_removed": "Removed",
   "detail_col_input": "Input",
   "detail_col_output": "Output",
-  "detail_col_cached": "Cached"
+  "detail_col_cached": "Cached",
+  "detail_copy_failed": "Couldn't copy to the clipboard."
 }

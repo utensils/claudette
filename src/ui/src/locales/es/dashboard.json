@@ -117,5 +117,6 @@
   "detail_col_removed": "Eliminadas",
   "detail_col_input": "Entrada",
   "detail_col_output": "Salida",
-  "detail_col_cached": "En caché"
+  "detail_col_cached": "En caché",
+  "detail_copy_failed": "No se pudo copiar al portapapeles."
 }

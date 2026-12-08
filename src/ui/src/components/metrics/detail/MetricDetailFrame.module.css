@@ -163,3 +163,9 @@ div.card {
   max-width: 94vw;
   max-height: 88vh;
 }
+
+.error {
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--accent-error-fg);
+}

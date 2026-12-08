@@ -61,7 +61,11 @@ export function StackedDailyBars({
   const totals = seriesTotals(series, days);
   const markerIndex = marker ? days.findIndex((d) => d.date === marker.date) : -1;
   const markerPct = markerIndex >= 0 ? (markerIndex / width) * 100 : null;
-  const avgPct = average && average.value > 0 ? (1 - average.value / max) * 100 : null;
+  // Zero is a real average (an all-zero range): draw it on the baseline.
+  const avgPct =
+    average && Number.isFinite(average.value) && average.value >= 0
+      ? (1 - average.value / max) * 100
+      : null;
   const ticks = days.length > 0 ? [0, Math.floor((days.length - 1) / 2), days.length - 1] : [];
 
   const onDayKey = (e: KeyboardEvent<SVGRectElement>, date: string) => {

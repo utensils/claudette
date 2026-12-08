@@ -117,5 +117,6 @@
   "detail_col_removed": "Entfernt",
   "detail_col_input": "Eingabe",
   "detail_col_output": "Ausgabe",
-  "detail_col_cached": "Gecacht"
+  "detail_col_cached": "Gecacht",
+  "detail_copy_failed": "Kopieren in die Zwischenablage fehlgeschlagen."
 }

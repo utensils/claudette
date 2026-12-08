@@ -117,5 +117,6 @@
   "detail_col_removed": "Removidas",
   "detail_col_input": "Entrada",
   "detail_col_output": "Saída",
-  "detail_col_cached": "Em cache"
+  "detail_col_cached": "Em cache",
+  "detail_copy_failed": "Não foi possível copiar para a área de transferência."
 }

@@ -73,6 +73,7 @@ export function MetricDetailFrame({
   const [day, setDay] = useState<string | null>(null);
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
   const splitLabelId = useId();
   const tableTitleId = useId();
@@ -108,8 +109,9 @@ export function MetricDetailFrame({
 
   const data = state.status === "ready" ? state.data : null;
   const allRows = useMemo(() => data?.rows ?? [], [data]);
-  const rows = rowsForDay(allRows, day);
-  const shownColumns = useMemo(() => visibleColumns(columns, allRows), [columns, allRows]);
+  const rows = useMemo(() => rowsForDay(allRows, day), [allRows, day]);
+  // From the rows on screen: a day filter can empty a column.
+  const shownColumns = useMemo(() => visibleColumns(columns, rows), [columns, rows]);
 
   // The dashboard's value only describes the dashboard's range.
   const atInitial = range === initialRange;
@@ -117,8 +119,14 @@ export function MetricDetailFrame({
   const headContext = (data?.context ?? (atInitial ? context : [])).slice(0, 2);
 
   const copyCsv = async () => {
-    await writeText(toCsv(shownColumns, rows));
-    setCopied(true);
+    try {
+      await writeText(toCsv(shownColumns, rows));
+      setCopyFailed(false);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+      setCopyFailed(true);
+    }
   };
 
   const onRowKey = (e: KeyboardEvent<HTMLTableRowElement>, row: DetailRow) => {
@@ -183,6 +191,11 @@ export function MetricDetailFrame({
           >
             {copied ? t("detail_copied") : t("detail_copy_csv")}
           </Button>
+          {copyFailed && (
+            <span className={styles.error} role="alert">
+              {t("detail_copy_failed")}
+            </span>
+          )}
           <Button
             ref={closeRef}
             size="sm"
