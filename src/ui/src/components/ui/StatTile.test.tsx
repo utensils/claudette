@@ -20,10 +20,6 @@ function rule(selector: string): string {
 
 const LONG = "Sessions that finished cleanly across every repository · 30 days";
 
-function key(el: Element, type: "keydown" | "keyup", k: string) {
-  el.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true, cancelable: true }));
-}
-
 describe("StatTile with onOpen", () => {
   it("renders the whole tile as one button with the arrow last in the caption row", async () => {
     const { container } = await renderUi(
