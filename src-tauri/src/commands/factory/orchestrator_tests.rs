@@ -1353,6 +1353,7 @@ async fn a_result_then_an_exit_is_one_turn_end() {
         total_cost_usd: None,
         duration_ms: None,
         usage: None,
+        model_usage: None,
     }));
     observer.observe(&AgentEvent::ProcessExited(Some(1)));
     let end = observer.turn_end(false);
@@ -3032,6 +3033,7 @@ async fn finishing_a_turn_reads_the_sessions_attention_and_reports_once() {
         total_cost_usd: None,
         duration_ms: None,
         usage: None,
+        model_usage: None,
     });
     // A turn that ended with a question pending flags the run.
     f.fake.set_live(

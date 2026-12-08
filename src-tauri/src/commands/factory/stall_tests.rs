@@ -255,6 +255,7 @@ fn a_turn_records_its_activity_at_most_every_few_seconds() {
             total_cost_usd: None,
             duration_ms: None,
             usage: None,
+            model_usage: None,
         }),
         t + Span::seconds(2),
     );

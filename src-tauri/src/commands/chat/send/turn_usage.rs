@@ -258,6 +258,7 @@ mod tests {
             total_cost_usd: Some(0.25),
             duration_ms: Some(10),
             usage: None,
+            model_usage: None,
         })
     }
 
@@ -389,6 +390,7 @@ mod tests {
             total_cost_usd: None,
             duration_ms: None,
             usage: None,
+            model_usage: None,
         });
         record(
             &mut tracker,
