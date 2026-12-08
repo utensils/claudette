@@ -46,6 +46,12 @@ function textFor(issue: RecipeIssue, t: TFunction<"factory">, tLoop: TFunction<"
       return t("create.issue_duplicate_role_id", { role: issue.role });
     case "no_lead_role":
       return t("create.issue_no_lead_role");
+    case "lead_command_over_ceiling":
+      return t("create.issue_lead_command_over_ceiling", {
+        index: issue.index + 1,
+        command: issue.command,
+        why: issue.why,
+      });
     case "no_agents":
       return t("create.issue_no_agents", { role: issue.role });
     case "multiple_agents_on_non_review_role":

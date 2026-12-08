@@ -168,7 +168,8 @@
     "suggest_restart": "Sugerencia: reiniciar la tarea",
     "suggest_wait_for_lease": "Sugerencia: esperar a que el archivo se libere",
     "suggest_answer_owner_action": "Sugerencia: responder a la acción abierta",
-    "suggest_approve": "Sugerencia: aprobarla"
+    "suggest_approve": "Sugerencia: aprobarla",
+    "lead": "Esperando desde hace {{since}} a que el líder decida una solicitud."
   },
   "next": {
     "title": "A continuación",

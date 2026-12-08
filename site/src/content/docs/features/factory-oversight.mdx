@@ -44,7 +44,7 @@ Click a card on the **Board** (or a title in **Done**), or a task title on the *
 
 - **Right now.** What the task is doing: each active run with its agent and age, and during a review round the reviewers, each as "reading", "approve, 0 blocking · done" or "no report". A stalled task has its stall line here with the same actions as on the Overview, such as **Nudge**, **Open session** and **Stop** (see [Stall lines](#stall-lines)). With nothing running it says what the task waits for, for example "Waiting for a free worker slot or a file another task holds." or "Waiting for your approval."
 - **Acceptance criteria.** The task's criteria as a checklist, with the count in the heading ("Acceptance criteria · 2 of 5 met"). Criteria not met yet are muted.
-- **Story.** One timeline of stage moves, runs, review rounds, decisions and what you were asked and answered, ending with a line starting "Next:" that says what happens next. When it is long, only the newest entries are shown and a line says so.
+- **Story.** One timeline of stage moves, runs, review rounds, decisions, what you were asked and answered, and the questions and commands a member put to the lead (raised, decided with the lead's reason, or handed to you), ending with a line starting "Next:" that says what happens next. When it is long, only the newest entries are shown and a line says so.
 - **Cost by run.** A bar and the cost for each run, with a review round as one line. The section is left out when nothing was priced.
 - **Review rounds.** One row per round, one column per reviewer, then **Merged**, which says how many blocking findings the merge kept and what became of them (open, fixed, declined, deferred or carried over). Click a round for its findings: id, priority, location, outcome, who raised it and who filed it lower or dropped it, the lead's take, and the cost of the round. It appears once the task has round records. Below it is "Round 2 of 3" while a loop applies, and a note, "Overridden for this task", when the task has its own loop.
 - **Spec** and **All runs and decisions** are collapsed. **Spec** holds the spec, **Out of scope**, **Depends on** and **Hot files**. **All runs and decisions** holds the **Run history** with the run reports and the **Decisions** that touch the task.
@@ -79,6 +79,7 @@ Every stall is a plain line on its task, naming the cause and how long. The Over
 | Run silent | "Looks stalled: no output for 12m" (with the timeout, when the role has one) | **Nudge** (once per silence; "This silence was already nudged" after), **Open session**, **Stop** (asks first) |
 | No run | "Not running for 12m: the last run failed" (or finished, timed out, was stopped, ended without a report, or its workspace is gone) | **Resume** when there is a run to continue; "Suggested: reassign the task" and "Suggested: restart the task" as text |
 | Waiting on a lease | "Waiting for src/db.rs, held by …" | **Open session**; "Suggested: wait for the file to free up" as text |
+| Waiting on the lead | "Waiting on the lead to decide a request for 3m." | **Open session** only; never **Nudge** |
 | Waiting on you | "Waiting for your approval" or "Waiting on you" | **Open session** for a worker's question; "Suggested: approve it" or "answer the open action" as text, and the approval buttons in **Needs you** |
 
 **On a board card**, the line has one link-button after it: the first suggested action that has a command (nudge, stop, resume, open session, or **Answer** for a worker's question, which opens its session, or the task when it has none). Reassign, restart, wait and approve have no button on a card. A refusal, such as a nudge for a run that cannot be steered, is shown under the line. A card shows the word **Stalled** only for data from an older app that has no stall record; otherwise the glyph and the line say it: a task with no run gets the Stopped glyph, and a silent run keeps the Running glyph.
@@ -143,11 +144,12 @@ The same reading is the `Health:` line of `claudette factory show`, and one line
 
 ## Stalled work
 
-Claudette tells you when work has stopped moving, why, since when, and what you can do about it. A task has at most one stall, with one of four causes. When several apply, the first in this list wins:
+Claudette tells you when work has stopped moving, why, since when, and what you can do about it. A task has at most one stall, with one of five causes. When several apply, the first in this list wins:
 
 | Cause | When it applies | Suggested action |
 |---|---|---|
 | **Waiting on the owner** | An open owner action is linked to the task (its approval request or any other), or one of its runs is waiting on a question, plan or approval. | **Approve** when the action is the task's approval request, otherwise **answer the owner action**. |
+| **Waiting on the lead** | A recipe set to **Lead decides** (see [Who decides a member's asks](/claudette/features/factories/#who-decides-a-members-asks)) and one of the task's runs is waiting for the lead to decide its question or command. It counts from when the ask was raised. | **Open session**. The run is not silent and is never nudged; its role's timeout still applies. |
 | **Run silent** | A run that is running has produced no output for at least the silence threshold. | **Nudge** the run, if its session can be steered (see below). Otherwise open its session, or stop the run. The lead's own run is never stopped. |
 | **No run** | The task is in flight or in review and no run is working on it, unless its review round is being merged. It counts from the end of the last run or the task's last stage move. | **Resume** (only when there is an implement or fix run to continue), **reassign** the task, or **restart** it. When the workspace is gone only restart is offered. When the last run failed, timed out or ended without a report, restart is offered next to the other two. |
 | **Waiting on a lease** | A task in the backlog, ready to start (no unfinished dependencies, not blocked), needs a lease on a hot file or another resource that a run of another task holds. | **Wait** for the lease to be released, or open the session of the run that holds it. |

@@ -168,7 +168,8 @@
     "suggest_restart": "Vorschlag: Aufgabe neu starten",
     "suggest_wait_for_lease": "Vorschlag: warten, bis die Datei frei ist",
     "suggest_answer_owner_action": "Vorschlag: die offene Aktion beantworten",
-    "suggest_approve": "Vorschlag: freigeben"
+    "suggest_approve": "Vorschlag: freigeben",
+    "lead": "Wartet seit {{since}} darauf, dass der Lead über eine Anfrage entscheidet."
   },
   "next": {
     "title": "Als Nächstes",

@@ -186,5 +186,15 @@
   "reviewer": {
     "same_as_role": "Wie die Rolle",
     "same_as_role_hint": "Nutzt den Prompt der Rolle unten."
+  },
+  "asks": {
+    "title": "Berechtigungsanfragen",
+    "owner": "Eigentümer",
+    "lead": "Lead entscheidet",
+    "help": "Bei „Lead entscheidet“ beantwortet der Lead die Fragen der Mitglieder und darf den Befehl eines Reviewers einmalig erlauben. Er kann nie Shells, Löschbefehle, Netzwerkwerkzeuge oder etwas außerhalb einer kurzen, festen Menge sicherer Befehle erlauben. Was er nicht entscheiden kann oder will, kommt zu dir.",
+    "commands_label": "Befehle, die der Lead für Reviewer erlauben darf",
+    "commands_help": "Ein exakter Befehl pro Zeile, etwa dein Test- oder Lint-Befehl. git diff --check ist immer erlaubt. Vorsicht: Ein Befehl wie cargo test oder make test führt den Code des Projekts selbst aus; ihn zu erlauben lässt einen Reviewer beliebigen Code aus dem geprüften Branch ausführen. Codex führt einen akzeptierten Befehl zuerst in seiner Sandbox aus und startet ihn, falls die Sandbox ihn blockiert, ohne Sandbox und ohne Rückfrage erneut.",
+    "commands_placeholder": "cargo test",
+    "kept_hint": "Diese Befehle bleiben gespeichert, werden aber nicht verwendet, und einige liegen über der Grenze. Wechsle zu „Lead entscheidet“, um sie zu bearbeiten."
   }
 }

@@ -5,5 +5,12 @@
     "too_low": "The silence threshold must be at least {{min}} seconds. The saved value is unchanged.",
     "invalid": "Enter a whole number of seconds. The saved value is unchanged.",
     "too_high": "The silence threshold can be at most {{max}} seconds (one day). The saved value is unchanged."
+  },
+  "lead_ask_timeout": {
+    "label": "Lead decision timeout (seconds)",
+    "description": "How long the lead has to decide a member’s request before it comes to you. Default {{default}}, minimum {{min}}. Only applies to factories whose recipe lets the lead decide.",
+    "too_low": "The lead decision timeout must be at least {{min}} seconds. The saved value is unchanged.",
+    "invalid": "Enter a whole number of seconds. The saved value is unchanged.",
+    "too_high": "The lead decision timeout can be at most {{max}} seconds (one hour). The saved value is unchanged."
   }
 }

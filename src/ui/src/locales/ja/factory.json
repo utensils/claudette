@@ -136,7 +136,8 @@
       "lease": "{{path}} を待機中",
       "lease_held": "{{path}} を待機中（{{task}} が保持）",
       "lease_unknown": "他のタスクが保持しているファイルを待機中",
-      "waiting_on_owner": "あなたの対応待ち"
+      "waiting_on_owner": "あなたの対応待ち",
+      "waiting_on_lead": "リードの判断待ち"
     },
     "action": {
       "nudge": "催促",
@@ -240,7 +241,8 @@
     "error_no_project": "プロジェクトを選択してください。",
     "submit": "ファクトリーを作成",
     "creating": "作成中…",
-    "issue_lead_permission_not_full": "ロール {{role}}: リードは常にフルアクセスで実行されます。"
+    "issue_lead_permission_not_full": "ロール {{role}}: リードは常にフルアクセスで実行されます。",
+    "issue_lead_command_over_ceiling": "リードが許可できるコマンド {{index}}（{{command}}）は上限を超えています: {{why}}"
   },
   "duration": {
     "h_m": "{{h}}時間{{m}}分",

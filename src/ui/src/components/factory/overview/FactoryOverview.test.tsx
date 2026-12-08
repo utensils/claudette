@@ -641,6 +641,19 @@ describe("FactoryOverview", () => {
       expect(useAppStore.getState().selectedSessionIdByWorkspaceId["ws-q"]).toBe("sess-q");
     });
 
+    it("a question the lead passed on to you shows what is asked, a command as the backend worded it", async () => {
+      await render(
+        makeOverview({
+          needs_you: [
+            makeNeed({ kind: "question", event_id: null, run_id: "rq", task_id: "t1", task_title: "Order history", summary: "Run `cargo test`?" }),
+          ],
+        }),
+      );
+      const need = panel("Needs you").querySelector("[data-need-kind='question']")!;
+      expect(need.textContent).toContain("Order history");
+      expect(need.textContent).toContain("Run `cargo test`?");
+    });
+
     it("Mark done completes the owner action, with or without a note", async () => {
       mocks.completeFactoryOwnerAction.mockResolvedValue({});
       await render(makeOverview({ needs_you: [makeNeed({ event_id: 11, summary: "Add the STRIPE_TEST_KEY secret to CI" })] }));

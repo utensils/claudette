@@ -136,7 +136,8 @@
       "lease": "Attend {{path}}",
       "lease_held": "Attend {{path}}, détenu par {{task}}",
       "lease_unknown": "Attend un fichier détenu par une autre tâche",
-      "waiting_on_owner": "Vous attend"
+      "waiting_on_owner": "Vous attend",
+      "waiting_on_lead": "En attente du responsable"
     },
     "action": {
       "nudge": "Relancer",
@@ -240,7 +241,8 @@
     "error_no_project": "Choisissez un projet.",
     "submit": "Créer la fabrique",
     "creating": "Création…",
-    "issue_lead_permission_not_full": "Rôle {{role}} : le lead s'exécute toujours avec un accès complet."
+    "issue_lead_permission_not_full": "Rôle {{role}} : le lead s'exécute toujours avec un accès complet.",
+    "issue_lead_command_over_ceiling": "La commande {{index}} que le responsable peut autoriser ({{command}}) dépasse la limite : {{why}}"
   },
   "duration": {
     "h_m": "{{h}} h {{m}} min",

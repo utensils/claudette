@@ -5,5 +5,12 @@
     "too_low": "Le seuil de silence doit être d'au moins {{min}} secondes. La valeur enregistrée est inchangée.",
     "invalid": "Saisissez un nombre entier de secondes. La valeur enregistrée est inchangée.",
     "too_high": "Le seuil de silence ne peut pas dépasser {{max}} secondes (un jour). La valeur enregistrée est inchangée."
+  },
+  "lead_ask_timeout": {
+    "label": "Délai de décision du responsable (secondes)",
+    "description": "Le temps dont le responsable dispose pour décider d’une demande avant qu’elle ne vous revienne. Par défaut {{default}}, minimum {{min}}. S’applique uniquement aux usines dont la recette laisse le responsable décider.",
+    "too_low": "Le délai doit être d’au moins {{min}} secondes. La valeur enregistrée est inchangée.",
+    "invalid": "Saisissez un nombre entier de secondes. La valeur enregistrée est inchangée.",
+    "too_high": "Le délai peut être d’au plus {{max}} secondes (une heure). La valeur enregistrée est inchangée."
   }
 }

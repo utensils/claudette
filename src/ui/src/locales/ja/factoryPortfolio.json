@@ -44,7 +44,8 @@
       "no_run": "停滞中: {{duration}} 実行中のものがありません",
       "run_silent": "停滞中: {{duration}} ワーカーの進捗がありません",
       "waiting_on_lease": "停滞中: {{duration}} ロックを待っています",
-      "waiting_on_owner": "停滞中: {{duration}} あなたの対応を待っています"
+      "waiting_on_owner": "停滞中: {{duration}} あなたの対応を待っています",
+      "waiting_on_lead": "停滞中: リードを {{duration}} 待っています"
     },
     "capacity": "すべてのワーカーが稼働中",
     "capacity_queued_one": "すべてのワーカーが稼働中、{{count}} 件が待機中",

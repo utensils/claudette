@@ -168,7 +168,8 @@
     "suggest_restart": "建议：重启任务",
     "suggest_wait_for_lease": "建议：等待文件释放",
     "suggest_answer_owner_action": "建议：回答未处理的操作",
-    "suggest_approve": "建议：批准它"
+    "suggest_approve": "建议：批准它",
+    "lead": "已有 {{since}} 在等待负责人决定一项请求。"
   },
   "next": {
     "title": "接下来",

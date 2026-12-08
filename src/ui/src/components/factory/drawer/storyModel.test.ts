@@ -131,6 +131,76 @@ describe("storyRows", () => {
   });
 });
 
+describe("member ask rows", () => {
+  type Ask = Extract<StoryEntry, { kind: "member_ask" }>;
+  const ask = (over: Partial<Ask>): StoryEntry => ({
+    kind: "member_ask",
+    event_id: 7,
+    ask_id: "a1",
+    run_id: "r1",
+    at: "2026-12-08T13:00:00Z",
+    subject: "cargo test",
+    ask_kind: "command",
+    phase: "raised",
+    ...over,
+  });
+
+  it("raised: a question and a command read differently", () => {
+    const [q, c] = storyRows([ask({ ask_kind: "question", subject: "cursor?" }), ask({})]);
+    expect([q.tkey, c.tkey]).toEqual(["ask_raised_question", "ask_raised_command"]);
+    expect(q.params).toEqual({ subject: "cursor?" });
+  });
+
+  it("decided: the decision picks the line and the lead's reason is quoted", () => {
+    const rows = storyRows([
+      ask({ phase: "decided", decision: "allow_once", reason: "read-only" }),
+      ask({ phase: "decided", decision: "refuse" }),
+      ask({ phase: "decided", decision: "answer", ask_kind: "question" }),
+      ask({ phase: "decided", decision: "something_new" }),
+    ]);
+    expect(rows.map((r) => r.tkey)).toEqual([
+      "ask_decided_allow_once",
+      "ask_decided_refuse",
+      "ask_decided_answer",
+      "ask_decided",
+    ]);
+    expect(rows[0].quote).toBe("read-only");
+    expect(rows[1].quote).toBeNull();
+  });
+
+  it("escalated: says why and whether the owner was asked or the request was refused", () => {
+    const rows = storyRows([
+      ask({ phase: "escalated", decision: "timeout", outcome: "owner" }),
+      ask({ phase: "escalated", decision: "lead_unavailable", outcome: "owner" }),
+      ask({ phase: "escalated", decision: "ask_owner", outcome: "refused", reason: "not sure" }),
+      ask({ phase: "escalated", decision: "unknown", outcome: "refused" }),
+      ask({ phase: "escalated", outcome: null }),
+    ]);
+    expect(rows.map((r) => r.tkey)).toEqual([
+      "ask_escalated_owner_timeout",
+      "ask_escalated_owner_lead_unavailable",
+      "ask_escalated_refused_ask_owner",
+      "ask_escalated_refused",
+      "ask_generic",
+    ]);
+    expect(rows[2].quote).toBe("not sure");
+    expect(rows[0].glyph).toEqual({ kind: "state", state: "needs-you" });
+  });
+
+  it("an outcome or phase this version does not know reads as a generic line, never a raw key", () => {
+    const rows = storyRows([
+      ask({ phase: "escalated", decision: "timeout", outcome: "something_new" }),
+      ask({ phase: "escalated", decision: "timeout", outcome: "withdrawn" }),
+      ask({ phase: "brand_new" }),
+    ]);
+    expect(rows.map((r) => r.tkey)).toEqual(["ask_generic", "ask_withdrawn", "ask_generic"]);
+  });
+
+  it("withdrawn", () => {
+    expect(storyRows([ask({ phase: "withdrawn" })])[0].tkey).toBe("ask_withdrawn");
+  });
+});
+
 describe("findingLine", () => {
   it("is the path alone when the finding names no line", () => {
     expect(findingLine({ priority: "P0", path: "a.rs", line: null, scenario: "boom" }).location).toBe("a.rs");

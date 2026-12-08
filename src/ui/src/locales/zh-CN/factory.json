@@ -136,7 +136,8 @@
       "lease": "等待 {{path}}",
       "lease_held": "等待 {{path}}，由 {{task}} 持有",
       "lease_unknown": "等待另一个任务持有的文件",
-      "waiting_on_owner": "等待你处理"
+      "waiting_on_owner": "等待你处理",
+      "waiting_on_lead": "等待负责人决定"
     },
     "action": {
       "nudge": "提醒",
@@ -240,7 +241,8 @@
     "error_no_project": "请选择一个项目。",
     "submit": "创建工厂",
     "creating": "正在创建…",
-    "issue_lead_permission_not_full": "角色 {{role}}:负责人始终以完全访问权限运行。"
+    "issue_lead_permission_not_full": "角色 {{role}}:负责人始终以完全访问权限运行。",
+    "issue_lead_command_over_ceiling": "负责人可允许的第 {{index}} 条命令（{{command}}）超出了上限：{{why}}"
   },
   "duration": {
     "h_m": "{{h}} 小时 {{m}} 分钟",

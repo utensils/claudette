@@ -5,5 +5,12 @@
     "too_low": "Der Schwellwert muss mindestens {{min}} Sekunden betragen. Der gespeicherte Wert bleibt unverändert.",
     "invalid": "Geben Sie eine ganze Zahl in Sekunden ein. Der gespeicherte Wert bleibt unverändert.",
     "too_high": "Der Schwellwert darf höchstens {{max}} Sekunden (ein Tag) betragen. Der gespeicherte Wert bleibt unverändert."
+  },
+  "lead_ask_timeout": {
+    "label": "Zeitlimit für Lead-Entscheidungen (Sekunden)",
+    "description": "Wie lange der Lead Zeit hat, eine Anfrage eines Mitglieds zu entscheiden, bevor sie zu dir kommt. Standard {{default}}, Minimum {{min}}. Gilt nur für Fabriken, deren Rezept den Lead entscheiden lässt.",
+    "too_low": "Das Zeitlimit muss mindestens {{min}} Sekunden betragen. Der gespeicherte Wert bleibt unverändert.",
+    "invalid": "Gib eine ganze Zahl von Sekunden ein. Der gespeicherte Wert bleibt unverändert.",
+    "too_high": "Das Zeitlimit darf höchstens {{max}} Sekunden (eine Stunde) betragen. Der gespeicherte Wert bleibt unverändert."
   }
 }

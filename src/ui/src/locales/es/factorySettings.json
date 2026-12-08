@@ -5,5 +5,12 @@
     "too_low": "El umbral de silencio debe ser de al menos {{min}} segundos. El valor guardado no cambia.",
     "invalid": "Introduce un número entero de segundos. El valor guardado no cambia.",
     "too_high": "El umbral de silencio puede ser como máximo de {{max}} segundos (un día). El valor guardado no cambia."
+  },
+  "lead_ask_timeout": {
+    "label": "Tiempo límite de decisión del líder (segundos)",
+    "description": "Cuánto tiempo tiene el líder para decidir una solicitud de un miembro antes de que te llegue a ti. Por defecto {{default}}, mínimo {{min}}. Solo se aplica a las fábricas cuya receta deja decidir al líder.",
+    "too_low": "El tiempo límite debe ser de al menos {{min}} segundos. El valor guardado no cambia.",
+    "invalid": "Introduce un número entero de segundos. El valor guardado no cambia.",
+    "too_high": "El tiempo límite puede ser de como máximo {{max}} segundos (una hora). El valor guardado no cambia."
   }
 }

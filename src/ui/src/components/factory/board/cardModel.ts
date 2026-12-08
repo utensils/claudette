@@ -232,7 +232,8 @@ export type StallSentence =
   | { cause: "no_run"; reason: NoRunReason }
   | { cause: "run_silent"; seconds: number }
   | { cause: "waiting_on_lease"; path: string | null; holder: string | null }
-  | { cause: "waiting_on_owner"; question: string | null };
+  | { cause: "waiting_on_owner"; question: string | null }
+  | { cause: "waiting_on_lead" };
 
 export type ExceptionLine =
   | { kind: "stall"; sentence: StallSentence; action: CardAction | null }
@@ -293,6 +294,8 @@ function stallOrQuestionLine(
         sentence: { cause: "waiting_on_owner", question: data.question?.summary ?? null },
         action: pickAction(stall, data.question),
       };
+    case "waiting_on_lead":
+      return { kind: "stall", sentence: { cause: "waiting_on_lead" }, action: pickAction(stall) };
     case "run_silent":
       return {
         kind: "stall",

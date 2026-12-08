@@ -136,7 +136,8 @@
       "lease": "Aguarda {{path}}",
       "lease_held": "Aguarda {{path}}, retido por {{task}}",
       "lease_unknown": "Aguarda um arquivo retido por outra tarefa",
-      "waiting_on_owner": "Aguardando você"
+      "waiting_on_owner": "Aguardando você",
+      "waiting_on_lead": "Aguardando o líder"
     },
     "action": {
       "nudge": "Cutucar",
@@ -240,7 +241,8 @@
     "error_no_project": "Escolha um projeto.",
     "submit": "Criar fábrica",
     "creating": "Criando…",
-    "issue_lead_permission_not_full": "Papel {{role}}: o líder sempre é executado com acesso total."
+    "issue_lead_permission_not_full": "Papel {{role}}: o líder sempre é executado com acesso total.",
+    "issue_lead_command_over_ceiling": "O comando {{index}} que o líder pode permitir ({{command}}) excede o limite: {{why}}"
   },
   "duration": {
     "h_m": "{{h}} h {{m}} min",

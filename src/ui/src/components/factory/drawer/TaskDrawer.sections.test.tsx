@@ -192,6 +192,7 @@ describe("TaskDrawer sections", () => {
       { cause: "no_run", detail: { detail: { last_run_end: "failed" }, actions: ["resume"] }, says: "the last run failed" },
       { cause: "waiting_on_lease", detail: { detail: { lease_resource: "src/a.ts" } }, says: "Waiting for src/a.ts" },
       { cause: "waiting_on_owner", detail: { detail: { approval: true } }, says: "Waiting for your approval" },
+      { cause: "waiting_on_lead", detail: { actions: ["open_session"] }, says: "Waiting on the lead to decide a request" },
     ];
     it.each(causes)("a stalled $cause run shows its cause sentence", async ({ cause, detail, says }) => {
       await open({
@@ -297,6 +298,39 @@ describe("TaskDrawer sections", () => {
       expect(text(rows[2])).toContain("webhook.ts:88");
       expect(text(rows[2])).toContain("old secret accepted");
       expect(text(rows[3])).toContain("Next: reviewers read the change");
+    });
+
+    it("shows a member's ask: raised, decided with the lead's reason, and escalated to the owner", async () => {
+      const ask = (event_id: number, over: Partial<Extract<StoryEntry, { kind: "member_ask" }>>): StoryEntry => ({
+        kind: "member_ask",
+        event_id,
+        ask_id: "a1",
+        run_id: "r1",
+        at: "2026-12-08T13:00:00Z",
+        subject: "cargo test",
+        ask_kind: "command",
+        phase: "raised",
+        ...over,
+      });
+      await open({
+        story: makeStory({
+          entries: [
+            ask(1, {}),
+            ask(2, { phase: "decided", decision: "allow_once", reason: "read-only check" }),
+            ask(3, { phase: "escalated", decision: "timeout", outcome: "owner" }),
+          ],
+        }),
+      });
+      const rows = [...section("story").querySelectorAll("li[data-story-kind]")];
+      expect(rows.map((li) => li.getAttribute("data-story-kind"))).toEqual([
+        "ask_raised_command",
+        "ask_decided_allow_once",
+        "ask_escalated_owner_timeout",
+      ]);
+      expect(text(rows[0])).toContain("Asked the lead to allow: cargo test");
+      expect(text(rows[1])).toContain("The lead allowed it once: cargo test");
+      expect(text(rows[1])).toContain("“read-only check”");
+      expect(text(rows[2])).toContain("The lead did not decide in time, so it came to you: cargo test");
     });
 
     it("says older entries are left out when the story was cut", async () => {

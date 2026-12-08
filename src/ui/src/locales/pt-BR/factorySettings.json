@@ -5,5 +5,12 @@
     "too_low": "O limite de silêncio deve ser de pelo menos {{min}} segundos. O valor salvo não mudou.",
     "invalid": "Digite um número inteiro de segundos. O valor salvo não mudou.",
     "too_high": "O limite de silêncio pode ser de no máximo {{max}} segundos (um dia). O valor salvo não mudou."
+  },
+  "lead_ask_timeout": {
+    "label": "Tempo limite de decisão do líder (segundos)",
+    "description": "Quanto tempo o líder tem para decidir a solicitação de um membro antes que ela chegue até você. Padrão {{default}}, mínimo {{min}}. Aplica-se apenas a fábricas cuja receita deixa o líder decidir.",
+    "too_low": "O tempo limite deve ser de pelo menos {{min}} segundos. O valor salvo não foi alterado.",
+    "invalid": "Digite um número inteiro de segundos. O valor salvo não foi alterado.",
+    "too_high": "O tempo limite pode ser de no máximo {{max}} segundos (uma hora). O valor salvo não foi alterado."
   }
 }

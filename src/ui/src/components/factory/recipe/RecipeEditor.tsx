@@ -5,6 +5,7 @@ import type { PromptProblem } from "../../../types/factoryRecipe";
 import { previewFactoryPrompt } from "../../../services/tauri";
 import { factoryErrorMessage } from "../../../utils/factoryError";
 import { useModelRegistry } from "../../chat/useModelRegistry";
+import { PermissionAsksSection } from "./PermissionAsksSection";
 import { ReviewLoopSection } from "./ReviewLoopSection";
 import { RoleEditor, type PreviewState } from "./RoleEditor";
 import { promptProblemText, recipeIssueText } from "./recipeIssueText";
@@ -145,6 +146,12 @@ export function RecipeEditor({
         />
         <p className={styles.hint}>{t("editor.guidance_hint")}</p>
       </div>
+
+      <PermissionAsksSection
+        recipe={recipe}
+        onChange={onChange}
+        overCeilingCount={issues.filter((i) => i.issue === "lead_command_over_ceiling").length}
+      />
 
       {recipe.roles.map((role, index) => {
         const results = previews?.recipe === recipe ? previews.results : {};

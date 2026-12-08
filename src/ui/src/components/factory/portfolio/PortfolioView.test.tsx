@@ -95,6 +95,16 @@ describe("PortfolioView", () => {
     expect(useAppStore.getState().modalData).toEqual({ repoId: "repo-9" });
   });
 
+  it("a factory stalled waiting on its lead names that cause", async () => {
+    mocks.getFactoriesPortfolio.mockResolvedValue(
+      portfolio([portfolioRow("lead", { health: health("stalled", { cause: "waiting_on_lead", longest_seconds: 400 }), workers_busy: 1 })]),
+    );
+    await render();
+    expect(container.querySelector<HTMLElement>('[data-factory-id="lead"]')!.textContent).toContain(
+      "health.stalled_cause.waiting_on_lead",
+    );
+  });
+
   it("shows one row of each health kind with its sentence, and never lists an ended factory", async () => {
     mocks.getFactoriesPortfolio.mockResolvedValue(
       portfolio([

@@ -14,6 +14,7 @@ import { cloneRecipe } from "../../factory/recipe/recipeModel";
 import { useRecipeIssues } from "../../factory/recipe/useRecipeIssues";
 import settings from "../Settings.module.css";
 import { FactorySilenceSetting } from "./FactorySilenceSetting";
+import { FactoryLeadAskTimeoutSetting } from "./FactoryLeadAskTimeoutSetting";
 import styles from "../../factory/recipe/RecipeEditor.module.css";
 
 interface Editing {
@@ -164,6 +165,7 @@ export function FactoriesSettings() {
       <h2 className={settings.sectionTitle}>{t("settings.title")}</h2>
       <p className={settings.sectionDescription}>{t("settings.description")}</p>
       <FactorySilenceSetting />
+      <FactoryLeadAskTimeoutSetting />
       {error && (
         <p className={styles.issue} role="alert">
           {error}

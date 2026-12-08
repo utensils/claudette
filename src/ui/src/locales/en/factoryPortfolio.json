@@ -44,7 +44,8 @@
       "no_run": "Stalled: nothing running for {{duration}}",
       "run_silent": "Stalled: no worker progress for {{duration}}",
       "waiting_on_lease": "Stalled: waiting on a lock for {{duration}}",
-      "waiting_on_owner": "Stalled: waiting on you for {{duration}}"
+      "waiting_on_owner": "Stalled: waiting on you for {{duration}}",
+      "waiting_on_lead": "Stalled: waiting on the lead for {{duration}}"
     },
     "capacity": "All workers busy",
     "capacity_queued_one": "All workers busy, {{count}} task queued",

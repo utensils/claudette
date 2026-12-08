@@ -186,5 +186,15 @@
   "reviewer": {
     "same_as_role": "Comme le rôle",
     "same_as_role_hint": "Utilise le prompt du rôle ci-dessous."
+  },
+  "asks": {
+    "title": "Demandes d’autorisation",
+    "owner": "Propriétaire",
+    "lead": "Le responsable décide",
+    "help": "Avec « Le responsable décide », le responsable répond aux questions des membres et peut autoriser une fois la commande d’un relecteur. Il ne peut jamais autoriser un shell, une suppression, un outil réseau ni rien en dehors d’un court ensemble fixe de commandes sûres. Ce qu’il ne peut ou ne veut pas décider vous revient.",
+    "commands_label": "Commandes que le responsable peut autoriser pour les relecteurs",
+    "commands_help": "Une commande exacte par ligne, par exemple votre commande de test ou de lint. git diff --check est toujours autorisée. Attention : une commande comme cargo test ou make test exécute le code du projet lui-même, donc l’autoriser permet à un relecteur d’exécuter du code arbitraire de la branche relue. Codex exécute d’abord une commande acceptée dans son bac à sable et, si celui-ci la bloque, la relance sans bac à sable et sans demander.",
+    "commands_placeholder": "cargo test",
+    "kept_hint": "Ces commandes sont conservées mais inutilisées, et certaines dépassent la limite. Passez à « Le responsable décide » pour les modifier."
   }
 }

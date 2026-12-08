@@ -168,7 +168,8 @@
     "suggest_restart": "Suggested: restart the task",
     "suggest_wait_for_lease": "Suggested: wait for the file to free up",
     "suggest_answer_owner_action": "Suggested: answer the open action",
-    "suggest_approve": "Suggested: approve it"
+    "suggest_approve": "Suggested: approve it",
+    "lead": "Waiting on the lead to decide a request for {{since}}."
   },
   "next": {
     "title": "Up next",

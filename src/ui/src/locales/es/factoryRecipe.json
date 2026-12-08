@@ -186,5 +186,15 @@
   "reviewer": {
     "same_as_role": "Igual que el rol",
     "same_as_role_hint": "Usa el prompt del rol de abajo."
+  },
+  "asks": {
+    "title": "Solicitudes de permiso",
+    "owner": "Propietario",
+    "lead": "El líder decide",
+    "help": "Con «El líder decide», el líder responde a las preguntas de los miembros y puede permitir una vez el comando de un revisor. Nunca puede permitir shells, borrados, herramientas de red ni nada fuera de un conjunto fijo y corto de comandos seguros. Lo que no pueda o no quiera decidir te llega a ti.",
+    "commands_label": "Comandos que el líder puede permitir a los revisores",
+    "commands_help": "Un comando exacto por línea, como tu comando de pruebas o de lint. git diff --check siempre está permitido. Ojo: un comando como cargo test o make test ejecuta el código del propio proyecto, así que permitirlo deja que un revisor ejecute código arbitrario de la rama revisada. Codex ejecuta primero un comando aceptado en su sandbox y, si el sandbox lo bloquea, lo vuelve a ejecutar sin sandbox y sin preguntar.",
+    "commands_placeholder": "cargo test",
+    "kept_hint": "Estos comandos se conservan pero no se usan, y algunos superan el límite. Cambia a «El líder decide» para editarlos."
   }
 }

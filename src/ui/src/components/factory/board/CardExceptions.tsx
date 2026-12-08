@@ -25,6 +25,8 @@ export function stallText(t: TFunction<"factory">, locale: string, sentence: Sta
       return sentence.question
         ? t("card.question", { question: sentence.question })
         : t("card.stall.waiting_on_owner");
+    case "waiting_on_lead":
+      return t("card.stall.waiting_on_lead");
   }
 }
 

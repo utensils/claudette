@@ -136,7 +136,8 @@
       "lease": "Wartet auf {{path}}",
       "lease_held": "Wartet auf {{path}}, gehalten von {{task}}",
       "lease_unknown": "Wartet auf eine Datei, die eine andere Aufgabe hält",
-      "waiting_on_owner": "Wartet auf dich"
+      "waiting_on_owner": "Wartet auf dich",
+      "waiting_on_lead": "Wartet auf den Lead"
     },
     "action": {
       "nudge": "Anstupsen",
@@ -240,7 +241,8 @@
     "error_no_project": "Wähle ein Projekt.",
     "submit": "Fabrik erstellen",
     "creating": "Wird erstellt…",
-    "issue_lead_permission_not_full": "Rolle {{role}}: Der Lead läuft immer mit Vollzugriff."
+    "issue_lead_permission_not_full": "Rolle {{role}}: Der Lead läuft immer mit Vollzugriff.",
+    "issue_lead_command_over_ceiling": "Befehl {{index}}, den der Lead erlauben darf ({{command}}), liegt über der Grenze: {{why}}"
   },
   "duration": {
     "h_m": "{{h}} Std. {{m}} Min.",

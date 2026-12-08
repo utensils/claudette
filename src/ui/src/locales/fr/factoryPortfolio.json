@@ -44,7 +44,8 @@
       "no_run": "Bloquée : rien ne tourne depuis {{duration}}",
       "run_silent": "Bloquée : aucun progrès des workers depuis {{duration}}",
       "waiting_on_lease": "Bloquée : en attente d'un verrou depuis {{duration}}",
-      "waiting_on_owner": "Bloquée : vous attend depuis {{duration}}"
+      "waiting_on_owner": "Bloquée : vous attend depuis {{duration}}",
+      "waiting_on_lead": "Bloqué : en attente du responsable depuis {{duration}}"
     },
     "capacity": "Tous les workers sont occupés",
     "capacity_queued_one": "Tous les workers sont occupés, {{count}} tâche en file",

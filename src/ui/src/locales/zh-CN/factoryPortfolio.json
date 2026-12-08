@@ -44,7 +44,8 @@
       "no_run": "已停滞：{{duration}} 内没有运行中的任务",
       "run_silent": "已停滞：Worker {{duration}} 没有进展",
       "waiting_on_lease": "已停滞：已等待锁 {{duration}}",
-      "waiting_on_owner": "已停滞：已等你处理 {{duration}}"
+      "waiting_on_owner": "已停滞：已等你处理 {{duration}}",
+      "waiting_on_lead": "已停滞：等待负责人 {{duration}}"
     },
     "capacity": "所有 Worker 都在忙",
     "capacity_queued_one": "所有 Worker 都在忙，{{count}} 个任务排队中",

@@ -136,7 +136,8 @@
       "lease": "Waits for {{path}}",
       "lease_held": "Waits for {{path}}, held by {{task}}",
       "lease_unknown": "Waits for a file another task holds",
-      "waiting_on_owner": "Waiting on you"
+      "waiting_on_owner": "Waiting on you",
+      "waiting_on_lead": "Waiting on the lead"
     },
     "action": {
       "nudge": "Nudge",
@@ -240,7 +241,8 @@
     "error_no_project": "Pick a project.",
     "submit": "Create factory",
     "creating": "Creating…",
-    "issue_lead_permission_not_full": "Role {{role}} is the lead, which always runs with full access."
+    "issue_lead_permission_not_full": "Role {{role}} is the lead, which always runs with full access.",
+    "issue_lead_command_over_ceiling": "Command {{index}} the lead may allow ({{command}}) is over the limit: {{why}}"
   },
   "duration": {
     "h_m": "{{h}} h {{m}} min",

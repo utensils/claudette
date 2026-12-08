@@ -186,5 +186,15 @@
   "reviewer": {
     "same_as_role": "Same as role",
     "same_as_role_hint": "Uses the role's prompt below."
+  },
+  "asks": {
+    "title": "Permission asks",
+    "owner": "Owner",
+    "lead": "Lead decides",
+    "help": "With Lead decides, the lead answers members’ questions and may allow a reviewer’s command once. It can never allow shells, deletes, network tools or anything outside a short fixed set of safe commands. What it cannot or will not decide comes to you.",
+    "commands_label": "Commands the lead may allow for reviewers",
+    "commands_help": "One exact command per line, such as your test or lint command. git diff --check is always allowed. Careful: a command like cargo test or make test runs the project’s own code, so allowing it lets a reviewer run arbitrary code from the branch under review. Codex runs an accepted command in its sandbox first and, if the sandbox blocks it, runs it again without the sandbox and without asking.",
+    "commands_placeholder": "cargo test",
+    "kept_hint": "These commands are kept but not used, and some are over the limit. Switch to “Lead decides” to edit them."
   }
 }

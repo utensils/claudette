@@ -90,9 +90,17 @@ export interface RecipeRole {
   review_loop?: ReviewLoop;
 }
 
+/** Who decides a member's permission asks; an unknown value reads as `owner`. */
+export type PermissionAsks = "owner" | "lead";
+
 export interface Recipe {
   roles: RecipeRole[];
   guidance: string;
+  /** Absent means `owner`. The backend leaves it out when it is `owner`. */
+  permission_asks?: PermissionAsks;
+  /** With `permission_asks: "lead"`: exact commands a reviewer may ask the
+   *  lead to run once. Absent or empty means none beyond `git diff --check`. */
+  lead_allowable_commands?: string[];
 }
 
 export interface Factory {
@@ -412,7 +420,13 @@ export interface FactoryStatusSnapshot {
   never_started?: boolean;
 }
 
-export type StallCause = "no_run" | "run_silent" | "waiting_on_lease" | "waiting_on_owner";
+export type StallCause =
+  | "no_run"
+  | "run_silent"
+  | "waiting_on_lease"
+  | "waiting_on_owner"
+  /** The run waits on the factory lead to decide its ask (`permission_asks: lead`). */
+  | "waiting_on_lead";
 
 export type StallAction =
   | "resume"
@@ -521,6 +535,8 @@ export type RecipeIssue =
   | { issue: "unknown_agent_name"; name: string }
   | { issue: "command_without_agent"; name: string }
   | { issue: "nothing_understood" }
+  /** An entry of `lead_allowable_commands` (0-based) is over the hard ceiling. */
+  | { issue: "lead_command_over_ceiling"; index: number; command: string; why: string }
   /** Warning: a reviewer (`reviewer`, 0-based) or the merge run (no
    * `reviewer`) is sent a slash command its agent's harness cannot run. */
   | { issue: "command_prompt_not_native"; role: string; reviewer?: number; name: string };
@@ -1254,7 +1270,26 @@ export type StoryEntry =
       done_at: string | null;
       at: string;
     }
-  | { kind: "change_request"; event_id: number; note: string; at: string };
+  | { kind: "change_request"; event_id: number; note: string; at: string }
+  | {
+      kind: "member_ask";
+      event_id: number;
+      ask_id: string;
+      run_id: string;
+      at: string;
+      /** The question or command asked about, one line. */
+      subject: string;
+      ask_kind: MemberAskKind;
+      phase: MemberAskPhase | (string & {});
+      /** `decided`: how the lead decided. `escalated`: why it reached the owner. */
+      decision?: string | null;
+      reason?: string | null;
+      /** `escalated`: whether the owner was asked or the request was refused. */
+      outcome?: string | null;
+    };
+
+export type MemberAskKind = "question" | "command";
+export type MemberAskPhase = "raised" | "decided" | "escalated" | "withdrawn";
 
 export type NextStepKind =
   | "unblock"

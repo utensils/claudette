@@ -367,6 +367,10 @@ export function stallView(stall: StallInfo, titleOf: (taskId: string) => string 
       msg = { key: d.approval ? "stall.owner_approval" : "stall.owner_action" };
       durations.since = stall.seconds;
       break;
+    case "waiting_on_lead":
+      msg = { key: "stall.lead" };
+      durations.since = stall.seconds;
+      break;
   }
   return { cause: stall.cause, msg, durations, texts, actions: stall.actions };
 }

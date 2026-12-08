@@ -168,7 +168,8 @@
     "suggest_restart": "提案: タスクを再起動",
     "suggest_wait_for_lease": "提案: ファイルが空くまで待つ",
     "suggest_answer_owner_action": "提案: 未処理のアクションに回答",
-    "suggest_approve": "提案: 承認する"
+    "suggest_approve": "提案: 承認する",
+    "lead": "リードの判断待ちです（{{since}}）。"
   },
   "next": {
     "title": "次の予定",

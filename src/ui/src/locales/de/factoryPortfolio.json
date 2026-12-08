@@ -44,7 +44,8 @@
       "no_run": "Festgefahren: seit {{duration}} läuft nichts",
       "run_silent": "Festgefahren: seit {{duration}} kein Fortschritt der Worker",
       "waiting_on_lease": "Festgefahren: wartet seit {{duration}} auf eine Sperre",
-      "waiting_on_owner": "Festgefahren: wartet seit {{duration}} auf Sie"
+      "waiting_on_owner": "Festgefahren: wartet seit {{duration}} auf Sie",
+      "waiting_on_lead": "Ins Stocken geraten: wartet seit {{duration}} auf den Lead"
     },
     "capacity": "Alle Worker beschäftigt",
     "capacity_queued_one": "Alle Worker beschäftigt, {{count}} Aufgabe in der Warteschlange",

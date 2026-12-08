@@ -136,7 +136,8 @@
       "lease": "Espera {{path}}",
       "lease_held": "Espera {{path}}, en poder de {{task}}",
       "lease_unknown": "Espera un archivo que tiene otra tarea",
-      "waiting_on_owner": "Esperando por ti"
+      "waiting_on_owner": "Esperando por ti",
+      "waiting_on_lead": "Esperando al líder"
     },
     "action": {
       "nudge": "Avisar",
@@ -240,7 +241,8 @@
     "error_no_project": "Elige un proyecto.",
     "submit": "Crear fábrica",
     "creating": "Creando…",
-    "issue_lead_permission_not_full": "Rol {{role}}: el líder siempre se ejecuta con acceso total."
+    "issue_lead_permission_not_full": "Rol {{role}}: el líder siempre se ejecuta con acceso total.",
+    "issue_lead_command_over_ceiling": "El comando {{index}} que el líder puede permitir ({{command}}) supera el límite: {{why}}"
   },
   "duration": {
     "h_m": "{{h}} h {{m}} min",

@@ -44,7 +44,8 @@
       "no_run": "Atascada: nada en ejecución desde hace {{duration}}",
       "run_silent": "Atascada: sin avance de los workers desde hace {{duration}}",
       "waiting_on_lease": "Atascada: esperando un bloqueo desde hace {{duration}}",
-      "waiting_on_owner": "Atascada: te espera desde hace {{duration}}"
+      "waiting_on_owner": "Atascada: te espera desde hace {{duration}}",
+      "waiting_on_lead": "Detenido: esperando al líder desde hace {{duration}}"
     },
     "capacity": "Todos los workers ocupados",
     "capacity_queued_one": "Todos los workers ocupados, {{count}} tarea en cola",

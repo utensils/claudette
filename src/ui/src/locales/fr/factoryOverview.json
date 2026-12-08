@@ -168,7 +168,8 @@
     "suggest_restart": "Suggestion : redémarrer la tâche",
     "suggest_wait_for_lease": "Suggestion : attendre que le fichier se libère",
     "suggest_answer_owner_action": "Suggestion : répondre à l'action ouverte",
-    "suggest_approve": "Suggestion : l'approuver"
+    "suggest_approve": "Suggestion : l'approuver",
+    "lead": "En attente de la décision du responsable sur une demande depuis {{since}}."
   },
   "next": {
     "title": "À suivre",

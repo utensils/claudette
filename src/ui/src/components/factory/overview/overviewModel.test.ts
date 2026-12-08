@@ -251,6 +251,9 @@ describe("stallView", () => {
     expect(v.texts).toEqual({ resource: "src/session/store.ts", holder: "Address autocomplete" });
     expect(stallView(makeStall("waiting_on_lease", {}, { lease_resource: "a.ts" }), titleOf).msg.key).toBe("stall.lease_file");
     expect(stallView(makeStall("waiting_on_lease"), titleOf).msg.key).toBe("stall.lease");
+    const lead = stallView(makeStall("waiting_on_lead", { actions: ["open_session"] }), titleOf);
+    expect(lead.msg.key).toBe("stall.lead");
+    expect(lead.actions).toEqual(["open_session"]);
   });
 
   it("waiting_on_owner: approval or an action", () => {

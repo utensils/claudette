@@ -44,7 +44,8 @@
       "no_run": "Travada: nada em execução há {{duration}}",
       "run_silent": "Travada: sem progresso dos workers há {{duration}}",
       "waiting_on_lease": "Travada: esperando um bloqueio há {{duration}}",
-      "waiting_on_owner": "Travada: espera você há {{duration}}"
+      "waiting_on_owner": "Travada: espera você há {{duration}}",
+      "waiting_on_lead": "Parado: aguardando o líder há {{duration}}"
     },
     "capacity": "Todos os workers ocupados",
     "capacity_queued_one": "Todos os workers ocupados, {{count}} tarefa na fila",

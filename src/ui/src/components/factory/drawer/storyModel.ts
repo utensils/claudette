@@ -140,6 +140,74 @@ export function storyRow(entry: StoryEntry, index: number): StoryRow {
         tkey: "change_request",
         quote: entry.note,
       });
+    case "member_ask":
+      return memberAskRow(entry);
+  }
+}
+
+const ASK_DECISIONS = new Set(["allow_once", "refuse", "answer"]);
+const ASK_ESCALATIONS = new Set(["ask_owner", "timeout", "lead_unavailable"]);
+
+/** The row for a member's ask routed to the lead: raised, decided, escalated or withdrawn. */
+function memberAskRow(entry: Extract<StoryEntry, { kind: "member_ask" }>): StoryRow {
+  const key = `ask-${entry.event_id}`;
+  const params = { subject: entry.subject };
+  const decision = entry.decision ?? "";
+  switch (entry.phase) {
+    case "raised":
+      return blank({
+        key,
+        at: entry.at,
+        glyph: { kind: "icon", icon: "chat" },
+        tkey: entry.ask_kind === "command" ? "ask_raised_command" : "ask_raised_question",
+        params,
+      });
+    case "decided":
+      return blank({
+        key,
+        at: entry.at,
+        glyph: { kind: "icon", icon: "flag" },
+        tkey: ASK_DECISIONS.has(decision) ? `ask_decided_${decision}` : "ask_decided",
+        params,
+        quote: entry.reason ?? null,
+      });
+    case "escalated": {
+      // `owner` and `refused` are the outcomes this version knows; a withdrawn
+      // ask reads as withdrawn, and any other value gets the generic line.
+      if (entry.outcome === "withdrawn") {
+        return blank({ key, at: entry.at, glyph: { kind: "icon", icon: "close" }, tkey: "ask_withdrawn", params });
+      }
+      if (entry.outcome !== "owner" && entry.outcome !== "refused") {
+        return blank({
+          key,
+          at: entry.at,
+          glyph: { kind: "icon", icon: "chat" },
+          tkey: "ask_generic",
+          params,
+          quote: entry.reason ?? null,
+        });
+      }
+      const outcome = entry.outcome;
+      return blank({
+        key,
+        at: entry.at,
+        glyph: outcome === "owner" ? { kind: "state", state: "needs-you" } : { kind: "icon", icon: "stop" },
+        tkey: ASK_ESCALATIONS.has(decision) ? `ask_escalated_${outcome}_${decision}` : `ask_escalated_${outcome}`,
+        params,
+        quote: entry.reason ?? null,
+      });
+    }
+    case "withdrawn":
+      return blank({
+        key,
+        at: entry.at,
+        glyph: { kind: "icon", icon: "close" },
+        tkey: "ask_withdrawn",
+        params,
+      });
+    default:
+      // A phase from a newer backend: a generic line, never a raw key.
+      return blank({ key, at: entry.at, glyph: { kind: "icon", icon: "chat" }, tkey: "ask_generic", params });
   }
 }
 

@@ -314,6 +314,16 @@ describe("TaskCard stalls", () => {
     expect(exception()?.textContent).toContain("Waiting on you");
   });
 
+  it("waiting on the lead: its own words, open session, and no Nudge", async () => {
+    const task = makeSummary("a", {
+      stall: makeStall("waiting_on_lead", { actions: ["open_session"], detail: { workspace_id: "ws-l", session_id: "s-l", run_id: "r1" } }),
+    });
+    await draw(task, "in_flight", [makeRunSummary("r1", "a", { workspace_id: "ws-l", chat_session_id: "s-l" })]);
+    expect(exception()?.textContent).toContain("Waiting on the lead");
+    expect(exception()?.textContent).not.toContain("Waiting on you");
+    expect(exception()?.textContent).not.toContain("Nudge");
+  });
+
   it("an approval wait has no stall line: the approval links are its exception", async () => {
     const task = makeSummary("a", {
       pending_approval_action_id: 42,
@@ -402,6 +412,7 @@ describe("TaskCard stall actions", () => {
     ["run_silent", ["wait_for_lease"], "No output for"],
     ["waiting_on_lease", ["wait_for_lease"], "Waits for"],
     ["waiting_on_owner", [], "waiting on you"],
+    ["waiting_on_lead", [], "waiting on the lead"],
   ] as const)("a %s stall whose actions have no command shows the cause and no button", async (cause, actions, words) => {
     const task = makeSummary("a", {
       stall: makeStall(cause, { actions: [...actions] as never, detail: { lease_resource: "src/x.ts", silent_seconds: 900, last_run_end: "failed" } }),
