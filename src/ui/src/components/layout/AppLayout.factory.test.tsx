@@ -95,6 +95,7 @@ async function render() {
 async function settleLazy() {
   await act(async () => {
     await Promise.all([
+      import("../factory/overview/FactoryOverview"),
       import("../factory/FactoryBoard"),
       import("../factory/tracks/FactoryTracks"),
       import("../factory/dashboard/FactoryDashboard"),
@@ -260,6 +261,8 @@ describe("AppLayout factory view", () => {
   });
 
   it("keeps the board mounted on the chat tab so an open drawer survives a tab switch", async () => {
+    // Start on the board: the Overview, the default tab, loads the status too.
+    useAppStore.setState({ factoryViewTab: { f1: "board" } });
     const c = await render();
     await select("lead-f1");
     await act(async () => {
