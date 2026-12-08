@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import { isAgentBusy } from "../../utils/agentStatus";
+import { useNeedsYouCount } from "../factory/overview/useNeedsYouCount";
 import type { Workspace } from "../../types/workspace";
 import type { WorkspaceRowProps } from "./WorkspaceRow";
 import {
@@ -61,6 +62,7 @@ export const FactoryGroup = memo(function FactoryGroup({
   const runs = useAppStore((s) => s.runsByFactory[factory.id]);
   const agentBackends = useAppStore((s) => s.agentBackends);
   const unreadCompletions = useAppStore((s) => s.unreadCompletions);
+  const needsYou = useNeedsYouCount(factory.id);
 
   const rollup = useMemo(
     () =>
@@ -114,6 +116,12 @@ export const FactoryGroup = memo(function FactoryGroup({
     </button>
   );
 
+  // The pill counts workspaces with a session needing attention; the factory's
+  // Overview counts what waits on the owner. Say so when both are known.
+  const attentionLabel = t("factory_attention_pill_aria", { name: factory.name });
+  const attentionNote =
+    needsYou === null ? undefined : t("factory_attention_pill_needs_you", { attention: rollup.attention, needs: needsYou });
+
   const pills = (
     <>
       {rollup.running > 0 && (
@@ -129,7 +137,8 @@ export const FactoryGroup = memo(function FactoryGroup({
             e.stopPropagation();
             jumpTo(rollup.firstAttention);
           }}
-          aria-label={t("factory_attention_pill_aria", { name: factory.name })}
+          aria-label={attentionNote ? `${attentionLabel}. ${attentionNote}` : attentionLabel}
+          title={attentionNote}
         >
           {t("factory_attention_pill", { count: rollup.attention })}
         </button>

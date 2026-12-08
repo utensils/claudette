@@ -71,16 +71,7 @@
     "open_board": "Abrir el tablero de {{name}}"
   },
   "owner": {
-    "budget_held": "Presupuesto alcanzado ({{spent}} de {{budget}}): no se avisa al lead, así que nada avanza aquí hasta que subas o quites el presupuesto:",
-    "aria": "Acciones para ti",
-    "title_one": "{{count}} asunto te necesita",
-    "title_other": "{{count}} asuntos te necesitan",
-    "note_placeholder": "Nota (opcional)",
-    "note_aria": "Nota para: {{action}}",
-    "done": "Hecho",
-    "showing": "Mostrando {{shown}} de {{total}}",
-    "approves": "Completarla aprueba: {{title}}",
-    "task": "Tarea: {{title}}"
+    "budget_held": "Presupuesto alcanzado ({{spent}} de {{budget}}): no se avisa al lead, así que nada avanza aquí hasta que subas o quites el presupuesto:"
   },
   "board": {
     "load_error": "No se pudo cargar el tablero: {{message}}",

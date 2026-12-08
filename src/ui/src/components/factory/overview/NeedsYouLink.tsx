@@ -1,7 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
-import { waitingItems } from "./overviewModel";
-import { useFactoryOverview } from "./useFactoryOverview";
+import { useNeedsYouCount } from "./useNeedsYouCount";
 import styles from "./FactoryOverview.module.css";
 
 /**
@@ -11,14 +10,10 @@ import styles from "./FactoryOverview.module.css";
  */
 export function NeedsYouLink({ factoryId, className }: { factoryId: string; className?: string }) {
   const { t } = useTranslation("factoryOverview");
-  const snapshot = useAppStore((s) => s.statusByFactory[factoryId]);
   const setTab = useAppStore((s) => s.setFactoryViewTab);
-  const overview = useFactoryOverview(factoryId).data;
-  if (!snapshot) return null;
-  const asking = snapshot.active_runs.filter((r) => r.status === "needs_attention").length;
   // The same count as the Needs-you panel (the budget's own action is not one) once the overview is read.
-  const count = overview ? waitingItems(overview.needs_you).length : snapshot.open_owner_actions_total + asking;
-  if (count === 0) return null;
+  const count = useNeedsYouCount(factoryId, true);
+  if (count === null || count === 0) return null;
   return (
     <p className={className ?? styles.boardLink} data-testid="needs-you-link" data-count={count}>
       <button

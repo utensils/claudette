@@ -11,6 +11,7 @@ const services = vi.hoisted(() => ({
   listFactories: vi.fn(),
   listFactoryTasks: vi.fn(),
   listFactoryRuns: vi.fn(),
+  getFactoryOverview: vi.fn(),
 }));
 vi.mock("../../services/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../services/tauri")>()),
@@ -19,8 +20,12 @@ vi.mock("../../services/tauri", async (importOriginal) => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, opts?: { count?: number }) =>
-      opts?.count !== undefined ? `${key}:${opts.count}` : key,
+    t: (key: string, opts?: { count?: number; attention?: number; needs?: number }) =>
+      opts?.count !== undefined
+        ? `${key}:${opts.count}`
+        : opts?.needs !== undefined
+          ? `${key}:${opts.attention}/${opts.needs}`
+          : key,
   }),
   initReactI18next: { type: "3rdParty", init: () => {} },
 }));
@@ -30,6 +35,7 @@ import { FactoryGroup, type SidebarRowRenderer } from "./FactoryGroup";
 import { WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
 import { buildSidebarTree, type SidebarNode } from "./sidebarTree";
 import { makeFactory, makeRun, makeTask, makeWorkspace } from "./sidebarTreeFixtures";
+import { makeSnapshot } from "../factory/testFixtures";
 
 const actions: WorkspaceRowActions = {
   onClick: (wsId) => useAppStore.getState().selectWorkspace(wsId),
@@ -253,6 +259,54 @@ describe("FactoryGroup", () => {
     const state = useAppStore.getState();
     expect(state.selectedWorkspaceId).toBe("w2");
     expect(state.factoryExpanded).toEqual({ f1: true });
+  });
+
+  it("explains both counts in the attention pill's tooltip and label once the factory's needs-you count is known", async () => {
+    useAppStore.setState({
+      sessionsByWorkspace: { w2: [session("w2", true)], lead: [session("lead", true)] },
+      statusByFactory: {
+        f1: { ...makeSnapshot(), open_owner_actions_total: 3, active_runs: [] },
+      },
+    });
+    await render();
+    const pill = byLabel("factory_attention_pill_aria. factory_attention_pill_needs_you:2/3");
+    expect(pill.getAttribute("title")).toBe("factory_attention_pill_needs_you:2/3");
+    // What the pill counts is unchanged: sessions needing attention.
+    expect(pill.textContent).toBe("factory_attention_pill:2");
+  });
+
+  it("trusts a cached overview count only while a reader keeps it fresh or it is under a minute old", async () => {
+    vi.useFakeTimers();
+    try {
+      const { resetOverviewCache, refreshOverview } = await import("../factory/overview/useFactoryOverview");
+      const { makeOverview } = await import("../factory/testFixtures");
+      resetOverviewCache();
+      services.getFactoryOverview.mockResolvedValue(makeOverview({ needs_you: [] }));
+      useAppStore.setState({
+        sessionsByWorkspace: { w2: [session("w2", true)] },
+        statusByFactory: { f1: { ...makeSnapshot(), open_owner_actions_total: 3, active_runs: [] } },
+      });
+      await act(async () => {
+        await refreshOverview("f1");
+      });
+      await render();
+      // Fresh cache says 0 waiting.
+      expect(byLabel("factory_attention_pill_aria. factory_attention_pill_needs_you:1/0")).toBeTruthy();
+      // No reader is mounted and a minute passes: the snapshot's 3 wins.
+      await act(async () => {
+        vi.advanceTimersByTime(61_000);
+      });
+      expect(byLabel("factory_attention_pill_aria. factory_attention_pill_needs_you:1/3")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      (await import("../factory/overview/useFactoryOverview")).resetOverviewCache();
+    }
+  });
+
+  it("keeps the plain label and no tooltip while no status was read", async () => {
+    useAppStore.setState({ sessionsByWorkspace: { lead: [session("lead", true)] }, statusByFactory: {} });
+    await render();
+    expect(byLabel("factory_attention_pill_aria").getAttribute("title")).toBeNull();
   });
 
   it("jumps to the lead when only the lead needs attention, without expanding", async () => {

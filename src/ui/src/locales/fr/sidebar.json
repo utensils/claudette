@@ -186,6 +186,7 @@
   "factory_attention_pill_one": "{{count}} a besoin de vous",
   "factory_attention_pill_other": "{{count}} ont besoin de vous",
   "factory_attention_pill_aria": "Ouvrir le premier espace de travail de {{name}} qui demande de l'attention",
+  "factory_attention_pill_needs_you": "Espaces de travail avec une session qui demande de l'attention : {{attention}}. En attente de vous dans la vue d'ensemble de la factory : {{needs}}.",
   "factory_workspace_count_one": "{{count}} espace de travail",
   "factory_workspace_count_other": "{{count}} espaces de travail",
   "factory_workers_aria": "Agents de travail de {{name}}",

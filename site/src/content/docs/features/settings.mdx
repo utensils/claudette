@@ -141,6 +141,7 @@ App-level recipe templates for [factories](/claudette/features/factories/): who 
 
 | Setting | Description | Default |
 |---------|-------------|---------|
+| Silence threshold (seconds) | How long a factory run can say nothing before it counts as silent and the factory nudges it. Saved when you leave the field. A value under 30 or over 86400 (one day) is refused with the reason shown, and the saved value stays. | 600 |
 | Recipe templates | The saved recipes, in order. The first one is the recipe a new factory starts from in a project whose `.claudette.json` has no `factory.recipe`, and it is marked **default**. Templates are also saved from a factory's recipe editor. | None (the built-in recipe) |
 | New template | Opens the recipe editor on the built-in recipe. Give the template a name and **Save template**; saving under an existing name replaces it. A recipe with problems cannot be saved. | — |
 | Edit | Opens a template in the editor. Saving under a different name adds a template and keeps the original. | — |

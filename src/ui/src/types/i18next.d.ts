@@ -12,6 +12,7 @@ import type factoryDetailEn from "../locales/en/factoryDetail.json";
 import type factoryPortfolioEn from "../locales/en/factoryPortfolio.json";
 import type factoryStartEn from "../locales/en/factoryStart.json";
 import type factoryLoopEn from "../locales/en/factoryLoop.json";
+import type factorySettingsEn from "../locales/en/factorySettings.json";
 
 declare module "i18next" {
   interface CustomTypeOptions {
@@ -31,6 +32,7 @@ declare module "i18next" {
       factoryPortfolio: typeof factoryPortfolioEn;
       factoryStart: typeof factoryStartEn;
       factoryLoop: typeof factoryLoopEn;
+      factorySettings: typeof factorySettingsEn;
     };
   }
 }

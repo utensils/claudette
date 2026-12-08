@@ -25,6 +25,7 @@ vi.mock("../../../services/tauri", async (importOriginal) => {
   return { ...actual, ...mocks };
 });
 
+import { resetOverviewCache } from "../overview/useFactoryOverview";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { FactoryInsights, FactoryRun, FactoryTask } from "../../../types/factory";
 import { makeOverview, makeRun, makeSnapshot, makeStall, makeTask, makeWorkspace } from "../testFixtures";
@@ -73,6 +74,7 @@ describe("FactoryTracks", () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
     vi.setSystemTime(NOW);
     for (const fn of Object.values(mocks)) fn.mockReset();
+    resetOverviewCache();
     mocks.getFactoryInsights.mockResolvedValue(insights());
     mocks.getFactoryOverview.mockResolvedValue(makeOverview());
     mocks.getFactoryStatus.mockResolvedValue(makeSnapshot());

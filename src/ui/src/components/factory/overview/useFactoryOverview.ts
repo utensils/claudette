@@ -19,6 +19,8 @@ export interface OverviewEntry {
 
 const entries = new Map<string, OverviewEntry>();
 const listeners = new Set<() => void>();
+/** Mounted loading readers per factory: while there are none, nothing refreshes the cache. */
+const readers = new Map<string, number>();
 const inflight = new Map<string, { dirty: boolean; done: Promise<void> }>();
 
 function subscribe(fn: () => void) {
@@ -33,17 +35,32 @@ function put(factoryId: string, entry: OverviewEntry) {
   for (const fn of listeners) fn();
 }
 
+function readerCount(factoryId: string): number {
+  return readers.get(factoryId) ?? 0;
+}
+
+/** Whether a mounted screen is keeping this factory's cached overview fresh. */
+export function useHasOverviewReader(factoryId: string): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => readerCount(factoryId) > 0,
+    () => false,
+  );
+}
+
 /** Forget what was read (tests, and a factory that went away). */
 export function resetOverviewCache() {
   entries.clear();
   inflight.clear();
+  readers.clear();
   for (const fn of listeners) fn();
 }
 
 /**
- * Reads the overview. One read per factory at a time, shared by the header
- * and the tab; a request that arrives mid-read runs once more afterwards, so
- * an answer is never older than the latest request.
+ * Reads the overview. One read per factory at a time, shared by the header,
+ * the tab, the board and the tracks. Requests in the same tick make one read;
+ * a request that arrives mid-read runs once more afterwards, so an answer is
+ * never older than the latest request.
  */
 export function refreshOverview(factoryId: string): Promise<void> {
   const running = inflight.get(factoryId);
@@ -54,6 +71,9 @@ export function refreshOverview(factoryId: string): Promise<void> {
   const state = { dirty: false, done: Promise.resolve() };
   inflight.set(factoryId, state);
   state.done = (async () => {
+    // Requests made in the same tick (the header, tab and board all mount
+    // together) join this read; only one that arrives after it started re-runs.
+    await Promise.resolve();
     try {
       do {
         state.dirty = false;
@@ -94,6 +114,18 @@ export function useFactoryOverview(factoryId: string, active = true) {
   useEffect(() => {
     if (active) void refreshOverview(factoryId);
   }, [factoryId, snapshot, active]);
+
+  useEffect(() => {
+    if (!active) return;
+    readers.set(factoryId, readerCount(factoryId) + 1);
+    for (const fn of listeners) fn();
+    return () => {
+      const left = readerCount(factoryId) - 1;
+      if (left > 0) readers.set(factoryId, left);
+      else readers.delete(factoryId);
+      for (const fn of listeners) fn();
+    };
+  }, [factoryId, active]);
 
   useEffect(() => {
     if (!active) return;

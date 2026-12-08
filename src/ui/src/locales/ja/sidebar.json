@@ -174,6 +174,7 @@
   "factory_attention_pill_one": "{{count}} 件対応が必要",
   "factory_attention_pill_other": "{{count}} 件対応が必要",
   "factory_attention_pill_aria": "{{name}} 内で対応が必要な最初のワークスペースを開く",
+  "factory_attention_pill_needs_you": "対応が必要なセッションを持つワークスペース: {{attention}}。ファクトリーの概要であなたを待っている項目: {{needs}}。",
   "factory_workspace_count_one": "{{count}} 件のワークスペース",
   "factory_workspace_count_other": "{{count}} 件のワークスペース",
   "factory_workers_aria": "{{name}} のワーカー",

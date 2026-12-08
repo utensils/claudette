@@ -71,16 +71,7 @@
     "open_board": "Board von {{name}} öffnen"
   },
   "owner": {
-    "budget_held": "Budget erreicht ({{spent}} von {{budget}}): Der Lead wird nicht geweckt, hier geht nichts weiter, bis du das Budget erhöhst oder aufhebst:",
-    "aria": "Aufgaben für dich",
-    "title_one": "{{count}} Sache braucht dich",
-    "title_other": "{{count}} Sachen brauchen dich",
-    "note_placeholder": "Notiz (optional)",
-    "note_aria": "Notiz zu: {{action}}",
-    "done": "Erledigt",
-    "showing": "{{shown}} von {{total}} angezeigt",
-    "approves": "Erledigen gibt frei: {{title}}",
-    "task": "Aufgabe: {{title}}"
+    "budget_held": "Budget erreicht ({{spent}} von {{budget}}): Der Lead wird nicht geweckt, hier geht nichts weiter, bis du das Budget erhöhst oder aufhebst:"
   },
   "board": {
     "load_error": "Das Board konnte nicht geladen werden: {{message}}",

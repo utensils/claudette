@@ -71,16 +71,7 @@
     "open_board": "Open the board of {{name}}"
   },
   "owner": {
-    "budget_held": "Budget reached ({{spent}} of {{budget}}): the lead is not being woken, so nothing here moves until you raise or clear the budget:",
-    "aria": "Owner actions",
-    "title_one": "{{count}} thing needs you",
-    "title_other": "{{count}} things need you",
-    "note_placeholder": "Note (optional)",
-    "note_aria": "Note for: {{action}}",
-    "done": "Done",
-    "showing": "Showing {{shown}} of {{total}}",
-    "approves": "Completing this approves: {{title}}",
-    "task": "Task: {{title}}"
+    "budget_held": "Budget reached ({{spent}} of {{budget}}): the lead is not being woken, so nothing here moves until you raise or clear the budget:"
   },
   "board": {
     "load_error": "The board could not be loaded: {{message}}",

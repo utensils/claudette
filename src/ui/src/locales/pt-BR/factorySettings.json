@@ -1,0 +1,9 @@
+{
+  "silence": {
+    "label": "Limite de silêncio (segundos)",
+    "description": "Quanto tempo uma execução da factory pode ficar sem dizer nada antes de ser considerada silenciosa e receber um lembrete. Padrão {{default}}, mínimo {{min}}.",
+    "too_low": "O limite de silêncio deve ser de pelo menos {{min}} segundos. O valor salvo não mudou.",
+    "invalid": "Digite um número inteiro de segundos. O valor salvo não mudou.",
+    "too_high": "O limite de silêncio pode ser de no máximo {{max}} segundos (um dia). O valor salvo não mudou."
+  }
+}
