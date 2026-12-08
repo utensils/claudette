@@ -390,7 +390,7 @@ describe("factorySlice", () => {
   });
 
   it("keeps any of the four tabs per factory", () => {
-    for (const tab of ["board", "tracks", "dashboard", "chat"] as const) {
+    for (const tab of ["overview", "board", "tracks", "dashboard", "chat"] as const) {
       useAppStore.getState().setFactoryViewTab("f1", tab);
       expect(useAppStore.getState().factoryViewTab.f1).toBe(tab);
     }

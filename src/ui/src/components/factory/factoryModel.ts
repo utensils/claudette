@@ -183,6 +183,15 @@ export function agentLabel(
   return parts.length > 0 ? parts.join(" · ") : fallback;
 }
 
+/** "Claude Code · sonnet" for a run: its backend's label and model; `fallback` when neither is recorded. */
+export function backendModelLabel(
+  run: { backend_id: string | null; model: string | null },
+  backends: readonly { id: string; label: string }[],
+  fallback: string,
+): string {
+  return agentLabel(run.backend_id, run.model, backends, fallback);
+}
+
 /** A settled run's report summary, when its stored report is a worker or reviewer report. */
 export function reportSummary(report: unknown): string | null {
   if (report && typeof report === "object" && "summary" in report) {

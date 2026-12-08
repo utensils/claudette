@@ -60,6 +60,7 @@
   },
   "tabs": {
     "aria": "Vues de la fabrique",
+    "overview": "Vue d'ensemble",
     "board": "Tableau",
     "chat": "Chat du lead",
     "tracks": "Pistes",

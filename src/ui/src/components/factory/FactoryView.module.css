@@ -1,3 +1,6 @@
+/* CSS rule for the oversight wave: a new component gets its own CSS module.
+   Change rules in this file only for the component that owns them. */
+
 /* ── Frame: chat slot, header, breadcrumb ───────────────────────── */
 
 /* The chat slot never changes the layout of an ordinary workspace: the
