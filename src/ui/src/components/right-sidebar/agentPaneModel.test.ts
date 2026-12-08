@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { CompletedTurn, ToolActivity } from "../../stores/useAppStore";
 import type { SubagentTaskRun } from "../../hooks/useTaskTracker";
 import type { SubagentRow } from "../chat/subagentRowModel";
-import { agentPaneAction, agentPaneItemRunning, agentPaneItems, liveAgentGroup } from "./agentPaneModel";
+import {
+  agentPaneAction,
+  agentPaneItemRunning,
+  agentPaneItems,
+  liveAgentGroup,
+  runStatusByToolUse,
+} from "./agentPaneModel";
 
 function agent(toolUseId: string, overrides: Partial<ToolActivity> = {}): ToolActivity {
   return {
@@ -121,5 +127,27 @@ describe("agentPaneAction", () => {
   it("uses the summary for a native run with no chat row", () => {
     expect(agentPaneAction(null, withSummary, true)).toBe("Reading environment.rs");
     expect(agentPaneAction(null, null, true)).toBeNull();
+  });
+});
+
+describe("an agent orphaned by an app restart", () => {
+  const orphan = agent("o", { agentStatus: "running" });
+  const disconnected = run("o", { agent: { status: "disconnected", toolUseId: "o" } });
+
+  it("is not running once its run is disconnected", () => {
+    expect(agentPaneItemRunning({ key: "o", activity: orphan, run: disconnected }, false)).toBe(false);
+  });
+
+  it("does not keep its turn in the pane", () => {
+    const turns = [turn("t1", [orphan])];
+    expect(liveAgentGroup([], turns, runStatusByToolUse([disconnected])).activities).toEqual([]);
+    expect(liveAgentGroup([], turns).activities).toHaveLength(1);
+  });
+
+  it("still counts a run that is live or waiting on approval", () => {
+    const waiting = run("o", { agent: { status: "needs_approval", toolUseId: "o" } });
+    expect(agentPaneItemRunning({ key: "o", activity: agent("o", { agentStatus: "completed" }), run: waiting }, false)).toBe(true);
+    const live = run("o", { agent: { status: "running", toolUseId: "o" } });
+    expect(agentPaneItemRunning({ key: "o", activity: orphan, run: live }, false)).toBe(true);
   });
 });

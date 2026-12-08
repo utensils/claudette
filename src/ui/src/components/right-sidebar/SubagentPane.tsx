@@ -17,6 +17,7 @@ import {
   agentPaneItemRunning,
   agentPaneItems,
   liveAgentGroup,
+  runStatusByToolUse,
   type AgentPaneItem,
 } from "./agentPaneModel";
 import { SubagentDetails, subagentStatusKey } from "./SubagentDetails";
@@ -57,8 +58,8 @@ export function SubagentPane({
     workspaceId ? s.workspaces.find((w) => w.id === workspaceId)?.worktree_path ?? null : null,
   );
   const group = useMemo(
-    () => liveAgentGroup(liveActivities, completedTurns),
-    [liveActivities, completedTurns],
+    () => liveAgentGroup(liveActivities, completedTurns, runStatusByToolUse(runs)),
+    [liveActivities, completedTurns, runs],
   );
   const items = useMemo(() => agentPaneItems(group.activities, runs), [group, runs]);
   const runningCount = items.filter((item) => agentPaneItemRunning(item, group.live)).length;
@@ -142,7 +143,7 @@ function SubagentPaneItem({
   const running = agentPaneItemRunning(item, live);
   const glyph = status === "needs_approval"
     ? "needs-you"
-    : row
+    : row && (running || !status || row.state !== "progress")
       ? taskStateGlyph(row.state)
       : subagentStatusState(status);
   const title = row?.title ?? run?.label ?? "";
