@@ -22,9 +22,14 @@
 //! headline. Row-level deleted sessions and commits do appear in lists,
 //! flagged `workspace_deleted` because the UI cannot open them.
 //!
-//! `range == None` means all time. Lists are still capped at [`LIST_LIMIT`]
-//! rows; the all-time daily series covers at most [`MAX_ALL_SERIES_DAYS`]
-//! days ending today (older days still count in headlines and splits).
+//! Headlines and per-repository splits are SQL aggregates over that window.
+//! The daily series is read separately, windowed in SQL to its display days:
+//! a range's days through today, or for `range == None` (all time) the first
+//! data day through today, at most [`MAX_ALL_SERIES_DAYS`] days. It never
+//! extends past today, so rows dated later (success's open-ended window, or
+//! clock skew) and all-time history older than the series count in the
+//! headline and split but have no daily point. Lists are capped at
+//! [`LIST_LIMIT`] rows for every range, all time included.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -226,55 +231,73 @@ impl Accum for SuccessCounts {
     }
 }
 
+/// What one metric aggregates: rows of `table` (defined by `cte`) matching
+/// the headline `filter`, dated by the local-date expression `day` and summed
+/// by the SQL select list `values`.
+struct Source<'a> {
+    cte: &'a str,
+    table: &'a str,
+    day: &'a str,
+    filter: &'a str,
+    values: &'a str,
+}
+
 struct Buckets<T> {
     total: T,
     daily: Vec<DailyPoint<T>>,
     repositories: Vec<RepoSplit<T>>,
 }
 
-/// Fold `(local date, repository id, value)` rows into a headline total, a
-/// gap-filled daily series and a per-repository split (largest first). The
-/// total and the split always cover every row; the series covers the days
-/// from [`series_days`].
+/// A metric's headline total, per-repository split (largest first) and
+/// gap-filled daily series.
+///
+/// The total and the split are SQL aggregates over the whole headline
+/// window, so they always equal the dashboard figure. The series only reads
+/// the days of [`series_window`]: rows outside it (older all-time history,
+/// or success sessions started after today) count in the total and split but
+/// are never fetched as daily points.
 fn bucket<T: Accum>(
     conn: &Connection,
     range: Option<MetricsRange>,
-    rows: Vec<(String, String, T)>,
+    src: &Source<'_>,
     by_repo: bool,
+    read: impl Fn(&rusqlite::Row<'_>, usize) -> rusqlite::Result<T>,
 ) -> Result<Buckets<T>, rusqlite::Error> {
+    let per_repo = repo_totals(conn, src, &read)?;
     let mut total = T::default();
-    let mut per_day: HashMap<&str, DailyPoint<T>> = HashMap::new();
-    let mut per_repo: BTreeMap<&str, T> = BTreeMap::new();
-    for (day, repo, value) in &rows {
-        total.add(*value);
-        per_repo.entry(repo).or_default().add(*value);
-        let point = per_day.entry(day).or_insert_with(|| DailyPoint {
-            date: day.clone(),
-            value: T::default(),
-            splits: BTreeMap::new(),
-        });
-        point.value.add(*value);
-        if by_repo {
-            point.splits.entry(repo.clone()).or_default().add(*value);
-        }
-    }
+    per_repo.iter().for_each(|(_, v)| total.add(*v));
     total.finish();
 
-    let first = rows.iter().map(|(d, _, _)| d.as_str()).min();
-    let last = rows.iter().map(|(d, _, _)| d.as_str()).max();
-    let daily = series_days(conn, range, first, last)?
-        .into_iter()
-        .map(|date| {
-            let mut point = per_day.remove(date.as_str()).unwrap_or(DailyPoint {
-                date,
-                value: T::default(),
-                splits: BTreeMap::new(),
-            });
-            point.value.finish();
-            point.splits.values_mut().for_each(Accum::finish);
-            point
-        })
-        .collect();
+    let daily = match series_window(conn, range, src)? {
+        Some((start, end)) => {
+            let mut per_day: HashMap<String, DailyPoint<T>> = HashMap::new();
+            for (day, repo, value) in daily_rows(conn, src, &start, &end, &read)? {
+                let point = per_day.entry(day.clone()).or_insert_with(|| DailyPoint {
+                    date: day,
+                    value: T::default(),
+                    splits: BTreeMap::new(),
+                });
+                point.value.add(value);
+                if by_repo {
+                    point.splits.entry(repo).or_default().add(value);
+                }
+            }
+            series_days(conn, &start, &end)?
+                .into_iter()
+                .map(|date| {
+                    let mut point = per_day.remove(date.as_str()).unwrap_or(DailyPoint {
+                        date,
+                        value: T::default(),
+                        splits: BTreeMap::new(),
+                    });
+                    point.value.finish();
+                    point.splits.values_mut().for_each(Accum::finish);
+                    point
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    };
 
     let names = repository_names(conn)?;
     let total_weight = total.weight();
@@ -283,8 +306,8 @@ fn bucket<T: Accum>(
         .map(|(id, mut value)| {
             value.finish();
             RepoSplit {
-                repository_id: id.to_string(),
-                name: names.get(id).cloned(),
+                name: names.get(&id).cloned(),
+                repository_id: id,
                 share: if total_weight > 0.0 {
                     value.weight() / total_weight
                 } else {
@@ -294,7 +317,7 @@ fn bucket<T: Accum>(
             }
         })
         .collect();
-    // Stable: ties keep repository-id order from the BTreeMap.
+    // Stable: ties keep the repository-id order of the query.
     repositories.sort_by(|a, b| b.value.weight().total_cmp(&a.value.weight()));
 
     Ok(Buckets {
@@ -304,41 +327,111 @@ fn bucket<T: Accum>(
     })
 }
 
-/// Local dates the daily series covers, oldest first. A range covers its
-/// days through today (or the latest data day, if later). All-time covers
-/// the first data day through today, at most [`MAX_ALL_SERIES_DAYS`] days,
-/// and is empty when there is no data.
-fn series_days(
+/// Headline window summed per repository, in repository-id order.
+fn repo_totals<T>(
+    conn: &Connection,
+    src: &Source<'_>,
+    read: &impl Fn(&rusqlite::Row<'_>, usize) -> rusqlite::Result<T>,
+) -> Result<Vec<(String, T)>, rusqlite::Error> {
+    let Source {
+        cte,
+        table,
+        filter,
+        values,
+        ..
+    } = src;
+    let mut stmt = conn.prepare(&format!(
+        "{cte}
+         SELECT repository_id, {values}
+         FROM {table}
+         WHERE {filter}
+         GROUP BY repository_id
+         ORDER BY repository_id"
+    ))?;
+    stmt.query_map([], |row| Ok((row.get(0)?, read(row, 1)?)))?
+        .collect()
+}
+
+/// `(local date, repository id, value)` for the headline window's rows
+/// dated `start..=end`. The day window is applied in SQL, so rows outside
+/// it are never read.
+fn daily_rows<T>(
+    conn: &Connection,
+    src: &Source<'_>,
+    start: &str,
+    end: &str,
+    read: &impl Fn(&rusqlite::Row<'_>, usize) -> rusqlite::Result<T>,
+) -> Result<Vec<(String, String, T)>, rusqlite::Error> {
+    let Source {
+        cte,
+        table,
+        day,
+        filter,
+        values,
+    } = src;
+    let mut stmt = conn.prepare(&format!(
+        "{cte}
+         SELECT {day} AS d, repository_id, {values}
+         FROM {table}
+         WHERE ({filter}) AND {day} BETWEEN ?1 AND ?2
+         GROUP BY d, repository_id"
+    ))?;
+    stmt.query_map(params![start, end], |row| {
+        Ok((row.get(0)?, row.get(1)?, read(row, 2)?))
+    })?
+    .collect()
+}
+
+/// First and last local date of the daily series. It always ends today:
+/// later rows (clock skew, or success's open-ended window) never stretch it.
+/// A range starts at its first day. All-time starts at the first data day,
+/// at most [`MAX_ALL_SERIES_DAYS`] days back, and is `None` when there is no
+/// data up to today.
+fn series_window(
     conn: &Connection,
     range: Option<MetricsRange>,
-    first_data_day: Option<&str>,
-    last_data_day: Option<&str>,
-) -> Result<Vec<String>, rusqlite::Error> {
+    src: &Source<'_>,
+) -> Result<Option<(String, String)>, rusqlite::Error> {
     let today: String = conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))?;
-    let end = match last_data_day {
-        Some(d) if d > today.as_str() => d.to_string(),
-        _ => today,
-    };
-    let start: String = match (range, first_data_day) {
-        (Some(r), _) => conn.query_row(
+    let start: String = match range {
+        Some(r) => conn.query_row(
             "SELECT date('now', 'localtime', ?1)",
             [format!("-{} days", r.days_back())],
             |row| row.get(0),
         )?,
-        (None, Some(first)) => {
-            let floor: String = conn.query_row(
-                "SELECT date(?1, ?2)",
-                params![end, format!("-{} days", MAX_ALL_SERIES_DAYS - 1)],
+        None => {
+            let Source {
+                cte,
+                table,
+                day,
+                filter,
+                ..
+            } = src;
+            let first: Option<String> = conn.query_row(
+                &format!(
+                    "{cte}
+                     SELECT MIN({day}) FROM {table}
+                     WHERE ({filter}) AND {day} <= ?1"
+                ),
+                [&today],
                 |row| row.get(0),
             )?;
-            if first > floor.as_str() {
-                first.to_string()
-            } else {
-                floor
-            }
+            let Some(first) = first else {
+                return Ok(None);
+            };
+            let floor: String = conn.query_row(
+                "SELECT date(?1, ?2)",
+                params![today, format!("-{} days", MAX_ALL_SERIES_DAYS - 1)],
+                |row| row.get(0),
+            )?;
+            first.max(floor)
         }
-        (None, None) => return Ok(Vec::new()),
     };
+    Ok((start <= today).then_some((start, today)))
+}
+
+/// Every local date from `start` through `end`, oldest first.
+fn series_days(conn: &Connection, start: &str, end: &str) -> Result<Vec<String>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "WITH RECURSIVE days(d) AS (
              SELECT ?1
@@ -357,11 +450,19 @@ fn repository_names(conn: &Connection) -> Result<HashMap<String, String>, rusqli
         .collect()
 }
 
+/// A non-negative count at column `i`.
+fn read_u64(row: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<u64> {
+    row.get::<_, i64>(i).map(|n| n.max(0) as u64)
+}
+
 fn count(conn: &Connection, sql: &str) -> Result<u64, rusqlite::Error> {
     conn.query_row(sql, [], |row| row.get::<_, i64>(0).map(|n| n as u64))
 }
 
 // ---- sessions & success ----------------------------------------------------
+
+/// Local day a session counts on.
+const SESSION_DAY: &str = "date(started_at, 'localtime')";
 
 /// Columns of a [`SessionRow`], read from `x` (a filtered `merged_sessions`)
 /// joined with [`WORKSPACE_NAME_JOINS`].
@@ -435,23 +536,14 @@ fn sessions_detail(
     by_repo: bool,
 ) -> Result<SessionsDetail, rusqlite::Error> {
     let window = session_window(range);
-    let mut stmt = conn.prepare(&format!(
-        "{MERGED_SESSIONS_CTE}
-         SELECT date(started_at, 'localtime') AS d, repository_id, SUM(session_count)
-         FROM merged_sessions
-         WHERE {window}
-         GROUP BY d, repository_id"
-    ))?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get::<_, i64>(2)?.max(0) as u64,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let b = bucket(conn, range, rows, by_repo)?;
+    let src = Source {
+        cte: MERGED_SESSIONS_CTE,
+        table: "merged_sessions",
+        day: SESSION_DAY,
+        filter: &window,
+        values: "SUM(session_count)",
+    };
+    let b = bucket(conn, range, &src, by_repo, read_u64)?;
     Ok(SessionsDetail {
         total: b.total,
         daily: b.daily,
@@ -467,28 +559,21 @@ fn success_detail(
 ) -> Result<SuccessDetail, rusqlite::Error> {
     let window = success_window(range);
     // Running sessions (no `ended_at`) never reach the rate.
-    let mut stmt = conn.prepare(&format!(
-        "{MERGED_SESSIONS_CTE}
-         SELECT date(started_at, 'localtime') AS d, repository_id,
-                SUM(success_count), SUM(session_count)
-         FROM merged_sessions
-         WHERE ended_at IS NOT NULL AND {window}
-         GROUP BY d, repository_id"
-    ))?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                SuccessCounts {
-                    completed_ok: row.get::<_, i64>(2)?.max(0) as u64,
-                    ended: row.get::<_, i64>(3)?.max(0) as u64,
-                    rate: 0.0,
-                },
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let b = bucket(conn, range, rows, by_repo)?;
+    let ended = format!("ended_at IS NOT NULL AND {window}");
+    let src = Source {
+        cte: MERGED_SESSIONS_CTE,
+        table: "merged_sessions",
+        day: SESSION_DAY,
+        filter: &ended,
+        values: "SUM(success_count), SUM(session_count)",
+    };
+    let b = bucket(conn, range, &src, by_repo, |row, i| {
+        Ok(SuccessCounts {
+            completed_ok: read_u64(row, i)?,
+            ended: read_u64(row, i + 1)?,
+            rate: 0.0,
+        })
+    })?;
     // Live sessions only, like `active_sessions`: a deleted workspace's
     // unended session is not running.
     let running_count = count(
@@ -516,31 +601,15 @@ fn success_detail(
 
 // ---- commits & churn -------------------------------------------------------
 
-fn commit_buckets(
-    conn: &Connection,
-    range: Option<MetricsRange>,
-) -> Result<Vec<(String, String, u64, ChurnCounts)>, rusqlite::Error> {
-    let window = commit_window(range);
-    let mut stmt = conn.prepare(&format!(
-        "{MERGED_COMMITS_CTE}
-         SELECT date(committed_at, 'localtime') AS d, repository_id,
-                COUNT(*), COALESCE(SUM(additions), 0), COALESCE(SUM(deletions), 0)
-         FROM merged_commits
-         WHERE {window}
-         GROUP BY d, repository_id"
-    ))?;
-    stmt.query_map([], |row| {
-        Ok((
-            row.get(0)?,
-            row.get(1)?,
-            row.get::<_, i64>(2)?.max(0) as u64,
-            ChurnCounts {
-                additions: row.get::<_, i64>(3)?.max(0) as u64,
-                deletions: row.get::<_, i64>(4)?.max(0) as u64,
-            },
-        ))
-    })?
-    .collect()
+/// Commits in the range, for `values` per day and repository.
+fn commit_source<'a>(window: &'a str, values: &'a str) -> Source<'a> {
+    Source {
+        cte: MERGED_COMMITS_CTE,
+        table: "merged_commits",
+        day: "date(committed_at, 'localtime')",
+        filter: window,
+        values,
+    }
 }
 
 /// Commits in the range: the first [`LIST_LIMIT`] by `order`, and how many
@@ -604,11 +673,9 @@ fn commits_detail(
     range: Option<MetricsRange>,
     by_repo: bool,
 ) -> Result<CommitsDetail, rusqlite::Error> {
-    let rows = commit_buckets(conn, range)?
-        .into_iter()
-        .map(|(d, repo, n, _)| (d, repo, n))
-        .collect();
-    let b = bucket(conn, range, rows, by_repo)?;
+    let window = commit_window(range);
+    let src = commit_source(&window, "COUNT(*)");
+    let b = bucket(conn, range, &src, by_repo, read_u64)?;
     Ok(CommitsDetail {
         total: b.total,
         daily: b.daily,
@@ -622,11 +689,17 @@ fn churn_detail(
     range: Option<MetricsRange>,
     by_repo: bool,
 ) -> Result<ChurnDetail, rusqlite::Error> {
-    let rows = commit_buckets(conn, range)?
-        .into_iter()
-        .map(|(d, repo, _, churn)| (d, repo, churn))
-        .collect();
-    let b = bucket(conn, range, rows, by_repo)?;
+    let window = commit_window(range);
+    let src = commit_source(
+        &window,
+        "COALESCE(SUM(additions), 0), COALESCE(SUM(deletions), 0)",
+    );
+    let b = bucket(conn, range, &src, by_repo, |row, i| {
+        Ok(ChurnCounts {
+            additions: read_u64(row, i)?,
+            deletions: read_u64(row, i + 1)?,
+        })
+    })?;
     Ok(ChurnDetail {
         total: b.total,
         daily: b.daily,

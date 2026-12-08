@@ -180,12 +180,9 @@ fn range_boundaries_match_dashboard_local_day_windows() {
             ok.failed_sessions.rows[0].session.agent_session_id,
             "s-after"
         );
-        assert_eq!(ok.daily.iter().map(|p| p.value.ended).sum::<u64>(), 3);
-        assert_eq!(
-            ok.daily.len(),
-            days + 1,
-            "{range:?} series reaches tomorrow's row"
-        );
+        // Tomorrow's row counts in the headline but the series stops today.
+        assert_eq!(ok.daily.iter().map(|p| p.value.ended).sum::<u64>(), 2);
+        assert_eq!(ok.daily.len(), days, "{range:?} series ends today");
 
         let c = commits(&path, Some(range), None);
         assert_eq!(c.total, 2, "{range:?} commits");
@@ -560,6 +557,184 @@ fn all_time_series_starts_at_first_data_day_and_is_bounded() {
     let s = sessions(&path, None, None);
     assert_eq!(s.total, 3, "old rows still count in the headline");
     assert_eq!(s.daily.len() as i64, MAX_ALL_SERIES_DAYS);
+}
+
+const FAR_FUTURE: &str = "'2100-01-01 00:00:00'";
+const ANCIENT: &str = "datetime('now','-20 years')";
+
+/// A database with a row today, one 20 years ago and one in 2100, for every
+/// metric, in two repositories.
+fn far_rows_db() -> (tempfile::TempDir, std::path::PathBuf) {
+    let (dir, path) = setup_db();
+    let conn = Connection::open(&path).unwrap();
+    insert_repo(&conn, "r");
+    insert_repo(&conn, "old");
+    insert_workspace(&conn, "ws", "r");
+    insert_workspace(&conn, "wo", "old");
+    for (tag, ws, repo, ts) in [
+        ("now", "ws", "r", "datetime('now')"),
+        ("ancient", "wo", "old", ANCIENT),
+        ("future", "ws", "r", FAR_FUTURE),
+    ] {
+        session(&conn, &format!("s-{tag}"), ws, repo, ts, Some(false));
+        commit(&conn, "agent_commits", &format!("c-{tag}"), ws, repo, ts, 5);
+    }
+    (dir, path)
+}
+
+fn today(path: &Path) -> String {
+    Connection::open(path)
+        .unwrap()
+        .query_row("SELECT date('now','localtime')", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// A row dated 2100 must not stretch any series past today, ranged or all
+/// time. Success's open-ended window still counts it in the headline, so the
+/// headline keeps matching the dashboard.
+#[test]
+fn far_future_rows_never_stretch_the_series_past_today() {
+    let (_dir, path) = far_rows_db();
+    let today = today(&path);
+    let ranges = RANGES.map(|(r, back)| (Some(r), Some(back as usize + 1)));
+    for (range, days) in ranges.into_iter().chain([(None, None)]) {
+        let s = sessions(&path, range, None);
+        let ok = success(&path, range, None);
+        let c = commits(&path, range, None);
+        let ch = churn(&path, range, None);
+        let lasts = [
+            (s.daily.len(), s.daily.last().map(|p| p.date.clone())),
+            (ok.daily.len(), ok.daily.last().map(|p| p.date.clone())),
+            (c.daily.len(), c.daily.last().map(|p| p.date.clone())),
+            (ch.daily.len(), ch.daily.last().map(|p| p.date.clone())),
+        ];
+        for (len, last) in lasts {
+            assert_eq!(last.as_deref(), Some(today.as_str()), "{range:?}");
+            if let Some(days) = days {
+                assert_eq!(len, days, "{range:?}");
+            }
+        }
+        if let Some(r) = range {
+            let dash = dashboard_metrics_in_range(&path, Some(r)).unwrap();
+            assert_eq!(ok.average.ended, 2, "{r:?} future session counts");
+            assert!((ok.average.rate - dash.success_rate_30d as f64).abs() < 1e-6);
+            assert_eq!(s.total, dash.sessions_today as u64);
+            assert_eq!(c.total, dash.commits_today as u64);
+            assert_eq!(ch.total.additions, dash.additions_7d);
+            assert_eq!(ok.daily.iter().map(|p| p.value.ended).sum::<u64>(), 1);
+        }
+    }
+}
+
+/// All time: history older than the series and rows after today count in
+/// the headline and per-repository totals, but the daily query never reads
+/// them, for every metric.
+#[test]
+fn all_time_history_outside_the_series_counts_without_daily_points() {
+    let (_dir, path) = far_rows_db();
+    let conn = Connection::open(&path).unwrap();
+    let today = today(&path);
+    let (start, end) = {
+        let window = session_window(None);
+        let src = Source {
+            cte: MERGED_SESSIONS_CTE,
+            table: "merged_sessions",
+            day: SESSION_DAY,
+            filter: &window,
+            values: "SUM(session_count)",
+        };
+        series_window(&conn, None, &src).unwrap().unwrap()
+    };
+    assert_eq!(end, today);
+    let ancient: String = conn
+        .query_row(&format!("SELECT date({ANCIENT},'localtime')"), [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(start > ancient, "series floor is after the ancient row");
+
+    // The daily fetch itself returns only days inside the window.
+    let session_w = session_window(None);
+    let success_w = format!("ended_at IS NOT NULL AND {}", success_window(None));
+    let commit_w = commit_window(None);
+    let sources = [
+        Source {
+            cte: MERGED_SESSIONS_CTE,
+            table: "merged_sessions",
+            day: SESSION_DAY,
+            filter: &session_w,
+            values: "SUM(session_count)",
+        },
+        Source {
+            cte: MERGED_SESSIONS_CTE,
+            table: "merged_sessions",
+            day: SESSION_DAY,
+            filter: &success_w,
+            values: "SUM(session_count)",
+        },
+        commit_source(&commit_w, "COUNT(*)"),
+        commit_source(&commit_w, "COALESCE(SUM(additions), 0)"),
+    ];
+    for src in &sources {
+        let (start, end) = series_window(&conn, None, src).unwrap().unwrap();
+        let rows = daily_rows(&conn, src, &start, &end, &read_u64).unwrap();
+        let days: Vec<&str> = rows.iter().map(|(d, _, _)| d.as_str()).collect();
+        assert_eq!(days, [today.as_str()], "{}", src.filter);
+        assert!(rows.iter().all(|(_, repo, _)| repo == "r"));
+        // Totals still see all three rows, in both repositories (each
+        // commit adds 5 lines).
+        let per_row = if src.values.contains("additions") {
+            5
+        } else {
+            1
+        };
+        let totals = repo_totals(&conn, src, &read_u64).unwrap();
+        let expected = vec![("old".to_string(), per_row), ("r".to_string(), 2 * per_row)];
+        assert_eq!(totals, expected, "{}", src.filter);
+    }
+
+    // And through the public call: headline and split include the old and
+    // future rows, the series holds only today's.
+    let s = sessions(&path, None, None);
+    assert_eq!(s.total, 3);
+    assert_eq!(s.daily.iter().map(|p| p.value).sum::<u64>(), 1);
+    assert_eq!(s.daily.len() as i64, MAX_ALL_SERIES_DAYS);
+    let old = s.repositories.iter().find(|r| r.repository_id == "old");
+    assert_eq!(old.map(|r| r.value), Some(1));
+    let ok = success(&path, None, None);
+    assert_eq!(ok.average.ended, 3);
+    assert_eq!(ok.daily.iter().map(|p| p.value.ended).sum::<u64>(), 1);
+    let c = commits(&path, None, None);
+    assert_eq!(c.total, 3);
+    assert_eq!(c.daily.iter().map(|p| p.value).sum::<u64>(), 1);
+    let ch = churn(&path, None, None);
+    assert_eq!(ch.total.additions, 15);
+    assert_eq!(ch.daily.iter().map(|p| p.value.additions).sum::<u64>(), 5);
+    assert_eq!(
+        ch.repositories
+            .iter()
+            .map(|r| r.value.additions)
+            .sum::<u64>(),
+        15
+    );
+}
+
+/// Only rows after today: there is nothing to chart all-time, and no bogus
+/// future day.
+#[test]
+fn all_time_series_is_empty_when_every_row_is_after_today() {
+    let (_dir, path) = setup_db();
+    let conn = Connection::open(&path).unwrap();
+    insert_repo(&conn, "r");
+    insert_workspace(&conn, "ws", "r");
+    session(&conn, "f", "ws", "r", FAR_FUTURE, Some(true));
+    commit(&conn, "agent_commits", "cf", "ws", "r", FAR_FUTURE, 1);
+    let ok = success(&path, None, None);
+    assert_eq!(ok.average.ended, 1);
+    assert!(ok.daily.is_empty());
+    assert!(sessions(&path, None, None).daily.is_empty());
+    assert!(commits(&path, None, None).daily.is_empty());
+    assert!(churn(&path, None, None).daily.is_empty());
 }
 
 #[test]
