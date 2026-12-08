@@ -457,6 +457,15 @@ fn run_and_review_commands() {
         )
     );
     assert_eq!(
+        shape(&["run", "nudge", "run1"]),
+        (
+            "factory_run_nudge",
+            json!({ "run_id": "run1" }),
+            None,
+            Render::Json
+        )
+    );
+    assert_eq!(
         shape(&["run", "report", "f1", "run1"]),
         (
             "factory_run_report",
@@ -815,6 +824,57 @@ Recent decisions
   D1  Use cookies
 ";
     assert_eq!(render(Render::Show, &snapshot(), false), expected);
+}
+
+#[test]
+fn show_says_why_a_task_is_stalled_and_what_to_do() {
+    let mut snap = snapshot();
+    snap["lead_stall"] = json!({
+        "cause": "run_silent", "since": "x", "seconds": 900,
+        "detail": { "run_id": "lead1" }, "actions": ["nudge", "open_session"]
+    });
+    let tasks = &mut snap["stages"][1]["tasks"];
+    tasks[0]["stall"] = json!({
+        "cause": "no_run", "since": "x", "seconds": 720,
+        "detail": { "last_run_end": "timed_out", "last_run_id": "r0",
+                    "resume_run_id": "r0", "workspace_gone": false },
+        "actions": ["resume", "reassign", "restart"]
+    });
+    let backlog = &mut snap["stages"][0]["tasks"];
+    backlog[1]["stall"] = json!({
+        "cause": "waiting_on_lease", "since": "x", "seconds": 60,
+        "detail": { "lease_kind": "hot_file", "lease_resource": "src/lib.rs",
+                    "holder_run_id": "r1", "holder_task_id": "t3" },
+        "actions": ["wait_for_lease", "open_session"]
+    });
+    backlog[0]["stall"] = json!({
+        "cause": "waiting_on_owner", "since": "x", "seconds": 30,
+        "detail": { "owner_action_ids": [12], "approval": false },
+        "actions": ["answer_owner_action"]
+    });
+    snap["active_runs"][0]["silent"] = json!(true);
+    snap["active_runs"][0]["silent_seconds"] = json!(660);
+    snap["active_runs"][0]["deadline_at"] = json!(null);
+    let out = render(Render::Show, &snap, false);
+    for line in [
+        "Lead: run lead1 has had no output for 15m; suggested: nudge (or open session)\n",
+        "  t1  Add form  [risky]  [blocked: needs design]  [waiting on 1]\n      waiting 30s on your answer (#12); suggested: answer owner action\n",
+        "  t2  Add API\n      waiting 1m on the hot file lease src/lib.rs held by run r1 (task t3); suggested: wait for lease (or open session)\n",
+        "  t3  Cookies  [stalled]  [PR #7]  [fix rounds: 2]  [review: changes_requested]\n      no run for 12m (last run r0 timed out); suggested: resume (or reassign, restart)\n",
+        "  r1  implement-routine   running           task t3  1h 2m  [overdue]  [silent 11m]\n",
+    ] {
+        assert!(out.contains(line), "missing {line:?} in:\n{out}");
+    }
+    // Every line of the old output is still there, in order.
+    let old = render(Render::Show, &snapshot(), false);
+    let mut rest = out.as_str();
+    for line in old.lines() {
+        let at = rest.find(line).unwrap_or_else(|| panic!("lost {line:?}"));
+        rest = &rest[at + line.len()..];
+    }
+    // `--json` passes the new fields through unchanged.
+    let json_out: Value = serde_json::from_str(&render(Render::Show, &snap, true)).unwrap();
+    assert_eq!(json_out, snap);
 }
 
 #[test]

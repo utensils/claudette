@@ -15,9 +15,12 @@ import type {
   FactoryUsage,
   NewFactoryRecipe,
   NewTaskInput,
+  NudgeResult,
   Recipe,
   RecipeIssue,
   SetupIssue,
+  SpawnedRun,
+  StoppedRun,
   TaskPatch,
 } from "../../types/factory";
 import type {
@@ -241,6 +244,27 @@ export function checkFactoryRecipePrompts(
   repositoryId: string | null,
 ): Promise<PromptProblem[]> {
   return invoke("check_factory_recipe_prompts", { recipe, repositoryId });
+}
+
+/**
+ * Steers a short check-in into a silent run's running turn, at most once per
+ * silence. Refused (`run_not_steerable`) unless the run's session is a
+ * persistent session (Claude Code or Codex app-server) with a turn in flight,
+ * and (`run_not_silent`) unless the run is silent now: no output for the
+ * threshold and no background task of its own running. See `NudgeRefusalCode`.
+ */
+export function nudgeFactoryRun(runId: string): Promise<NudgeResult> {
+  return invoke("factory_run_nudge", { runId });
+}
+
+/** Stops a run and its agent; the reason defaults to "stopped by the owner". */
+export function stopFactoryRun(runId: string, reason?: string): Promise<StoppedRun> {
+  return invoke("factory_run_stop", { runId, reason: reason ?? null });
+}
+
+/** Starts a fix round on a settled implement or fix run (a stall's `resume`). */
+export function resumeFactoryRun(runId: string, note?: string): Promise<SpawnedRun> {
+  return invoke("factory_run_resume", { runId, note: note ?? null });
 }
 
 /**

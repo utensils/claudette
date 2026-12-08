@@ -68,6 +68,7 @@ pub mod review_merge;
 pub mod routing;
 pub mod runs;
 pub mod setup;
+pub mod stall;
 pub mod state;
 pub mod status;
 pub mod task_restart;

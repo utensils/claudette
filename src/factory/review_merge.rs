@@ -948,6 +948,7 @@ pub fn start_group_merge(
                     started_at: None,
                     finished_at: None,
                     created_at: String::new(),
+                    last_activity_at: None,
                 },
                 leases: Vec::new(),
                 gate: true,

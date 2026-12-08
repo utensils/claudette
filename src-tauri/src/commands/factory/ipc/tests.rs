@@ -50,6 +50,7 @@ const SPEC_METHODS: &[&str] = &[
     "factory_task_request_changes",
     "factory_insights",
     "factory_overview",
+    "factory_run_nudge",
     "factory_describe_review_loop",
 ];
 
@@ -309,7 +310,9 @@ fn sample(fx: &Fx, method: &str) -> (Value, &'static [&'static str]) {
             json!({ "factory_id": f, "task_id": t, "role_id": "implement-routine" }),
             &["factory_id", "task_id", "role_id"],
         ),
-        "factory_run_resume" | "factory_run_stop" => (json!({ "run_id": r }), &["run_id"]),
+        "factory_run_resume" | "factory_run_stop" | "factory_run_nudge" => {
+            (json!({ "run_id": r }), &["run_id"])
+        }
         "factory_review_spawn" => (
             json!({ "factory_id": f, "task_id": t }),
             &["factory_id", "task_id"],
@@ -537,8 +540,39 @@ async fn every_method_dispatches_to_its_layer() {
         (Some("implement-routine"), Some("running"))
     );
     let run = v["run"]["id"].as_str().unwrap().to_string();
+    let session = v["chat_session_id"].as_str().unwrap().to_string();
     assert!(v["workspace_id"].is_string() && v["chat_session_id"].is_string());
     ok("factory_run_spawn");
+
+    // T22: a turn that cannot be steered refuses the nudge; one that can
+    // still refuses until the run is silent, then takes it.
+    let err = fx
+        .call("factory_run_nudge", json!({ "run_id": run }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "run_not_steerable", "{err}");
+    fx.fake.set_live(
+        &session,
+        crate::commands::factory::host::SessionLiveness {
+            busy: true,
+            steerable: true,
+            ..Default::default()
+        },
+    );
+    let err = fx
+        .call("factory_run_nudge", json!({ "run_id": run }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "run_not_silent", "{err}");
+    // An hour on, past the default threshold.
+    *fx.oh.runtime().stall.clock.lock().unwrap() =
+        Some(chrono::Utc::now() + chrono::Duration::hours(1));
+    let v = fx
+        .call("factory_run_nudge", json!({ "run_id": run }))
+        .await
+        .unwrap();
+    assert_eq!(v["sent"].as_bool(), Some(true), "{v}");
+    ok("factory_run_nudge");
 
     let err = fx
         .call(
@@ -948,6 +982,7 @@ required_params! {
     params_task_request_changes => "factory_task_request_changes",
     params_insights => "factory_insights",
     params_overview => "factory_overview",
+    params_run_nudge => "factory_run_nudge",
     params_describe_review_loop => "factory_describe_review_loop",
 }
 

@@ -88,7 +88,10 @@ pub struct TaskSummary {
     pub fix_rounds: i64,
     /// Verdict of the newest completed review or merge-review report.
     pub latest_review_verdict: Option<ReviewVerdict>,
-    /// `in_flight` or `in_review` with no unsettled run: nobody is working it.
+    /// `in_flight` or `in_review` with no unsettled run: nobody is working
+    /// it. Also `true` when [`Self::stall`] is `no_run` or `run_silent`, so
+    /// older readers see a silent run as stalled. Read `stall` for the
+    /// cause; this flag is kept for readers that predate it.
     pub stalled: bool,
     /// For an `awaiting_approval` task: the oldest open owner action linked
     /// to it and opened after its latest move into that stage (D32).
@@ -100,6 +103,10 @@ pub struct TaskSummary {
     /// only. `None` in every other stage.
     #[serde(default)]
     pub changes_requested: Option<String>,
+    /// Why the task is not moving and what to do about it, when it is
+    /// stuck. `None` for a task that is moving or simply waiting its turn.
+    #[serde(default)]
+    pub stall: Option<StallInfo>,
 }
 
 /// One board column.
@@ -134,6 +141,15 @@ pub struct RunSummary {
     pub age_seconds: i64,
     pub deadline_at: Option<String>,
     pub overdue: bool,
+    /// When the run last produced output (see `FactoryRun::activity_at`).
+    #[serde(default)]
+    pub last_activity_at: Option<String>,
+    /// Seconds since `last_activity_at`, for a `running` run.
+    #[serde(default)]
+    pub silent_seconds: Option<i64>,
+    /// A `running` run with no output for at least the silence threshold.
+    #[serde(default)]
+    pub silent: bool,
 }
 
 /// A numbered event line (decision or owner action), first line only.
@@ -173,10 +189,132 @@ pub struct FactoryStatusSnapshot {
     /// for one final wake) until the owner raises or clears the budget.
     #[serde(default)]
     pub budget_wakes_held: bool,
+    /// The lead's own run has gone silent mid-turn.
+    #[serde(default)]
+    pub lead_stall: Option<StallInfo>,
+    /// The silence threshold this snapshot was computed with, in seconds.
+    #[serde(default)]
+    pub silence_threshold_seconds: i64,
     /// A paused draft not started yet: no brief has gone to the lead and
     /// nothing has run. The first resume starts it. Always `false` once the
     /// factory is not paused (an archived or completed draft is not
     /// startable).
     #[serde(default)]
     pub never_started: bool,
+}
+
+/// The default for how long a running agent may produce no output before
+/// it counts as silent. The app setting
+/// [`SILENCE_THRESHOLD_SETTING`] overrides it.
+pub const DEFAULT_SILENCE_THRESHOLD_SECONDS: i64 = 600;
+/// The smallest silence threshold the setting may choose.
+pub const MIN_SILENCE_THRESHOLD_SECONDS: i64 = 30;
+/// The app setting (seconds) that overrides the silence threshold.
+pub const SILENCE_THRESHOLD_SETTING: &str = "factory_silence_threshold_seconds";
+
+/// Why a task (or the lead) is stuck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StallCause {
+    /// In flight or in review with no unsettled run: nobody is working it.
+    NoRun,
+    /// A run is `running` but has produced no output for too long.
+    RunSilent,
+    /// Ready to start but a lease it needs is held by another run.
+    WaitingOnLease,
+    /// An owner action (approval or a question) is open on it, or a run on
+    /// it waits on a person.
+    WaitingOnOwner,
+}
+
+/// What can be done about a stall. The first in a list is the suggestion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StallAction {
+    /// Start a fix round on the last implement or fix run
+    /// (`factory_run_resume` with [`StallDetail::resume_run_id`]).
+    Resume,
+    /// Put the task back in the backlog for the lead to hand out again
+    /// (a stage move to `backlog`).
+    Reassign,
+    /// Start the task over (`factory_task_restart`).
+    Restart,
+    /// Steer a short "are you still there" message into the silent run's
+    /// running turn (`factory_run_nudge`).
+    Nudge,
+    /// Open the run's session.
+    OpenSession,
+    /// Stop the run (`factory_run_stop`).
+    Stop,
+    /// Nothing to do but wait for the holder to finish.
+    WaitForLease,
+    /// Answer the open owner action, or the run's question in its session.
+    AnswerOwnerAction,
+    /// Approve the task (complete its approval action).
+    Approve,
+}
+
+/// How the task's last run ended, for a `no_run` stall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LastRunEnd {
+    Completed,
+    Failed,
+    /// Failed because its turn ended twice without a report.
+    MissingReport,
+    TimedOut,
+    Stopped,
+}
+
+/// The facts behind a stall, so the UI and CLI can write the sentence
+/// without re-deriving them. Which fields are set depends on the cause;
+/// every other field is `None`, `false` or empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StallDetail {
+    // ----- no_run -----
+    /// How the task's newest run ended, when it had one.
+    pub last_run_end: Option<LastRunEnd>,
+    /// The task's newest run, when it had one.
+    pub last_run_id: Option<String>,
+    /// The newest settled implement or fix run, which `Resume` resumes.
+    pub resume_run_id: Option<String>,
+    /// The task has no workspace, or its workspace row is gone.
+    pub workspace_gone: bool,
+    // ----- run_silent (and waiting_on_owner for a run in needs_attention) -----
+    pub run_id: Option<String>,
+    pub session_id: Option<String>,
+    pub workspace_id: Option<String>,
+    pub silent_seconds: Option<i64>,
+    pub deadline_at: Option<String>,
+    /// Seconds until `deadline_at`; negative once past.
+    pub deadline_in_seconds: Option<i64>,
+    // ----- waiting_on_lease -----
+    pub lease_kind: Option<LeaseKind>,
+    /// The leased resource; for a hot file, its repo-relative path.
+    pub lease_resource: Option<String>,
+    pub holder_run_id: Option<String>,
+    pub holder_task_id: Option<String>,
+    /// The holder's session, which `OpenSession` opens.
+    pub holder_session_id: Option<String>,
+    // ----- waiting_on_owner -----
+    /// The open owner actions linked to the task, oldest first.
+    pub owner_action_ids: Vec<i64>,
+    /// The open action is the task's approval ask (else a question).
+    pub approval: bool,
+}
+
+/// Why something is stuck, since when, and what to do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StallInfo {
+    pub cause: StallCause,
+    /// When the condition began, RFC 3339.
+    pub since: String,
+    /// Seconds from `since` to the snapshot.
+    pub seconds: i64,
+    #[serde(default)]
+    pub detail: StallDetail,
+    /// What can be done; the first is the suggestion.
+    #[serde(default)]
+    pub actions: Vec<StallAction>,
 }

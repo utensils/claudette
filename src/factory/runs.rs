@@ -307,6 +307,7 @@ pub fn plan_run_as(db: &Database, req: PlanRun, run_id: String) -> Result<Factor
             started_at: None,
             finished_at: None,
             created_at: String::new(),
+            last_activity_at: None,
         };
         Ok::<_, FactoryError>(RunPlan {
             run,
@@ -361,7 +362,10 @@ pub fn mark_running(
         chat_session_id,
         is_worker_kind(run.role_kind),
     )? {
-        StartRunOutcome::Started(run) => Ok(*run),
+        StartRunOutcome::Started(run) => {
+            // A run that just started is not silent.
+            Ok(stamp_after_transition(db, *run))
+        }
         StartRunOutcome::WrongStatus(run) => Err(FactoryError::IllegalRunStatus {
             run_id: run_id.to_string(),
             status: run.status,
@@ -417,15 +421,42 @@ pub fn mark_needs_attention(db: &Database, run_id: &str) -> Result<FactoryRun> {
     )
 }
 
-/// `needs_attention` -> `running`.
+/// `needs_attention` -> `running`. The answer is activity: the silence
+/// clock restarts.
 pub fn clear_needs_attention(db: &Database, run_id: &str) -> Result<FactoryRun> {
-    transition(
+    let run = transition(
         db,
         run_id,
         RunStatus::NeedsAttention,
         RunStatus::Running,
         "clear attention on",
-    )
+    )?;
+    Ok(stamp_after_transition(db, run))
+}
+
+/// Stamp `run`'s activity now, after a transition that already committed,
+/// and return the row as stored. A failed stamp is logged, never returned:
+/// the transition stands, and the next tick's flush or the fallback to
+/// `started_at` covers it.
+fn stamp_after_transition(db: &Database, run: FactoryRun) -> FactoryRun {
+    match touch_activity(db, &run.id, Utc::now()).and_then(|_| get_run(db, &run.id)) {
+        Ok(stamped) => stamped,
+        Err(e) => {
+            tracing::warn!(
+                target: "claudette::factory",
+                run_id = %run.id,
+                error = %e,
+                "could not stamp a run's activity"
+            );
+            run
+        }
+    }
+}
+
+/// Move an unsettled run's `last_activity_at` forward to `at`. Never moves
+/// it back, and leaves settled runs alone. Returns whether it changed.
+pub fn touch_activity(db: &Database, run_id: &str, at: DateTime<Utc>) -> Result<bool> {
+    Ok(db.touch_factory_run_activity(run_id, &super::stall::stamp(at))?)
 }
 
 // ----- settling -----

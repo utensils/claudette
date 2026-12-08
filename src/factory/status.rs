@@ -9,11 +9,12 @@ use crate::db::Database;
 use crate::model::{
     DONE_COLUMN_LIMIT, EventLine, FactoryEvent, FactoryMembership, FactoryRun,
     FactoryStatusSnapshot, FactoryTask, OWNER_ACTION_LIMIT, ReviewVerdict, ReviewerReport,
-    RoleKind, RunStatus, RunSummary, StageColumn, TaskStage, TaskSummary,
+    RoleKind, RunStatus, RunSummary, StageColumn, StallCause, TaskStage, TaskSummary,
 };
 
 use super::approval::{TaskApproval, round_states};
 use super::runs::is_overdue;
+use super::stall::{StallContext, StallInputs};
 use super::{FactoryError, Result, one_line, parse_time};
 
 /// How many recent decisions the snapshot carries.
@@ -149,6 +150,17 @@ pub fn factory_status(db: &Database, factory_id: &str) -> Result<FactoryStatusSn
     factory_status_at(db, factory_id, Utc::now())
 }
 
+/// [`factory_status_with`] with the silence threshold from the app
+/// settings and no live-session facts (nothing counts as steerable, and
+/// the lead never counts as silent).
+pub fn factory_status_at(
+    db: &Database,
+    factory_id: &str,
+    now: DateTime<Utc>,
+) -> Result<FactoryStatusSnapshot> {
+    factory_status_with(db, factory_id, now, &StallInputs::from_settings(db)?)
+}
+
 /// Everything a lead needs after a context reset: every stage with its
 /// tasks (blocked flag, unmet dependencies, links, fix rounds, latest
 /// review verdict, stalled flag) and total, active runs with role, agent,
@@ -156,11 +168,13 @@ pub fn factory_status(db: &Database, factory_id: &str) -> Result<FactoryStatusSn
 /// [`SNAPSHOT_DECISIONS`] decisions, spend and capacity. Ids and one-line
 /// summaries only: no specs, no report bodies. The `done` column lists the
 /// newest [`DONE_COLUMN_LIMIT`] tasks; owner actions the newest
-/// [`OWNER_ACTION_LIMIT`].
-pub fn factory_status_at(
+/// [`OWNER_ACTION_LIMIT`]. Each task carries its stall (`stall.rs`), each
+/// running run its silence, judged with `inputs`.
+pub fn factory_status_with(
     db: &Database,
     factory_id: &str,
     now: DateTime<Utc>,
+    inputs: &StallInputs,
 ) -> Result<FactoryStatusSnapshot> {
     let factory = db
         .get_factory(factory_id)?
@@ -172,6 +186,13 @@ pub fn factory_status_at(
     let facts = run_facts(&runs, &overrides);
     let open = db.list_open_factory_owner_actions(factory_id)?;
     let approvals = approval_facts(db, factory_id, &tasks)?;
+    let (mut stalls, lead_stall) =
+        super::stall::gather(db, &factory, &tasks, &runs, &open, &approvals, inputs, now)?;
+    let ctx = StallContext {
+        factory_status: factory.status,
+        inputs,
+        now,
+    };
     let none = RunFacts::default();
     let stage_of: HashMap<&str, TaskStage> =
         tasks.iter().map(|t| (t.id.as_str(), t.stage)).collect();
@@ -191,6 +212,14 @@ pub fn factory_status_at(
                 .into_iter()
                 .map(|t| {
                     let f = facts.get(t.id.as_str()).unwrap_or(&none);
+                    let stall = stalls.remove(&t.id);
+                    // The old rule, kept for older readers, or a stall
+                    // that means nobody is making progress.
+                    let stalled = (matches!(t.stage, TaskStage::InFlight | TaskStage::InReview)
+                        && !f.active)
+                        || stall.as_ref().is_some_and(|s| {
+                            matches!(s.cause, StallCause::NoRun | StallCause::RunSilent)
+                        });
                     TaskSummary {
                         id: t.id.clone(),
                         title: one_line(&t.title, SUMMARY_CHARS),
@@ -213,14 +242,14 @@ pub fn factory_status_at(
                             .collect(),
                         fix_rounds: f.fix_rounds,
                         latest_review_verdict: f.verdict,
-                        stalled: matches!(t.stage, TaskStage::InFlight | TaskStage::InReview)
-                            && !f.active,
+                        stalled,
                         pending_approval_action_id: approvals
                             .get(&t.id)
                             .and_then(|a| a.pending_action_id),
                         changes_requested: approvals
                             .get(&t.id)
                             .and_then(|a| a.changes_requested.clone()),
+                        stall,
                     }
                 })
                 .collect();
@@ -241,6 +270,9 @@ pub fn factory_status_at(
                 .unwrap_or(0);
             RunSummary {
                 overdue: is_overdue(&r, now),
+                last_activity_at: Some(r.activity_at().to_string()),
+                silent_seconds: super::stall::silent_seconds(&r, now),
+                silent: super::stall::silence(&r, &ctx).is_some(),
                 id: r.id,
                 task_id: r.task_id,
                 role: r.role,
@@ -277,6 +309,8 @@ pub fn factory_status_at(
     ) && super::lead_hold::wakes_held(db, &factory.id)?;
     let budget_wakes_held = super::budget_hold::holds(&factory, &spend).is_some();
     Ok(FactoryStatusSnapshot {
+        lead_stall,
+        silence_threshold_seconds: inputs.silence_threshold_seconds,
         never_started: factory.status == crate::model::FactoryStatus::Paused
             && super::lead::never_started(db, &factory.id)?,
         lead_wakes_held,

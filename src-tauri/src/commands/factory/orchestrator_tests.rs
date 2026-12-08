@@ -1129,6 +1129,7 @@ async fn a_fix_round_takes_a_fresh_session_with_the_resume_brief_when_the_parent
             busy: true,
             needs_attention: false,
             background: false,
+            steerable: false,
         },
     );
     let fix = resume_run_with(
@@ -1217,6 +1218,7 @@ async fn two_racing_report_submissions_settle_once_and_wake_once() {
             busy: true,
             needs_attention: false,
             background: false,
+            steerable: false,
         },
     );
     let barrier = Arc::new(std::sync::Barrier::new(2));
@@ -1445,6 +1447,7 @@ async fn the_leads_turn_end_never_settles_its_run_and_delivers_the_wake() {
             busy: true,
             needs_attention: false,
             background: false,
+            steerable: false,
         },
     );
     submit_report_with(
@@ -1579,6 +1582,7 @@ async fn a_lead_waiting_on_a_question_is_not_interrupted() {
             busy: false,
             needs_attention: true,
             background: false,
+            steerable: false,
         },
     );
     assert_eq!(
@@ -1626,6 +1630,7 @@ async fn a_wake_pending_before_a_restart_is_delivered_after_it() {
             busy: true,
             needs_attention: false,
             background: false,
+            steerable: false,
         },
     );
     submit_report_with(
@@ -1716,6 +1721,7 @@ async fn the_tick_syncs_attention_from_the_live_sessions() {
             busy: true,
             needs_attention: true,
             background: false,
+            steerable: false,
         },
     );
     supervisor::tick(&f.host, chrono::Utc::now()).await;
@@ -1726,6 +1732,7 @@ async fn the_tick_syncs_attention_from_the_live_sessions() {
             busy: true,
             needs_attention: false,
             background: false,
+            steerable: false,
         },
     );
     supervisor::tick(&f.host, chrono::Utc::now()).await;
@@ -1827,7 +1834,12 @@ fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
 #[test]
 fn the_send_loop_observes_every_event_and_reports_the_turn_end_once() {
     let send = include_str!("../chat/send.rs");
-    assert_eq!(send.matches("TurnObserver::default()").count(), 1);
+    // One observer, bound to the turn's session (stall detection, T22).
+    assert_eq!(send.matches("TurnObserver::for_session(").count(), 1);
+    assert_eq!(send.matches("TurnObserver::default()").count(), 0);
+    assert!(send.contains(
+        "TurnObserver::for_session(\n            &chat_session_id_for_stream,\n        )"
+    ));
     assert_eq!(send.matches("factory_turn.observe(&event);").count(), 1);
     assert_eq!(send.matches("factory_turn.finish(").count(), 1);
     let stream = between(
@@ -1835,7 +1847,7 @@ fn the_send_loop_observes_every_event_and_reports_the_turn_end_once() {
         "let mut rx = turn_handle.event_rx;",
         "factory_turn.finish(",
     );
-    let declared = stream.find("TurnObserver::default()").unwrap();
+    let declared = stream.find("TurnObserver::for_session(").unwrap();
     let loop_at = stream
         .find("while let Some(event) = rx.recv().await")
         .unwrap();
@@ -1863,6 +1875,13 @@ fn the_send_loop_observes_every_event_and_reports_the_turn_end_once() {
 fn the_background_wake_turn_reports_its_end_after_clearing_the_wake_flags() {
     let rec = include_str!("../chat/send/detached_turns.rs");
     assert_eq!(rec.matches("factory_turn.observe(&event);").count(), 1);
+    // Bound to the turn's session (stall detection, T22).
+    assert_eq!(
+        rec.matches("TurnObserver::for_session(&chat_session_id)")
+            .count(),
+        1
+    );
+    assert_eq!(rec.matches("TurnObserver::default()").count(), 0);
     let record = &rec[rec.find("pub(super) async fn record(").unwrap()..];
     let observe = record.find("self.factory_turn.observe(&event);").unwrap();
     let is_done = record.find("let is_done = matches!(").unwrap();
@@ -1924,7 +1943,7 @@ fn remote_control_turns_report_their_end_to_the_factory() {
     // reported twice.
     let started = monitor.find("remote_turn_active = true;").unwrap();
     let made = monitor
-        .find("factory_turn = Some(TurnObserver::default());")
+        .find("factory_turn = Some(TurnObserver::for_session(&chat_session_id));")
         .unwrap();
     assert!(started < made);
     // Every event of the turn is observed before it is forwarded.
@@ -2968,6 +2987,7 @@ async fn one_failing_attention_sync_does_not_skip_the_others() {
                 busy: true,
                 needs_attention: true,
                 background: false,
+                steerable: false,
             },
         );
     }

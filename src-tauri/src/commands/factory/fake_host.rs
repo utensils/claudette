@@ -42,6 +42,10 @@ pub(crate) enum Call {
     Archive {
         session: String,
     },
+    Steer {
+        session: String,
+        prompt: String,
+    },
 }
 
 /// A step a test injects into a host operation (it runs before the
@@ -408,6 +412,25 @@ impl FactoryHost for FakeHost {
 
     fn emit_factory_updated(&self, factory_id: &str) {
         self.updated.lock().unwrap().push(factory_id.to_string());
+    }
+
+    async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String> {
+        let delay = *self.send_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        if !self
+            .live
+            .lock()
+            .unwrap()
+            .get(chat_session_id)
+            .is_some_and(|s| s.steerable)
+        {
+            return Err("No running Claude turn to steer".into());
+        }
+        self.calls.lock().unwrap().push(Call::Steer {
+            session: chat_session_id.into(),
+            prompt: prompt.into(),
+        });
+        Ok(())
     }
 
     async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck {

@@ -2754,7 +2754,9 @@ pub async fn send_chat_message(
         let mut stderr_lines: Vec<String> = Vec::new();
         let mut notified_via_result = false;
         let mut assistant_auth_failure_seen = false;
-        let mut factory_turn = crate::commands::factory::orchestrator::TurnObserver::default();
+        let mut factory_turn = crate::commands::factory::orchestrator::TurnObserver::for_session(
+            &chat_session_id_for_stream,
+        );
         while let Some(event) = rx.recv().await {
             if matches!(
                 event,

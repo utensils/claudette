@@ -143,6 +143,20 @@ pub enum FactoryError {
         task_id: String,
         why: super::task_restart::RestartRefusal,
     },
+    /// A nudge was refused: the run's session has no running turn that can
+    /// take a steered message (only a persistent Claude Code or Codex app-server session can).
+    RunNotSteerable {
+        run_id: String,
+        why: String,
+    },
+    /// A nudge was refused: the run is not silent (it produced output
+    /// within the silence threshold, waits on its own background task, or
+    /// its factory is not active).
+    RunNotSilent {
+        run_id: String,
+        silent_seconds: i64,
+        threshold_seconds: i64,
+    },
     /// The workspace leads a factory that is still active or paused, so it
     /// cannot be archived or deleted.
     LeadWorkspaceInUse {
@@ -192,6 +206,8 @@ impl FactoryError {
             Self::TaskRestartRefused { .. } => super::task_restart::TASK_RESTART_REFUSED,
             Self::NotAwaitingApproval { .. } => "not_awaiting_approval",
             Self::ApprovalRequired { .. } => super::approval::APPROVAL_REQUIRED,
+            Self::RunNotSteerable { .. } => "run_not_steerable",
+            Self::RunNotSilent { .. } => "run_not_silent",
         }
     }
 
@@ -224,6 +240,8 @@ impl FactoryError {
         "not_awaiting_approval",
         "approval_required",
         "task_restart_refused",
+        "run_not_steerable",
+        "run_not_silent",
     ];
 
     pub fn to_body(&self) -> FactoryErrorBody {
@@ -381,6 +399,18 @@ impl std::fmt::Display for FactoryError {
             Self::TaskRestartRefused { task_id, why } => {
                 write!(f, "task {task_id} was not started over: {why}")
             }
+            Self::RunNotSteerable { run_id, why } => {
+                write!(f, "run {run_id} cannot be nudged: {why}")
+            }
+            Self::RunNotSilent {
+                run_id,
+                silent_seconds,
+                threshold_seconds,
+            } => write!(
+                f,
+                "run {run_id} is not silent (no output for {silent_seconds}s; a nudge needs \
+                 {threshold_seconds}s, no background task running and an active factory)"
+            ),
         }
     }
 }
@@ -463,6 +493,8 @@ mod tests {
                 "not_awaiting_approval",
                 "approval_required",
                 "task_restart_refused",
+                "run_not_steerable",
+                "run_not_silent",
             ]
         );
         let mut codes = FactoryError::CODES.to_vec();

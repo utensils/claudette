@@ -377,6 +377,12 @@ pub enum RunAction {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// Steer a short check-in into a silent run's running turn: at most
+    /// once per silence, and only into a persistent Claude Code or Codex session.
+    Nudge {
+        /// Run id.
+        run: String,
+    },
     /// Print a run's validated report.
     Report {
         /// Factory id or unambiguous name.
@@ -779,6 +785,7 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
             RunAction::Report { factory, run } => {
                 Request::new("factory_run_report", json!({ "run_id": run })).of(factory)
             }
+            RunAction::Nudge { run } => Request::new("factory_run_nudge", json!({ "run_id": run })),
             RunAction::List { factory, task } => {
                 let mut params = json!({});
                 put(&mut params, "task_id", task);
