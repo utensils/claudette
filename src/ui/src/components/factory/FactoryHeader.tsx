@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore, type AppState } from "../../stores/useAppStore";
 import { FACTORY_VIEW_TABS, type FactoryViewTab } from "../../stores/slices/factorySlice";
@@ -45,6 +45,7 @@ interface FactoryHeaderProps {
  */
 export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
   const { t, i18n } = useTranslation("factory");
+  const { t: tStart } = useTranslation("factoryStart");
   const snapshot = useAppStore((s: AppState) => s.statusByFactory[factory.id]);
   const usage = useAppStore((s: AppState) => s.usageByFactory[factory.id]);
   const [pending, setPending] = useState(false);
@@ -54,7 +55,16 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
   const spend = snapshot?.spend;
   const agents = snapshot ? runningAgents(snapshot) : 0;
 
+  // A draft saved from the setup sheet: paused, never started. Only that
+  // state offers "Start"; the action is `resume_factory` either way.
+  const isDraft = status === "paused" && snapshot?.never_started === true;
+
+  // Set synchronously, so a double click cannot send a second resume before
+  // the disabled button has rendered.
+  const inFlight = useRef(false);
   const toggle = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
     setError(null);
     try {
@@ -63,6 +73,7 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
     } catch (err) {
       setError(factoryErrorMessage(err));
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   };
@@ -102,7 +113,7 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
         <div className={styles.headerActions}>
           {(status === "active" || status === "paused") && (
             <button type="button" className={styles.btn} onClick={toggle} disabled={pending}>
-              {status === "paused" ? t("header.resume") : t("header.pause")}
+              {isDraft ? tStart("header.start") : status === "paused" ? t("header.resume") : t("header.pause")}
             </button>
           )}
           <RecipeDrawerButton key={factory.id} factory={factory} />

@@ -24,8 +24,8 @@ import { METRIC_DETAIL_MODAL } from "../metrics/detail/types";
 import { LazyFactoryView, lazyView } from "../factory/lazyView";
 
 // Loaded only when someone opens it.
-const CreateFactoryModal = lazyView(() =>
-  import("./CreateFactoryModal").then((m) => m.CreateFactoryModal),
+const SetupFactorySheet = lazyView(() =>
+  import("./SetupFactorySheet").then((m) => m.SetupFactorySheet),
 );
 
 export function ModalRouter() {
@@ -76,8 +76,8 @@ export function ModalRouter() {
       return <MetricDetailModal />;
     case "createFactory":
       return (
-        <LazyFactoryView views={[CreateFactoryModal]}>
-          <CreateFactoryModal />
+        <LazyFactoryView views={[SetupFactorySheet]}>
+          <SetupFactorySheet />
         </LazyFactoryView>
       );
     default:
