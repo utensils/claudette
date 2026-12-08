@@ -128,7 +128,8 @@
       "blocked": "Blocked: {{reason}}",
       "approved": "Reviewers approved · waiting for your approval",
       "approved_merge": "Reviewers approved · merge after you approve",
-      "fixing": "Fixing your requested changes · {{agent}}"
+      "fixing": "Fixing your requested changes · {{agent}}",
+      "run_queued": "{{role}} · {{agent}} · queued"
     },
     "stall": {
       "no_run": {
@@ -161,7 +162,8 @@
       "resume": "Resume {{title}}",
       "open_session": "Open the session of {{title}}",
       "answer": "Answer the worker on {{title}}"
-    }
+    },
+    "reviewers_changes": "Reviewers asked for changes"
   },
   "verdict": {
     "approve": "Approved",
@@ -287,7 +289,44 @@
     "rows_aria": "Tasks over time",
     "empty": "No tasks yet.",
     "load_error": "The timeline could not be loaded: {{message}}",
-    "show_more": "Show more ({{shown}} of {{total}} shown)"
+    "show_more": "Show more ({{shown}} of {{total}} shown)",
+    "layout_aria": "Layout",
+    "layout": {
+      "worker": "By worker",
+      "task": "By task"
+    },
+    "worker_rows_aria": "Runs by worker slot",
+    "slot": "Slot {{n}}",
+    "lead_row": "Lead",
+    "you_row": "You",
+    "busy_slots": "Busy slots",
+    "busy_bucket_one": "{{count}} slot busy",
+    "busy_bucket_other": "{{count}} slots busy",
+    "legend_finished": "finished run",
+    "legend_running": "running",
+    "legend_stalled": "stalled",
+    "legend_waiting": "waiting on you",
+    "legend_next": "up next",
+    "bar_title": "{{task}} · {{suffix}}",
+    "bar_suffix": {
+      "review": "review",
+      "fix": "fix"
+    },
+    "state": {
+      "finished": "finished",
+      "running": "running",
+      "stalled": "stalled, no output",
+      "waiting": "waiting on you",
+      "queued": "queued"
+    },
+    "next_bar": "next: {{task}}",
+    "next_aria": "Up next (a sketch): {{task}}",
+    "you_bar": "{{label}} · {{duration}}",
+    "you_bar_aria": "{{label}}, waiting on you for {{duration}}",
+    "lead_bar_aria": "Lead run, {{duration}}",
+    "idle_tasks_one": "{{count}} task with no runs in this window",
+    "idle_tasks_other": "{{count}} tasks with no runs in this window",
+    "lanes_unavailable": "Live lane data is unavailable, so stall outlines and the up-next sketches are not shown."
   },
   "dashboard": {
     "tiles_aria": "Factory metrics",

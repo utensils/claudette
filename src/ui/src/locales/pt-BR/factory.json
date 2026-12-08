@@ -128,7 +128,8 @@
       "blocked": "Bloqueada: {{reason}}",
       "approved": "Revisores aprovaram · aguardando sua aprovação",
       "approved_merge": "Revisores aprovaram · mesclar após sua aprovação",
-      "fixing": "Corrigindo as mudanças que você pediu · {{agent}}"
+      "fixing": "Corrigindo as mudanças que você pediu · {{agent}}",
+      "run_queued": "{{role}} · {{agent}} · na fila"
     },
     "stall": {
       "no_run": {
@@ -161,7 +162,8 @@
       "resume": "Retomar {{title}}",
       "open_session": "Abrir a sessão de {{title}}",
       "answer": "Responder ao agente em {{title}}"
-    }
+    },
+    "reviewers_changes": "Os revisores pediram alterações"
   },
   "verdict": {
     "approve": "Aprovado",
@@ -287,7 +289,44 @@
     "rows_aria": "Tarefas ao longo do tempo",
     "empty": "Ainda não há tarefas.",
     "load_error": "Não foi possível carregar a linha do tempo: {{message}}",
-    "show_more": "Mostrar mais ({{shown}} de {{total}})"
+    "show_more": "Mostrar mais ({{shown}} de {{total}})",
+    "layout_aria": "Visualização",
+    "layout": {
+      "worker": "Por agente",
+      "task": "Por tarefa"
+    },
+    "worker_rows_aria": "Execuções por slot de agente",
+    "slot": "Slot {{n}}",
+    "lead_row": "Lead",
+    "you_row": "Você",
+    "busy_slots": "Slots ocupados",
+    "busy_bucket_one": "{{count}} slot ocupado",
+    "busy_bucket_other": "{{count}} slots ocupados",
+    "legend_finished": "execução concluída",
+    "legend_running": "em andamento",
+    "legend_stalled": "parada",
+    "legend_waiting": "aguardando você",
+    "legend_next": "próxima",
+    "bar_title": "{{task}} · {{suffix}}",
+    "bar_suffix": {
+      "review": "revisão",
+      "fix": "correção"
+    },
+    "state": {
+      "finished": "concluída",
+      "running": "em andamento",
+      "stalled": "parada, sem saída",
+      "waiting": "aguardando você",
+      "queued": "na fila"
+    },
+    "next_bar": "próxima: {{task}}",
+    "next_aria": "Próxima (esboço): {{task}}",
+    "you_bar": "{{label}} · {{duration}}",
+    "you_bar_aria": "{{label}}, aguardando você há {{duration}}",
+    "lead_bar_aria": "Execução do lead, {{duration}}",
+    "idle_tasks_one": "{{count}} tarefa sem execuções neste período",
+    "idle_tasks_other": "{{count}} tarefas sem execuções neste período",
+    "lanes_unavailable": "Os dados de pistas ao vivo estão indisponíveis, então os contornos de parada e os esboços de próxima não são exibidos."
   },
   "dashboard": {
     "tiles_aria": "Métricas da fábrica",

@@ -128,7 +128,8 @@
       "blocked": "Bloquée : {{reason}}",
       "approved": "Relecteurs d'accord · en attente de votre approbation",
       "approved_merge": "Relecteurs d'accord · fusion après votre approbation",
-      "fixing": "Corrections de vos demandes en cours · {{agent}}"
+      "fixing": "Corrections de vos demandes en cours · {{agent}}",
+      "run_queued": "{{role}} · {{agent}} · en attente"
     },
     "stall": {
       "no_run": {
@@ -161,7 +162,8 @@
       "resume": "Reprendre {{title}}",
       "open_session": "Ouvrir la session de {{title}}",
       "answer": "Répondre à l'agent sur {{title}}"
-    }
+    },
+    "reviewers_changes": "Les relecteurs demandent des modifications"
   },
   "verdict": {
     "approve": "Approuvé",
@@ -287,7 +289,44 @@
     "rows_aria": "Tâches dans le temps",
     "empty": "Aucune tâche pour l'instant.",
     "load_error": "Impossible de charger la chronologie : {{message}}",
-    "show_more": "Afficher plus ({{shown}} sur {{total}})"
+    "show_more": "Afficher plus ({{shown}} sur {{total}})",
+    "layout_aria": "Disposition",
+    "layout": {
+      "worker": "Par agent",
+      "task": "Par tâche"
+    },
+    "worker_rows_aria": "Exécutions par emplacement d'agent",
+    "slot": "Emplacement {{n}}",
+    "lead_row": "Lead",
+    "you_row": "Vous",
+    "busy_slots": "Emplacements occupés",
+    "busy_bucket_one": "{{count}} emplacement occupé",
+    "busy_bucket_other": "{{count}} emplacements occupés",
+    "legend_finished": "exécution terminée",
+    "legend_running": "en cours",
+    "legend_stalled": "à l'arrêt",
+    "legend_waiting": "attend votre réponse",
+    "legend_next": "à suivre",
+    "bar_title": "{{task}} · {{suffix}}",
+    "bar_suffix": {
+      "review": "relecture",
+      "fix": "correction"
+    },
+    "state": {
+      "finished": "terminée",
+      "running": "en cours",
+      "stalled": "à l'arrêt, aucune sortie",
+      "waiting": "attend votre réponse",
+      "queued": "en attente"
+    },
+    "next_bar": "suivante : {{task}}",
+    "next_aria": "À suivre (esquisse) : {{task}}",
+    "you_bar": "{{label}} · {{duration}}",
+    "you_bar_aria": "{{label}}, attend votre réponse depuis {{duration}}",
+    "lead_bar_aria": "Exécution du lead, {{duration}}",
+    "idle_tasks_one": "{{count}} tâche sans exécution sur cette période",
+    "idle_tasks_other": "{{count}} tâches sans exécution sur cette période",
+    "lanes_unavailable": "Les données de voies en direct sont indisponibles : les contours d'arrêt et les esquisses « à suivre » ne sont pas affichés."
   },
   "dashboard": {
     "tiles_aria": "Indicateurs de la fabrique",

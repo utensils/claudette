@@ -192,9 +192,10 @@
   text-overflow: ellipsis;
 }
 
+/* Neutral: red reads as failure, and an implement run is not one. */
 .segment_implement {
-  background: var(--category-a-bg);
-  border-color: var(--category-a-border);
+  background: var(--surface-overlay);
+  border-color: var(--divider);
 }
 
 .segment_review {
@@ -221,8 +222,9 @@
 
 /* Still running: the open right edge says "until now". */
 .segmentLive {
-  border-right-style: dotted;
+  border-right-style: solid;
   border-right-width: 3px;
+  border-right-color: var(--accent-primary);
 }
 
 .segmentQueued {
@@ -334,4 +336,28 @@
   .axis > span:first-child {
     display: none;
   }
+}
+
+/* Legend swatches for the by-worker layout. */
+.swatchFinished {
+  background: var(--surface-overlay);
+}
+
+.swatchRunning {
+  background: var(--surface-raised);
+  box-shadow: inset -3px 0 0 var(--accent-primary);
+}
+
+.swatchStalled {
+  background: var(--surface-raised);
+  outline: 1px solid var(--accent-warning);
+}
+
+.swatchWaiting {
+  background: color-mix(in srgb, var(--badge-ask) 16%, transparent);
+  outline: 1px solid var(--badge-ask);
+}
+
+.swatchNext {
+  outline: 1px dashed var(--text-faint);
 }

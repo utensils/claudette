@@ -1,0 +1,159 @@
+/* By worker: a bar's state is carried by its outline (amber stalled, pink
+   waiting on you), never only by fill. Fills are neutral; only the running
+   tip is the accent. */
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(120px, 220px) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.label {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  padding-top: var(--space-1);
+}
+
+.labelDim {
+  color: var(--text-dim);
+}
+
+.track {
+  position: relative;
+  min-width: 0;
+  background: var(--sidebar-bg);
+  border-radius: var(--radius-xs);
+}
+
+.bar {
+  position: absolute;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--surface-overlay);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.bar:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.barText {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 22px;
+}
+
+.bar_running,
+.bar_stalled,
+.bar_waiting {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+
+.bar_stalled {
+  border-color: var(--accent-warning);
+}
+
+.bar_waiting {
+  border-color: var(--badge-ask);
+}
+
+.barQueued {
+  opacity: 0.6;
+}
+
+.bar[aria-disabled="true"] {
+  cursor: default;
+}
+
+/* The running tip: the right edge says "until now". */
+.tip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--accent-primary);
+}
+
+.bar_lead {
+  background: var(--surface-overlay);
+  padding: 0;
+}
+
+.bar_you {
+  background: color-mix(in srgb, var(--badge-ask) 16%, transparent);
+  border-color: var(--badge-ask);
+  color: var(--badge-ask);
+}
+
+.bar_you .barText {
+  line-height: 16px;
+}
+
+.barDashed {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--badge-ask) 10%, transparent);
+}
+
+.next {
+  position: absolute;
+  padding: 0 var(--space-2);
+  border: 1px dashed var(--text-faint);
+  border-radius: var(--radius-sm);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.nowLine {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 0;
+  border-left: 2px solid var(--text-muted);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.strip {
+  display: flex;
+  align-items: flex-end;
+  height: 28px;
+}
+
+.bucket {
+  flex: 1;
+  margin: 0 1px;
+  min-height: 0;
+  background: var(--text-dim);
+  opacity: 0.7;
+}
+
+@media (max-width: 560px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+}

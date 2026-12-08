@@ -13,21 +13,39 @@ export function useBoardOverview(
   factoryId: string,
   snapshot: FactoryStatusSnapshot | undefined,
 ): FactoryOverview | null {
-  const [state, setState] = useState<{ factoryId: string; overview: FactoryOverview } | null>(null);
+  return useOverviewLoad(factoryId, snapshot).overview;
+}
+
+/**
+ * Same load, plus whether it failed with nothing to show: the call rejected,
+ * or an older app answered with no overview. Not set while still loading.
+ */
+export function useOverviewLoad(
+  factoryId: string,
+  snapshot: FactoryStatusSnapshot | undefined,
+): { overview: FactoryOverview | null; unavailable: boolean } {
+  const [state, setState] = useState<{
+    factoryId: string;
+    overview: FactoryOverview | null;
+    failed: boolean;
+  } | null>(null);
   useEffect(() => {
     if (!snapshot) return;
     let cancelled = false;
     void (async () => {
       try {
-        const overview = await getFactoryOverview(factoryId);
-        if (!cancelled) setState({ factoryId, overview });
+        const overview = (await getFactoryOverview(factoryId)) ?? null;
+        if (!cancelled) setState({ factoryId, overview, failed: overview === null });
       } catch {
-        // Cards degrade to the snapshot's facts.
+        // Cards degrade to the snapshot's facts; the previous overview stays.
+        if (!cancelled) setState((prev) => ({ factoryId, overview: prev?.factoryId === factoryId ? prev.overview : null, failed: true }));
       }
     })();
     return () => {
       cancelled = true;
     };
   }, [factoryId, snapshot]);
-  return state && state.factoryId === factoryId ? state.overview : null;
+  const mine = state && state.factoryId === factoryId ? state : null;
+  const overview = mine?.overview ?? null;
+  return { overview, unavailable: !!mine?.failed && overview === null };
 }

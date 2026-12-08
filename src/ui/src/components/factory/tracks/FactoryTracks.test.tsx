@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   getFactory: vi.fn(),
   listFactoryTasks: vi.fn(),
   listFactoryRuns: vi.fn(),
+  getFactoryOverview: vi.fn(),
+  getFactoryStatus: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -25,7 +27,7 @@ vi.mock("../../../services/tauri", async (importOriginal) => {
 
 import { useAppStore } from "../../../stores/useAppStore";
 import type { FactoryInsights, FactoryRun, FactoryTask } from "../../../types/factory";
-import { makeRun, makeTask, makeWorkspace } from "../testFixtures";
+import { makeOverview, makeRun, makeSnapshot, makeStall, makeTask, makeWorkspace } from "../testFixtures";
 import { FactoryTracks } from "./FactoryTracks";
 
 let root: Root;
@@ -44,7 +46,11 @@ function insights(over: Partial<FactoryInsights> = {}): FactoryInsights {
   };
 }
 
-async function render(tasks: FactoryTask[], runs: FactoryRun[], visible = true) {
+const radio = (label: string) =>
+  [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent === label)!;
+
+/** Renders the tab; the older tests exercise the by-task layout, so it is selected unless asked otherwise. */
+async function render(tasks: FactoryTask[], runs: FactoryRun[], visible = true, layout: "task" | "worker" = "task") {
   useAppStore.setState({
     tasksByFactory: { f1: tasks },
     runsByFactory: { f1: runs },
@@ -55,6 +61,7 @@ async function render(tasks: FactoryTask[], runs: FactoryRun[], visible = true) 
   await act(async () => {
     await Promise.resolve();
   });
+  if (layout === "task" && visible) await act(async () => radio("tracks.layout.task").click());
 }
 
 const segment = (id: string) => container.querySelector<HTMLButtonElement>(`[data-run-id="${id}"]`)!;
@@ -67,7 +74,11 @@ describe("FactoryTracks", () => {
     vi.setSystemTime(NOW);
     for (const fn of Object.values(mocks)) fn.mockReset();
     mocks.getFactoryInsights.mockResolvedValue(insights());
+    mocks.getFactoryOverview.mockResolvedValue(makeOverview());
+    mocks.getFactoryStatus.mockResolvedValue(makeSnapshot());
     useAppStore.setState({
+      statusByFactory: { f1: makeSnapshot() },
+      factoryViewTab: {},
       selectedWorkspaceId: null,
       workspaces: [makeWorkspace("ws-live")],
       insightsByFactory: {},
@@ -98,7 +109,9 @@ describe("FactoryTracks", () => {
     );
     expect(mocks.getFactoryInsights).toHaveBeenCalledWith("f1");
     const rows = [...container.querySelectorAll("li[data-task-id]")].map((li) => li.getAttribute("data-task-id"));
-    expect(rows).toEqual(["t1", "t2"]);
+    // A task with no runs in the window is no longer a row of its own (U3): it is counted in one line.
+    expect(rows).toEqual(["t1"]);
+    expect(container.querySelector('[data-testid="idle-tasks"]')?.textContent).toBe('tracks.idle_tasks{"count":1}');
     expect(segment("r1").textContent).toContain("tracks.role_short.implement");
     expect(segment("r2").textContent).toContain('tracks.fix_round{"count":1}');
     // Spend is in the accessible description, marked estimated.
@@ -163,7 +176,10 @@ describe("FactoryTracks", () => {
 
   it("caps the rows at fifty and shows more on request", async () => {
     const tasks = Array.from({ length: 120 }, (_, i) => makeTask(`t${i}`, "f1", { sort_order: i }));
-    await render(tasks, []);
+    await render(
+      tasks,
+      tasks.map((x) => makeRun(`r-${x.id}`, x.id, { started_at: iso(30), finished_at: iso(20) })),
+    );
     expect(container.querySelectorAll("li[data-task-id]")).toHaveLength(50);
     const more = [...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("tracks.show_more"))!;
     await act(async () => more.click());
@@ -185,5 +201,158 @@ describe("FactoryTracks", () => {
   it("does not load or tick while hidden behind another tab", async () => {
     await render([makeTask("t1")], [], false);
     expect(mocks.getFactoryInsights).not.toHaveBeenCalled();
+  });
+
+  describe("by worker", () => {
+    const bar = (id: string) => container.querySelector<HTMLButtonElement>(`[data-run-id="${id}"]`)!;
+    const slotOf = (id: string) => bar(id)?.closest("li")?.getAttribute("data-slot");
+
+    it("is the default, and the control switches to the by-task rows and back", async () => {
+      await render([makeTask("t1")], [makeRun("r1", "t1", { started_at: iso(30), finished_at: iso(20) })], true, "worker");
+      expect(radio("tracks.layout.worker").getAttribute("aria-checked")).toBe("true");
+      expect(container.querySelector("li[data-slot]")).not.toBeNull();
+      expect(container.querySelector("li[data-task-id]")).toBeNull();
+      await act(async () => radio("tracks.layout.task").click());
+      expect(container.querySelector("li[data-task-id]")).not.toBeNull();
+      expect(container.querySelector("li[data-slot]")).toBeNull();
+      await act(async () => radio("tracks.layout.worker").click());
+      expect(container.querySelector("li[data-slot]")).not.toBeNull();
+    });
+
+    it("draws a row per worker slot from max_workers, then the lead and you, and the busy strip", async () => {
+      mocks.getFactoryOverview.mockResolvedValue(makeOverview({ max_workers: 4 }));
+      await render([], [makeRun("l", null, { role_kind: "lead", started_at: iso(30), finished_at: iso(25) })], true, "worker");
+      // No tasks: the tab says so instead of drawing capacity.
+      expect(container.textContent).toContain("tracks.empty");
+      await render([makeTask("t1")], [makeRun("l", null, { role_kind: "lead", started_at: iso(30), finished_at: iso(25) })], true, "worker");
+      expect([...container.querySelectorAll("li[data-slot]")]).toHaveLength(4);
+      expect(container.querySelector('li[data-lane="lead"] [data-run-id="l"]')).not.toBeNull();
+      expect(container.querySelector('li[data-lane="you"]')).not.toBeNull();
+      expect(container.querySelector('li[data-lane="busy"]')).not.toBeNull();
+    });
+
+    it("names the legend entries of this layout", async () => {
+      await render([makeTask("t1")], [], true, "worker");
+      const legend = container.querySelector("ul[aria-label='tracks.legend_aria']")!.textContent!;
+      for (const key of ["finished", "running", "stalled", "waiting", "next"]) {
+        expect(legend).toContain(`tracks.legend_${key}`);
+      }
+    });
+
+    it("labels a bar with task, role, agent, duration and state, and marks review and fix runs", async () => {
+      await render(
+        [makeTask("t1", "f1", { title: "Alpha" })],
+        [
+          makeRun("fin", "t1", { started_at: iso(90), finished_at: iso(60) }),
+          makeRun("rev", "t1", { role_kind: "review", started_at: iso(55), finished_at: iso(50) }),
+        ],
+        true,
+        "worker",
+      );
+      const label = bar("fin").getAttribute("aria-label")!;
+      expect(label).toContain("Alpha");
+      expect(label).toContain("role_kind.implement");
+      expect(label).toContain("duration.m");
+      expect(label).toContain("tracks.state.finished");
+      expect(bar("rev").textContent).toBe('tracks.bar_title{"task":"Alpha","suffix":"tracks.bar_suffix.review"}');
+    });
+
+    it("carries stalled and waiting-on-you in the bar's state, and a live run's tip", async () => {
+      mocks.getFactoryOverview.mockResolvedValue(
+        makeOverview({
+          lanes: [{ slot: 1, run: { run_id: "slow", stall: makeStall("run_silent") } }] as never,
+        }),
+      );
+      await render(
+        [makeTask("t1"), makeTask("t2")],
+        [
+          makeRun("slow", "t1", { status: "running", started_at: iso(40), finished_at: null }),
+          makeRun("ask", "t2", { status: "needs_attention", started_at: iso(35), finished_at: null }),
+        ],
+        true,
+        "worker",
+      );
+      expect(bar("slow").dataset.state).toBe("stalled");
+      expect(bar("slow").getAttribute("aria-label")).toContain("tracks.state.stalled");
+      expect(bar("ask").dataset.state).toBe("waiting");
+      expect(slotOf("slow")).toBe("1");
+      expect(slotOf("ask")).toBe("2");
+    });
+
+    it("sketches the ready tasks after now, as up next", async () => {
+      mocks.getFactoryOverview.mockResolvedValue(
+        makeOverview({
+          max_workers: 2,
+          up_next: [{ task_id: "n1", title: "Rate-limit", waits_on: { kind: "ready", position: 1 } }] as never,
+        }),
+      );
+      await render([makeTask("t1")], [makeRun("a", "t1", { status: "running", started_at: iso(10), finished_at: null })], true, "worker");
+      const next = container.querySelector('[data-up-next="n1"]')!;
+      expect(next.textContent).toBe('tracks.next_bar{"task":"Rate-limit"}');
+      expect(next.closest("li")?.getAttribute("data-slot")).toBe("2");
+    });
+
+    it("opens a run's session on click, and a You bar opens the Overview tab", async () => {
+      mocks.getFactoryOverview.mockResolvedValue(
+        makeOverview({
+          needs_you: [{ kind: "approval", event_id: 7, task_id: "t1", summary: "Approve Alpha", since: iso(130) }] as never,
+        }),
+      );
+      mocks.getFactoryInsights.mockResolvedValue(
+        insights({
+          timeline: [
+            {
+              id: 7,
+              kind: "owner_action",
+              task_id: "t1",
+              run_id: null,
+              created_at: iso(130),
+              from: null,
+              to: null,
+              action_id: null,
+              summary: "Approve Alpha",
+            },
+          ],
+        }),
+      );
+      useAppStore.setState({ factoryViewTab: { f1: "tracks" } });
+      await render(
+        [makeTask("t1")],
+        [makeRun("live", "t1", { started_at: iso(50), workspace_id: "ws-live", chat_session_id: "s-live" })],
+        true,
+        "worker",
+      );
+      await act(async () => bar("live").click());
+      expect(useAppStore.getState().selectedWorkspaceId).toBe("ws-live");
+      const you = container.querySelector<HTMLButtonElement>("[data-you]")!;
+      expect(you.getAttribute("aria-label")).toContain("Approve Alpha");
+      await act(async () => you.click());
+      expect(useAppStore.getState().factoryViewTab.f1).toBe("overview");
+    });
+
+    it.each([
+      ["a rejected call", () => mocks.getFactoryOverview.mockRejectedValue({ code: "db", message: "no" })],
+      ["an older app's null", () => mocks.getFactoryOverview.mockResolvedValue(null)],
+    ])("%s: says live lane data is unavailable and still draws the runs", async (_name, arrange) => {
+      arrange();
+      await render([makeTask("t1")], [makeRun("r1", "t1", { started_at: iso(30), finished_at: iso(20) })], true, "worker");
+      expect(container.querySelector('[data-testid="lanes-unavailable"]')?.textContent).toBe("tracks.lanes_unavailable");
+      expect(container.querySelector('[data-run-id="r1"]')).not.toBeNull();
+      expect(container.querySelector("[data-up-next]")).toBeNull();
+    });
+
+    it("says nothing while the overview is fine, and sizes a bar longer than the window exactly", async () => {
+      await render(
+        [makeTask("t1")],
+        [makeRun("long", "t1", { status: "running", started_at: iso(300), finished_at: null })],
+        true,
+        "worker",
+      );
+      expect(container.querySelector('[data-testid="lanes-unavailable"]')).toBeNull();
+      await act(async () => zoom("tracks.zoom.1h").click());
+      const style = container.querySelector<HTMLElement>('[data-run-id="long"]')!.style;
+      expect(style.left).toBe("0%");
+      expect(parseFloat(style.width)).toBeCloseTo(100 / 1.15, 4);
+    });
   });
 });

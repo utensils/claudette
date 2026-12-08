@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { AgentStatus, Icon } from "../ui";
 import { openUrl } from "../../services/tauri";
-import type { RunSummary, TaskStage, TaskSummary } from "../../types/factory";
+import type { FactoryStatus, RunSummary, TaskStage, TaskSummary } from "../../types/factory";
 import { ApprovalControls } from "./ApprovalControls";
 import { CardException } from "./board/CardExceptions";
 import {
@@ -54,6 +54,8 @@ export interface TaskCardProps {
   onSelectRun: (run: RunSummary) => void;
   /** Needed for Approve / Request changes and the stall actions. */
   factoryId?: string;
+  /** A paused factory never shows a running glyph, whatever the snapshot lists. */
+  factoryStatus?: FactoryStatus;
 }
 
 function lineText(
@@ -65,6 +67,13 @@ function lineText(
   const agent = (run: RunSummary) => agentModel(run, backends, t("card.default_agent"));
   switch (line.kind) {
     case "run":
+      // Queued says so in words, not only in the glyph's label.
+      if (line.run.status === "queued") {
+        return t("card.line.run_queued", {
+          role: t(`role_kind.${line.run.role_kind}`),
+          agent: agent(line.run),
+        });
+      }
       return t("card.line.run", {
         role: t(`role_kind.${line.run.role_kind}`),
         agent: agent(line.run),
@@ -127,6 +136,7 @@ export function TaskCard({
   onOpen,
   onSelectRun,
   factoryId,
+  factoryStatus,
 }: TaskCardProps) {
   const { t, i18n } = useTranslation("factory");
   const age = updatedAt ? formatAge(updatedAt, now, i18n.language) : null;
@@ -141,7 +151,7 @@ export function TaskCard({
     }
   };
 
-  const glyph = cardGlyph(task, stage, runs);
+  const glyph = cardGlyph(task, stage, runs, factoryStatus);
   const line = cardLine(task, stage, runs, data);
   const exception = exceptionLine(task, stage, data, lookupTitle, runs);
   const lead = runs[0];
@@ -151,7 +161,7 @@ export function TaskCard({
       : line?.kind === "review"
         ? runs.find((r) => r.role_kind === "review" && r.workspace_id)
         : undefined;
-  const otherRuns = runs.filter((r) => r.workspace_id && r.id !== lineRun?.id);
+  const otherRuns = runs.filter((r) => r.id !== lineRun?.id);
   const openRunLabel = (run: RunSummary) => t("card.open_run", { role: t(`role_kind.${run.role_kind}`) });
   const acceptance = data.acceptance && data.acceptance.total > 0 ? data.acceptance : null;
 
@@ -181,7 +191,7 @@ export function TaskCard({
       <div className={styles.titleRow}>
         <AgentStatus
           state={glyph}
-          label={lead && glyph !== "stopped" ? t(`run_chip.${lead.status}`) : undefined}
+          label={lead && glyph !== "stopped" && glyph !== "sleeping" ? t(`run_chip.${lead.status}`) : undefined}
         />
         <button
           type="button"
@@ -233,17 +243,24 @@ export function TaskCard({
 
       {otherRuns.length > 0 && (
         <div className={styles.runLinks}>
-          {otherRuns.map((run) => (
-            <button
-              key={run.id}
-              type="button"
-              className={styles.linkAction}
-              onClick={() => onSelectRun(run)}
-              title={openRunLabel(run)}
-            >
-              {t(`role_kind.${run.role_kind}`)} · {agentModel(run, backends, t("card.default_agent"))}
-            </button>
-          ))}
+          {otherRuns.map((run) =>
+            run.workspace_id ? (
+              <button
+                key={run.id}
+                type="button"
+                className={styles.linkAction}
+                onClick={() => onSelectRun(run)}
+                title={openRunLabel(run)}
+              >
+                {t(`role_kind.${run.role_kind}`)} · {agentModel(run, backends, t("card.default_agent"))}
+              </button>
+            ) : (
+              // No workspace yet (queued): nothing to open, so plain text.
+              <span key={run.id}>
+                {t(`role_kind.${run.role_kind}`)} · {agentModel(run, backends, t("card.default_agent"))}
+              </span>
+            ),
+          )}
         </div>
       )}
 

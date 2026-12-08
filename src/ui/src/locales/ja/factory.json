@@ -128,7 +128,8 @@
       "blocked": "ブロック中: {{reason}}",
       "approved": "レビュアーは承認済み · あなたの承認待ち",
       "approved_merge": "レビュアーは承認済み · あなたの承認後にマージ",
-      "fixing": "ご依頼の変更を修正中 · {{agent}}"
+      "fixing": "ご依頼の変更を修正中 · {{agent}}",
+      "run_queued": "{{role}} · {{agent}} · 待機中"
     },
     "stall": {
       "no_run": {
@@ -161,7 +162,8 @@
       "resume": "{{title}} を再開",
       "open_session": "{{title}} のセッションを開く",
       "answer": "{{title}} のワーカーに回答"
-    }
+    },
+    "reviewers_changes": "レビュアーが変更を求めています"
   },
   "verdict": {
     "approve": "承認",
@@ -287,7 +289,44 @@
     "rows_aria": "タスクの時系列",
     "empty": "まだタスクはありません。",
     "load_error": "タイムラインを読み込めませんでした: {{message}}",
-    "show_more": "さらに表示（{{total}} 件中 {{shown}} 件）"
+    "show_more": "さらに表示（{{total}} 件中 {{shown}} 件）",
+    "layout_aria": "表示",
+    "layout": {
+      "worker": "ワーカー別",
+      "task": "タスク別"
+    },
+    "worker_rows_aria": "ワーカースロット別の実行",
+    "slot": "スロット {{n}}",
+    "lead_row": "リード",
+    "you_row": "あなた",
+    "busy_slots": "使用中のスロット",
+    "busy_bucket_one": "{{count}} スロット使用中",
+    "busy_bucket_other": "{{count}} スロット使用中",
+    "legend_finished": "完了した実行",
+    "legend_running": "実行中",
+    "legend_stalled": "停止",
+    "legend_waiting": "あなたの対応待ち",
+    "legend_next": "次の予定",
+    "bar_title": "{{task}} · {{suffix}}",
+    "bar_suffix": {
+      "review": "レビュー",
+      "fix": "修正"
+    },
+    "state": {
+      "finished": "完了",
+      "running": "実行中",
+      "stalled": "停止、出力なし",
+      "waiting": "あなたの対応待ち",
+      "queued": "待機中"
+    },
+    "next_bar": "次: {{task}}",
+    "next_aria": "次の予定(目安): {{task}}",
+    "you_bar": "{{label}} · {{duration}}",
+    "you_bar_aria": "{{label}}、{{duration}} 対応待ち",
+    "lead_bar_aria": "リードの実行、{{duration}}",
+    "idle_tasks_one": "この期間に実行のないタスク: {{count}} 件",
+    "idle_tasks_other": "この期間に実行のないタスク: {{count}} 件",
+    "lanes_unavailable": "ライブのレーンデータを取得できないため、停止の枠線と「次の予定」の目安は表示されません。"
   },
   "dashboard": {
     "tiles_aria": "ファクトリーの指標",
