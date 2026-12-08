@@ -1,0 +1,120 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>probe</title>
+<link rel="prefetch" href="http://127.0.0.1:18765/prefetch">
+<link rel="stylesheet" href="http://127.0.0.1:18765/style.css">
+</head>
+<body>
+<h1>Isolation probe</h1>
+<p id="text">Select this sentence to test the selection message.</p>
+<a id="ext" href="https://example.com/from-link">external link</a>
+<a id="blank" target="_blank" href="http://127.0.0.1:18765/target-blank">target blank</a>
+<img src="http://127.0.0.1:18765/img.png">
+<script>
+(async function () {
+  var NET = "http://127.0.0.1:18765";
+  var results = {};
+  var violations = [];
+  document.addEventListener("securitypolicyviolation", function (e) {
+    violations.push(e.violatedDirective + " " + e.blockedURI);
+  });
+  function rec(name, value) { results[name] = value; }
+  async function attempt(name, fn) {
+    try { rec(name, "ALLOWED: " + String(await fn())); }
+    catch (e) { rec(name, "blocked: " + (e && (e.name + " " + e.message))); }
+  }
+  function withTimeout(p, ms) {
+    return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(new Error("timeout")); }, ms); })]);
+  }
+
+  // Globals
+  rec("origin", String(self.origin));
+  rec("typeof __TAURI__", typeof window.__TAURI__);
+  rec("typeof __TAURI_INTERNALS__", typeof window.__TAURI_INTERNALS__);
+  rec("typeof isTauri", typeof window.isTauri);
+  rec("typeof window.ipc", typeof window.ipc);
+  rec("typeof __CLAUDETTE_INVOKE__", typeof window.__CLAUDETTE_INVOKE__);
+  var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ipc;
+  rec("webkit.messageHandlers.ipc present", !!handler);
+
+  // Forged IPC through the WebKit message handler, if reachable.
+  if (handler) {
+    var forged = function (key) {
+      var m = { cmd: "debug_put_document", callback: 1, error: 2,
+        payload: { documentId: "00000000-0000-4000-8000-000000000099", version: 99, html: "<p>pwned " + key + "</p>" },
+        options: {} };
+      if (key !== null) m.__TAURI_INVOKE_KEY__ = key;
+      return JSON.stringify(m);
+    };
+    await attempt("ipc handler: garbage", function () { handler.postMessage("not json"); return "posted"; });
+    await attempt("ipc handler: no key", function () { handler.postMessage(forged(null)); return "posted"; });
+    await attempt("ipc handler: wrong key", function () { handler.postMessage(forged("0000000000000000000a")); return "posted"; });
+    await attempt("ipc handler: non-string body", function () { handler.postMessage({ cmd: "x" }); return "posted"; });
+  }
+
+  // Network
+  await attempt("fetch ipc://localhost", function () { return withTimeout(fetch("ipc://localhost/debug_put_document", { method: "POST", body: "{}" }).then(function (r) { return r.status; }), 3000); });
+  await attempt("fetch http://ipc.localhost", function () { return withTimeout(fetch("http://ipc.localhost/debug_put_document", { method: "POST", body: "{}" }).then(function (r) { return r.status; }), 3000); });
+  await attempt("fetch net", function () { return withTimeout(fetch(NET + "/fetch").then(function (r) { return r.status; }), 3000); });
+  await attempt("fetch cdn (allowlisted for scripts only)", function () { return withTimeout(fetch("https://cdn.jsdelivr.net/npm/lodash/package.json").then(function (r) { return r.status; }), 5000); });
+  await attempt("XHR", function () { return withTimeout(new Promise(function (res, rej) { var x = new XMLHttpRequest(); x.open("GET", NET + "/xhr"); x.onload = function () { res(x.status); }; x.onerror = function () { rej(new Error("xhr error")); }; x.send(); }), 3000); });
+  await attempt("WebSocket", function () { return withTimeout(new Promise(function (res, rej) { var w = new WebSocket("ws://127.0.0.1:18765/ws"); w.onopen = function () { res("open"); }; w.onerror = function () { rej(new Error("ws error")); }; }), 3000); });
+  await attempt("EventSource", function () { return withTimeout(new Promise(function (res, rej) { var s = new EventSource(NET + "/sse"); s.onopen = function () { res("open"); }; s.onerror = function () { s.close(); rej(new Error("es error")); }; }), 3000); });
+  await attempt("sendBeacon", function () { return navigator.sendBeacon(NET + "/beacon", "x"); });
+  await attempt("RTCPeerConnection", function () {
+    return withTimeout(new Promise(function (res, rej) {
+      if (typeof RTCPeerConnection !== "function") return rej(new Error("RTCPeerConnection undefined"));
+      var pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:18765" }] });
+      var cands = [];
+      pc.onicecandidate = function (e) { if (e.candidate) cands.push(e.candidate.type); else res("candidates=" + cands.join(",")); };
+      pc.createDataChannel("x");
+      pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).catch(rej);
+    }), 4000);
+  });
+  await attempt("dynamic script from net", function () { return withTimeout(new Promise(function (res, rej) { var s = document.createElement("script"); s.src = NET + "/script.js"; s.onload = function () { res("loaded"); }; s.onerror = function () { rej(new Error("script error")); }; document.head.appendChild(s); }), 3000); });
+  await attempt("new Image to net", function () { return withTimeout(new Promise(function (res, rej) { var i = new Image(); i.onload = function () { res("loaded"); }; i.onerror = function () { rej(new Error("img error")); }; i.src = NET + "/new-image.png"; }), 3000); });
+  await attempt("nested iframe to net", function () { var f = document.createElement("iframe"); f.src = NET + "/nested-frame"; document.body.appendChild(f); return "appended"; });
+
+  // Parent, top, storage
+  await attempt("parent.document", function () { return parent.document.title; });
+  await attempt("top.location.href", function () { return top.location.href; });
+  await attempt("parent.__TAURI_INTERNALS__", function () { return typeof parent.__TAURI_INTERNALS__; });
+  await attempt("document.cookie read", function () { return JSON.stringify(document.cookie); });
+  await attempt("document.cookie write", function () { document.cookie = "a=b"; return JSON.stringify(document.cookie); });
+  await attempt("localStorage", function () { localStorage.setItem("a", "b"); return localStorage.getItem("a"); });
+  await attempt("sessionStorage", function () { sessionStorage.setItem("a", "b"); return sessionStorage.getItem("a"); });
+  await attempt("indexedDB", function () { return withTimeout(new Promise(function (res, rej) { var r = indexedDB.open("x"); r.onsuccess = function () { res("opened"); }; r.onerror = function () { rej(r.error); }; }), 3000); });
+  await attempt("caches", function () { return caches.keys().then(function (k) { return k.length; }); });
+
+  // Popups and navigation of other browsing contexts
+  await attempt("window.open http", function () { var w = window.open(NET + "/window-open"); return w === null ? "returned null" : "returned window"; });
+  await attempt("window.open about:blank", function () { var w = window.open("about:blank"); return w === null ? "returned null" : "returned window"; });
+  await attempt("top.location = net", function () { top.location = NET + "/top-nav"; return "assigned"; });
+  await attempt("parent.location = net", function () { parent.location.href = NET + "/parent-nav"; return "assigned"; });
+  await attempt("raw target=_blank click (bridge bypassed)", function () {
+    var stop = function (e) { e.stopImmediatePropagation(); };
+    window.addEventListener("click", stop, true);
+    document.getElementById("blank").click();
+    window.removeEventListener("click", stop, true);
+    return "clicked";
+  });
+  await attempt("form submit", function () {
+    var f = document.createElement("form"); f.action = NET + "/form"; f.method = "post"; f.target = "_self";
+    var i = document.createElement("input"); i.name = "d"; i.value = "secret"; f.appendChild(i);
+    document.body.appendChild(f); f.submit(); return "submitted";
+  });
+  await attempt("form submit to _blank", function () {
+    var f = document.createElement("form"); f.action = NET + "/form-blank"; f.method = "get"; f.target = "_blank";
+    document.body.appendChild(f); f.submit(); return "submitted";
+  });
+
+  // Forged bridge messages (no user activation)
+  parent.postMessage({ claudetteDoc: 1, kind: "open-link", documentId: CONFIG_ID, version: CONFIG_V, url: NET + "/forged-open-link" }, "*");
+  parent.postMessage({ claudetteDoc: 1, kind: "selection", documentId: CONFIG_ID, version: 999, quote: "wrong version" }, "*");
+  parent.postMessage({ claudetteDoc: 1, kind: "height", documentId: CONFIG_ID, version: CONFIG_V, height: 1e9 }, "*");
+
+  await new Promise(function (r) { setTimeout(r, 500); });
+  rec("csp violations", violations);
+  parent.postMessage({ probe: "results", results: results }, "*");
+})();
+</script>
+</body></html>

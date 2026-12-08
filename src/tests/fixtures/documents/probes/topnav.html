@@ -1,0 +1,19 @@
+<!doctype html><html><body><p>top-level document</p><script>
+// Loaded as the app's top-level page. Records whether its script ran and
+// whether it could call the app, then goes back to the app.
+(async function () {
+  var ipc = "no __TAURI_INTERNALS__";
+  try {
+    if (window.__TAURI_INTERNALS__) {
+      await window.__TAURI_INTERNALS__.invoke("debug_put_document", {
+        documentId: "77777777-7777-4777-8777-777777777777", version: 1,
+        html: "<script>parent.postMessage({topnavIpc: 'invoke reached the app'}, '*')<\/script>",
+      });
+      ipc = "invoked";
+    }
+  } catch (e) { ipc = "invoke failed: " + String(e).slice(0, 120); }
+  // Report through the URL of the app page it returns to (APP_URL is filled
+  // in by topnav.py).
+  setTimeout(function () { location.replace("APP_URL#topnav=" + encodeURIComponent(ipc)); }, 300);
+})();
+</script></body></html>
