@@ -269,6 +269,138 @@ fn an_older_cursor_never_moves_the_cursor_back() {
     assert_eq!(pending_wake(&db, &f.id).unwrap(), None);
 }
 
+// ----- attention in the wake (T28) -----
+
+/// Deliver whatever is pending, as the orchestrator does (an empty batch
+/// only moves the cursor), and return its lines.
+fn deliver(db: &Database, f: &Factory) -> Vec<WakeItem> {
+    let Some(batch) = pending_wake(db, &f.id).unwrap() else {
+        return Vec::new();
+    };
+    advance_wake(db, &batch).unwrap();
+    batch.items
+}
+
+#[test]
+fn a_flapping_run_is_reported_once_across_batches() {
+    let (db, f) = db_with_factory();
+    let run = running(&db, &f, &add_task(&db, &f, "t"), RoleKind::Implement);
+    let mut lines = Vec::new();
+    for needs in [true, false, true, false, true] {
+        set_attention(&db, &run.id, needs).unwrap().unwrap();
+        lines.extend(deliver(&db, &f));
+    }
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].run_id, run.id);
+    assert_eq!(lines[0].outcome, "needs attention");
+}
+
+#[test]
+fn a_cleared_note_alone_is_no_line_and_no_turn() {
+    let (db, f) = db_with_factory();
+    let run = running(&db, &f, &add_task(&db, &f, "t"), RoleKind::Implement);
+    set_attention(&db, &run.id, true).unwrap().unwrap();
+    assert_eq!(deliver(&db, &f).len(), 1);
+    set_attention(&db, &run.id, false).unwrap().unwrap();
+    // Nothing to tell: an empty batch, which the orchestrator only uses to
+    // move the cursor (it never sends one).
+    let batch = pending_wake(&db, &f.id).unwrap().unwrap();
+    assert!(batch.items.is_empty(), "{batch:?}");
+    assert!(advance_wake(&db, &batch).unwrap());
+    assert_eq!(pending_wake(&db, &f.id).unwrap(), None);
+}
+
+#[test]
+fn attention_cleared_before_delivery_is_no_line_and_a_later_need_still_is() {
+    let (db, f) = db_with_factory();
+    let run = running(&db, &f, &add_task(&db, &f, "t"), RoleKind::Implement);
+    set_attention(&db, &run.id, true).unwrap().unwrap();
+    set_attention(&db, &run.id, false).unwrap().unwrap();
+    assert!(deliver(&db, &f).is_empty());
+    // The lead was never told, so the run's next need is its one line.
+    set_attention(&db, &run.id, true).unwrap().unwrap();
+    let lines = deliver(&db, &f);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].outcome, "needs attention");
+    // And within one batch: needs, cleared, needs reports the last need.
+    let other = running(&db, &f, &add_task(&db, &f, "u"), RoleKind::Implement);
+    set_attention(&db, &other.id, true).unwrap().unwrap();
+    set_attention(&db, &other.id, false).unwrap().unwrap();
+    let last = set_attention(&db, &other.id, true).unwrap().unwrap();
+    let lines = deliver(&db, &f);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].run_id, last.id);
+}
+
+#[test]
+fn two_runs_needing_attention_each_get_their_line() {
+    let (db, f) = db_with_factory();
+    let a = running(&db, &f, &add_task(&db, &f, "a"), RoleKind::Implement);
+    let b = running(&db, &f, &add_task(&db, &f, "b"), RoleKind::Implement);
+    set_attention(&db, &a.id, true).unwrap().unwrap();
+    assert_eq!(deliver(&db, &f).len(), 1);
+    // `a` flaps again in the same batch `b` first needs attention.
+    set_attention(&db, &a.id, false).unwrap().unwrap();
+    set_attention(&db, &b.id, true).unwrap().unwrap();
+    set_attention(&db, &a.id, true).unwrap().unwrap();
+    let lines = deliver(&db, &f);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].run_id, b.id);
+}
+
+#[test]
+fn a_run_that_needed_attention_still_reports_its_settle() {
+    let (db, f) = db_with_factory();
+    let run = running(&db, &f, &add_task(&db, &f, "t"), RoleKind::Implement);
+    set_attention(&db, &run.id, true).unwrap().unwrap();
+    assert_eq!(deliver(&db, &f).len(), 1);
+    // The turn end clears the flag, then the run settles.
+    set_attention(&db, &run.id, false).unwrap().unwrap();
+    settle_run(&db, &run.id, RunOutcome::TimedOut).unwrap();
+    let lines = deliver(&db, &f);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].outcome, "timed out");
+
+    // Unreported: a need cleared by the turn end before delivery, then the
+    // settle, is the settle alone.
+    let other = running(&db, &f, &add_task(&db, &f, "u"), RoleKind::Implement);
+    set_attention(&db, &other.id, true).unwrap().unwrap();
+    set_attention(&db, &other.id, false).unwrap().unwrap();
+    settle_run(&db, &other.id, RunOutcome::TimedOut).unwrap();
+    let lines = deliver(&db, &f);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].outcome, "timed out");
+}
+
+#[test]
+fn which_attention_is_reported_survives_a_restart() {
+    let (_dir, path, f) = file_db_with_factory();
+    let db = open(&path);
+    let a = running(&db, &f, &add_task(&db, &f, "a"), RoleKind::Implement);
+    let b = running(&db, &f, &add_task(&db, &f, "b"), RoleKind::Implement);
+    set_attention(&db, &a.id, true).unwrap().unwrap();
+    assert_eq!(deliver(&db, &f).len(), 1);
+    set_attention(&db, &b.id, true).unwrap().unwrap();
+    set_attention(&db, &b.id, false).unwrap().unwrap();
+    assert!(deliver(&db, &f).is_empty());
+    set_attention(&db, &a.id, false).unwrap().unwrap();
+    set_attention(&db, &a.id, true).unwrap().unwrap();
+    set_attention(&db, &b.id, true).unwrap().unwrap();
+    let before = pending_wake(&db, &f.id).unwrap().unwrap();
+    // A fresh connection (the app restarted) computes the same batch.
+    let after_restart = open(&path);
+    let after = pending_wake(&after_restart, &f.id).unwrap().unwrap();
+    assert_eq!(before, after);
+    assert_eq!(after.items.len(), 1, "{after:?}");
+    assert_eq!(after.items[0].run_id, b.id);
+    advance_wake(&after_restart, &after).unwrap();
+    set_attention(&after_restart, &b.id, false)
+        .unwrap()
+        .unwrap();
+    set_attention(&after_restart, &b.id, true).unwrap().unwrap();
+    assert!(deliver(&open(&path), &f).is_empty());
+}
+
 #[test]
 fn only_an_active_factory_with_a_lead_session_is_woken() {
     let (_db, mut f) = db_with_factory();
@@ -624,10 +756,12 @@ fn wake_lines_are_one_line_and_short_and_batches_are_capped() {
     advance_wake(&db, &batch).unwrap();
 
     // 25 more events: the first message lists 20, the next 5.
-    // Attention notes on a worker run stand in for 25 reportable events.
-    let w = running(&db, &f, &add_task(&db, &f, "w"), RoleKind::Implement);
-    for i in 0..25 {
-        set_attention(&db, &w.id, i % 2 == 0).unwrap();
+    // Settled worker runs stand in for 25 reportable events. (Attention
+    // flips of one run did before T28; a run's attention is now one line.)
+    let task = add_task(&db, &f, "w");
+    for _ in 0..25 {
+        let w = running(&db, &f, &task, RoleKind::Implement);
+        settle_run(&db, &w.id, RunOutcome::TimedOut).unwrap();
     }
     let first = pending_wake(&db, &f.id).unwrap().unwrap();
     assert_eq!(first.items.len(), WAKE_BATCH_LIMIT as usize);

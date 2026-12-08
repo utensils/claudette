@@ -11,7 +11,8 @@
 //!   `"run_needs_attention"` or `"run_attention_cleared"`;
 //! - the wake cursor is a `note` with `data.event = "lead_woken"` and
 //!   `data.through_event_id`; pending items are the `run_settled` events and
-//!   attention notes after it.
+//!   attention notes after it. A run's attention is reported once: a cleared
+//!   note is never a line, and only cancels a needs note not yet delivered.
 
 use serde::Serialize;
 
@@ -375,9 +376,10 @@ pub struct WakeBatch {
     pub items: Vec<WakeItem>,
 }
 
-/// The items since the factory's wake cursor: settled runs, attention
-/// changes, review-group results, the owner's answers on tasks (D37) and
-/// the tasks the owner added (D42), oldest first, lead runs left out. `None` when there are none.
+/// The items since the factory's wake cursor: settled runs, a run's first
+/// need for attention (see [`attention_lines`]), review-group results, the
+/// owner's answers on tasks (D37) and the tasks the owner added (D42),
+/// oldest first, lead runs left out. `None` when there are none.
 /// Events about lead runs still move the cursor.
 pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>> {
     let cursor = db.factory_wake_cursor(factory_id, LEAD_WOKEN)?;
@@ -399,10 +401,16 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
         return Ok(None);
     };
     let through_event_id = last.id;
+    let attention = attention_lines(db, factory_id, cursor, &events)?;
     // Two reads for every group of the factory, not per event.
     let groups = super::review_merge::GroupIndex::load(db, factory_id)?;
     let mut items = Vec::new();
     for event in &events {
+        match note_key(event) {
+            Some(RUN_ATTENTION_CLEARED) => continue,
+            Some(RUN_NEEDS_ATTENTION) if !attention.contains(&event.id) => continue,
+            _ => {}
+        }
         if let Some(item) = wake_item(db, &groups, event)? {
             items.push(item);
         }
@@ -412,6 +420,76 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
         through_event_id,
         items,
     }))
+}
+
+/// The ids of the `run_needs_attention` notes in `window` (the events after
+/// `cursor` a batch covers) that get a wake line. Within the window a
+/// run's `run_attention_cleared` cancels its earlier needs note; of what is
+/// left, the run's newest needs note is reported, and only if the lead was
+/// never told that run needed attention. The owner answers the prompts, so
+/// later flips of the same run are not news to the lead.
+fn attention_lines(
+    db: &Database,
+    factory_id: &str,
+    cursor: i64,
+    window: &[FactoryEvent],
+) -> Result<std::collections::HashSet<i64>> {
+    let mut lines = surviving_needs(window.iter());
+    if lines.is_empty() {
+        return Ok(Default::default());
+    }
+    // "Told" is derived from the log, so a restart changes nothing: replay
+    // the delivered batches (each ends at a `lead_woken` cursor) with the
+    // same rule.
+    let history = db.list_factory_notes_any(
+        factory_id,
+        &[RUN_NEEDS_ATTENTION, RUN_ATTENTION_CLEARED, LEAD_WOKEN],
+    )?;
+    let mut bounds: Vec<i64> = history
+        .iter()
+        .filter(|e| note_key(e) == Some(LEAD_WOKEN))
+        .filter_map(|e| e.data.as_ref()?.get("through_event_id")?.as_i64())
+        .filter(|&through| through <= cursor)
+        .collect();
+    bounds.sort_unstable();
+    bounds.dedup();
+    // `history` is oldest first, so each delivered batch is one slice of it.
+    let attention: Vec<&FactoryEvent> = history
+        .iter()
+        .filter(|e| note_key(e) != Some(LEAD_WOKEN))
+        .collect();
+    let mut told = std::collections::HashSet::new();
+    let mut rest = attention.as_slice();
+    for end in bounds {
+        let split = rest.partition_point(|e| e.id <= end);
+        told.extend(surviving_needs(rest[..split].iter().copied()).into_keys());
+        rest = &rest[split..];
+    }
+    lines.retain(|run_id, _| !told.contains(run_id));
+    Ok(lines.into_values().collect())
+}
+
+/// Per run, the newest `run_needs_attention` note among `events` that no
+/// later `run_attention_cleared` of the same run cancels.
+fn surviving_needs<'a>(
+    events: impl Iterator<Item = &'a FactoryEvent>,
+) -> std::collections::HashMap<String, i64> {
+    let mut pending = std::collections::HashMap::new();
+    for event in events {
+        let Some(run_id) = event.run_id.as_deref() else {
+            continue;
+        };
+        match note_key(event) {
+            Some(RUN_NEEDS_ATTENTION) => {
+                pending.insert(run_id.to_string(), event.id);
+            }
+            Some(RUN_ATTENTION_CLEARED) => {
+                pending.remove(run_id);
+            }
+            _ => {}
+        }
+    }
+    pending
 }
 
 fn wake_item(
@@ -459,7 +537,6 @@ fn wake_item(
         FactoryEventKind::RunSettled => settled_outcome(&run),
         _ => match note_key(event) {
             Some(RUN_NEEDS_ATTENTION) => "needs attention".to_string(),
-            Some(RUN_ATTENTION_CLEARED) => "running again".to_string(),
             Some(super::stall::RUN_SILENT) => super::stall::silent_outcome(event),
             _ => return Ok(None),
         },

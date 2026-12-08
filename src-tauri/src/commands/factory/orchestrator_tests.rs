@@ -1543,6 +1543,28 @@ async fn concurrent_deliveries_send_one_message() {
     assert_eq!(f.lead_sends().len(), 1);
 }
 
+/// T28: a run whose approval prompts come and go costs the lead one turn,
+/// and a batch with no lines (a cleared flag) never starts one.
+#[tokio::test]
+async fn a_flapping_run_wakes_the_lead_once() {
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    let flip = |needs| {
+        claudette::factory::orchestration::set_attention(&f.db(), &worker.run.id, needs)
+            .unwrap()
+            .unwrap();
+    };
+    let deliver = || wake::deliver_with(&f.host, &f.factory.id);
+    flip(true);
+    assert_eq!(deliver().await.unwrap(), Delivery::Sent);
+    for needs in [false, true, false, true] {
+        flip(needs);
+        assert_eq!(deliver().await.unwrap(), Delivery::Nothing);
+    }
+    assert_eq!(f.lead_sends().len(), 1);
+    assert!(f.lead_sends()[0].contains("needs attention"));
+}
+
 #[tokio::test]
 async fn concurrent_triggers_send_one_message() {
     let f = fx();
