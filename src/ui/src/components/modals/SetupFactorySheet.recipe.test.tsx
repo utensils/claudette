@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   getRecipeForNewFactory: vi.fn(),
   createFactory: vi.fn(),
   validateFactoryRecipe: vi.fn(),
+  validateFactorySetup: vi.fn(),
+  factorySetupEstimate: vi.fn(),
   checkFactoryRecipePrompts: vi.fn(),
   listFactoryBuiltinBriefs: vi.fn(),
   listSlashCommands: vi.fn(),
@@ -39,7 +41,8 @@ import {
   setText,
   settle,
 } from "../factory/recipe/recipeTestKit";
-import { CreateFactoryModal } from "./CreateFactoryModal";
+import { SetupFactorySheet } from "./SetupFactorySheet";
+import { settleSheet, toGuardrails } from "./setupSheetTestKit";
 
 let root: Root;
 let container: HTMLElement;
@@ -51,10 +54,12 @@ const button = (label: string) =>
 async function mount() {
   useAppStore.setState({ activeModal: "createFactory", modalData: { repoId: "repo-1" } });
   await act(async () => {
-    root.render(<CreateFactoryModal />);
+    root.render(<SetupFactorySheet />);
   });
   await flush();
   await settle();
+  await setText(document.getElementById("factory-name") as HTMLInputElement, "Ship");
+  await toGuardrails();
 }
 
 async function openEditor() {
@@ -66,11 +71,13 @@ async function openEditor() {
   await settle();
 }
 
-describe("CreateFactoryModal recipe editor", () => {
+describe("SetupFactorySheet recipe editor", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     for (const fn of Object.values(mocks)) fn.mockReset();
     mocks.getRecipeForNewFactory.mockResolvedValue({ recipe: makeRecipe(), source: "repo", issues: [], max_workers: 3 });
+    mocks.validateFactorySetup.mockResolvedValue([]);
+    mocks.factorySetupEstimate.mockResolvedValue(null);
     mocks.validateFactoryRecipe.mockImplementation(async (r: Recipe) => fakeValidate(r));
     mocks.checkFactoryRecipePrompts.mockResolvedValue([]);
     mocks.listFactoryBuiltinBriefs.mockResolvedValue([]);
@@ -117,11 +124,12 @@ describe("CreateFactoryModal recipe editor", () => {
   it("opening the editor changes nothing about what is created", async () => {
     await mount();
     await openEditor();
-    await setText(document.getElementById("factory-name") as HTMLInputElement, "Ship");
     await act(async () => {
       document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await flush();
+    await settleSheet();
+    await settleSheet();
     expect(mocks.createFactory.mock.calls[0][0].recipe).toEqual(makeRecipe());
   });
 
@@ -134,11 +142,12 @@ describe("CreateFactoryModal recipe editor", () => {
     await settle();
     expect(submitButton().disabled).toBe(false);
 
-    await setText(document.getElementById("factory-name") as HTMLInputElement, "Ship");
     await act(async () => {
       document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await flush();
+    await settleSheet();
+    await settleSheet();
     const sent = mocks.createFactory.mock.calls[0][0].recipe as Recipe;
     expect(sent).toEqual({ ...makeRecipe(), guidance: "Edited here." });
   });
@@ -166,5 +175,29 @@ describe("CreateFactoryModal recipe editor", () => {
     await click(button("Hide recipe editor"));
     expect(submitButton().disabled).toBe(true);
     expect(text()).toContain("Role fix uses the skill ghost, which this project does not have.");
+  });
+
+  it("does not block creation on a repo review override, which is only a warning", async () => {
+    mocks.getRecipeForNewFactory.mockResolvedValue({
+      recipe: makeRecipe(),
+      source: "repo",
+      issues: [{ issue: "review_overrides_recipe", role: "review", fields: ["agents"] }],
+      max_workers: 3,
+    });
+    await mount();
+    expect(submitButton().disabled).toBe(false);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("reads review-loop issues from the loop namespace and blocks on them", async () => {
+    mocks.getRecipeForNewFactory.mockResolvedValue({
+      recipe: makeRecipe(),
+      source: "repo",
+      issues: [{ issue: "review_loop_on_non_review_role", role: "fix" }],
+      max_workers: 3,
+    });
+    await mount();
+    expect(submitButton().disabled).toBe(true);
+    expect(text()).toContain("Role fix has a review loop but is not a review role.");
   });
 });
