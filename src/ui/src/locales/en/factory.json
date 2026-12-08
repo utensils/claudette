@@ -60,6 +60,7 @@
   },
   "tabs": {
     "aria": "Factory views",
+    "overview": "Overview",
     "board": "Board",
     "chat": "Lead chat",
     "tracks": "Tracks",

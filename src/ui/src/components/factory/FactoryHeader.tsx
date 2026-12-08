@@ -17,6 +17,7 @@ import { BudgetHeldNote } from "./BudgetHeldNote";
 import { RecipeDrawerButton } from "./recipe/RecipeDrawerButton";
 import styles from "./FactoryView.module.css";
 
+export const OVERVIEW_PANEL_ID = "factory-overview-panel";
 export const BOARD_PANEL_ID = "factory-board-panel";
 export const TRACKS_PANEL_ID = "factory-tracks-panel";
 export const DASHBOARD_PANEL_ID = "factory-dashboard-panel";
@@ -25,6 +26,7 @@ const TABS: readonly FactoryViewTab[] = FACTORY_VIEW_TABS;
 
 /** The tab panel each tab controls; the lead chat has no panel id of its own. */
 const PANEL_IDS: Partial<Record<FactoryViewTab, string>> = {
+  overview: OVERVIEW_PANEL_ID,
   board: BOARD_PANEL_ID,
   tracks: TRACKS_PANEL_ID,
   dashboard: DASHBOARD_PANEL_ID,

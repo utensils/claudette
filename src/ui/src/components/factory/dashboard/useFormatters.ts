@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { UsageTotals } from "../../../types/factory";
 import { formatUsd } from "../factoryModel";
-import { durationParts } from "../tracks/tracksModel";
+import { formatDuration } from "../shared/duration";
 
 /** Whether a set of turns has any price at all; all-unpriced shows a dash, never $0.00. */
 export function isPriced(u: UsageTotals | null | undefined): u is UsageTotals {
@@ -44,12 +44,7 @@ export function useFormatters() {
           return `${Math.round(ratio * 100)}%`;
         }
       },
-      duration: (ms: number) => {
-        const { h, m, s } = durationParts(ms);
-        if (h > 0) return t("duration.h_m", { h, m });
-        if (m > 0) return t("duration.m", { m });
-        return t("duration.s", { s });
-      },
+      duration: (ms: number) => formatDuration(ms, t, locale),
       /** A tick label: time of day, plus the date once the span passes a day. */
       clock: (ms: number, span: number) => {
         const opts: Intl.DateTimeFormatOptions =

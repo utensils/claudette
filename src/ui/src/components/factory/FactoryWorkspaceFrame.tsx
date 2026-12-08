@@ -11,6 +11,9 @@ import styles from "./FactoryView.module.css";
 // opened, so they cost nothing at startup.
 // A chunk that fails to load shows a retry in its layer, not the app's
 // root error screen.
+const FactoryOverview = lazyView(() =>
+  import("./overview/FactoryOverview").then((m) => m.FactoryOverview),
+);
 const FactoryBoard = lazyView(() => import("./FactoryBoard").then((m) => m.FactoryBoard));
 const FactoryTracks = lazyView(() => import("./tracks/FactoryTracks").then((m) => m.FactoryTracks));
 const FactoryDashboard = lazyView(() =>
@@ -49,9 +52,9 @@ function ViewLayer({
  * and a worker workspace never remounts it. An ordinary workspace gets
  * nothing but wrappers that generate no box (`display: contents`), so the
  * chat lays out exactly as a direct child of the pane; a lead workspace gets the
- * factory header and, on the Board, Tracks or Dashboard tab, that view in
+ * factory header and, on the Overview, Board, Tracks or Dashboard tab, that view in
  * the chat's place with the chat kept mounted and laid out; a worker gets a
- * breadcrumb. The board is always mounted; Tracks and Dashboard mount the
+ * breadcrumb. The board is always mounted; Overview, Tracks and Dashboard mount the
  * first time they are opened for a factory and then stay mounted.
  */
 export function FactoryWorkspaceFrame({ children }: { children: ReactNode }) {
@@ -69,7 +72,7 @@ export function FactoryWorkspaceFrame({ children }: { children: ReactNode }) {
   );
 
   const lead = placement?.kind === "lead" ? placement.factory : null;
-  const tab: FactoryViewTab = lead ? (viewTab[lead.id] ?? "board") : "chat";
+  const tab: FactoryViewTab = lead ? (viewTab[lead.id] ?? "overview") : "chat";
   const chatHidden = tab !== "chat";
 
   let seen: Set<FactoryViewTab> | undefined;
@@ -104,6 +107,11 @@ export function FactoryWorkspaceFrame({ children }: { children: ReactNode }) {
         </div>
         {lead && (
           <>
+            {seen?.has("overview") && (
+              <ViewLayer name="overview" visible={tab === "overview"} view={FactoryOverview}>
+                <FactoryOverview key={lead.id} factoryId={lead.id} />
+              </ViewLayer>
+            )}
             <ViewLayer name="board" visible={tab === "board"} view={FactoryBoard}>
               <FactoryBoard key={lead.id} factoryId={lead.id} />
             </ViewLayer>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { factoryErrorCode, factoryErrorMessage } from "../../utils/factoryError";
 import {
+  backendModelLabel,
   formatAge,
   moveBefore,
   moveByOne,
@@ -123,5 +124,15 @@ describe("factory command errors", () => {
     expect(factoryErrorMessage("plain")).toBe("plain");
     expect(factoryErrorCode({ code: "invalid", message: "x" })).toBe("invalid");
     expect(factoryErrorCode("plain")).toBeNull();
+  });
+});
+
+describe("backendModelLabel", () => {
+  const backends = [{ id: "claude", label: "Claude Code" }];
+  it("joins the backend label and model", () => {
+    expect(backendModelLabel({ backend_id: "claude", model: "sonnet" }, backends, "?")).toBe("Claude Code · sonnet");
+  });
+  it("falls back when neither is recorded", () => {
+    expect(backendModelLabel({ backend_id: null, model: null }, backends, "default")).toBe("default");
   });
 });

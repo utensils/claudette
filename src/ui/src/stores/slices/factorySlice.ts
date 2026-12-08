@@ -79,7 +79,7 @@ export interface FactorySlice {
 }
 
 /** The factory view's tabs, in tab-strip order. */
-export const FACTORY_VIEW_TABS = ["board", "tracks", "dashboard", "chat"] as const;
+export const FACTORY_VIEW_TABS = ["overview", "board", "tracks", "dashboard", "chat"] as const;
 export type FactoryViewTab = (typeof FACTORY_VIEW_TABS)[number];
 
 /** Quiet period before a burst of `factory-updated` events refreshes the UI. */

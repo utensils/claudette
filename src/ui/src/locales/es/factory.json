@@ -60,6 +60,7 @@
   },
   "tabs": {
     "aria": "Vistas de la fábrica",
+    "overview": "Resumen",
     "board": "Tablero",
     "chat": "Chat del lead",
     "tracks": "Pistas",

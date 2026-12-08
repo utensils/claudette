@@ -173,7 +173,17 @@ describe("AppLayout factory view", () => {
     expect(getFactoryStatusCalls()).toBe(0);
   });
 
-  it("shows a lead workspace's board by default and switches to chat without unmounting it", async () => {
+  it("opens a lead workspace on the Overview tab, with the board mounted behind it", async () => {
+    const c = await render();
+    await select("lead-f1");
+
+    expect(c.querySelector('[role="tab"][data-tab="overview"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(c.querySelector('[data-factory-view-layer="overview"]')?.getAttribute("data-visible")).toBe("true");
+    expect(layer(c)?.getAttribute("data-factory-board-layer")).toBe("hidden");
+  });
+
+  it("shows a lead workspace's board when it is the selected tab and switches to chat without unmounting it", async () => {
+    useAppStore.setState({ factoryViewTab: { f1: "board" } });
     const c = await render();
     await select("lead-f1");
 
