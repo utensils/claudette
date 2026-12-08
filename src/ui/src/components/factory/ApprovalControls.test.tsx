@@ -178,7 +178,7 @@ describe("Approve and Request changes", () => {
     expect(card("a").textContent).not.toContain("approval.awaiting");
   });
 
-  it("names the task an approval ask approves in the owner-actions strip", async () => {
+  it("points the board at the Overview for open owner actions", async () => {
     mocks.getFactoryStatus.mockResolvedValue(
       makeSnapshot(
         { awaiting_approval: [makeSummary("a", { title: "Ship it", pending_approval_action_id: 42 })] },
@@ -192,11 +192,11 @@ describe("Approve and Request changes", () => {
       ),
     );
     await render();
-    const strip = container.querySelector('section[aria-label="owner.aria"]')!;
-    const items = [...strip.querySelectorAll("li")].map((li) => li.textContent ?? "");
-    expect(items[0]).toContain("owner.approves:Ship it");
-    expect(items[1]).toContain("owner.task:Not asked");
-    expect(items[1]).not.toContain("owner.approves");
+    // The owner-actions strip moved to the Overview's Needs you panel; the board keeps a link
+    // that counts both open actions.
+    expect(container.querySelector('section[aria-label="owner.aria"]')).toBeNull();
+    // Two open owner actions (the approval and the question).
+    expect(container.querySelector('[data-testid="needs-you-link"]')?.getAttribute("data-count")).toBe("2");
   });
 
   it("offers the same controls in the task drawer", async () => {

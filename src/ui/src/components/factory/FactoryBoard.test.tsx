@@ -34,6 +34,7 @@ vi.mock("../../services/tauri", async (importOriginal) => {
 import { useAppStore } from "../../stores/useAppStore";
 import type { FactoryStatusSnapshot } from "../../types/factory";
 import { FactoryBoard } from "./FactoryBoard";
+import { resetOverviewCache } from "./overview/useFactoryOverview";
 import {
   makeOverview,
   makeFactory,
@@ -93,6 +94,7 @@ describe("FactoryBoard", () => {
       by_role: [],
       by_task: [],
     });
+    resetOverviewCache();
     mocks.getFactoryOverview.mockRejectedValue(new Error("no overview in this test"));
     mocks.getFactory.mockResolvedValue(makeFactory("f1"));
     mocks.listFactoryTasks.mockResolvedValue([]);
@@ -538,8 +540,7 @@ describe("FactoryBoard", () => {
     expect(column("backlog")).not.toBeNull();
   });
 
-  it("pins owner actions above the columns and completes one with a note", async () => {
-    mocks.completeFactoryOwnerAction.mockResolvedValue({});
+  it("replaces the owner strip with a one-line link to the Overview", async () => {
     await render(
       makeSnapshot(
         {},
@@ -551,44 +552,20 @@ describe("FactoryBoard", () => {
         },
       ),
     );
-
-    const strip = container.querySelector<HTMLElement>('section[aria-label="owner.aria"]')!;
-    expect(strip.textContent).toContain("Approve the PR");
-    expect(strip.compareDocumentPosition(column("backlog")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const note = strip.querySelector<HTMLInputElement>("input")!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(note, "looks good");
-      note.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await click(button(strip, "owner.done"));
-
-    expect(mocks.completeFactoryOwnerAction).toHaveBeenCalledWith("f1", 11, "looks good");
-  });
-
-  it("says in the owner strip that the budget holds the lead, also with no action open", async () => {
-    const held = makeSnapshot({}, { budget_wakes_held: true });
-    held.spend = { ...held.spend, spent_usd: 12, budget_usd: 10 };
-    await render(held);
-    const strip = container.querySelector<HTMLElement>('section[aria-label="owner.aria"]')!;
-    const note = strip.querySelector('[data-testid="budget-held-owner"]')!;
-    expect(note.textContent).toContain("owner.budget_held");
-    expect(note.textContent).toContain("claudette factory settings f1 --budget <USD>");
-    expect(strip.querySelector("h3")).toBeNull();
-    expect(strip.querySelector("button")).toBeNull();
-
-    held.open_owner_actions = [
-      { event_id: 12, seq: null, task_id: null, summary: "Budget reached", created_at: "2026-11-25T00:00:00Z" },
-    ];
-    held.open_owner_actions_total = 1;
-    await render(held);
-    const both = container.querySelector<HTMLElement>('section[aria-label="owner.aria"]')!;
-    expect(both.querySelector('[data-testid="budget-held-owner"]')).not.toBeNull();
-    expect(both.textContent).toContain("Budget reached");
-    expect(both.querySelector("h3")).not.toBeNull();
-  });
-
-  it("hides the owner strip when nothing is open", async () => {
-    await render(makeSnapshot());
     expect(container.querySelector('section[aria-label="owner.aria"]')).toBeNull();
+    const link = container.querySelector<HTMLElement>('[data-testid="needs-you-link"]')!;
+    expect(link.textContent).toBe("link.needs_you:1");
+    await click(link.querySelector("button")!);
+    expect(useAppStore.getState().factoryViewTab["f1"]).toBe("overview");
+  });
+
+  it("counts runs waiting on a person in the link", async () => {
+    await render(makeSnapshot({}, { active_runs: [makeRunSummary("r9", "a", { status: "needs_attention" })] }));
+    expect(container.querySelector('[data-testid="needs-you-link"]')?.textContent).toBe("link.needs_you:1");
+  });
+
+  it("shows no link when nothing needs the owner", async () => {
+    await render(makeSnapshot());
+    expect(container.querySelector('[data-testid="needs-you-link"]')).toBeNull();
   });
 });

@@ -1,18 +1,15 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore, type AppState } from "../../stores/useAppStore";
+import { AgentStatus } from "../ui";
 import { FACTORY_VIEW_TABS, type FactoryViewTab } from "../../stores/slices/factorySlice";
 import { pauseFactory, resumeFactory } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
 import type { Factory } from "../../types/factory";
-import {
-  SPAWN_BLOCK_KEYS,
-  doneTasks,
-  formatUsd,
-  runningAgents,
-  spendFigure,
-  totalTasks,
-} from "./factoryModel";
+import { SPAWN_BLOCK_KEYS, doneTasks, formatUsd, spendFigure, totalTasks } from "./factoryModel";
+import { formatDuration } from "./shared/duration";
+import { leadAgentGlyph, leadLine } from "./overview/overviewModel";
+import { useFactoryOverview } from "./overview/useFactoryOverview";
 import { BudgetHeldNote } from "./BudgetHeldNote";
 import { RecipeDrawerButton } from "./recipe/RecipeDrawerButton";
 import styles from "./FactoryView.module.css";
@@ -46,6 +43,7 @@ interface FactoryHeaderProps {
 export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
   const { t, i18n } = useTranslation("factory");
   const { t: tStart } = useTranslation("factoryStart");
+  const { t: tOv } = useTranslation("factoryOverview");
   const snapshot = useAppStore((s: AppState) => s.statusByFactory[factory.id]);
   const usage = useAppStore((s: AppState) => s.usageByFactory[factory.id]);
   const [pending, setPending] = useState(false);
@@ -53,7 +51,9 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
 
   const status = snapshot?.status ?? factory.status;
   const spend = snapshot?.spend;
-  const agents = snapshot ? runningAgents(snapshot) : 0;
+  // The lead is counted apart from the workers; whether it is mid-turn comes from the overview.
+  const overview = useFactoryOverview(factory.id).data;
+  const lead = snapshot ? leadLine(snapshot, overview?.lead.state ?? null) : null;
 
   // A draft saved from the setup sheet: paused, never started. Only that
   // state offers "Start"; the action is `resume_factory` either way.
@@ -101,6 +101,21 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
           : formatUsd(figure.usd, i18n.language);
   }
 
+  let leadText = "";
+  if (snapshot && lead) {
+    leadText =
+      lead === "silent"
+        ? snapshot.lead_stall
+          ? tOv("header.lead_silent", { duration: formatDuration(snapshot.lead_stall.seconds * 1000, t, i18n.language) })
+          : tOv("header.lead_silent_unknown")
+        : tOv(`header.lead_${lead}`);
+  }
+  const budget = snapshot?.spend.budget_usd ?? null;
+  const spendLine =
+    spendText !== null && budget !== null
+      ? tOv("header.spend_of", { spent: spendText, budget: formatUsd(budget, i18n.language) })
+      : spendText;
+
   return (
     <header className={styles.header}>
       <div className={styles.headerTop}>
@@ -122,28 +137,20 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
       {snapshot && spend && (
         <ul className={styles.stats} aria-label={t("header.stats_aria")}>
           <li className={styles.stat} data-stat="agents">
-            {agents === 0 ? (
-              t("header.agents_idle")
-            ) : (
-              <>
-                <strong>{agents}</strong> {t("header.agents_running", { count: agents })}
-              </>
-            )}
+            <AgentStatus state={spend.active_workers > 0 ? "running" : "idle"} decorative />{" "}
+            <strong>{tOv("header.workers_busy", { busy: spend.active_workers, max: spend.max_workers })}</strong>
           </li>
-          <li className={styles.stat}>
-            <strong>
-              {doneTasks(snapshot)} / {totalTasks(snapshot)}
-            </strong>{" "}
-            {t("header.tasks_done")}
+          {lead && (
+            <li className={styles.stat} data-stat="lead">
+              {tOv("header.lead")} <AgentStatus state={leadAgentGlyph(lead)} decorative />{" "}
+              <strong>{leadText}</strong>
+            </li>
+          )}
+          <li className={styles.stat} data-stat="done">
+            <strong>{tOv("header.done", { done: doneTasks(snapshot), total: totalTasks(snapshot) })}</strong>
           </li>
-          <li className={styles.stat}>
-            <strong>{spendText}</strong> {t("header.spend")}
-          </li>
-          <li className={styles.stat}>
-            <strong>
-              {spend.active_workers} / {spend.max_workers}
-            </strong>{" "}
-            {t("header.capacity")}
+          <li className={styles.stat} data-stat="spend">
+            <strong>{spendLine}</strong>
           </li>
         </ul>
       )}
