@@ -59,7 +59,7 @@ claudette routine list
 | `plugin` | List loaded plugins, invoke any operation directly |
 | `pr` | Friendly shortcut over the active SCM provider plugin |
 | `routine` | Schedule / list / run / pause / resume / delete cron-style recurring prompts that fire through a chat session |
-| `factory` | Create, inspect and steer factories: board, tasks, worker/review runs, decisions, owner actions, events, usage |
+| `factory` | Inspect and steer factories: board, tasks, worker/review runs, decisions, owner actions, events, usage. A person creates and starts one; an agent proposes it with the `propose_factory` tool. |
 | `rpc` | Raw JSON-RPC escape hatch for methods without a typed wrapper |
 | `completion <shell>` | Generate shell completion script |
 
@@ -216,8 +216,7 @@ claudette routine delete weekday-prs                                 # delete, b
 claudette factory list                                   # table; --json for raw
 claudette factory show <factory>                         # board, active runs, owner actions, spend; --json = status snapshot
 claudette factory get <factory>                          # stored row (settings, recipe) as JSON
-claudette factory create --repo <repo> --name N --goal @goal.md --task "First" --task "Second"
-claudette factory pause|resume|complete <factory>
+claudette factory pause|resume|complete <factory>   # resume also starts a draft (the owner's)
 claudette factory archive <factory> --archive-workers
 claudette factory settings <factory> --max-workers 2 --clear-budget
 claudette factory task add <factory> "Title" --spec @spec.md --acceptance "..." --risk risky
@@ -230,6 +229,9 @@ claudette factory roles <factory>                        # role ids for run spaw
 claudette factory run spawn <factory> <task> implement-routine --reason "small change"
 claudette factory run list <factory> [--task <task>]     # table
 claudette factory run stop <run> --reason "wrong approach"
+claudette factory run nudge <run>                        # check in on a silent run (at most once per silence)
+claudette factory overview --text                        # one sentence per factory: health and what needs the owner
+claudette factory review-loop <factory> <task>           # a task's review rounds (the answers and --loop-file are the owner's)
 claudette factory run resume <run>                       # fix round on a settled worker run
 claudette factory run report <factory> <run>             # the run's validated report
 claudette factory review spawn <factory> <task>
@@ -244,6 +246,8 @@ claudette factory usage <factory>                        # spend and tokens by r
 - `show`, `list`, `run list`, `events`, `owner-action list` print tables (JSON with `--json`); every other `factory` command prints the app's JSON.
 - Refusals exit 1 with the reason; with `--json` a `{"code","message"}` is printed on stdout (e.g. `not_found`, `factory_has_active_runs`, `invalid` for bad input, `app_not_running`).
 - `--budget` must be finite and zero or more; use `settings --clear-budget` to remove a limit.
+- Agents propose, people start: do not run `claudette factory create`, and do not start a draft with `factory resume`. From an agent session the app refuses both with `agent_cannot_start_factory`. To suggest a factory, call the `propose_factory` tool in your chat, which only shows the owner a proposal card; the owner decides.
+- `factory show` marks stalled tasks and silent runs with the cause and a suggested action. `run nudge` is refused with `run_not_silent` unless the run has been silent past the threshold, and with `run_not_steerable` unless it has a turn in progress in a Claude Code or Codex session.
 - Never `run stop` the lead's run: it ends only when the factory is completed or archived.
 - Owner-only from an agent session (`CLAUDETTE_SESSION_ID` set): `owner-action done`, `task request-changes`, `task move … done`, `complete`, `archive`, and `settings` budget/max-workers/recipe changes exit with `owner_only`. Ask the owner through `owner-action add` instead.
 

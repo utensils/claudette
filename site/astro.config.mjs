@@ -77,6 +77,8 @@ export default defineConfig({
           items: [
             { slug: 'features/parallel-agents' },
             { slug: 'features/factories' },
+            { slug: 'features/factory-review-loops' },
+            { slug: 'features/factory-oversight' },
             { slug: 'features/git-worktrees' },
             { slug: 'features/checkpoints-and-forking' },
             { slug: 'features/diff-viewer' },

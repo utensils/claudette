@@ -279,9 +279,10 @@ claudette factory show <factory>                           # Board, active runs,
 claudette factory get <factory>                            # The stored factory row (settings, recipe) as JSON
 claudette factory create --repo <repo> --name "Login" --goal @goal.md \
   [--recipe-file recipe.json] [--max-workers 3] [--budget 25] \
-  [--task "Add the form" --task "Add the API"]
+  [--task "Add the form" --task "Add the API"] \
+  [--permission open_prs --permission push_branches] [--draft]
 claudette factory pause <factory>
-claudette factory resume <factory>                         # Also wakes the lead
+claudette factory resume <factory>                         # Also wakes the lead; starts a draft
 claudette factory complete <factory>
 claudette factory archive <factory> [--archive-workers]    # Worker branches are kept
 claudette factory settings <factory> [--name N] [--goal G] [--max-workers N] \
@@ -289,7 +290,8 @@ claudette factory settings <factory> [--name N] [--goal G] [--max-workers N] \
 claudette factory roles <factory>                          # Recipe roles a run can use
 claudette factory usage <factory>                          # Spend and tokens by role and task
 claudette factory insights <factory>                       # Dashboard data as JSON: spend per run and hour, timeline
-claudette factory overview [--since RFC3339]               # Active and paused factories as JSON (default: since local midnight)
+claudette factory overview [--since RFC3339] [--text]       # Active and paused factories as JSON (default: since local midnight); --text prints one sentence each
+claudette factory review-loop <factory> <task> [--run-round|--accept|--take-over|--loop-file F|--clear-loop]   # A task's review rounds; the flags are the owner's
 claudette factory events <factory> [--after <id>] [--limit N]
 
 # Tasks and the backlog
@@ -309,6 +311,7 @@ claudette factory backlog reorder <factory> <task> <task>...
 claudette factory run spawn <factory> <task> <role> [--reason R] [--risk R]... [--decided D]...
 claudette factory run resume <run> [--note N] [--findings-file findings.json]
 claudette factory run stop <run> [--reason R]
+claudette factory run nudge <run>                          # Check in on a silent run
 claudette factory run report <factory> <run>
 claudette factory run list <factory> [--task <task>]
 claudette factory review spawn <factory> <task> [--role <role>] [--risk R]... [--decided D]...
@@ -323,8 +326,10 @@ claudette factory lesson add <factory> "<lesson>"
 
 | Command | Notes |
 |---|---|
-| `show` | `--json` prints the raw status snapshot the lead reads. |
+| `show` | `--json` prints the raw status snapshot the lead reads. The table has a `Health:` line (for example `Health: waiting on you: 2 things, the oldest for 14m`). It marks a task `[stalled]` only for the no-run and silent-run causes. Any stall, including waiting on you or on a lease, has a line under its task (the cause, how long, and the suggested action, for example `no run for 12m (last run <run-id> failed); suggested: resume (or reassign, restart)`). It marks a silent run in the active-runs list with `[silent 14m]`, and adds a `Lead:` line when the lead's run is silent. The snapshot also carries each stall, the `silence_threshold_seconds` it used, and `never_started` for a draft. See [Stalled work](/claudette/features/factory-oversight/#stalled-work). |
 | `create` | `--goal` and `task add --spec` accept literal text, `@file` or `-` (stdin), like `chat send`. Without `--recipe-file`, the repository's `.claudette.json` recipe or the app's is used. |
+| `create` | `--draft` creates the factory paused, with no brief sent and nothing running, until `claudette factory resume` starts it (see [Drafts](/claudette/features/factories/#drafts)). It needs an app that knows drafts: otherwise the CLI refuses with `app_too_old` before sending anything, because an older app would ignore the flag and start the factory. `--permission` grants a standing permission: `push_branches`, `open_prs`, `mark_ready` or `merge_after_approval`. Repeat it for more; all are off unless granted. `--task` takes titles only. |
+| `resume` | Resumes a paused factory and wakes its lead. On a draft that was never started, the first `resume` is the start: it sends the lead its brief. |
 | `create`, `settings` | `--budget` must be a finite amount, zero or more; `nan`, `inf` and negative values are refused. |
 | `settings` | Only the flags you pass change. `--clear-budget` removes the spend limit. |
 | `task update` | Each flag replaces that field; a repeatable flag (`--acceptance`, `--depends-on`, `--hot-file`) replaces the whole list, and `--clear-acceptance`, `--clear-depends-on`, `--clear-hot-files` empty it. |
@@ -337,6 +342,9 @@ claudette factory lesson add <factory> "<lesson>"
 | `backlog reorder` | Name every backlog task, first to last. |
 | `run spawn` | `<role>` is a recipe role id from `factory roles`, such as `implement-routine`. |
 | `run resume` | Starts a fix round on a settled worker run. `--findings-file` is a JSON array of blocking findings, each `{"path", "line", "scenario", "fix"}` (`line` may be `null`). |
+| `run nudge` | Steers a short check-in into a silent run's running turn, at most once per silence. Refused with `run_not_steerable` unless the run has a turn in progress in a persistent Claude Code or Codex session, and with `run_not_silent` when the run is not silent (recent output, waiting on its own background task, or an inactive factory). A second nudge in the same silence returns `sent: false`. Not owner-only. See [Stalled work](/claudette/features/factory-oversight/#stalled-work). |
+| `overview` | `--since` counts spend since an RFC 3339 time. `--text` prints, for each active or paused factory, its health and how many things need you, then the total waiting on you across every factory. `--json` wins over `--text`. See [Health](/claudette/features/factory-oversight/#health). |
+| `review-loop` | With no flag, prints the task's review rounds as JSON. `--run-round`, `--accept` and `--take-over` answer a loop that stopped to ask; `--loop-file` gives the task its own loop from a JSON file of `review.loop` fields, and `--clear-loop` removes it. The flags are exclusive and owner-only. Refused by an older app. See [Factory review loops](/claudette/features/factory-review-loops/#when-the-loop-asks-you). |
 | `run stop` | Settles the run as stopped, then stops its agent. The lead's run ends only with its factory. |
 | `events` | Oldest first. Without `--after`, the newest `--limit` events (default 200, at most 500). |
 | `owner-action list` | Open actions, newest first, from the status snapshot (at most 100). |
@@ -345,7 +353,9 @@ Every other `factory` command prints the JSON the app returns. When the app refu
 
 ### Owner-only commands
 
-Some factory commands are the owner's: `owner-action done`, `task request-changes`, `task move … done`, `complete`, `archive`, and `settings` changes to `--budget`, `--clear-budget`, `--max-workers` or `--recipe-file`. When the CLI runs inside an agent session (`CLAUDETTE_SESSION_ID` is set, as it is for every agent Claudette runs), these exit with status 1 and `{"code": "owner_only", "message": "this action is the owner's; ask them in the factory's owner actions"}` before contacting the app. Everything else, such as `show`, `task add`/`update`, `run spawn`, `review spawn`, `decision add` and `owner-action add`, stays available to agents.
+Some factory commands are the owner's: `owner-action done`, `task request-changes`, `task move … done`, `complete`, `archive`, and `settings` changes to `--budget`, `--clear-budget`, `--max-workers`, `--recipe-file` or a standing permission; `review-loop` answers (`--run-round`, `--accept`, `--take-over`); and `review-loop` changes (`--loop-file`, `--clear-loop`). When the CLI runs inside an agent session (`CLAUDETTE_SESSION_ID` is set, as it is for every agent Claudette runs), these exit with status 1 and `{"code": "owner_only", "message": "this action is the owner's; ask them in the factory's owner actions"}` before contacting the app. Everything else, such as `show`, `task add`/`update`, `run spawn`, `run nudge`, `review spawn`, `decision add` and `owner-action add`, stays available to agents.
+
+Agents propose and people start, so creating a factory (`create`) and the first start of a draft (`resume`) are the owner's as well. The CLI does not stop them: the app does, and answers `agent_cannot_start_factory`, whose message points the agent at the `propose_factory` tool. Resuming a factory that is already started is unchanged.
 
 From an agent session, the CLI also sends `caller_session_id` with every `factory_*` call, including `claudette rpc factory_*`, and the app refuses the same owner-only calls when it is present. This is a guardrail that stops a lead approving its own work by shelling out, not a security boundary: a process can unset the variable or leave the parameter out. Workspace terminals do not set `CLAUDETTE_SESSION_ID`, so the owner's commands work there.
 
