@@ -1047,6 +1047,8 @@
   "search_results_count_other": "{{count}} settings in {{sections}} sections",
   "models_providers_defaults_note": "Defaults for new chats (model, effort, plan mode) are under {{defaults}}.",
   "models_endpoint_new_tab": "Nouveau point de terminaison",
+  "models_endpoint_tabs_scroll_left": "Faire défiler les onglets vers la gauche",
+  "models_endpoint_tabs_scroll_right": "Faire défiler les onglets vers la droite",
   "models_endpoint_add_desc": "Connectez un autre point de terminaison compatible OpenAI ou Anthropic, comme un agrégateur de modèles ou une passerelle d'entreprise.",
   "models_endpoint_add_button": "Ajouter un point de terminaison",
   "models_endpoint_add_submit": "Ajouter",

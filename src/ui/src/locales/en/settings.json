@@ -1047,6 +1047,8 @@
   "search_results_count_other": "{{count}} settings in {{sections}} sections",
   "models_providers_defaults_note": "Defaults for new chats (model, effort, plan mode) are under {{defaults}}.",
   "models_endpoint_new_tab": "New endpoint",
+  "models_endpoint_tabs_scroll_left": "Scroll tabs left",
+  "models_endpoint_tabs_scroll_right": "Scroll tabs right",
   "models_endpoint_add_desc": "Connect another OpenAI- or Anthropic-compatible endpoint, such as a model aggregator or a company gateway.",
   "models_endpoint_add_button": "Add endpoint",
   "models_endpoint_add_submit": "Add",

@@ -666,6 +666,8 @@
   "search_results_count_other": "{{count}} settings in {{sections}} sections",
   "models_providers_defaults_note": "Defaults for new chats (model, effort, plan mode) are under {{defaults}}.",
   "models_endpoint_new_tab": "新端点",
+  "models_endpoint_tabs_scroll_left": "向左滚动标签",
+  "models_endpoint_tabs_scroll_right": "向右滚动标签",
   "models_endpoint_add_desc": "连接另一个兼容 OpenAI 或 Anthropic 的端点，例如模型聚合服务或公司网关。",
   "models_endpoint_add_button": "添加端点",
   "models_endpoint_add_submit": "添加",

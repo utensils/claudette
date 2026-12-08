@@ -666,6 +666,8 @@
   "search_results_count_other": "{{count}} settings in {{sections}} sections",
   "models_providers_defaults_note": "Defaults for new chats (model, effort, plan mode) are under {{defaults}}.",
   "models_endpoint_new_tab": "新しいエンドポイント",
+  "models_endpoint_tabs_scroll_left": "タブを左にスクロール",
+  "models_endpoint_tabs_scroll_right": "タブを右にスクロール",
   "models_endpoint_add_desc": "モデルアグリゲーターや社内ゲートウェイなど、OpenAI または Anthropic 互換の別のエンドポイントを接続します。",
   "models_endpoint_add_button": "エンドポイントを追加",
   "models_endpoint_add_submit": "追加",

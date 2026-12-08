@@ -43,7 +43,7 @@ When the endpoint reports a context window with a model (`context_length`, `cont
 
 ### Several endpoints
 
-You are not limited to one endpoint, and they all live in the one **API endpoints** card. Each endpoint is a tab across the top of the card; the selected tab's settings fill the card below. A dot on each tab shows whether that endpoint is switched on: filled when it is, hollow when it is not.
+You are not limited to one endpoint, and they all live in the one **API endpoints** card. Each endpoint is a tab across the top of the card; the selected tab's settings fill the card below. A dot on each tab shows whether that endpoint is switched on: filled when it is, hollow when it is not. When there are more tabs than fit, the row scrolls: the cut-off side fades and gets an arrow button, the mouse wheel scrolls it, and the tab you select is always brought into view. The **+** stays at the end of the row.
 
 To add one, click the **+** at the end of the tabs. The card turns into a short form: enter the endpoint's Base URL and its API key and click **Add**. A bare host such as `example.com/v1` is taken as `https://example.com/v1`. Claudette stores the endpoint, tests it, and opens its new tab with its protocol detected and its models listed. If the test fails, for instance because the key is refused, the form stays open with the reason; correct the entry and click **Add** again to update the same endpoint. Leaving the key empty adds the endpoint untested, to be finished from its tab.
 

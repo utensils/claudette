@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { AgentBackendConfig } from "../../../services/tauri/agentBackends";
 import { distinctBackendLabels } from "../../chat/modelRegistry";
@@ -45,6 +45,9 @@ export function ApiEndpointsCard({
   const { t } = useTranslation("settings");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // The tab strip is drawn inside the selected endpoint's settings, which
+  // are rebuilt for each endpoint; its scroll position has to outlive that.
+  const tabScroll = useRef(0);
 
   // Until a tab is picked, open on an endpoint that is switched on. A
   // selection whose endpoint has since been removed falls back the same way.
@@ -74,6 +77,7 @@ export function ApiEndpointsCard({
           selectedId={selected.id}
           adding={adding}
           canAdd={canAdd}
+          scrollMemory={tabScroll}
           rename={
             controls && { fallback: DEFAULT_OPENAI_API_LABEL, onRename: controls.onRename }
           }
