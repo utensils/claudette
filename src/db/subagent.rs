@@ -12,7 +12,8 @@ fn observer_id() -> &'static str {
 
 const COLUMNS: &str = "session_id,harness,run_id,parent_run_id,assignment,status,summary,tool_use_id,report_kind,report_summary,updated_at,revision,
     (SELECT linked_session_id FROM team_agent_tabs WHERE subagent_runs.harness='claude'
-        AND parent_session_id=subagent_runs.session_id AND team_agent_tabs.tool_use_id=subagent_runs.tool_use_id)";
+        AND parent_session_id=subagent_runs.session_id AND team_agent_tabs.tool_use_id=subagent_runs.tool_use_id),
+    model";
 
 fn read(row: &Row<'_>) -> rusqlite::Result<SubagentRun> {
     Ok(SubagentRun {
@@ -25,6 +26,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<SubagentRun> {
             status: row.get(5)?,
             summary: row.get(6)?,
             tool_use_id: row.get(7)?,
+            model: row.get(13)?,
         },
         linked_session_id: row.get(12)?,
         report_kind: row.get(8)?,
@@ -124,7 +126,7 @@ impl Database {
         ))?;
         stmt.query_map([session], |r| {
             let mut row = read(r)?;
-            if r.get::<_, String>(13)? != observer_id() && !terminal(row.native.status.as_deref()) {
+            if r.get::<_, String>(14)? != observer_id() && !terminal(row.native.status.as_deref()) {
                 row.native.status = Some("disconnected".into());
             }
             Ok(row)
@@ -150,7 +152,7 @@ impl Database {
         );
         let current = tx
             .query_row(&sql, params![session, update.harness, update.run_id], |r| {
-                Ok((read(r)?, r.get::<_, String>(13)?))
+                Ok((read(r)?, r.get::<_, String>(14)?))
             })
             .optional()?;
         if current.is_none() && update.status.as_deref() == Some("disconnected") {
@@ -170,6 +172,10 @@ impl Database {
         }
         if let Some(value) = &update.assignment {
             next.assignment = Some(value.clone());
+        }
+        // A provider reports the model once, at spawn; later updates omit it.
+        if let Some(value) = &update.model {
+            next.model = Some(value.clone());
         }
         // A replayed start must never reopen a finished worker. Only an explicit
         // native resume operation may start work again under the same identity.
@@ -196,10 +202,10 @@ impl Database {
         {
             return Ok(None);
         }
-        let sql = format!("INSERT INTO subagent_runs(session_id,harness,run_id,parent_run_id,assignment,status,summary,tool_use_id,updated_at,revision,observer_id,launch_message_id)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10,(SELECT id FROM chat_messages WHERE chat_session_id=?1 AND role='user' ORDER BY rowid DESC LIMIT 1)) ON CONFLICT(session_id,harness,run_id) DO UPDATE SET
+        let sql = format!("INSERT INTO subagent_runs(session_id,harness,run_id,parent_run_id,assignment,status,summary,tool_use_id,updated_at,revision,observer_id,launch_message_id,model)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10,(SELECT id FROM chat_messages WHERE chat_session_id=?1 AND role='user' ORDER BY rowid DESC LIMIT 1),?11) ON CONFLICT(session_id,harness,run_id) DO UPDATE SET
             observer_id=excluded.observer_id,parent_run_id=excluded.parent_run_id,assignment=excluded.assignment,status=excluded.status,summary=excluded.summary,
-            tool_use_id=excluded.tool_use_id,updated_at=excluded.updated_at,revision=revision+1 RETURNING {COLUMNS}");
+            tool_use_id=excluded.tool_use_id,model=excluded.model,updated_at=excluded.updated_at,revision=revision+1 RETURNING {COLUMNS}");
         let row = tx.query_row(
             &sql,
             params![
@@ -212,7 +218,8 @@ impl Database {
                 next.summary,
                 next.tool_use_id,
                 now(),
-                observer_id()
+                observer_id(),
+                next.model
             ],
             read,
         )?;

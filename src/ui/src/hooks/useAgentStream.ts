@@ -48,6 +48,10 @@ import { pickMeterUsageFromResult } from "./pickMeterUsageFromResult";
 import { setPlanModeAndPersist } from "../components/chat/planModePersistence";
 import { applyAdvisorBlocks, type AdvisorActivityOps } from "./advisorStream";
 import {
+  createStoreSubagentModelTracker,
+  type SubagentModelTracker,
+} from "./subagentModelTracking";
+import {
   applyCommandLineEvent,
   approvalDetailValue,
   extractAssistantMessageParts,
@@ -285,6 +289,9 @@ function persistBackgroundAgentActivity(
     agentToolUseCount: activity.agentToolUseCount ?? null,
     agentTotalTokens: activity.agentTotalTokens ?? null,
     agentDurationMs: activity.agentDurationMs ?? null,
+    agentModel: activity.agentModel ?? null,
+    agentModelSource: activity.agentModelSource ?? null,
+    agentContextWindow: activity.agentContextWindow ?? null,
   }).catch((err) => {
     debugChat("stream", "persist background agent failed", {
       toolUseId,
@@ -591,6 +598,14 @@ export function useAgentStream() {
   });
   const deltaBuffer = deltaBufferRef.current;
 
+  // Subagent model attribution (requested model, observed model, context
+  // window); see `subagentModelTracking.ts`.
+  const subagentModelsRef = useRef<SubagentModelTracker | null>(null);
+  subagentModelsRef.current ??= createStoreSubagentModelTracker(
+    persistBackgroundAgentActivity,
+  );
+  const subagentModels = subagentModelsRef.current;
+
   // Per-session map: sessionId → (content-block index → tool entry). Two
   // concurrent sessions routinely reuse the same Anthropic content-block
   // indices, so a flat per-index map would let one session's tool ids
@@ -700,6 +715,7 @@ export function useAgentStream() {
 
       if (!("Stream" in agentEvent)) return;
       const streamEvent = agentEvent.Stream;
+      subagentModels.observe(sessionId, streamEvent);
       // A sub-agent's messages live in its Agent widget, not the main chat.
       if (isSubagentTranscriptEvent(streamEvent)) return;
       ensurePromptStartTime(wsId);
@@ -731,7 +747,9 @@ export function useAgentStream() {
                 streamEvent.subtype === "task_notification") &&
               streamEvent.tool_use_id
             ) {
-              const updates: Parameters<typeof updateToolActivity>[2] = {};
+              const updates: Parameters<typeof updateToolActivity>[2] = {
+                agentLastEventAt: new Date().toISOString(),
+              };
               if (streamEvent.task_id) updates.agentTaskId = streamEvent.task_id;
               if (streamEvent.description || streamEvent.summary) {
                 updates.agentDescription =
@@ -1232,6 +1250,7 @@ export function useAgentStream() {
     };
   }, [
     deltaBuffer,
+    subagentModels,
     setStreamingContent,
     clearStreamingThinking,
     addChatMessage,
@@ -1433,6 +1452,9 @@ export function useAgentStream() {
               workflow_progress_json: JSON.stringify(a.workflowProgress ?? []),
               agent_total_tokens: a.agentTotalTokens ?? null,
               agent_duration_ms: a.agentDurationMs ?? null,
+              agent_model: a.agentModel ?? null,
+              agent_model_source: a.agentModelSource ?? null,
+              agent_context_window: a.agentContextWindow ?? null,
             }));
             return saveTurnToolActivities(checkpoint.id, messageCount, activities);
           })()

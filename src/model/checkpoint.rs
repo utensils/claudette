@@ -74,6 +74,17 @@ pub struct TurnToolActivity {
     /// Subagent wall-clock duration from the CLI's task usage.
     #[serde(default)]
     pub agent_duration_ms: Option<i64>,
+    /// The model id on the subagent's chip. `None` for non-Agent tools,
+    /// rows saved before the column existed, and agents nothing named.
+    #[serde(default)]
+    pub agent_model: Option<String>,
+    /// Which rule chose `agent_model`: `input`, `definition`, `parent` or
+    /// `provider`.
+    #[serde(default)]
+    pub agent_model_source: Option<String>,
+    /// The context window the CLI reported for `agent_model`.
+    #[serde(default)]
+    pub agent_context_window: Option<i64>,
 }
 
 fn empty_json_array() -> String {

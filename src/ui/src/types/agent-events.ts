@@ -96,6 +96,8 @@ export type StreamEvent =
       result?: string;
       total_cost_usd?: number;
       duration_ms?: number;
+      /** Per-model totals for the turn; only the context window is kept. */
+      modelUsage?: Record<string, { contextWindow?: number }>;
       // Rust serializes `Option<T>` as `null` when absent (no
       // `skip_serializing_if`), so the wire payload can carry either
       // `{ usage: null }` or `usage` omitted entirely. The cache fields
@@ -201,6 +203,9 @@ export type AdvisorResultContent =
 
 export interface AssistantMessage {
   content: ContentBlock[];
+  /** Concrete model id that produced the message; absent (Rust skips the
+   *  key) when the harness didn't report one. */
+  model?: string;
 }
 
 export type ContentBlock =

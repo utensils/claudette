@@ -12,6 +12,7 @@ mod naming;
 mod process;
 mod provider_subagents;
 mod session;
+pub mod subagent_model;
 pub mod subagent_tracking;
 mod types;
 pub mod workflow_progress;

@@ -891,7 +891,10 @@ mod tests {
     // -- Assistant content extraction --------------------------------------
 
     fn msg(blocks: Vec<ContentBlock>) -> AssistantMessage {
-        AssistantMessage { content: blocks }
+        AssistantMessage {
+            content: blocks,
+            model: None,
+        }
     }
 
     #[test]
@@ -1214,7 +1217,10 @@ mod tests {
 
     fn assistant_event(blocks: Vec<ContentBlock>, parent: Option<&str>) -> AgentEvent {
         AgentEvent::Stream(StreamEvent::Assistant {
-            message: AssistantMessage { content: blocks },
+            message: AssistantMessage {
+                content: blocks,
+                model: None,
+            },
             parent_tool_use_id: parent.map(str::to_string),
         })
     }

@@ -13,6 +13,9 @@ export interface SubagentRun {
   report_summary: string | null;
   updated_at: string;
   revision: number;
+  /** Model the provider reported for this worker (Codex); absent when it
+   *  reported none. */
+  model?: string | null;
 }
 
 export const EMPTY_RUNS: SubagentRun[] = [];

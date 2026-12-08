@@ -10,6 +10,10 @@ pub struct SubagentRunUpdate {
     pub status: Option<String>,
     pub summary: Option<String>,
     pub tool_use_id: Option<String>,
+    /// The model the provider reports for this worker (Codex reports it at
+    /// spawn). `None` when the provider reports none; never inferred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// Native lifecycle and model-authored progress are independent observations.

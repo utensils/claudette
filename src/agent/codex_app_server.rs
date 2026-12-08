@@ -2549,6 +2549,7 @@ fn flush_text_buffer(buffer: &mut CodexTurnOutput) -> Option<AgentEvent> {
     Some(AgentEvent::Stream(StreamEvent::Assistant {
         message: AssistantMessage {
             content: vec![ContentBlock::Text { text }],
+            model: None,
         },
         parent_tool_use_id: None,
     }))
@@ -2568,6 +2569,7 @@ fn flush_thinking_buffer(buffer: &mut CodexTurnOutput) -> Option<AgentEvent> {
     Some(AgentEvent::Stream(StreamEvent::Assistant {
         message: AssistantMessage {
             content: vec![ContentBlock::Thinking { thinking }],
+            model: None,
         },
         parent_tool_use_id: None,
     }))
@@ -2825,6 +2827,7 @@ fn map_notification_to_agent_events_with_context(
                 total_cost_usd: None,
                 duration_ms,
                 usage: None,
+                model_usage: None,
             })]
         }
         CodexNotificationEvent::TurnFailed { message, .. } => {
@@ -2834,6 +2837,7 @@ fn map_notification_to_agent_events_with_context(
                 total_cost_usd: None,
                 duration_ms: None,
                 usage: None,
+                model_usage: None,
             })]
         }
         CodexNotificationEvent::TurnPlanUpdated {
@@ -3072,6 +3076,7 @@ fn map_codex_plan_item_to_agent_events(item: &Value) -> Vec<AgentEvent> {
                 content: vec![ContentBlock::Text {
                     text: plan_text.clone(),
                 }],
+                model: None,
             },
             parent_tool_use_id: None,
         }),
@@ -3165,6 +3170,7 @@ fn codex_compaction_finish_event() -> AgentEvent {
         total_cost_usd: None,
         duration_ms: None,
         usage: None,
+        model_usage: None,
     })
 }
 

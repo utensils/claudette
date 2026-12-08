@@ -188,6 +188,8 @@ impl ChildThreads {
                 update.status = Some("delegated".into());
                 update.assignment = string(&item["agentPath"]);
                 update.tool_use_id = string(&item["id"]);
+                // The model Codex resolved when it created the worker.
+                update.model = string(&item["model"]);
             }
             Some("completed") => update.status = Some("completed".into()),
             Some("interrupted") => update.status = Some("stopped".into()),
@@ -228,6 +230,9 @@ impl ChildThreads {
                 update.parent_run_id = (sender != root).then(|| sender.to_owned());
                 update.tool_use_id = string(&item["id"]);
                 update.assignment = string(&item["prompt"]);
+                // The model requested for the spawn, when one was. The
+                // worker's own `subAgentActivity` carries the resolved one.
+                update.model = string(&item["model"]);
             }
             let state = &item["agentsStates"][id];
             let resumed =
@@ -381,6 +386,40 @@ mod tests {
         };
         assert_eq!(run.status.as_deref(), Some("failed"));
         assert_eq!(run.summary.as_deref(), Some("Worker interrupted"));
+    }
+
+    #[test]
+    fn worker_model_is_the_one_codex_reports_and_absent_when_it_reports_none() {
+        let mut children = ChildThreads::default();
+        let (tx, mut rx) = broadcast::channel(8);
+        let spawn = |child: &str, model: Value| {
+            message(
+                "item/completed",
+                json!({"threadId":"parent","item":{"type":"collabAgentToolCall","id":format!("spawn-{child}"),
+                    "status":"completed","tool":"spawnAgent","prompt":"Check","receiverThreadIds":[child],
+                    "agentsStates":{},"model":model}}),
+            )
+        };
+        assert!(children.route("parent", &spawn("a", json!("gpt-5.5")), &tx));
+        let AgentEvent::SubagentRun(run) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(run.model.as_deref(), Some("gpt-5.5"));
+        assert!(children.route("parent", &spawn("b", Value::Null), &tx));
+        let AgentEvent::SubagentRun(run) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(run.model, None);
+        let started = message(
+            "item/completed",
+            json!({"threadId":"parent","item":{"type":"subAgentActivity","agentThreadId":"c",
+                "agentPath":"/root/c","kind":"started","id":"x","model":"gpt-5.5-mini"}}),
+        );
+        assert!(children.route("parent", &started, &tx));
+        let AgentEvent::SubagentRun(run) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(run.model.as_deref(), Some("gpt-5.5-mini"));
     }
 
     #[test]
