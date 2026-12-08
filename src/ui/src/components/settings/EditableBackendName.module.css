@@ -18,10 +18,14 @@
   cursor: text;
 }
 
-.title:hover,
-.title:focus-visible {
-  outline: none;
+.title:hover {
   background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.title:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
   color: var(--text-primary);
 }
 

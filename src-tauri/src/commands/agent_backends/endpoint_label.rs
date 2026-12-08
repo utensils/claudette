@@ -71,13 +71,80 @@ pub(super) fn follow_base_url(
 
 #[cfg(test)]
 mod tests {
+    use super::super::api_protocol::detects_api_protocol;
+    use super::super::config::{load_backend_configs, save_backend_configs};
     use super::*;
+    use claudette::db::Database;
 
     fn card(base_url: &str, label: &str) -> AgentBackendConfig {
         let mut backend = AgentBackendConfig::builtin_openai_api();
         backend.base_url = Some(base_url.to_string());
         backend.label = label.to_string();
         backend
+    }
+
+    #[test]
+    fn added_endpoints_are_stored_beside_the_builtin_one() {
+        // Users can add any number of API endpoint cards. Each is an
+        // `OpenAiApi` backend under its own id, next to the built-in
+        // `openai-api`, and must survive a save/load round trip as itself.
+        let db = Database::open_in_memory().expect("test db should open");
+        let mut backends = load_backend_configs(&db).expect("defaults load");
+        for (id, base_url) in [
+            ("endpoint-refracthub-com", "https://refracthub.com/v1"),
+            ("endpoint-openrouter-ai", "https://openrouter.ai/api/v1"),
+        ] {
+            let mut added = AgentBackendConfig::builtin_openai_api();
+            added.id = id.to_string();
+            added.base_url = Some(base_url.to_string());
+            added.enabled = true;
+            added.hidden_models = vec![format!("hidden-on-{id}")];
+            backends.push(added);
+        }
+        save_backend_configs(&db, &backends).expect("save should succeed");
+
+        let loaded = load_backend_configs(&db).expect("reload");
+        let endpoint = |id: &str| {
+            loaded
+                .iter()
+                .find(|backend| backend.id == id)
+                .unwrap_or_else(|| panic!("{id} should be stored"))
+        };
+        // The built-in card is untouched and still OpenAI's.
+        let builtin = endpoint("openai-api");
+        assert_eq!(builtin.label, DEFAULT_OPENAI_API_LABEL);
+        assert!(!detects_api_protocol(builtin));
+        assert!(builtin.hidden_models.is_empty());
+
+        // Each added card keeps its own URL and settings, gets its own
+        // host-derived name, and is probed for its protocol.
+        let refract = endpoint("endpoint-refracthub-com");
+        assert_eq!(refract.kind, AgentBackendKind::OpenAiApi);
+        assert_eq!(refract.label, "refracthub.com");
+        assert_eq!(
+            refract.base_url.as_deref(),
+            Some("https://refracthub.com/v1")
+        );
+        assert_eq!(
+            refract.hidden_models,
+            vec!["hidden-on-endpoint-refracthub-com"]
+        );
+        assert!(refract.enabled);
+        assert!(detects_api_protocol(refract));
+
+        let openrouter = endpoint("endpoint-openrouter-ai");
+        assert_eq!(openrouter.label, "openrouter.ai");
+        assert_eq!(
+            openrouter.hidden_models,
+            vec!["hidden-on-endpoint-openrouter-ai"]
+        );
+        assert_eq!(
+            loaded
+                .iter()
+                .filter(|backend| backend.kind == AgentBackendKind::OpenAiApi)
+                .count(),
+            3
+        );
     }
 
     #[test]
