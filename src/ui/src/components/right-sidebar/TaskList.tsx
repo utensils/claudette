@@ -10,6 +10,7 @@ import type {
 import type { WorkspaceTaskHistoryResult } from "../../hooks/useWorkspaceTaskHistory";
 import { useActiveTaskScroll } from "../../hooks/useActiveTaskScroll";
 import { SubagentDetails, SubagentStatus } from "./SubagentDetails";
+import { SubagentPane } from "./SubagentPane";
 import { ChildProcessList } from "./ChildProcessList";
 import { ChildRunList } from "./ChildRunList";
 import { useChildWorkCounts } from "../../hooks/useChildWorkCounts";
@@ -221,6 +222,7 @@ export const TaskList = memo(function TaskList({
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
   const listRef = useRef<HTMLDivElement>(null);
   const { current, sessions, siblings, subagents } = taskHistory;
+  const historyRuns = sessions.flatMap((entry) => entry.runs);
 
   // The active task drives auto-scroll: when its id changes the hook brings
   // the matching row into view (unless the user has scrolled away).
@@ -232,7 +234,6 @@ export const TaskList = memo(function TaskList({
 
   const hasCurrent = current.tasks.length > 0;
   const hasHistory = sessions.length > 0;
-  const hasSubagents = subagents.length > 0;
   const hasSiblings = siblings.length > 0;
   const processes = workspaceId ? backgroundProcesses : NO_PROCESSES;
   const childWork = useChildWorkCounts();
@@ -270,8 +271,12 @@ export const TaskList = memo(function TaskList({
         )}
 
         <ChildRunList />
-        {hasSubagents &&
-          subagents.map((run) => <SubagentSection key={run.id} run={run} />)}
+        <SubagentPane
+          workspaceId={workspaceId}
+          runs={subagents}
+          historyRuns={historyRuns}
+          renderRunTasks={(run) => <TaskRows tasks={run.tasks} />}
+        />
 
         {hasSiblings &&
           siblings.map((sibling) => (

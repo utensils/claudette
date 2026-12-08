@@ -5,6 +5,7 @@ import {
   findToolActivity,
   findToolActivityWhere,
 } from "../stores/findToolActivity";
+import { noteAgentTaskEvent, pruneForegroundAgentTasks } from "../utils/liveAgentTasks";
 import { collectInFlightWorkflows } from "../stores/inFlightWorkflows";
 import {
   FAILED_BACKGROUND_TASK_STATUS,
@@ -47,6 +48,10 @@ import { buildCompactionSentinel } from "../utils/compactionSentinel";
 import { pickMeterUsageFromResult } from "./pickMeterUsageFromResult";
 import { setPlanModeAndPersist } from "../components/chat/planModePersistence";
 import { applyAdvisorBlocks, type AdvisorActivityOps } from "./advisorStream";
+import {
+  createStoreSubagentModelTracker,
+  type SubagentModelTracker,
+} from "./subagentModelTracking";
 import {
   applyCommandLineEvent,
   approvalDetailValue,
@@ -285,6 +290,9 @@ function persistBackgroundAgentActivity(
     agentToolUseCount: activity.agentToolUseCount ?? null,
     agentTotalTokens: activity.agentTotalTokens ?? null,
     agentDurationMs: activity.agentDurationMs ?? null,
+    agentModel: activity.agentModel ?? null,
+    agentModelSource: activity.agentModelSource ?? null,
+    agentContextWindow: activity.agentContextWindow ?? null,
   }).catch((err) => {
     debugChat("stream", "persist background agent failed", {
       toolUseId,
@@ -591,6 +599,14 @@ export function useAgentStream() {
   });
   const deltaBuffer = deltaBufferRef.current;
 
+  // Subagent model attribution (requested model, observed model, context
+  // window); see `subagentModelTracking.ts`.
+  const subagentModelsRef = useRef<SubagentModelTracker | null>(null);
+  subagentModelsRef.current ??= createStoreSubagentModelTracker(
+    persistBackgroundAgentActivity,
+  );
+  const subagentModels = subagentModelsRef.current;
+
   // Per-session map: sessionId → (content-block index → tool entry). Two
   // concurrent sessions routinely reuse the same Anthropic content-block
   // indices, so a flat per-index map would let one session's tool ids
@@ -673,6 +689,8 @@ export function useAgentStream() {
         // (`completedTurns`) and the update has one place to land.
         reapInFlightWorkflows(sessionId, updateToolActivity);
         reapInFlightAgents(sessionId, updateToolActivity);
+        useAppStore.getState().clearLiveAgentTasks(sessionId);
+        subagentModels.reset(sessionId);
         turnMessageCountRef.current[sessionId] = 0;
         turnFinalizedRef.current[sessionId] = false;
         turnCheckpointIdRef.current[sessionId] = undefined;
@@ -700,6 +718,7 @@ export function useAgentStream() {
 
       if (!("Stream" in agentEvent)) return;
       const streamEvent = agentEvent.Stream;
+      subagentModels.observe(sessionId, streamEvent);
       // A sub-agent's messages live in its Agent widget, not the main chat.
       if (isSubagentTranscriptEvent(streamEvent)) return;
       ensurePromptStartTime(wsId);
@@ -731,7 +750,9 @@ export function useAgentStream() {
                 streamEvent.subtype === "task_notification") &&
               streamEvent.tool_use_id
             ) {
-              const updates: Parameters<typeof updateToolActivity>[2] = {};
+              const updates: Parameters<typeof updateToolActivity>[2] = {
+                agentLastEventAt: new Date().toISOString(),
+              };
               if (streamEvent.task_id) updates.agentTaskId = streamEvent.task_id;
               if (streamEvent.description || streamEvent.summary) {
                 updates.agentDescription =
@@ -760,10 +781,21 @@ export function useAgentStream() {
               }
               if (streamEvent.status) {
                 updates.agentStatus = streamEvent.status;
-              } else if (streamEvent.subtype === "task_progress") {
+              } else if (
+                streamEvent.subtype === "task_progress" ||
+                streamEvent.subtype === "task_started"
+              ) {
+                // A quick agent may never send progress: starting is running.
                 updates.agentStatus = "running";
               }
               updateToolActivity(sessionId, streamEvent.tool_use_id, updates);
+              noteAgentTaskEvent(
+                useAppStore.getState(),
+                sessionId,
+                streamEvent.tool_use_id,
+                streamEvent.subtype,
+                updates.agentStatus,
+              );
               // A backgrounded Workflow usually finishes after the turn
               // that launched it has already been checkpointed, so its
               // final tree has nowhere to land — `save_turn_tool_activities`
@@ -1186,6 +1218,7 @@ export function useAgentStream() {
             turnFinalizedRef.current[sessionId] = true;
             turnSawUsageRef.current[sessionId] = false;
             updateChatSession(sessionId, { agent_status: "Idle" });
+            pruneForegroundAgentTasks(useAppStore.getState(), sessionId);
             syncWorkspaceTurnStatus(wsId);
             clearPromptStartTimeIfWorkspaceIdle(wsId);
             useAppStore.getState().markWorkspaceAsUnread(wsId);
@@ -1232,6 +1265,7 @@ export function useAgentStream() {
     };
   }, [
     deltaBuffer,
+    subagentModels,
     setStreamingContent,
     clearStreamingThinking,
     addChatMessage,
@@ -1295,6 +1329,9 @@ export function useAgentStream() {
           updates.agentThinkingBlocks = thinkingBlocks;
         }
         updateToolActivity(sessionId, activity.toolUseId, updates);
+        useAppStore
+          .getState()
+          .setAgentTaskLive(sessionId, activity.toolUseId, false);
         persistBackgroundAgentActivity(sessionId, activity.toolUseId);
         return;
       }
@@ -1433,6 +1470,9 @@ export function useAgentStream() {
               workflow_progress_json: JSON.stringify(a.workflowProgress ?? []),
               agent_total_tokens: a.agentTotalTokens ?? null,
               agent_duration_ms: a.agentDurationMs ?? null,
+              agent_model: a.agentModel ?? null,
+              agent_model_source: a.agentModelSource ?? null,
+              agent_context_window: a.agentContextWindow ?? null,
             }));
             return saveTurnToolActivities(checkpoint.id, messageCount, activities);
           })()

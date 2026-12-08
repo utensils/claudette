@@ -110,6 +110,35 @@ describe("agentStatusState", () => {
   });
 });
 
+describe("agentStatusState — background agents", () => {
+  it("reads as running while background agents work, over an idle parent", () => {
+    expect(agentStatusState({ agentStatus: "Idle", backgroundAgents: true })).toBe("running");
+    expect(agentStatusState({ agentStatus: "IdleWithBackground", backgroundAgents: true })).toBe("running");
+  });
+
+  it("keeps background Bash alone reading as idle", () => {
+    expect(agentStatusState({ agentStatus: "IdleWithBackground" })).toBe("idle");
+  });
+
+  it("holds the unread completion until the background agents finish", () => {
+    expect(
+      agentStatusState({ agentStatus: "Idle", unreadCompletion: true, backgroundAgents: true }),
+    ).toBe("running");
+    expect(agentStatusState({ agentStatus: "Idle", unreadCompletion: true })).toBe("done");
+  });
+
+  it("still lets a question outrank them", () => {
+    expect(
+      agentStatusState({
+        agentStatus: "Idle",
+        backgroundAgents: true,
+        needsAttention: true,
+        attentionKind: "Ask",
+      }),
+    ).toBe("needs-you");
+  });
+});
+
 describe("agentStatusStateFromKind", () => {
   it("maps SessionStatusIcon kinds to glyph states", () => {
     expect(agentStatusStateFromKind("running")).toBe("running");

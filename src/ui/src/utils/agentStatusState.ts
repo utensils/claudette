@@ -25,6 +25,10 @@ export interface AgentStatusStateInput {
   unreadCompletion?: boolean;
   /** The workspace is asleep: nothing runs for it in the background. */
   sleeping?: boolean;
+  /** Background agents are still working after the parent's turn ended
+   *  (`utils/liveAgentTasks.ts`). Reads as running; background Bash does
+   *  not, so a long-lived dev server never makes a workspace look busy. */
+  backgroundAgents?: boolean;
 }
 
 /**
@@ -33,18 +37,18 @@ export interface AgentStatusStateInput {
  * Precedence matches the sidebar row and dashboard card (and therefore
  * SessionStatusIcon's callers):
  *   needs attention (Ask → needs-you, Plan → plan)
- *   → unread completion, only while the agent is not busy → done
- *   → Running / Compacting → running
+ *   → unread completion, only while nothing is working → done
+ *   → Running / Compacting, or background agents working → running
  *   → Stopped / { Error } → stopped
  *   → asleep (and not busy) → sleeping
  *   → Idle / IdleWithBackground / unknown → idle
  */
 export function agentStatusState(input: AgentStatusStateInput): AgentStatusState {
-  const { agentStatus, needsAttention, attentionKind, unreadCompletion, sleeping } = input;
+  const { agentStatus, needsAttention, attentionKind, unreadCompletion, sleeping, backgroundAgents } = input;
   if (needsAttention) {
     return attentionKind === "Plan" ? "plan" : "needs-you";
   }
-  const busy = isAgentBusy(agentStatus);
+  const busy = isAgentBusy(agentStatus) || !!backgroundAgents;
   // Sleep stops every agent, so a sleeping workspace is never busy; the
   // check keeps a stale flag from hiding a live run.
   if (sleeping && !busy) return "sleeping";

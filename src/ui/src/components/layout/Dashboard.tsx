@@ -30,6 +30,7 @@ import {
   STATUS_ORDER,
   type DashboardEntry,
 } from "../dashboard/dashboardModel";
+import { sessionsHaveLiveAgents } from "../../utils/liveAgentTasks";
 import styles from "./Dashboard.module.css";
 import viewStyles from "../dashboard/DashboardView.module.css";
 
@@ -62,6 +63,8 @@ export function Dashboard() {
   const subagentControls = useAppStore((s) => s.subagentControls);
   const unreadCompletions = useAppStore((s) => s.unreadCompletions);
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
+  const liveAgentTasks = useAppStore((s) => s.liveAgentTasks);
+  const subagentRuns = useAppStore((s) => s.subagentRuns);
   const openModal = useAppStore((s) => s.openModal);
   const addToast = useAppStore((s) => s.addToast);
   const selectedRepositoryId = useAppStore((s) => s.selectedRepositoryId);
@@ -140,6 +143,7 @@ export function Dashboard() {
         attention.get(ws.id) ?? NO_FLAGS,
         unreadCompletions.has(ws.id),
         ws.sleeping,
+        sessionsHaveLiveAgents(liveAgentTasks, sessionsByWorkspace[ws.id], subagentRuns),
       ),
       lastUsed: lastUsedById.get(ws.id) ?? ws.created_at,
     }));
@@ -149,7 +153,7 @@ export function Dashboard() {
       return order !== 0 ? order : b.lastUsed.localeCompare(a.lastUsed);
     });
     return rows;
-  }, [activeWorkspaces, attention, unreadCompletions, lastUsedById, repoMap]);
+  }, [activeWorkspaces, attention, unreadCompletions, lastUsedById, repoMap, liveAgentTasks, subagentRuns, sessionsByWorkspace]);
 
   // Same buckets as the status chips, so the live line matches them.
   const live = useMemo(() => liveCounts(entries), [entries]);

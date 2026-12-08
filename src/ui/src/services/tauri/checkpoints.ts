@@ -96,6 +96,9 @@ export interface AgentActivityUpdate {
   agentToolUseCount?: number | null;
   agentTotalTokens?: number | null;
   agentDurationMs?: number | null;
+  agentModel?: string | null;
+  agentModelSource?: string | null;
+  agentContextWindow?: number | null;
 }
 
 /** Persist a background subagent's outcome onto its activity row. Needed

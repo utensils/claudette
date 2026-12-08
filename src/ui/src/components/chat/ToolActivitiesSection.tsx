@@ -90,6 +90,7 @@ export const ToolActivitiesSection = memo(function ToolActivitiesSection({
               <AgentToolCallGroup
                 key={group.key}
                 activity={first}
+                sessionId={sessionId}
                 searchQuery={searchQuery}
                 worktreePath={worktreePath}
                 inline

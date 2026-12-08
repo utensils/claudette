@@ -1,5 +1,6 @@
 import { createSubagentControlsSlice, type SubagentControlsSlice } from "./slices/subagentControlsSlice";
 import { createSubagentRunsSlice, type SubagentRunsSlice } from "./slices/subagentRunsSlice";
+import { createLiveAgentTasksSlice, type LiveAgentTasksSlice } from "./slices/liveAgentTasksSlice";
 import { createChildProcessesSlice, type ChildProcessesSlice } from "./slices/childProcessesSlice";
 import { createChildRunsSlice, type ChildRunsSlice } from "./slices/childRunsSlice";
 import { create } from "zustand";
@@ -114,6 +115,7 @@ export type AppState = RepositoriesSlice &
   ChatSlice &
   SubagentControlsSlice &
   SubagentRunsSlice &
+  LiveAgentTasksSlice &
   ChildProcessesSlice &
   ChildRunsSlice &
   AgentInteractionSlice &
@@ -143,6 +145,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createChatSlice(...a),
   ...createSubagentControlsSlice(...a),
   ...createSubagentRunsSlice(...a),
+  ...createLiveAgentTasksSlice(...a),
   ...createChildProcessesSlice(...a),
   ...createChildRunsSlice(...a),
   ...createAgentInteractionSlice(...a),

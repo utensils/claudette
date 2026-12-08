@@ -60,10 +60,12 @@ export function cardStatus(
   flags: WorkspaceAttentionFlags,
   unreadCompletion: boolean,
   sleeping = false,
+  backgroundAgents = false,
 ): AgentStatusState {
   return agentStatusState({
     agentStatus,
     sleeping,
+    backgroundAgents,
     needsAttention: flags.question || flags.plan,
     attentionKind: flags.question ? "Ask" : flags.plan ? "Plan" : null,
     unreadCompletion,

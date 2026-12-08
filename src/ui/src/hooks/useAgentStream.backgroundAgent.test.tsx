@@ -161,6 +161,9 @@ describe("useAgentStream — background subagents in completed turns", () => {
   });
 
   it("applies SubagentStop and persists the outcome to the saved row", async () => {
+    useAppStore.setState({
+      liveAgentTasks: { [SESSION_ID]: [AGENT_TOOL_USE_ID] },
+    });
     await mountHook();
     await hook({
       hook_event_name: "SubagentStop",
@@ -169,6 +172,7 @@ describe("useAgentStream — background subagents in completed turns", () => {
     });
     expect(agent()?.agentStatus).toBe("completed");
     expect(agent()?.agentResultText).toBe("Found 3 issues.");
+    expect(useAppStore.getState().liveAgentTasks[SESSION_ID]).toBeUndefined();
     expect(persistAgentSpy).toHaveBeenCalledWith(
       SESSION_ID,
       AGENT_TOOL_USE_ID,

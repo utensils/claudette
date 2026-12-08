@@ -438,4 +438,16 @@ describe("useWorkflowActivityStatus", () => {
 
     expect(activityNow()?.agentStatus).toBe("running");
   });
+
+  it("clears the workflow from liveAgentTasks when it finishes", async () => {
+    useAppStore.setState({
+      completedTurns: { [SESSION_ID]: [turn("t1", [workflowActivity()])] },
+      liveAgentTasks: { [SESSION_ID]: [WF_ID] },
+    });
+    await mountHook();
+
+    await fireStatus({ status: "completed", workflow_progress: null });
+
+    expect(useAppStore.getState().liveAgentTasks[SESSION_ID]).toBeUndefined();
+  });
 });

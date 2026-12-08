@@ -193,7 +193,10 @@ impl AcpTurnState {
             Vec::new()
         } else {
             vec![AgentEvent::Stream(StreamEvent::Assistant {
-                message: AssistantMessage { content: blocks },
+                message: AssistantMessage {
+                    content: blocks,
+                    model: None,
+                },
                 parent_tool_use_id: None,
             })]
         }
@@ -666,6 +669,7 @@ impl AcpSession {
                             total_cost_usd: None,
                             duration_ms,
                             usage,
+                            model_usage: None,
                         })
                     } else if stop_reason == "refusal" {
                         AgentEvent::Stream(StreamEvent::Result {
@@ -674,6 +678,7 @@ impl AcpSession {
                             total_cost_usd: None,
                             duration_ms,
                             usage,
+                            model_usage: None,
                         })
                     } else {
                         AgentEvent::Stream(StreamEvent::Result {
@@ -682,6 +687,7 @@ impl AcpSession {
                             total_cost_usd: None,
                             duration_ms,
                             usage,
+                            model_usage: None,
                         })
                     }
                 }
@@ -702,6 +708,7 @@ impl AcpSession {
                     total_cost_usd: None,
                     duration_ms,
                     usage: None,
+                    model_usage: None,
                 }),
                 Err(_) => AgentEvent::Stream(StreamEvent::Result {
                     subtype: "error".to_string(),
@@ -711,6 +718,7 @@ impl AcpSession {
                     total_cost_usd: None,
                     duration_ms,
                     usage: None,
+                    model_usage: None,
                 }),
             };
             let _ = event_tx.send(result_event);

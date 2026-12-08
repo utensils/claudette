@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskStatus, TrackedTask } from "../../hooks/useTaskTracker";
 import type { WorkspaceTaskHistoryResult } from "../../hooks/useWorkspaceTaskHistory";
 import "../../i18n";
+const stopAgentBackgroundTask = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("../../services/tauri/pty", () => ({
+  stopAgentBackgroundTask,
+}));
+
 import { useAppStore } from "../../stores/useAppStore";
 import { subagentSessionKey } from "../../types/subagent";
 import type { TerminalTab } from "../../types/terminal";
@@ -272,6 +277,114 @@ describe("TaskList", () => {
     expect(withProcess.textContent).not.toContain(EMPTY);
     expect(withProcess.textContent).toContain("cargo");
     useAppStore.setState({ childProcesses: {}, childRuns: {}, selectedWorkspaceId: null, selectedSessionIdByWorkspaceId: {} });
+  });
+
+  it("shows a native worker's summary once, as its action line", async () => {
+    const history = taskHistory();
+    history.subagents = [{
+      id: "codex-1", label: "Worker", tasks: [], completedCount: 0, totalCount: 0, status: "running",
+      agent: { status: "running", summary: "Reading the session store" },
+    }];
+    const container = await render(<TaskList taskHistory={history} />);
+    expect(container.textContent?.split("Reading the session store").length).toBe(2);
+  });
+
+  it("renders failed/stopped totals, per-agent stop, and jump-to-chat expansion/tab-switch", async () => {
+    stopAgentBackgroundTask.mockClear();
+    const a1 = {
+      toolUseId: "a1",
+      toolName: "Agent",
+      inputJson: JSON.stringify({ description: "Live scout" }),
+      resultText: "",
+      collapsed: true,
+      summary: "Live scout",
+      agentStatus: "running",
+      agentTaskId: "task-live-1",
+    };
+    const a2 = {
+      toolUseId: "a2",
+      toolName: "Agent",
+      inputJson: JSON.stringify({ description: "Broken scout" }),
+      resultText: "",
+      collapsed: true,
+      summary: "Broken scout",
+      agentStatus: "failed",
+      agentResultText: "Rate limit exceeded",
+    };
+    const a3 = {
+      toolUseId: "a3",
+      toolName: "Agent",
+      inputJson: JSON.stringify({ description: "Disconnected scout" }),
+      resultText: "",
+      collapsed: true,
+      summary: "Disconnected scout",
+      agentStatus: "running",
+    };
+    useAppStore.setState({
+      selectedSessionIdByWorkspaceId: { "ws-1": "s-1" },
+      activeFileTabByWorkspace: { "ws-1": "src/main.rs" },
+      toolActivities: { "s-1": [a1, a2, a3] },
+      collapsedToolGroupsBySession: { "s-1": { "agents:a1": true, "agent:a2": true } },
+    });
+    // Mount a fake chat row target so we can assert scroll + highlight.
+    const fakeRow = document.createElement("div");
+    fakeRow.setAttribute("data-agent-tool-use-id", "a2");
+    const scrollIntoView = vi.fn();
+    fakeRow.scrollIntoView = scrollIntoView;
+    document.body.appendChild(fakeRow);
+    mountedContainers.push(fakeRow);
+
+    const history = taskHistory();
+    history.sessions = [{
+      session: {
+        ...history.sessions[0].session,
+        id: "s-1",
+        name: "Chat",
+        status: "Active",
+      },
+      runs: [{
+        id: "h-a3", sequence: 1, label: "Disconnected scout", tasks: [],
+        completedCount: 0, totalCount: 0,
+        agent: { status: "disconnected", toolUseId: "a3" },
+      }],
+    }];
+    const container = await render(<TaskList taskHistory={history} workspaceId="ws-1" />);
+    expect(container.textContent).toContain("1 running");
+    expect(container.textContent).toContain("0 done");
+    expect(container.textContent).toContain("1 failed");
+    expect(container.textContent).toContain("1 stopped");
+    // The disconnected sibling must show its stopped glyph (`sleeping` crescent
+    // via `taskStateGlyph("stopped")`), not a pulsing running glyph.
+    const pane = container.querySelector('section[aria-label="Waiting on 1 agent"]')!;
+    const glyphs = [...pane.querySelectorAll("[data-state]")].map((el) =>
+      el.getAttribute("data-state"),
+    );
+    expect(glyphs).toEqual(["running", "stopped", "sleeping"]);
+    expect(pane.textContent).toContain("Disconnected");
+
+    // Per-agent compact Stop button stops only the running agent.
+    const stopBtn = pane.querySelector('button[aria-label="Stop Live scout"]') as HTMLButtonElement;
+    expect(stopBtn).toBeTruthy();
+    await act(async () => stopBtn.click());
+    expect(stopAgentBackgroundTask).toHaveBeenCalledWith("s-1", "task-live-1");
+
+    // Clicking an agent clears any active file tab, expands both the rollup
+    // group and the individual row, scrolls it into view, and highlights it.
+    const buttons = [...pane.querySelectorAll("button")];
+    const target = buttons.find((b) => b.textContent?.includes("Broken scout")) as HTMLButtonElement;
+    await act(async () => target.click());
+    expect(useAppStore.getState().activeFileTabByWorkspace["ws-1"]).toBeNull();
+    expect(useAppStore.getState().collapsedToolGroupsBySession["s-1"]?.["agents:a1"]).toBe(false);
+    expect(useAppStore.getState().collapsedToolGroupsBySession["s-1"]?.["agent:a2"]).toBe(false);
+    expect(scrollIntoView).toHaveBeenCalled();
+    expect(fakeRow.dataset.highlighted).toBe("true");
+
+    useAppStore.setState({
+      selectedSessionIdByWorkspaceId: {},
+      activeFileTabByWorkspace: {},
+      toolActivities: {},
+      collapsedToolGroupsBySession: {},
+    });
   });
 
   it("renders subagent buckets under their agent label", async () => {
@@ -560,7 +673,7 @@ describe("AgentsPanel", () => {
     expect(sectionLabels(container)).toEqual([
       "Current tasks",
       "Agents launched from this chat",
-      "Subagent: Agent A: build pagination",
+      "Waiting on 1 agent",
       "Processes",
       "Processes running under this chat",
       "Task history",

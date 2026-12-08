@@ -62,6 +62,18 @@ pub struct CompactMetadata {
     pub duration_ms: u64,
 }
 
+/// One `result.modelUsage` entry. The CLI reports the window per model,
+/// including models only a subagent used.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ModelUsageEntry {
+    #[serde(
+        default,
+        rename = "contextWindow",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub context_window: Option<u64>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct TaskUsage {
     #[serde(default)]
@@ -261,6 +273,14 @@ pub enum StreamEvent {
         duration_ms: Option<i64>,
         #[serde(default)]
         usage: Option<TokenUsage>,
+        /// Per-model totals for the turn, keyed by model id. Only the
+        /// context window is kept: it sizes a subagent's context meter.
+        #[serde(
+            default,
+            rename = "modelUsage",
+            skip_serializing_if = "Option::is_none"
+        )]
+        model_usage: Option<std::collections::BTreeMap<String, ModelUsageEntry>>,
     },
 
     #[serde(rename = "user")]
@@ -567,6 +587,11 @@ pub enum UserContentBlock {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssistantMessage {
     pub content: Vec<ContentBlock>,
+    /// The concrete model id that produced the message
+    /// (`claude-haiku-5-5`). Kept so a subagent's chip can show the model it
+    /// actually ran on; skipped when absent so other payloads are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -618,6 +643,35 @@ pub fn parse_stream_line(line: &str) -> Result<StreamEvent, serde_json::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subagent_message_model_and_result_context_windows_survive_a_round_trip() {
+        let line = r#"{"type":"assistant","parent_tool_use_id":"toolu_1","message":{"model":"claude-haiku-5-5","content":[{"type":"text","text":"hi"}]}}"#;
+        let event = parse_stream_line(line).unwrap();
+        let StreamEvent::Assistant { message, .. } = &event else {
+            panic!("expected assistant")
+        };
+        assert_eq!(message.model.as_deref(), Some("claude-haiku-5-5"));
+        assert!(
+            serde_json::to_string(&event)
+                .unwrap()
+                .contains("\"model\":\"claude-haiku-5-5\"")
+        );
+
+        let line = r#"{"type":"result","subtype":"success","modelUsage":{"claude-haiku-5-5":{"inputTokens":4,"contextWindow":200000}}}"#;
+        let StreamEvent::Result { model_usage, .. } = parse_stream_line(line).unwrap() else {
+            panic!("expected result")
+        };
+        assert_eq!(
+            model_usage.unwrap()["claude-haiku-5-5"].context_window,
+            Some(200_000)
+        );
+
+        // Main-session messages without a model serialize as before.
+        let line = r#"{"type":"assistant","message":{"content":[]}}"#;
+        let out = serde_json::to_string(&parse_stream_line(line).unwrap()).unwrap();
+        assert!(!out.contains("model"));
+    }
 
     #[test]
     fn test_parse_system_init() {

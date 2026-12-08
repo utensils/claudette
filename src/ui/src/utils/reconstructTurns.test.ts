@@ -441,4 +441,30 @@ describe("reconstructCompletedTurns", () => {
       }
     });
   });
+
+  it("restores persisted subagent model attribution", () => {
+    const data = makeTurnData("cp1", "m1");
+    data.activities[0] = {
+      ...data.activities[0],
+      tool_name: "Agent",
+      agent_model: "claude-haiku-5-5",
+      agent_model_source: "input",
+      agent_context_window: 200_000,
+      agent_total_tokens: 31_331,
+    };
+    const [turn] = reconstructCompletedTurns([makeMsg("m1")], [data]);
+    expect(turn.activities[0]).toMatchObject({
+      agentModel: "claude-haiku-5-5",
+      agentModelSource: "input",
+      agentContextWindow: 200_000,
+      agentTotalTokens: 31_331,
+    });
+  });
+
+  it("reads rows saved before model attribution as unattributed", () => {
+    const [turn] = reconstructCompletedTurns([makeMsg("m1")], [makeTurnData("cp1", "m1")]);
+    expect(turn.activities[0].agentModel).toBeNull();
+    expect(turn.activities[0].agentModelSource).toBeNull();
+    expect(turn.activities[0].agentContextWindow).toBeNull();
+  });
 });

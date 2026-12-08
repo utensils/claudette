@@ -1470,6 +1470,24 @@ fn load_installed_plugins_file() -> InstalledPluginsFile {
     })
 }
 
+/// Install directory of the active installation of the plugin named
+/// `plugin_name` (the part of `name@marketplace` before the `@`), for the
+/// given repository. Used to find a plugin's agent definitions.
+pub fn plugin_install_dir(plugin_name: &str, repo_path: Option<&Path>) -> Option<PathBuf> {
+    let installed = load_installed_plugins_file();
+    installed
+        .plugins
+        .iter()
+        .filter(|(id, _)| id.split('@').next() == Some(plugin_name))
+        .find_map(|(_, installs)| select_installation(installs, repo_path))
+        .map(|install| PathBuf::from(&install.install_path))
+}
+
+/// Claude Code's config directory: `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
+pub fn claude_config_dir() -> PathBuf {
+    claude_config_home_dir()
+}
+
 fn resolve_active_installation(
     plugin_id: &str,
     repo_path: Option<&Path>,

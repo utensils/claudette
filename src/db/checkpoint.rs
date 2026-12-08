@@ -28,6 +28,9 @@ pub struct AgentActivityUpdate {
     pub agent_tool_use_count: Option<i32>,
     pub agent_total_tokens: Option<i64>,
     pub agent_duration_ms: Option<i64>,
+    pub agent_model: Option<String>,
+    pub agent_model_source: Option<String>,
+    pub agent_context_window: Option<i64>,
 }
 
 /// Outcome of [`Database::finish_workflow_activity`].
@@ -878,9 +881,10 @@ impl Database {
                     agent_task_id, agent_description, agent_last_tool_name,
                     agent_tool_use_count, agent_status, agent_tool_calls_json,
                     agent_thinking_blocks_json, agent_result_text, workflow_progress_json,
-                    agent_total_tokens, agent_duration_ms
+                    agent_total_tokens, agent_duration_ms,
+                    agent_model, agent_model_source, agent_context_window
                  )
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
             )?;
             for a in activities {
                 stmt.execute(params![
@@ -904,6 +908,9 @@ impl Database {
                     a.workflow_progress_json,
                     a.agent_total_tokens,
                     a.agent_duration_ms,
+                    a.agent_model,
+                    a.agent_model_source,
+                    a.agent_context_window,
                 ])?;
             }
         }
@@ -943,9 +950,10 @@ impl Database {
                     agent_task_id, agent_description, agent_last_tool_name,
                     agent_tool_use_count, agent_status, agent_tool_calls_json,
                     agent_thinking_blocks_json, agent_result_text, workflow_progress_json,
-                    agent_total_tokens, agent_duration_ms
+                    agent_total_tokens, agent_duration_ms,
+                    agent_model, agent_model_source, agent_context_window
                  )
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
             )?;
             for a in activities {
                 stmt.execute(params![
@@ -969,6 +977,9 @@ impl Database {
                     a.workflow_progress_json,
                     a.agent_total_tokens,
                     a.agent_duration_ms,
+                    a.agent_model,
+                    a.agent_model_source,
+                    a.agent_context_window,
                 ])?;
             }
         }
@@ -1039,7 +1050,10 @@ impl Database {
                     agent_thinking_blocks_json = COALESCE(?4, agent_thinking_blocks_json),
                     agent_tool_use_count = COALESCE(?5, agent_tool_use_count),
                     agent_total_tokens = COALESCE(?6, agent_total_tokens),
-                    agent_duration_ms = COALESCE(?7, agent_duration_ms)
+                    agent_duration_ms = COALESCE(?7, agent_duration_ms),
+                    agent_model = COALESCE(?10, agent_model),
+                    agent_model_source = COALESCE(?11, agent_model_source),
+                    agent_context_window = COALESCE(?12, agent_context_window)
               WHERE id = (
                     SELECT ta.id FROM turn_tool_activities ta
                       JOIN conversation_checkpoints cp ON cp.id = ta.checkpoint_id
@@ -1058,6 +1072,9 @@ impl Database {
                 update.agent_duration_ms,
                 tool_use_id,
                 chat_session_id,
+                update.agent_model,
+                update.agent_model_source,
+                update.agent_context_window,
             ],
         )
     }
@@ -1421,7 +1438,8 @@ impl Database {
                     ta.agent_description, ta.agent_last_tool_name,
                     ta.agent_tool_use_count, ta.agent_status, ta.agent_tool_calls_json,
                     ta.agent_thinking_blocks_json, ta.agent_result_text, ta.workflow_progress_json,
-                    ta.agent_total_tokens, ta.agent_duration_ms
+                    ta.agent_total_tokens, ta.agent_duration_ms,
+                    ta.agent_model, ta.agent_model_source, ta.agent_context_window
              FROM turn_tool_activities ta
              JOIN conversation_checkpoints cp ON ta.checkpoint_id = cp.id
              WHERE cp.workspace_id = ?1
@@ -1450,6 +1468,9 @@ impl Database {
                     workflow_progress_json: row.get(17)?,
                     agent_total_tokens: row.get(18)?,
                     agent_duration_ms: row.get(19)?,
+                    agent_model: row.get(20)?,
+                    agent_model_source: row.get(21)?,
+                    agent_context_window: row.get(22)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1537,7 +1558,8 @@ impl Database {
                     ta.agent_description, ta.agent_last_tool_name,
                     ta.agent_tool_use_count, ta.agent_status, ta.agent_tool_calls_json,
                     ta.agent_thinking_blocks_json, ta.agent_result_text, ta.workflow_progress_json,
-                    ta.agent_total_tokens, ta.agent_duration_ms
+                    ta.agent_total_tokens, ta.agent_duration_ms,
+                    ta.agent_model, ta.agent_model_source, ta.agent_context_window
              FROM turn_tool_activities ta
              JOIN conversation_checkpoints cp ON ta.checkpoint_id = cp.id
              WHERE cp.chat_session_id = ?1
@@ -1566,6 +1588,9 @@ impl Database {
                     workflow_progress_json: row.get(17)?,
                     agent_total_tokens: row.get(18)?,
                     agent_duration_ms: row.get(19)?,
+                    agent_model: row.get(20)?,
+                    agent_model_source: row.get(21)?,
+                    agent_context_window: row.get(22)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1660,6 +1685,9 @@ mod tests {
             workflow_progress_json: "[]".into(),
             agent_total_tokens: None,
             agent_duration_ms: None,
+            agent_model: None,
+            agent_model_source: None,
+            agent_context_window: None,
         }
     }
 
@@ -1980,6 +2008,41 @@ mod tests {
         assert_eq!(saved.agent_result_text.as_deref(), Some("partial"));
         assert_eq!(saved.agent_total_tokens, Some(84_669));
         assert_eq!(saved.agent_duration_ms, Some(180_027));
+    }
+
+    /// A subagent's model arrives with its first message, often after the
+    /// launching turn was saved; it must land on the row and replay intact.
+    #[test]
+    fn test_agent_model_attribution_is_saved_updated_and_replayed() {
+        let db = setup_db_with_workspace();
+        db.insert_chat_message(&make_chat_msg(&db, "m1", "w1", ChatRole::Assistant, "a1"))
+            .unwrap();
+        let cp = make_checkpoint(&db, "cp1", "w1", "m1", 0);
+        let session = cp.chat_session_id.clone();
+        db.insert_checkpoint(&cp).unwrap();
+        let mut agent = make_tool_activity("a1", "cp1", "Agent", 0);
+        agent.agent_model = Some("haiku".into());
+        agent.agent_model_source = Some("input".into());
+        db.insert_turn_tool_activities(&[agent]).unwrap();
+        let saved = &db.list_completed_turns("w1").unwrap()[0].activities[0];
+        assert_eq!(saved.agent_model.as_deref(), Some("haiku"));
+        assert_eq!(saved.agent_context_window, None);
+
+        db.update_turn_agent_activity(
+            &session,
+            "tu_a1",
+            &AgentActivityUpdate {
+                agent_model: Some("claude-haiku-5-5".into()),
+                agent_context_window: Some(200_000),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let saved = &db.list_completed_turns("w1").unwrap()[0].activities[0];
+        assert_eq!(saved.agent_model.as_deref(), Some("claude-haiku-5-5"));
+        // Not supplied → preserved.
+        assert_eq!(saved.agent_model_source.as_deref(), Some("input"));
+        assert_eq!(saved.agent_context_window, Some(200_000));
     }
 
     #[test]

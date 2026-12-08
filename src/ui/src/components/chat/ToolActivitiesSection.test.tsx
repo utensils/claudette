@@ -18,6 +18,7 @@ vi.mock("../../workers/highlight.worker?worker", () => ({
 import type { CompletedTurn, ToolActivity } from "../../stores/useAppStore";
 import { AgentToolCallGroup } from "./AgentToolCallGroup";
 import styles from "./ChatPanel.module.css";
+import rowStyles from "./SubagentRow.module.css";
 import groupStyles from "./ToolCallGroup.module.css";
 import { ToolActivitiesSection } from "./ToolActivitiesSection";
 import { TurnSummary } from "./TurnSummary";
@@ -93,7 +94,7 @@ afterEach(async () => {
 });
 
 describe("AgentToolCallGroup", () => {
-  it("shows the Agent tool name untinted beside its glyph, description in summary styling", async () => {
+  it("leads with the description, untinted, after the state glyph", async () => {
     const container = await render(
       <AgentToolCallGroup
         activity={activity("Agent", {
@@ -104,16 +105,15 @@ describe("AgentToolCallGroup", () => {
       />,
     );
 
-    const name = container.querySelector(`.${styles.toolName}`);
-    expect(name?.textContent).toBe("Agent");
-    expect(name?.getAttribute("style")).toBeNull();
-    expect(name?.previousElementSibling?.classList.contains(styles.toolGlyph)).toBe(true);
-
-    const summary = container.querySelector(`.${styles.toolSummary}`);
-    expect(summary?.textContent).toBe("AgentRandom");
-    expect(summary?.getAttribute("style")).toBeNull();
-    // State sits at the header's end as the AgentStatus glyph.
-    expect(container.querySelector(`.${styles.agentHeaderState}`)?.getAttribute("data-state")).toBeTruthy();
+    // No "Agent" tool-name label: the description is the title.
+    expect(container.querySelector(`.${styles.toolName}`)).toBeNull();
+    const title = container.querySelector(`.${rowStyles.rowTitle}`);
+    expect(title?.textContent).toBe("AgentRandom");
+    expect(title?.getAttribute("style")).toBeNull();
+    // The AgentStatus glyph leads the row.
+    const glyph = title?.previousElementSibling;
+    expect(glyph?.getAttribute("role")).toBe("img");
+    expect(glyph?.getAttribute("data-state")).toBeTruthy();
   });
 
   it("uses the unbordered inline variant when grouping is disabled", async () => {
@@ -128,7 +128,7 @@ describe("AgentToolCallGroup", () => {
     expect(
       container.querySelector(`.${styles.agentToolGroupInline}`),
     ).toBeTruthy();
-    expect(container.querySelector(`.${styles.agentToolGroup}`)).toBeNull();
+    expect(container.querySelector(`.${rowStyles.agentRow}`)).toBeNull();
   });
 
   it("ignores collapsed/onToggle props when rendering inline (legacy contract)", async () => {
@@ -174,11 +174,11 @@ describe("AgentToolCallGroup", () => {
     );
 
     const header = container.querySelector(
-      `.${styles.agentToolGroupHeader}[role="button"]`,
+      `.${rowStyles.agentRowHeader}[role="button"]`,
     ) as HTMLElement;
     expect(header.getAttribute("aria-expanded")).toBe("false");
     expect(header.getAttribute("aria-label")).toBe(
-      "Expand Agent transcript details",
+      "Expand Audit UI transcript details",
     );
   });
 
@@ -279,8 +279,8 @@ describe("ToolActivitiesSection", () => {
     expect(
       container.querySelector(`.${styles.agentToolGroupInline}`),
     ).toBeTruthy();
-    expect(container.querySelector(`.${styles.agentToolGroup}`)).toBeNull();
-    expect(container.textContent).toContain("Agent");
+    expect(container.querySelector(`.${rowStyles.agentRow}`)).toBeNull();
+    expect(container.textContent).toContain("Audit UI");
     expect(container.textContent).toContain("Read");
   });
 
@@ -754,14 +754,17 @@ describe("ToolActivitiesSection", () => {
     expect(header).toBeTruthy();
     expect(header?.getAttribute("aria-expanded")).toBe("false");
     expect(header?.textContent).toMatch(/^›/);
-    // Header label + progress row visible while collapsed.
-    expect(container.textContent).toContain("Agent");
-    expect(container.textContent).toContain("Audit UI");
-    expect(container.textContent).toContain("running");
-    expect(container.textContent).toContain("3 agent tool calls");
-    expect(container.textContent).toContain("latest: Read");
+    // Title, state, counts and latest action visible while collapsed.
+    expect(container.querySelector(`.${rowStyles.rowTitle}`)?.textContent).toBe("Audit UI");
+    expect(
+      container.querySelector(`.${rowStyles.agentRowHeader} [role="img"]`)?.getAttribute("data-state"),
+    ).toBe("running");
+    expect(container.querySelector(`.${rowStyles.rowStats}`)?.textContent).toContain("3 calls");
+    expect(container.querySelector(`.${rowStyles.rowAction}`)?.textContent).toBe("Bash");
+    // Silent since its last call: reads as quiet.
+    expect(container.querySelector('[data-recency="quiet"]')).toBeTruthy();
     // Per-tool-call list hidden while collapsed.
-    expect(container.textContent).not.toContain("Bash");
+    expect(container.querySelector(`.${styles.agentNestedChat}`)).toBeNull();
   });
 
   it("expands a live Agent group on header click and reveals nested tool calls", async () => {
@@ -962,7 +965,7 @@ describe("ToolActivitiesSection", () => {
     );
 
     expect(container.querySelector('[role="button"][aria-expanded]')).toBeNull();
-    expect(container.textContent).toContain("Agent");
+    expect(container.textContent).toContain("Inline run");
     expect(container.textContent).toContain("Bash");
   });
 
@@ -1269,7 +1272,7 @@ describe("TurnSummary", () => {
     // matching the live rendering.
     expect(container.querySelector(`.${groupStyles.turnHeader}`)).toBeNull();
     const header = container.querySelector(
-      `.${styles.agentToolGroupHeader}[role="button"]`,
+      `.${rowStyles.agentRowHeader}[role="button"]`,
     ) as HTMLElement;
     expect(header.getAttribute("aria-expanded")).toBe("true");
     expect(header.getAttribute("aria-controls")).toBeTruthy();
@@ -1308,8 +1311,8 @@ describe("TurnSummary", () => {
     expect(
       container.querySelector(`.${styles.agentToolGroupInline}`),
     ).toBeTruthy();
-    expect(container.querySelector(`.${styles.agentToolGroup}`)).toBeNull();
-    expect(container.textContent).toContain("Agent");
+    expect(container.querySelector(`.${rowStyles.agentRow}`)).toBeNull();
+    expect(container.textContent).toContain("Review changes");
     expect(container.textContent).toContain("Bash");
   });
 });

@@ -467,6 +467,9 @@ fn copy_history(
                     workflow_progress_json: a.workflow_progress_json.clone(),
                     agent_total_tokens: a.agent_total_tokens,
                     agent_duration_ms: a.agent_duration_ms,
+                    agent_model: a.agent_model.clone(),
+                    agent_model_source: a.agent_model_source.clone(),
+                    agent_context_window: a.agent_context_window,
                 })
                 .collect();
             db.insert_turn_tool_activities(&remapped)?;
@@ -756,6 +759,9 @@ mod tests {
             workflow_progress_json: "[]".into(),
             agent_total_tokens: None,
             agent_duration_ms: None,
+            agent_model: None,
+            agent_model_source: None,
+            agent_context_window: None,
         }])
         .unwrap();
         db.insert_turn_tool_activities(&[TurnToolActivity {
@@ -779,6 +785,9 @@ mod tests {
             workflow_progress_json: "[]".into(),
             agent_total_tokens: None,
             agent_duration_ms: None,
+            agent_model: None,
+            agent_model_source: None,
+            agent_context_window: None,
         }])
         .unwrap();
         db

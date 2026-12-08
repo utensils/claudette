@@ -2,6 +2,7 @@ import type { StateCreator } from "zustand";
 import { getSubagentRuns } from "../../services/tauri/subagentRuns";
 import { EMPTY_RUNS, subagentSessionKey, type SubagentRun } from "../../types/subagent";
 import type { AppState } from "../useAppStore";
+import { withHostEndedRuns } from "./liveAgentTasksSlice";
 
 export interface SubagentRunsSlice {
   subagentRuns: Record<string, SubagentRun[]>;
@@ -36,6 +37,7 @@ export const createSubagentRunsSlice: StateCreator<AppState, [], [], SubagentRun
     mergeSubagentRuns: (connectionId, runs) => set((state) => {
       const next = { ...state.subagentRuns };
       const changed = new Set<string>();
+      const liveAgentTasks = withHostEndedRuns(state.liveAgentTasks, runs);
       for (const run of runs) {
         const key = subagentSessionKey(connectionId, run.session_id);
         const rows = next[key] ?? [];
@@ -48,7 +50,8 @@ export const createSubagentRunsSlice: StateCreator<AppState, [], [], SubagentRun
         if (index === -1) next[key].push(run);
         else next[key][index] = run;
       }
-      return changed.size ? { subagentRuns: next } : state;
+      if (!changed.size) return liveAgentTasks === state.liveAgentTasks ? state : { liveAgentTasks };
+      return { subagentRuns: next, liveAgentTasks };
     }),
     reloadSubagentRuns: async (connectionId, sessionId, invalidate = false) => {
       const key = subagentSessionKey(connectionId, sessionId);
@@ -90,6 +93,7 @@ export const createSubagentRunsSlice: StateCreator<AppState, [], [], SubagentRun
           next.push(...byId.values());
           return {
             subagentRuns: { ...s.subagentRuns, [key]: next },
+            liveAgentTasks: withHostEndedRuns(s.liveAgentTasks, next),
             prunedSubagentIds: withPrunedClaudeIds(s.prunedSubagentIds, key, removed),
           };
         });

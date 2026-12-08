@@ -121,6 +121,11 @@ describe("repoAttention", () => {
     };
     expect(repoAttention("r1", workspaces, sessions, new Set(["b"]))).toEqual({ count: 2, ask: false });
     expect(repoAttention("r2", workspaces, sessions, new Set())).toEqual({ count: 1, ask: true });
+    // Holding the unread badge while background agents work also holds the repo count.
+    const sessionsWithB = { ...sessions, b: [makeSession("sb", "b")] };
+    expect(
+      repoAttention("r1", workspaces, sessionsWithB, new Set(["b"]), { sb: ["toolu_1"] }),
+    ).toEqual({ count: 1, ask: false });
   });
 });
 
@@ -148,6 +153,7 @@ describe("WorkspaceRow", () => {
       completedTurns: {},
       sidebarShowPrTag: true,
       sidebarShowBranch: true,
+      liveAgentTasks: {},
     });
   });
 
@@ -275,6 +281,17 @@ describe("WorkspaceRow", () => {
     const { container } = await renderUi(<>{row("a", renders)}</>);
     expect(container.querySelector('[data-state="sleeping"]')).not.toBeNull();
     expect(container.querySelector('[data-state="idle"]')).toBeNull();
+  });
+
+  it("reads busy while background agents work after the parent's turn ended", async () => {
+    useAppStore.setState({ liveAgentTasks: { sa: ["toolu_1"] }, unreadCompletions: new Set(["a"]) });
+    const renders: Record<string, number> = {};
+    const { container } = await renderUi(<>{row("a", renders)}</>);
+    expect(container.querySelector('[data-state="running"]')).not.toBeNull();
+    expect(container.querySelector('[data-state="done"]')).toBeNull();
+
+    await actUi(() => useAppStore.setState({ liveAgentTasks: {} }));
+    expect(container.querySelector('[data-state="done"]')).not.toBeNull();
   });
 
   it("shows no PR tag on an archived workspace", async () => {

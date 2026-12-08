@@ -112,6 +112,9 @@ function turnFromData(data: CompletedTurnData): TaskActivityTurn {
       agentResultText: activity.agent_result_text,
       agentTotalTokens: activity.agent_total_tokens ?? null,
       agentDurationMs: activity.agent_duration_ms ?? null,
+      agentModel: activity.agent_model ?? null,
+      agentModelSource: activity.agent_model_source ?? null,
+      agentContextWindow: activity.agent_context_window ?? null,
     })),
   };
 }

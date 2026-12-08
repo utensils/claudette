@@ -31,6 +31,17 @@ export interface ToolActivity {
   /** Subagent usage reported on `task_progress` / `task_notification`. */
   agentTotalTokens?: number | null;
   agentDurationMs?: number | null;
+  /** Model id on the subagent's chip: the concrete id its own messages
+   *  reported, else the resolved request. Persisted. */
+  agentModel?: string | null;
+  /** Which rule chose `agentModel` (`input` / `definition` / `parent` /
+   *  `provider`; see `utils/subagentModel.ts`). Persisted. */
+  agentModelSource?: string | null;
+  /** Context window the CLI reported for `agentModel`. Persisted. */
+  agentContextWindow?: number | null;
+  /** When the subagent last emitted anything (task event, message or tool
+   *  call). Live only; replay falls back to its tool calls' timestamps. */
+  agentLastEventAt?: string | null;
   /** Phase/agent tree for a `Workflow` tool activity. Undefined for every
    *  other tool, and also for a workflow whose first progress tick hasn't
    *  landed yet. */
@@ -657,6 +668,10 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (
           agentResultText: a.agentResultText,
           agentTotalTokens: a.agentTotalTokens,
           agentDurationMs: a.agentDurationMs,
+          agentModel: a.agentModel,
+          agentModelSource: a.agentModelSource,
+          agentContextWindow: a.agentContextWindow,
+          agentLastEventAt: a.agentLastEventAt,
           workflowProgress: a.workflowProgress,
         })),
         messageCount,
