@@ -69,6 +69,13 @@ pub fn data_dir() -> PathBuf {
         .join("claudette")
 }
 
+/// Root of stored document HTML: `<data_dir>/documents/`. Each version is
+/// `<document-id>/<number>.html` beneath it. Follows [`data_dir`], so
+/// `$CLAUDETTE_DATA_DIR` moves it with the database.
+pub fn documents_dir() -> PathBuf {
+    data_dir().join("documents")
+}
+
 /// Strip the `\\?\` verbatim-path prefix when it hides a plain
 /// drive-letter path (`\\?\C:\...`). Leaves the string untouched when the
 /// prefix is absent or when stripping would change semantics — notably
@@ -133,6 +140,17 @@ mod tests {
         let _guard = env_lock().lock().unwrap_or_else(|p| p.into_inner());
         unsafe { std::env::set_var("CLAUDETTE_DATA_DIR", "/tmp/fresh-user-data") };
         assert_eq!(data_dir(), PathBuf::from("/tmp/fresh-user-data"));
+        unsafe { std::env::remove_var("CLAUDETTE_DATA_DIR") };
+    }
+
+    #[test]
+    fn documents_dir_follows_data_dir_override() {
+        let _guard = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        unsafe { std::env::set_var("CLAUDETTE_DATA_DIR", "/tmp/fresh-user-data") };
+        assert_eq!(
+            documents_dir(),
+            PathBuf::from("/tmp/fresh-user-data").join("documents")
+        );
         unsafe { std::env::remove_var("CLAUDETTE_DATA_DIR") };
     }
 
