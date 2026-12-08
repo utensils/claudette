@@ -977,6 +977,7 @@ fn main() {
             // wakeups/routines on boot and dispatches overdue rows through
             // the same chat-send path as user-entered prompts.
             commands::scheduling::start_scheduler(app.handle().clone());
+            commands::factory::supervisor::start(app.handle());
 
             // Build the env-provider fs watcher now that the AppHandle
             // exists. On a change: invalidate the matching cache entry
@@ -1257,6 +1258,7 @@ fn main() {
             commands::metrics::get_dashboard_metrics,
             commands::metrics::get_workspace_metrics_batch,
             commands::metrics::get_analytics_metrics,
+            commands::metrics::get_usage_breakdown,
             commands::metrics::get_workspace_usage_totals,
             // Diff
             commands::diff::load_diff_files,
@@ -1288,6 +1290,37 @@ fn main() {
             commands::scheduling::pause_scheduled_routine,
             commands::scheduling::resume_scheduled_routine,
             commands::scheduling::list_scheduled_task_runs,
+            commands::factory::list_factories,
+            commands::factory::get_factory,
+            commands::factory::list_factory_tasks,
+            commands::factory::list_factory_runs,
+            commands::factory::list_factory_events,
+            commands::factory::manage::create_factory,
+            commands::factory::manage::get_recipe_for_new_factory,
+            commands::factory::manage::validate_factory_recipe,
+            commands::factory::manage::get_factory_status,
+            commands::factory::manage::get_factory_for_workspace,
+            commands::factory::manage::update_factory_settings,
+            commands::factory::manage::pause_factory,
+            commands::factory::manage::resume_factory,
+            commands::factory::manage::complete_factory,
+            commands::factory::manage::archive_factory,
+            commands::factory::manage::create_factory_task,
+            commands::factory::manage::update_factory_task,
+            commands::factory::manage::reorder_factory_backlog,
+            commands::factory::manage::complete_factory_owner_action,
+            commands::factory::manage::list_factory_events_page,
+            commands::factory::manage::get_factory_usage,
+            commands::factory::insights::get_factory_insights,
+            commands::factory::insights::get_factories_overview,
+            commands::factory::insights::request_factory_task_changes,
+            commands::factory::recipes::get_default_factory_recipe,
+            commands::factory::recipes::list_factory_builtin_briefs,
+            commands::factory::recipes::list_factory_recipe_templates,
+            commands::factory::recipes::save_factory_recipe_template,
+            commands::factory::recipes::delete_factory_recipe_template,
+            commands::factory::recipes::preview_factory_prompt,
+            commands::factory::recipes::check_factory_recipe_prompts,
             commands::scheduling::list_scheduled_calendar,
             // PTY
             pty::spawn_pty,

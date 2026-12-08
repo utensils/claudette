@@ -6,14 +6,17 @@ import {
   computeStatusVisibleWorkspaces,
   STATUS_BUCKET_ORDER,
 } from "../../utils/sidebarJumpTargets";
+import type { SidebarGroup, SidebarView } from "../../utils/sidebarView";
 import {
   activeRunForTask,
+  buildSidebarNodeGroups,
   buildSidebarTree,
   buildStatusNodeBuckets,
   collapsedFactoryChildIds,
   computeStatusVisibleRows,
   dragOrderedWorkspaces,
   factoryRollup,
+  nodeGroupJumpWorkspaces,
   nodeWorkspaces,
   resolveJumpTarget,
   topLevelWorkspaces,
@@ -363,9 +366,14 @@ describe("resolveJumpTarget", () => {
     { id: "repo-2", remote_connection_id: null },
   ] as unknown as Repository[];
   const base = (over: Partial<JumpState> = {}): JumpState => ({
-    sidebarGroupBy: "repo",
+    sidebarGroupBy: "project",
+    sidebarSortBy: "manual",
     sidebarShowArchived: false,
+    sidebarHideSleeping: false,
+    sidebarHideBaseBranch: false,
     sidebarRepoFilter: "all",
+    defaultBranches: {},
+    manualWorkspaceOrderByRepo: {},
     workspaces: [
       makeWorkspace("w1", { repository_id: "repo-1" }),
       makeWorkspace("lead", { repository_id: "repo-1" }),
@@ -374,39 +382,108 @@ describe("resolveJumpTarget", () => {
     repositories: repos,
     scmSummary: {},
     statusGroupCollapsed: {},
+    sessionsByWorkspace: {},
+    unreadCompletions: new Set(),
+    lastMessages: {},
     factories: [makeFactory("f1", "lead")],
     tasksByFactory: tasks(makeTask("t1", "f1", "w1")),
     factoryExpanded: {},
-    needsAttention: none,
     ...over,
   });
 
-  it("repo mode skips a worker hidden in a collapsed factory", () => {
+  it("project mode skips a worker hidden in a collapsed factory", () => {
     expect(resolveJumpTarget(base(), 0)).toEqual({ kind: "workspace", id: "lead" });
   });
 
-  it("repo mode may land on a worker once its factory is expanded", () => {
+  it("project mode may land on a worker once its factory is expanded", () => {
     expect(resolveJumpTarget(base({ factoryExpanded: { f1: true } }), 0)).toEqual({
       kind: "workspace",
       id: "w1",
     });
   });
 
-  it("repo mode opens an empty project and ignores an index past the repos", () => {
+  it("project mode opens an empty project and ignores an index past the repos", () => {
     expect(resolveJumpTarget(base(), 1)).toEqual({ kind: "repository", id: "repo-2" });
     expect(resolveJumpTarget(base(), 2)).toBeNull();
   });
 
-  it("status mode jumps over the children of a collapsed factory", () => {
-    const state = base({ sidebarGroupBy: "status" });
+  it("pr mode jumps over the children of a collapsed factory", () => {
+    const state = base({ sidebarGroupBy: "pr" });
     expect(resolveJumpTarget(state, 0)).toEqual({ kind: "workspace", id: "lead" });
     expect(resolveJumpTarget(state, 1)).toEqual({ kind: "workspace", id: "plain" });
     expect(resolveJumpTarget(state, 2)).toBeNull();
   });
 
-  it("status mode counts the children once the factory is expanded", () => {
-    const state = base({ sidebarGroupBy: "status", factoryExpanded: { f1: true } });
+  it("pr mode counts the children once the factory is expanded", () => {
+    const state = base({ sidebarGroupBy: "pr", factoryExpanded: { f1: true } });
     expect(resolveJumpTarget(state, 1)).toEqual({ kind: "workspace", id: "w1" });
     expect(resolveJumpTarget(state, 2)).toEqual({ kind: "workspace", id: "plain" });
+  });
+});
+
+describe("buildSidebarNodeGroups", () => {
+  const lead = makeWorkspace("lead");
+  const w1 = makeWorkspace("w1", { agent_status: "Running" });
+  const plain = makeWorkspace("plain");
+  const factories = [makeFactory("f1", "lead")];
+  const byFactory = tasks(makeTask("t1", "f1", "w1"));
+  const group = (key: string, kind: SidebarGroup["kind"], workspaces: SidebarGroup["workspaces"]): SidebarGroup => ({
+    key,
+    kind,
+    id: key,
+    workspaces,
+  });
+  const view = (groups: SidebarGroup[]): SidebarView => ({ groups, displayedRepos: [], jumpWorkspaces: [] });
+  const inputs = { factories, tasksByFactory: byFactory, scmSummary: { lead: summary("merged") }, needsAttention: none };
+  const shape = (groups: ReturnType<typeof buildSidebarNodeGroups>) =>
+    groups.map((g) => [g.group.key, ids(g.nodes), g.workspaces.map((w) => w.id)]);
+
+  it("by PR keeps a factory whole, in its most urgent member's bucket", () => {
+    const out = buildSidebarNodeGroups(
+      view([group("status:in-progress", "pr", [w1, plain]), group("status:merged", "pr", [lead])]),
+      "pr",
+      inputs,
+    );
+    // The running worker pulls the factory into its bucket; the emptied
+    // merged bucket is dropped, as the view drops empty buckets.
+    expect(shape(out)).toEqual([["status:in-progress", ["F:lead", "plain"], ["lead", "w1", "plain"]]]);
+  });
+
+  it("by agent state puts a factory in the first group any member is in", () => {
+    const out = buildSidebarNodeGroups(
+      view([group("agent:running", "agent", [w1]), group("agent:idle", "agent", [plain, lead])]),
+      "agent",
+      inputs,
+    );
+    expect(shape(out)).toEqual([
+      ["agent:running", ["F:lead"], ["lead", "w1"]],
+      ["agent:idle", ["plain"], ["plain"]],
+    ]);
+  });
+
+  it("by project nests per group and keeps empty projects", () => {
+    const out = buildSidebarNodeGroups(
+      view([group("repo-1", "project", [plain, lead, w1]), group("repo-2", "project", [])]),
+      "project",
+      inputs,
+    );
+    expect(shape(out)).toEqual([
+      ["repo-1", ["plain", "F:lead"], ["plain", "lead", "w1"]],
+      ["repo-2", [], []],
+    ]);
+  });
+
+  it("jumps over collapsed groups and collapsed factories' workers", () => {
+    const groups = buildSidebarNodeGroups(
+      view([group("agent:running", "agent", [w1]), group("agent:idle", "agent", [plain, lead])]),
+      "agent",
+      inputs,
+    );
+    const jump = (collapsed: Record<string, boolean>, expanded: Record<string, boolean>) =>
+      nodeGroupJumpWorkspaces(groups, "agent", collapsed, expanded).map((w) => w.id);
+    expect(jump({}, {})).toEqual(["lead", "plain"]);
+    expect(jump({}, { f1: true })).toEqual(["lead", "w1", "plain"]);
+    expect(jump({ "agent:running": true }, { f1: true })).toEqual(["plain"]);
+    expect(nodeGroupJumpWorkspaces(groups, "project", {}, {})).toEqual([]);
   });
 });

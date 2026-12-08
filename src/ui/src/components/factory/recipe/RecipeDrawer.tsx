@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { X } from "lucide-react";
+import { Icon } from "../../ui";
 import { useAppStore } from "../../../stores/useAppStore";
 import { getRecipeForNewFactory, updateFactorySettings } from "../../../services/tauri";
 import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
@@ -181,7 +181,7 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
           aria-label={t("drawer.close")}
           title={t("drawer.close")}
         >
-          <X size={16} aria-hidden="true" />
+          <Icon name="close" size={16} />
         </button>
       </header>
 

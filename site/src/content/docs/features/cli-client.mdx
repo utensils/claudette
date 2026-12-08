@@ -83,7 +83,7 @@ claudette version                      # GUI app + protocol version
 
 Output formats vary by subcommand:
 
-- **Table by default, JSON with `--json`**: `workspace list`, `repo list`, `pr list`, `plugin list` — these have a human-readable table renderer; pass `--json` to get the raw JSON for scripting.
+- **Table by default, JSON with `--json`**: `workspace list`, `repo list`, `pr list`, `plugin list`, and `factory list`, `factory show`, `factory run list`, `factory events`, `factory owner-action list` — these have a human-readable table renderer; pass `--json` to get the raw JSON for scripting.
 - **Always JSON**: every other IPC-backed command except `agent` (`capabilities`, `chat *`, `workspace create`, `workspace archive`, `pr show`, `plugin invoke`, `rpc`, etc.) returns JSON straight from the GUI, regardless of `--json`.
 - **Plain text**: `version` prints two human-readable lines (CLI version + GUI version when reachable). `completion <shell>` writes the generated shell-completion script to stdout.
 - **The wrapped command's output only**: `agent run` adds nothing to stdout or stderr, and `agent report` prints nothing on success.
@@ -147,6 +147,9 @@ claudette chat send <session-id> @./prompt.md \
   --effort high \
   --chrome \
   --permission standard
+
+# Pick the agent backend (and its model) for this turn
+claudette chat send <session-id> "Port this to Rust" --backend codex --model gpt-6-sol
 ```
 
 Boolean flags are tri-state — pass `--plan` to force on, `--no-plan` to force off, or omit both to inherit the GUI default. This lets a script override a workspace-level toggle in either direction without rewriting settings.
@@ -154,6 +157,7 @@ Boolean flags are tri-state — pass `--plan` to force on, `--no-plan` to force 
 | Flag | Values | Effect |
 |---|---|---|
 | `--model` | `opus`, `sonnet`, `haiku`, `claude-fable-5-2`, `claude-fable-5-1`, `claude-opus-5`, `claude-opus-4-8`, ... | Override model for this turn |
+| `--backend` | A backend id: `anthropic`, `codex`, `ollama`, `openai-api`, ... (Settings > Models) | Agent backend for this turn. Without `--model`, the backend's default model is used. Omit to use the app's default backend |
 | `--plan` / `--no-plan` | — | Plan mode (read-only until approved) |
 | `--thinking` / `--no-thinking` | — | Extended thinking |
 | `--fast` / `--no-fast` | — | Fast mode (built-in support: Opus 5.5, Opus 5, Opus 4.8) |
@@ -263,6 +267,87 @@ claudette routine delete weekday-prs                            # Delete by id o
 ```
 
 `routine create` accepts literal prompts, `@file` prompts, and `-` for stdin, matching `chat send`. See [Agent Scheduling](/claudette/features/agent-scheduling/) for the cron semantics.
+
+## Factories
+
+`factory` drives [Factories](/claudette/features/factories/): a lead agent working a backlog through worker and reviewer agents. Wherever a command takes `<factory>`, pass its id or its name; a name shared by two factories is refused with both ids. `--repo` likewise takes a repository id or name.
+
+```sh
+# Factories
+claudette factory list                                     # Table; --json for the raw list
+claudette factory show <factory>                           # Board, active runs, owner actions, decisions, spend
+claudette factory get <factory>                            # The stored factory row (settings, recipe) as JSON
+claudette factory create --repo <repo> --name "Login" --goal @goal.md \
+  [--recipe-file recipe.json] [--max-workers 3] [--budget 25] \
+  [--task "Add the form" --task "Add the API"]
+claudette factory pause <factory>
+claudette factory resume <factory>                         # Also wakes the lead
+claudette factory complete <factory>
+claudette factory archive <factory> [--archive-workers]    # Worker branches are kept
+claudette factory settings <factory> [--name N] [--goal G] [--max-workers N] \
+  [--budget USD | --clear-budget] [--recipe-file recipe.json]
+claudette factory roles <factory>                          # Recipe roles a run can use
+claudette factory usage <factory>                          # Spend and tokens by role and task
+claudette factory insights <factory>                       # Dashboard data as JSON: spend per run and hour, timeline
+claudette factory overview [--since RFC3339]               # Active and paused factories as JSON (default: since local midnight)
+claudette factory events <factory> [--after <id>] [--limit N]
+
+# Tasks and the backlog
+claudette factory task add <factory> "<title>" [--spec @spec.md] [--acceptance A]... \
+  [--out-of-scope TEXT] [--risk routine|risky] [--depends-on <task>]... [--hot-file PATH]...
+claudette factory task update <task> [--title T] [same flags as add] \
+  [--clear-acceptance] [--clear-depends-on] [--clear-hot-files]
+claudette factory task move <factory> <task> <stage> [--reason R]
+claudette factory task request-changes <factory> <task> --note "<what should change>"
+claudette factory task restart <factory> <task> --reason "<why>"
+claudette factory task block <factory> <task> "<reason>"
+claudette factory task unblock <factory> <task>
+claudette factory task link <factory> <task> [--issue N] [--issue-url U] [--pr N] [--pr-url U]
+claudette factory backlog reorder <factory> <task> <task>...
+
+# Runs and reviews
+claudette factory run spawn <factory> <task> <role> [--reason R] [--risk R]... [--decided D]...
+claudette factory run resume <run> [--note N] [--findings-file findings.json]
+claudette factory run stop <run> [--reason R]
+claudette factory run report <factory> <run>
+claudette factory run list <factory> [--task <task>]
+claudette factory review spawn <factory> <task> [--role <role>] [--risk R]... [--decided D]...
+
+# Journal
+claudette factory decision add <factory> "<decision>" [--reason R] [--task <task>]
+claudette factory owner-action add <factory> "<what the owner should do>"
+claudette factory owner-action done <factory> <action-id> [--note N]
+claudette factory owner-action list <factory>
+claudette factory lesson add <factory> "<lesson>"
+```
+
+| Command | Notes |
+|---|---|
+| `show` | `--json` prints the raw status snapshot the lead reads. |
+| `create` | `--goal` and `task add --spec` accept literal text, `@file` or `-` (stdin), like `chat send`. Without `--recipe-file`, the repository's `.claudette.json` recipe or the app's is used. |
+| `create`, `settings` | `--budget` must be a finite amount, zero or more; `nan`, `inf` and negative values are refused. |
+| `settings` | Only the flags you pass change. `--clear-budget` removes the spend limit. |
+| `task update` | Each flag replaces that field; a repeatable flag (`--acceptance`, `--depends-on`, `--hot-file`) replaces the whole list, and `--clear-acceptance`, `--clear-depends-on`, `--clear-hot-files` empty it. |
+| `task add` | Run in your own terminal on an active factory, it wakes the lead to look at the new task (one lead turn; tasks added close together share it). Run inside an agent session, it does not. |
+| `decision add` | `--task` ties the decision to a task of that factory, so it shows in the task's side panel; a task of another factory is `not_found`. |
+| `task restart` | Starts a task over: clears its workspace link and returns it to `backlog`, so the next implement run gets a fresh workspace from the base branch. The old workspace and its branch are kept (one still active is archived). An old workspace that is active is archived, which stops any agent or chat running in it. Refused while a run on the task is unfinished (`task_has_active_run`), unless the factory is active (`factory_not_active`), and with `task_restart_refused` while its review round is open, for a `done` task, and for a backlog task with no workspace. Run inside an agent session it is also refused (`task_restart_refused`) for a task you approved. See [Starting a task over](/claudette/features/factories/#starting-a-task-over). |
+| `settings` | At the budget the lead is no longer woken; raising `--budget` above the spend, or `--clear-budget`, delivers what was held. See [When the budget is reached](/claudette/features/factories/#when-the-budget-is-reached). |
+| `task move` | Stages: `backlog`, `in_flight`, `in_review`, `awaiting_approval`, `done`. |
+| `task request-changes` | Only for a task in `awaiting_approval`: closes its open approval request, records the note (at most 2,000 characters; `@file` or `-` for stdin) and wakes the lead. Otherwise `not_awaiting_approval`. |
+| `backlog reorder` | Name every backlog task, first to last. |
+| `run spawn` | `<role>` is a recipe role id from `factory roles`, such as `implement-routine`. |
+| `run resume` | Starts a fix round on a settled worker run. `--findings-file` is a JSON array of blocking findings, each `{"path", "line", "scenario", "fix"}` (`line` may be `null`). |
+| `run stop` | Settles the run as stopped, then stops its agent. The lead's run ends only with its factory. |
+| `events` | Oldest first. Without `--after`, the newest `--limit` events (default 200, at most 500). |
+| `owner-action list` | Open actions, newest first, from the status snapshot (at most 100). |
+
+Every other `factory` command prints the JSON the app returns. When the app refuses, the CLI prints the reason and exits with status 1; with `--json` it also prints a `{"code", "message"}` object on stdout, so scripts can branch on `code` (for example `not_found`, `factory_has_active_runs`, `illegal_stage_move`). The CLI's own errors carry a code too: an unknown `<factory>` or `--repo` gives `not_found`, a shared name or bad input (nothing to change, an unreadable or non-JSON file) gives `invalid`, and `app_not_running` means the desktop app is not open. An app too old for factories answers with a message saying so.
+
+### Owner-only commands
+
+Some factory commands are the owner's: `owner-action done`, `task request-changes`, `task move … done`, `complete`, `archive`, and `settings` changes to `--budget`, `--clear-budget`, `--max-workers` or `--recipe-file`. When the CLI runs inside an agent session (`CLAUDETTE_SESSION_ID` is set, as it is for every agent Claudette runs), these exit with status 1 and `{"code": "owner_only", "message": "this action is the owner's; ask them in the factory's owner actions"}` before contacting the app. Everything else, such as `show`, `task add`/`update`, `run spawn`, `review spawn`, `decision add` and `owner-action add`, stays available to agents.
+
+From an agent session, the CLI also sends `caller_session_id` with every `factory_*` call, including `claudette rpc factory_*`, and the app refuses the same owner-only calls when it is present. This is a guardrail that stops a lead approving its own work by shelling out, not a security boundary: a process can unset the variable or leave the parameter out. Workspace terminals do not set `CLAUDETTE_SESSION_ID`, so the owner's commands work there.
 
 ## Tracking agent runs from scripts
 

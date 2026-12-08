@@ -1,6 +1,6 @@
 import { useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { X } from "lucide-react";
+import { Icon } from "../../ui";
 import type { RecipeAgent } from "../../../types/factory";
 import type { Model } from "../../chat/modelRegistry";
 import {
@@ -118,7 +118,7 @@ export function AgentRow({ agent, onChange, onRemove, registry, label, field, ha
           aria-label={t("agent.remove", { label })}
           title={t("agent.remove", { label })}
         >
-          <X size={14} aria-hidden="true" />
+          <Icon name="close" size={14} />
         </button>
       )}
     </div>

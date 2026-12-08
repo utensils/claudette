@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { Trash2 } from "lucide-react";
+import { Icon } from "../../ui";
 import type { RecipeAgent, RecipeRole } from "../../../types/factory";
 import type { PromptPreview } from "../../../types/factoryRecipe";
 import type { Model } from "../../chat/modelRegistry";
@@ -142,7 +142,7 @@ export function RoleEditor({
               aria-label={t("role.remove", { role: role.label || role.id })}
               title={t("role.remove", { role: role.label || role.id })}
             >
-              <Trash2 size={14} aria-hidden="true" />
+              <Icon name="delete" size={14} />
             </button>
           )}
         </div>

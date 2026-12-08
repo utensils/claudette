@@ -117,6 +117,7 @@ describe("review panel: one reviewer per agent harness", () => {
       backend("agy", "antigravity", ["gem-3"]),
     ],
     true,
+    true,
   );
   const app: RecipeAgent = { backend_id: null, model: null, effort: null };
   const review = (agents: RecipeAgent[] = [app], merge: RecipeMerge | null = null) =>

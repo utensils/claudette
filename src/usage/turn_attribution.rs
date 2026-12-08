@@ -350,11 +350,12 @@ impl PendingTurnUsage {
     ///   the token columns of the turn's persisted `chat_messages`, the same
     ///   per-message usage the loop already recorded, so the row agrees with
     ///   what the existing meter counts for the turn.
-    /// - Claude Code and Antigravity: the `Result` usage, turn aggregate.
+    /// - Claude Code, Antigravity and generic ACP agents: the `Result`
+    ///   usage, turn aggregate.
     ///   When the `Result` has no usage (an error or a dropped channel), the
     ///   tokens are NULL and so is the cost. Streaming usage is not a
-    ///   fallback for these: Antigravity's `usage_update` reports context
-    ///   fill, not turn spend.
+    ///   fallback for these: the ACP session's `usage_update` reports
+    ///   context fill, not turn spend.
     pub fn write(self, db: &Database) -> rusqlite::Result<Option<TurnUsage>> {
         let Some(anchor) = self.message_ids.last() else {
             return Ok(None);
@@ -377,12 +378,13 @@ impl PendingTurnUsage {
                     None => persisted,
                 }
             }
-            AgentBackendRuntimeHarness::ClaudeCode | AgentBackendRuntimeHarness::AntigravityAcp => {
-                self.usage
-                    .as_ref()
-                    .map(TurnTokens::from_usage)
-                    .unwrap_or_default()
-            }
+            AgentBackendRuntimeHarness::ClaudeCode
+            | AgentBackendRuntimeHarness::AntigravityAcp
+            | AgentBackendRuntimeHarness::Acp => self
+                .usage
+                .as_ref()
+                .map(TurnTokens::from_usage)
+                .unwrap_or_default(),
         };
         let facts = TurnFacts {
             message_id: anchor.clone(),
@@ -621,6 +623,7 @@ mod tests {
                 AgentBackendRuntimeHarness::AntigravityAcp,
                 "antigravity_acp",
             ),
+            (AgentBackendRuntimeHarness::Acp, "acp"),
         ] {
             c.harness = harness;
             assert_eq!(attribute_turn(&c, &facts).harness.as_deref(), Some(name));
@@ -817,6 +820,7 @@ mod tests {
         // no usage. The message's own (context-fill) usage must not be used.
         for harness in [
             AgentBackendRuntimeHarness::AntigravityAcp,
+            AgentBackendRuntimeHarness::Acp,
             AgentBackendRuntimeHarness::ClaudeCode,
         ] {
             let db = Database::open_in_memory().unwrap();

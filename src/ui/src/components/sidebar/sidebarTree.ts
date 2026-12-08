@@ -11,11 +11,17 @@ import {
 } from "../../utils/workspaceOrdering";
 import {
   bucketForWorkspace,
-  filterSidebarWorkspaces,
   STATUS_BUCKET_ORDER,
   statusBucketGroupKey,
   type StatusBucketKey,
 } from "../../utils/sidebarJumpTargets";
+import {
+  sidebarViewFromStore,
+  type SidebarGroup,
+  type SidebarGroupBy,
+  type SidebarStoreSnapshot,
+  type SidebarView,
+} from "../../utils/sidebarView";
 
 /** A worker workspace nested under its factory's lead, with the task that owns it. */
 export interface FactoryChild {
@@ -135,7 +141,7 @@ export function topLevelWorkspaces(nodes: readonly SidebarNode[]): Workspace[] {
 
 /** True when any of the workspace's chat sessions is waiting on the user. */
 export function sessionsNeedAttention(
-  sessions: readonly ChatSession[] | undefined,
+  sessions: readonly Pick<ChatSession, "needs_attention">[] | undefined,
 ): boolean {
   return !!sessions?.some((s) => s.needs_attention);
 }
@@ -143,7 +149,9 @@ export function sessionsNeedAttention(
 export type NeedsAttention = (workspaceId: string) => boolean;
 
 export function needsAttentionFrom(
-  sessionsByWorkspace: Readonly<Record<string, readonly ChatSession[]>>,
+  sessionsByWorkspace: Readonly<
+    Record<string, readonly Pick<ChatSession, "needs_attention">[] | undefined>
+  >,
 ): NeedsAttention {
   return (workspaceId) => sessionsNeedAttention(sessionsByWorkspace[workspaceId]);
 }
@@ -336,14 +344,124 @@ export function dragOrderedWorkspaces(
   return out;
 }
 
-export interface JumpState extends SidebarTreeInputs {
-  sidebarGroupBy: "status" | "repo";
-  sidebarShowArchived: boolean;
-  sidebarRepoFilter: string;
-  workspaces: readonly Workspace[];
-  repositories: readonly Repository[];
+type FactoryNode = Extract<SidebarNode, { kind: "factory" }>;
+
+/** One group of the sidebar view (`computeSidebarView`) as sidebar rows. */
+export interface SidebarNodeGroup {
+  group: SidebarGroup;
+  nodes: SidebarNode[];
+  /** Every workspace the nodes draw: leads and workers included. */
+  workspaces: Workspace[];
+}
+
+export interface SidebarNodeGroupInputs {
+  factories: readonly Factory[];
+  tasksByFactory: Readonly<Record<string, readonly FactoryTask[]>>;
   scmSummary: Record<string, ScmSummary>;
-  statusGroupCollapsed: Record<string, boolean>;
+  needsAttention: NeedsAttention;
+}
+
+function nodeGroup(group: SidebarGroup, nodes: SidebarNode[]): SidebarNodeGroup {
+  return { group, nodes, workspaces: nodes.flatMap(nodeWorkspaces) };
+}
+
+/**
+ * The sidebar view's groups as rows, with each factory nested under its lead.
+ *
+ * - Grouped by project or not at all, a factory and its workers share a
+ *   group, so each group is turned into a tree on its own and keeps every
+ *   group, empty projects included.
+ * - Grouped by PR or agent state, a factory is one unit: it sits in one
+ *   group with all its workers. By PR, that is the bucket of its most urgent
+ *   member (`bucketForNode`); by agent state, the first group any member is
+ *   in (the groups run most urgent first). It takes its lead's place there,
+ *   else its first member's. Groups left with no rows are dropped, as the
+ *   view drops empty buckets.
+ */
+export function buildSidebarNodeGroups(
+  view: SidebarView,
+  groupBy: SidebarGroupBy,
+  inputs: SidebarNodeGroupInputs,
+): SidebarNodeGroup[] {
+  const { factories, tasksByFactory } = inputs;
+  if (groupBy === "project" || groupBy === "none" || factories.length === 0) {
+    return view.groups.map((group) =>
+      nodeGroup(group, buildSidebarTree(group.workspaces, factories, tasksByFactory)),
+    );
+  }
+
+  const groupIndexOf = new Map<string, number>();
+  view.groups.forEach((g, i) => {
+    for (const ws of g.workspaces) groupIndexOf.set(ws.id, i);
+  });
+  const all = view.groups.flatMap((g) => g.workspaces);
+  const factoryNodes = buildSidebarTree(all, factories, tasksByFactory).filter(
+    (n): n is FactoryNode => n.kind === "factory",
+  );
+  const nodeOf = new Map<string, FactoryNode>();
+  const targetOf = new Map<FactoryNode, number>();
+  for (const node of factoryNodes) {
+    const members = nodeWorkspaces(node);
+    for (const ws of members) nodeOf.set(ws.id, node);
+    let target = -1;
+    if (groupBy === "pr") {
+      const key = statusBucketGroupKey(
+        bucketForNode(node, inputs.scmSummary, inputs.needsAttention),
+      );
+      target = view.groups.findIndex((g) => g.key === key);
+    } else {
+      target = Math.min(...members.map((ws) => groupIndexOf.get(ws.id) ?? Infinity));
+    }
+    // Never lose a factory: fall back to its lead's group.
+    if (target < 0 || !Number.isFinite(target)) target = groupIndexOf.get(node.lead.id) ?? 0;
+    targetOf.set(node, target);
+  }
+
+  const placed = new Set<FactoryNode>();
+  const out: SidebarNodeGroup[] = [];
+  view.groups.forEach((group, gi) => {
+    const nodes: SidebarNode[] = [];
+    for (const ws of group.workspaces) {
+      const node = nodeOf.get(ws.id);
+      if (!node) {
+        nodes.push({ kind: "workspace", workspace: ws });
+        continue;
+      }
+      if (targetOf.get(node) !== gi || placed.has(node)) continue;
+      // Take the lead's place when the lead is in this group.
+      if (ws.id !== node.lead.id && groupIndexOf.get(node.lead.id) === gi) continue;
+      placed.add(node);
+      nodes.push(node);
+    }
+    if (nodes.length > 0) out.push(nodeGroup(group, nodes));
+  });
+  return out;
+}
+
+/**
+ * The rows `Cmd+1..9` targets when not grouped by project: every row the
+ * sidebar paints, top to bottom, skipping collapsed groups and the workers
+ * of collapsed factories. Shared by the jump badges and the `Cmd+N` handler.
+ */
+export function nodeGroupJumpWorkspaces(
+  groups: readonly SidebarNodeGroup[],
+  groupBy: SidebarGroupBy,
+  groupCollapsed: Readonly<Record<string, boolean>>,
+  factoryExpanded: Readonly<Record<string, boolean>>,
+): Workspace[] {
+  if (groupBy === "project") return [];
+  return groups.flatMap((g) =>
+    groupCollapsed[g.group.key]
+      ? []
+      : g.nodes.flatMap((n) => visibleNodeWorkspaces(n, factoryExpanded)),
+  );
+}
+
+/** The store fields `Cmd+N` reads: the sidebar's own, plus the factories. */
+export interface JumpState extends SidebarStoreSnapshot {
+  factories: readonly Factory[];
+  tasksByFactory: Readonly<Record<string, readonly FactoryTask[]>>;
+  factoryExpanded: Readonly<Record<string, boolean>>;
 }
 
 export type JumpTarget =
@@ -351,29 +469,31 @@ export type JumpTarget =
   | { kind: "repository"; id: string };
 
 /**
- * What `Cmd+N` (index `idx`, zero-based) jumps to. Status mode: the Nth
- * visible row, workers of a collapsed factory excluded. Repo mode: the Nth
- * local repo's first active workspace that is not hidden inside a collapsed
- * factory, else the repo itself.
+ * What `Cmd+N` (index `idx`, zero-based) jumps to, from the same view the
+ * sidebar paints (`sidebarViewFromStore`). Grouped by project: the Nth
+ * displayed project's first active workspace that is not hidden inside a
+ * collapsed factory, else the project itself. Otherwise: the Nth visible
+ * row, workers of a collapsed factory excluded.
  */
 export function resolveJumpTarget(state: JumpState, idx: number): JumpTarget | null {
-  if (state.sidebarGroupBy === "status") {
-    const filtered = filterSidebarWorkspaces(state.workspaces, {
-      showArchived: state.sidebarShowArchived,
-      repoFilter: state.sidebarRepoFilter,
+  const view = sidebarViewFromStore(state);
+  if (state.sidebarGroupBy !== "project") {
+    const groups = buildSidebarNodeGroups(view, state.sidebarGroupBy, {
+      factories: state.factories,
+      tasksByFactory: state.tasksByFactory,
+      scmSummary: state.scmSummary,
+      needsAttention: needsAttentionFrom(state.sessionsByWorkspace),
     });
-    const visible = computeStatusVisibleRows(
-      filtered,
-      state.scmSummary,
+    const target = nodeGroupJumpWorkspaces(
+      groups,
+      state.sidebarGroupBy,
       state.statusGroupCollapsed,
-      state,
-    );
-    const target = visible[idx];
+      state.factoryExpanded,
+    )[idx];
     return target ? { kind: "workspace", id: target.id } : null;
   }
-  const localRepos = state.repositories.filter((r) => !r.remote_connection_id);
-  if (idx >= localRepos.length) return null;
-  const repo = localRepos[idx];
+  const repo = view.displayedRepos[idx];
+  if (!repo) return null;
   const hiddenWorkers = collapsedFactoryChildIds(
     state.workspaces,
     state.factories,

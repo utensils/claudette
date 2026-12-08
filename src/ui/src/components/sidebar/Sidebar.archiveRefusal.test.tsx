@@ -57,7 +57,7 @@ describe("Sidebar archive refusal", () => {
     useAppStore.setState({
       repositories: [repo],
       workspaces: [makeWorkspace("lead", { name: "ship-lead" })],
-      sidebarGroupBy: "repo",
+      sidebarGroupBy: "project",
       sidebarRepoFilter: "all",
       sidebarShowArchived: false,
       repoCollapsed: {},

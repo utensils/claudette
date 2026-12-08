@@ -1,6 +1,6 @@
 import type { DragEvent, KeyboardEvent, Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { Icon } from "../ui";
 import { openUrl } from "../../services/tauri";
 import type { RunSummary, TaskStage, TaskSummary } from "../../types/factory";
 import { ApprovalControls } from "./ApprovalControls";
@@ -184,7 +184,7 @@ export function TaskCard({
               onClick={() => reorder.onMove(-1)}
               aria-label={t("card.move_up", { title: task.title })}
             >
-              <ArrowUp size={12} />
+              <Icon name="chevron-up" size={12} />
             </button>
             <button
               type="button"
@@ -193,7 +193,7 @@ export function TaskCard({
               onClick={() => reorder.onMove(1)}
               aria-label={t("card.move_down", { title: task.title })}
             >
-              <ArrowDown size={12} />
+              <Icon name="chevron-down" size={12} />
             </button>
           </span>
         )}

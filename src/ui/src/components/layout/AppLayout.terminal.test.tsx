@@ -19,6 +19,10 @@ const store = vi.hoisted(() => ({
   settingsOpen: false,
   fuzzyFinderOpen: false,
   commandPaletteOpen: false,
+  factories: [] as unknown[],
+  tasksByFactory: {} as Record<string, unknown[]>,
+  factoryViewTab: {} as Record<string, string>,
+  setFactoryViewTab: vi.fn(),
 }));
 
 vi.mock("../../stores/useAppStore", () => ({

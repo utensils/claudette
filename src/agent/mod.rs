@@ -104,6 +104,11 @@ pub struct AgentSettings {
     /// optional_value)`; boolean flags carry `None`. Appended to argv on
     /// every turn after Claudette's own args.
     pub extra_claude_flags: Vec<(String, Option<String>)>,
+    /// True when the session runs at the `review` permission level. Set from
+    /// the level by every caller (not inferred from the tool list), so the
+    /// review protections in the argv builders survive a changed tool list:
+    /// an explicit `--permission-mode default` and no user extra flags.
+    pub review_session: bool,
     /// Extra directories added to this session via `/add-dir` or `@add-dir`.
     /// Passed as `--add-dir <dir>` on every Claude Code spawn (fresh or resumed)
     /// and forwarded to other harnesses via their native mechanisms.
@@ -126,6 +131,7 @@ impl Default for AgentSettings {
             backend_runtime: AgentBackendRuntime::default(),
             hook_bridge: None,
             extra_claude_flags: Vec::new(),
+            review_session: false,
             additional_dirs: Vec::new(),
         }
     }

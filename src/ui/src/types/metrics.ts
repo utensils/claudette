@@ -75,3 +75,32 @@ export interface WorkspaceUsageTotals {
   totalTokens: number;
   costUsd: number;
 }
+
+export type UsageRange = "24h" | "7d" | "30d";
+
+/** One (harness, backend kind, model) group of per-turn usage rows. */
+export interface UsageBreakdownRow {
+  harness: string | null;
+  backendKind: string | null;
+  /** "unknown" when the turns recorded no model. */
+  model: string;
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  subagentTokens: number;
+  /** Summed cost; null when no turn in the group has a known cost. */
+  cost: number | null;
+  /** The part of `cost` that was estimated from public prices. */
+  estimatedCost: number;
+  /** Turns whose cost was estimated, even when the estimate is $0. */
+  estimatedTurns: number;
+  /** Turns in the group with no known cost. */
+  unpricedTurns: number;
+}
+
+export interface UsageBreakdown {
+  range: UsageRange;
+  rows: UsageBreakdownRow[];
+}

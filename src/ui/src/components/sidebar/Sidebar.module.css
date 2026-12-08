@@ -502,20 +502,13 @@
   gap: 6px;
 }
 
-.factoryHeader.wsSelected::before {
-  left: 4px;
-}
-
 .wsChild {
   padding-left: 40px;
 }
 
-.wsChild.wsSelected::before {
-  left: 26px;
-}
-
 .wsRoleChip {
-  font-size: 11px;
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
   color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
@@ -524,9 +517,9 @@
 
 .factoryPill {
   flex-shrink: 0;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: var(--type-micro-size);
+  font-weight: var(--type-micro-weight);
+  line-height: var(--type-micro-lh);
   padding: 0 6px;
   border-radius: 8px;
   border: none;
@@ -535,9 +528,10 @@
   white-space: nowrap;
 }
 
+/* A count, so never coral (accent budget); the rows' glyphs show running. */
 .factoryPillRunning {
-  color: var(--accent-primary);
-  background: var(--accent-bg);
+  color: var(--text-muted);
+  background: var(--hover-bg);
 }
 
 .factoryPillAttention {
@@ -551,7 +545,8 @@
 }
 
 .factoryPillAttention:focus-visible {
-  outline: 1px solid var(--accent-primary);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .factoryPillDone {
@@ -565,7 +560,8 @@
 }
 
 .factoryPillDone:focus-visible {
-  outline: 1px solid var(--accent-primary);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Truncating text inside .wsName, which is a flex container: the ellipsis

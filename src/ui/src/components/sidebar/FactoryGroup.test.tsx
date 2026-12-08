@@ -26,38 +26,41 @@ vi.mock("react-i18next", () => ({
 }));
 
 import { useAppStore } from "../../stores/useAppStore";
-import { FactoryGroup } from "./FactoryGroup";
-import type { WorkspaceRowShared } from "./WorkspaceRow";
+import { FactoryGroup, type SidebarRowRenderer } from "./FactoryGroup";
+import { WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
 import { buildSidebarTree, type SidebarNode } from "./sidebarTree";
 import { makeFactory, makeRun, makeTask, makeWorkspace } from "./sidebarTreeFixtures";
 
-const shared: WorkspaceRowShared = {
-  drag: {
-    getTabHandlers: () => ({
-      onPointerDown: () => {},
-      onPointerMove: () => {},
-      onPointerUp: () => {},
-      onPointerCancel: () => {},
-    }),
-    draggingId: null,
-    dropTarget: null,
-    dragGhost: null,
-    justEnded: () => false,
-  },
-  renamingWsId: null,
-  renameValue: "",
-  onRenameValueChange: () => {},
-  renameCancelledRef: { current: false },
-  renameInputRef: { current: null },
-  onRenameStart: () => {},
+const actions: WorkspaceRowActions = {
+  onClick: (wsId) => useAppStore.getState().selectWorkspace(wsId),
+  onContextMenu: () => {},
+  onPointer: () => {},
+  onStartRename: () => {},
   onRenameSubmit: () => {},
   onRenameCancel: () => {},
+  onToggleCommands: () => {},
   onArchive: () => {},
   onRestore: () => {},
-  onContextMenu: () => {},
-  commandsExpanded: () => false,
-  onToggleCommands: () => {},
+  onDelete: () => {},
 };
+
+// The sidebar's row renderer, minus drag and rename state.
+const renderRow: SidebarRowRenderer = (ws, { dragEnabled, jumpNumber, lead, child }) => (
+  <WorkspaceRow
+    key={ws.id}
+    workspaceId={ws.id}
+    selected={useAppStore.getState().selectedWorkspaceId === ws.id}
+    dragEnabled={dragEnabled}
+    jumpNumber={jumpNumber}
+    isDragging={false}
+    dropPlacement={null}
+    renaming={false}
+    commandsExpanded={false}
+    actions={actions}
+    lead={lead}
+    child={child}
+  />
+);
 
 function session(workspaceId: string, needsAttention: boolean): ChatSession {
   return {
@@ -117,7 +120,7 @@ let container: HTMLElement;
 
 async function render() {
   await act(async () => {
-    root.render(<FactoryGroup node={factoryNode()} shared={shared} dragEnabled />);
+    root.render(<FactoryGroup node={factoryNode()} renderRow={renderRow} dragEnabled />);
   });
 }
 
@@ -206,7 +209,7 @@ describe("FactoryGroup", () => {
       const tasksByFactory = useAppStore((s) => s.tasksByFactory);
       const node = buildSidebarTree(workspaces, factories, tasksByFactory)[0];
       if (node.kind !== "factory") return null;
-      return <FactoryGroup node={node} shared={shared} dragEnabled />;
+      return <FactoryGroup node={node} renderRow={renderRow} dragEnabled />;
     }
     await act(async () => root.render(<Host />));
     expect(text()).toContain("factory_workspace_count:3");

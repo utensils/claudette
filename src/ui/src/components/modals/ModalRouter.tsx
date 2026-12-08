@@ -19,6 +19,12 @@ import { EnvTrustModal } from "./EnvTrustModal";
 import { RequiredInputsModal } from "./RequiredInputsModal";
 import { CreateScheduledTaskModal } from "./CreateScheduledTaskModal";
 import { UsageModal } from "../usage/UsageModal";
+import { LazyFactoryView, lazyView } from "../factory/lazyView";
+
+// Loaded only when someone opens it.
+const CreateFactoryModal = lazyView(() =>
+  import("./CreateFactoryModal").then((m) => m.CreateFactoryModal),
+);
 
 export function ModalRouter() {
   const activeModal = useAppStore((s) => s.activeModal);
@@ -64,6 +70,12 @@ export function ModalRouter() {
       return <RequiredInputsModal />;
     case "createScheduledTask":
       return <CreateScheduledTaskModal />;
+    case "createFactory":
+      return (
+        <LazyFactoryView views={[CreateFactoryModal]}>
+          <CreateFactoryModal />
+        </LazyFactoryView>
+      );
     default:
       return null;
   }

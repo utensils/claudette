@@ -105,6 +105,7 @@ describe("RecipeEditor", () => {
       agentBackends: [],
       alternativeBackendsEnabled: false,
       codexEnabled: false,
+      antigravityEnabled: false,
     });
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -218,6 +219,7 @@ describe("RecipeEditor", () => {
           agentBackends: [codex(), antigravity()],
           alternativeBackendsEnabled: true,
           codexEnabled: true,
+          antigravityEnabled: true,
           defaultAgentBackendId: "anthropic",
         });
 

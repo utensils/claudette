@@ -250,6 +250,7 @@ impl FactoryHost for FakeHost {
             created_at: String::new(),
             sort_order: 0,
             input_values: None,
+            sleeping: false,
         };
         db.insert_workspace(&ws).map_err(|e| e.to_string())?;
         let session = db

@@ -1,10 +1,10 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import { isAgentBusy } from "../../utils/agentStatus";
 import type { Workspace } from "../../types/workspace";
-import { WorkspaceRow, type WorkspaceRowShared } from "./WorkspaceRow";
+import type { WorkspaceRowProps } from "./WorkspaceRow";
 import {
   activeRunForTask,
   factoryRollup,
@@ -16,9 +16,21 @@ import styles from "./Sidebar.module.css";
 
 type FactoryNode = Extract<SidebarNode, { kind: "factory" }>;
 
+/** How a row of the sidebar is drawn: the sidebar supplies the row state
+ *  (selection, drag, rename) and actions; a factory adds its variants. */
+export type SidebarRowRenderer = (
+  ws: Workspace,
+  opts: {
+    dragEnabled: boolean;
+    jumpNumber?: number;
+    lead?: WorkspaceRowProps["lead"];
+    child?: WorkspaceRowProps["child"];
+  },
+) => ReactNode;
+
 interface FactoryGroupProps {
   node: FactoryNode;
-  shared: WorkspaceRowShared;
+  renderRow: SidebarRowRenderer;
   /** The group drags as a unit by its lead workspace. Off in status mode. */
   dragEnabled: boolean;
   /** Hold-Cmd jump number for a visible row, when it has one. */
@@ -33,7 +45,7 @@ interface FactoryGroupProps {
  */
 export const FactoryGroup = memo(function FactoryGroup({
   node,
-  shared,
+  renderRow,
   dragEnabled,
   jumpNumberFor,
 }: FactoryGroupProps) {
@@ -97,7 +109,7 @@ export const FactoryGroup = memo(function FactoryGroup({
       aria-label={toggleLabel}
       aria-expanded={expanded}
     >
-      {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+      {expanded ? <Icon name="chevron-down" size={12} /> : <Icon name="chevron-right" size={12} />}
     </button>
   );
 
@@ -144,25 +156,20 @@ export const FactoryGroup = memo(function FactoryGroup({
 
   return (
     <div className={styles.factoryGroup}>
-      <WorkspaceRow
-        ws={lead}
-        shared={shared}
-        dragEnabled={dragEnabled}
-        jumpNumber={jumpNumberFor?.(lead.id)}
-        lead={{ name: factory.name, chevron, pills }}
-      />
+      {renderRow(lead, {
+        dragEnabled,
+        jumpNumber: jumpNumberFor?.(lead.id),
+        lead: { name: factory.name, chevron, pills },
+      })}
       {expanded && (
         <div role="group" aria-label={t("factory_workers_aria", { name: factory.name })}>
-          {children.map((child) => (
-            <WorkspaceRow
-              key={child.workspace.id}
-              ws={child.workspace}
-              shared={shared}
-              dragEnabled={false}
-              jumpNumber={jumpNumberFor?.(child.workspace.id)}
-              child={childProps(child)}
-            />
-          ))}
+          {children.map((child) =>
+            renderRow(child.workspace, {
+              dragEnabled: false,
+              jumpNumber: jumpNumberFor?.(child.workspace.id),
+              child: childProps(child),
+            }),
+          )}
         </div>
       )}
     </div>

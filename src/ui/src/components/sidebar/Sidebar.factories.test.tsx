@@ -47,7 +47,7 @@ function rowNames(): string[] {
     .map((el) => el.textContent ?? "");
 }
 
-function reset(groupBy: "repo" | "status") {
+function reset(groupBy: "project" | "pr") {
   useAppStore.setState({
     repositories: [repo],
     workspaces: [
@@ -79,7 +79,7 @@ function addFactory() {
   });
 }
 
-describe.each(["repo", "status"] as const)("Sidebar with factories (%s mode)", (mode) => {
+describe.each(["project", "pr"] as const)("Sidebar with factories (%s mode)", (mode) => {
   beforeEach(() => {
     document.body.innerHTML = "";
     container = document.createElement("div");
@@ -120,7 +120,7 @@ describe.each(["repo", "status"] as const)("Sidebar with factories (%s mode)", (
     const draggable = [
       ...container.querySelectorAll<HTMLElement>("[data-sidebar-workspace-id]"),
     ].map((el) => el.dataset.sidebarWorkspaceId);
-    expect(draggable).toEqual(mode === "repo" ? ["plain-a", "lead", "plain-b"] : []);
+    expect(draggable).toEqual(mode === "project" ? ["plain-a", "lead", "plain-b"] : []);
   });
 
   const click = async (el: Element) => {

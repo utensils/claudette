@@ -3,6 +3,8 @@ import type {
   AnalyticsMetrics,
   DashboardMetrics,
   MetricsRange,
+  UsageBreakdown,
+  UsageRange,
   WorkspaceMetrics,
   WorkspaceUsageTotals,
 } from "../../types/metrics";
@@ -41,4 +43,8 @@ export function getWorkspaceUsageTotals(
   return range === undefined
     ? invoke("get_workspace_usage_totals", { workspaceIds })
     : invoke("get_workspace_usage_totals", { workspaceIds, range });
+}
+
+export function getUsageBreakdown(range: UsageRange): Promise<UsageBreakdown> {
+  return invoke("get_usage_breakdown", { range });
 }

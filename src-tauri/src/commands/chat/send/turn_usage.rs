@@ -299,6 +299,7 @@ mod tests {
             created_at: String::new(),
             sort_order: 0,
             input_values: None,
+            sleeping: false,
         })
         .unwrap();
         let session = db.default_session_id_for_workspace("w1").unwrap().unwrap();
@@ -523,32 +524,52 @@ mod tests {
             ) || rest.starts_with("turn_usage::write_after_forward(usage_write, &app, &db_path);")
                 || rest.starts_with(
                     "super::send::turn_usage::write_after_forward(usage_write, &app, &db_path);"
+                )
+                || rest.starts_with(
+                    "super::turn_usage::write_after_forward(usage_write, &self.app, &self.db_path);"
                 ),
             "the usage write runs right after the forward: {}",
             &rest[..rest.len().min(120)]
         );
     }
 
+    /// The background wake's injected turn and the turns the CLI starts by
+    /// itself (often the answer to a finished background task) both run
+    /// through `detached_turns::TurnRecorder`, which tracks every event once.
     #[test]
     fn the_background_completion_turn_records_its_usage() {
-        let bg = include_str!("background_tasks.rs");
-        let made = &bg[bg
+        let rec = include_str!("detached_turns.rs");
+        let made = &rec[rec
             .find("TurnUsageTracker::for_running_session(")
-            .expect("a tracker for the completion turn")..];
+            .expect("a tracker per recorded turn")..];
         let args: String = made[..made.find(");").unwrap()]
             .split_whitespace()
             .collect();
-        assert!(args.ends_with("(&workspace_id,&chat_session_id,"), "{args}");
-        assert_tracked_once(
-            bg,
-            "turn_usage.on_event(",
-            "let _ = app.emit(\"agent-stream\", &payload);",
-        );
-        let at = bg.find("turn_usage.on_event(").unwrap();
         assert!(
-            bg[at..].find("let payload = AgentStreamPayload {").unwrap()
-                < bg[at..].find("let _ = app.emit(\"agent-stream\"").unwrap()
+            args.trim_end_matches(',')
+                .ends_with("(&workspace_id,&chat_session_id"),
+            "{args}"
         );
+        let record = &rec[rec.find("pub(super) async fn record(").unwrap()..];
+        assert_tracked_once(
+            record,
+            ".on_event(",
+            "let _ = self.app.emit(\"agent-stream\", &payload);",
+        );
+        let at = record.find(".on_event(").unwrap();
+        assert!(
+            record[at..]
+                .find("let payload = AgentStreamPayload {")
+                .unwrap()
+                < record[at..]
+                    .find("let _ = self.app.emit(\"agent-stream\"")
+                    .unwrap()
+        );
+        // The wake's turn and the self-started turns both use the recorder.
+        let bg = include_str!("background_tasks.rs");
+        assert!(bg.contains("super::detached_turns::TurnRecorder::new("));
+        assert!(bg.contains("if recorder.record(event).await {"));
+        assert!(rec.contains("recorder.record(event).await;"));
     }
 
     #[test]
