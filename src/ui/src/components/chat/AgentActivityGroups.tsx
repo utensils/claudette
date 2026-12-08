@@ -1,6 +1,6 @@
-import { memo, useId, useMemo, useState } from "react";
+import { memo, useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useAppStore, type ToolActivity } from "../../stores/useAppStore";
+import type { ToolActivity } from "../../stores/useAppStore";
 import groupStyles from "./ToolCallGroup.module.css";
 import { activityMatchesSearch } from "./agentToolCallRendering";
 import { agentTaskState, isAgentRunningState, withHostAgentStatus } from "./agentActivityDisplay";
@@ -9,10 +9,8 @@ import rowStyles from "./SubagentRow.module.css";
 import { formatDurationMs } from "./chatHelpers";
 import { summarizeAgentGroup } from "./agentGroupSummary";
 import { useNow } from "../../hooks/useNow";
-import { stopAgentBackgroundTask } from "../../services/tauri/pty";
-import { debugChat } from "../../utils/chatDebug";
-import { Button, Icon } from "../ui";
 import { AgentToolCallGroup } from "./AgentToolCallGroup";
+import { StopAgentsButton } from "./StopAgentButton";
 import { collapsedToolGroupKey } from "./collapsedToolGroupKey";
 import { DisclosureHeader } from "./DisclosureHeader";
 import { formatTokens } from "./formatTokens";
@@ -59,6 +57,7 @@ export const CollapsibleAgentActivity = memo(function CollapsibleAgentActivity({
   return (
     <AgentToolCallGroup
       activity={activity}
+      sessionId={sessionId}
       searchQuery={searchQuery}
       worktreePath={worktreePath}
       collapsed={isCollapsed}
@@ -67,6 +66,10 @@ export const CollapsibleAgentActivity = memo(function CollapsibleAgentActivity({
     />
   );
 });
+
+/** Maximum individual status glyphs shown in a parallel-agents header before
+ *  collapsing the tail behind a compact `+N` overflow badge. */
+export const MAX_GROUP_GLYPHS = 8;
 
 const ROLLUP_STATE_ORDER: readonly TaskState[] = [
   "progress",
@@ -152,9 +155,19 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
           ariaControls={bodyId}
         >
           <span className={rowStyles.groupGlyphs} aria-hidden="true">
-            {summary.states.map((state, index) => (
+            {summary.states.slice(0, MAX_GROUP_GLYPHS).map((state, index) => (
               <TaskStateIcon key={index} state={state} />
             ))}
+            {summary.states.length > MAX_GROUP_GLYPHS && (
+              <span
+                className={rowStyles.groupOverflow}
+                title={t("agents_overflow_aria", {
+                  count: summary.states.length - MAX_GROUP_GLYPHS,
+                })}
+              >
+                +{summary.states.length - MAX_GROUP_GLYPHS}
+              </span>
+            )}
           </span>
           <span className={groupStyles.turnLabel}>{label}</span>
           <span className={rowStyles.groupCounts}>
@@ -171,7 +184,7 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
             )}
           </span>
         </DisclosureHeader>
-        <StopAllAgentsButton sessionId={sessionId} taskIds={summary.stoppableTaskIds} />
+        <StopAgentsButton sessionId={sessionId} taskIds={summary.stoppableTaskIds} mode="all" />
       </div>
       {isExpanded && (
         <div id={bodyId} className={rowStyles.groupBody}>
@@ -190,47 +203,3 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
     </div>
   );
 });
-
-/** Stop every running agent in the group through the same path as a
- *  background task's stop button. Hidden when nothing can be stopped. */
-function StopAllAgentsButton({
-  sessionId,
-  taskIds,
-}: {
-  sessionId: string;
-  taskIds: readonly string[];
-}) {
-  const { t } = useTranslation("chat");
-  const [stopping, setStopping] = useState(false);
-  if (taskIds.length === 0) return null;
-  const stopAll = () => {
-    setStopping(true);
-    void Promise.allSettled(
-      taskIds.map((taskId) => stopAgentBackgroundTask(sessionId, taskId)),
-    ).then((results) => {
-      setStopping(false);
-      const failures = results.filter(
-        (result): result is PromiseRejectedResult => result.status === "rejected",
-      );
-      if (failures.length === 0) return;
-      for (const failure of failures) {
-        debugChat("agents", "stop agent failed", { error: String(failure.reason) });
-      }
-      useAppStore.getState().addToast(
-        t("agents_stop_all_failed", { count: failures.length, error: String(failures[0].reason) }),
-      );
-    });
-  };
-  return (
-    <Button
-      variant="secondary"
-      size="sm"
-      icon={<Icon name="stop" size={12} />}
-      disabled={stopping}
-      onClick={stopAll}
-      aria-label={t("agents_stop_all_aria", { count: taskIds.length })}
-    >
-      {t("agents_stop_all")}
-    </Button>
-  );
-}

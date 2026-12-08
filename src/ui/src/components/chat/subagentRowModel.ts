@@ -50,8 +50,10 @@ export interface SubagentRow {
   /** Tool calls per time bin, oldest first; null when there is nothing to
    *  plot (no calls, or the agent is finished). */
   sparkline: number[] | null;
-  /** Context in use against the model's window, when both are known. */
-  context: { used: number; window: number } | null;
+  /** The model's context window size, when reported by the CLI or registry.
+   *  Shown separately from cumulative `tokens` so multi-turn token sums are
+   *  never misread as current context-window fill. */
+  contextWindow: number | null;
 }
 
 /** The agent's own description: what it was asked to do. */
@@ -166,6 +168,6 @@ export function deriveSubagentRow(
     resultLine,
     progressText,
     sparkline,
-    context: used !== null && window ? { used, window } : null,
+    contextWindow: window,
   };
 }

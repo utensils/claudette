@@ -1,6 +1,8 @@
 import { nonEmptyStringField, parseToolInput } from "../../utils/toolInput";
 import type { AgentToolCall, ToolActivity } from "../../stores/useAppStore";
 import { extractToolSummary, relativizePath } from "../../hooks/toolSummary";
+import { subagentModelLabel } from "../../utils/subagentModel";
+import { agentSubagentType } from "./agentActivityDisplay";
 
 export function activityMatchesSearch(
   activity: ToolActivity,
@@ -12,6 +14,19 @@ export function activityMatchesSearch(
   const summary = relativizePath(activitySummaryText(activity), worktreePath);
   if (summary.toLowerCase().includes(normalizedQuery)) return true;
   if (!isAgentTranscriptActivity(activity)) return false;
+
+  const subagentType = agentSubagentType(activity);
+  if (subagentType && subagentType.toLowerCase().includes(normalizedQuery)) {
+    return true;
+  }
+  if (activity.agentModel) {
+    if (
+      activity.agentModel.toLowerCase().includes(normalizedQuery) ||
+      subagentModelLabel(activity.agentModel).toLowerCase().includes(normalizedQuery)
+    ) {
+      return true;
+    }
+  }
 
   const prompt = relativizePath(agentPromptText(activity), worktreePath);
   if (prompt.toLowerCase().includes(normalizedQuery)) return true;

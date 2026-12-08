@@ -4,6 +4,7 @@ import {
   modelFamily,
   subagentModelLabel,
 } from "../../utils/subagentModel";
+import { HighlightedPlainText } from "./HighlightedPlainText";
 import type { SubagentModelInfo } from "./subagentRowModel";
 import styles from "./SubagentRow.module.css";
 
@@ -16,9 +17,11 @@ import styles from "./SubagentRow.module.css";
 export function SubagentModelChip({
   model,
   subagentType,
+  searchQuery = "",
 }: {
   model: SubagentModelInfo;
   subagentType?: string | null;
+  searchQuery?: string;
 }) {
   const { t } = useTranslation("chat");
   const label = subagentModelLabel(model.id);
@@ -41,7 +44,7 @@ export function SubagentModelChip({
       title={tooltip ? `${model.id} · ${tooltip}` : model.id}
     >
       <i className={styles.modelSwatch} aria-hidden="true" />
-      {label}
+      {searchQuery ? <HighlightedPlainText text={label} query={searchQuery} /> : label}
     </span>
   );
 }

@@ -26,10 +26,10 @@ import {
 } from "./agentActivityDisplay";
 import { useHostAgentStatuses } from "../../hooks/useHostAgentStatus";
 import { SubagentModelChip } from "./SubagentModelChip";
+import { StopAgentsButton } from "./StopAgentButton";
 import { AgentRecencyLabel, ToolCallSparkline } from "./SubagentRowParts";
 import { agentActionText } from "../../utils/agentLatestAction";
 import { agentRecency } from "../../utils/agentSilence";
-import { subagentModelLabel } from "../../utils/subagentModel";
 
 /** Nested tool calls shown before the "show all" affordance. Long-running
  *  subagents routinely make 50–200 calls; rendering every row buries the
@@ -43,6 +43,7 @@ const AGENT_RESULT_CLAMP_CHARS = 1200;
 
 export const AgentToolCallGroup = memo(function AgentToolCallGroup({
   activity: savedActivity,
+  sessionId,
   searchQuery,
   worktreePath,
   inline = false,
@@ -51,6 +52,9 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
   live = false,
 }: {
   activity: ToolActivity;
+  /** Owning chat session, used to scope host-status lookups and stop a
+   *  running background agent directly from its row. */
+  sessionId?: string;
   searchQuery: string;
   worktreePath?: string | null;
   inline?: boolean;
@@ -70,7 +74,7 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
   live?: boolean;
 }) {
   const { t } = useTranslation("chat");
-  const [hostStatus] = useHostAgentStatuses([savedActivity.toolUseId]);
+  const [hostStatus] = useHostAgentStatuses([savedActivity.toolUseId], sessionId);
   const activity = useMemo(
     () => withHostAgentStatus(savedActivity, hostStatus),
     [savedActivity, hostStatus],
@@ -105,30 +109,47 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
     <SubagentRowSummary row={row} now={now} searchQuery={searchQuery} worktreePath={worktreePath} />
   );
 
+  const canStop = row.running && !!sessionId && !!activity.agentTaskId;
+  const headerEl = collapsible ? (
+    <DisclosureHeader
+      className={rowStyles.agentRowHeader}
+      expanded={!isCollapsed}
+      onToggle={onToggle}
+      ariaLabel={
+        isCollapsed
+          ? t("agent_transcript_expand_aria", { tool: row.title })
+          : t("agent_transcript_collapse_aria", { tool: row.title })
+      }
+      ariaControls={nestedId}
+    >
+      {rowContent}
+    </DisclosureHeader>
+  ) : (
+    <div className={`${rowStyles.agentRowHeader} ${rowStyles.agentRowHeaderStatic}`}>
+      {rowContent}
+    </div>
+  );
+
   return (
     <div
       className={inline ? styles.agentToolGroupInline : rowStyles.agentRow}
       data-state={row.state}
       data-agent-tool-use-id={activity.toolUseId}
     >
-      {collapsible ? (
-        <DisclosureHeader
-          className={rowStyles.agentRowHeader}
-          expanded={!isCollapsed}
-          onToggle={onToggle}
-          ariaLabel={
-            isCollapsed
-              ? t("agent_transcript_expand_aria", { tool: row.title })
-              : t("agent_transcript_collapse_aria", { tool: row.title })
-          }
-          ariaControls={nestedId}
-        >
-          {rowContent}
-        </DisclosureHeader>
-      ) : (
-        <div className={`${rowStyles.agentRowHeader} ${rowStyles.agentRowHeaderStatic}`}>
-          {rowContent}
+      {canStop ? (
+        <div className={rowStyles.rowHeaderBar}>
+          {headerEl}
+          <div className={rowStyles.rowStopWrap}>
+            <StopAgentsButton
+              sessionId={sessionId}
+              taskIds={[activity.agentTaskId!]}
+              mode="single"
+              agentTitle={row.title}
+            />
+          </div>
         </div>
+      ) : (
+        headerEl
       )}
       {!isCollapsed && (
         <div id={nestedId} className={`${styles.agentNestedChat} ${rowStyles.agentRowBody}`}>
@@ -301,8 +322,18 @@ function SubagentRowSummary({
         )}
       </span>
       <span className={rowStyles.rowMeta}>
-        {row.model && <SubagentModelChip model={row.model} subagentType={row.subagentType} />}
-        {row.subagentType && <span className={rowStyles.rowType}>{row.subagentType}</span>}
+        {row.model && (
+          <SubagentModelChip
+            model={row.model}
+            subagentType={row.subagentType}
+            searchQuery={searchQuery}
+          />
+        )}
+        {row.subagentType && (
+          <span className={rowStyles.rowType}>
+            <HighlightedPlainText text={row.subagentType} query={searchQuery} />
+          </span>
+        )}
         {(action || row.resultLine) && (row.model || row.subagentType) && (
           <span className={rowStyles.rowSep} aria-hidden="true">·</span>
         )}
@@ -324,12 +355,15 @@ function SubagentRowSummary({
   );
 }
 
-/** Model and why it was chosen, and context used against the window.
- *  Cost is not shown: the CLI reports one token total per subagent, not
- *  the per-type counts a price needs. */
+/** Model, why it was chosen, cumulative tokens across the subagent's turns,
+ *  and the model's context window when known. Cumulative tokens are shown
+ *  separately from the window (not as a fill percentage) because multi-turn
+ *  subagents sum tokens across every internal call. Cost is not shown: the
+ *  CLI reports one token total per subagent, not the input/output split a
+ *  price needs. */
 function SubagentFacts({ row }: { row: SubagentRow }) {
   const { t } = useTranslation("chat");
-  if (!row.model && !row.context) return null;
+  if (!row.model && row.tokens === null && row.contextWindow === null) return null;
   const why = row.model
     ? row.model.source === "input"
       ? t("agent_model_source_input")
@@ -343,9 +377,6 @@ function SubagentFacts({ row }: { row: SubagentRow }) {
             ? t("agent_model_source_provider")
             : null
     : null;
-  const percent = row.context
-    ? Math.min(100, Math.round((row.context.used / row.context.window) * 100))
-    : 0;
   return (
     <dl className={rowStyles.facts}>
       {row.model && (
@@ -362,28 +393,18 @@ function SubagentFacts({ row }: { row: SubagentRow }) {
           <dd className={rowStyles.factText}>{why}</dd>
         </div>
       )}
-      {row.context && (
+      {row.tokens !== null && (
         <div className={rowStyles.fact}>
-          <dt>{t("agent_fact_context")}</dt>
-          <dd className={rowStyles.factMono}>
-            {t("agent_context_of", {
-              used: formatTokens(row.context.used),
-              window: formatTokens(row.context.window),
-            })}
-            <span
-              className={rowStyles.meter}
-              role="meter"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={percent}
-              aria-label={t("agent_fact_context_aria", {
-                percent,
-                model: row.model ? subagentModelLabel(row.model.id) : "",
-              })}
-            >
-              <i style={{ width: `${percent}%` }} />
-            </span>
+          <dt>{t("agent_fact_tokens")}</dt>
+          <dd className={rowStyles.factMono} title={t("agent_fact_tokens_hint")}>
+            {formatTokens(row.tokens)}
           </dd>
+        </div>
+      )}
+      {row.contextWindow !== null && (
+        <div className={rowStyles.fact}>
+          <dt>{t("agent_fact_context_window")}</dt>
+          <dd className={rowStyles.factMono}>{formatTokens(row.contextWindow)}</dd>
         </div>
       )}
     </dl>

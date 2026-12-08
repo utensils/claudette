@@ -176,6 +176,7 @@ export function TurnSummary({
         <AgentToolCallGroup
           key={act.toolUseId}
           activity={act}
+          sessionId={sessionId}
           searchQuery={searchQuery}
           worktreePath={worktreePath}
           inline={inline}
@@ -209,6 +210,7 @@ export function TurnSummary({
       ) : agentCollapseOwner ? (
         <AgentToolCallGroup
           activity={agentCollapseOwner}
+          sessionId={sessionId}
           searchQuery={searchQuery}
           worktreePath={worktreePath}
           collapsed={!isExpanded}

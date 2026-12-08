@@ -28,9 +28,10 @@ import {
 import { subagentSessionKey } from "../../types/subagent";
 import styles from "./ChatPanel.module.css";
 import rowStyles from "./SubagentRow.module.css";
-import { AgentRollupGroup } from "./AgentActivityGroups";
+import { AgentRollupGroup, MAX_GROUP_GLYPHS } from "./AgentActivityGroups";
 import { AGENT_VISIBLE_CALLS, AgentToolCallGroup } from "./AgentToolCallGroup";
 import { ToolActivitiesSection } from "./ToolActivitiesSection";
+import { activityMatchesSearch } from "./agentToolCallRendering";
 import { TurnSummary } from "./TurnSummary";
 
 const mountedRoots: Root[] = [];
@@ -306,14 +307,14 @@ describe("subagent rows", () => {
     );
   });
 
-  it("shows model, why, and context used in the expanded row", async () => {
+  it("shows model, why, cumulative tokens, and context window without a fill bar", async () => {
     const container = await render(
       <AgentToolCallGroup
         activity={agent("a1", {
           agentStatus: "completed",
           agentModel: "claude-sonnet-5-5",
           agentModelSource: "definition",
-          agentTotalTokens: 78_000,
+          agentTotalTokens: 450_000,
           agentContextWindow: 200_000,
         })}
         searchQuery=""
@@ -321,18 +322,75 @@ describe("subagent rows", () => {
     );
     const facts = container.querySelector(`.${rowStyles.facts}`)?.textContent ?? "";
     expect(facts).toContain("Set by the Explore agent definition");
-    expect(facts).toContain("78k of 200k");
-    expect(container.querySelector('[role="meter"]')?.getAttribute("aria-valuenow")).toBe("39");
+    expect(facts).toContain("Total tokens");
+    expect(facts).toContain("450k");
+    expect(facts).toContain("Context window");
+    expect(facts).toContain("200k");
+    expect(container.querySelector('[role="meter"]')).toBeNull();
   });
 
-  it("omits the context meter when the window is unknown", async () => {
+  it("omits the context window fact when the window is unknown", async () => {
     const container = await render(
       <AgentToolCallGroup
         activity={agent("a1", { agentModel: "gpt-5.5", agentTotalTokens: 1000 })}
         searchQuery=""
       />,
     );
-    expect(container.querySelector('[role="meter"]')).toBeNull();
+    const facts = container.querySelector(`.${rowStyles.facts}`)?.textContent ?? "";
+    expect(facts).toContain("Total tokens");
+    expect(facts).not.toContain("Context window");
+  });
+
+  it("offers a Stop button on a single running background agent row", async () => {
+    stopAgentBackgroundTask.mockClear();
+    const container = await render(
+      <AgentToolCallGroup
+        sessionId="s"
+        activity={agent("solo", { agentStatus: "running", agentTaskId: "t-solo" })}
+        collapsed={true}
+        onToggle={() => {}}
+        searchQuery=""
+      />,
+    );
+    const stop = container.querySelector('button[aria-label="Stop solo"]') as HTMLButtonElement;
+    expect(stop).toBeTruthy();
+    await act(async () => stop.click());
+    expect(stopAgentBackgroundTask).toHaveBeenCalledWith("s", "t-solo");
+  });
+
+  it("caps group header glyphs at MAX_GROUP_GLYPHS and shows a +N overflow badge", async () => {
+    const many = Array.from({ length: MAX_GROUP_GLYPHS + 3 }, (_, i) =>
+      agent(`a${i}`, { agentStatus: i < 2 ? "running" : "completed" }),
+    );
+    const container = await render(
+      <AgentRollupGroup
+        sessionId="s"
+        activities={many}
+        collapsed={false}
+        onToggle={() => {}}
+        searchQuery=""
+      />,
+    );
+    expect(
+      container.querySelectorAll(`.${rowStyles.groupGlyphs} [role="img"]`).length,
+    ).toBe(MAX_GROUP_GLYPHS);
+    expect(container.querySelector(`.${rowStyles.groupOverflow}`)?.textContent).toBe("+3");
+  });
+
+  it("matches subagent model names and types in chat search and highlights the chip", async () => {
+    const act1 = agent("a1", {
+      agentModel: "claude-haiku-5-5",
+      agentModelSource: "input",
+    });
+    expect(activityMatchesSearch(act1, "haiku")).toBe(true);
+    expect(activityMatchesSearch(act1, "explore")).toBe(true);
+    expect(activityMatchesSearch(act1, "unrelated")).toBe(false);
+
+    const container = await render(
+      <AgentToolCallGroup activity={act1} searchQuery="haiku" />,
+    );
+    const mark = container.querySelector(`.${rowStyles.modelChip} mark`);
+    expect(mark?.textContent).toBe("Haiku");
   });
 
   it("stops every running agent through the background-task stop path", async () => {
