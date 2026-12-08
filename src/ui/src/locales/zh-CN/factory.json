@@ -110,7 +110,58 @@
     "pr": "PR #{{number}}",
     "age": "{{age}}",
     "move_up": "上移 {{title}}",
-    "move_down": "下移 {{title}}"
+    "move_down": "下移 {{title}}",
+    "question": "工作代理提问：{{question}}",
+    "acceptance_aria": "已满足 {{met}}/{{total}} 条验收标准",
+    "line": {
+      "run": "{{role}} · {{agent}} · {{elapsed}}",
+      "review": "评审",
+      "review_round": "第 {{round}} 轮评审",
+      "review_queued": "评审排队中 · 等待空位",
+      "ready_next": "就绪 · 下一个",
+      "ready_position": "就绪 · 排第 {{position}} 位",
+      "waits_dependency": "等待 {{tasks}}",
+      "waits_lease": "等待 {{path}}",
+      "waits_lease_held": "等待 {{path}}，由 {{task}} 持有",
+      "waits_slot": "等待空闲的工作代理名额",
+      "waits_owner": "等待你处理",
+      "blocked": "已阻塞：{{reason}}",
+      "approved": "评审者已通过 · 等待你的批准",
+      "approved_merge": "评审者已通过 · 你批准后合并",
+      "fixing": "正在修复你要求的更改 · {{agent}}"
+    },
+    "stall": {
+      "no_run": {
+        "failed": "未运行：上一次运行失败",
+        "missing_report": "未运行：上一次运行结束时没有报告",
+        "timed_out": "未运行：上一次运行超时",
+        "stopped": "未运行：上一次运行已被停止",
+        "completed": "未运行：上一次运行已完成，之后没有后续",
+        "gone": "未运行：工作区已不存在",
+        "unknown": "未运行"
+      },
+      "run_silent": "已 {{duration}} 没有输出",
+      "lease": "等待 {{path}}",
+      "lease_held": "等待 {{path}}，由 {{task}} 持有",
+      "lease_unknown": "等待另一个任务持有的文件",
+      "waiting_on_owner": "等待你处理"
+    },
+    "action": {
+      "nudge": "提醒",
+      "stop": "停止",
+      "resume": "恢复",
+      "open_session": "打开会话",
+      "answer": "回答",
+      "nudged": "已提醒：已向工作代理发送消息",
+      "already_nudged": "本次沉默已提醒过"
+    },
+    "action_aria": {
+      "nudge": "提醒 {{title}} 的工作代理",
+      "stop": "停止 {{title}} 的运行",
+      "resume": "恢复 {{title}}",
+      "open_session": "打开 {{title}} 的会话",
+      "answer": "回答 {{title}} 的工作代理"
+    }
   },
   "verdict": {
     "approve": "已批准",
@@ -319,7 +370,8 @@
     "note_aria": "对 {{title}} 的修改要求",
     "send": "发送",
     "changes_requested": "你已要求修改：{{note}}",
-    "you_asked_for_changes": "你要求的修改"
+    "you_asked_for_changes": "你要求的修改",
+    "approve_merge": "批准并合并"
   },
   "report": {
     "details_worker": "报告详情 · 检查 ({{checks}})",
@@ -367,5 +419,13 @@
     "reviewers_other": "{{count}} 位评审者",
     "harnesses_one": "{{count}} 个运行框架",
     "harnesses_other": "{{count}} 个运行框架"
+  },
+  "column": {
+    "awaiting_approval": "等待你处理",
+    "workers_one": "{{count}} 个工作代理",
+    "workers_other": "{{count}} 个工作代理",
+    "done_list_aria": "已完成的任务",
+    "done_show_all": "显示全部",
+    "done_show_fewer": "收起"
   }
 }

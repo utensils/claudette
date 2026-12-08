@@ -110,7 +110,58 @@
     "pr": "PR #{{number}}",
     "age": "{{age}}",
     "move_up": "Monter {{title}}",
-    "move_down": "Descendre {{title}}"
+    "move_down": "Descendre {{title}}",
+    "question": "L'agent demande : {{question}}",
+    "acceptance_aria": "{{met}} critères d'acceptation sur {{total}} remplis",
+    "line": {
+      "run": "{{role}} · {{agent}} · {{elapsed}}",
+      "review": "Revue",
+      "review_round": "Revue, tour {{round}}",
+      "review_queued": "Revue en file · en attente d'un créneau",
+      "ready_next": "Prête · prochaine",
+      "ready_position": "Prête · n° {{position}} dans la file",
+      "waits_dependency": "Attend {{tasks}}",
+      "waits_lease": "Attend {{path}}",
+      "waits_lease_held": "Attend {{path}}, détenu par {{task}}",
+      "waits_slot": "Attend un créneau d'agent libre",
+      "waits_owner": "Vous attend",
+      "blocked": "Bloquée : {{reason}}",
+      "approved": "Relecteurs d'accord · en attente de votre approbation",
+      "approved_merge": "Relecteurs d'accord · fusion après votre approbation",
+      "fixing": "Corrections de vos demandes en cours · {{agent}}"
+    },
+    "stall": {
+      "no_run": {
+        "failed": "À l'arrêt : la dernière exécution a échoué",
+        "missing_report": "À l'arrêt : la dernière exécution s'est terminée sans rapport",
+        "timed_out": "À l'arrêt : la dernière exécution a expiré",
+        "stopped": "À l'arrêt : la dernière exécution a été arrêtée",
+        "completed": "À l'arrêt : la dernière exécution est terminée et rien n'a suivi",
+        "gone": "À l'arrêt : l'espace de travail a disparu",
+        "unknown": "À l'arrêt"
+      },
+      "run_silent": "Aucune sortie depuis {{duration}}",
+      "lease": "Attend {{path}}",
+      "lease_held": "Attend {{path}}, détenu par {{task}}",
+      "lease_unknown": "Attend un fichier détenu par une autre tâche",
+      "waiting_on_owner": "Vous attend"
+    },
+    "action": {
+      "nudge": "Relancer",
+      "stop": "Arrêter",
+      "resume": "Reprendre",
+      "open_session": "Ouvrir la session",
+      "answer": "Répondre",
+      "nudged": "Relancé : un message a été envoyé à l'agent",
+      "already_nudged": "Déjà relancé pour ce silence"
+    },
+    "action_aria": {
+      "nudge": "Relancer l'agent sur {{title}}",
+      "stop": "Arrêter l'exécution sur {{title}}",
+      "resume": "Reprendre {{title}}",
+      "open_session": "Ouvrir la session de {{title}}",
+      "answer": "Répondre à l'agent sur {{title}}"
+    }
   },
   "verdict": {
     "approve": "Approuvé",
@@ -319,7 +370,8 @@
     "note_aria": "Modifications demandées pour {{title}}",
     "send": "Envoyer",
     "changes_requested": "Vous avez demandé des modifications : {{note}}",
-    "you_asked_for_changes": "Modifications demandées par vous"
+    "you_asked_for_changes": "Modifications demandées par vous",
+    "approve_merge": "Approuver et fusionner"
   },
   "report": {
     "details_worker": "Détails du rapport · Vérifications ({{checks}})",
@@ -367,5 +419,13 @@
     "reviewers_other": "{{count}} relecteurs",
     "harnesses_one": "{{count}} harness",
     "harnesses_other": "{{count}} harness"
+  },
+  "column": {
+    "awaiting_approval": "En attente de vous",
+    "workers_one": "{{count}} agent",
+    "workers_other": "{{count}} agents",
+    "done_list_aria": "Tâches terminées",
+    "done_show_all": "Tout afficher",
+    "done_show_fewer": "Afficher moins"
   }
 }

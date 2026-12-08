@@ -110,7 +110,58 @@
     "pr": "PR #{{number}}",
     "age": "{{age}}",
     "move_up": "Move {{title}} up",
-    "move_down": "Move {{title}} down"
+    "move_down": "Move {{title}} down",
+    "question": "Worker asks: {{question}}",
+    "acceptance_aria": "{{met}} of {{total}} acceptance criteria met",
+    "line": {
+      "run": "{{role}} · {{agent}} · {{elapsed}}",
+      "review": "Review",
+      "review_round": "Review round {{round}}",
+      "review_queued": "Review queued · waiting for a slot",
+      "ready_next": "Ready · next",
+      "ready_position": "Ready · number {{position}} in line",
+      "waits_dependency": "Waits on {{tasks}}",
+      "waits_lease": "Waits for {{path}}",
+      "waits_lease_held": "Waits for {{path}}, held by {{task}}",
+      "waits_slot": "Waits for a free worker slot",
+      "waits_owner": "Waits for you",
+      "blocked": "Blocked: {{reason}}",
+      "approved": "Reviewers approved · waiting for your approval",
+      "approved_merge": "Reviewers approved · merge after you approve",
+      "fixing": "Fixing your requested changes · {{agent}}"
+    },
+    "stall": {
+      "no_run": {
+        "failed": "Not running: the last run failed",
+        "missing_report": "Not running: the last run ended without a report",
+        "timed_out": "Not running: the last run timed out",
+        "stopped": "Not running: the last run was stopped",
+        "completed": "Not running: the last run finished and nothing followed it",
+        "gone": "Not running: the workspace is gone",
+        "unknown": "Not running"
+      },
+      "run_silent": "No output for {{duration}}",
+      "lease": "Waits for {{path}}",
+      "lease_held": "Waits for {{path}}, held by {{task}}",
+      "lease_unknown": "Waits for a file another task holds",
+      "waiting_on_owner": "Waiting on you"
+    },
+    "action": {
+      "nudge": "Nudge",
+      "stop": "Stop",
+      "resume": "Resume",
+      "open_session": "Open session",
+      "answer": "Answer",
+      "nudged": "Nudged: the worker was sent a message",
+      "already_nudged": "Already nudged for this silence"
+    },
+    "action_aria": {
+      "nudge": "Nudge the worker on {{title}}",
+      "stop": "Stop the run on {{title}}",
+      "resume": "Resume {{title}}",
+      "open_session": "Open the session of {{title}}",
+      "answer": "Answer the worker on {{title}}"
+    }
   },
   "verdict": {
     "approve": "Approved",
@@ -319,7 +370,8 @@
     "note_aria": "Requested changes for {{title}}",
     "send": "Send",
     "changes_requested": "You asked for changes: {{note}}",
-    "you_asked_for_changes": "Changes requested by you"
+    "you_asked_for_changes": "Changes requested by you",
+    "approve_merge": "Approve and merge"
   },
   "report": {
     "details_worker": "Report details · Checks ({{checks}})",
@@ -367,5 +419,13 @@
     "reviewers_other": "{{count}} reviewers",
     "harnesses_one": "{{count}} harness",
     "harnesses_other": "{{count}} harnesses"
+  },
+  "column": {
+    "awaiting_approval": "Awaiting you",
+    "workers_one": "{{count}} worker",
+    "workers_other": "{{count}} workers",
+    "done_list_aria": "Done tasks",
+    "done_show_all": "Show all",
+    "done_show_fewer": "Show fewer"
   }
 }

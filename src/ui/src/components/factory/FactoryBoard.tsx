@@ -3,14 +3,19 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { reorderFactoryBacklog } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
-import type { FactoryTask, RunSummary, StageColumn } from "../../types/factory";
+import type { FactoryTask, RunSummary, StageColumn, TaskSummary } from "../../types/factory";
 import { BOARD_PANEL_ID } from "./FactoryHeader";
 import { NewTaskForm } from "./NewTaskForm";
 import { OwnerActions } from "./OwnerActions";
 import { TaskCard, type CardReorder } from "./TaskCard";
 import { TaskDrawer } from "./TaskDrawer";
+import { NO_CARD_DATA, cardDataByTask, columnWorkers } from "./board/cardModel";
+import { openRunSession } from "./board/openSession";
+import { useBoardOverview } from "./board/useBoardOverview";
+import { AgentStatus } from "../ui";
 import { activeRunsForTask, moveBefore, moveByOne, orderedColumns, sameOrder, totalTasks } from "./factoryModel";
 import styles from "./FactoryView.module.css";
+import board from "./board/Board.module.css";
 
 const NO_TASKS: FactoryTask[] = [];
 
@@ -25,6 +30,7 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
 
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [doneExpanded, setDoneExpanded] = useState(false);
   const [reorderError, setReorderError] = useState<string | null>(null);
   // Backlog order shown while a reorder is in flight, so the card does not
   // snap back before the command returns.
@@ -48,6 +54,13 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
   }, [refresh]);
 
   const taskById = useMemo(() => new Map(tasks.map((x) => [x.id, x])), [tasks]);
+  const overview = useBoardOverview(factoryId, snapshot);
+  const cardData = useMemo(() => cardDataByTask(overview), [overview]);
+  const titleById = useMemo(
+    () => new Map((snapshot?.stages ?? []).flatMap((c) => c.tasks.map((x) => [x.id, x.title] as const))),
+    [snapshot],
+  );
+  const titleOf = useCallback((id: string) => titleById.get(id) ?? taskById.get(id)?.title ?? null, [titleById, taskById]);
   const openTask = openTaskId ? (taskById.get(openTaskId) ?? null) : null;
   const now = Date.now();
 
@@ -59,9 +72,7 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
 
   const selectRun = (run: RunSummary) => {
     if (!run.workspace_id) return;
-    const s = useAppStore.getState();
-    s.selectWorkspace(run.workspace_id);
-    if (run.chat_session_id) s.selectSession(run.workspace_id, run.chat_session_id);
+    openRunSession(run.workspace_id, run.chat_session_id);
   };
 
   if (!snapshot) {
@@ -159,26 +170,57 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
     void commitOrder(next);
   };
 
+  const renderCard = (column: StageColumn, task: TaskSummary, index: number) => (
+    <TaskCard
+      key={task.id}
+      task={task}
+      stage={column.stage}
+      runs={activeRunsForTask(snapshot, task.id)}
+      data={cardData.get(task.id) ?? NO_CARD_DATA}
+      updatedAt={taskById.get(task.id)?.updated_at ?? null}
+      backends={backends}
+      now={now}
+      titleOf={titleOf}
+      reorder={column.stage === "backlog" ? reorderFor(task.id, index) : undefined}
+      titleRef={(el) => {
+        titleRefs.current.set(task.id, el);
+      }}
+      onOpen={() => {
+        lastOpenedRef.current = task.id;
+        setOpenTaskId(task.id);
+      }}
+      onSelectRun={selectRun}
+      factoryId={factoryId}
+    />
+  );
+
   const renderColumn = (column: StageColumn) => {
     const isBacklog = column.stage === "backlog";
+    const isDone = column.stage === "done";
     const byId = new Map(column.tasks.map((x) => [x.id, x]));
     const visible = isBacklog
       ? backlogOrder.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
       : column.tasks;
     const headingId = `factory-col-${column.stage}`;
+    const workers = columnWorkers(
+      column.tasks.map((x) => x.id),
+      snapshot.active_runs,
+    );
+    const showWorkers = workers > 0 && (column.stage === "in_flight" || column.stage === "in_review" || column.stage === "awaiting_approval");
     return (
-      <section key={column.stage} className={styles.column} aria-labelledby={headingId} data-stage={column.stage}>
-        <div className={styles.columnHead}>
-          <h3 id={headingId} className={styles.columnTitle}>
-            {t(`stage.${column.stage}`)}
+      <section key={column.stage} className={board.column} aria-labelledby={headingId} data-stage={column.stage}>
+        <div className={board.columnHead}>
+          <h3 id={headingId} className={board.columnTitle}>
+            {column.stage === "awaiting_approval" ? t("column.awaiting_approval") : t(`stage.${column.stage}`)}
           </h3>
-          <span className={styles.count} aria-label={t("board.count_aria", { count: column.total })}>
+          <span className={board.count} aria-label={t("board.count_aria", { count: column.total })}>
             {column.total}
           </span>
+          {showWorkers && <span className={board.workers}>{t("column.workers", { count: workers })}</span>}
           {isBacklog && !adding && snapshot.status !== "archived" && snapshot.status !== "completed" && (
             <button
               type="button"
-              className={`${styles.btn} ${styles.columnAction}`}
+              className={`${styles.btn} ${board.columnAction}`}
               onClick={() => setAdding(true)}
             >
               {t("board.new_task")}
@@ -188,38 +230,52 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
         {isBacklog && adding && (
           <NewTaskForm factoryId={factoryId} onClose={() => setAdding(false)} />
         )}
-        <ul
-          className={styles.cards}
-          onDragOver={isBacklog && draggingId !== null ? (e) => {
-            e.preventDefault();
-            setDropBeforeId(null);
-          } : undefined}
-          onDrop={isBacklog ? dropAtEnd : undefined}
-        >
-          {visible.map((task, index) => (
-            <TaskCard
-              key={task.id}
-              task={task}
-              stage={column.stage}
-              runs={activeRunsForTask(snapshot, task.id)}
-              updatedAt={taskById.get(task.id)?.updated_at ?? null}
-              backends={backends}
-              now={now}
-              reorder={isBacklog ? reorderFor(task.id, index) : undefined}
-              titleRef={(el) => {
-                titleRefs.current.set(task.id, el);
-              }}
-              onOpen={() => {
-                lastOpenedRef.current = task.id;
-                setOpenTaskId(task.id);
-              }}
-              onSelectRun={selectRun}
-              factoryId={factoryId}
-            />
-          ))}
-        </ul>
+        {isDone && !doneExpanded ? (
+          <ul className={board.doneList} aria-label={t("column.done_list_aria")}>
+            {visible.map((task) => (
+              <li key={task.id} className={board.doneRow} data-task-id={task.id} data-stage="done">
+                <AgentStatus state="done" />
+                <button
+                  type="button"
+                  className={board.doneTitle}
+                  ref={(el) => {
+                    titleRefs.current.set(task.id, el);
+                  }}
+                  onClick={() => {
+                    lastOpenedRef.current = task.id;
+                    setOpenTaskId(task.id);
+                  }}
+                  aria-haspopup="dialog"
+                >
+                  {task.title}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ul
+            className={board.cards}
+            onDragOver={isBacklog && draggingId !== null ? (e) => {
+              e.preventDefault();
+              setDropBeforeId(null);
+            } : undefined}
+            onDrop={isBacklog ? dropAtEnd : undefined}
+          >
+            {visible.map((task, index) => renderCard(column, task, index))}
+          </ul>
+        )}
+        {isDone && visible.length > 0 && (
+          <button
+            type="button"
+            className={board.doneToggle}
+            aria-expanded={doneExpanded}
+            onClick={() => setDoneExpanded((v) => !v)}
+          >
+            {doneExpanded ? t("column.done_show_fewer") : t("column.done_show_all")}
+          </button>
+        )}
         {column.tasks.length < column.total && (
-          <p className={styles.columnNote}>
+          <p className={board.columnNote}>
             {t("board.showing", { shown: column.tasks.length, total: column.total })}
           </p>
         )}
@@ -252,7 +308,7 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
           total={snapshot.open_owner_actions_total}
         />
         {totalTasks(snapshot) === 0 && <p className={styles.notice}>{t("board.empty")}</p>}
-        <div className={styles.columns}>{columns.map(renderColumn)}</div>
+        <div className={board.columns}>{columns.map(renderColumn)}</div>
       </div>
       {openTask && <TaskDrawer key={openTask.id} factoryId={factoryId} task={openTask} onClose={closeDrawer} />}
     </div>

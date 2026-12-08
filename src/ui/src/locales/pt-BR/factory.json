@@ -110,7 +110,58 @@
     "pr": "PR #{{number}}",
     "age": "{{age}}",
     "move_up": "Mover {{title}} para cima",
-    "move_down": "Mover {{title}} para baixo"
+    "move_down": "Mover {{title}} para baixo",
+    "question": "O agente pergunta: {{question}}",
+    "acceptance_aria": "{{met}} de {{total}} critérios de aceitação atendidos",
+    "line": {
+      "run": "{{role}} · {{agent}} · {{elapsed}}",
+      "review": "Revisão",
+      "review_round": "Rodada de revisão {{round}}",
+      "review_queued": "Revisão na fila · aguardando uma vaga",
+      "ready_next": "Pronta · a próxima",
+      "ready_position": "Pronta · número {{position}} na fila",
+      "waits_dependency": "Aguarda {{tasks}}",
+      "waits_lease": "Aguarda {{path}}",
+      "waits_lease_held": "Aguarda {{path}}, retido por {{task}}",
+      "waits_slot": "Aguarda uma vaga livre de agente",
+      "waits_owner": "Aguarda você",
+      "blocked": "Bloqueada: {{reason}}",
+      "approved": "Revisores aprovaram · aguardando sua aprovação",
+      "approved_merge": "Revisores aprovaram · mesclar após sua aprovação",
+      "fixing": "Corrigindo as mudanças que você pediu · {{agent}}"
+    },
+    "stall": {
+      "no_run": {
+        "failed": "Parada: a última execução falhou",
+        "missing_report": "Parada: a última execução terminou sem relatório",
+        "timed_out": "Parada: a última execução expirou",
+        "stopped": "Parada: a última execução foi interrompida",
+        "completed": "Parada: a última execução terminou e nada a sucedeu",
+        "gone": "Parada: o workspace não existe mais",
+        "unknown": "Parada"
+      },
+      "run_silent": "Sem saída há {{duration}}",
+      "lease": "Aguarda {{path}}",
+      "lease_held": "Aguarda {{path}}, retido por {{task}}",
+      "lease_unknown": "Aguarda um arquivo retido por outra tarefa",
+      "waiting_on_owner": "Aguardando você"
+    },
+    "action": {
+      "nudge": "Cutucar",
+      "stop": "Parar",
+      "resume": "Retomar",
+      "open_session": "Abrir sessão",
+      "answer": "Responder",
+      "nudged": "Cutucado: uma mensagem foi enviada ao agente",
+      "already_nudged": "Já cutucado neste silêncio"
+    },
+    "action_aria": {
+      "nudge": "Cutucar o agente em {{title}}",
+      "stop": "Parar a execução em {{title}}",
+      "resume": "Retomar {{title}}",
+      "open_session": "Abrir a sessão de {{title}}",
+      "answer": "Responder ao agente em {{title}}"
+    }
   },
   "verdict": {
     "approve": "Aprovado",
@@ -319,7 +370,8 @@
     "note_aria": "Alterações solicitadas para {{title}}",
     "send": "Enviar",
     "changes_requested": "Você pediu alterações: {{note}}",
-    "you_asked_for_changes": "Alterações pedidas por você"
+    "you_asked_for_changes": "Alterações pedidas por você",
+    "approve_merge": "Aprovar e mesclar"
   },
   "report": {
     "details_worker": "Detalhes do relatório · Verificações ({{checks}})",
@@ -367,5 +419,13 @@
     "reviewers_other": "{{count}} revisores",
     "harnesses_one": "{{count}} harness",
     "harnesses_other": "{{count}} harness"
+  },
+  "column": {
+    "awaiting_approval": "Aguardando você",
+    "workers_one": "{{count}} agente",
+    "workers_other": "{{count}} agentes",
+    "done_list_aria": "Tarefas concluídas",
+    "done_show_all": "Mostrar tudo",
+    "done_show_fewer": "Mostrar menos"
   }
 }

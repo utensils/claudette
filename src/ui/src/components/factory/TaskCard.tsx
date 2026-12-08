@@ -1,11 +1,25 @@
 import type { DragEvent, KeyboardEvent, Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon } from "../ui";
+import type { TFunction } from "i18next";
+import { AgentStatus, Icon } from "../ui";
 import { openUrl } from "../../services/tauri";
 import type { RunSummary, TaskStage, TaskSummary } from "../../types/factory";
 import { ApprovalControls } from "./ApprovalControls";
-import { agentLabel, formatAge } from "./factoryModel";
-import styles from "./FactoryView.module.css";
+import { CardException } from "./board/CardExceptions";
+import {
+  NO_CARD_DATA,
+  agentModel,
+  cardGlyph,
+  cardLine,
+  exceptionLine,
+  showsApproval,
+  type CardData,
+  type CardLine,
+} from "./board/cardModel";
+import { formatAge, formatUsd } from "./factoryModel";
+import { Meter } from "./shared/Meter";
+import { formatDuration } from "./shared/duration";
+import styles from "./board/Board.module.css";
 
 /** Backlog-only reordering: drag handlers and the move buttons. */
 export interface CardReorder {
@@ -20,30 +34,94 @@ export interface CardReorder {
   onDragEnd: () => void;
 }
 
-interface TaskCardProps {
+export interface TaskCardProps {
   task: TaskSummary;
   stage: TaskStage;
+  /** The task's unsettled runs. */
   runs: RunSummary[];
+  /** What the overview adds (waits-on, cost, acceptance, round, question). */
+  data?: CardData;
   /** Last change to the task, a stand-in for "time in this stage". */
   updatedAt: string | null;
   backends: readonly { id: string; label: string }[];
   now: number;
+  /** A task's title by id, for "held by <task>". */
+  titleOf?: (taskId: string) => string | null;
   /** Present only for backlog cards. */
   reorder?: CardReorder;
   titleRef?: Ref<HTMLButtonElement>;
   onOpen: () => void;
   onSelectRun: (run: RunSummary) => void;
-  /** Needed for Approve / Request changes on a task awaiting approval. */
+  /** Needed for Approve / Request changes and the stall actions. */
   factoryId?: string;
 }
 
+function lineText(
+  t: TFunction<"factory">,
+  locale: string,
+  backends: readonly { id: string; label: string }[],
+  line: CardLine,
+): string {
+  const agent = (run: RunSummary) => agentModel(run, backends, t("card.default_agent"));
+  switch (line.kind) {
+    case "run":
+      return t("card.line.run", {
+        role: t(`role_kind.${line.run.role_kind}`),
+        agent: agent(line.run),
+        elapsed: formatDuration(line.run.age_seconds * 1000, t, locale),
+      });
+    case "review": {
+      const parts = [
+        line.round != null ? t("card.line.review_round", { round: line.round }) : t("card.line.review"),
+        ...(line.reviewers != null ? [t("round.reviewers", { count: line.reviewers })] : []),
+        formatDuration(line.seconds * 1000, t, locale),
+      ];
+      return parts.join(" · ");
+    }
+    case "review_queued":
+      return t("card.line.review_queued");
+    case "ready":
+      return line.position <= 1
+        ? t("card.line.ready_next")
+        : t("card.line.ready_position", { position: line.position });
+    case "waits_dependency":
+      return t("card.line.waits_dependency", { tasks: line.titles.join(", ") });
+    case "waits_lease":
+      return line.holder
+        ? t("card.line.waits_lease_held", { path: line.path, task: line.holder })
+        : t("card.line.waits_lease", { path: line.path });
+    case "waits_slot":
+      return t("card.line.waits_slot");
+    case "waits_owner":
+      return t("card.line.waits_owner");
+    case "blocked":
+      return line.reason ? t("card.line.blocked", { reason: line.reason }) : t("card.blocked");
+    case "approved":
+      return t(line.merge ? "card.line.approved_merge" : "card.line.approved");
+    case "awaiting":
+      return t("approval.awaiting");
+    case "fixing":
+      return t("card.line.fixing", { agent: agent(line.run) });
+    case "changes_asked":
+      return t("approval.you_asked_for_changes");
+  }
+}
+
+/**
+ * One task on the board: a glyph and title, one line (who is on it, or what
+ * it waits for), exceptions on their own lines (a stall with its cause and
+ * action, a worker's question, the approval links), and a muted footer.
+ * Self-contained: a task, its runs and `data` in, no board state needed.
+ */
 export function TaskCard({
   task,
   stage,
   runs,
+  data = NO_CARD_DATA,
   updatedAt,
   backends,
   now,
+  titleOf,
   reorder,
   titleRef,
   onOpen,
@@ -52,6 +130,7 @@ export function TaskCard({
 }: TaskCardProps) {
   const { t, i18n } = useTranslation("factory");
   const age = updatedAt ? formatAge(updatedAt, now, i18n.language) : null;
+  const lookupTitle = titleOf ?? (() => null);
 
   // Alt+Up / Alt+Down moves a backlog card, the keyboard twin of dragging.
   const onTitleKey = (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -62,14 +141,31 @@ export function TaskCard({
     }
   };
 
+  const glyph = cardGlyph(task, stage, runs);
+  const line = cardLine(task, stage, runs, data);
+  const exception = exceptionLine(task, stage, data, lookupTitle, runs);
+  const lead = runs[0];
+  const lineRun =
+    line && (line.kind === "run" || line.kind === "fixing")
+      ? line.run
+      : line?.kind === "review"
+        ? runs.find((r) => r.role_kind === "review" && r.workspace_id)
+        : undefined;
+  const otherRuns = runs.filter((r) => r.workspace_id && r.id !== lineRun?.id);
+  const openRunLabel = (run: RunSummary) => t("card.open_run", { role: t(`role_kind.${run.role_kind}`) });
+  const acceptance = data.acceptance && data.acceptance.total > 0 ? data.acceptance : null;
+
   const className = [
     styles.card,
     reorder && styles.cardDraggable,
     reorder?.dragging && styles.cardDragging,
     reorder?.dropBefore && styles.cardDropBefore,
+    stage === "awaiting_approval" && task.pending_approval_action_id != null && styles.cardAsk,
   ]
     .filter(Boolean)
     .join(" ");
+
+  const lineNode = line ? lineText(t, i18n.language, backends, line) : null;
 
   return (
     <li
@@ -82,98 +178,99 @@ export function TaskCard({
       onDrop={reorder?.onDrop}
       onDragEnd={reorder?.onDragEnd}
     >
-      <button
-        type="button"
-        ref={titleRef}
-        className={styles.cardTitle}
-        onClick={onOpen}
-        onKeyDown={onTitleKey}
-        aria-haspopup="dialog"
-        aria-keyshortcuts={reorder ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
-      >
-        {task.title}
-      </button>
+      <div className={styles.titleRow}>
+        <AgentStatus
+          state={glyph}
+          label={lead && glyph !== "stopped" ? t(`run_chip.${lead.status}`) : undefined}
+        />
+        <button
+          type="button"
+          ref={titleRef}
+          className={styles.title}
+          onClick={onOpen}
+          onKeyDown={onTitleKey}
+          aria-haspopup="dialog"
+          aria-keyshortcuts={reorder ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+        >
+          {task.title}
+        </button>
+        {task.risk === "risky" && (
+          <span className={styles.risk} title={t("risk.risky")}>
+            <Icon name="warning" size={14} label={t("risk.risky")} />
+          </span>
+        )}
+      </div>
 
-      {(task.blocked || task.risk === "risky" || task.stalled || task.fix_rounds > 0 || task.latest_review_verdict) && (
-        <div className={styles.markers}>
-          {task.blocked && (
-            <span className={`${styles.marker} ${styles.marker_blocked}`}>{t("card.blocked")}</span>
-          )}
-          {task.risk === "risky" && (
-            <span className={`${styles.marker} ${styles.marker_risky}`}>{t("risk.risky")}</span>
-          )}
-          {task.stalled && (
-            <span className={`${styles.marker} ${styles.marker_stalled}`}>{t("card.stalled")}</span>
-          )}
-          {task.fix_rounds > 0 && (
-            <span className={styles.marker}>{t("card.fix_rounds", { count: task.fix_rounds })}</span>
-          )}
-          {task.latest_review_verdict && (
-            <span
-              className={`${styles.marker} ${
-                task.latest_review_verdict === "approve" ? styles.marker_approve : styles.marker_changes
-              }`}
-            >
-              {t(`verdict.${task.latest_review_verdict}`)}
-            </span>
-          )}
-        </div>
+      {lineNode &&
+        (lineRun?.workspace_id ? (
+          <button
+            type="button"
+            className={`${styles.line} ${styles.lineButton}`}
+            onClick={() => onSelectRun(lineRun)}
+            title={openRunLabel(lineRun)}
+          >
+            {lineNode}
+          </button>
+        ) : (
+          <p className={styles.line}>{lineNode}</p>
+        ))}
+
+      {exception && (
+        <CardException factoryId={factoryId} taskTitle={task.title} line={exception} onOpenTask={onOpen} />
       )}
-      {task.blocked && task.blocked_reason && (
-        <p className={styles.blockedReason}>{task.blocked_reason}</p>
-      )}
-      {factoryId && (task.pending_approval_action_id != null || !!task.changes_requested) && (
+
+      {factoryId && showsApproval(task) && (
         <ApprovalControls
+          variant="card"
           factoryId={factoryId}
           taskId={task.id}
           taskTitle={task.title}
           actionId={task.pending_approval_action_id ?? null}
           changesRequested={task.changes_requested}
+          mergeAfterApproval={data.mergeAfterApproval}
         />
       )}
 
-      {runs.length > 0 && (
-        <div className={styles.chips}>
-          {runs.map((run) => {
-            const label = agentLabel(run.backend_id, run.model, backends, t("card.default_agent"));
-            const body = (
-              <>
-                <span className={styles.runChipLabel}>
-                  {t(`role_kind.${run.role_kind}`)} · {label}
-                </span>
-                <span className={styles[`runStatus_${run.status}`]}>{t(`run_chip.${run.status}`)}</span>
-              </>
-            );
-            return run.workspace_id ? (
-              <button
-                key={run.id}
-                type="button"
-                className={styles.runChip}
-                onClick={() => onSelectRun(run)}
-                title={t("card.open_run", { role: t(`role_kind.${run.role_kind}`) })}
-              >
-                {body}
-              </button>
-            ) : (
-              <span key={run.id} className={styles.runChip}>
-                {body}
-              </span>
-            );
-          })}
+      {otherRuns.length > 0 && (
+        <div className={styles.runLinks}>
+          {otherRuns.map((run) => (
+            <button
+              key={run.id}
+              type="button"
+              className={styles.linkAction}
+              onClick={() => onSelectRun(run)}
+              title={openRunLabel(run)}
+            >
+              {t(`role_kind.${run.role_kind}`)} · {agentModel(run, backends, t("card.default_agent"))}
+            </button>
+          ))}
         </div>
       )}
 
-      <div className={styles.meta}>
+      <div className={styles.footer}>
+        {acceptance && (
+          <span className={styles.acceptance}>
+            <Meter
+              className={styles.meter}
+              value={acceptance.met}
+              max={acceptance.total}
+              label={t("card.acceptance_aria", { met: acceptance.met, total: acceptance.total })}
+            />
+            {acceptance.met}/{acceptance.total}
+          </span>
+        )}
+        {data.costUsd != null && <span>{formatUsd(data.costUsd, i18n.language)}</span>}
         {task.pr_url && task.pr_number != null && (
           <button
             type="button"
-            className={styles.linkBtn}
+            className={styles.footerLink}
             onClick={() => void openUrl(task.pr_url as string).catch(() => {})}
             title={task.pr_url}
           >
             {t("card.pr", { number: task.pr_number })}
           </button>
         )}
+        {task.fix_rounds > 0 && <span>{t("card.fix_rounds", { count: task.fix_rounds })}</span>}
         {age && <span>{t("card.age", { age })}</span>}
         {reorder && (
           <span className={styles.reorder}>
