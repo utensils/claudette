@@ -53,6 +53,15 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
     refresh();
   }, [refresh]);
 
+  // A task another tab asked to open (a title on the Overview).
+  const requestedTaskId = useAppStore((s) => s.requestedTaskByFactory[factoryId]);
+  useEffect(() => {
+    if (!requestedTaskId) return;
+    lastOpenedRef.current = requestedTaskId;
+    setOpenTaskId(requestedTaskId);
+    useAppStore.getState().clearRequestedTask(factoryId);
+  }, [factoryId, requestedTaskId]);
+
   const taskById = useMemo(() => new Map(tasks.map((x) => [x.id, x])), [tasks]);
   const overview = useBoardOverview(factoryId, snapshot);
   const cardData = useMemo(() => cardDataByTask(overview), [overview]);

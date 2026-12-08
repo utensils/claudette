@@ -69,7 +69,8 @@ async function render(overview: OverviewData, snapshot: FactoryStatusSnapshot = 
 }
 
 const text = () => container.textContent ?? "";
-const buttons = (scope: ParentNode = container) => [...scope.querySelectorAll("button")];
+// The action buttons: a task title that opens the drawer is a link, not an action.
+const buttons = (scope: ParentNode = container) => [...scope.querySelectorAll<HTMLButtonElement>("button:not([data-open-task])")];
 const button = (label: string, scope: ParentNode = container) =>
   buttons(scope).find((b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label) ?? null;
 const panel = (title: string) =>
@@ -172,6 +173,49 @@ describe("FactoryOverview", () => {
       expect(text()).toContain("Not started yet.");
       expect(text()).toContain("Not started yet");
       expect(text()).not.toContain("Looks stalled");
+    });
+
+    it("shows a multi-line command as one clamped line with the full text in its title", async () => {
+      const command = "cat > /tmp/x <<'EOF'\n  line one\n\n  line two\nEOF";
+      useAppStore.setState({
+        toolActivities: {
+          "session-r1": [
+            { toolUseId: "t", toolName: "Bash", inputJson: "", resultText: "", collapsed: false, summary: command },
+          ],
+        },
+      });
+      await render(
+        makeOverview({
+          workers_busy: 1,
+          lanes_busy: 1,
+          lanes: makeLanes(3, [makeLaneRun("r1", { task_title: "Heredoc" })]),
+          health: makeHealth("on_track"),
+        }),
+      );
+      const el = lane(1).querySelector<HTMLElement>("[title^='Bash']")!;
+      expect(el.textContent).toBe("Bash cat > /tmp/x <<'EOF' line one line two EOF");
+      expect(el.title).toBe(el.textContent);
+      expect(el.className).toMatch(/laneActionLine/);
+    });
+
+    it("a task title in each panel opens that task's drawer on the Board", async () => {
+      await render(
+        makeOverview({
+          workers_busy: 1,
+          lanes_busy: 1,
+          lanes: makeLanes(3, [makeLaneRun("r1", { task_title: "Lane task", task_id: "t-lane" })]),
+          up_next: [makeNext("t-next", { kind: "slot" })],
+          finished: [makeFinished("t-fin")],
+          needs_you: [makeNeed({ task_id: "t-need", summary: "Add the secret to CI" })],
+          health: makeHealth("on_track"),
+        }),
+      );
+      for (const id of ["t-lane", "t-next", "t-fin", "t-need"]) {
+        useAppStore.setState({ requestedTaskByFactory: {}, factoryViewTab: {} });
+        await click(container.querySelector(`button[data-open-task="${id}"]`));
+        expect(useAppStore.getState().requestedTaskByFactory.f1).toBe(id);
+        expect(useAppStore.getState().factoryViewTab.f1).toBe("board");
+      }
     });
 
     it("working: a lane per run with role, agent, last action, meter, cost and elapsed time", async () => {
@@ -711,9 +755,16 @@ describe("FactoryOverview", () => {
         },
       );
 
+    it("says Idle when no lane is busy and nothing is queued", async () => {
+      await render(leadOverview(), snapshot());
+      expect(panel("Lead").textContent).toContain("Idle");
+      expect(panel("Lead").textContent).not.toContain("Waiting for a run to settle");
+    });
+
     it("shows the state, the model and the last decisions", async () => {
       useAppStore.setState({ agentBackends: [{ id: "claude", label: "Claude Code" } as never] });
-      await render(leadOverview(), snapshot());
+      const busy = makeLaneRun("r9", { task_title: "Busy one" });
+      await render({ ...leadOverview(), workers_busy: 1, lanes_busy: 1, lanes: makeLanes(3, [busy]) }, snapshot());
       const lead = panel("Lead").textContent!;
       expect(lead).toContain("Waiting for a run to settle");
       expect(lead).toContain("Claude Code · opus");

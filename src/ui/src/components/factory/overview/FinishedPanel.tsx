@@ -3,10 +3,11 @@ import { openUrl } from "../../../services/tauri";
 import type { FactoryOverview } from "../../../types/factory";
 import { Panel } from "../shared/Panel";
 import { useOverviewFormat } from "./useOverviewFormat";
+import { TaskTitleLink } from "./TaskTitleLink";
 import styles from "./FactoryOverview.module.css";
 
 /** Merged work with its cycle time, fix rounds and cost; what waits on you comes first, with a chip. */
-export function FinishedPanel({ overview }: { overview: FactoryOverview }) {
+export function FinishedPanel({ factoryId, overview }: { factoryId: string; overview: FactoryOverview }) {
   const { t, usd, dur } = useOverviewFormat();
   const waiting = overview.finished.filter((f) => f.stage !== "done").length;
   const merged = overview.finished.length - waiting;
@@ -27,7 +28,11 @@ export function FinishedPanel({ overview }: { overview: FactoryOverview }) {
             return (
               <li key={f.task_id} className={styles.row} data-task-id={f.task_id} data-awaiting={awaiting || undefined}>
                 <AgentStatus state={awaiting ? "needs-you" : "done"} decorative />
-                <span className={styles.rowTitle}>{f.title}</span>
+                <span className={styles.rowTitle}>
+                  <TaskTitleLink factoryId={factoryId} taskId={f.task_id}>
+                    {f.title}
+                  </TaskTitleLink>
+                </span>
                 {awaiting && (
                   <span className={styles.chip}>
                     {t(f.changes_requested ? "finished.changes_in_progress" : "finished.awaiting")}

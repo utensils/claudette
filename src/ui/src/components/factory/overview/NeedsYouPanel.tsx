@@ -11,6 +11,7 @@ import { NeedItemExtra } from "./NeedItemExtra";
 import { openSession, workspaceForNeed } from "./overviewActions";
 import { approveKey, blockedOutside, needTitle, needView, tick, waitingItems } from "./overviewModel";
 import { useOverviewFormat } from "./useOverviewFormat";
+import { TaskTitleLink } from "./TaskTitleLink";
 import styles from "./FactoryOverview.module.css";
 
 const NO_TASKS: FactoryTask[] = [];
@@ -163,7 +164,11 @@ function NeedRow({ factoryId, item, primary, waited, onChanged, onOpenTask }: Ne
   return (
     <li className={styles.need} data-need-kind={view} data-task-id={item.task_id ?? undefined}>
       <div className={styles.needBody}>
-        <div className={styles.needTitle}>{heading}</div>
+        <div className={styles.needTitle}>
+          <TaskTitleLink factoryId={factoryId} taskId={item.task_id}>
+            {heading}
+          </TaskTitleLink>
+        </div>
         {detail && <div className={styles.needDetail}>{detail}</div>}
         {view === "other" && item.summary && heading !== item.summary && (
           <div className={styles.needDetail}>{item.summary}</div>

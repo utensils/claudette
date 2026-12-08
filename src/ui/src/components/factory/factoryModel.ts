@@ -84,8 +84,10 @@ export type SpendFigure =
 export function spendFigure(
   snapshot: FactoryStatusSnapshot,
   usage: FactoryUsage | undefined,
+  /** The overview's spend, the figure the Spend tile shows; it wins when read so the two never differ. */
+  overviewSpent?: number,
 ): SpendFigure {
-  const usd = usage ? usage.spent_usd : snapshot.spend.spent_usd;
+  const usd = overviewSpent ?? (usage ? usage.spent_usd : snapshot.spend.spent_usd);
   if (!(usd > 0)) return { kind: "none" };
   return { kind: "amount", usd, estimated: (usage?.estimated_usd ?? 0) > 0 };
 }

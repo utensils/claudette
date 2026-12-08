@@ -3,10 +3,12 @@ import { useAppStore } from "../../../stores/useAppStore";
 import type { FactoryOverview, FactoryStatusSnapshot, FactoryTask } from "../../../types/factory";
 import { agentLabel } from "../factoryModel";
 import { Meter } from "../shared/Meter";
+import { oneLine } from "../shared/oneLine";
 import { Panel } from "../shared/Panel";
 import { laneView, notRunning, stallView, tick, type LaneView } from "./overviewModel";
 import { StallControls } from "./StallControls";
 import { useOverviewFormat } from "./useOverviewFormat";
+import { TaskTitleLink } from "./TaskTitleLink";
 import styles from "./FactoryOverview.module.css";
 
 const NO_TASKS: FactoryTask[] = [];
@@ -69,7 +71,11 @@ export function WorkingNowPanel({ factoryId, overview, snapshot, fetchedAt, now,
                 <AgentStatus state="stopped" size="2x" decorative />
                 <div className={styles.laneMain}>
                   <div className={styles.laneTitle}>
-                    <strong>{task.title}</strong>
+                    <strong>
+                      <TaskTitleLink factoryId={factoryId} taskId={task.id}>
+                        {task.title}
+                      </TaskTitleLink>
+                    </strong>
                   </div>
                   <StallLine
                     factoryId={factoryId}
@@ -142,7 +148,7 @@ function LaneRow({ factoryId, lane, elapsed, titleOf, onChanged }: LaneRowProps)
   // The live last action: the newest tool the lane's session reported.
   const last = useAppStore((s) => (lane.chatSessionId ? s.toolActivities[lane.chatSessionId] : undefined));
   const latest = last && last.length > 0 ? last[last.length - 1] : null;
-  const action = latest ? [latest.toolName, latest.summary].filter(Boolean).join(" ") : null;
+  const action = latest ? oneLine([latest.toolName, latest.summary].filter(Boolean).join(" ")) : null;
   const agent = agentLabel(lane.agentParts.backend, lane.agentParts.model, backends, "");
   const role =
     lane.reviewRound != null ? t("working.review_round", { round: lane.reviewRound }) : lane.roleLabel;
@@ -152,7 +158,11 @@ function LaneRow({ factoryId, lane, elapsed, titleOf, onChanged }: LaneRowProps)
       <AgentStatus state={lane.state} size="2x" />
       <div className={styles.laneMain}>
         <div className={styles.laneTitle}>
-          <strong>{lane.title}</strong>
+          <strong>
+            <TaskTitleLink factoryId={factoryId} taskId={lane.taskId}>
+              {lane.title}
+            </TaskTitleLink>
+          </strong>
           <span className={styles.chip}>{role}</span>
           {agent && <span className={`${styles.mono} ${styles.dim}`}>{agent}</span>}
         </div>
@@ -161,7 +171,11 @@ function LaneRow({ factoryId, lane, elapsed, titleOf, onChanged }: LaneRowProps)
             {lane.asked.text ? t("working.asked", { question: lane.asked.text }) : t("working.paused")}
           </div>
         ) : (
-          action && <div className={`${styles.laneAction} ${styles.mono}`}>{action}</div>
+          action && (
+            <div className={`${styles.laneAction} ${styles.laneActionLine} ${styles.mono}`} title={action}>
+              {action}
+            </div>
+          )
         )}
         {lane.stall && (
           <StallLine

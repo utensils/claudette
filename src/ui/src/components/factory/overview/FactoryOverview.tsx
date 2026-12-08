@@ -106,7 +106,7 @@ export function FactoryOverview({ factoryId }: FactoryOverviewProps) {
           fetchedAt={fetchedAt}
           now={now}
           onChanged={() => void refresh()}
-          onOpenTask={() => setTab(factoryId, "board")}
+          onOpenTask={(taskId) => (taskId ? useAppStore.getState().openFactoryTask(factoryId, taskId) : setTab(factoryId, "board"))}
         />
         <LeadPanel factoryId={factoryId} overview={data} snapshot={snapshot} now={now} onChanged={() => void refresh()} />
       </div>
@@ -119,8 +119,8 @@ export function FactoryOverview({ factoryId }: FactoryOverviewProps) {
         onChanged={() => void refresh()}
       />
       <div className={styles.twoCol}>
-        <UpNextPanel overview={data} />
-        <FinishedPanel overview={data} />
+        <UpNextPanel factoryId={factoryId} overview={data} />
+        <FinishedPanel factoryId={factoryId} overview={data} />
       </div>
     </div>,
   );

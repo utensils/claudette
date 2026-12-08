@@ -341,7 +341,16 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
-  overflow: hidden;
+  overflow-x: hidden;
+}
+
+/* Past four reviewers the table scrolls sideways instead of squeezing. */
+.roundsWide {
+  overflow-x: auto;
+}
+
+.roundsWide .roundRow {
+  min-width: calc(280px + var(--reviewer-count, 1) * 112px);
 }
 
 .roundRow {
@@ -353,6 +362,13 @@
   border-top: 1px solid var(--border-subtle);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-lh);
+}
+
+.roundCell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .roundHead {
@@ -501,4 +517,11 @@
   color: var(--text-muted);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-lh);
+}
+
+/* A line that stays one line; the full text is in its title. */
+.oneLine {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -4,10 +4,11 @@ import type { FactoryOverview } from "../../../types/factory";
 import { Panel } from "../shared/Panel";
 import { nextGlyph, waitsView } from "./overviewModel";
 import { useOverviewFormat } from "./useOverviewFormat";
+import { TaskTitleLink } from "./TaskTitleLink";
 import styles from "./FactoryOverview.module.css";
 
 /** The queue in the order the lead will start it, each with the one thing it waits on. */
-export function UpNextPanel({ overview }: { overview: FactoryOverview }) {
+export function UpNextPanel({ factoryId, overview }: { factoryId: string; overview: FactoryOverview }) {
   const { t, msg } = useOverviewFormat();
   const { t: tf } = useTranslation("factory");
   return (
@@ -28,7 +29,9 @@ export function UpNextPanel({ overview }: { overview: FactoryOverview }) {
               <li key={item.task_id} className={styles.row} data-task-id={item.task_id} data-waits={item.waits_on.kind}>
                 <AgentStatus state={nextGlyph(item)} decorative />
                 <span className={styles.rowTitle}>
-                  {item.title}
+                  <TaskTitleLink factoryId={factoryId} taskId={item.task_id}>
+                    {item.title}
+                  </TaskTitleLink>
                   {item.stage !== "backlog" && ` · ${tf(`stage.${item.stage}`)}`}
                 </span>
                 {item.risk === "risky" && (
