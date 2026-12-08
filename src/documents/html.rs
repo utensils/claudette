@@ -322,10 +322,10 @@ fn find_raw_end(html: &str, from: usize, name: &str) -> (usize, Option<usize>) {
 /// fails; input that holds no visible text gives `""`.
 pub fn visible_text(html: &str) -> String {
     let mut out = TextBuilder::default();
-    let mut hidden: Vec<String> = Vec::new();
+    let mut hidden = HiddenStack::default();
     tokenize(html, |token| match token {
         Token::Text(t) => {
-            if hidden.last().is_some_and(|h| h == "head") && t.chars().any(|c| !c.is_whitespace()) {
+            if hidden.top_is("head") && t.chars().any(|c| !c.is_whitespace()) {
                 // Text in <head> implies <body>.
                 hidden.pop();
             }
@@ -335,12 +335,14 @@ pub fn visible_text(html: &str) -> String {
         }
         Token::Start(tag) => {
             let name = tag.name.as_str();
-            if hidden.last().is_some_and(|h| h == "head") && !HEAD_CONTENT.contains(&name) {
+            if hidden.top_is("head") && !HEAD_CONTENT.contains(&name) {
                 hidden.pop();
             }
             // `<svg/>` is really empty; other hidden elements ignore `/>`.
-            if HIDDEN.contains(&name) && !(name == "svg" && tag.self_closing) {
-                hidden.push(tag.name);
+            if let Some(kind) = hidden_kind(name)
+                && !(name == "svg" && tag.self_closing)
+            {
+                hidden.push(kind);
                 return;
             }
             if hidden.is_empty() && BLOCK.contains(&name) {
@@ -348,9 +350,7 @@ pub fn visible_text(html: &str) -> String {
             }
         }
         Token::End(name) => {
-            if let Some(pos) = hidden.iter().rposition(|h| *h == name) {
-                hidden.truncate(pos);
-            } else if hidden.is_empty() && BLOCK.contains(&name.as_str()) {
+            if !hidden.close(&name) && hidden.is_empty() && BLOCK.contains(&name.as_str()) {
                 out.break_line();
             }
         }
@@ -365,6 +365,58 @@ pub fn visible_text(html: &str) -> String {
         }
     });
     out.finish()
+}
+
+fn hidden_kind(name: &str) -> Option<usize> {
+    HIDDEN.iter().position(|h| *h == name)
+}
+
+/// Open hidden elements, by index into [`HIDDEN`], with a count per kind so
+/// an end tag that matches nothing open costs O(1). Closing scans down only
+/// through the elements it removes, so the stack stays linear overall.
+#[derive(Default)]
+struct HiddenStack {
+    stack: Vec<usize>,
+    open: [usize; HIDDEN.len()],
+}
+
+impl HiddenStack {
+    fn is_empty(&self) -> bool {
+        self.stack.is_empty()
+    }
+
+    fn top_is(&self, name: &str) -> bool {
+        self.stack.last().is_some_and(|&k| HIDDEN[k] == name)
+    }
+
+    fn push(&mut self, kind: usize) {
+        self.stack.push(kind);
+        self.open[kind] += 1;
+    }
+
+    fn pop(&mut self) {
+        if let Some(k) = self.stack.pop() {
+            self.open[k] -= 1;
+        }
+    }
+
+    /// Close the innermost open `name` and everything inside it. False when
+    /// no such element is open.
+    fn close(&mut self, name: &str) -> bool {
+        let Some(kind) = hidden_kind(name) else {
+            return false;
+        };
+        if self.open[kind] == 0 {
+            return false;
+        }
+        while let Some(k) = self.stack.pop() {
+            self.open[k] -= 1;
+            if k == kind {
+                break;
+            }
+        }
+        true
+    }
 }
 
 /// The document's `<title>` text, if it has a non-empty one.

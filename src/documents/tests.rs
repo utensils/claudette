@@ -945,3 +945,103 @@ fn agent_writes_are_refused_on_windows() {
         })
     ));
 }
+
+/// Generous bound for one pass over a ~1 MB pathological input. Linear code
+/// takes milliseconds even in a debug build; the old quadratic passes took
+/// several seconds.
+const PASS_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
+    let start = std::time::Instant::now();
+    let out = f();
+    let took = start.elapsed();
+    eprintln!("{label}: {took:?}");
+    assert!(took < PASS_BOUND, "{label} took {took:?}");
+    out
+}
+
+#[test]
+fn unmatched_end_tags_under_a_deep_hidden_stack_are_linear() {
+    // 100k open <svg> then 125k stray </p> and </template>: ~1 MB.
+    let html = format!(
+        "{}{}{}",
+        "<svg>".repeat(100_000),
+        "</p>".repeat(62_500),
+        "</template>".repeat(24_000)
+    );
+    assert!(html.len() > 1_000_000);
+    let text = timed("visible_text deep stack", || {
+        super::html::visible_text(&html)
+    });
+    assert_eq!(text, "");
+}
+
+#[test]
+fn unclosed_css_urls_are_linear() {
+    for (label, unit) in [
+        ("unquoted", "url("),
+        ("quoted", "url(\""),
+        ("single", "url('"),
+    ] {
+        let css = unit.repeat(1_000_000 / unit.len());
+        let html = format!("<style>{css}</style><div style=\"{css}\"></div>");
+        let found = timed(&format!("scan unclosed {label} url("), || {
+            super::scan::scan(&html, &[])
+        });
+        // Quoted runs read `url(` as a (relative) value: one deduplicated warning.
+        assert!(found.warnings.len() <= 1, "{:?}", found.warnings);
+    }
+}
+
+#[test]
+fn many_font_faces_and_urls_are_linear() {
+    let css = format!(
+        "{}{}",
+        "@font-face{src:url(a.woff)}".repeat(20_000),
+        "x{background:url(b.png)}".repeat(20_000)
+    );
+    let html = format!("<style>{css}</style>");
+    assert!(html.len() > 1_000_000);
+    let found = timed("scan font-face ranges", || super::scan::scan(&html, &[]));
+    let codes: Vec<_> = found.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(
+        codes,
+        vec![WarningCode::BlockedFontHost, WarningCode::BlockedImageHost]
+    );
+}
+
+#[test]
+fn large_document_prepare_phase_does_not_hold_the_write_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("claudette.db");
+    let db = Database::open(&db_path).unwrap();
+    let store = DocumentStore::new(&db, dir.path().join("documents"));
+    let id = store
+        .create(&new_doc("T", "<p>base</p>"), &agent())
+        .unwrap()
+        .document
+        .id;
+
+    // During the CPU phase, a second connection writes an unrelated row. If
+    // the write lock were held, it would time out with SQLITE_BUSY.
+    let wrote = std::rc::Rc::new(std::cell::Cell::new(false));
+    let flag = wrote.clone();
+    let path = db_path.clone();
+    super::store::PREPARED_HOOK.with(|h| {
+        *h.borrow_mut() = Some(Box::new(move || {
+            let other = Database::open(&path).unwrap();
+            other.set_busy_timeout_for_test(std::time::Duration::from_millis(100));
+            other.set_app_setting("unrelated", "written").unwrap();
+            flag.set(true);
+        }));
+    });
+    let big = format!("<p>{}</p>", "word ".repeat(800_000));
+    let r = store.replace(&id, 1, &big, None, &agent());
+    super::store::PREPARED_HOOK.with(|h| *h.borrow_mut() = None);
+    assert_eq!(r.unwrap().version.number, 2);
+    assert!(wrote.get());
+    assert_eq!(
+        db.get_app_setting("unrelated").unwrap().as_deref(),
+        Some("written")
+    );
+}

@@ -311,7 +311,9 @@ pub(crate) fn srcset_urls(srcset: &str) -> Vec<&str> {
 }
 
 /// URLs in CSS: `@import` is a stylesheet, `url()` inside `@font-face` a
-/// font, any other `url()` an image.
+/// font, any other `url()` an image. Linear in the input: every search for a
+/// closing `)` or quote goes through a [`NextByte`] cursor, and font-face
+/// ranges are walked in order.
 pub(crate) fn css_refs(css: &str) -> Vec<ResourceRef> {
     let css = strip_css_comments(css);
     let lower = css.to_ascii_lowercase();
@@ -319,30 +321,32 @@ pub(crate) fn css_refs(css: &str) -> Vec<ResourceRef> {
     let mut out = Vec::new();
     let mut import_urls = BTreeSet::new();
 
+    let mut closers = Closers::new(css.as_bytes());
     let mut k = 0;
     while let Some(p) = lower[k..].find("@import") {
         let mut j = k + p + "@import".len();
         j += lower[j..].len() - lower[j..].trim_start().len();
-        let rest = &css[j..];
         if lower[j..].starts_with("url(") {
             import_urls.insert(j);
-            if let Some(u) = read_url_fn(&rest[4..]) {
+            if let Some(u) = read_url_fn(&css, j + 4, &mut closers) {
                 out.push(ResourceRef {
                     kind: ResourceKind::Stylesheet,
                     url: u,
                 });
             }
-        } else if let Some(q @ ('"' | '\'')) = rest.chars().next()
-            && let Some(end) = rest[1..].find(q)
+        } else if let Some(q @ (b'"' | b'\'')) = css.as_bytes().get(j).copied()
+            && let Some(end) = closers.quote(q).at_or_after(j + 1)
         {
             out.push(ResourceRef {
                 kind: ResourceKind::Stylesheet,
-                url: rest[1..1 + end].to_string(),
+                url: css[j + 1..end].to_string(),
             });
         }
         k = j;
     }
 
+    let mut closers = Closers::new(css.as_bytes());
+    let mut face = 0;
     let mut k = 0;
     while let Some(p) = lower[k..].find("url(") {
         let at = k + p;
@@ -350,10 +354,13 @@ pub(crate) fn css_refs(css: &str) -> Vec<ResourceRef> {
         if import_urls.contains(&at) {
             continue;
         }
-        let Some(u) = read_url_fn(&css[at + 4..]) else {
+        let Some(u) = read_url_fn(&css, at + 4, &mut closers) else {
             continue;
         };
-        let kind = if font_faces.iter().any(|r| r.contains(&at)) {
+        while face < font_faces.len() && font_faces[face].end <= at {
+            face += 1;
+        }
+        let kind = if font_faces.get(face).is_some_and(|r| r.contains(&at)) {
             ResourceKind::Font
         } else {
             ResourceKind::Image
@@ -363,16 +370,77 @@ pub(crate) fn css_refs(css: &str) -> Vec<ResourceRef> {
     out
 }
 
-/// The argument of a `url(` whose text starts just after the parenthesis.
-fn read_url_fn(rest: &str) -> Option<String> {
-    let rest = rest.trim_start();
-    let first = rest.chars().next()?;
-    let value = if first == '"' || first == '\'' {
-        let end = rest[1..].find(first)?;
-        &rest[1..1 + end]
+/// The next index of one byte at or after a position, for nondecreasing
+/// positions. Each byte of the input is examined at most once over all
+/// queries, so many unclosed `url(` cost linear time, not quadratic.
+struct NextByte<'a> {
+    hay: &'a [u8],
+    byte: u8,
+    /// The answer to the last query; `Some(None)` means none to the end.
+    cached: Option<Option<usize>>,
+}
+
+impl<'a> NextByte<'a> {
+    fn new(hay: &'a [u8], byte: u8) -> Self {
+        Self {
+            hay,
+            byte,
+            cached: None,
+        }
+    }
+
+    fn at_or_after(&mut self, from: usize) -> Option<usize> {
+        match self.cached {
+            Some(None) => return None,
+            Some(Some(p)) if p >= from => return Some(p),
+            _ => {}
+        }
+        let found = self
+            .hay
+            .get(from..)
+            .and_then(|s| s.iter().position(|&b| b == self.byte))
+            .map(|i| from + i);
+        self.cached = Some(found);
+        found
+    }
+}
+
+/// Cursors for the bytes that close a CSS `url(` value or string.
+struct Closers<'a> {
+    paren: NextByte<'a>,
+    double: NextByte<'a>,
+    single: NextByte<'a>,
+}
+
+impl<'a> Closers<'a> {
+    fn new(hay: &'a [u8]) -> Self {
+        Self {
+            paren: NextByte::new(hay, b')'),
+            double: NextByte::new(hay, b'"'),
+            single: NextByte::new(hay, b'\''),
+        }
+    }
+
+    fn quote(&mut self, q: u8) -> &mut NextByte<'a> {
+        if q == b'"' {
+            &mut self.double
+        } else {
+            &mut self.single
+        }
+    }
+}
+
+/// The argument of the `url(` whose value starts at byte `from` of `css`.
+fn read_url_fn(css: &str, from: usize, closers: &mut Closers<'_>) -> Option<String> {
+    let rest = css.get(from..)?;
+    let start = from + (rest.len() - rest.trim_start().len());
+    let first = *css.as_bytes().get(start)?;
+    let value = if first == b'"' || first == b'\'' {
+        let end = closers.quote(first).at_or_after(start + 1)?;
+        &css[start + 1..end]
     } else {
-        let end = rest.find(')')?;
-        rest[..end].trim_end()
+        let end = closers.paren.at_or_after(start)?;
+        css[start..end].trim_end()
     };
     Some(value.to_string())
 }
