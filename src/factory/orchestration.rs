@@ -390,6 +390,7 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
             OWNER_CHANGES_REQUESTED,
             OWNER_TASK_ADDED,
             super::review_merge::REVIEW_GROUP_RESOLVED,
+            super::stall::RUN_SILENT,
         ],
         WAKE_BATCH_LIMIT,
     )?;
@@ -455,6 +456,7 @@ fn wake_item(
         _ => match note_key(event) {
             Some(RUN_NEEDS_ATTENTION) => "needs attention".to_string(),
             Some(RUN_ATTENTION_CLEARED) => "running again".to_string(),
+            Some(super::stall::RUN_SILENT) => super::stall::silent_outcome(event),
             _ => return Ok(None),
         },
     };

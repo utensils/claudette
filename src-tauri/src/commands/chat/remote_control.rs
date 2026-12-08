@@ -1060,7 +1060,7 @@ async fn ensure_remote_control_monitor(
                 super::child_processes::watch(&app, &chat_session_id, pid, None);
                 remote_turn_active = true;
                 remote_user_msg_id = Some(msg.id);
-                factory_turn = Some(TurnObserver::default());
+                factory_turn = Some(TurnObserver::for_session(&chat_session_id));
                 turn_usage = Some(TurnUsageTracker::for_running_session(
                     &workspace_id,
                     &chat_session_id,

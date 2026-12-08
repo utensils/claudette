@@ -1392,17 +1392,70 @@ pub(crate) fn release_on_owner_send(
 /// Watches one chat turn's events and calls [`on_turn_end`] once when the
 /// turn's event stream closes: a turn can emit a `Result` and then exit,
 /// and two calls would look like two turn ends.
+///
+/// Bound to its session ([`Self::for_session`]), it also records the
+/// session's last activity in memory for stall detection: no database work
+/// on the stream path, and none at all for a session in no factory.
 #[derive(Debug, Default)]
 pub(crate) struct TurnObserver {
     result_ok: Option<bool>,
+    session: Option<String>,
+    /// When this turn last recorded activity, to record at most once per
+    /// [`super::stall::ACTIVITY_EVERY`].
+    last_noted: Option<std::time::Instant>,
 }
 
 impl TurnObserver {
+    /// An observer for a turn in `chat_session_id`. The turn starting is
+    /// activity: a turn whose first event is slow is not silent.
+    pub(crate) fn for_session(chat_session_id: &str) -> Self {
+        Self::for_session_in(
+            super::host::app_runtime(),
+            chat_session_id,
+            chrono::Utc::now(),
+        )
+    }
+
+    /// [`Self::for_session`] against `runtime` at `now` (tests).
+    pub(crate) fn for_session_in(
+        runtime: &FactoryRuntime,
+        chat_session_id: &str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Self {
+        if is_member(runtime, chat_session_id) {
+            runtime.stall.note_activity(chat_session_id, now);
+        }
+        Self {
+            session: Some(chat_session_id.to_string()),
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn observe(&mut self, event: &AgentEvent) {
+        self.observe_in(super::host::app_runtime(), event, chrono::Utc::now());
+    }
+
+    /// [`Self::observe`] against `runtime` at `now` (tests).
+    pub(crate) fn observe_in(
+        &mut self,
+        runtime: &FactoryRuntime,
+        event: &AgentEvent,
+        now: chrono::DateTime<chrono::Utc>,
+    ) {
         if let AgentEvent::Stream(StreamEvent::Result { subtype, .. }) = event
             && self.result_ok.is_none()
         {
             self.result_ok = Some(subtype == "success");
+        }
+        if let Some(session) = self.session.as_deref()
+            && self
+                .last_noted
+                .is_none_or(|t| t.elapsed() >= super::stall::ACTIVITY_EVERY)
+        {
+            self.last_noted = Some(std::time::Instant::now());
+            if is_member(runtime, session) {
+                runtime.stall.note_activity(session, now);
+            }
         }
     }
 

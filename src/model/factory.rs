@@ -361,6 +361,22 @@ pub struct FactoryRun {
     #[serde(default)]
     pub finished_at: Option<String>,
     pub created_at: String,
+    /// When the run's agent last produced output, as flushed by the
+    /// supervisor; also stamped when the run starts or resumes. `None` on
+    /// rows from before it existed: see [`FactoryRun::activity_at`].
+    #[serde(default)]
+    pub last_activity_at: Option<String>,
+}
+
+impl FactoryRun {
+    /// When the run was last known to be doing something:
+    /// `last_activity_at`, else `started_at`, else `created_at`.
+    pub fn activity_at(&self) -> &str {
+        self.last_activity_at
+            .as_deref()
+            .or(self.started_at.as_deref())
+            .unwrap_or(&self.created_at)
+    }
 }
 
 /// A row of `factory_leases`. For `HotFile`, `resource` is

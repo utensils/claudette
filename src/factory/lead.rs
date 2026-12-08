@@ -134,6 +134,7 @@ fn create_with_lead(
         started_at: Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)),
         finished_at: None,
         created_at: String::new(),
+        last_activity_at: None,
     };
     if let Some(source) = draft {
         db.insert_factory_draft(&factory.id, source)?;

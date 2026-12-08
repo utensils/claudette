@@ -51,6 +51,7 @@ impl TurnRecorder {
         chat_session_id: String,
     ) -> Self {
         let turn_usage = TurnUsageTracker::for_running_session(&workspace_id, &chat_session_id);
+        let factory_turn = TurnObserver::for_session(&chat_session_id);
         Self {
             app,
             db_path,
@@ -60,7 +61,7 @@ impl TurnRecorder {
             pending_thinking: None,
             latest_usage: None,
             turn_usage,
-            factory_turn: TurnObserver::default(),
+            factory_turn,
         }
     }
 

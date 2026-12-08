@@ -71,6 +71,7 @@ pub(crate) const METHODS: &[&str] = &[
     "factory_task_request_changes",
     "factory_insights",
     "factory_overview",
+    "factory_run_nudge",
     "factory_describe_review_loop",
 ];
 
@@ -201,6 +202,10 @@ pub(crate) enum Call {
     Overview {
         since: Option<String>,
     },
+    /// Steer a check-in into a silent run's turn (T22).
+    RunNudge {
+        run_id: String,
+    },
     /// Read a sentence into a review loop; saves nothing.
     DescribeReviewLoop {
         text: String,
@@ -246,6 +251,7 @@ impl Call {
             Self::TaskRequestChanges { .. } => "factory_task_request_changes",
             Self::Insights { .. } => "factory_insights",
             Self::Overview { .. } => "factory_overview",
+            Self::RunNudge { .. } => "factory_run_nudge",
             Self::DescribeReviewLoop { .. } => "factory_describe_review_loop",
         }
     }
@@ -446,6 +452,9 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
             },
             "factory_overview" => Call::Overview {
                 since: opt(p, "since")?,
+            },
+            "factory_run_nudge" => Call::RunNudge {
+                run_id: id("run_id")?,
             },
             "factory_describe_review_loop" => Call::DescribeReviewLoop {
                 text: req(p, "text")?,
@@ -663,6 +672,7 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
             let since = since.unwrap_or_else(local_midnight);
             to_json(insights::get_factories_overview_in(&open(mh)?, &since))
         }
+        Call::RunNudge { run_id } => to_json(orch(super::stall::nudge_run_with(oh, &run_id).await)),
         Call::DescribeReviewLoop {
             text,
             catalog,

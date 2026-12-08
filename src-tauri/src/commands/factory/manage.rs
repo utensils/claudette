@@ -1106,7 +1106,12 @@ pub(crate) fn get_factory_status_in(
     db: &Database,
     factory_id: &str,
 ) -> CmdResult<FactoryStatusSnapshot> {
-    Ok(status::factory_status(db, factory_id)?)
+    Ok(status::factory_status_with(
+        db,
+        factory_id,
+        chrono::Utc::now(),
+        &super::stall::status_inputs(db)?,
+    )?)
 }
 
 pub(crate) fn get_factory_status_inner(

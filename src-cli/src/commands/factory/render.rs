@@ -148,6 +148,9 @@ fn status(snap: &Value) -> String {
         budget.map_or(String::new(), |b| format!(" of {}", money(Some(b)))),
     );
     let _ = writeln!(out, "Lead workspace: {}", s(snap, "lead_workspace_id"));
+    if let Some(why) = snap.get("lead_stall").and_then(stall_line) {
+        let _ = writeln!(out, "Lead: {why}");
+    }
     match spend.get("blocked_by").and_then(Value::as_str) {
         Some(why) => {
             let _ = writeln!(out, "New runs: blocked ({why})");
@@ -163,6 +166,9 @@ fn status(snap: &Value) -> String {
         let _ = writeln!(out, "\n{} ({total})", stage_label(s(col, "stage")));
         for t in tasks {
             let _ = writeln!(out, "{}", task_line(t));
+            if let Some(why) = t.get("stall").and_then(stall_line) {
+                let _ = writeln!(out, "      {why}");
+            }
         }
         if total > tasks.len() as u64 {
             let _ = writeln!(out, "  … {} more", total - tasks.len() as u64);
@@ -172,11 +178,15 @@ fn status(snap: &Value) -> String {
     if !active.is_empty() {
         let _ = writeln!(out, "\nActive runs ({})", active.len());
         for r in active {
-            let overdue = if r.get("overdue").and_then(Value::as_bool) == Some(true) {
-                "  [overdue]"
+            let mut overdue = if r.get("overdue").and_then(Value::as_bool) == Some(true) {
+                "  [overdue]".to_string()
             } else {
-                ""
+                String::new()
             };
+            if r.get("silent").and_then(Value::as_bool) == Some(true) {
+                let quiet = r.get("silent_seconds").and_then(Value::as_i64).unwrap_or(0);
+                let _ = write!(overdue, "  [silent {}]", age(quiet));
+            }
             let _ = writeln!(
                 out,
                 "  {}  {:<18}  {:<16}  task {}  {}{overdue}",
@@ -202,6 +212,78 @@ fn status(snap: &Value) -> String {
         out.push_str(&event_lines(snap.get("recent_decisions"), "D"));
     }
     out
+}
+
+/// A `StallInfo` as one line: the cause and how long, then the suggested
+/// action and the others. `None` for a value that is not one.
+fn stall_line(stall: &Value) -> Option<String> {
+    let cause = stall.get("cause")?.as_str()?;
+    let d = stall.get("detail").unwrap_or(&Value::Null);
+    let opt = |key: &str| d.get(key).and_then(Value::as_str);
+    let long = age(stall.get("seconds").and_then(Value::as_i64).unwrap_or(0));
+    let mut why = match cause {
+        "no_run" => {
+            let mut why = format!("no run for {long}");
+            if d.get("workspace_gone").and_then(Value::as_bool) == Some(true) {
+                why.push_str(" (workspace gone)");
+            } else if let Some(end) = opt("last_run_end") {
+                let _ = write!(
+                    why,
+                    " (last run {} {})",
+                    opt("last_run_id").unwrap_or("-"),
+                    end.replace('_', " ")
+                );
+            }
+            why
+        }
+        "run_silent" => {
+            let mut why = format!(
+                "run {} has had no output for {long}",
+                opt("run_id").unwrap_or("-")
+            );
+            if let Some(left) = d.get("deadline_in_seconds").and_then(Value::as_i64) {
+                let _ = write!(why, "; deadline in {}", age(left.max(0)));
+            }
+            why
+        }
+        "waiting_on_lease" => format!(
+            "waiting {long} on the {} lease {} held by run {} (task {})",
+            opt("lease_kind").unwrap_or("-").replace('_', " "),
+            opt("lease_resource").unwrap_or("-"),
+            opt("holder_run_id").unwrap_or("-"),
+            opt("holder_task_id").unwrap_or("-"),
+        ),
+        "waiting_on_owner" => {
+            let ids: Vec<String> = items(d.get("owner_action_ids").unwrap_or(&Value::Null))
+                .iter()
+                .filter_map(Value::as_i64)
+                .map(|id| format!("#{id}"))
+                .collect();
+            if d.get("approval").and_then(Value::as_bool) == Some(true) {
+                format!("waiting {long} on your approval ({})", ids.join(", "))
+            } else if !ids.is_empty() {
+                format!("waiting {long} on your answer ({})", ids.join(", "))
+            } else {
+                format!(
+                    "waiting {long}: run {} asks a question in its session",
+                    opt("run_id").unwrap_or("-")
+                )
+            }
+        }
+        other => format!("{} for {long}", other.replace('_', " ")),
+    };
+    let actions: Vec<String> = items(stall.get("actions").unwrap_or(&Value::Null))
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|a| a.replace('_', " "))
+        .collect();
+    if let Some((first, rest)) = actions.split_first() {
+        let _ = write!(why, "; suggested: {first}");
+        if !rest.is_empty() {
+            let _ = write!(why, " (or {})", rest.join(", "));
+        }
+    }
+    Some(why)
 }
 
 /// `EventLine`s: decisions by `D<seq>`, owner actions by `#<event_id>`.

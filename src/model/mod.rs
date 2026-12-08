@@ -39,6 +39,10 @@ pub use factory::{
     RoleKind, RunStatus, TaskRisk, TaskStage, WorkerReport, WorkerReportStatus,
 };
 pub use factory_status::{
+    DEFAULT_SILENCE_THRESHOLD_SECONDS, LastRunEnd, MIN_SILENCE_THRESHOLD_SECONDS,
+    SILENCE_THRESHOLD_SETTING, StallAction, StallCause, StallDetail, StallInfo,
+};
+pub use factory_status::{
     DONE_COLUMN_LIMIT, EventLine, FactoryMembership, FactoryStatusSnapshot, LeaseConflict,
     MembershipRole, OWNER_ACTION_LIMIT, RunSummary, SpawnBlock, SpawnDecision, StageColumn,
     TaskSummary,

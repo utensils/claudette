@@ -24,6 +24,7 @@ mod insights_ops;
 mod ops;
 mod orchestration_ops;
 mod restart_ops;
+mod stall_ops;
 
 /// How many events `list_factory_events` returns: the most recent ones.
 pub const DEFAULT_FACTORY_EVENT_LIMIT: u32 = 500;
@@ -217,7 +218,7 @@ fn read_task(row: &Row<'_>) -> rusqlite::Result<FactoryTask> {
 
 const RUN_COLUMNS: &str = "id, factory_id, task_id, role, role_kind, parent_run_id, workspace_id,
     chat_session_id, backend_id, model, effort, permission, status, choice_reason, deadline_at,
-    report_json, error, started_at, finished_at, created_at";
+    report_json, error, started_at, finished_at, created_at, last_activity_at";
 
 fn read_run(row: &Row<'_>) -> rusqlite::Result<FactoryRun> {
     Ok(FactoryRun {
@@ -241,6 +242,7 @@ fn read_run(row: &Row<'_>) -> rusqlite::Result<FactoryRun> {
         started_at: row.get(17)?,
         finished_at: row.get(18)?,
         created_at: row.get(19)?,
+        last_activity_at: row.get(20)?,
     })
 }
 
@@ -512,7 +514,7 @@ impl Database {
             &format!(
                 "INSERT INTO factory_runs ({RUN_COLUMNS})
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18, ?19, ?20)
+                         ?17, ?18, ?19, ?20, ?21)
                  RETURNING {RUN_COLUMNS}"
             ),
             params![
@@ -536,6 +538,7 @@ impl Database {
                 r.started_at,
                 r.finished_at,
                 now(),
+                r.last_activity_at,
             ],
             read_run,
         )
@@ -578,7 +581,8 @@ impl Database {
     }
 
     /// Overwrite a run's mutable fields (everything but id, factory, task,
-    /// role and `created_at`).
+    /// role, `created_at` and `last_activity_at`, which only moves forward
+    /// through `touch_factory_run_activity`).
     pub fn update_factory_run(&self, r: &FactoryRun) -> rusqlite::Result<Option<FactoryRun>> {
         self.conn
             .query_row(
@@ -825,6 +829,7 @@ mod tests {
             started_at: Some("2026-11-25T00:00:02Z".into()),
             finished_at: Some("2026-11-25T00:30:00Z".into()),
             created_at: STAMP.into(),
+            last_activity_at: Some("2026-11-25T00:10:00.000000Z".into()),
         }
     }
 
@@ -851,6 +856,7 @@ mod tests {
             started_at: None,
             finished_at: None,
             created_at: STAMP.into(),
+            last_activity_at: None,
         }
     }
 
@@ -1310,6 +1316,8 @@ mod tests {
             role: "other-role".into(),
             role_kind: RoleKind::Review,
             created_at: "other-created".into(),
+            // Only moves forward through touch_factory_run_activity.
+            last_activity_at: Some("2099-01-01T00:00:00.000000Z".into()),
             // Mutable: every one changed.
             parent_run_id: Some("new-parent".into()),
             workspace_id: Some("w9".into()),
@@ -1334,6 +1342,7 @@ mod tests {
             role: r1.role.clone(),
             role_kind: r1.role_kind,
             created_at: r1.created_at.clone(),
+            last_activity_at: r1.last_activity_at.clone(),
             ..changed
         };
         assert_eq!(updated, want);
@@ -1352,6 +1361,7 @@ mod tests {
                 role: r1.role.clone(),
                 role_kind: r1.role_kind,
                 created_at: r1.created_at.clone(),
+                last_activity_at: r1.last_activity_at.clone(),
                 ..cleared
             }
         );

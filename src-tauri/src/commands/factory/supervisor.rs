@@ -4,9 +4,10 @@
 //! no agent is live, so every worker and reviewer run that was mid-turn is
 //! settled `failed`/`session_gone`; lead runs are left alone, D23) and
 //! re-triggers delivery of any pending lead wake. Then every 30 s, if any
-//! factory is active or paused: overdue runs are settled `timed_out` and
-//! their agents stopped, attention flags are synced from the live sessions,
-//! reconcile runs again, and pending wakes are re-triggered.
+//! factory is active or paused: each session's last activity is flushed to
+//! its run, overdue runs are settled `timed_out` and their agents stopped,
+//! attention flags are synced from the live sessions, reconcile runs again,
+//! silent runs are found (`stall.rs`), and pending wakes are re-triggered.
 //!
 //! It touches no audio, microphone or other permission-prompting API, and
 //! never holds a DB connection across an await.
@@ -81,10 +82,15 @@ pub(crate) async fn tick(host: &Host, now: DateTime<Utc>) {
     if !runtime.membership.may_be_open() || !has_open_factories(host) {
         return;
     }
+    log(super::stall::flush_activity(host), "activity flush");
     log(time_out_overdue(host, now).await, "deadline check");
     log(sync_attention(host).await, "attention sync");
     log(reconcile_now(host, now).await, "reconcile");
     super::review::resolve_all_groups(host, false).await;
+    log(
+        super::stall::watch_silence(host, now).await,
+        "silence check",
+    );
     log(retrigger_wakes(host), "wake re-trigger");
 }
 

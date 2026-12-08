@@ -157,6 +157,9 @@ export interface FactoryRun {
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
+  /** When the agent last produced output. Absent (or null) on rows from an
+   *  older backend: fall back to `started_at`, then `created_at`. */
+  last_activity_at?: string | null;
 }
 
 export interface FactoryLease {
@@ -335,6 +338,8 @@ export interface TaskSummary {
   /** For an `awaiting_approval` task: your latest "request changes" note
    *  since it last reached that stage. Absent from an older backend. */
   changes_requested?: string | null;
+  /** Why the task is stuck and what to do. Absent from an older backend. */
+  stall?: StallInfo | null;
 }
 
 export interface StageColumn {
@@ -358,6 +363,12 @@ export interface RunSummary {
   age_seconds: number;
   deadline_at: string | null;
   overdue: boolean;
+  /** Absent from an older backend. */
+  last_activity_at?: string | null;
+  /** Seconds since the last output, for a `running` run. */
+  silent_seconds?: number | null;
+  /** Running with no output for at least the silence threshold. */
+  silent?: boolean;
 }
 
 export interface EventLine {
@@ -387,10 +398,97 @@ export interface FactoryStatusSnapshot {
   /** Spend reached the budget: no run starts and the lead is not woken
    *  until the budget is raised or cleared. Absent from older backends. */
   budget_wakes_held?: boolean;
+  /** The lead's own run went silent mid-turn. Absent from older backends. */
+  lead_stall?: StallInfo | null;
+  /** The silence threshold the snapshot used. Absent from older backends. */
+  silence_threshold_seconds?: number;
   /** A paused draft not yet started: its first resume sends the lead its
    *  brief. Never true unless the factory is paused. Absent from older
    *  backends. */
   never_started?: boolean;
+}
+
+export type StallCause = "no_run" | "run_silent" | "waiting_on_lease" | "waiting_on_owner";
+
+export type StallAction =
+  | "resume"
+  | "reassign"
+  | "restart"
+  | "nudge"
+  | "open_session"
+  | "stop"
+  | "wait_for_lease"
+  | "answer_owner_action"
+  | "approve";
+
+export type LastRunEnd = "completed" | "failed" | "missing_report" | "timed_out" | "stopped";
+
+/** The facts behind a stall; which are set depends on the cause. */
+export interface StallDetail {
+  // no_run
+  last_run_end: LastRunEnd | null;
+  last_run_id: string | null;
+  /** The run `resume` resumes (`resumeFactoryRun`). */
+  resume_run_id: string | null;
+  workspace_gone: boolean;
+  // run_silent (and waiting_on_owner for a run waiting on a person)
+  run_id: string | null;
+  session_id: string | null;
+  workspace_id: string | null;
+  silent_seconds: number | null;
+  deadline_at: string | null;
+  /** Negative once past. */
+  deadline_in_seconds: number | null;
+  // waiting_on_lease
+  lease_kind: LeaseKind | null;
+  /** For a hot file, its repo-relative path. */
+  lease_resource: string | null;
+  holder_run_id: string | null;
+  holder_task_id: string | null;
+  holder_session_id: string | null;
+  // waiting_on_owner
+  owner_action_ids: number[];
+  /** The open action is the task's approval ask. */
+  approval: boolean;
+}
+
+export interface StallInfo {
+  cause: StallCause;
+  /** RFC 3339: when the condition began. */
+  since: string;
+  seconds: number;
+  detail: StallDetail;
+  /** The first is the suggestion. */
+  actions: StallAction[];
+}
+
+/** What `nudgeFactoryRun` did: `sent` is false when this silence was
+ *  nudged already. */
+export interface NudgeResult {
+  run_id: string;
+  sent: boolean;
+}
+
+/** The error codes `nudgeFactoryRun` refuses with (mirrors the Rust
+ *  `FactoryError` codes): the session cannot be steered, the run is not
+ *  silent (recent output, or waiting on its own background task), or the
+ *  run is not running. */
+export type NudgeRefusalCode =
+  | "run_not_steerable"
+  | "run_not_silent"
+  | "illegal_run_status";
+
+export interface StoppedRun {
+  run: FactoryRun;
+  /** False when it had settled already. */
+  newly_settled: boolean;
+}
+
+/** A run that was started, and where it runs. */
+export interface SpawnedRun {
+  run: FactoryRun;
+  workspace_id: string;
+  chat_session_id: string;
 }
 
 /** A problem `validate_factory_recipe` found; tagged by `issue`, no message. */

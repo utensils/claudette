@@ -54,6 +54,9 @@ pub(crate) struct SessionLiveness {
     /// Background tasks the agent started are still running, or their
     /// completion turn is about to be injected: the agent is not done.
     pub background: bool,
+    /// A turn is in flight in a persistent session whose harness can steer
+    /// it, so a message can be steered into it (a nudge).
+    pub steerable: bool,
 }
 
 impl SessionLiveness {
@@ -76,6 +79,7 @@ impl SessionLiveness {
             busy: agent.active_pid.is_some(),
             needs_attention: agent.needs_attention,
             background: agent.running_background_tasks > 0 || agent.background_wake_active,
+            steerable: agent.active_pid.is_some() && agent.steer_capable,
         }
     }
 }
@@ -88,6 +92,9 @@ pub(crate) struct LivenessInput {
     pub needs_attention: bool,
     pub running_background_tasks: usize,
     pub background_wake_active: bool,
+    /// The session has a persistent agent process whose harness can steer
+    /// a running turn (Claude Code, Codex app-server; not ACP).
+    pub steer_capable: bool,
 }
 
 /// The scheduler dispatch options for a factory prompt (D21): the level,
@@ -153,6 +160,9 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
     fn skills(&self, repo_path: &Path) -> Vec<SlashCommand>;
     /// Emit `factory-updated { factory_id }`.
     fn emit_factory_updated(&self, factory_id: &str);
+    /// Steer `prompt` into the session's running turn, as the composer's
+    /// steer does. Fails when the session has no steerable turn.
+    async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String>;
     /// Whether `agent`'s backend can run a turn. Sign-in and quota are only
     /// found out by sending.
     async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck;
@@ -214,6 +224,10 @@ pub(crate) struct FactoryRuntime {
     pub membership: claudette::factory::membership::Membership,
     /// Supervisor ticks so far (the membership refresh runs every few).
     pub ticks: std::sync::atomic::AtomicU64,
+    /// Stall detection's memory (`stall.rs`): the newest stream event per
+    /// session, the runs last seen silent, and the live sessions as of the
+    /// last supervisor tick.
+    pub stall: super::stall::StallMemory,
 }
 
 impl FactoryRuntime {
@@ -228,6 +242,7 @@ impl FactoryRuntime {
             send_wait_limit: Mutex::new(SEND_WAIT_LIMIT),
             membership: Default::default(),
             ticks: Default::default(),
+            stall: Default::default(),
         }
     }
 
@@ -444,6 +459,10 @@ impl FactoryHost for TauriHost {
                         needs_attention: s.needs_attention,
                         running_background_tasks: s.running_background_tasks.len(),
                         background_wake_active: s.background_wake_active,
+                        steer_capable: s
+                            .persistent_session
+                            .as_ref()
+                            .is_some_and(|p| p.capabilities().steer_turn),
                     }),
                 )
             })
@@ -457,6 +476,45 @@ impl FactoryHost for TauriHost {
     fn emit_factory_updated(&self, factory_id: &str) {
         // The same emit path as T6a's management commands.
         super::manage::emit_updated(&self.app, factory_id);
+    }
+
+    async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String> {
+        // Not the owner's message: it must not release a hold on the
+        // lead's wakes.
+        let message_id = uuid::Uuid::new_v4().to_string();
+        super::orchestrator::not_the_owner(crate::commands::chat::send::steer_queued_chat_message(
+            chat_session_id.to_string(),
+            Some(message_id.clone()),
+            prompt.to_string(),
+            None,
+            None,
+            self.app.state::<AppState>(),
+        ))
+        .await?;
+        // The row is persisted under `message_id`; mirror it into the live
+        // store as `dispatch_prompt_with` does, so an open chat shows it.
+        if let Ok(db) = Database::open(&self.db_path)
+            && let Ok(Some(session)) = db.get_chat_session(chat_session_id)
+        {
+            let message = claudette::model::ChatMessage {
+                id: message_id,
+                workspace_id: session.workspace_id,
+                chat_session_id: chat_session_id.to_string(),
+                role: claudette::model::ChatRole::User,
+                content: prompt.to_string(),
+                cost_usd: None,
+                duration_ms: None,
+                created_at: crate::commands::chat::now_iso(),
+                thinking: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                cache_creation_tokens: None,
+                scheduled_task_id: None,
+            };
+            let _ = self.app.emit("chat-message", &message);
+        }
+        Ok(())
     }
 
     async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck {
