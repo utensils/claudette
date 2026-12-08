@@ -319,6 +319,8 @@
   "agents_stop_all": "Stop all",
   "agents_stop_all_aria_one": "Stop {{count}} running agent",
   "agents_stop_all_aria_other": "Stop all {{count}} running agents",
+  "agents_stop_all_failed_one": "Couldn't stop {{count}} agent: {{error}}",
+  "agents_stop_all_failed_other": "Couldn't stop {{count}} agents: {{error}}",
   "agent_show_all_calls": "Show all {{count}} calls",
   "agent_nested_prompt": "Prompt",
   "agent_nested_tool_calls": "Tool calls",

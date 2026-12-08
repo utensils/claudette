@@ -319,6 +319,8 @@
   "agents_stop_all": "Tout arrêter",
   "agents_stop_all_aria_one": "Arrêter {{count}} agent en cours",
   "agents_stop_all_aria_other": "Arrêter les {{count}} agents en cours",
+  "agents_stop_all_failed_one": "Impossible d'arrêter {{count}} agent : {{error}}",
+  "agents_stop_all_failed_other": "Impossible d'arrêter {{count}} agents : {{error}}",
   "agent_show_all_calls": "Afficher les {{count}} appels",
   "agent_nested_prompt": "Prompt",
   "agent_nested_tool_calls": "Appels d'outils",

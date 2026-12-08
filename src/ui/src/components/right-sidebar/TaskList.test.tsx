@@ -274,6 +274,16 @@ describe("TaskList", () => {
     useAppStore.setState({ childProcesses: {}, childRuns: {}, selectedWorkspaceId: null, selectedSessionIdByWorkspaceId: {} });
   });
 
+  it("shows a native worker's summary once, as its action line", async () => {
+    const history = taskHistory();
+    history.subagents = [{
+      id: "codex-1", label: "Worker", tasks: [], completedCount: 0, totalCount: 0, status: "running",
+      agent: { status: "running", summary: "Reading the session store" },
+    }];
+    const container = await render(<TaskList taskHistory={history} />);
+    expect(container.textContent?.split("Reading the session store").length).toBe(2);
+  });
+
   it("renders subagent buckets under their agent label", async () => {
     const history = taskHistory();
     history.subagents = [

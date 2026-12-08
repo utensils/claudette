@@ -344,6 +344,33 @@ describe("subagent rows", () => {
     ]);
   });
 
+  it("tells the user when an agent could not be stopped", async () => {
+    stopAgentBackgroundTask.mockClear();
+    stopAgentBackgroundTask.mockImplementationOnce(() =>
+      Promise.reject(new Error("Agent session is not running")),
+    );
+    useAppStore.setState({ toasts: [] });
+    const container = await render(
+      <AgentRollupGroup
+        sessionId="s"
+        activities={[
+          agent("a1", { agentStatus: "running", agentTaskId: "t1" }),
+          agent("a2", { agentStatus: "running", agentTaskId: "t2" }),
+        ]}
+        collapsed={false}
+        onToggle={() => {}}
+        searchQuery=""
+      />,
+    );
+    const stop = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Stop all",
+    ) as HTMLButtonElement;
+    await act(async () => stop.click());
+    expect(useAppStore.getState().toasts.map((toast) => toast.message)).toEqual([
+      "Couldn't stop 1 agent: Error: Agent session is not running",
+    ]);
+  });
+
   it("hides Stop all when nothing is running", async () => {
     const container = await render(
       <AgentRollupGroup

@@ -48,10 +48,13 @@ function LinkedSessionButton({ sessionId }: { sessionId: string }) {
 export function SubagentDetails({
   agent,
   hideLastSeen = false,
+  hideSummary = false,
 }: {
   agent: AgentDetails;
   /** The agent pane already says how long ago the agent was heard from. */
   hideLastSeen?: boolean;
+  /** The agent pane already shows the summary as the item's action line. */
+  hideSummary?: boolean;
 }) {
   const { t, i18n } = useTranslation("sidebar");
   const { t: tc } = useTranslation("chat");
@@ -60,11 +63,13 @@ export function SubagentDetails({
     : agent.reportKind === "blocked" ? "agent_report_blocked" : "agent_report_milestone";
   const updated = agent.updatedAt && !hideLastSeen ? new Date(agent.updatedAt) : null;
   const recency = updated ? agentRecency(updated.getTime(), now, false) : null;
+  const summary = hideSummary ? null : agent.summary;
+  if (!agent.parentLabel && !agent.report && !summary && !agent.linkedSessionId && !updated) return null;
   return (
     <div className={styles.agentDetails}>
       {agent.parentLabel && <span>{t("agent_parent", { name: agent.parentLabel })}</span>}
       {agent.report && <p><strong>{t(reportLabel)}</strong> {agent.report}</p>}
-      {agent.summary && <p>{agent.summary}</p>}
+      {summary && <p>{summary}</p>}
       {agent.linkedSessionId && <LinkedSessionButton sessionId={agent.linkedSessionId} />}
       {updated && !Number.isNaN(updated.getTime()) && (
         <time dateTime={agent.updatedAt} title={updated.toLocaleString(i18n.language)}>

@@ -1,6 +1,6 @@
 import { memo, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ToolActivity } from "../../stores/useAppStore";
+import { useAppStore, type ToolActivity } from "../../stores/useAppStore";
 import groupStyles from "./ToolCallGroup.module.css";
 import { activityMatchesSearch } from "./agentToolCallRendering";
 import { agentTaskState, isAgentRunningState } from "./agentActivityDisplay";
@@ -200,11 +200,16 @@ function StopAllAgentsButton({
       taskIds.map((taskId) => stopAgentBackgroundTask(sessionId, taskId)),
     ).then((results) => {
       setStopping(false);
-      for (const result of results) {
-        if (result.status === "rejected") {
-          debugChat("agents", "stop agent failed", { error: String(result.reason) });
-        }
+      const failures = results.filter(
+        (result): result is PromiseRejectedResult => result.status === "rejected",
+      );
+      if (failures.length === 0) return;
+      for (const failure of failures) {
+        debugChat("agents", "stop agent failed", { error: String(failure.reason) });
       }
+      useAppStore.getState().addToast(
+        t("agents_stop_all_failed", { count: failures.length, error: String(failures[0].reason) }),
+      );
     });
   };
   return (

@@ -188,7 +188,7 @@ function SubagentPaneItem({
         </span>
         {action && <span className={styles.action}>{action}</span>}
       </button>
-      {run?.agent && <SubagentDetails agent={run.agent} hideLastSeen />}
+      {run?.agent && <SubagentDetails agent={run.agent} hideLastSeen hideSummary={action === run.agent.summary} />}
       {run && renderRunTasks(run)}
     </li>
   );
