@@ -123,6 +123,8 @@ pub enum PromptField {
     Prompt,
     /// The prompt of a review role's merge run.
     Merge,
+    /// A review role's member's own prompt (`agents[i].prompt`).
+    Reviewer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -172,8 +174,58 @@ pub fn check_prompts(recipe: &Recipe, skills: &dyn SkillLookup) -> Vec<PromptPro
         {
             push(&entry.id, PromptField::Merge, e);
         }
+        if role.kind == crate::model::RoleKind::Review {
+            for (i, agent) in role.agents.iter().enumerate() {
+                if agent.prompt.is_some()
+                    && let Err(e) = recipe::render_member_prompt(&role, i, &vars, skills)
+                {
+                    push(&entry.id, PromptField::Reviewer, e);
+                }
+            }
+        }
     }
     problems
+}
+
+/// Name of the built-in "Three-reviewer loop" template.
+pub const THREE_REVIEWER_LOOP: &str = "Three-reviewer loop";
+
+/// The review section behind [`THREE_REVIEWER_LOOP`]: Codex and Antigravity
+/// with the review brief, Claude Code with `/security-review`, merged on
+/// Claude Code, three rounds without asking, then ask each round.
+pub fn three_reviewer_loop_review() -> crate::factory::review_loop::ReviewInput {
+    serde_json::from_value(serde_json::json!({
+        "reviewers": [
+            {"agent": "codex", "prompt": {"builtin": "reviewer"}},
+            {"agent": "antigravity", "prompt": {"builtin": "reviewer"}},
+            {"agent": "anthropic", "prompt": {"command": "security-review"}}
+        ],
+        "merge": {"agent": "anthropic"},
+        "fix": "same_session",
+        "loop": {
+            "auto_rounds": 3,
+            "then": "ask",
+            "blocking": ["P0", "P1"],
+            "rereview": "delta",
+            "stop_early": ["fix_outgrows_change", "findings_on_fix_code", "preexisting_p0"]
+        }
+    }))
+    .expect("the built-in review section parses")
+}
+
+/// Templates the app ships, offered beside the owner's saved ones. They are
+/// not stored in the templates setting, so they never become the default
+/// for new factories (that is the first saved template, else
+/// `recipe::default_recipe`).
+pub fn builtin_templates() -> Vec<RecipeTemplate> {
+    let mut recipe = recipe::default_recipe();
+    let normalized = crate::factory::review_loop::normalize(&three_reviewer_loop_review())
+        .expect("the built-in review section normalizes");
+    crate::factory::review_loop::apply_patch(&mut recipe, &normalized.patch);
+    vec![RecipeTemplate {
+        name: THREE_REVIEWER_LOOP.into(),
+        recipe,
+    }]
 }
 
 #[cfg(test)]

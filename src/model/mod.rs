@@ -10,6 +10,7 @@ mod chat_session;
 mod checkpoint;
 pub mod diff;
 pub mod factory;
+pub mod factory_review_loop;
 pub mod factory_status;
 mod metrics;
 mod pinned_prompt;

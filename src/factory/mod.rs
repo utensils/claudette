@@ -26,6 +26,9 @@
 //! - [`membership`]: the app's in-memory "could this session be in a
 //!   factory" answer, so ordinary sessions skip factory bookkeeping.
 //! - [`review_merge`]: review groups (several reviewers) and their merge run.
+//! - [`review_loop`]: a review role's loop: one normalize path for the
+//!   recipe editor, "Describe it" and `.claudette.json`, and the rules the
+//!   loop engine calls.
 //! - [`approval`]: whether the owner approved a task (D32).
 //! - [`owner_review`]: the owner's "request changes" note on a task
 //!   awaiting approval.
@@ -53,6 +56,7 @@ pub mod orchestration;
 pub(crate) mod outcome;
 pub mod owner_review;
 pub mod recipe;
+pub mod review_loop;
 pub mod review_merge;
 pub mod routing;
 pub mod runs;

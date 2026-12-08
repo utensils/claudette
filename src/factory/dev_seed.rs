@@ -68,6 +68,7 @@ fn anthropic(model: &str) -> RecipeAgent {
         backend_id: Some("anthropic".into()),
         model: Some(model.into()),
         effort: None,
+        prompt: None,
     }
 }
 
@@ -76,6 +77,7 @@ fn codex() -> RecipeAgent {
         backend_id: Some("codex".into()),
         model: Some("gpt-6-sol".into()),
         effort: Some("high".into()),
+        prompt: None,
     }
 }
 
@@ -84,6 +86,7 @@ fn antigravity() -> RecipeAgent {
         backend_id: Some("antigravity".into()),
         model: Some("gemini-4-neon".into()),
         effort: None,
+        prompt: None,
     }
 }
 

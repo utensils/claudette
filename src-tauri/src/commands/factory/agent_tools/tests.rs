@@ -846,6 +846,7 @@ async fn a_second_review_round_surfaces_review_in_progress_to_the_lead() {
                 backend_id: Some(b.into()),
                 model: Some(format!("{b}-model")),
                 effort: None,
+                ..Default::default()
             };
             role.agents = vec![agent("codex"), agent("antigravity")];
         }

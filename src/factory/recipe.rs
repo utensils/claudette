@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::ClaudetteConfig;
 use crate::db::Database;
 use crate::factory::briefs::{self, builtin_brief};
+use crate::model::factory_review_loop::{MAX_AUTO_ROUNDS, ReviewLoop};
 use crate::model::{
     BlockingFinding, Factory, FactoryPermissions, FactoryTask, PromptSource, Recipe, RecipeAgent,
     RecipeMerge, RecipeRole, RoleKind,
@@ -117,6 +118,72 @@ pub enum RecipeIssue {
     /// A lead role sets a permission other than [`LEAD_PERMISSION`] (D40).
     /// Reported instead of `UnknownPermission` for a lead role.
     LeadPermissionNotFull { role: String, permission: String },
+    // --- review loops (`crate::factory::review_loop`) ---
+    /// A `review_loop` on a role whose kind is not `review`.
+    ReviewLoopOnNonReviewRole { role: String },
+    /// `auto_rounds` is 0, negative, or above [`MAX_AUTO_ROUNDS`].
+    AutoRoundsOutOfRange { role: String, value: i64 },
+    /// `blocking` lists no priority, so no round would ever be needed.
+    EmptyBlocking { role: String },
+    /// A loop field holds a value this version does not know.
+    UnknownLoopValue {
+        role: String,
+        field: String,
+        value: String,
+    },
+    /// An agent of a role whose kind is not `review` has its own prompt.
+    ReviewerPromptOnNonReviewRole { role: String },
+    /// A fallback entry or the merge run's agent has its own prompt; a
+    /// fallback uses the prompt of the member it replaces, and the merge
+    /// run uses `merge.prompt`.
+    PromptOnFallbackOrMergeAgent { role: String },
+    /// A reviewer's own prompt names a built-in brief that does not exist.
+    UnknownReviewerBuiltin {
+        role: String,
+        reviewer: usize,
+        name: String,
+    },
+    /// A reviewer's own prompt names a skill the repository does not have.
+    UnknownReviewerSkill {
+        role: String,
+        reviewer: usize,
+        name: String,
+    },
+    /// A reviewer's own prompt names a command the repository does not have.
+    UnknownReviewerCommand {
+        role: String,
+        reviewer: usize,
+        name: String,
+    },
+    /// Warning: a key in a review section this version does not know. It
+    /// was ignored, which may leave a reviewer on a default.
+    UnknownKey { path: String, key: String },
+    /// Warning: `.claudette.json` sets both `factory.recipe`'s review role
+    /// and `factory.review`; `review` won for these fields.
+    ReviewOverridesRecipe { role: String, fields: Vec<String> },
+    /// Warning: a review section sets `fix` but has no `loop`, so `fix`
+    /// has nothing to apply to and the role keeps one review and one fix
+    /// round.
+    FixWithoutLoop { role: String },
+    /// "Describe it": a name in a list of agents that is not a backend.
+    UnknownAgentName { name: String },
+    /// "Describe it": a slash command or skill no named agent can run.
+    CommandWithoutAgent { name: String },
+    /// "Describe it": nothing in the text describes a review.
+    NothingUnderstood,
+}
+
+impl RecipeIssue {
+    /// Whether this issue leaves the recipe usable. Every other issue makes
+    /// it invalid.
+    pub fn is_warning(&self) -> bool {
+        matches!(
+            self,
+            Self::UnknownKey { .. }
+                | Self::ReviewOverridesRecipe { .. }
+                | Self::FixWithoutLoop { .. }
+        )
+    }
 }
 
 impl fmt::Display for RecipeIssue {
@@ -147,6 +214,82 @@ impl fmt::Display for RecipeIssue {
                 "lead role {role:?} has permission {permission:?}; the lead always runs at \
                  {LEAD_PERMISSION:?} (leave it unset)"
             ),
+            Self::ReviewLoopOnNonReviewRole { role } => {
+                write!(
+                    f,
+                    "role {role:?} has a review loop but is not a review role"
+                )
+            }
+            Self::AutoRoundsOutOfRange { role, value } => write!(
+                f,
+                "role {role:?} loops {value} rounds without asking; use 1 to {MAX_AUTO_ROUNDS}"
+            ),
+            Self::EmptyBlocking { role } => write!(
+                f,
+                "role {role:?} lists no blocking priorities, so no round would be needed"
+            ),
+            Self::UnknownLoopValue { role, field, value } => {
+                write!(f, "role {role:?} has unknown loop {field} {value:?}")
+            }
+            Self::ReviewerPromptOnNonReviewRole { role } => write!(
+                f,
+                "role {role:?} gives an agent its own prompt; only review roles may"
+            ),
+            Self::PromptOnFallbackOrMergeAgent { role } => write!(
+                f,
+                "role {role:?} gives a fallback or merge agent its own prompt; a fallback uses \
+                 the prompt of the reviewer it replaces and the merge run uses merge.prompt"
+            ),
+            Self::UnknownReviewerBuiltin {
+                role,
+                reviewer,
+                name,
+            } => write!(
+                f,
+                "reviewer {} of role {role:?} names unknown built-in brief {name:?}",
+                reviewer + 1
+            ),
+            Self::UnknownReviewerSkill {
+                role,
+                reviewer,
+                name,
+            } => write!(
+                f,
+                "reviewer {} of role {role:?} names unknown skill {name:?}",
+                reviewer + 1
+            ),
+            Self::UnknownReviewerCommand {
+                role,
+                reviewer,
+                name,
+            } => write!(
+                f,
+                "reviewer {} of role {role:?} names unknown slash command {name:?}",
+                reviewer + 1
+            ),
+            Self::UnknownKey { path, key } => {
+                write!(f, "unknown key {key:?} in {path} was ignored")
+            }
+            Self::ReviewOverridesRecipe { role, fields } => write!(
+                f,
+                "\"review\" replaced the {} of recipe role {role:?}",
+                fields.join(", ")
+            ),
+            Self::FixWithoutLoop { role } => write!(
+                f,
+                "\"fix\" in {role:?} needs a \"loop\" to take effect; it was ignored"
+            ),
+            Self::UnknownAgentName { name } => write!(f, "{name:?} is not an agent this app knows"),
+            Self::CommandWithoutAgent { name } => write!(
+                f,
+                "nothing says which agent runs {name:?}; name one, for example \"use Claude and \
+                 {name}\""
+            ),
+            Self::NothingUnderstood => write!(
+                f,
+                "nothing in the text describes a review: name the reviewers (for example Codex or \
+                 Claude), how many rounds to run, and what to do after"
+            ),
         }
     }
 }
@@ -170,6 +313,9 @@ pub struct ResolvedRole {
     pub timeout_minutes: Option<u32>,
     pub fallback: Vec<RecipeAgent>,
     pub use_when: String,
+    /// The role's review loop; `None` means one review and one fix round.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_loop: Option<ReviewLoop>,
 }
 
 /// A rendered first message for a run.
@@ -493,6 +639,7 @@ pub fn validate_recipe(recipe: &Recipe) -> Vec<RecipeIssue> {
         if role.timeout_minutes == Some(0) {
             issues.push(RecipeIssue::ZeroTimeout { role: id() });
         }
+        crate::factory::review_loop::validate_role(role, &mut issues);
     }
 
     issues
@@ -500,7 +647,7 @@ pub fn validate_recipe(recipe: &Recipe) -> Vec<RecipeIssue> {
 
 /// The built-in brief names a prompt source refers to, in `builtin` and in a
 /// `builtin:` append.
-fn builtin_names(prompt: &PromptSource) -> impl Iterator<Item = &str> {
+pub(crate) fn builtin_names(prompt: &PromptSource) -> impl Iterator<Item = &str> {
     // A blank `builtin` is "unset", as `resolve_role` treats it. A blank
     // name after `builtin:` in `append` is reported (as `""`): it is a typo,
     // and `render_prompt` skips it rather than failing the spawn.
@@ -590,6 +737,7 @@ pub fn resolve_role(recipe: &Recipe, role_id: &str) -> Result<ResolvedRole, Reci
         timeout_minutes: role.timeout_minutes.or_else(|| default_timeout(role.kind)),
         fallback: role.fallback.clone(),
         use_when: role.use_when.clone(),
+        review_loop: role.review_loop.clone(),
     })
 }
 
@@ -611,6 +759,42 @@ pub fn render_prompt(
     skills: &dyn SkillLookup,
 ) -> Result<ResolvedPrompt, RecipeError> {
     render(role.kind, &role.prompt, vars, skills, None)
+}
+
+/// The prompt review member `member` (an index into `role.agents`) is
+/// sent. A review role's member with its own prompt gets it; one whose own
+/// prompt sets only `append` gets the role's source with that append
+/// instead of the role's, mirroring how [`resolve_role`] treats a role
+/// prompt with only `append`. Every other case, including any non-review
+/// role and an index past the end, gets the role's prompt.
+///
+/// A fallback agent that replaces a failed member is sent the failed
+/// member's prompt: render it with that member's index.
+pub fn member_prompt(role: &ResolvedRole, member: usize) -> PromptSource {
+    if role.kind != RoleKind::Review {
+        return role.prompt.clone();
+    }
+    match role.agents.get(member).and_then(|a| a.prompt.as_ref()) {
+        Some(own) if has_main_source(own) => own.clone(),
+        Some(own) if non_empty(&own.append).is_some() => PromptSource {
+            append: own.append.clone(),
+            ..role.prompt.clone()
+        },
+        _ => role.prompt.clone(),
+    }
+}
+
+/// Render the first message of one member of a role: [`render_prompt`]
+/// with [`member_prompt`] in place of the role's prompt. The report
+/// instructions and the task-context block are appended as for any
+/// prompt; for a `command` source the command line stays first.
+pub fn render_member_prompt(
+    role: &ResolvedRole,
+    member: usize,
+    vars: &PromptVars,
+    skills: &dyn SkillLookup,
+) -> Result<ResolvedPrompt, RecipeError> {
+    render(role.kind, &member_prompt(role, member), vars, skills, None)
 }
 
 /// Render the first message of a review role's merge run. The prompt comes
@@ -868,7 +1052,9 @@ fn context_block(vars: &PromptVars, include_findings: bool) -> String {
 /// The recipe a new factory starts from: the repository's default from
 /// `.claudette.json`, else the first app template, else [`default_recipe`].
 /// A repository recipe that failed validation was already dropped (with a
-/// warning) when the config loaded, so it is never picked here.
+/// warning) when the config loaded, so it is never picked here. A
+/// repository `factory.review` with no `factory.recipe` changes the review
+/// role of the template or default picked; every other role is the base's.
 pub fn recipe_for_new_factory(
     repo_config: Option<&ClaudetteConfig>,
     app_templates: &[RecipeTemplate],
@@ -879,10 +1065,14 @@ pub fn recipe_for_new_factory(
     {
         return recipe.clone();
     }
-    if let Some(template) = app_templates.first() {
-        return template.recipe.clone();
+    let mut recipe = match app_templates.first() {
+        Some(template) => template.recipe.clone(),
+        None => default_recipe(),
+    };
+    if let Some(patch) = repo_config.and_then(|c| c.factory_review.as_ref()) {
+        crate::factory::review_loop::apply_patch(&mut recipe, patch);
     }
-    default_recipe()
+    recipe
 }
 
 /// The app-level recipe templates. A missing setting is an empty list; a

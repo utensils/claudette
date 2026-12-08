@@ -517,6 +517,7 @@ fn a_member_with_no_run_waits_until_recorded_unplanned_or_the_grace_passes() {
         backend_id: Some("antigravity".into()),
         model: Some("g".into()),
         effort: None,
+        ..Default::default()
     };
     record_member_unplanned(&db, &g, &g.members[1], &agy, "not started: budget reached").unwrap();
     assert!(matches!(
@@ -616,6 +617,7 @@ fn reviewers_are_labelled_by_backend_and_model_with_their_tallies() {
             backend_id: Some("codex".into()),
             model: Some("m".into()),
             effort: None,
+            ..Default::default()
         },
         "disabled",
         Some("abandoned-tab"),

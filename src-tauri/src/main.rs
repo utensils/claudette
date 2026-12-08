@@ -1321,6 +1321,8 @@ fn main() {
             commands::factory::recipes::delete_factory_recipe_template,
             commands::factory::recipes::preview_factory_prompt,
             commands::factory::recipes::check_factory_recipe_prompts,
+            commands::factory::recipes::factory_describe_review_loop,
+            commands::factory::recipes::list_factory_builtin_recipe_templates,
             commands::scheduling::list_scheduled_calendar,
             // PTY
             pty::spawn_pty,

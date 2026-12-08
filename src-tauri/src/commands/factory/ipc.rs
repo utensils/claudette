@@ -71,6 +71,7 @@ pub(crate) const METHODS: &[&str] = &[
     "factory_task_request_changes",
     "factory_insights",
     "factory_overview",
+    "factory_describe_review_loop",
 ];
 
 /// One parsed factory method call.
@@ -198,6 +199,12 @@ pub(crate) enum Call {
     Overview {
         since: Option<String>,
     },
+    /// Read a sentence into a review loop; saves nothing.
+    DescribeReviewLoop {
+        text: String,
+        catalog: Option<claudette::factory::review_loop::DescribeCatalog>,
+        repository_id: Option<String>,
+    },
 }
 
 impl Call {
@@ -237,6 +244,7 @@ impl Call {
             Self::TaskRequestChanges { .. } => "factory_task_request_changes",
             Self::Insights { .. } => "factory_insights",
             Self::Overview { .. } => "factory_overview",
+            Self::DescribeReviewLoop { .. } => "factory_describe_review_loop",
         }
     }
 }
@@ -435,6 +443,11 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
             },
             "factory_overview" => Call::Overview {
                 since: opt(p, "since")?,
+            },
+            "factory_describe_review_loop" => Call::DescribeReviewLoop {
+                text: req(p, "text")?,
+                catalog: opt(p, "catalog")?,
+                repository_id: opt(p, "repository_id")?,
             },
             _ => unreachable!("checked against METHODS"),
         })
@@ -636,6 +649,16 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
             let since = since.unwrap_or_else(local_midnight);
             to_json(insights::get_factories_overview_in(&open(mh)?, &since))
         }
+        Call::DescribeReviewLoop {
+            text,
+            catalog,
+            repository_id,
+        } => to_json(super::recipes::describe_review_loop_in(
+            &open(mh)?,
+            &text,
+            catalog,
+            repository_id.as_deref(),
+        )),
     }
 }
 

@@ -893,6 +893,7 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
         backend_id: parent.backend_id.clone(),
         model: parent.model.clone(),
         effort: parent.effort.clone(),
+        prompt: None,
     };
     let (run, guard) = {
         let db = open(host)?;

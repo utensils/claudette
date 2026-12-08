@@ -3171,6 +3171,7 @@ fn set_reviewers(
         backend_id: Some(b.into()),
         model: Some(format!("{b}-model")),
         effort: None,
+        ..Default::default()
     };
     let mut factory = fstate::get_factory(&f.db(), &f.factory.id).unwrap();
     for role in &mut factory.recipe.roles {

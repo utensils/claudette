@@ -154,6 +154,10 @@ pub struct RecipeForNewFactory {
     /// The repository's `.claudette.json` `factory.max_workers`, or `None`
     /// when it sets none (a new factory then gets [`DEFAULT_MAX_WORKERS`]).
     pub max_workers: Option<i64>,
+    /// The repository's `.claudette.json` `factory.review` changed the review
+    /// role of `recipe`, whose other roles come from `source` (a template or
+    /// the default).
+    pub repo_review: bool,
 }
 
 /// The recipe and worker limit a new factory in `repository_id` would get.
@@ -181,11 +185,13 @@ pub(crate) fn recipe_for_new_factory_in(
     let recipe = recipe::recipe_for_new_factory(config.as_ref(), &templates);
     let issues = recipe::validate_recipe(&recipe);
     let max_workers = factory_config.and_then(|f| f.max_workers);
+    let repo_review = config.as_ref().is_some_and(|c| c.factory_review.is_some());
     Ok(RecipeForNewFactory {
         recipe,
         source,
         issues,
         max_workers,
+        repo_review,
     })
 }
 
