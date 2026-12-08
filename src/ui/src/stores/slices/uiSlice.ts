@@ -129,6 +129,11 @@ export interface UiSlice {
     mode?: "wakeup" | "cron";
   }) => void;
   closeScheduler: () => void;
+  /** UI-only, never persisted: the repository whose all-factories page is
+   *  showing in place of the Dashboard (a click on a project's factory group
+   *  header). Any navigation to a workspace, project or the Dashboard clears it. */
+  factoryPortfolioRepoId: string | null;
+  openFactoryPortfolio: (repositoryId: string) => void;
   pushSettingsOverlay: () => void;
   popSettingsOverlay: () => void;
   claudeAuthFailure: ClaudeAuthFailureState | null;
@@ -232,6 +237,7 @@ export interface UiSlice {
 
 export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   set,
+  get,
 ) => ({
   metaKeyHeld: false,
   setMetaKeyHeld: (held) => set({ metaKeyHeld: held }),
@@ -406,6 +412,12 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
     });
   },
   closeScheduler: () => set({ schedulerOpen: false }),
+  factoryPortfolioRepoId: null,
+  openFactoryPortfolio: (repositoryId) => {
+    // Leaves the open workspace the way the Dashboard does, then marks the page.
+    get().selectWorkspace(null);
+    set({ factoryPortfolioRepoId: repositoryId, selectedRepositoryId: null, schedulerOpen: false });
+  },
   closeSettings: () =>
     set({
       settingsOpen: false,

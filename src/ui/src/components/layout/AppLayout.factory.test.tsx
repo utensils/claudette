@@ -45,7 +45,12 @@ vi.mock("../terminal/TerminalPanel", () => ({ TerminalPanel: () => <div /> }));
 vi.mock("../right-sidebar/RightSidebar", () => ({ RightSidebar: () => <div /> }));
 vi.mock("../fuzzy-finder/FuzzyFinder", () => ({ FuzzyFinder: () => <div /> }));
 vi.mock("../command-palette/CommandPalette", () => ({ CommandPalette: () => <div /> }));
-vi.mock("./Dashboard", () => ({ Dashboard: () => <div /> }));
+vi.mock("./Dashboard", () => ({ Dashboard: () => <div data-testid="dashboard" /> }));
+vi.mock("../factory/portfolio/PortfolioPage", () => ({
+  PortfolioPage: ({ repositoryId }: { repositoryId: string }) => (
+    <div data-testid="portfolio-page" data-repo={repositoryId} />
+  ),
+}));
 vi.mock("../modals/ModalRouter", () => ({ ModalRouter: () => <div /> }));
 vi.mock("../settings/SettingsPage", () => ({ SettingsPage: () => <div /> }));
 vi.mock("../scheduler/SchedulerPage", () => ({ SchedulerPage: () => <div /> }));
@@ -337,6 +342,26 @@ describe("AppLayout factory view", () => {
     expect(useAppStore.getState().selectedWorkspaceId).toBe("lead-f1");
     expect(useAppStore.getState().factoryViewTab.f1).toBe("board");
     expect(c.querySelector('[role="tabpanel"]')).not.toBeNull();
+  });
+
+  it("shows the all-factories page for a repository instead of the Dashboard, until a workspace is selected", async () => {
+    const c = await render();
+    await select(null);
+    expect(c.querySelector('[data-testid="dashboard"]')).not.toBeNull();
+    await act(async () => {
+      useAppStore.getState().openFactoryPortfolio("repo-1");
+    });
+    expect(c.querySelector('[data-testid="portfolio-page"]')?.getAttribute("data-repo")).toBe("repo-1");
+    expect(c.querySelector('[data-testid="dashboard"]')).toBeNull();
+    await select("plain");
+    expect(c.querySelector('[data-testid="portfolio-page"]')).toBeNull();
+    expect(useAppStore.getState().factoryPortfolioRepoId).toBeNull();
+    // Back to the Dashboard does not bring the page back.
+    await act(async () => {
+      useAppStore.getState().goToDashboard();
+    });
+    expect(c.querySelector('[data-testid="portfolio-page"]')).toBeNull();
+    expect(c.querySelector('[data-testid="dashboard"]')).not.toBeNull();
   });
 });
 

@@ -4,15 +4,13 @@ import { LazyFactoryView, lazyView } from "../lazyView";
 export { localMidnightIso, sumOverview } from "./factoriesTileModel";
 
 // Loaded only once a factory is active or paused.
-const FactoriesTileContents = lazyView(() =>
-  import("./FactoriesTileContents").then((m) => m.FactoriesTileContents),
-);
+const PortfolioView = lazyView(() => import("../portfolio/PortfolioView").then((m) => m.PortfolioView));
 
 /**
- * The app dashboard's "Factories" tile: active factories, agents running,
- * tasks awaiting your approval and spend today, then one row per factory
- * that opens its board. Renders nothing, loads nothing and asks the
- * backend nothing while no factory is active or paused.
+ * The app dashboard's "Factories" tile: the all-factories table (workers,
+ * what needs you, health, spend against budget), one row per factory that
+ * opens its Overview. Renders nothing, loads nothing and asks the backend
+ * nothing while no factory is active or paused.
  */
 export function FactoriesTile() {
   const hasRunning = useAppStore((s) =>
@@ -20,8 +18,8 @@ export function FactoriesTile() {
   );
   if (!hasRunning) return null;
   return (
-    <LazyFactoryView views={[FactoriesTileContents]}>
-      <FactoriesTileContents />
+    <LazyFactoryView views={[PortfolioView]}>
+      <PortfolioView />
     </LazyFactoryView>
   );
 }

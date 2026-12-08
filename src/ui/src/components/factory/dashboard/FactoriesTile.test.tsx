@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  getFactoriesOverview: vi.fn(),
+  getFactoriesPortfolio: vi.fn(),
   getFactory: vi.fn(),
   listFactoryTasks: vi.fn(),
   listFactoryRuns: vi.fn(),
@@ -18,14 +18,15 @@ vi.mock("react-i18next", () => ({
     i18n: { language: "en" },
   }),
 }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock("../../../services/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../services/tauri")>();
   return { ...actual, ...mocks };
 });
 
 import { useAppStore } from "../../../stores/useAppStore";
-import type { FactoryOverviewRow, UsageTotals } from "../../../types/factory";
-import { makeFactory, makeRun, makeWorkspace } from "../testFixtures";
+import type { FactoriesPortfolio, FactoryOverviewRow, UsageTotals } from "../../../types/factory";
+import { makeFactory, makeWorkspace } from "../testFixtures";
 import { FactoriesTile, localMidnightIso, sumOverview } from "./FactoriesTile";
 
 let root: Root;
@@ -38,6 +39,12 @@ const totals = (over: Partial<UsageTotals> = {}): UsageTotals => ({
   unpriced_turns: 0,
   tokens: 0,
   ...over,
+});
+
+const portfolio = (rows: FactoryOverviewRow[]): FactoriesPortfolio => ({
+  rows,
+  needs_you_total: 0,
+  needs_you_oldest_seconds: null,
 });
 
 function row(id: string, over: Partial<FactoryOverviewRow> = {}): FactoryOverviewRow {
@@ -60,7 +67,7 @@ async function render() {
   });
   // The tile's contents load lazily once a factory runs (T16).
   await act(async () => {
-    await import("./FactoriesTileContents");
+    await import("../portfolio/PortfolioView");
     await new Promise((r) => setTimeout(r, 0));
   });
   await act(async () => {
@@ -71,7 +78,7 @@ async function render() {
 describe("FactoriesTile", () => {
   beforeEach(() => {
     for (const fn of Object.values(mocks)) fn.mockReset();
-    mocks.getFactoriesOverview.mockResolvedValue([]);
+    mocks.getFactoriesPortfolio.mockResolvedValue(portfolio([]));
     useAppStore.setState({ factories: [], runsByFactory: {}, selectedWorkspaceId: null, workspaces: [] });
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -86,7 +93,7 @@ describe("FactoriesTile", () => {
   it("renders nothing and asks the backend nothing with no factories", async () => {
     await render();
     expect(container.innerHTML).toBe("");
-    expect(mocks.getFactoriesOverview).not.toHaveBeenCalled();
+    expect(mocks.getFactoriesPortfolio).not.toHaveBeenCalled();
   });
 
   it("renders nothing when every factory is completed or archived", async () => {
@@ -95,71 +102,42 @@ describe("FactoriesTile", () => {
     });
     await render();
     expect(container.innerHTML).toBe("");
-    expect(mocks.getFactoriesOverview).not.toHaveBeenCalled();
+    expect(mocks.getFactoriesPortfolio).not.toHaveBeenCalled();
   });
 
-  it("totals active factories, agents, approvals and today's spend, and asks for the local day", async () => {
+  it("shows the all-factories table once a factory is active or paused", async () => {
     useAppStore.setState({ factories: [makeFactory("a"), makeFactory("b", { status: "paused" })] });
-    mocks.getFactoriesOverview.mockResolvedValue([
-      row("a", { running_agents: 3, awaiting_approval: 2, today: totals({ turns: 2, cost: 1.5, estimated_cost: 0.5 }) }),
-      row("b", { status: "paused", running_agents: 1, today: totals({ turns: 1, unpriced_turns: 1 }) }),
-    ]);
+    mocks.getFactoriesPortfolio.mockResolvedValue(
+      portfolio([row("a"), row("b", { status: "paused" })]),
+    );
     await render();
-
-    expect(mocks.getFactoriesOverview).toHaveBeenCalledWith(localMidnightIso());
-    const stats = container.querySelector("ul")!.textContent!;
-    // Paused factories are listed but not counted as active.
-    expect(stats).toContain('1 tile.active{"count":1}');
-    expect(stats).toContain('4 tile.agents{"count":4}');
-    expect(stats).toContain('2 tile.approvals{"count":2}');
-    expect(stats).toContain('header.spend_estimated{"amount":"$1.50"}');
-
-    const rows = [...container.querySelectorAll<HTMLButtonElement>("button")];
-    expect(rows.map((b) => b.querySelector("span")?.textContent)).toEqual(["Factory a", "Factory b"]);
-    expect(rows[1].textContent).toContain("status.paused");
-    // An all-unpriced day is a dash, never $0.00.
-    expect(rows[1].textContent).toContain('tile.row_today{"amount":"header.spend_none"}');
+    expect(mocks.getFactoriesPortfolio).toHaveBeenCalledTimes(1);
+    expect(container.querySelectorAll("tbody tr").length).toBe(2);
   });
 
-  it("reloads when a factory or run changes, not on an unrelated store update", async () => {
-    useAppStore.setState({ factories: [makeFactory("a")], runsByFactory: { a: [] } });
-    mocks.getFactoriesOverview.mockResolvedValue([row("a")]);
-    await render();
-    expect(mocks.getFactoriesOverview).toHaveBeenCalledTimes(1);
-    // Same contents, new identities (what a refresh of unchanged rows does).
-    await act(async () => {
-      useAppStore.setState({ factories: [makeFactory("a")], runsByFactory: { a: [] } });
-    });
-    expect(mocks.getFactoriesOverview).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      useAppStore.setState({ runsByFactory: { a: [makeRun("r1", "t1", { status: "running" })] } });
-    });
-    expect(mocks.getFactoriesOverview).toHaveBeenCalledTimes(2);
-  });
-
-  it("opens a factory's board from its row", async () => {
+  it("opens a factory's Overview from its row", async () => {
     const factory = makeFactory("a");
     useAppStore.setState({ factories: [factory], workspaces: [makeWorkspace("lead-a")] });
     mocks.getFactory.mockResolvedValue(factory);
     mocks.listFactoryTasks.mockResolvedValue([]);
     mocks.listFactoryRuns.mockResolvedValue([]);
-    mocks.getFactoriesOverview.mockResolvedValue([row("a")]);
+    mocks.getFactoriesPortfolio.mockResolvedValue(portfolio([row("a")]));
     await render();
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("li button")!.click();
+      container.querySelector<HTMLTableRowElement>("tbody tr")!.click();
     });
     await act(async () => {
       await Promise.resolve();
     });
     expect(useAppStore.getState().selectedWorkspaceId).toBe("lead-a");
-    expect(useAppStore.getState().factoryViewTab.a).toBe("board");
+    expect(useAppStore.getState().factoryViewTab.a).toBe("overview");
   });
 
   it("shows a failed load as an error", async () => {
     useAppStore.setState({ factories: [makeFactory("a")] });
-    mocks.getFactoriesOverview.mockRejectedValue({ code: "invalid", message: "bad since" });
+    mocks.getFactoriesPortfolio.mockRejectedValue({ code: "invalid", message: "bad since" });
     await render();
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('tile.load_error{"message":"bad since"}');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('load_error{"message":"bad since"}');
   });
 });
 
