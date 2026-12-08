@@ -791,9 +791,12 @@ fn rows_resolve_the_owning_chat_session_separately_from_the_backend_id() {
     insert_workspace(&conn, "other", "r");
     exec(
         &conn,
+        // The archived copy is inserted first, sorts first (sort_order 0) and
+        // has the smaller id, so only the active-over-archived ordering makes
+        // chat-main win.
         "INSERT INTO chat_sessions (id, workspace_id, session_id, name, sort_order, status) VALUES
-             ('chat-main', 'ws', 'backend-now', 'Main', 0, 'active'),
-             ('chat-archived-copy', 'ws', 'backend-now', 'Old', 1, 'archived'),
+             ('chat-archived-copy', 'ws', 'backend-now', 'Old', 0, 'archived'),
+             ('chat-main', 'ws', 'backend-now', 'Main', 1, 'active'),
              ('chat-other', 'other', 'backend-elsewhere', 'Other', 0, 'active');",
     );
     let now = "datetime('now')";
@@ -815,7 +818,10 @@ fn rows_resolve_the_owning_chat_session_separately_from_the_backend_id() {
         "UPDATE agent_commits SET session_id = 'backend-now' WHERE commit_hash = 'c-now';
          INSERT INTO agent_commits (commit_hash, workspace_id, repository_id, session_id, additions, deletions, files_changed, committed_at)
          VALUES ('c-old', 'ws', 'r', 'backend-before-clear', 1, 1, 1, datetime('now')),
-                ('c-none', 'ws', 'r', NULL, 1, 1, 1, datetime('now'));
+                ('c-none', 'ws', 'r', NULL, 1, 1, 1, datetime('now')),
+                -- Live commit whose backend id belongs to a chat in another
+                -- workspace: must not resolve to it.
+                ('c-elsewhere', 'ws', 'r', 'backend-elsewhere', 1, 1, 1, datetime('now'));
          INSERT INTO deleted_agent_commits (commit_hash, workspace_id, repository_id, session_id, additions, deletions, files_changed, committed_at)
          VALUES ('c-gone', 'gone', 'r', 'backend-now', 1, 1, 1, datetime('now'));",
     );
@@ -853,8 +859,19 @@ fn rows_resolve_the_owning_chat_session_separately_from_the_backend_id() {
         let id = &row.session.agent_session_id;
         assert_eq!(row.session.chat_session_id.as_deref(), want(id), "{id}");
     }
+    let failed_ids: Vec<&str> = failed
+        .rows
+        .iter()
+        .map(|r| r.session.agent_session_id.as_str())
+        .collect();
+    assert!(failed_ids.contains(&"backend-now"), "{failed_ids:?}");
     let c = commits(&path, range, None);
-    assert_eq!(c.commits.total, 5);
+    assert_eq!(c.commits.total, 6);
+    let shas: Vec<&str> = c.commits.rows.iter().map(|r| r.sha.as_str()).collect();
+    assert!(
+        shas.contains(&"c-now") && shas.contains(&"c-elsewhere"),
+        "{shas:?}"
+    );
     for row in c
         .commits
         .rows
