@@ -1354,12 +1354,12 @@ mod tests {
                         let db = Database::open(&path).unwrap();
                         barrier.wait();
                         db.end_agent_session(&sid, reason).unwrap();
+                        db.conn.changes()
                     })
                 })
                 .collect();
-            for h in handles {
-                h.join().unwrap();
-            }
+            let rows_written: u64 = handles.into_iter().map(|h| h.join().unwrap()).sum();
+            assert_eq!(rows_written, 1, "exactly one end call may write the row");
             let db = Database::open(&path).unwrap();
             let (ended_at, completed_ok, end_reason) = session_end_state(&db, &sid);
             assert!(ended_at.is_some());
