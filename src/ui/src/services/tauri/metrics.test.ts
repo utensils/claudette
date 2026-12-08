@@ -6,6 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 import {
   getAnalyticsMetrics,
   getDashboardMetrics,
+  getMetricDetail,
   getWorkspaceUsageTotals,
 } from "./metrics";
 
@@ -34,6 +35,17 @@ describe("metrics wrappers", () => {
     expect(invoke).toHaveBeenNthCalledWith(2, "get_workspace_usage_totals", {
       workspaceIds: ["a"],
       range: "30d",
+    });
+  });
+
+  it("invoke get_metric_detail with camelCase splitBy, omitting unset args", async () => {
+    await getMetricDetail("sessions");
+    await getMetricDetail("success", "7d", "repository");
+    expect(invoke).toHaveBeenNthCalledWith(1, "get_metric_detail", { metric: "sessions" });
+    expect(invoke).toHaveBeenNthCalledWith(2, "get_metric_detail", {
+      metric: "success",
+      range: "7d",
+      splitBy: "repository",
     });
   });
 });
