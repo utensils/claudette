@@ -28,7 +28,7 @@ use crate::agent_mcp::protocol::{
 use crate::agent_mcp::tools::send_to_user::{
     ALLOWED_DOCUMENT_TYPES, ALLOWED_IMAGE_TYPES, allowed_text_types,
 };
-use crate::agent_mcp::tools::{factory, interaction, progress};
+use crate::agent_mcp::tools::{factory, factory_proposal, interaction, progress};
 
 pub const ENV_SOCKET_ADDR: &str = "CLAUDETTE_MCP_SOCKET";
 /// Full bridge token. Set only in the MCP server's `--mcp-config` env block,
@@ -429,6 +429,12 @@ async fn handle_tools_call(
     if factory::is_factory_tool(name) {
         return handle_factory_tool(id, name, args, socket_addr, token).await;
     }
+    // Like the factory tools, forwarded whether listed or not: the parent
+    // decides from the session.
+    if name == factory_proposal::NAME {
+        let payload = BridgePayload::ProposeFactory { arguments: args };
+        return forward_coded_tool(id, payload, socket_addr, token).await;
+    }
     match name {
         SEND_TO_USER_TOOL_NAME => handle_send_to_user_tool(id, args, socket_addr, token).await,
         SCHEDULE_WAKEUP_TOOL_NAME => {
@@ -763,12 +769,24 @@ async fn handle_factory_tool(
     socket_addr: &str,
     token: &str,
 ) -> JsonRpcResponse {
+    let payload = BridgePayload::FactoryTool {
+        name: name.to_string(),
+        arguments: args,
+    };
+    forward_coded_tool(id, payload, socket_addr, token).await
+}
+
+/// Send `payload` to the parent and render its answer the factory way:
+/// compact JSON on success, the JSON text `{"code", "message"}` on error.
+async fn forward_coded_tool(
+    id: Value,
+    payload: BridgePayload,
+    socket_addr: &str,
+    token: &str,
+) -> JsonRpcResponse {
     let req = BridgeRequest {
         token: token.to_string(),
-        payload: BridgePayload::FactoryTool {
-            name: name.to_string(),
-            arguments: args,
-        },
+        payload,
     };
     let (text, is_error) = match send_to_bridge(socket_addr, &req).await {
         Ok(BridgeResponse { ok: true, data, .. }) => {
@@ -1246,6 +1264,13 @@ mod tests {
                         self.calls.lock().await.push((name, arguments));
                         self.reply.clone()
                     }
+                    BridgePayload::ProposeFactory { arguments } => {
+                        self.calls
+                            .lock()
+                            .await
+                            .push((factory_proposal::NAME.to_string(), arguments));
+                        self.reply.clone()
+                    }
                     _ => BridgeResponse::err("unexpected"),
                 }
             })
@@ -1377,6 +1402,64 @@ mod tests {
         let text = resps[0]["result"]["content"][0]["text"].as_str().unwrap();
         let body: Value = serde_json::from_str(text).unwrap();
         assert_eq!(body["code"], "bridge_failed");
+    }
+
+    #[tokio::test]
+    async fn a_granted_propose_factory_is_listed_as_the_parent_sent_it() {
+        let list = format!(
+            "{}\n",
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })
+        );
+        let sink = factory_sink(
+            vec![factory_proposal::definition()],
+            BridgeResponse::message("unused"),
+        );
+        let session = McpBridgeSession::start(sink).await.unwrap();
+        let h = session.handle();
+        let names = listed(&drive_serve(&list, &h.socket_addr, &h.token, false).await);
+        assert!(
+            names.contains(&factory_proposal::NAME.to_string()),
+            "{names:?}"
+        );
+        assert!(names.contains(&SEND_TO_USER_TOOL_NAME.to_string()));
+    }
+
+    #[tokio::test]
+    async fn propose_factory_is_forwarded_as_its_own_payload_with_coded_errors() {
+        let refusal = factory::ToolError::new("proposal_declined", "declined");
+        let sink = factory_sink(Vec::new(), BridgeResponse::err(refusal.to_json_string()));
+        let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
+        let h = session.handle();
+        let args = json!({ "goal": "g", "tasks": [{ "title": "a" }], "reason": "r" });
+        let call = json!({
+            "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": { "name": factory_proposal::NAME, "arguments": args }
+        });
+        let resps = drive_serve(&format!("{call}\n"), &h.socket_addr, &h.token, false).await;
+        assert_eq!(resps[0]["result"]["isError"], true);
+        let text = resps[0]["result"]["content"][0]["text"].as_str().unwrap();
+        let body: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(body["code"], "proposal_declined");
+        assert_eq!(
+            *sink.calls.lock().await,
+            vec![(factory_proposal::NAME.to_string(), args)]
+        );
+
+        // Success is the parent's data as compact JSON.
+        let sink = factory_sink(
+            Vec::new(),
+            BridgeResponse::data(
+                "ignored",
+                json!({ "message": factory_proposal::SHOWN_MESSAGE, "proposal_id": "p1" }),
+            ),
+        );
+        let session = McpBridgeSession::start(sink).await.unwrap();
+        let h = session.handle();
+        let resps = drive_serve(&format!("{call}\n"), &h.socket_addr, &h.token, false).await;
+        assert_eq!(resps[0]["result"]["isError"], false);
+        let text = resps[0]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("Nothing has started"), "{text}");
+        assert!(text.contains("p1"), "{text}");
     }
 
     #[tokio::test]

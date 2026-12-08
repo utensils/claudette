@@ -387,6 +387,10 @@ export interface FactoryStatusSnapshot {
   /** Spend reached the budget: no run starts and the lead is not woken
    *  until the budget is raised or cleared. Absent from older backends. */
   budget_wakes_held?: boolean;
+  /** A paused draft not yet started: its first resume sends the lead its
+   *  brief. Never true unless the factory is paused. Absent from older
+   *  backends. */
+  never_started?: boolean;
 }
 
 /** A problem `validate_factory_recipe` found; tagged by `issue`, no message. */
@@ -437,6 +441,9 @@ export interface NewTaskInput {
   risk: TaskRisk | null;
   depends_on: string[];
   hot_files: string[];
+  /** Initial tasks only (`create_factory`): positions of earlier tasks of
+   *  the same setup this one waits for. */
+  depends_on_index?: number[];
 }
 
 /** Only the fields present are changed. */
@@ -459,6 +466,14 @@ export interface CreateFactoryInput {
   budget_usd: number | null;
   permissions: FactoryPermissions | null;
   tasks: NewTaskInput[];
+  /** The chat it was set up from: its recent messages go in the lead's
+   *  first brief. Must be a chat of the same repository. */
+  source_chat_session_id?: string | null;
+  /** The proposal being accepted; accepted at most once. */
+  proposal_id?: string | null;
+  /** `false` creates a paused draft that sends no brief until resumed.
+   *  Omitted means start now. */
+  start?: boolean | null;
 }
 
 export interface FactorySettingsPatch {
@@ -663,4 +678,57 @@ export interface ReviewRoundRecord {
   growth?: GrowthNumbers;
   findings: string[];
   step?: LoopStep;
+}
+
+/** A task as an agent proposed it; `depends_on` holds positions in the
+ *  proposal's task list. */
+export interface ProposedTask {
+  title: string;
+  spec: string;
+  acceptance: string[];
+  risk: TaskRisk | null;
+  depends_on: number[];
+  hot_files: string[];
+}
+
+export interface ProposalPayload {
+  goal: string;
+  name: string | null;
+  tasks: ProposedTask[];
+  /** Why the agent thinks this is factory work. */
+  reason: string;
+  max_workers: number | null;
+}
+
+export type ProposalStatus = "open" | "accepted" | "dismissed";
+
+/** A `propose_factory` call: a record the owner answers, never a factory. */
+export interface FactoryProposal {
+  id: string;
+  chat_session_id: string;
+  workspace_id: string;
+  repository_id: string;
+  payload: ProposalPayload;
+  status: ProposalStatus;
+  /** Set once the accepting `create_factory` wrote its factory. */
+  factory_id: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+/** A problem with a setup, by field (`name`, `tasks[2].title`,
+ *  `tasks[1].depends_on_index`, `source_chat_session_id`, ...). */
+export interface SetupIssue {
+  field: string;
+  message: string;
+}
+
+/** A setup's likely cost and duration from this repository's past runs. */
+export interface Estimate {
+  low_usd: number;
+  high_usd: number;
+  low_hours: number;
+  high_hours: number;
+  /** Runs behind the samples ("from N past runs"). */
+  sample_runs: number;
 }

@@ -158,6 +158,59 @@ fn create_parses_every_flag() {
 }
 
 #[test]
+fn create_can_make_a_draft_and_grant_permissions() {
+    let r = req(&[
+        "create",
+        "--repo",
+        "r",
+        "--name",
+        "N",
+        "--goal",
+        "G",
+        "--draft",
+        "--permission",
+        "push_branches",
+        "--permission",
+        "open_prs",
+    ]);
+    assert_eq!(
+        r.params,
+        json!({
+            "name": "N", "goal": "G", "start": false,
+            "permissions": { "push_branches": true, "open_prs": true },
+        })
+    );
+    for name in ["mark_ready", "merge_after_approval"] {
+        let r = req(&[
+            "create",
+            "--repo",
+            "r",
+            "--name",
+            "N",
+            "--goal",
+            "G",
+            "--permission",
+            name,
+        ]);
+        let granted = r.params["permissions"].as_object().unwrap();
+        assert_eq!((granted.len(), &granted[name]), (1, &json!(true)), "{name}");
+    }
+    let bad = Cli::try_parse_from([
+        "factory",
+        "create",
+        "--repo",
+        "r",
+        "--name",
+        "N",
+        "--goal",
+        "G",
+        "--permission",
+        "merge",
+    ]);
+    assert!(bad.is_err());
+}
+
+#[test]
 fn settings_sends_only_the_given_fields_and_can_clear_the_budget() {
     assert_eq!(
         shape(&["settings", "f1", "--max-workers", "4", "--budget", "9"]),
@@ -967,4 +1020,99 @@ fn chat_send_and_stop_carry_the_agent_hint_in_an_agent_shell() {
     assert!(chat.contains("\"send_chat_message\", agent_hint(params)"));
     let batch = include_str!("../../batch.rs");
     assert!(batch.contains("crate::commands::chat::agent_hint(send_params)"));
+}
+
+// ----- --draft needs an app that knows drafts -----
+
+/// A running app that answers from `methods` and records every call.
+struct FakeApp {
+    methods: Vec<&'static str>,
+    calls: std::sync::Mutex<Vec<(String, Value)>>,
+}
+
+impl FakeApp {
+    fn new(methods: &[&'static str]) -> Self {
+        Self {
+            methods: methods.to_vec(),
+            calls: Default::default(),
+        }
+    }
+    fn methods_called(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(m, _)| m.clone())
+            .collect()
+    }
+}
+
+impl AppCall for FakeApp {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, Box<dyn Error>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((method.to_string(), params.clone()));
+        Ok(match method {
+            "capabilities" => json!({ "methods": self.methods }),
+            "list_repositories" => json!([{ "id": "r1", "name": "repo" }]),
+            _ => json!({ "id": "f1" }),
+        })
+    }
+}
+
+const DRAFT_ARGV: &[&str] = &[
+    "create", "--repo", "repo", "--name", "N", "--goal", "G", "--draft",
+];
+
+#[tokio::test]
+async fn draft_is_refused_by_an_app_that_does_not_know_drafts() {
+    let old = FakeApp::new(&["factory_create", "factory_list", "list_repositories"]);
+    let err = send(&old, req(DRAFT_ARGV), None).await.unwrap_err();
+    let refusal = err.downcast_ref::<Refusal>().expect("a CLI refusal");
+    assert_eq!(refusal.code, "app_too_old");
+    assert!(refusal.message.contains("too old for --draft"), "{refusal}");
+    assert_eq!(
+        old.methods_called(),
+        ["capabilities"],
+        "no factory_create sent"
+    );
+    let (data, _) = explain(err.as_ref(), true);
+    assert_eq!(data.unwrap()["code"], "app_too_old");
+}
+
+#[tokio::test]
+async fn draft_is_sent_with_start_false_to_an_app_that_knows_drafts() {
+    let new = FakeApp::new(&["factory_create", "factory_validate_setup"]);
+    send(&new, req(DRAFT_ARGV), None).await.unwrap();
+    assert_eq!(
+        new.methods_called(),
+        ["capabilities", "list_repositories", "factory_create"]
+    );
+    let (_, params) = new.calls.lock().unwrap()[2].clone();
+    assert_eq!(params["start"], false);
+    assert_eq!(params["repository_id"], "r1");
+}
+
+#[tokio::test]
+async fn a_create_without_draft_does_not_ask_for_capabilities() {
+    // `--permission` needs no check: `permissions` predates drafts, and an
+    // app ignoring it would only grant less.
+    let old = FakeApp::new(&[]);
+    let argv = [
+        "create",
+        "--repo",
+        "repo",
+        "--name",
+        "N",
+        "--goal",
+        "G",
+        "--permission",
+        "open_prs",
+    ];
+    send(&old, req(&argv), None).await.unwrap();
+    assert_eq!(
+        old.methods_called(),
+        ["list_repositories", "factory_create"]
+    );
 }

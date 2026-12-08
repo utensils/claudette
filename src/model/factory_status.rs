@@ -173,4 +173,10 @@ pub struct FactoryStatusSnapshot {
     /// for one final wake) until the owner raises or clears the budget.
     #[serde(default)]
     pub budget_wakes_held: bool,
+    /// A paused draft not started yet: no brief has gone to the lead and
+    /// nothing has run. The first resume starts it. Always `false` once the
+    /// factory is not paused (an archived or completed draft is not
+    /// startable).
+    #[serde(default)]
+    pub never_started: bool,
 }

@@ -1350,3 +1350,146 @@ async fn a_decision_over_ipc_may_name_a_task_of_its_factory() {
         .unwrap();
     assert!(v["task_id"].is_null());
 }
+
+// ----- T25: agents propose, the owner creates and first-starts -----
+
+#[tokio::test]
+async fn an_agent_caller_cannot_create_a_factory_but_the_owner_can_parse_one() {
+    let fx = fx();
+    let before = Database::open(&fx.rec.db_path)
+        .unwrap()
+        .list_factories()
+        .unwrap()
+        .len();
+    let mut params = json!({ "repository_id": "r1", "name": "N", "goal": "G" });
+    params[CALLER_PARAM] = json!("agent-session");
+    let err = fx.call("factory_create", params.clone()).await.unwrap_err();
+    assert_eq!(
+        err.code,
+        crate::commands::factory::start::AGENT_CANNOT_START
+    );
+    assert!(err.message.contains("propose_factory"), "{}", err.message);
+    assert!(fx.rec.calls().is_empty(), "no workspace, no send");
+    let after = Database::open(&fx.rec.db_path)
+        .unwrap()
+        .list_factories()
+        .unwrap()
+        .len();
+    assert_eq!(before, after);
+    // The owner's terminal: unchanged.
+    params.as_object_mut().unwrap().remove(CALLER_PARAM);
+    assert!(matches!(
+        parse("factory_create", &params).unwrap(),
+        Ok(Call::Create(_))
+    ));
+}
+
+#[tokio::test]
+async fn an_agent_caller_cannot_first_start_a_draft_but_may_resume_a_paused_factory() {
+    let fx = fx();
+    let db = Database::open(&fx.rec.db_path).unwrap();
+    db.insert_workspace(&workspace("draft-lead")).unwrap();
+    let draft_session = db
+        .default_session_id_for_workspace("draft-lead")
+        .unwrap()
+        .unwrap();
+    let (draft, _) = claudette::factory::lead::create_draft_factory_with_lead(
+        &db,
+        NewFactory {
+            repository_id: "r1".into(),
+            lead_workspace_id: "draft-lead".into(),
+            lead_session_id: None,
+            name: "Draft".into(),
+            goal: "Later".into(),
+            recipe: default_recipe(),
+            permissions: Default::default(),
+            max_workers: 2,
+            budget_usd: None,
+        },
+        vec![],
+        NewLeadRun {
+            role_id: "lead".into(),
+            agent: Default::default(),
+            permission: "full".into(),
+            chat_session_id: draft_session.clone(),
+            choice_reason: None,
+        },
+        None,
+    )
+    .unwrap();
+    assert!(matches!(
+        parse(
+            "factory_resume",
+            &json!({ "factory_id": draft.id, CALLER_PARAM: "a" })
+        )
+        .unwrap(),
+        Ok(Call::Resume {
+            from_agent: true,
+            ..
+        })
+    ));
+
+    let err = fx
+        .call(
+            "factory_resume",
+            json!({ "factory_id": draft.id, CALLER_PARAM: "agent-session" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.code,
+        crate::commands::factory::start::AGENT_CANNOT_START
+    );
+    assert!(fx.rec.calls().is_empty(), "no brief sent");
+    assert!(claudette::factory::lead::never_started(&db, &draft.id).unwrap());
+
+    // The owner's terminal starts it: one brief.
+    fx.call("factory_resume", json!({ "factory_id": draft.id }))
+        .await
+        .unwrap();
+    let sends: Vec<_> = fx
+        .rec
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("send"))
+        .collect();
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    assert!(!claudette::factory::lead::never_started(&db, &draft.id).unwrap());
+
+    // A started factory, paused, may still be resumed by an agent.
+    let f = fx.factory.id.clone();
+    fx.call("factory_pause", json!({ "factory_id": f }))
+        .await
+        .unwrap();
+    fx.call(
+        "factory_resume",
+        json!({ "factory_id": f, CALLER_PARAM: "agent-session" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        state::get_factory(&db, &f).unwrap().status,
+        claudette::model::FactoryStatus::Active
+    );
+}
+
+#[test]
+fn the_setup_and_proposal_methods_are_dispatched_and_advertised() {
+    let here = include_str!("../ipc.rs");
+    let dispatch = body(here, "pub(crate) async fn dispatch(");
+    assert!(
+        dispatch.contains("super::start::dispatch(app, &state.db_path, method, params)"),
+        "factory dispatch falls through to start::dispatch"
+    );
+    let caps = body(include_str!("../../../ipc.rs"), "fn capability_methods()");
+    assert!(caps.contains(".chain(crate::commands::factory::start::ipc_methods())"));
+
+    // And every advertised method is handled there.
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("claudette.db");
+    Database::open(&db_path).unwrap();
+    for m in crate::commands::factory::start::ipc_methods() {
+        let handled = crate::commands::factory::start::ipc_with(&db_path, m, &json!({}), &|_| {});
+        assert!(handled.is_some(), "{m}");
+    }
+}

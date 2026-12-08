@@ -64,13 +64,22 @@ pub enum Action {
         /// An initial backlog task title. Repeat for more, in order.
         #[arg(long = "task")]
         tasks: Vec<String>,
+        /// Create it paused as a draft: no brief is sent and nothing runs
+        /// until `claudette factory resume` starts it.
+        #[arg(long)]
+        draft: bool,
+        /// Grant a standing permission. Repeat for more. All are off
+        /// unless granted.
+        #[arg(long = "permission", value_parser = PERMISSIONS)]
+        permissions: Vec<String>,
     },
     /// Pause a factory: no new runs and no lead wakes until resumed.
     Pause {
         /// Factory id or unambiguous name.
         factory: String,
     },
-    /// Resume a paused factory and wake its lead.
+    /// Resume a paused factory and wake its lead. A draft's first resume
+    /// starts it: its lead gets the brief.
     Resume {
         /// Factory id or unambiguous name.
         factory: String,
@@ -481,6 +490,10 @@ struct Request {
     /// A `--repo` argument to resolve into `params.repository_id`.
     repo: Option<String>,
     render: Render,
+    /// A method the running app must list in `capabilities` before this
+    /// call is sent: an older app would silently drop a field the call
+    /// relies on.
+    requires: Option<&'static str>,
 }
 
 impl Request {
@@ -491,6 +504,7 @@ impl Request {
             factory: None,
             repo: None,
             render: Render::Json,
+            requires: None,
         }
     }
     fn of(mut self, factory: String) -> Self {
@@ -553,6 +567,8 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
             max_workers,
             budget,
             tasks,
+            draft,
+            permissions,
         } => {
             let mut params = json!({ "name": name, "goal": resolve_prompt(&goal)? });
             put(
@@ -565,7 +581,20 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
             if !tasks.is_empty() {
                 params["tasks"] = tasks.iter().map(|t| json!({ "title": t })).collect();
             }
+            if !permissions.is_empty() {
+                params["permissions"] = permissions
+                    .iter()
+                    .map(|p| (p.clone(), json!(true)))
+                    .collect();
+            }
             let mut r = Request::new("factory_create", params);
+            if draft {
+                // An app from before drafts ignores `start` and would
+                // start the factory (and spend): check it knows drafts.
+                // `--permission` needs no check: `permissions` predates it.
+                r.params["start"] = json!(false);
+                r.requires = Some(DRAFT_METHOD);
+            }
             r.repo = Some(repo);
             r
         }
@@ -831,6 +860,15 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
     })
 }
 
+/// `--permission`: the standing permissions a factory can be granted
+/// (`FactoryPermissions`).
+const PERMISSIONS: [&str; 4] = [
+    "push_branches",
+    "open_prs",
+    "mark_ready",
+    "merge_after_approval",
+];
+
 /// `--budget`: a finite USD amount, zero or more. A non-finite number would
 /// reach the app as JSON `null`, which a settings patch reads as "clear".
 fn parse_budget(text: &str) -> Result<f64, String> {
@@ -958,25 +996,63 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
 async fn run_inner(action: Action, json: bool, caller: Option<&str>) -> Result<(), Box<dyn Error>> {
     // D34: before anything else, so a refused call makes no IPC call.
     owner_guard(&action, caller)?;
-    let mut req = request(action)?;
+    let req = request(action)?;
     let info = discovery::read_app_info()?;
+    let render = req.render;
+    let value = send(&info, req, caller).await?;
+    print!("{}", render::render(render, &value, json));
+    Ok(())
+}
+
+/// A method only an app that knows drafts (`start: false`) lists.
+const DRAFT_METHOD: &str = "factory_validate_setup";
+const APP_TOO_OLD: &str = "app_too_old";
+
+/// One IPC call to the running app (a fake in tests).
+trait AppCall {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, Box<dyn Error>>;
+}
+
+impl AppCall for discovery::AppInfo {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, Box<dyn Error>> {
+        Ok(ipc::call(self, method, params).await?)
+    }
+}
+
+/// Resolve the request's names, check the app is new enough for it, and
+/// send it.
+async fn send(
+    app: &impl AppCall,
+    mut req: Request,
+    caller: Option<&str>,
+) -> Result<Value, Box<dyn Error>> {
+    if let Some(method) = req.requires {
+        let caps = app.call("capabilities", json!({})).await?;
+        let listed = caps["methods"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|v| v.as_str() == Some(method)));
+        if !listed {
+            return Err(Box::new(Refusal {
+                code: APP_TOO_OLD,
+                message: "the running app is too old for --draft; restart or update it".into(),
+            }));
+        }
+    }
     if let Some(factory) = req.factory.take() {
-        let list = ipc::call(
-            &info,
-            "factory_list",
-            with_caller("factory_list", json!({}), caller),
-        )
-        .await?;
+        let list = app
+            .call(
+                "factory_list",
+                with_caller("factory_list", json!({}), caller),
+            )
+            .await?;
         req.params["factory_id"] = json!(resolve_id(&list, &factory, "factory")?);
     }
     if let Some(repo) = req.repo.take() {
-        let list = ipc::call(&info, "list_repositories", json!({})).await?;
+        let list = app.call("list_repositories", json!({})).await?;
         req.params["repository_id"] = json!(resolve_id(&list, &repo, "repository")?);
     }
     let params = with_caller(req.method, req.params, caller);
-    let value = ipc::call(&info, req.method, params).await?;
-    print!("{}", render::render(req.render, &value, json));
-    Ok(())
+    app.call(req.method, params).await
 }
 
 // ----- D34: owner-only commands -----

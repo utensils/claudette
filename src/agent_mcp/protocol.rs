@@ -173,6 +173,11 @@ pub enum BridgePayload {
         name: String,
         arguments: serde_json::Value,
     },
+    /// `propose_factory`: store a factory proposal from this bridge's
+    /// session and draw its card. The caller is the bridge's session. On
+    /// success `data` is `{message, proposal_id}`; on failure `error` is the
+    /// JSON text `{"code", "message"}`. Never creates or starts a factory.
+    ProposeFactory { arguments: serde_json::Value },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -411,6 +416,22 @@ mod tests {
         }
         let list = serde_json::to_string(&BridgePayload::FactoryToolList).unwrap();
         assert_eq!(list, r#"{"kind":"factory_tool_list"}"#);
+    }
+
+    #[test]
+    fn bridge_propose_factory_round_trips() {
+        let req = BridgeRequest {
+            token: "abc".into(),
+            payload: BridgePayload::ProposeFactory {
+                arguments: json!({ "goal": "g" }),
+            },
+        };
+        let s = serde_json::to_string(&req).unwrap();
+        assert!(s.contains("\"kind\":\"propose_factory\""), "{s}");
+        match serde_json::from_str::<BridgeRequest>(&s).unwrap().payload {
+            BridgePayload::ProposeFactory { arguments } => assert_eq!(arguments["goal"], "g"),
+            _ => panic!("expected propose_factory payload"),
+        }
     }
 
     #[test]

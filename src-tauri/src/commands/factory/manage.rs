@@ -98,7 +98,7 @@ impl From<FactoryError> for CommandError {
 
 pub type CmdResult<T> = Result<T, CommandError>;
 
-fn open_db(path: &Path) -> CmdResult<Database> {
+pub(super) fn open_db(path: &Path) -> CmdResult<Database> {
     Database::open(path).map_err(|e| FactoryError::from(e).into())
 }
 
@@ -211,9 +211,30 @@ pub struct CreateFactoryInput {
     pub budget_usd: Option<f64>,
     pub permissions: Option<FactoryPermissions>,
     /// Initial backlog, in order. `factory_id` is ignored, and
-    /// `depends_on` must be empty: add dependencies afterwards with
-    /// `update_factory_task`.
+    /// `depends_on` must be empty (the ids do not exist yet): name
+    /// dependencies by position with `depends_on_index`, or add them
+    /// afterwards with `update_factory_task`.
     pub tasks: Vec<NewTask>,
+    /// The chat the factory is started from: its title and recent text go
+    /// into the lead's first brief. Must be a chat of the same repository.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_chat_session_id: Option<String>,
+    /// The agent proposal this setup accepts; it is claimed once, and
+    /// linked to the factory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal_id: Option<String>,
+    /// `false` is "Save as draft": the factory is created paused with its
+    /// plan, no brief is sent and nothing runs until the first resume.
+    /// Absent means `true`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<bool>,
+}
+
+impl CreateFactoryInput {
+    /// Whether this creation starts the factory (not "Save as draft").
+    pub fn starts(&self) -> bool {
+        self.start.unwrap_or(true)
+    }
 }
 
 /// The lead workspace a [`FactoryHost`] created.
@@ -333,7 +354,12 @@ struct CreatePlan {
     skills: Vec<claudette::slash_commands::SlashCommand>,
 }
 
-fn lead_vars(factory: &Factory, worktree_path: &str, branch: &str, base: &str) -> PromptVars {
+pub(super) fn lead_vars(
+    factory: &Factory,
+    worktree_path: &str,
+    branch: &str,
+    base: &str,
+) -> PromptVars {
     PromptVars {
         factory_name: factory.name.clone(),
         task_spec: factory.goal.clone(),
@@ -380,6 +406,13 @@ fn plan_create(db: &Database, input: &CreateFactoryInput) -> CmdResult<CreatePla
             ))
             .into());
         }
+    }
+    claudette::factory::setup::check_dependency_indexes(&input.tasks)?;
+    if let Some(session) = &input.source_chat_session_id {
+        claudette::factory::setup::check_source_chat(db, session, &input.repository_id)?;
+    }
+    if let Some(id) = &input.proposal_id {
+        super::proposals::check_acceptable(db, id, &input.repository_id)?;
     }
     let lead_id = recipe
         .roles
@@ -429,7 +462,14 @@ fn write_factory_rows(
     plan: &CreatePlan,
     ws: &CreatedLeadWorkspace,
 ) -> CmdResult<(Factory, String)> {
-    let (factory, run) = claudette::factory::lead::create_factory_with_lead(
+    let draft = (!input.starts()).then_some(input.source_chat_session_id.as_deref());
+    let create = |db: &Database, new, tasks, lead| match draft {
+        Some(source) => {
+            claudette::factory::lead::create_draft_factory_with_lead(db, new, tasks, lead, source)
+        }
+        None => claudette::factory::lead::create_factory_with_lead(db, new, tasks, lead),
+    };
+    let (factory, run) = create(
         db,
         NewFactory {
             repository_id: input.repository_id.clone(),
@@ -511,9 +551,18 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
     input: CreateFactoryInput,
 ) -> CmdResult<Factory> {
     let _slot = claim_create_slot(host, &input.repository_id)?;
-    let plan = {
+    let (plan, mut proposal) = {
         let db = open_db(host.db_path())?;
-        plan_create(&db, &input)?
+        let plan = plan_create(&db, &input)?;
+        // Claimed before anything exists, so two sheets accepting the same
+        // proposal create one factory; given back if the creation fails.
+        let proposal = super::proposals::ClaimedProposal::claim(
+            host,
+            &db,
+            input.proposal_id.as_deref(),
+            &input.repository_id,
+        )?;
+        (plan, proposal)
     };
     let ws = host
         .create_lead_workspace(&input.repository_id, &lead_workspace_name(&plan.name))
@@ -553,41 +602,26 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
     // The factory exists from here on: nothing below may fail the command,
     // or the caller would retry and create a second factory. Problems are
     // logged and surfaced as owner actions instead.
-    let vars = lead_vars(&factory, &ws.worktree_path, &ws.branch, &plan.base_branch);
-    let sent = match recipe::render_prompt(&plan.lead_role, &vars, &plan.skills) {
-        Ok(prompt) => {
-            let agent = plan.lead_role.agents.first().cloned().unwrap_or_default();
-            host.send_prompt(&ws.session_id, prompt.text, &agent, LEAD_PERMISSION)
-                .await
+    proposal.link(&factory.id);
+    if let Some(session) = &input.source_chat_session_id {
+        super::start::record_source_chat(host, &factory.id, session);
+    }
+    // A draft sends nothing: its first resume sends the brief.
+    if input.starts() {
+        let vars = lead_vars(&factory, &ws.worktree_path, &ws.branch, &plan.base_branch);
+        let source = input.source_chat_session_id.as_deref();
+        let sent = match recipe::render_prompt(&plan.lead_role, &vars, &plan.skills) {
+            Ok(prompt) => {
+                let text = super::start::with_source_chat(host, prompt.text, source);
+                let agent = plan.lead_role.agents.first().cloned().unwrap_or_default();
+                host.send_prompt(&ws.session_id, text, &agent, LEAD_PERMISSION)
+                    .await
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(error) = sent {
+            record_failed_brief(host, &factory.id, &run_id, &error);
         }
-        Err(e) => Err(e.to_string()),
-    };
-    if let Err(error) = sent {
-        tracing::warn!(
-            target: "claudette::factory",
-            factory_id = %factory.id,
-            error = %error,
-            "lead brief could not be sent"
-        );
-        best_effort(&factory.id, "fail the lead run", || {
-            runs::settle_run(
-                &open_db(host.db_path())?,
-                &run_id,
-                RunOutcome::Failed {
-                    error: format!("lead brief could not be sent: {error}"),
-                },
-            )?;
-            Ok(())
-        });
-        best_effort(&factory.id, "record the failed brief", || {
-            journal::add_owner_action(
-                &open_db(host.db_path())?,
-                &factory.id,
-                None,
-                &format!("Lead brief could not be sent: {error}"),
-            )?;
-            Ok(())
-        });
     }
     if ws.setup_failed {
         best_effort(&factory.id, "record the failed setup script", || {
@@ -607,11 +641,46 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
     Ok(current)
 }
 
+/// A lead brief that could not be sent: fail the lead run and open an
+/// owner action. Best effort; never fails the caller.
+pub(super) fn record_failed_brief<H: FactoryHost>(
+    host: &H,
+    factory_id: &str,
+    run_id: &str,
+    error: &str,
+) {
+    tracing::warn!(
+        target: "claudette::factory",
+        factory_id,
+        error = %error,
+        "lead brief could not be sent"
+    );
+    best_effort(factory_id, "fail the lead run", || {
+        runs::settle_run(
+            &open_db(host.db_path())?,
+            run_id,
+            RunOutcome::Failed {
+                error: format!("lead brief could not be sent: {error}"),
+            },
+        )?;
+        Ok(())
+    });
+    best_effort(factory_id, "record the failed brief", || {
+        journal::add_owner_action(
+            &open_db(host.db_path())?,
+            factory_id,
+            None,
+            &format!("Lead brief could not be sent: {error}"),
+        )?;
+        Ok(())
+    });
+}
+
 /// The owner action opened when the lead workspace's setup script failed.
 pub const SETUP_FAILED_ACTION: &str = "The lead workspace's setup script failed. Check its Claudette Terminal before relying on the lead.";
 
 /// Run a follow-up write whose failure must not fail the command; log it.
-fn best_effort(factory_id: &str, what: &str, f: impl FnOnce() -> CmdResult<()>) {
+pub(super) fn best_effort(factory_id: &str, what: &str, f: impl FnOnce() -> CmdResult<()>) {
     if let Err(e) = f() {
         tracing::error!(
             target: "claudette::factory",
@@ -1078,12 +1147,14 @@ pub(crate) fn pause_factory_inner(
     pause_factory_with(&TauriHost { app, state }, factory_id)
 }
 
-pub(crate) fn resume_factory_inner(
+/// Resume a factory, or start a never-started draft (its first brief).
+/// The app's Resume button is the owner's.
+pub(crate) async fn resume_or_start_factory_inner(
     app: &AppHandle,
     state: &AppState,
     factory_id: &str,
 ) -> CmdResult<Factory> {
-    resume_factory_with(&TauriHost { app, state }, factory_id)
+    super::start::resume_or_start_factory_with(&TauriHost { app, state }, factory_id, false).await
 }
 
 pub(crate) async fn complete_factory_inner(
@@ -1280,7 +1351,7 @@ pub async fn resume_factory(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<Factory> {
-    resume_factory_inner(&app, &state, &factory_id)
+    resume_or_start_factory_inner(&app, &state, &factory_id).await
 }
 
 #[tauri::command]

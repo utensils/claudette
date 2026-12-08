@@ -111,6 +111,8 @@ pub use checkpoint::{AgentActivityUpdate, WorkflowActivityResolution};
 
 mod chat;
 mod factory;
+mod factory_proposal;
+pub(crate) use factory_proposal::{DraftStart, ProposalMove};
 mod subagent;
 mod turn_usage;
 

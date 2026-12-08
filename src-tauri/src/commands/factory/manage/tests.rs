@@ -1571,3 +1571,450 @@ async fn a_tasks_events_page_survives_a_long_log_of_other_tasks() {
         "not_found"
     );
 }
+
+// ----- starting a factory (T25): drafts, the source chat, proposals -----
+
+mod start {
+    use super::*;
+    use claudette::factory::lead::never_started;
+    use claudette::factory::proposal;
+    use claudette::model::factory_proposal::{ProposalPayload, ProposalStatus, ProposedTask};
+    use claudette::model::{ChatMessage, ChatRole};
+
+    use crate::commands::factory::start::{
+        AGENT_CANNOT_START, resume_or_start_factory_with, validate_factory_setup_in,
+    };
+
+    fn sends(host: &TestHost) -> usize {
+        host.sent.lock().unwrap().len()
+    }
+
+    /// An ordinary chat of the fixture's repository, with some history.
+    async fn chat_with_history(fx: &Fixture, host: &TestHost) -> String {
+        let ws = host
+            .create_lead_workspace(&fx.repo.id, "planning")
+            .await
+            .unwrap();
+        let db = fx.db();
+        for (i, (role, text)) in [
+            (ChatRole::User, "Can you work through the checkout audit?"),
+            (ChatRole::System, "SYSTEM: tool output dump"),
+            (ChatRole::Assistant, "It splits into nine separate jobs."),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            db.insert_chat_message(&ChatMessage {
+                id: format!("m{i}"),
+                workspace_id: ws.workspace_id.clone(),
+                chat_session_id: ws.session_id.clone(),
+                role,
+                content: text.into(),
+                cost_usd: None,
+                duration_ms: None,
+                created_at: format!("2026-12-01T00:00:0{i}Z"),
+                thinking: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                cache_creation_tokens: None,
+                scheduled_task_id: None,
+            })
+            .unwrap();
+        }
+        ws.session_id
+    }
+
+    #[test]
+    fn old_create_input_json_still_parses_and_starts() {
+        let old = serde_json::json!({
+            "repository_id": "r1",
+            "name": "F",
+            "goal": "G",
+            "max_workers": 2,
+            "budget_usd": 0.0,
+            "tasks": [{ "title": "a" }]
+        });
+        let input: CreateFactoryInput = serde_json::from_value(old.clone()).unwrap();
+        assert!(input.starts());
+        assert_eq!(input.source_chat_session_id, None);
+        assert_eq!(input.proposal_id, None);
+        assert!(input.tasks[0].depends_on_index.is_empty());
+        // And it serializes without the new fields.
+        let back = serde_json::to_value(&input).unwrap();
+        for key in ["source_chat_session_id", "proposal_id", "start"] {
+            assert!(back.get(key).is_none(), "{key}");
+        }
+        assert!(back["tasks"][0].get("depends_on_index").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_draft_is_created_paused_with_its_plan_and_sends_nothing() {
+        let fx = fixture().await;
+        let host = fx.host();
+        let factory = create_factory_with(
+            &host,
+            CreateFactoryInput {
+                start: Some(false),
+                tasks: vec![task("a"), task("b")],
+                ..fx.input("Draft Factory")
+            },
+        )
+        .await
+        .unwrap();
+        let db = fx.db();
+        assert_eq!(factory.status, FactoryStatus::Paused);
+        assert_eq!(sends(&host), 0, "no brief for a draft");
+        assert!(host.woken.lock().unwrap().is_empty());
+        assert!(never_started(&db, &factory.id).unwrap());
+        assert!(
+            get_factory_status_in(&db, &factory.id)
+                .unwrap()
+                .never_started
+        );
+        assert_eq!(state::list_tasks(&db, &factory.id).unwrap().len(), 2);
+        // The lead workspace and its (idle) lead run exist: the draft's cost.
+        // The board counts that run as in any paused factory.
+        assert_eq!(lead_run(&db, &factory).status, RunStatus::Running);
+        let snapshot = get_factory_status_in(&db, &factory.id).unwrap();
+        assert_eq!(snapshot.active_runs.len(), 1);
+        assert_eq!(host.created().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_first_resume_of_a_draft_sends_one_brief_and_later_ones_do_not() {
+        let fx = fixture().await;
+        let host = fx.host();
+        let factory = create_factory_with(
+            &host,
+            CreateFactoryInput {
+                start: Some(false),
+                recipe: Some(lead_recipe()),
+                ..fx.input("Draft Factory")
+            },
+        )
+        .await
+        .unwrap();
+        // An agent cannot start it.
+        let refused = resume_or_start_factory_with(&host, &factory.id, true)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, AGENT_CANNOT_START);
+        assert!(refused.message.contains("propose_factory"));
+        assert_eq!(sends(&host), 0);
+
+        // Two resumes racing: one brief.
+        let (a, b) = tokio::join!(
+            resume_or_start_factory_with(&host, &factory.id, false),
+            resume_or_start_factory_with(&host, &factory.id, false),
+        );
+        assert!(
+            a.is_ok() ^ b.is_ok(),
+            "one starts, the other finds it active"
+        );
+        let db = fx.db();
+        assert_eq!(sends(&host), 1);
+        let (to, prompt, agent, permission) = host.sent.lock().unwrap()[0].clone();
+        assert_eq!(Some(to), factory.lead_session_id.clone());
+        assert!(prompt.starts_with("# Lead brief"), "{prompt}");
+        assert_eq!(agent.model.as_deref(), Some("lead-model"));
+        assert_eq!(permission, LEAD_PERMISSION);
+        assert!(!never_started(&db, &factory.id).unwrap());
+        assert_eq!(
+            state::get_factory(&db, &factory.id).unwrap().status,
+            FactoryStatus::Active
+        );
+        assert!(
+            host.woken.lock().unwrap().is_empty(),
+            "the brief, not a wake"
+        );
+
+        // Later pause/resume cycles are ordinary: a wake, no brief.
+        pause_factory_with(&host, &factory.id).unwrap();
+        resume_or_start_factory_with(&host, &factory.id, true)
+            .await
+            .unwrap();
+        assert_eq!(sends(&host), 1);
+        assert_eq!(host.woken.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_draft_whose_brief_cannot_be_sent_fails_its_lead_run_and_asks_the_owner() {
+        let fx = fixture().await;
+        let host = TestHost {
+            send_error: Some("no backend".into()),
+            ..fx.host()
+        };
+        let factory = create_factory_with(
+            &host,
+            CreateFactoryInput {
+                start: Some(false),
+                ..fx.input("Draft Factory")
+            },
+        )
+        .await
+        .unwrap();
+        resume_or_start_factory_with(&host, &factory.id, false)
+            .await
+            .unwrap();
+        let db = fx.db();
+        assert_eq!(lead_run(&db, &factory).status, RunStatus::Failed);
+        let actions = journal::list_open_owner_actions(&db, &factory.id).unwrap();
+        assert!(actions[0].body.contains("no backend"));
+    }
+
+    #[tokio::test]
+    async fn the_source_chat_comes_along_in_the_first_brief_without_system_rows() {
+        let fx = fixture().await;
+        let host = fx.host();
+        let chat = chat_with_history(&fx, &host).await;
+        let factory = create_factory_with(
+            &host,
+            CreateFactoryInput {
+                source_chat_session_id: Some(chat.clone()),
+                ..fx.input("From Chat")
+            },
+        )
+        .await
+        .unwrap();
+        let prompt = host.sent.lock().unwrap()[0].1.clone();
+        assert!(prompt.contains("## Source chat"), "{prompt}");
+        let title = fx.db().get_chat_session(&chat).unwrap().unwrap().name;
+        assert!(
+            prompt.contains(&format!("chat \"{}\"", title.trim())),
+            "the chat's title"
+        );
+        assert!(prompt.contains("Can you work through the checkout audit?"));
+        assert!(prompt.contains("It splits into nine separate jobs."));
+        assert!(!prompt.contains("SYSTEM: tool output"));
+        let noted = fx
+            .db()
+            .list_factory_events(&factory.id)
+            .unwrap()
+            .into_iter()
+            .any(|e| {
+                e.data.is_some_and(|d| {
+                    d["event"] == "source_chat" && d["chat_session_id"] == chat.as_str()
+                })
+            });
+        assert!(noted);
+
+        // A draft keeps it for its first brief.
+        let draft = create_factory_with(
+            &host,
+            CreateFactoryInput {
+                source_chat_session_id: Some(chat),
+                start: Some(false),
+                ..fx.input("From Chat Draft")
+            },
+        )
+        .await
+        .unwrap();
+        resume_or_start_factory_with(&host, &draft.id, false)
+            .await
+            .unwrap();
+        let prompt = host.sent.lock().unwrap().last().unwrap().1.clone();
+        assert!(prompt.contains("nine separate jobs"), "{prompt}");
+    }
+
+    #[tokio::test]
+    async fn a_source_chat_of_another_repository_is_refused_before_anything_exists() {
+        let fx = fixture().await;
+        let host = fx.host();
+        let db = fx.db();
+        let mut other = fx.repo.clone();
+        other.id = "r2".into();
+        other.path_slug = "r2".into();
+        other.path = fx
+            .worktrees
+            .path()
+            .join("not-a-repo")
+            .to_string_lossy()
+            .to_string();
+        db.insert_repository(&other).unwrap();
+        db.insert_workspace(&claudette::model::Workspace {
+            id: "w-other".into(),
+            repository_id: "r2".into(),
+            name: "w-other".into(),
+            branch_name: "x".into(),
+            worktree_path: None,
+            status: WorkspaceStatus::Active,
+            agent_status: claudette::model::AgentStatus::Idle,
+            status_line: String::new(),
+            created_at: String::new(),
+            sort_order: 0,
+            input_values: None,
+            sleeping: false,
+        })
+        .unwrap();
+        let foreign = db
+            .default_session_id_for_workspace("w-other")
+            .unwrap()
+            .unwrap();
+        let err = create_factory_with(
+            &host,
+            CreateFactoryInput {
+                source_chat_session_id: Some(foreign),
+                ..fx.input("Cross")
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(err.message.contains("another repository"), "{err}");
+        assert!(host.created().is_empty());
+        assert_eq!(sends(&host), 0);
+    }
+
+    #[tokio::test]
+    async fn initial_tasks_may_depend_on_each_other_by_position() {
+        let fx = fixture().await;
+        let host = fx.host();
+        let mut later = task("later");
+        later.depends_on_index = vec![0];
+        let factory = create_factory_with(
+            &host,
+            CreateFactoryInput {
+                tasks: vec![task("first"), later],
+                ..fx.input("Deps")
+            },
+        )
+        .await
+        .unwrap();
+        let tasks = state::list_tasks(&fx.db(), &factory.id).unwrap();
+        assert_eq!(tasks[1].depends_on, [tasks[0].id.clone()]);
+
+        let mut cyclic = task("self");
+        cyclic.depends_on_index = vec![0];
+        let err = create_factory_with(
+            &host,
+            CreateFactoryInput {
+                tasks: vec![cyclic],
+                ..fx.input("Cycle")
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(err.message.contains("itself"), "{err}");
+        assert_eq!(host.created().len(), 1, "refused before a workspace");
+    }
+
+    async fn proposal_in(fx: &Fixture, host: &TestHost) -> String {
+        let chat = chat_with_history(fx, host).await;
+        proposal::propose(
+            &fx.db(),
+            &chat,
+            ProposalPayload {
+                goal: "Revamp checkout".into(),
+                tasks: vec![ProposedTask {
+                    title: "a".into(),
+                    ..Default::default()
+                }],
+                reason: "Separate files.".into(),
+                ..Default::default()
+            },
+        )
+        .map_err(|_| "propose")
+        .unwrap()
+        .id
+    }
+
+    #[tokio::test]
+    async fn accepting_a_proposal_links_it_once() {
+        let fx = fixture().await;
+        let host = fx.host();
+        let id = proposal_in(&fx, &host).await;
+        let factory = create_factory_with(
+            &host,
+            CreateFactoryInput {
+                proposal_id: Some(id.clone()),
+                ..fx.input("Accepted")
+            },
+        )
+        .await
+        .unwrap();
+        let p = proposal::get(&fx.db(), &id).unwrap();
+        assert_eq!(p.status, ProposalStatus::Accepted);
+        assert_eq!(p.factory_id.as_deref(), Some(factory.id.as_str()));
+        let workspaces = host.created().len();
+        let again = create_factory_with(
+            &host,
+            CreateFactoryInput {
+                proposal_id: Some(id),
+                ..fx.input("Twice")
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(again.message.contains("already accepted"), "{again}");
+        assert_eq!(host.created().len(), workspaces, "no second workspace");
+    }
+
+    #[tokio::test]
+    async fn a_failed_creation_gives_the_proposal_back() {
+        let fx = fixture().await;
+        let host = TestHost {
+            fail_at: Some(CreateStep::FactoryWritten),
+            ..fx.host()
+        };
+        let id = proposal_in(&fx, &host).await;
+        create_factory_with(
+            &host,
+            CreateFactoryInput {
+                proposal_id: Some(id.clone()),
+                ..fx.input("Fails")
+            },
+        )
+        .await
+        .unwrap_err();
+        let p = proposal::get(&fx.db(), &id).unwrap();
+        assert_eq!(p.status, ProposalStatus::Open);
+        assert_eq!(p.factory_id, None);
+    }
+
+    #[tokio::test]
+    async fn validate_factory_setup_lists_every_issue_with_core_rules() {
+        let fx = fixture().await;
+        let db = fx.db();
+        let mut cyclic = task("x");
+        cyclic.depends_on_index = vec![0];
+        let issues = validate_factory_setup_in(
+            &db,
+            &CreateFactoryInput {
+                name: " ".into(),
+                max_workers: Some(0),
+                budget_usd: Some(-1.0),
+                tasks: vec![cyclic],
+                proposal_id: Some("missing".into()),
+                ..fx.input("ignored")
+            },
+        )
+        .unwrap();
+        let fields: Vec<_> = issues.iter().map(|i| i.field.as_str()).collect();
+        assert_eq!(
+            fields,
+            ["name", "max_workers", "budget_usd", "tasks", "proposal_id"]
+        );
+        // Budget 0 passes, as create allows it.
+        let ok = validate_factory_setup_in(
+            &db,
+            &CreateFactoryInput {
+                budget_usd: Some(0.0),
+                ..fx.input("Fine")
+            },
+        )
+        .unwrap();
+        assert!(ok.is_empty(), "{ok:?}");
+        assert_eq!(
+            validate_factory_setup_in(
+                &db,
+                &CreateFactoryInput {
+                    repository_id: "nope".into(),
+                    ..fx.input("x")
+                }
+            )
+            .unwrap_err()
+            .code,
+            "not_found"
+        );
+    }
+}

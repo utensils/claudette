@@ -36,6 +36,11 @@
 //!   own branch, for a fix round or a review.
 //! - [`task_restart`]: starting a task over: its workspace detached and
 //!   kept, the task back in the backlog.
+//! - [`setup`]: the checks every way of starting a factory shares, initial
+//!   dependencies by position, and the source chat for the first brief.
+//! - [`proposal`]: factories an agent proposed (`propose_factory`) and the
+//!   owner's answer.
+//! - [`estimate`]: the setup sheet's cost and time estimate.
 //! - [`insights`]: spend per run and per hour, the Tracks timeline, and the
 //!   app dashboard's factory overview.
 
@@ -46,6 +51,7 @@ pub mod budget_hold;
 #[cfg(debug_assertions)]
 pub mod dev_seed;
 mod error;
+pub mod estimate;
 pub mod insights;
 pub mod journal;
 pub mod lead;
@@ -55,11 +61,13 @@ pub mod membership;
 pub mod orchestration;
 pub(crate) mod outcome;
 pub mod owner_review;
+pub mod proposal;
 pub mod recipe;
 pub mod review_loop;
 pub mod review_merge;
 pub mod routing;
 pub mod runs;
+pub mod setup;
 pub mod state;
 pub mod status;
 pub mod task_restart;

@@ -1325,6 +1325,12 @@ fn main() {
             commands::factory::recipes::check_factory_recipe_prompts,
             commands::factory::recipes::factory_describe_review_loop,
             commands::factory::recipes::list_factory_builtin_recipe_templates,
+            commands::factory::start::validate_factory_setup,
+            commands::factory::start::factory_setup_estimate,
+            commands::factory::proposals::get_factory_proposal,
+            commands::factory::proposals::list_factory_proposals,
+            commands::factory::proposals::dismiss_factory_proposal,
+            commands::factory::proposals::clear_factory_proposal_refusal,
             commands::scheduling::list_scheduled_calendar,
             // PTY
             pty::spawn_pty,

@@ -433,6 +433,9 @@ mod tests {
                 artifacts: None,
             },
             BridgePayload::FactoryToolList,
+            BridgePayload::ProposeFactory {
+                arguments: serde_json::json!({}),
+            },
             BridgePayload::FactoryTool {
                 name: "task_list".into(),
                 arguments: serde_json::json!({}),
@@ -452,6 +455,7 @@ mod tests {
                 | BridgePayload::RequestReview { .. }
                 | BridgePayload::PresentConclusion { .. }
                 | BridgePayload::FactoryToolList
+                | BridgePayload::ProposeFactory { .. }
                 | BridgePayload::FactoryTool { .. } => {}
             }
         }
@@ -471,7 +475,7 @@ mod tests {
         let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
         let handle = session.handle().clone();
         let payloads = non_hook_payloads();
-        assert_eq!(payloads.len(), 12);
+        assert_eq!(payloads.len(), 13);
 
         for payload in payloads {
             let kind = kind(&payload);
