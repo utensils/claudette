@@ -1,14 +1,21 @@
 //! The document store: the one place documents are written, so the MCP
 //! sink, the CLI IPC handler and the GUI all go through the same rules.
 //!
-//! Every content write runs in one `BEGIN IMMEDIATE` transaction, which takes
-//! the database write lock before reading the current version. Within it:
-//! check `base_version`, build the new HTML, stage it to a temp file, insert
-//! the version row (the `UNIQUE(document_id, number)` index backs the base
-//! check), rename the file into place, update the document and its search
-//! row, commit. A failure before the rename leaves nothing; a failure after
-//! it removes the renamed file. A crash after the rename leaves a file with
-//! no row, which is never served (see [`super::blob`]).
+//! A content write has two phases.
+//!
+//! 1. **Prepare, without the lock.** Read the immutable base version if the
+//!    write needs it (edit), build the new HTML, check limits, extract the
+//!    visible text and scan the hosts. All CPU work happens here, so a large
+//!    document never holds the app-wide write lock.
+//! 2. **Commit, under the lock.** `BEGIN IMMEDIATE` takes the database write
+//!    lock; re-check that `base_version` is still current; insert the
+//!    version row (the `UNIQUE(document_id, number)` index and an insert
+//!    trigger back the check); stage the file and rename it into place;
+//!    update the document and its search row; commit. A failure before the
+//!    rename leaves nothing; a failure after it removes the renamed file. A
+//!    crash after the rename leaves a file with no row, which is never served
+//!    (see [`super::blob`]). Staging and renaming stay under the lock because
+//!    `sweep_orphans` relies on it.
 
 use std::path::{Path, PathBuf};
 
@@ -17,8 +24,8 @@ use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
 use crate::db::Database;
 use crate::model::{
     DiffStats, Document, DocumentAuthor, DocumentEdit, DocumentMetaResult, DocumentMetaUpdate,
-    DocumentProvenance, DocumentSource, DocumentVersion, DocumentWriteResult, NewDocument,
-    WriteOrigin,
+    DocumentProvenance, DocumentSource, DocumentVersion, DocumentWarning, DocumentWriteResult,
+    NewDocument, WriteOrigin,
 };
 
 use super::blob::BlobDir;
@@ -49,13 +56,66 @@ enum Base {
     Current,
 }
 
-/// Content of a version about to be written.
-struct NewVersion<'h> {
-    html: &'h str,
+/// What a write builds its new HTML from.
+enum Content<'e> {
+    /// Edits applied to the base version's HTML.
+    Edits(&'e [DocumentEdit]),
+    /// New HTML, independent of the base.
+    Html(String),
+    /// A copy of an earlier version.
+    Restore(u32),
+}
+
+/// A version's content after the CPU work, ready to commit.
+struct Prepared {
+    html: String,
+    text: String,
+    word_count: u64,
+    hosts: Vec<String>,
+    warnings: Vec<DocumentWarning>,
+}
+
+impl Prepared {
+    /// Limits, visible text and host scan. Never called under the lock.
+    fn new(html: String, allowlist: &[String]) -> Result<Self, DocumentError> {
+        rules::check_html(&html)?;
+        let text = html::visible_text(&html);
+        let found = scan::scan(&html, allowlist);
+        prepared_hook();
+        Ok(Self {
+            word_count: text.split_whitespace().count() as u64,
+            text,
+            hosts: found.hosts,
+            warnings: found.warnings,
+            html,
+        })
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only hook run at the end of the prepare phase, so a test can
+    /// prove the write lock is not held there.
+    pub(crate) static PREPARED_HOOK: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn prepared_hook() {
+    #[cfg(test)]
+    PREPARED_HOOK.with(|h| {
+        if let Some(f) = h.borrow().as_ref() {
+            f();
+        }
+    });
+}
+
+/// Metadata of a version about to be committed. `author` holds ids only;
+/// names are snapshotted under the lock.
+struct VersionMeta {
     source: DocumentSource,
     restored_from: Option<u32>,
     change_summary: Option<String>,
-    author: DocumentProvenance,
+    author: DocumentAuthor,
 }
 
 /// Removes a renamed-in blob unless the transaction committed.
@@ -120,15 +180,20 @@ impl<'a> DocumentStore<'a> {
         self.check_enabled()?;
         let title = match new.title.as_deref().map(str::trim) {
             Some(t) if !t.is_empty() => rules::title(t)?,
-            _ => rules::title(&html::title(&new.html).unwrap_or_default()).map_err(|_| {
-                DocumentError::invalid("title", "is required (the HTML has no <title>)")
-            })?,
+            _ => match html::title(&new.html) {
+                Some(t) => rules::title(&t)?,
+                None => {
+                    return Err(DocumentError::invalid(
+                        "title",
+                        "is required (the HTML has no <title>)",
+                    ));
+                }
+            },
         };
         let description = rules::description(new.description.as_deref().unwrap_or(""))?;
         let tags = rules::tags(&new.tags)?;
         let change_summary = rules::change_summary(new.change_summary.as_deref())?;
-        rules::check_html(&new.html)?;
-        let staged_html = &new.html;
+        let prepared = Prepared::new(new.html.clone(), &settings::cdn_allowlist(self.db))?;
 
         let id = uuid::Uuid::new_v4().to_string();
         let tx = self.begin()?;
@@ -154,17 +219,18 @@ impl<'a> DocumentStore<'a> {
             ],
         )?;
         write_tags(&tx, &id, &tags)?;
-        let (version, placed) = self.insert_version(
+        let (version, placed) = self.place_version(
             &tx,
             &id,
             1,
-            &NewVersion {
-                html: staged_html,
+            &prepared,
+            VersionMeta {
                 source: origin.source.into(),
                 restored_from: None,
                 change_summary,
-                author,
+                author: origin.author.clone(),
             },
+            author,
             &at,
         )?;
         reindex(&tx, &id)?;
@@ -174,7 +240,8 @@ impl<'a> DocumentStore<'a> {
         Ok(write_result(document, version, None))
     }
 
-    /// Apply find-and-replace edits on top of `base_version` (D12).
+    /// Apply find-and-replace edits on top of `base_version` (D12). At most
+    /// [`rules::MAX_EDITS`] edits per call.
     pub fn edit(
         &self,
         id: &str,
@@ -184,16 +251,9 @@ impl<'a> DocumentStore<'a> {
         origin: &WriteOrigin,
     ) -> Result<DocumentWriteResult, DocumentError> {
         self.check_enabled()?;
-        let change_summary = rules::change_summary(change_summary)?;
-        self.write_version(id, Base::Exact(base_version), |current_html, _, _| {
-            Ok(NewVersionDraft {
-                html: rules::apply_edits(current_html, edits)?,
-                source: origin.source.into(),
-                restored_from: None,
-                change_summary,
-                author: origin.author.clone(),
-            })
-        })
+        rules::check_edit_count(edits)?;
+        let meta = agent_meta(origin, rules::change_summary(change_summary)?);
+        self.write_version(id, Base::Exact(base_version), Content::Edits(edits), meta)
     }
 
     /// Replace the whole HTML on top of `base_version`.
@@ -230,17 +290,9 @@ impl<'a> DocumentStore<'a> {
         origin: &WriteOrigin,
     ) -> Result<DocumentWriteResult, DocumentError> {
         self.check_enabled()?;
-        let change_summary = rules::change_summary(change_summary)?;
+        let meta = agent_meta(origin, rules::change_summary(change_summary)?);
         rules::check_html(html)?;
-        self.write_version(id, base, |_, _, _| {
-            Ok(NewVersionDraft {
-                html: html.to_string(),
-                source: origin.source.into(),
-                restored_from: None,
-                change_summary,
-                author: origin.author.clone(),
-            })
-        })
+        self.write_version(id, base, Content::Html(html.to_string()), meta)
     }
 
     /// Make version `number` current again by copying it into a new version
@@ -252,22 +304,18 @@ impl<'a> DocumentStore<'a> {
         number: u32,
         base_version: u32,
     ) -> Result<DocumentWriteResult, DocumentError> {
-        self.write_version(id, Base::Exact(base_version), |_, current, store| {
-            if number == current {
-                return Err(DocumentError::invalid(
-                    "number",
-                    format!("version {number} is already the current version"),
-                ));
-            }
-            let (old, sha) = load_version(store.conn(), id, number)?;
-            Ok(NewVersionDraft {
-                html: store.blobs.read(id, number, old.byte_size, &sha)?,
-                source: DocumentSource::Restore,
-                restored_from: Some(number),
-                change_summary: Some(format!("Restored version {number}")),
-                author: DocumentAuthor::user(),
-            })
-        })
+        let meta = VersionMeta {
+            source: DocumentSource::Restore,
+            restored_from: Some(number),
+            change_summary: Some(format!("Restored version {number}")),
+            author: DocumentAuthor::user(),
+        };
+        self.write_version(
+            id,
+            Base::Exact(base_version),
+            Content::Restore(number),
+            meta,
+        )
     }
 
     /// Refuse agent and CLI writes unless documents are available and
@@ -285,46 +333,64 @@ impl<'a> DocumentStore<'a> {
         Ok(())
     }
 
-    /// The shared write path for every version after the first. `build`
-    /// gets the current HTML and version number.
+    /// The shared write path for every version after the first.
     fn write_version(
         &self,
         id: &str,
         base: Base,
-        build: impl FnOnce(&str, u32, &Self) -> Result<NewVersionDraft, DocumentError>,
+        content: Content<'_>,
+        meta: VersionMeta,
     ) -> Result<DocumentWriteResult, DocumentError> {
-        let tx = self.begin()?;
-        let current = load_document(&tx, id)?;
+        // Phase 1, no lock. Versions are immutable, so reading the base and
+        // the restored version outside the transaction is safe; the base
+        // check is repeated under the lock.
+        let seen = load_document(self.conn(), id)?.current_version;
         let base_version = match base {
+            Base::Exact(n) if n != seen => return Err(self.conflict(id, n)),
             Base::Exact(n) => n,
-            Base::Current => current.current_version,
+            Base::Current => seen,
         };
-        if current.current_version != base_version {
+        let mut base_html: Option<String> = None;
+        let new_html = match content {
+            // Only an edit depends on the base's bytes, so only an edit
+            // needs its file.
+            Content::Edits(edits) => {
+                let current = self.version_html(id, base_version)?;
+                let out = rules::apply_edits(&current, edits)?;
+                base_html = Some(current);
+                out
+            }
+            Content::Html(html) => html,
+            Content::Restore(number) => {
+                if number == base_version {
+                    return Err(DocumentError::invalid(
+                        "number",
+                        format!("version {number} is already the current version"),
+                    ));
+                }
+                self.version_html(id, number)?
+            }
+        };
+        let prepared = Prepared::new(new_html, &settings::cdn_allowlist(self.db))?;
+
+        // Phase 2, under the lock.
+        let tx = self.begin()?;
+        let current = load_document(&tx, id)?.current_version;
+        let base_version = match base {
+            Base::Current => current,
+            Base::Exact(_) => base_version,
+        };
+        if current != base_version {
             drop(tx);
             return Err(self.conflict(id, base_version));
         }
-        let (cur_version, cur_sha) = load_version(&tx, id, base_version)?;
-        let current_html = self
-            .blobs
-            .read(id, base_version, cur_version.byte_size, &cur_sha)?;
-        let draft = build(&current_html, base_version, self)?;
-        let author = resolve_provenance(&tx, &draft.author)?;
+        // Under Base::Current the content never depends on the base, so a
+        // version that became current after phase 1 is fine to build on.
+        let provenance = resolve_provenance(&tx, &meta.author)?;
         let number = base_version + 1;
         let at = now();
-        let inserted = self.insert_version(
-            &tx,
-            id,
-            number,
-            &NewVersion {
-                html: &draft.html,
-                source: draft.source,
-                restored_from: draft.restored_from,
-                change_summary: draft.change_summary.clone(),
-                author,
-            },
-            &at,
-        );
-        let (version, placed) = match inserted {
+        let placed = self.place_version(&tx, id, number, &prepared, meta, provenance, &at);
+        let (version, placed) = match placed {
             Err(DocumentError::Conflict(_)) => {
                 drop(tx);
                 return Err(self.conflict(id, base_version));
@@ -339,40 +405,46 @@ impl<'a> DocumentStore<'a> {
         let document = load_document(&tx, id)?;
         tx.commit()?;
         placed.keep();
-        // Outside the write lock: Myers may take up to its deadline.
-        let stats = diff::stats(&current_html, &draft.html);
-        Ok(write_result(document, version, Some(stats)))
+
+        // After commit, outside the lock. Best effort: a missing base file
+        // costs the summary, not the write.
+        let base_html = match base_html {
+            Some(h) => Some(h),
+            None => self.version_html(id, base_version).ok(),
+        };
+        let stats = base_html.map(|b| diff::stats(&b, &prepared.html));
+        Ok(write_result(document, version, stats))
     }
 
-    /// Insert a version row, then move its HTML into place. Returns the
-    /// placed file's guard; the caller keeps it once the transaction commits.
-    fn insert_version(
+    /// Insert a version row, then stage and rename its HTML into place.
+    /// Returns the placed file's guard; the caller keeps it once the
+    /// transaction commits. Call only inside the write transaction.
+    fn place_version(
         &self,
         tx: &Transaction<'_>,
         id: &str,
         number: u32,
-        v: &NewVersion<'_>,
+        p: &Prepared,
+        meta: VersionMeta,
+        provenance: DocumentProvenance,
         at: &str,
     ) -> Result<(DocumentVersion, PlacedBlob), DocumentError> {
-        rules::check_html(v.html)?;
-        let text = html::visible_text(v.html);
-        let found = scan::scan(v.html, &settings::cdn_allowlist(self.db));
-        let staged = self.blobs.stage(id, v.html)?;
+        let staged = self.blobs.stage(id, &p.html)?;
         let version = DocumentVersion {
             id: uuid::Uuid::new_v4().to_string(),
             document_id: id.to_string(),
             number,
-            source: v.source,
-            restored_from: v.restored_from,
-            change_summary: v.change_summary.clone(),
-            author: v.author.clone(),
-            byte_size: v.html.len() as u64,
-            word_count: text.split_whitespace().count() as u64,
-            hosts: found.hosts,
-            warnings: found.warnings,
+            source: meta.source,
+            restored_from: meta.restored_from,
+            change_summary: meta.change_summary,
+            author: provenance,
+            byte_size: p.html.len() as u64,
+            word_count: p.word_count,
+            hosts: p.hosts.clone(),
+            warnings: p.warnings.clone(),
             created_at: at.to_string(),
         };
-        insert_version_row(tx, &version, &staged.sha256, &text)?;
+        insert_version_row(tx, &version, &staged.sha256, &p.text)?;
         let path = self.blobs.commit(staged, id, number)?;
         Ok((version, PlacedBlob(Some(path))))
     }
@@ -393,10 +465,15 @@ impl<'a> DocumentStore<'a> {
     ) -> Result<crate::model::DocumentConflict, DocumentError> {
         let current = load_document(self.conn(), id)?;
         let changes_since = rows::versions_after(self.conn(), id, base_version)?;
+        // Best effort: a missing file costs the summary, not the conflict.
         let diff = if base_version >= 1 && base_version < current.current_version {
-            let base = self.version_html(id, base_version)?;
-            let cur = self.version_html(id, current.current_version)?;
-            Some(diff::stats(&base, &cur))
+            match (
+                self.version_html(id, base_version),
+                self.version_html(id, current.current_version),
+            ) {
+                (Ok(base), Ok(cur)) => Some(diff::stats(&base, &cur)),
+                _ => None,
+            }
         } else {
             None
         };
@@ -477,13 +554,14 @@ impl<'a> DocumentStore<'a> {
     }
 }
 
-/// What a write's `build` step returns; provenance is resolved afterwards.
-struct NewVersionDraft {
-    html: String,
-    source: DocumentSource,
-    restored_from: Option<u32>,
-    change_summary: Option<String>,
-    author: DocumentAuthor,
+/// Metadata for an agent or CLI write; provenance is resolved under the lock.
+fn agent_meta(origin: &WriteOrigin, change_summary: Option<String>) -> VersionMeta {
+    VersionMeta {
+        source: origin.source.into(),
+        restored_from: None,
+        change_summary,
+        author: origin.author.clone(),
+    }
 }
 
 fn write_result(

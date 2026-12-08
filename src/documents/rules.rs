@@ -9,6 +9,8 @@ pub const MAX_TITLE_CHARS: usize = 200;
 pub const MAX_DESCRIPTION_CHARS: usize = 2000;
 pub const MAX_CHANGE_SUMMARY_CHARS: usize = 255;
 pub const MAX_TAG_CHARS: usize = 40;
+/// Edits accepted in one call.
+pub const MAX_EDITS: usize = 200;
 
 pub fn check_html(html: &str) -> Result<(), DocumentError> {
     if html.trim().is_empty() {
@@ -85,16 +87,31 @@ pub fn tags(tags: &[String]) -> Result<Vec<String>, DocumentError> {
     Ok(out)
 }
 
-/// Apply edits in order. Each `old_string` must occur exactly once, byte
-/// for byte, in the document as it stands after the previous edit. An
-/// empty `old_string` counts as 0 matches.
-pub fn apply_edits(html: &str, edits: &[DocumentEdit]) -> Result<String, DocumentError> {
+/// At least one edit and at most [`MAX_EDITS`].
+pub fn check_edit_count(edits: &[DocumentEdit]) -> Result<(), DocumentError> {
     if edits.is_empty() {
         return Err(DocumentError::invalid(
             "edits",
             "at least one edit is required",
         ));
     }
+    if edits.len() > MAX_EDITS {
+        return Err(DocumentError::invalid(
+            "edits",
+            format!(
+                "{} edits in one call; the limit is {MAX_EDITS}. Split them, or replace the whole HTML",
+                edits.len()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Apply edits in order. Each `old_string` must occur exactly once, byte
+/// for byte, in the document as it stands after the previous edit. An
+/// empty `old_string` counts as 0 matches.
+pub fn apply_edits(html: &str, edits: &[DocumentEdit]) -> Result<String, DocumentError> {
+    check_edit_count(edits)?;
     let mut doc = html.to_string();
     for (index, edit) in edits.iter().enumerate() {
         let matches = count_matches(&doc, &edit.old_string);
@@ -165,6 +182,16 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, DocumentError::EditFailed { index: 1, .. }));
+    }
+
+    #[test]
+    fn edit_count_is_capped() {
+        let many = vec![edit("a", "a"); MAX_EDITS + 1];
+        let err = apply_edits("a", &many).unwrap_err();
+        assert!(matches!(err, DocumentError::Invalid { field: "edits", .. }));
+        assert!(err.to_string().contains("200"));
+        assert!(check_edit_count(&many[..MAX_EDITS]).is_ok());
+        assert!(check_edit_count(&[]).is_err());
     }
 
     #[test]
