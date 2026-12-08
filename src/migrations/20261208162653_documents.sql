@@ -58,7 +58,18 @@ CREATE INDEX IF NOT EXISTS idx_document_versions_workspace
 CREATE INDEX IF NOT EXISTS idx_document_versions_repository
     ON document_versions(repository_id);
 
--- Versions are history: never rewritten, never removed.
+-- Versions are history: never rewritten, never removed. The insert guard
+-- also stops `INSERT OR REPLACE`, whose implicit delete skips delete
+-- triggers.
+CREATE TRIGGER IF NOT EXISTS document_versions_no_replace
+BEFORE INSERT ON document_versions
+WHEN EXISTS (
+    SELECT 1 FROM document_versions
+    WHERE id = NEW.id OR (document_id = NEW.document_id AND number = NEW.number)
+)
+BEGIN
+    SELECT RAISE(ABORT, 'document version already exists');
+END;
 CREATE TRIGGER IF NOT EXISTS document_versions_no_update
 BEFORE UPDATE ON document_versions
 BEGIN

@@ -641,12 +641,16 @@ pub(crate) fn insert_version_row(
     }
 }
 
+/// The unique index, or the insert guard trigger, refused a version that
+/// already exists.
 fn is_unique_violation(e: &rusqlite::Error) -> bool {
     matches!(
         e,
-        rusqlite::Error::SqliteFailure(f, _)
+        rusqlite::Error::SqliteFailure(f, msg)
             if f.code == ErrorCode::ConstraintViolation
-                && f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                && (f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                    || (f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER
+                        && msg.as_deref() == Some("document version already exists")))
     )
 }
 

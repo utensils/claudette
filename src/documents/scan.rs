@@ -278,6 +278,11 @@ pub(crate) fn resource_refs(html: &str) -> Vec<ResourceRef> {
                 push(&mut out, r.kind, &r.url);
             }
         }
+        Token::Raw { name, text } if name == "script" => {
+            for u in script_imports(text) {
+                push(&mut out, ResourceKind::Script, u);
+            }
+        }
         _ => {}
     });
     out
@@ -308,6 +313,68 @@ pub(crate) fn srcset_urls(srcset: &str) -> Vec<&str> {
             rest = rest.find(',').map_or("", |p| &rest[p + 1..]);
         }
     }
+}
+
+/// Absolute URLs an inline script imports: `import x from "…"`,
+/// `export … from "…"`, `import "…"` and `import("…")`. Bare and relative
+/// specifiers are left out (an import map may resolve them). One pass: each
+/// string literal is skipped whole, and the look-back before a quote only
+/// crosses the whitespace since the previous token.
+pub(crate) fn script_imports(js: &str) -> Vec<&str> {
+    let b = js.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let q = b[i];
+        if !matches!(q, b'"' | b'\'' | b'`') {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < b.len() && b[j] != q && !(q != b'`' && b[j] == b'\n') {
+            j += if b[j] == b'\\' { 2 } else { 1 };
+        }
+        if j < b.len() && b[j] == q {
+            let literal = &js[i + 1..j];
+            if is_absolute_url(literal) && follows_import(b, i) {
+                out.push(literal);
+            }
+            i = j + 1;
+        } else {
+            i = j;
+        }
+    }
+    out
+}
+
+fn is_absolute_url(s: &str) -> bool {
+    let lower = s.get(..8).unwrap_or(s).to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("//")
+}
+
+/// Whether the quote at `quote` follows `from`, `import` or `import(`.
+fn follows_import(b: &[u8], quote: usize) -> bool {
+    let skip_ws = |mut k: usize| {
+        while k > 0 && b[k - 1].is_ascii_whitespace() {
+            k -= 1;
+        }
+        k
+    };
+    let mut k = skip_ws(quote);
+    let mut paren = false;
+    if k > 0 && b[k - 1] == b'(' {
+        paren = true;
+        k = skip_ws(k - 1);
+    }
+    let word_ends_at = |word: &[u8]| {
+        k >= word.len()
+            && &b[k - word.len()..k] == word
+            && (k == word.len() || {
+                let c = b[k - word.len() - 1];
+                !(c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c == b'.')
+            })
+    };
+    word_ends_at(b"import") || (!paren && word_ends_at(b"from"))
 }
 
 /// URLs in CSS: `@import` is a stylesheet, `url()` inside `@font-face` a
@@ -616,6 +683,31 @@ mod tests {
             vec!["data:image/png;base64,AAAA", "a.png", "b.png", "c.png"]
         );
         assert!(srcset_urls(" , ").is_empty());
+    }
+
+    #[test]
+    fn module_imports_in_inline_scripts_are_scanned() {
+        let html = r#"<script type="module">
+            import { a } from "https://esm.example/a.js";
+            import 'https://side.example/b.js';
+            export * from 'https://re.example/d.js';
+            const m = await import ( `https://dyn.example/c.js` );
+            import ok from "https://cdn.jsdelivr.net/npm/ok/+esm";
+            import local from "./local.js";
+            import react from "react";
+            const s = "https://not-an-import.example/x";
+            obj.import("https://method.example/y");
+            // it's a comment with an apostrophe
+            </script>"#;
+        assert_eq!(
+            codes(html),
+            vec![
+                (WarningCode::BlockedScriptHost, Some("esm.example".into())),
+                (WarningCode::BlockedScriptHost, Some("side.example".into())),
+                (WarningCode::BlockedScriptHost, Some("re.example".into())),
+                (WarningCode::BlockedScriptHost, Some("dyn.example".into())),
+            ]
+        );
     }
 
     #[test]

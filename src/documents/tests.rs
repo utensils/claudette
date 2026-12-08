@@ -437,6 +437,98 @@ fn duplicate_version_number_is_rejected_by_the_index() {
 }
 
 #[test]
+fn insert_or_replace_cannot_overwrite_a_version() {
+    let db = setup_db_with_workspace();
+    let dir = tempfile::tempdir().unwrap();
+    let store = DocumentStore::new(&db, dir.path().to_path_buf());
+    let r = store.create(&new_doc("T", "<p>a</p>"), &agent()).unwrap();
+    let v = &r.version;
+    let replace = |id: &str, number: u32| {
+        db.conn().execute(
+            "INSERT OR REPLACE INTO document_versions (id, document_id, number, source,
+                 byte_size, sha256, created_at)
+             VALUES (?1, ?2, ?3, 'mcp', 1, 'x', 'now')",
+            rusqlite::params![id, v.document_id, number],
+        )
+    };
+    let same_id = replace(&v.id, 9).unwrap_err().to_string();
+    assert!(same_id.contains("already exists"), "{same_id}");
+    let same_number = replace("other-id", 1).unwrap_err().to_string();
+    assert!(same_number.contains("already exists"), "{same_number}");
+    let kept = store.list_versions(&v.document_id).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].id, v.id);
+    assert_eq!(kept[0].byte_size, v.byte_size);
+}
+
+#[test]
+fn replace_and_restore_work_when_the_current_file_is_missing() {
+    let db = setup_db_with_workspace();
+    let dir = tempfile::tempdir().unwrap();
+    let store = DocumentStore::new(&db, dir.path().to_path_buf());
+    let id = store
+        .create(&new_doc("T", "<p>a</p>"), &agent())
+        .unwrap()
+        .document
+        .id;
+    store.replace(&id, 1, "<p>b</p>", None, &agent()).unwrap();
+    std::fs::remove_file(dir.path().join(&id).join("2.html")).unwrap();
+
+    // Edit needs the base bytes, so it reports the damage.
+    let err = store
+        .edit(&id, 2, &[edit("b", "c")], None, &agent())
+        .unwrap_err();
+    assert_eq!(err.code(), "internal");
+    // Restore and replace do not, so the document is not stuck.
+    let r = store.restore(&id, 1, 2).unwrap();
+    assert_eq!(r.version.number, 3);
+    assert_eq!(r.diff_from_previous, None, "no base file, no summary");
+    let r = store.replace(&id, 3, "<p>d</p>", None, &agent()).unwrap();
+    assert_eq!(r.version.number, 4);
+    assert_eq!(store.get_version(&id, None).unwrap().html, "<p>d</p>");
+    // A conflict against the damaged version still reports what moved.
+    let err = store
+        .replace(&id, 2, "<p>e</p>", None, &agent())
+        .unwrap_err();
+    assert_eq!(err.code(), "version_conflict");
+}
+
+#[test]
+fn an_over_long_html_title_says_so() {
+    let db = setup_db_with_workspace();
+    let dir = tempfile::tempdir().unwrap();
+    let store = DocumentStore::new(&db, dir.path().to_path_buf());
+    let html = format!("<title>{}</title><p>x</p>", "t".repeat(201));
+    let err = store
+        .create(
+            &NewDocument {
+                title: None,
+                ..new_doc("", &html)
+            },
+            &agent(),
+        )
+        .unwrap_err();
+    assert!(matches!(err, DocumentError::Invalid { field: "title", .. }));
+    assert!(err.to_string().contains("limit is 200"), "{err}");
+}
+
+#[test]
+fn too_many_edits_in_one_call_are_refused() {
+    let db = setup_db_with_workspace();
+    let dir = tempfile::tempdir().unwrap();
+    let store = DocumentStore::new(&db, dir.path().to_path_buf());
+    let id = store
+        .create(&new_doc("T", "<p>a</p>"), &agent())
+        .unwrap()
+        .document
+        .id;
+    let edits = vec![edit("a", "a"); super::rules::MAX_EDITS + 1];
+    let err = store.edit(&id, 1, &edits, None, &agent()).unwrap_err();
+    assert!(matches!(err, DocumentError::Invalid { field: "edits", .. }));
+    assert_eq!(numbers(&store, &id), vec![1]);
+}
+
+#[test]
 fn a_file_without_a_row_is_never_served() {
     let db = setup_db_with_workspace();
     let dir = tempfile::tempdir().unwrap();
