@@ -448,6 +448,7 @@ mod tests {
             total_cost_usd: cost,
             duration_ms: Some(900),
             usage,
+            model_usage: None,
         })
     }
 
