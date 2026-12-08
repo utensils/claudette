@@ -185,16 +185,11 @@ fn note_fallback(
 }
 
 /// The tab name of a review session.
-pub(crate) fn review_session_name(role: &ResolvedRole, agent: &RecipeAgent) -> String {
-    let label = if !role.label.trim().is_empty() {
-        role.label.trim().to_string()
-    } else {
-        role.id.clone()
-    };
-    match agent.model.as_deref().filter(|m| !m.trim().is_empty()) {
-        Some(model) if role.agents.len() > 1 => format!("Review · {label} ({model})"),
-        _ => format!("Review · {label}"),
-    }
+pub(crate) fn review_session_name(host: &Host, role: &ResolvedRole, agent: &RecipeAgent) -> String {
+    claudette::factory::session_identity::review_session_name(
+        role,
+        &super::run_identity::agent_name(host, agent),
+    )
 }
 
 // Entry point for the MCP tools (T10), IPC/CLI (T9) and resume_factory (T6a).
@@ -671,12 +666,9 @@ async fn spawn_member(
     taken: &mut HashSet<String>,
 ) -> OrchResult<SpawnedRun> {
     let name = if run.role_kind == RoleKind::MergeReview {
-        format!(
-            "{} (merge)",
-            review_session_name(role, &RecipeAgent::default())
-        )
+        claudette::factory::session_identity::merge_session_name(role)
     } else {
-        review_session_name(role, agent)
+        review_session_name(host, role, agent)
     };
     let mut left_behind = None;
     let result = async {
@@ -703,9 +695,9 @@ async fn spawn_member(
                 // No other member may now fall back to it as well.
                 taken.insert(groups::agent_label(&fallback));
                 let retry_name = if run.role_kind == RoleKind::MergeReview {
-                    format!("{name} · {}", groups::agent_label(&fallback))
+                    format!("{name} · {}", super::run_identity::agent_name(host, &fallback))
                 } else {
-                    review_session_name(role, &fallback)
+                    review_session_name(host, role, &fallback)
                 };
                 let retry = host
                     .create_session(workspace_id, &retry_name)
