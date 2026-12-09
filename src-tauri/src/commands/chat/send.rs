@@ -3480,7 +3480,6 @@ pub async fn send_chat_message(
                     // trying --resume. Must be per-session (not
                     // workspace-scoped) because other tabs in this
                     // workspace may still be live.
-                    turn_usage::forget([&chat_session_id_for_stream]);
                     // A Stop that claimed the turn first records `stopped`
                     // itself; a newer turn's session is left alone.
                     let db = Database::open(&db_path).ok();

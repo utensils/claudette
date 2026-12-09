@@ -663,7 +663,8 @@ mod tests {
             ("chat/session.rs", include_str!("../session.rs")),
             ("chat/lifecycle.rs", include_str!("../lifecycle.rs")),
             ("chat/checkpoint.rs", include_str!("../checkpoint.rs")),
-            ("chat/send.rs", include_str!("../send.rs")),
+            // The stream task's pre-init teardown lives in session_end.rs.
+            ("chat/session_end.rs", include_str!("../session_end.rs")),
             ("workspace.rs", include_str!("../../workspace.rs")),
             ("scm.rs", include_str!("../../scm.rs")),
             ("repository.rs", include_str!("../../repository.rs")),

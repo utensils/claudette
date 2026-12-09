@@ -2108,7 +2108,7 @@ fn stop_settles_the_run_before_interrupting() {
         .find("crate::commands::factory::orchestrator::on_user_stop(&app, &chat_session_id).await;")
         .expect("stop_agent calls the factory hook");
     let interrupt = stop.find("ps.interrupt_turn()").unwrap();
-    let kill = stop.find("agent::stop_agent(pid)").unwrap();
+    let kill = stop.find("pid_to_kill.map(agent::stop_agent)").unwrap();
     assert!(hook < interrupt && hook < kill);
 }
 

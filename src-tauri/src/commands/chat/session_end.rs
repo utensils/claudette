@@ -84,6 +84,8 @@ pub(crate) fn end_session_on_pre_init_exit(
         }
         _ => return PreInitExit::Ignored,
     };
+    // The session is torn down here, so its usage launch context goes too.
+    crate::commands::chat::send::turn_usage::forget([&chat_session_id.to_string()]);
     let ended_sid = agents
         .remove(chat_session_id)
         .map(|session| session.session_id);
