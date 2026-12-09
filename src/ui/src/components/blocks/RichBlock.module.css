@@ -62,6 +62,10 @@
   color: var(--text-primary);
 }
 
+.action[data-state="error"] {
+  color: var(--status-stopped);
+}
+
 .action:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -111,4 +115,22 @@
   flex: 1;
   background: var(--data-track);
   border-radius: 2px;
+}
+
+.sourceLine {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.asOf {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.asOf::before {
+  content: "· ";
 }

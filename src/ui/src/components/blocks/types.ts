@@ -1,5 +1,17 @@
 /** Fence tags that draw as data blocks instead of code. */
-export const RICH_BLOCK_KINDS = ["metrics", "chart", "table", "status"] as const;
+export const RICH_BLOCK_KINDS = [
+  "metrics",
+  "chart",
+  "table",
+  "status",
+  "callout",
+  "choice",
+  "decision",
+  "plan",
+  "compare",
+  "annotate",
+  "code",
+] as const;
 export type RichBlockKind = (typeof RICH_BLOCK_KINDS)[number];
 
 export function isRichBlockKind(value: string): value is RichBlockKind {
@@ -16,7 +28,13 @@ export interface MetricTile {
   series?: number[];
 }
 
-export interface MetricsSpec {
+/** Where a number came from: a label, never fetched. `as_of` is when. */
+export interface SourceNote {
+  source?: string;
+  asOf?: string;
+}
+
+export interface MetricsSpec extends SourceNote {
   kind: "metrics";
   caption?: string;
   items: MetricTile[];
@@ -28,7 +46,7 @@ export interface ChartSeries {
   unit?: string;
 }
 
-export interface ChartSpec {
+export interface ChartSpec extends SourceNote {
   kind: "chart";
   type: "bar" | "line";
   /** Names the data in the header; `title` states the finding. */
@@ -65,6 +83,9 @@ export interface TableSpec {
   rows?: TableRow[];
   /** Workspace-relative CSV or JSON file holding the rows. */
   source?: string;
+  /** A citation for inline rows (`"source": { "label": ... }`); never read. */
+  sourceLabel?: string;
+  asOf?: string;
   sort?: TableSort;
   limit?: number;
 }
@@ -84,6 +105,109 @@ export interface StatusSpec {
   items: StatusItem[];
 }
 
-export type RichBlockSpec = MetricsSpec | ChartSpec | TableSpec | StatusSpec;
+export type CalloutKind = "ask" | "risk" | "note" | "caveat";
 
-export type ParseResult<T> = { ok: true; spec: T } | { ok: false; error: string };
+export interface CalloutSpec {
+  kind: "callout";
+  level: CalloutKind;
+  text: string;
+  by?: string;
+}
+
+export interface ChoiceOption {
+  id: string;
+  name: string;
+  cells: string[];
+  recommended: boolean;
+}
+
+export interface ChoiceSpec {
+  kind: "choice";
+  caption: string;
+  criteria: string[];
+  options: ChoiceOption[];
+}
+
+export interface DecisionSpec {
+  kind: "decision";
+  decided: string;
+  because: string;
+  rejected: string[];
+  revisitIf?: string;
+  supersedes?: string;
+}
+
+export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+
+export interface PlanStep {
+  name: string;
+  /** An offset from today (or this week), or a weekday name (unit day). */
+  start: number | Weekday;
+  /** Length in `unit`s. */
+  length: number;
+  visible: boolean;
+}
+
+export interface PlanSpec {
+  kind: "plan";
+  caption: string;
+  unit: "day" | "week";
+  steps: PlanStep[];
+}
+
+export interface CompareSpec {
+  kind: "compare";
+  before: string;
+  after: string;
+  /** Both paths are images, or both are text files. */
+  media: "image" | "text";
+  labels?: [string, string];
+  alt?: [string, string];
+  mode: "side" | "slider";
+}
+
+export interface AnnotatePin {
+  x: number;
+  y: number;
+  text: string;
+}
+
+export interface AnnotateSpec {
+  kind: "annotate";
+  image: string;
+  alt?: string;
+  pins: AnnotatePin[];
+}
+
+export interface CodeSpec {
+  kind: "code";
+  path: string;
+  commit?: string;
+  from: number;
+  to: number;
+  highlight?: { from: number; to: number };
+  diffFrom?: string;
+}
+
+export type RichBlockSpec =
+  | MetricsSpec
+  | ChartSpec
+  | TableSpec
+  | StatusSpec
+  | CalloutSpec
+  | ChoiceSpec
+  | DecisionSpec
+  | PlanSpec
+  | CompareSpec
+  | AnnotateSpec
+  | CodeSpec;
+
+/**
+ * `field` is the JSON path of the failing value (`join` notation, "" for the
+ * root). `notABlock` marks a `code` / `plan` fence that is not a block at all
+ * (D16): the chat shows the plain code block with no error frame.
+ */
+export type ParseResult<T> =
+  | { ok: true; spec: T }
+  | { ok: false; error: string; field?: string; notABlock?: boolean };

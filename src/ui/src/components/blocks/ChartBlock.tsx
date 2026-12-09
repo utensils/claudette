@@ -1,6 +1,7 @@
 import { useMemo, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
+import { useBlockT } from "./host";
 import { RichBlockFrame } from "./RichBlockFrame";
+import { SourceLine } from "./SourceLine";
 import { chartCsv } from "./copyText";
 import { niceScale, slotAt, visibleLabelIndices } from "./chartGeometry";
 import { formatNumber, withUnit } from "./format";
@@ -20,7 +21,7 @@ function seriesClass(type: ChartSpec["type"], i: number): string {
 }
 
 export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: ReactNode }) {
-  const { t } = useTranslation("chat");
+  const t = useBlockT();
   const { ref, width } = useElementWidth<HTMLDivElement>(560);
   const [active, setActive] = useState<number | null>(null);
   const firstUnit = spec.series[0].unit;
@@ -177,6 +178,7 @@ export function ChartBlock({ spec, fallback }: { spec: ChartSpec; fallback: Reac
       caption={spec.caption ?? spec.series.map((s) => s.name).join(" · ")}
       fallback={fallback}
       copyText={() => chartCsv(spec)}
+      footer={<SourceLine source={spec.source} asOf={spec.asOf} />}
     >
       {spec.title && <div className={styles.title}>{spec.title}</div>}
       <div ref={ref} className={styles.plot}>

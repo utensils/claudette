@@ -1,10 +1,11 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
-import { LoadingLabel } from "../ui";
+import { useBlockT } from "./host";
+import { LoadingLabelView } from "../ui/LoadingLabelView";
 import { RichBlockError, RichBlockFrame } from "./RichBlockFrame";
 import { formatNumber, formatSigned, withUnit } from "./format";
 import { cellTone, isNumericColumn, nextSort, readCell, sortRows, toCsv } from "./tableData";
-import { useSourceRows } from "../chat/richBlocks/useSourceRows";
+import { SourceLine } from "./SourceLine";
+import { useSourceRows } from "./useSourceRows";
 import type { CellValue, TableColumn, TableRow, TableSort, TableSpec } from "./types";
 import styles from "./TableBlock.module.css";
 
@@ -84,7 +85,7 @@ function Grid({ spec, rows, sort, onSort, numeric }: GridProps) {
 }
 
 export function TableBlock({ spec, fallback }: { spec: TableSpec; fallback: ReactNode }) {
-  const { t } = useTranslation("chat");
+  const t = useBlockT();
   const source = useSourceRows(spec);
   const [userSort, setUserSort] = useState<TableSort | undefined>(undefined);
   const [showAll, setShowAll] = useState(false);
@@ -110,7 +111,7 @@ export function TableBlock({ spec, fallback }: { spec: TableSpec; fallback: Reac
   if (source.status === "loading") {
     return (
       <RichBlockFrame kind="table" caption={caption} fallback={fallback}>
-        <LoadingLabel label={t("rich_block_loading_source", { path: spec.source })} />
+        <LoadingLabelView label={t("rich_block_loading_source", { path: spec.source ?? "" })} />
       </RichBlockFrame>
     );
   }
@@ -124,8 +125,7 @@ export function TableBlock({ spec, fallback }: { spec: TableSpec; fallback: Reac
   }
   if (source.status === "ready" && source.fileTruncated) notes.push(t("rich_block_source_truncated"));
 
-  const showFooter = limited || showAll || sortedCol || notes.length > 0;
-  const footer = showFooter ? (
+  const footer = (
     <>
       {(limited || showAll) && (
         <span className={styles.count}>
@@ -148,8 +148,9 @@ export function TableBlock({ spec, fallback }: { spec: TableSpec; fallback: Reac
       {sortedCol && (
         <span className={styles.sortedBy}>{t("rich_block_sorted_by", { label: sortedCol.label })}</span>
       )}
+      <SourceLine source={spec.source ?? spec.sourceLabel} asOf={spec.asOf} />
     </>
-  ) : undefined;
+  );
 
   return (
     <RichBlockFrame
