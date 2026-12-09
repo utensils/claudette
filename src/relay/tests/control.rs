@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::fake::FakePhoenix;
 use crate::db::Database;
-use crate::device_identity::MemoryStore;
+use crate::device_identity::{MemoryStore, SecretStore};
 use crate::relay::RelayClient;
 use crate::relay::channels::ChannelsConfig;
 use crate::relay::client::{RelayDeps, SETTING_ENABLED, SETTING_URL};
@@ -69,6 +69,9 @@ fn panicking_deps() -> DepsFactory {
 
 struct Device {
     _dir: tempfile::TempDir,
+    db_path: PathBuf,
+    store: Arc<MemoryStore>,
+    identity_account: String,
     control: Arc<RelayControl>,
     hooks: Arc<Hooks>,
 }
@@ -80,10 +83,12 @@ fn device(phoenix: &FakePhoenix, instance: &str, name: &str) -> Device {
     let store = Arc::new(MemoryStore::new());
     let db_path = path.clone();
     let account = format!("relay-device-identity:{instance}");
+    let identity_account = account.clone();
+    let deps_store = Arc::clone(&store);
     let deps: DepsFactory = Arc::new(move || {
         Ok(RelayDeps {
             http: Arc::new(relay.clone()),
-            store: Arc::clone(&store) as _,
+            store: Arc::clone(&deps_store) as _,
             identity_account: account.clone(),
             db_path: db_path.clone(),
             app_version: "0.31.0-test".into(),
@@ -92,9 +97,13 @@ fn device(phoenix: &FakePhoenix, instance: &str, name: &str) -> Device {
         })
     });
     let hooks = Arc::new(Hooks::default());
-    let control = RelayControl::new(path, name.into(), deps, Arc::clone(&hooks) as _).unwrap();
+    let control =
+        RelayControl::new(path.clone(), name.into(), deps, Arc::clone(&hooks) as _).unwrap();
     Device {
         _dir: dir,
+        db_path: path,
+        store,
+        identity_account,
         control,
         hooks,
     }
@@ -445,6 +454,109 @@ async fn a_revoked_push_alone_keeps_the_pin() {
         "the pin survives"
     );
     assert!(*a.hooks.stopped.lock().unwrap() >= 1, "stopped serving");
+}
+
+/// The relay's word alone never counts as a revoke: an active device's
+/// verified pin does not show it revoked.
+#[tokio::test]
+async fn only_the_verified_pin_says_revoked() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "5555555555555555").await;
+    let client = a.control.client_for_test().unwrap();
+    assert!(!crate::relay::control::revoked_in_pin(&client));
+    a.control.shutdown().await;
+}
+
+/// D63, the real relay's revoke: A removes B, and the relay refuses B's
+/// tokens and closes its socket, so B cannot read the log that shows it.
+/// B keeps its pin, Sign out fails and forgets nothing, and "Remove relay
+/// from this device" works locally: not enrolled afterwards, relay
+/// settings reset, and the next start makes a new key.
+#[tokio::test]
+async fn a_refused_device_removes_the_relay_locally() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "6666666666666666").await;
+    let b = join(&phoenix, &a, "7777777777777777", "Laptop").await;
+    let before = b.control.status();
+    let b_id = device_bytes(&before);
+    let old_key = b.store.get(&b.identity_account).unwrap().unwrap().to_vec();
+
+    a.control
+        .revoke_device(&b64(&b_id), RevokeReason::Retired)
+        .await
+        .unwrap();
+    {
+        let mut st = phoenix.relay.lock();
+        st.revoked_devices.insert(b_id);
+        let families: Vec<u64> = st
+            .access
+            .values()
+            .filter(|r| r.device == Some(b_id))
+            .map(|r| r.family)
+            .chain(
+                st.refresh
+                    .values()
+                    .filter(|r| r.device == Some(b_id))
+                    .map(|r| r.family),
+            )
+            .collect();
+        st.revoked_families.extend(families);
+        if let Some(tx) = st.sockets.get(&b_id) {
+            let _ = tx.send(tokio_tungstenite::tungstenite::Message::Close(None));
+        }
+    }
+    wait_for(&b.control, "B offline", |s| {
+        s.connection != ConnectionView::Connected
+    })
+    .await;
+
+    let err = b.control.sign_out().await.unwrap_err();
+    assert!(
+        [code::NOT_CONNECTED, code::CLOSED, "device_revoked"].contains(&err.code.as_str()),
+        "{err:?}"
+    );
+    let s = b.control.status();
+    assert_eq!(
+        s.phase,
+        RelayPhase::Enrolled,
+        "a failed sign-out forgets nothing"
+    );
+    assert!(s.account.is_some());
+
+    b.control.remove_here().await.unwrap();
+    let s = b.control.status();
+    assert!(s.account.is_none());
+    assert_ne!(s.phase, RelayPhase::Enrolled);
+    assert!(!s.enabled);
+    assert!(
+        b.store.get(&b.identity_account).unwrap().is_none(),
+        "the old key is deleted"
+    );
+    let db = Database::open(&b.db_path).unwrap();
+    assert_eq!(db.get_app_setting(SETTING_URL).unwrap(), None);
+    assert_eq!(db.get_app_setting(SETTING_ENABLED).unwrap(), None);
+    assert!(
+        db.relay_pin_accounts(phoenix.relay.origin.as_str())
+            .unwrap()
+            .is_empty(),
+        "the own pin is gone"
+    );
+
+    // Enabling the relay again starts a client with a new key.
+    b.control
+        .set_url(phoenix.relay.origin.as_str())
+        .await
+        .unwrap();
+    b.control.set_enabled(true).await.unwrap();
+    let s = wait_for(&b.control, "B restarted", |s| s.device_id.is_some()).await;
+    assert_eq!(s.phase, RelayPhase::SignedOut);
+    assert_ne!(s.device_id, before.device_id, "a new key");
+    assert_ne!(
+        b.store.get(&b.identity_account).unwrap().unwrap().to_vec(),
+        old_key
+    );
+    a.control.shutdown().await;
+    b.control.shutdown().await;
 }
 
 /// Revoking a device in the log, then the relay's push, makes the revoked

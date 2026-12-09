@@ -129,6 +129,7 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_deny_request",
     "relay_revoke_device",
     "relay_sign_out",
+    "relay_remove_here",
     "relay_connect_device",
 ];
 

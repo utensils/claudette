@@ -1420,6 +1420,7 @@ fn main() {
             commands::relay::relay_deny_request,
             commands::relay::relay_revoke_device,
             commands::relay::relay_sign_out,
+            commands::relay::relay_remove_here,
             commands::relay::relay_connect_device,
             // Usage
             commands::usage::get_claude_code_usage,

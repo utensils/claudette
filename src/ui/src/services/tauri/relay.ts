@@ -87,6 +87,11 @@ export function relaySignOut(): Promise<void> {
   return invoke("relay_sign_out");
 }
 
+/** "Remove relay from this device": local only, works offline. */
+export function relayRemoveHere(): Promise<void> {
+  return invoke("relay_remove_here");
+}
+
 /** Open a relayed session to one of the account's devices. */
 export function relayConnectDevice(deviceId: string): Promise<RelayConnectResult> {
   return invoke("relay_connect_device", { deviceId });

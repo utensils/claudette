@@ -10,15 +10,18 @@ export function ConfirmButton({
   onConfirm,
   disabled,
   variant = "ghost",
+  askFirst = false,
 }: {
   label: string;
   question: string;
   onConfirm: () => void;
   disabled?: boolean;
   variant?: ButtonVariant;
+  /** Open with the question already showing (remount to reopen). */
+  askFirst?: boolean;
 }) {
   const { t } = useTranslation("settings");
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(askFirst);
   if (!asking) {
     return (
       <Button size="sm" variant={variant} disabled={disabled} onClick={() => setAsking(true)}>

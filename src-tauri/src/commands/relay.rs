@@ -143,6 +143,12 @@ pub async fn relay_sign_out(app: AppHandle) -> R<()> {
     control(&app)?.sign_out().await
 }
 
+/// "Remove relay from this device": local only, no relay round trip.
+#[tauri::command]
+pub async fn relay_remove_here(app: AppHandle) -> R<()> {
+    control(&app)?.remove_here().await
+}
+
 #[derive(Serialize)]
 pub struct RelayConnectResult {
     pub connection: RemoteConnectionInfo,
@@ -207,6 +213,7 @@ mod tests {
             relay_deny_request,
             relay_revoke_device,
             relay_sign_out,
+            relay_remove_here,
             relay_connect_device,
         );
         let names = [
@@ -227,9 +234,10 @@ mod tests {
             "relay_deny_request",
             "relay_revoke_device",
             "relay_sign_out",
+            "relay_remove_here",
             "relay_connect_device",
         ];
-        assert_eq!(names.len(), 18);
+        assert_eq!(names.len(), 19);
         for name in names {
             assert!(
                 LOCAL_ONLY_METHODS.contains(&name),

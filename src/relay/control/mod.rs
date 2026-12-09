@@ -37,6 +37,7 @@ use super::device_log::{DeviceKind, Pin, RevokeReason};
 use super::encoding::{RelayOrigin, b64_decode_fixed};
 use super::enrol::{EnrolQr, UserConfirmed};
 use super::signaling::RelayEvent;
+use super::tokens::token_account;
 use super::{
     ApprovedEnrolment, EnrolmentStatus, EnrolmentWaiter, OwnDevice, RelayClient, RelayDeps,
     RelayError, RelaySettings, SETTING_DIRECT, SETTING_ENABLED, SETTING_URL, TicketInput,
@@ -128,6 +129,15 @@ pub struct RelayControl {
     lifecycle: tokio::sync::Mutex<()>,
 }
 
+/// Whether this device's verified own pin shows it revoked. The relay's
+/// word (a push, a refused token, a close code) is never enough.
+pub(crate) fn revoked_in_pin(client: &RelayClient) -> bool {
+    let Ok(me) = b64_decode_fixed::<32>("device_id", &client.device_id()) else {
+        return false;
+    };
+    matches!(client.own_pin(), Ok(Some(pin)) if pin.log().state().active_device(&me).is_none())
+}
+
 fn is_true(v: Option<String>, default: bool) -> bool {
     match v {
         Some(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1"),
@@ -199,6 +209,12 @@ impl RelayControl {
         self.lock().error = Some(e.clone());
         self.publish();
         e
+    }
+
+    /// The running client, for tests.
+    #[cfg(test)]
+    pub(crate) fn client_for_test(&self) -> Option<Arc<RelayClient>> {
+        self.lock().client.clone()
     }
 
     fn client(&self) -> Result<Arc<RelayClient>, RelayUiError> {
@@ -836,9 +852,81 @@ impl RelayControl {
     }
 
     /// Sign out: revoke this device in the account's log, then forget the
-    /// account here. The device must enrol again to come back.
+    /// account here and replace this device's key, so it can enrol again
+    /// (§6.3 rule 7 never re-adds a revoked key). If the relay refuses this
+    /// device (`not_connected`, `closed` or `device_revoked`), nothing is forgotten
+    /// and the error is returned: the UI then offers [`Self::remove_here`].
     pub async fn sign_out(self: &Arc<Self>) -> Result<(), RelayUiError> {
         self.leave_account(RevokeReason::Retired).await
+    }
+
+    /// "Remove relay from this device" (D63): user-initiated and local,
+    /// with no relay round trip, so it works offline or after the relay
+    /// refused this device. Stops the host and client, deletes this
+    /// device's key and its tokens for the relay, drops the own pin and
+    /// resets the relay settings. The next enrolment makes a new key under
+    /// the same keychain account. The device stays listed in the account
+    /// until another device removes it. Nothing relay-triggered calls this.
+    pub async fn remove_here(self: &Arc<Self>) -> Result<(), RelayUiError> {
+        self.wipe_here(true).await
+    }
+
+    /// Stop everything, then delete the key, the tokens and the own pin
+    /// for the current relay; with `reset_settings`, also the relay
+    /// settings. The keychain goes first: if it fails, nothing else is
+    /// deleted, so a retry finds the same state (keeping the old key would
+    /// leave a device that can never enrol again).
+    async fn wipe_here(self: &Arc<Self>, reset_settings: bool) -> Result<(), RelayUiError> {
+        let restart = {
+            let _guard = self.lifecycle.lock().await;
+            self.teardown().await;
+            let origin = RelayOrigin::parse(&self.lock().url).ok();
+            if let Some(origin) = &origin {
+                let deps = (self.deps)().map_err(|e| self.fail(e))?;
+                let store = Arc::clone(&deps.store);
+                let identity = deps.identity_account.clone();
+                let tokens = token_account(&identity, origin);
+                tokio::task::spawn_blocking(move || {
+                    store.delete(&tokens)?;
+                    // Deleting an identity item is otherwise never done:
+                    // the client using it was just stopped, and the next
+                    // start creates a new key.
+                    store.delete(&identity)
+                })
+                .await
+                .map_err(|e| self.fail(RelayUiError::new(code::KEYCHAIN, e.to_string())))?
+                .map_err(|e| self.fail(RelayError::from(e)))?;
+                let db = open_db(&self.db_path)?;
+                for account in db.relay_pin_accounts(origin.as_str()).map_err(db_error)? {
+                    let own = db
+                        .relay_pin_load(origin.as_str(), &account)
+                        .map_err(db_error)?
+                        .is_some_and(|row| row.is_own);
+                    if own {
+                        db.relay_pin_delete(origin.as_str(), &account)
+                            .map_err(db_error)?;
+                    }
+                }
+            }
+            if reset_settings {
+                let db = open_db(&self.db_path)?;
+                for key in [SETTING_URL, SETTING_ENABLED, SETTING_DIRECT] {
+                    db.delete_app_setting(key).map_err(db_error)?;
+                }
+                let mut st = self.lock();
+                st.enabled = false;
+                st.url.clear();
+                st.direct = direct_connections_enabled(&db);
+            }
+            let mut st = self.lock();
+            st.error = None;
+            !reset_settings && st.enabled && !st.url.is_empty()
+        };
+        self.publish();
+        if restart {
+            self.start().await?;
+        }
+        Ok(())
     }
 
     async fn leave_account(self: &Arc<Self>, reason: RevokeReason) -> Result<(), RelayUiError> {
@@ -848,11 +936,15 @@ impl RelayControl {
             let me = b64_decode_fixed::<32>("device_id", &client.device_id())
                 .map_err(|e| self.fail(RelayError::from(e)))?;
             // The client re-checks the log after appending; once this
-            // device is revoked that check says so, which is the goal.
+            // device is revoked that check says so, which is the goal. A
+            // `device_revoked` the verified pin does not show (the relay
+            // refusing this device's tokens) is an error, not success.
             match client.revoke_device(me, reason).await {
-                Ok(_) | Err(RelayError::DeviceRevoked) => {}
+                Ok(_) => {}
+                Err(RelayError::DeviceRevoked) if revoked_in_pin(&client) => {}
                 Err(e) => return Err(self.fail(e)),
             }
+            return self.wipe_here(false).await;
         }
         self.forget_here(&client, account).await;
         Ok(())
@@ -883,10 +975,12 @@ impl RelayControl {
     /// the error shown and keeps its pin.
     async fn on_revoked_push(&self, client: &RelayClient) {
         let account = client.own_account();
+        // `DeviceRevoked` also comes from the relay refusing tokens, so
+        // only the verified pin counts.
         let confirmed = matches!(
             client.refresh_own_log().await,
             Err(RelayError::DeviceRevoked)
-        );
+        ) && revoked_in_pin(client);
         self.lock().error = Some(RelayError::DeviceRevoked.into());
         if confirmed {
             self.forget_here(client, account).await;

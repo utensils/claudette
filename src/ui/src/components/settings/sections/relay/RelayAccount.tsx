@@ -1,12 +1,15 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../../ui";
 import { SettingGroup, SettingRow } from "../../SettingRow";
 import {
   relayApproveRequest,
   relayDenyRequest,
+  relayRemoveHere,
   relayRevokeDevice,
   relaySignOut,
 } from "../../../../services/tauri";
+import { toRelayUiError } from "../../../relay/relayModel";
 import type { RelayOwnDevice, RelayStatus } from "../../../../types/relay";
 import { ConfirmButton } from "./ConfirmButton";
 import { Fingerprint } from "./Fingerprint";
@@ -14,6 +17,10 @@ import { RelayAddDevice } from "./RelayAddDevice";
 import styles from "./RelaySettings.module.css";
 
 type Run = (name: string, action: () => Promise<unknown>) => Promise<boolean>;
+
+/** Sign-out errors that mean the relay will not take this device: offer
+ * removing the relay locally instead (D63). */
+const REFUSED = new Set(["not_connected", "closed", "device_revoked"]);
 
 const KIND_KEYS = {
   desktop: "relay_device_kind_desktop",
@@ -25,6 +32,18 @@ const KIND_KEYS = {
 export function RelayAccount({ status, run, busy }: { status: RelayStatus; run: Run; busy: string | null }) {
   const { t } = useTranslation("settings");
   const account = status.account;
+  // Bumped when Sign out is refused, to reopen the local removal's confirm.
+  const [offerRemove, setOfferRemove] = useState(0);
+
+  const signOut = () =>
+    void run("sign-out", async () => {
+      try {
+        await relaySignOut();
+      } catch (e) {
+        if (REFUSED.has(toRelayUiError(e).code)) setOfferRemove((n) => n + 1);
+        throw e;
+      }
+    });
 
   const revoke = (device: RelayOwnDevice) =>
     void run(`revoke:${device.device_id}`, () => relayRevokeDevice(device.device_id, "retired"));
@@ -98,8 +117,24 @@ export function RelayAccount({ status, run, busy }: { status: RelayStatus; run: 
               label={t("relay_sign_out")}
               question={t("relay_sign_out_confirm")}
               disabled={busy !== null}
-              onConfirm={() => void run("sign-out", relaySignOut)}
+              onConfirm={signOut}
             />
+          </SettingRow>
+          <SettingRow
+            label={t("relay_remove_here")}
+            description={offerRemove > 0 ? t("relay_remove_here_offer") : t("relay_remove_here_desc")}
+          >
+            <span data-testid="relay-remove-here">
+              <ConfirmButton
+                key={offerRemove}
+                variant="destructive"
+                label={t("relay_remove_here")}
+                question={t("relay_remove_here_confirm")}
+                askFirst={offerRemove > 0}
+                disabled={busy !== null}
+                onConfirm={() => void run("remove-here", relayRemoveHere)}
+              />
+            </span>
           </SettingRow>
         </SettingGroup>
       )}

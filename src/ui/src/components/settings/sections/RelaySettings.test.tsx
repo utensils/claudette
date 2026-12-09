@@ -23,7 +23,8 @@ const services = vi.hoisted(() => ({
   relayApproveRequest: vi.fn(() => Promise.resolve()),
   relayDenyRequest: vi.fn(() => Promise.resolve()),
   relayRevokeDevice: vi.fn(() => Promise.resolve()),
-  relaySignOut: vi.fn(() => Promise.resolve()),
+  relaySignOut: vi.fn((): Promise<void> => Promise.resolve()),
+  relayRemoveHere: vi.fn(() => Promise.resolve()),
   openUrl: vi.fn(() => Promise.resolve()),
 }));
 vi.mock("../../../services/tauri", () => services);
@@ -177,6 +178,54 @@ describe("RelaySettings", () => {
     const confirm = [...c.querySelectorAll("button")].filter((b) => b.textContent === "relay_device_revoke");
     await actUi(() => confirm[confirm.length - 1].click());
     expect(services.relayRevokeDevice).toHaveBeenCalledWith("laptop", "retired");
+  });
+
+  const enrolled = () =>
+    makeStatus({
+      relay,
+      connection: "offline",
+      account: { account_id: "acc", display_name: "Sean", fingerprint: "55555 44444 33333 22222 11111 00000" },
+      devices: [makeDevice({ device_id: "self", name: "This Mac", is_self: true })],
+    });
+
+  /** Click `label` inside `root`, then its confirm (the last button with that label). */
+  async function confirmIn(root: HTMLElement, label: string) {
+    await actUi(() => button(root, label).click());
+    const all = [...root.querySelectorAll("button")].filter((b) => b.textContent === label);
+    await actUi(() => all[all.length - 1].click());
+  }
+
+  it("removes the relay from this device locally after confirming, even offline", async () => {
+    const c = await render(enrolled());
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    await actUi(() => button(row, "relay_remove_here").click());
+    expect(services.relayRemoveHere).not.toHaveBeenCalled();
+    expect(row.textContent).toContain("relay_remove_here_confirm");
+    await confirmIn(row, "relay_remove_here");
+    expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the local removal, with its confirm, when the relay refuses Sign out", async () => {
+    services.relaySignOut.mockRejectedValueOnce({ code: "not_connected", message: "not connected" });
+    const c = await render(enrolled());
+    await confirmIn(c, "relay_sign_out");
+    expect(services.relaySignOut).toHaveBeenCalledTimes(1);
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    expect(c.textContent).toContain("relay_remove_here_offer");
+    expect(row.textContent).toContain("relay_remove_here_confirm");
+    expect(services.relayRemoveHere).not.toHaveBeenCalled();
+    const all = [...row.querySelectorAll("button")].filter((b) => b.textContent === "relay_remove_here");
+    await actUi(() => all[all.length - 1].click());
+    expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not offer the local removal when Sign out fails for another reason", async () => {
+    services.relaySignOut.mockRejectedValueOnce({ code: "timeout", message: "timed out" });
+    const c = await render(enrolled());
+    await confirmIn(c, "relay_sign_out");
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    expect(c.textContent).not.toContain("relay_remove_here_offer");
+    expect(row.textContent).not.toContain("relay_remove_here_confirm");
   });
 
   it("shows a live ticket's code and QR, with no way to copy its secret link", async () => {

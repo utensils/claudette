@@ -49,10 +49,12 @@ pub trait SecretStore: Send + Sync {
     /// keychain and memory stores delete for real.
     ///
     /// Never call this on a device identity item that is still in use.
-    /// The one exception is retiring an install for good: the mobile app's
-    /// "Remove relay from this phone" (#1122) deletes the identity item of
-    /// an install whose id it rotates at the same time, so nothing reads
-    /// that item again and the next identity lives under a new account.
+    /// The exceptions retire a key for good: the mobile app's "Remove
+    /// relay from this phone" (#1122) deletes the identity item of an
+    /// install whose id it rotates, and the desktop's "Remove relay from
+    /// this device" and Sign out (D63) delete it after stopping the only
+    /// client that holds it, so the next start creates a new key under the
+    /// same account.
     fn delete(&self, account: &str) -> Result<(), IdentityError> {
         self.set(account, &[])
     }

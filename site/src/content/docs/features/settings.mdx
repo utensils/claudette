@@ -323,7 +323,8 @@ See [CLI Client](/claudette/features/cli-client/) for what the `claudette` comma
 | Direct connections | Lets a relayed session move to a direct connection when both machines can reach each other. Works on relays and app versions that support it. Connections this device opens follow the setting at once; whether this machine accepts direct connections takes effect the next time the relay connects. | On |
 | Status | The relay's version, protocol, offered features (invite codes, single sign-on, relayed sessions, direct connections, teams) and this device's connection. | — |
 | Sign in | Invite code (with your name) or single sign-on in the browser, shown only when the relay offers them; or **Add to an existing account** with a code from another of your devices. Shows this device's fingerprint. | — |
-| Account | Account name and fingerprint, this device's fingerprint, and **Sign out**, which removes this device from the account. | — |
+| Account | Account name and fingerprint, this device's fingerprint, and **Sign out**, which removes this device from the account and replaces its relay key. | — |
+| Remove relay from this device | Works offline, after a confirmation: deletes this device's relay key, tokens and account data, and resets the relay settings. Offered automatically when the relay refuses **Sign out**. The device stays in your account until another device removes it. | — |
 | Devices asking to join | Each request shows the new device's fingerprint to compare before **Fingerprints match, approve** or **Deny**. | — |
 | Your devices | Every device in the account with presence and fingerprint. **Remove** revokes a device at once. | — |
 | Add a device | **Show a code** shows a one-time code and its link as a QR code (10 minutes), hidden once it expires; **Code for a headless server** lasts 60 minutes. **Withdraw** cancels it. | — |
