@@ -35,7 +35,9 @@ make ios-sim-run     # boots a simulator, installs and launches the app
 ```
 
 - `make ios-init` regenerates `gen/apple` from scratch; run it after changing `tauri.conf.json`, `Info.ios.plist` or the Tauri CLI version. Running it twice gives an identical project.
-- `make ios-sim-run IOS_SIM_DEVICE="iPhone SE (3rd generation)"` picks another simulator (the newest runtime with that name). If the device was not already booted, it prints the `xcrun simctl shutdown` command to stop it.
+- `make ios-sim-run` uses the first iPhone on the newest installed iOS runtime; `make ios-sim-run IOS_SIM_DEVICE="iPhone SE (3rd generation)"` picks another (the newest runtime with that name). If the device was not already booted, it prints the `xcrun simctl shutdown` command to stop it.
+- The build artifact is `gen/apple/build/arm64-sim/Claudette.app`, ad-hoc signed with no team.
+- `package.json` here exists only so the CLI runs as `bun run tauri`: `tauri ios init` writes the command that started it into the Xcode build phase, and a bare npm `tauri` is recorded as a relative `node` path that Xcode cannot resolve.
 - Builds are Apple Silicon simulator builds (`tauri ios build --debug --target aarch64-sim`).
 
 What a fresh Mac needs, besides Xcode:
@@ -79,6 +81,7 @@ The desktop fallback boots the same webview in a 390×844 window so you can iter
 | `src/storage.rs` | Persistence for paired-server records (`SavedConnection`) in the app data dir. |
 | `src/relay.rs`, `src/relay_commands.rs` | Relay guest (#1122): enrolment, sign-in, the account's machines and relayed sessions, all through `claudette::relay`. Injects the iOS Keychain (Protected Data store) as the secret store; Android reports the relay as unavailable. Keeps pins and the relay address in `relay/relay.sqlite` in the app data dir; the `relay/` directory is excluded from backups. |
 | `src/commands.rs` | Tauri-invokable commands — `version`, `pair_with_connection_string`, `list_saved_connections`, `connect_saved`, `send_rpc`, `forget_connection`, plus the per-connection event forwarder. |
+| `package.json` | Only a `tauri` script, so the iOS build phase can call the CLI as `bun tauri` (see "Build for the iOS simulator"). No dependencies. |
 | `tauri.conf.json` | Tauri config — bundle identifier `dev.claudette.mobile`, iOS minimum version 16.0. Frontend dist is `../src/ui-mobile/dist`, dev server on port 14254. |
 | `capabilities/default.json` | Core webview permission manifest — grants `core:default`. |
 | `capabilities/mobile.json` | Mobile-only (iOS / Android) permissions — grants `barcode-scanner:default` for QR pairing. Split out so the desktop-fallback build still compiles without the mobile-only plugin. |

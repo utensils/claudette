@@ -186,5 +186,5 @@ ios-init: ## Regenerate src-mobile/gen/apple (the Xcode project) from tracked co
 ios-sim-build: ## Debug build of the iOS app for the simulator (runs ios-init if needed)
 	$(RUN) scripts/ios-sim.sh build
 
-ios-sim-run: ## Install and launch the last simulator build (IOS_SIM_DEVICE="iPhone 16")
+ios-sim-run: ## Install and launch the last simulator build (IOS_SIM_DEVICE="<simulator name>")
 	$(RUN) scripts/ios-sim.sh run
