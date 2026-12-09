@@ -52,7 +52,8 @@ pub(super) fn take_stop_snapshot(session: &mut AgentSessionState) -> StopSnapsho
 /// Halt the running turn, then close its session row (`end`). Interrupts
 /// through the harness protocol when it can, and falls back to killing the
 /// process. `end` runs only once the turn is halted: if the kill fails too,
-/// its error is returned and the row stays open. Returns whether the process
+/// or the interrupt fails with no process to kill, that error is returned and
+/// the row stays open. Returns whether the process
 /// was killed.
 async fn halt_turn_then_end<I, K>(
     interrupt: Option<I>,
@@ -71,10 +72,11 @@ where
                 error = %err,
                 "agent protocol interrupt failed; falling back to process kill"
             );
-            if let Some(kill) = kill {
-                kill.await?;
-                killed = true;
-            }
+            let Some(kill) = kill else {
+                return Err(err);
+            };
+            kill.await?;
+            killed = true;
         }
     } else if let Some(kill) = kill {
         kill.await?;
@@ -768,6 +770,16 @@ mod tests {
         let (result, ended) = halt(None, fail("kill")).await;
         assert_eq!(result, Err("kill failed".to_string()));
         assert!(!ended);
+    }
+
+    #[tokio::test]
+    async fn stop_leaves_row_open_when_interrupt_fails_without_kill() {
+        let (result, ended) = halt(fail("interrupt"), None).await;
+        assert_eq!(result, Err("interrupt failed".to_string()));
+        assert!(
+            !ended,
+            "an interrupt failure with nothing to kill keeps the row open"
+        );
     }
 
     #[tokio::test]

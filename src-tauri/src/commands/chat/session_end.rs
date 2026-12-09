@@ -5,6 +5,8 @@
 //! (`lifecycle::take_stop_snapshot`), so both decisions check that the turn
 //! still runs on their process before they touch the row.
 
+use std::collections::HashMap;
+
 use claudette::db::Database;
 use claudette::model::EndReason;
 
@@ -37,6 +39,39 @@ pub(crate) fn end_session_on_limit_result(
     }
     db.end_agent_session(&session.session_id, reason).ok()?;
     Some(reason)
+}
+
+/// Handle the exit of process `pid` before its turn reported `system init`.
+/// Only while the turn still runs on `pid` is this a failed start: the chat's
+/// agent state is dropped so the next attempt starts fresh instead of
+/// `--resume`-ing an id the CLI never created, and the row is closed as
+/// `error`. A Stop that claimed the turn first (cleared `active_pid` under the
+/// same lock) owns both the row, which it closes as `stopped` once the turn
+/// halts, and the session's resume state; a newer turn that replaced
+/// `active_pid` owns the session outright. Either way nothing is touched.
+/// Returns whether this exit owned the turn.
+pub(crate) fn end_session_on_pre_init_exit(
+    agents: &mut HashMap<String, AgentSessionState>,
+    chat_session_id: &str,
+    pid: u32,
+    db: Option<&Database>,
+) -> bool {
+    if agents
+        .get(chat_session_id)
+        .is_none_or(|session| session.active_pid != Some(pid))
+    {
+        return false;
+    }
+    let ended_sid = agents
+        .remove(chat_session_id)
+        .map(|session| session.session_id);
+    if let Some(db) = db {
+        let _ = db.clear_chat_session_state(chat_session_id);
+        if let Some(sid) = ended_sid.as_deref().filter(|s| !s.is_empty()) {
+            let _ = db.end_agent_session(sid, EndReason::Error);
+        }
+    }
+    true
 }
 
 /// Rows a `system init` touches.
@@ -300,6 +335,106 @@ mod tests {
         reconcile_init_session(&mut session, PID, "sid-1", ids(), Some(&db));
 
         assert_eq!(row(&db, "sid-1"), (None, 0, None));
+    }
+
+    // --- Round 3: a process that exits before `system init` ---
+
+    /// The chat row with resume state saved, and `agents` holding `session`.
+    fn chat_with(
+        db: &Database,
+        session: AgentSessionState,
+    ) -> (String, HashMap<String, AgentSessionState>) {
+        let chat = db.create_chat_session("w1").unwrap();
+        db.save_chat_session_state(&chat.id, &session.session_id, session.turn_count)
+            .unwrap();
+        let agents = HashMap::from([(chat.id.clone(), session)]);
+        (chat.id, agents)
+    }
+
+    fn resume_state(db: &Database, chat_id: &str) -> (Option<String>, u32) {
+        let chat = db.get_chat_session(chat_id).unwrap().unwrap();
+        (chat.session_id, chat.turn_count)
+    }
+
+    #[test]
+    fn pre_init_exit_of_running_turn_records_error_and_starts_fresh() {
+        let db = seeded_db();
+        let (chat_id, mut agents) = chat_with(&db, live_session(&db, true));
+
+        assert!(end_session_on_pre_init_exit(
+            &mut agents,
+            &chat_id,
+            PID,
+            Some(&db)
+        ));
+
+        assert_eq!(row(&db, "sid-1").2.as_deref(), Some("error"));
+        assert!(!agents.contains_key(&chat_id), "next attempt starts fresh");
+        assert_eq!(resume_state(&db, &chat_id), (None, 0));
+    }
+
+    #[test]
+    fn pre_init_exit_after_stop_records_stopped_not_error() {
+        let db = seeded_db();
+        let (chat_id, mut agents) = chat_with(&db, live_session(&db, true));
+        // Stop claims the turn under the lock, then kills the process...
+        let (_, _, pid, ended_sid) =
+            crate::commands::chat::lifecycle::take_stop_snapshot(agents.get_mut(&chat_id).unwrap());
+        assert_eq!(pid, Some(PID));
+        // ...whose exit reaches the stream before Stop's halt completes.
+        assert!(!end_session_on_pre_init_exit(
+            &mut agents,
+            &chat_id,
+            PID,
+            Some(&db)
+        ));
+        assert_eq!(row(&db, "sid-1"), (None, 0, None), "Stop owns the end");
+        db.end_agent_session(ended_sid.as_deref().unwrap(), EndReason::Stopped)
+            .unwrap();
+
+        assert_eq!(row(&db, "sid-1").2.as_deref(), Some("stopped"));
+        // Stop's own cleanup still finds the session, with its resume state.
+        let session = agents.get(&chat_id).expect("Stop keeps the session");
+        assert_eq!(
+            (session.session_id.as_str(), session.turn_count),
+            ("sid-1", 1)
+        );
+        assert_eq!(resume_state(&db, &chat_id), (Some("sid-1".into()), 1));
+    }
+
+    #[test]
+    fn pre_init_exit_of_superseded_process_changes_nothing() {
+        let db = seeded_db();
+        let mut newer = live_session(&db, true);
+        newer.active_pid = Some(PID + 1);
+        let (chat_id, mut agents) = chat_with(&db, newer);
+
+        assert!(!end_session_on_pre_init_exit(
+            &mut agents,
+            &chat_id,
+            PID,
+            Some(&db)
+        ));
+
+        assert_eq!(row(&db, "sid-1"), (None, 0, None));
+        assert_eq!(agents[&chat_id].active_pid, Some(PID + 1));
+        assert_eq!(resume_state(&db, &chat_id), (Some("sid-1".into()), 1));
+    }
+
+    #[test]
+    fn pre_init_exit_without_a_session_changes_nothing() {
+        let db = seeded_db();
+        let chat = db.create_chat_session("w1").unwrap();
+        db.save_chat_session_state(&chat.id, "sid-x", 2).unwrap();
+        let mut agents = HashMap::new();
+
+        assert!(!end_session_on_pre_init_exit(
+            &mut agents,
+            &chat.id,
+            PID,
+            Some(&db)
+        ));
+        assert_eq!(resume_state(&db, &chat.id), (Some("sid-x".into()), 2));
     }
 
     #[test]

@@ -3354,13 +3354,15 @@ pub async fn send_chat_message(
                     // trying --resume. Must be per-session (not
                     // workspace-scoped) because other tabs in this
                     // workspace may still be live.
-                    agents.remove(&chat_session_id_for_stream);
-                    if let Ok(db) = Database::open(&db_path) {
-                        let _ = db.clear_chat_session_state(&chat_session_id_for_stream);
-                        if let Some(ref sid) = ended_session_id {
-                            let _ = db.end_agent_session(sid, claudette::model::EndReason::Error);
-                        }
-                    }
+                    // Only while this turn still owns the session: a Stop
+                    // that claimed it first records `stopped`.
+                    let db = Database::open(&db_path).ok();
+                    super::session_end::end_session_on_pre_init_exit(
+                        &mut agents,
+                        &chat_session_id_for_stream,
+                        spawned_pid,
+                        db.as_ref(),
+                    );
                 } else if let Some(session) = agents.get_mut(&chat_session_id_for_stream)
                     && session.active_pid == Some(spawned_pid)
                 {
