@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use claudette::model::capabilities::{self, HostKind, MOBILE_METHODS};
+use claudette::model::capabilities::{self, HostKind};
 use claudette::plugin_runtime::PluginRegistry;
 use claudette::transport::Transport;
 use claudette::transport::ws::WebSocketTransport;
@@ -106,7 +106,10 @@ async fn an_authenticated_client_gets_the_documented_shape() {
     let mut sorted = methods.clone();
     sorted.sort();
     assert_eq!(methods, sorted, "methods are not sorted");
-    for m in MOBILE_METHODS.iter().chain(&["load_initial_data"]) {
+    for m in capabilities::mobile_methods(HostKind::Server)
+        .iter()
+        .chain(&["load_initial_data"])
+    {
         assert!(methods.contains(m), "{m} missing from {methods:?}");
     }
     // What a phone derives from it.

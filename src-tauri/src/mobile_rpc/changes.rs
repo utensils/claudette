@@ -1,0 +1,18 @@
+//! Changes (A2) on the desktop host: arms for the methods this area declares
+//! (`claudette::model::capabilities::changes`) with the desktop among their
+//! hosts. Only this area's work edits this file.
+
+#![cfg_attr(not(feature = "server"), allow(dead_code))]
+
+use serde_json::Value;
+use tauri::AppHandle;
+
+/// Serve `method` if this area owns it on this host; `None` otherwise.
+/// Add arms as `match method { "name" => Some(..), _ => None }`.
+pub(super) async fn dispatch(
+    _app: &AppHandle,
+    _method: &str,
+    _params: &Value,
+) -> Option<Result<Value, String>> {
+    None
+}

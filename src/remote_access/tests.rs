@@ -108,10 +108,10 @@ fn operator_is_refused_settings() {
 
 #[test]
 fn owner_may_call_every_listed_method() {
-    for (method, _) in methods::REMOTE_METHODS {
+    for (method, _) in methods::all_remote_methods() {
         let call = authorize(&caller(Role::Owner), method, json!({"key": "theme"}))
             .unwrap_or_else(|e| panic!("owner refused {method}: {e}"));
-        assert_eq!(call.method(), *method);
+        assert_eq!(call.method(), method);
     }
 }
 
@@ -218,8 +218,8 @@ fn below_approver_steering_needs_a_session_that_asks_for_approval() {
 #[test]
 fn the_method_table_has_no_duplicate_rows() {
     let mut seen = std::collections::HashSet::new();
-    for (method, _) in methods::REMOTE_METHODS {
-        assert!(seen.insert(*method), "{method} is listed twice");
+    for (method, _) in methods::all_remote_methods() {
+        assert!(seen.insert(method), "{method} is listed twice");
     }
 }
 
@@ -406,7 +406,7 @@ mod scoping {
 
     use serde_json::{Value, json};
 
-    use super::super::methods::{LOCAL_ONLY_METHODS, REMOTE_METHODS};
+    use super::super::methods::{LOCAL_ONLY_METHODS, REMOTE_METHODS, all_remote_methods};
     use super::super::scope::{self, MethodScope, Scope, ScopeEnv};
     use super::super::{AccessDenied, CallerContext, Role, authorize, authorize_scoped, events};
     use crate::db::Database;
@@ -498,9 +498,9 @@ mod scoping {
 
     #[test]
     fn every_remote_method_has_a_scope_rule() {
-        let missing: Vec<&str> = REMOTE_METHODS
-            .iter()
-            .map(|(m, _)| *m)
+        let missing: Vec<&str> = all_remote_methods()
+            .into_iter()
+            .map(|(m, _)| m)
             .filter(|m| scope::method_scope(m).is_none())
             .collect();
         assert!(missing.is_empty(), "no scope rule for {missing:?}");
@@ -562,7 +562,7 @@ mod scoping {
     #[test]
     fn a_guest_granted_one_workspace_cannot_call_anything_in_another() {
         let f = fixture();
-        for (method, _) in REMOTE_METHODS {
+        for (method, _) in all_remote_methods() {
             let rule = scope::method_scope(method).unwrap();
             let result = check(&f, workspace_a(), method, b_params(&f));
             match rule {
@@ -581,7 +581,7 @@ mod scoping {
     fn a_guest_with_no_grant_can_call_nothing_that_names_anything() {
         let f = fixture();
         let a = json!({"workspace_id": "wa", "chat_session_id": f.chat_a});
-        for (method, _) in REMOTE_METHODS {
+        for (method, _) in all_remote_methods() {
             if !matches!(
                 scope::method_scope(method),
                 Some(MethodScope::NoHostData | MethodScope::Listing)

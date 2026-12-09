@@ -1,42 +1,67 @@
 //! Mobile-facing RPC methods on the desktop host ("Share this machine").
 //!
 //! [`crate::remote_host`] reaches this module through one guard arm for
-//! every name in [`MOBILE_METHODS`], before its fall-through to the CLI's
-//! IPC dispatch, so a new mobile method is added here (and to that list,
-//! and to the remote role and scope tables) without editing
-//! `remote_host.rs` or `ipc.rs`. Shared logic belongs in the `claudette`
-//! crate (`src/ops/`), so the headless server's twin
-//! (`src-server/src/mobile.rs`) serves the same method the same way.
+//! every mobile method ([`capabilities::is_mobile_method`]), before its
+//! fall-through to the CLI's IPC dispatch. The handshake is served here;
+//! every other method is served by its feature area's file ([`inbox`],
+//! [`changes`], [`usage`], [`factories`]), so work in one area edits only
+//! its own file, never `remote_host.rs`, `ipc.rs` or another area. Shared
+//! logic belongs in the `claudette` crate (`src/ops/`), so the headless
+//! server's twin (`src-server/src/mobile/`) serves the same method the
+//! same way.
 //!
 //! `capabilities` is also answered for the CLI by `ipc.rs`, from
-//! [`capabilities_reply`], so both callers get one record. The handshake
-//! contract, including how a client reads a host that predates it, is
-//! documented in [`claudette::model::capabilities`].
+//! [`capabilities_reply`], so both callers get one record. Methods, roles,
+//! scopes and features are declared per area in
+//! [`claudette::model::capabilities`], which also documents the handshake
+//! contract and the checklist for adding a method.
 
-use claudette::model::capabilities::{self, HostKind, MOBILE_METHODS};
+use claudette::model::capabilities::{self, HostKind};
 use claudette::rpc::Capabilities;
 use serde_json::Value;
 use tauri::AppHandle;
+
+mod changes;
+mod factories;
+mod inbox;
+mod usage;
 
 /// Whether `method` is served here rather than by the host's own arms or
 /// the IPC fall-through.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub(crate) fn handles(method: &str) -> bool {
-    MOBILE_METHODS.contains(&method)
+    capabilities::is_mobile_method(method)
 }
 
 /// Serve one mobile method for a paired device. Only called for names
 /// [`handles`] accepts, after the role check.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub(crate) async fn dispatch(
-    _app: &AppHandle,
+    app: &AppHandle,
     method: &str,
-    _params: &Value,
+    params: &Value,
 ) -> Result<Value, String> {
     match method {
         "capabilities" => serde_json::to_value(capabilities_reply()).map_err(|e| e.to_string()),
-        other => Err(format!("Unknown method: {other}")),
+        other => areas(app, other, params)
+            .await
+            .unwrap_or_else(|| Err(format!("Unknown method: {other}"))),
     }
+}
+
+/// Ask each area in turn; `None` when no area on this host serves `method`.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+async fn areas(app: &AppHandle, method: &str, params: &Value) -> Option<Result<Value, String>> {
+    if let Some(result) = inbox::dispatch(app, method, params).await {
+        return Some(result);
+    }
+    if let Some(result) = changes::dispatch(app, method, params).await {
+        return Some(result);
+    }
+    if let Some(result) = usage::dispatch(app, method, params).await {
+        return Some(result);
+    }
+    factories::dispatch(app, method, params).await
 }
 
 /// The desktop's `capabilities` record, for paired devices and the CLI.

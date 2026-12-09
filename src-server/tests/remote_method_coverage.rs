@@ -9,6 +9,7 @@
 //! The desktop host's sources live in `src-tauri`, whose tests CI does not
 //! run; they are read from here so CI still catches a missing row.
 
+use claudette::model::capabilities::{AREAS, CAPABILITIES, HostKind, mobile_methods};
 use claudette::remote_access::methods::required_role;
 
 /// The string-literal arms of the `match` that starts after `start` and
@@ -212,35 +213,124 @@ fn both_hosts_route_mobile_methods_to_their_mobile_module() {
     );
 }
 
-/// Every method a mobile module serves is in `MOBILE_METHODS` (or the
-/// guard arm never routes it there) and has a role (or it is refused for
-/// everyone).
-#[test]
-fn every_mobile_module_method_is_listed_and_has_a_role() {
-    use claudette::model::capabilities::MOBILE_METHODS;
-    for (surface, source, start, end) in [
-        (
-            "src-server mobile.rs",
-            include_str!("../src/mobile.rs"),
-            "pub async fn dispatch(",
-            "_ => Err(format!(\"Unknown method",
-        ),
-        (
-            "src-tauri mobile_rpc.rs",
-            include_str!("../../src-tauri/src/mobile_rpc.rs"),
-            "pub(crate) async fn dispatch(",
-            "other => Err(format!(\"Unknown method",
-        ),
-    ] {
-        let arms = match_arms(source, start, end);
-        assert_all_listed(surface, &arms, "capabilities", 1);
-        let unlisted: Vec<&String> = arms
-            .iter()
-            .filter(|m| !MOBILE_METHODS.contains(&m.as_str()))
-            .collect();
-        assert!(
-            unlisted.is_empty(),
-            "{surface} serves {unlisted:?}, which MOBILE_METHODS doesn't route to it"
-        );
+/// The string-literal arms of every top-level `match` from `start` to the
+/// file's test module (or its end): a mobile module's dispatch arms.
+fn dispatch_arms(source: &str, start: &str) -> Vec<String> {
+    let from = source
+        .find(start)
+        .unwrap_or_else(|| panic!("{start} not found"));
+    let body = &source[from..];
+    let body = &body[..body.find("#[cfg(test)]").unwrap_or(body.len())];
+    let mut indent = None;
+    let mut arms = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        let Some((pattern, _)) = trimmed
+            .strip_prefix('"')
+            .and_then(|rest| rest.split_once(" =>"))
+        else {
+            continue;
+        };
+        let this_indent = line.len() - trimmed.len();
+        if *indent.get_or_insert(this_indent) != this_indent {
+            continue;
+        }
+        for name in format!("\"{pattern}").split('|') {
+            arms.push(name.trim().trim_matches('"').to_string());
+        }
     }
+    arms
+}
+
+/// Each host's mobile module files: the handshake's, then one per area.
+fn mobile_files(kind: HostKind) -> (&'static str, Vec<(&'static str, &'static str)>) {
+    match kind {
+        HostKind::Server => (
+            include_str!("../src/mobile/mod.rs"),
+            vec![
+                ("inbox", include_str!("../src/mobile/inbox.rs")),
+                ("changes", include_str!("../src/mobile/changes.rs")),
+                ("usage", include_str!("../src/mobile/usage.rs")),
+                ("factories", include_str!("../src/mobile/factories.rs")),
+            ],
+        ),
+        HostKind::Desktop => (
+            include_str!("../../src-tauri/src/mobile_rpc/mod.rs"),
+            vec![
+                (
+                    "inbox",
+                    include_str!("../../src-tauri/src/mobile_rpc/inbox.rs"),
+                ),
+                (
+                    "changes",
+                    include_str!("../../src-tauri/src/mobile_rpc/changes.rs"),
+                ),
+                (
+                    "usage",
+                    include_str!("../../src-tauri/src/mobile_rpc/usage.rs"),
+                ),
+                (
+                    "factories",
+                    include_str!("../../src-tauri/src/mobile_rpc/factories.rs"),
+                ),
+            ],
+        ),
+    }
+}
+
+/// Every mobile method is served, on each host its declaration names, by
+/// that area's file there (the handshake by the module itself); and every
+/// arm in those files is declared, for that host and area, with a role.
+#[test]
+fn every_mobile_method_is_served_by_each_host_that_claims_it() {
+    for kind in [HostKind::Server, HostKind::Desktop] {
+        let (module, areas) = mobile_files(kind);
+        let module_arms = dispatch_arms(module, "async fn dispatch(");
+        assert_eq!(module_arms, [CAPABILITIES], "{kind:?} mobile module");
+        assert_eq!(
+            areas.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+            AREAS.iter().map(|a| a.name).collect::<Vec<_>>(),
+            "{kind:?}: an area has no file in this test"
+        );
+        for (area, (name, source)) in AREAS.iter().zip(&areas) {
+            let arms = dispatch_arms(source, "async fn dispatch(");
+            for m in area.methods.iter().filter(|m| m.hosts.serves(kind)) {
+                assert!(
+                    arms.iter().any(|a| a == m.name),
+                    "{kind:?} {name}.rs doesn't serve {}, which it claims",
+                    m.name
+                );
+            }
+            for arm in &arms {
+                assert!(
+                    area.methods
+                        .iter()
+                        .any(|m| m.name == arm && m.hosts.serves(kind)),
+                    "{kind:?} {name}.rs serves {arm}, not declared for it in its area"
+                );
+                assert!(required_role(arm).is_some(), "{arm} has no role");
+            }
+        }
+    }
+}
+
+/// A mobile method never reuses a name the headless handler already
+/// serves: the guard arm would never be reached (or would shadow it).
+#[test]
+fn no_mobile_method_collides_with_a_handler_method() {
+    let handler = match_arms(
+        include_str!("../src/handler.rs"),
+        "pub async fn dispatch(",
+        "_ => Err(format!(\"Unknown method",
+    );
+    let mut all: Vec<&str> = mobile_methods(HostKind::Server);
+    all.extend(mobile_methods(HostKind::Desktop));
+    let clashes: Vec<&&str> = all
+        .iter()
+        .filter(|m| **m != CAPABILITIES && handler.iter().any(|h| h == *m))
+        .collect();
+    assert!(
+        clashes.is_empty(),
+        "mobile methods clash with handler.rs: {clashes:?}"
+    );
 }

@@ -1,7 +1,8 @@
 //! The remote method → minimum-role table.
 //!
-//! Default deny: a method that is not listed here is refused for every
-//! remote caller, whatever its role. Adding an RPC method a paired device
+//! Default deny: a method that is not listed here (or declared in a mobile
+//! feature area, `crate::model::capabilities`) is refused for every remote
+//! caller, whatever its role. Adding an RPC method a paired device
 //! should reach means adding a row here; tests in each host crate fail
 //! while a method they serve has no row.
 //!
@@ -146,10 +147,27 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
 ];
 
 /// The lowest role that may call `method` remotely, or `None` when no
-/// remote caller may.
+/// remote caller may. Mobile area methods declare their role in their area
+/// (`crate::model::capabilities`) instead of a row here.
 pub fn required_role(method: &str) -> Option<Role> {
     REMOTE_METHODS
         .iter()
         .find(|(name, _)| *name == method)
         .map(|(_, role)| *role)
+        .or_else(|| crate::model::capabilities::area_method(method).map(|m| m.role))
+}
+
+/// Every remote-callable method and its role: [`REMOTE_METHODS`] plus the
+/// mobile area methods. Iterate this, not the table, to cover every method.
+pub fn all_remote_methods() -> Vec<(&'static str, Role)> {
+    REMOTE_METHODS
+        .iter()
+        .copied()
+        .chain(
+            crate::model::capabilities::AREAS
+                .iter()
+                .flat_map(|area| area.methods)
+                .map(|m| (m.name, m.role)),
+        )
+        .collect()
 }

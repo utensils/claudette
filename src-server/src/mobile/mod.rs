@@ -1,21 +1,30 @@
 //! Mobile-facing RPC methods on the headless server.
 //!
 //! [`crate::handler::dispatch`] reaches this module through one guard arm
-//! for every name in [`MOBILE_METHODS`], so a new mobile method is added
-//! here (and to that list, and to the remote role and scope tables) without
-//! editing `handler.rs`. Shared logic belongs in the `claudette` crate
-//! (`src/ops/`), so the desktop host's twin (`src-tauri/src/mobile_rpc.rs`)
-//! serves the same method the same way.
+//! for every mobile method ([`capabilities::is_mobile_method`]). The
+//! handshake is served here; every other method is served by its feature
+//! area's file ([`inbox`], [`changes`], [`usage`], [`factories`]), so work
+//! in one area edits only its own file, never `handler.rs` or another
+//! area. Shared logic belongs in the `claudette` crate (`src/ops/`), so the
+//! desktop host's twin (`src-tauri/src/mobile_rpc/`) serves the same method
+//! the same way.
 //!
-//! The handshake contract, including how a client reads a host that
-//! predates it, is documented in [`claudette::model::capabilities`].
+//! Methods, roles, scopes and features are declared per area in
+//! [`claudette::model::capabilities`], which also documents the handshake
+//! contract and the checklist for adding a method.
 
 use std::sync::Arc;
 
-use claudette::model::capabilities::{self, HostKind, MOBILE_METHODS};
+use claudette::model::capabilities::{self, HostKind};
 use claudette::rpc::Capabilities;
+use serde_json::Value;
 
 use crate::ws::ServerState;
+
+mod changes;
+mod factories;
+mod inbox;
+mod usage;
 
 /// Wire-protocol name in this server's `capabilities` reply.
 pub const PROTOCOL_NAME: &str = "claudette-ws";
@@ -23,7 +32,7 @@ pub const PROTOCOL_NAME: &str = "claudette-ws";
 pub const PROTOCOL_VERSION: u32 = 1;
 
 /// The methods [`crate::handler::dispatch`] serves itself, advertised in
-/// `capabilities` alongside [`MOBILE_METHODS`]. A test
+/// `capabilities` alongside this host's mobile methods. A test
 /// (`tests/remote_method_coverage.rs`) keeps it equal to the handler's
 /// arms.
 pub const HANDLER_METHODS: &[&str] = &[
@@ -73,28 +82,45 @@ pub const HANDLER_METHODS: &[&str] = &[
 
 /// Whether `method` is served here rather than by the handler's own arms.
 pub fn handles(method: &str) -> bool {
-    MOBILE_METHODS.contains(&method)
+    capabilities::is_mobile_method(method)
 }
 
 /// Serve one mobile method. Only called for names [`handles`] accepts.
 pub async fn dispatch(
-    _state: &Arc<ServerState>,
+    state: &Arc<ServerState>,
     method: &str,
-    _params: serde_json::Value,
-) -> Result<serde_json::Value, String> {
+    params: Value,
+) -> Result<Value, String> {
     match method {
         "capabilities" => serde_json::to_value(capabilities_reply()).map_err(|e| e.to_string()),
-        _ => Err(format!("Unknown method: {method}")),
+        _ => areas(state, method, &params)
+            .await
+            .unwrap_or_else(|| Err(format!("Unknown method: {method}"))),
     }
+}
+
+/// Ask each area in turn; `None` when no area on this host serves `method`.
+async fn areas(
+    state: &Arc<ServerState>,
+    method: &str,
+    params: &Value,
+) -> Option<Result<Value, String>> {
+    if let Some(result) = inbox::dispatch(state, method, params).await {
+        return Some(result);
+    }
+    if let Some(result) = changes::dispatch(state, method, params).await {
+        return Some(result);
+    }
+    if let Some(result) = usage::dispatch(state, method, params).await {
+        return Some(result);
+    }
+    factories::dispatch(state, method, params).await
 }
 
 /// This server's `capabilities` reply.
 pub fn capabilities_reply() -> Capabilities {
-    let methods: Vec<&str> = HANDLER_METHODS
-        .iter()
-        .chain(MOBILE_METHODS)
-        .copied()
-        .collect();
+    let mobile = capabilities::mobile_methods(HostKind::Server);
+    let methods: Vec<&str> = HANDLER_METHODS.iter().copied().chain(mobile).collect();
     capabilities::reply(
         HostKind::Server,
         PROTOCOL_NAME,
