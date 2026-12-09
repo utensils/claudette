@@ -208,10 +208,14 @@ describe("helpers", () => {
         <script src='https://unpkg.com/@observablehq/plot@0.6/dist/plot.umd.min.js'></script>
         <script src=https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js></script>
         <script src="https://example.com/js/mermaid.min.js"></script>
+        <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
         <script src="https://cdn.jsdelivr.net/npm/chart.js@4/extra.js"></script>
         <script>inline()</script>
         <script src="javascript:alert(1)"></script>
       `),
     ).toEqual(["chart.js", "@observablehq/plot", "d3", "mermaid"]);
+    expect(librariesFromHtml('<script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>')).toEqual([
+      "plotly",
+    ]);
   });
 });

@@ -299,7 +299,10 @@ function libraryName(src: string): string | null {
     name = parts[2] ?? null;
   } else {
     const file = parts[parts.length - 1];
-    name = file ? file.replace(/(\.min)?\.m?js$/i, "") : url.hostname;
+    // `plotly-2.27.0.min.js` → `plotly`.
+    name = file
+      ? file.replace(/(\.min)?\.m?js$/i, "").replace(/[-@.]v?\d+(\.\d+)*$/i, "") || file
+      : url.hostname;
   }
   return name ? name.slice(0, 60) : null;
 }
