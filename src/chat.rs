@@ -221,7 +221,16 @@ pub fn persist_main_chat_assistant(
     let full_text = extract_assistant_text(message);
     if let Some(t) = extract_event_thinking(message) {
         match args.pending_thinking {
-            Some(existing) => existing.push_str(&t),
+            Some(existing) => {
+                if !existing.is_empty()
+                    && !t.is_empty()
+                    && !existing.ends_with('\n')
+                    && !t.starts_with('\n')
+                {
+                    existing.push_str("\n\n");
+                }
+                existing.push_str(&t);
+            }
             None => *args.pending_thinking = Some(t),
         }
     }

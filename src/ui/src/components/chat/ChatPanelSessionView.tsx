@@ -71,6 +71,7 @@ type ChatPanelSessionViewProps = Pick<
   | "showChatAuthLoginPanel"
   | "showThinkingBlocks"
   | "steerQueuedTooltip"
+  | "supportsMidTurnSteer"
   | "toolDisplayMode"
   | "updateQueuedMessage"
   | "workspaceEnvironmentError"
@@ -171,6 +172,7 @@ export function ChatPanelSessionView({
   showChatAuthLoginPanel,
   showThinkingBlocks,
   steerQueuedTooltip,
+  supportsMidTurnSteer,
   toolDisplayMode,
   updateQueuedMessage,
   workspaceEnvironmentError,
@@ -401,6 +403,7 @@ export function ChatPanelSessionView({
           queuedMessages={queuedMessages}
           isRemote={!!ws?.remote_connection_id}
           isRunning={isRunning}
+          supportsMidTurnSteer={supportsMidTurnSteer}
           isSteeringQueued={isSteeringQueued}
           steerQueuedTooltip={steerQueuedTooltip}
           onEditingChange={(isEditing) =>
@@ -423,6 +426,7 @@ export function ChatPanelSessionView({
           onRunShellCommand={onRunShellCommand}
           onStop={onStop}
           isRunning={isRunning}
+          supportsMidTurnSteer={supportsMidTurnSteer}
           workspaceEnvironmentPreparing={workspaceEnvironmentPreparing}
           isRemote={!!ws?.remote_connection_id}
           hasQueuedMessages={queuedMessages.length > 0}

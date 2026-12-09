@@ -172,7 +172,8 @@ export function processActivities(
       act.toolName !== "TaskUpdate" &&
       act.toolName !== "TaskStop" &&
       act.toolName !== "TodoWrite" &&
-      act.toolName !== "update_plan"
+      act.toolName !== "update_plan" &&
+      act.toolName !== "update_steps"
     ) {
       continue;
     }
@@ -251,6 +252,15 @@ export function processActivities(
         }
         break;
       }
+      case "update_steps": {
+        const steps = input.steps;
+        if (!Array.isArray(steps)) break;
+        todoMap.clear();
+        for (const task of parseStepsTasks(steps, nextSyntheticId)) {
+          todoMap.set(task.id, task);
+        }
+        break;
+      }
       case "update_plan": {
         if (!planMap) break;
         const plan = input.plan;
@@ -285,6 +295,29 @@ function parseTodoTasks(
       description: String(raw.content ?? ""),
       status: normalizeStatus(raw.status as string | undefined),
       priority: normalizePriority(raw.priority as string | undefined),
+      source: "todo",
+    });
+  }
+  return tasks;
+}
+
+function parseStepsTasks(
+  steps: unknown[],
+  nextSyntheticId: { value: number },
+): TrackedTask[] {
+  const tasks: TrackedTask[] = [];
+  for (const item of steps) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Record<string, unknown>;
+    const title = String(raw.title ?? raw.content ?? "");
+    if (!title.trim()) continue;
+    const rawStatus = raw.status as string | undefined;
+    const mappedStatus =
+      rawStatus === "skipped" || rawStatus === "failed" ? "cancelled" : rawStatus;
+    tasks.push({
+      id: `_s${nextSyntheticId.value++}`,
+      description: title,
+      status: normalizeStatus(mappedStatus),
       source: "todo",
     });
   }
@@ -495,6 +528,15 @@ function deriveSubagentRunFromActivity(
         if (!Array.isArray(todos)) break;
         todoMap.clear();
         for (const task of parseTodoTasks(todos, syntheticIdSeed)) {
+          todoMap.set(task.id, task);
+        }
+        break;
+      }
+      case "update_steps": {
+        const steps = input.steps;
+        if (!Array.isArray(steps)) break;
+        todoMap.clear();
+        for (const task of parseStepsTasks(steps, syntheticIdSeed)) {
           todoMap.set(task.id, task);
         }
         break;
@@ -716,17 +758,20 @@ function deriveTaskStateFromEntries(
         continue;
       }
 
-      if (act.toolName === "TodoWrite") {
+      if (act.toolName === "TodoWrite" || act.toolName === "update_steps") {
         let input: Record<string, unknown>;
         try {
           input = JSON.parse(act.inputJson);
         } catch {
           continue;
         }
-        const todos = input.todos;
-        if (!Array.isArray(todos)) continue;
+        const rawList = act.toolName === "update_steps" ? input.steps : input.todos;
+        if (!Array.isArray(rawList)) continue;
 
-        const tasks = parseTodoTasks(todos, nextSyntheticId);
+        const tasks =
+          act.toolName === "update_steps"
+            ? parseStepsTasks(rawList, nextSyntheticId)
+            : parseTodoTasks(rawList, nextSyntheticId);
         todoMap.clear();
         for (const task of tasks) {
           todoMap.set(task.id, task);
@@ -1066,6 +1111,7 @@ const TASK_TOOL_NAMES = new Set([
   "TaskStop",
   "TodoWrite",
   "update_plan",
+  "update_steps",
 ]);
 
 /** Check whether a completed turn contains any task-related tool calls. */

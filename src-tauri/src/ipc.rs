@@ -1493,7 +1493,37 @@ async fn handle_submit_agent_approval(
     app: &AppHandle,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    handle_submit_plan_approval(app, params).await
+    let chat_session_id = param_chat_session_id(params)?;
+    let tool_use_id = params
+        .get("tool_use_id")
+        .or_else(|| params.get("toolUseId"))
+        .and_then(|v| v.as_str())
+        .ok_or("missing tool_use_id")?
+        .to_string();
+    let approved = params
+        .get("approved")
+        .and_then(|v| v.as_bool())
+        .ok_or("missing approved")?;
+    let reason = params
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let option_id = params
+        .get("option_id")
+        .or_else(|| params.get("optionId"))
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let state = app_state(app)?;
+    crate::commands::chat::interaction::submit_agent_approval(
+        chat_session_id,
+        tool_use_id,
+        approved,
+        reason,
+        option_id,
+        state,
+    )
+    .await?;
+    Ok(json!({ "ok": true }))
 }
 
 /// Delegates to the shared `commands::workspace::archive_workspace_inner`

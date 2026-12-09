@@ -226,6 +226,11 @@ impl RpcHost for TauriRpcHost {
                         .get("reason")
                         .and_then(|v| v.as_str())
                         .map(String::from),
+                    params
+                        .get("option_id")
+                        .or_else(|| params.get("optionId"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
                     self.state(),
                 )
                 .await?;

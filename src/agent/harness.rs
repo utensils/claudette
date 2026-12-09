@@ -335,6 +335,50 @@ impl AgentSession {
             Self::Acp(_) => Err("ACP does not support Claude Remote Control".to_string()),
         }
     }
+
+    /// Slash commands dynamically advertised by an ACP server (`available_commands_update`).
+    /// Empty for harnesses that use static file-based slash discovery.
+    pub async fn acp_available_commands(&self) -> Vec<super::acp::AcpSlashCommand> {
+        match self {
+            Self::AntigravityAcp(session) => session.available_commands().await,
+            Self::Acp(session) => session.available_commands().await,
+            Self::ClaudeCode(_) | Self::CodexAppServer(_) => Vec::new(),
+        }
+    }
+
+    /// Apply model, effort, and mode changes live on an active ACP session
+    /// without tearing down the subprocess.
+    pub async fn update_acp_session_config(
+        &self,
+        model: Option<&str>,
+        effort: Option<&str>,
+        permission_level: super::acp::AcpPermissionLevel,
+        plan_mode: bool,
+    ) -> Result<(), String> {
+        match self {
+            Self::AntigravityAcp(session) => {
+                session
+                    .update_session_config(model, effort, permission_level, plan_mode)
+                    .await
+            }
+            Self::Acp(session) => {
+                session
+                    .update_session_config(model, effort, permission_level, plan_mode)
+                    .await
+            }
+            Self::ClaudeCode(_) | Self::CodexAppServer(_) => Ok(()),
+        }
+    }
+
+    /// Fork the active ACP session via `session/fork` when supported by the
+    /// harness, returning the new remote session ID.
+    pub async fn fork_acp_session(&self) -> Option<Result<String, String>> {
+        match self {
+            Self::AntigravityAcp(session) => Some(session.fork_session().await),
+            Self::Acp(session) => Some(session.fork_session().await),
+            Self::ClaudeCode(_) | Self::CodexAppServer(_) => None,
+        }
+    }
 }
 
 #[cfg(test)]
