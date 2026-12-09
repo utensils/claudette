@@ -893,3 +893,107 @@ async fn oidc_poll_slows_down_and_ends_on_denial() {
     assert_eq!(secs(polls[0], polls[1]), 10, "slow_down adds 5 s");
     assert_eq!(secs(polls[1], polls[2]), 10, "and keeps it");
 }
+
+/// A root device of its own account, signed in with `code`.
+async fn root_with(phoenix: &FakePhoenix, instance: &str, code: &str, name: &str) -> Device {
+    phoenix.relay.lock().invites.insert(code.into());
+    let d = device(phoenix, instance, &format!("{name}'s Mac"));
+    d.control.start().await.unwrap();
+    d.control.sign_in_with_invite(code, name).await.unwrap();
+    wait_for(&d.control, "ready", |s| s.ready).await;
+    d
+}
+
+/// Teams through the control (#1125): the status carries the teams
+/// snapshot, the invite link is returned once and never appears in a
+/// status or error, and bad input is refused before reaching the relay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn teams_through_the_control_keep_the_link_secret_out_of_status() {
+    let phoenix = FakePhoenix::start().await;
+    phoenix.relay.lock().discovery["features"]["teams"] = serde_json::json!(true);
+    let a = root_with(&phoenix, "c1c1c1c1c1c1c1c1", "KQMX2345", "Sean").await;
+    let b = root_with(&phoenix, "c2c2c2c2c2c2c2c2", "KQMX2346", "Kim").await;
+
+    let team = a.control.team_create("Platform").await.unwrap();
+    wait_for(&a.control, "the team", |s| s.teams.teams.len() == 1).await;
+    a.control.team_share_device(&team, true).await.unwrap();
+
+    let err = a
+        .control
+        .team_invite_link(&team, Some("superuser"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, code::INVALID_REQUEST);
+    let err = a
+        .control
+        .team_invite_link("not-a-team", None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, code::INVALID_REQUEST);
+
+    let invite = a
+        .control
+        .team_invite_link(&team, Some("viewer"))
+        .await
+        .unwrap();
+    let url = invite.url.clone().unwrap();
+    let k = url
+        .split("#k=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let joined = b.control.team_redeem_link(&url).await.unwrap();
+    assert!(joined.inviter_verified);
+    assert_eq!(joined.team_id.to_string(), team);
+    let s = wait_for(&b.control, "Sean's device", |s| {
+        s.teams.teams.iter().any(|t| !t.devices.is_empty())
+    })
+    .await;
+    assert_eq!(s.teams.teams[0].devices[0].name, "Sean's Mac");
+
+    // Sean accepts Kim's fingerprint through the control.
+    let s = wait_for(&a.control, "Kim", |s| !s.teams.contacts.is_empty()).await;
+    let kim = &s.teams.contacts[0];
+    let fp = kim.fingerprint.clone().unwrap();
+    assert!(
+        a.control
+            .contact_compare_fingerprint(&kim.account_id.to_string(), &fp)
+            .unwrap()
+    );
+    let err = a
+        .control
+        .contact_trust(
+            &kim.account_id.to_string(),
+            "00000 00000 00000 00000 00000 00000",
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "identity_changed");
+    a.control
+        .contact_trust(&kim.account_id.to_string(), &fp)
+        .unwrap();
+    wait_for(&a.control, "Kim verified", |s| {
+        s.teams.contacts[0].status == crate::relay::teams::ContactStatus::Verified
+    })
+    .await;
+
+    // A second redeem of the spent link is refused; its error and every
+    // status leave the secret out.
+    let err = b.control.team_redeem_link(&url).await.unwrap_err();
+    assert!(!err.message.contains(&k));
+    for d in [&a, &b] {
+        let json = serde_json::to_string(&d.control.status()).unwrap();
+        assert!(!json.contains(&k), "status holds the invite secret");
+        let last = d.hooks.last.lock().unwrap().clone().unwrap();
+        assert!(!serde_json::to_string(&last).unwrap().contains(&k));
+    }
+    a.control.shutdown().await;
+    b.control.shutdown().await;
+    assert!(
+        a.control.status().teams.teams.is_empty(),
+        "cleared on shutdown"
+    );
+}

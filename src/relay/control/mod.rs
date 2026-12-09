@@ -15,6 +15,7 @@
 mod error;
 mod requests;
 mod status;
+mod teams;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -29,6 +30,7 @@ pub use status::{
     AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, SignInView, StopView,
     TicketView,
 };
+pub use teams::{InviteView, parse_role};
 
 use requests::Request;
 
@@ -111,6 +113,7 @@ struct State {
     stop_reason: Option<StopView>,
     ready: bool,
     devices: Vec<OwnDevice>,
+    teams: crate::relay::teams::TeamsSnapshot,
     requests: Vec<Request>,
     ticket: Option<TicketView>,
     account_name: Option<String>,
@@ -182,6 +185,7 @@ impl RelayControl {
                 stop_reason: None,
                 ready: false,
                 devices: Vec::new(),
+                teams: Default::default(),
                 requests: Vec::new(),
                 ticket: None,
                 account_name: None,
@@ -345,6 +349,7 @@ impl RelayControl {
             st.stop_reason = None;
             st.ready = false;
             st.devices.clear();
+            st.teams = Default::default();
             st.requests.clear();
             st.ticket = None;
             st.account_name = None;
@@ -371,6 +376,7 @@ impl RelayControl {
             st.stop_reason = None;
             st.ready = false;
             st.devices.clear();
+            st.teams = Default::default();
             st.requests.clear();
             st.ticket = None;
             st.account_name = None;
@@ -1249,6 +1255,11 @@ fn build_status(st: &State) -> RelayStatus {
         stop_reason: if st.live { st.stop_reason } else { None },
         ready: st.live && st.ready,
         devices: st.devices.clone(),
+        teams: if st.live {
+            st.teams.clone()
+        } else {
+            Default::default()
+        },
         sign_in,
         enrolment,
         requests: st.requests.iter().map(|r| r.pending.clone()).collect(),
@@ -1262,6 +1273,7 @@ fn build_status(st: &State) -> RelayStatus {
 /// events the UI acts on.
 async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, generation: u64) {
     let mut presence = client.presence();
+    let mut teams = client.teams();
     let mut ready = client.ready();
     let mut events = client.events();
     let Some(mut conn) = client.connection_state().await else {
@@ -1283,6 +1295,7 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
             if !devices.is_empty() {
                 st.devices = devices;
             }
+            st.teams = teams.borrow_and_update().clone();
         }
         this.publish();
     }
@@ -1293,6 +1306,13 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                 let devices = presence.borrow_and_update().clone();
                 let Some(this) = current(&me) else { return };
                 this.lock().devices = devices;
+                this.publish();
+            }
+            changed = teams.changed() => {
+                if changed.is_err() { return; }
+                let snapshot = teams.borrow_and_update().clone();
+                let Some(this) = current(&me) else { return };
+                this.lock().teams = snapshot;
                 this.publish();
             }
             changed = ready.changed() => {
