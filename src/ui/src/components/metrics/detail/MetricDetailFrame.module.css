@@ -160,8 +160,12 @@
   color: var(--text-muted);
 }
 
+/* Truncates with the session name rather than clipping mid-word; the row's
+   title carries the full hint. */
 .rowHint {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--type-micro-size);
   line-height: var(--type-micro-lh);
   color: var(--text-muted);

@@ -3,7 +3,7 @@ import type { CostDetail, CostSource, UsageSessionRow } from "../../../types/met
 import { formatCost } from "../../../utils/format";
 import type { StackDay, StackSeries } from "../primitives/stackedDaily";
 import { DetailNote, ShareList } from "./DetailSections";
-import { rowTarget, splitKeysByTotal } from "./sessionRows";
+import { mergeRemovedRepos, repoSeriesKey, rowTarget, splitKeysByTotal } from "./sessionRows";
 import type { DetailRow, MetricDetailData } from "./types";
 
 /** The series for spend the split can't place: turns from before per-turn
@@ -54,8 +54,13 @@ export function costDetailData(
   t: TFunction<"dashboard">,
   formatDate: (date: string) => string,
 ): MetricDetailData {
-  const repoName = new Map(d.repositories.map((r) => [r.repositoryId, r.name]));
-  const keys = splitKeysByTotal(d.daily, (v) => v).filter((k) => k !== "");
+  const repos = mergeRemovedRepos(d.repositories, (a, b) => a + b);
+  const repoName = new Map(repos.map((r) => [r.repositoryId, r.name]));
+  // Split by repository, every removed repository is one series. The blank
+  // key is spend the split doesn't cover and stays apart.
+  const repoKey = repoSeriesKey(d.repositories);
+  const keyOf = (key: string) => (split === "repository" && key !== "" ? repoKey(key) : key);
+  const keys = splitKeysByTotal(d.daily, (v) => v, keyOf).filter((k) => k !== "");
   const label = (key: string) =>
     split === "repository" ? (repoName.get(key) ?? t("detail_cost_repo_removed")) : key;
 
@@ -63,10 +68,10 @@ export function costDetailData(
   const days: StackDay[] = d.daily.map((p) => {
     const values: Record<string, number> = {};
     let placed = 0;
-    for (const key of keys) {
-      const v = p.splits[key];
-      if (typeof v === "number" && v > 0) {
-        values[key] = v;
+    for (const [raw, v] of Object.entries(p.splits)) {
+      const key = keyOf(raw);
+      if (key !== "" && typeof v === "number" && v > 0) {
+        values[key] = (values[key] ?? 0) + v;
         placed += v;
       }
     }
@@ -112,11 +117,11 @@ export function costDetailData(
 
   const afterTable = (
     <>
-      {d.repositories.length > 0 && (
+      {repos.length > 0 && (
         <ShareList
           testId="cost-repos"
           title={t("detail_cost_repos_title")}
-          items={d.repositories.map((r) => ({
+          items={repos.map((r) => ({
             key: r.repositoryId,
             label: r.name ?? t("detail_cost_repo_removed"),
             value: `${formatCost(r.value)} · ${percent(r.share)}`,

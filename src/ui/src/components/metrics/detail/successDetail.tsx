@@ -3,7 +3,7 @@ import type { FailedSessionRow, SuccessCounts, SuccessDetail } from "../../../ty
 import { formatCount, formatElapsedCompact } from "../../../utils/format";
 import type { StackDay, StackSeries } from "../primitives/stackedDaily";
 import { ShareList } from "./DetailSections";
-import { localDate, rowTarget, splitKeysByTotal } from "./sessionRows";
+import { localDate, mergeRemovedRepos, repoSeriesKey, rowTarget, splitKeysByTotal } from "./sessionRows";
 import type { DetailRow, MetricDetailData } from "./types";
 
 const RATE_KEY = "rate";
@@ -49,7 +49,7 @@ function failedRow(
   r: FailedSessionRow,
   withReasons: boolean,
   t: TFunction<"dashboard">,
-  formatEnded: (iso: string) => string,
+  formatInstant: (iso: string) => string,
 ): DetailRow {
   const target = rowTarget(r, {
     deleted: t("detail_success_hint_deleted"),
@@ -66,8 +66,9 @@ function failedRow(
       repository: r.repositoryName ?? t("detail_success_repo_removed"),
       why: withReasons && r.endReason ? reasonLabel(r.endReason, t) : null,
       turns: r.turnCount,
+      started: formatInstant(r.startedAt),
       length: Number.isFinite(lengthSecs) ? formatElapsedCompact(lengthSecs) : null,
-      ended: r.endedAt ? formatEnded(r.endedAt) : null,
+      ended: r.endedAt ? formatInstant(r.endedAt) : null,
     },
   };
 }
@@ -77,41 +78,49 @@ function failedRow(
  * Bars are each day's clean-finish rate in percent. Split by repository,
  * each repo's segment is its clean finishes over the day's ended sessions,
  * so the stack still adds up to the day's rate and the average line fits.
+ * Every removed repository is pooled into one "Removed repository". A day
+ * where sessions ended but none finished cleanly is marked as recorded.
  */
 export function successDetailData(
   d: SuccessDetail,
   split: string,
   t: TFunction<"dashboard">,
-  formatEnded: (iso: string) => string,
+  formatInstant: (iso: string) => string,
 ): MetricDetailData {
   const byRepo = split === "repository";
-  const repoName = new Map(d.repositories.map((r) => [r.repositoryId, r.name]));
-  const repoLabel = (id: string) => repoName.get(id) ?? t("detail_success_repo_removed");
+  const repos = mergeRemovedRepos(d.repositories, (a, b) => {
+    const completedOk = a.completedOk + b.completedOk;
+    const ended = a.ended + b.ended;
+    return { completedOk, ended, rate: ended > 0 ? completedOk / ended : 0 };
+  });
+  const keyOf = repoSeriesKey(d.repositories);
+  const repoName = new Map(repos.map((r) => [r.repositoryId, r.name]));
+  const repoLabel = (key: string) => repoName.get(key) ?? t("detail_success_repo_removed");
 
   let series: StackSeries[];
   let days: StackDay[];
   let legendTotals: Record<string, string>;
   if (byRepo) {
-    const keys = splitKeysByTotal(d.daily, (c) => c.ended);
+    const keys = splitKeysByTotal(d.daily, (c) => c.ended, keyOf);
     series = keys.map((key) => ({ key, label: repoLabel(key) }));
     days = d.daily.map((p) => {
       const values: Record<string, number> = {};
       if (p.value.ended > 0) {
-        for (const key of keys) {
-          const c = p.splits[key];
-          if (c) values[key] = (c.completedOk / p.value.ended) * 100;
+        for (const [id, c] of Object.entries(p.splits)) {
+          const key = keyOf(id);
+          values[key] = (values[key] ?? 0) + (c.completedOk / p.value.ended) * 100;
         }
       }
-      return { date: p.date, values };
+      return { date: p.date, values, recorded: p.value.ended > 0 };
     });
-    const repoRate = new Map(d.repositories.map((r) => [r.repositoryId, successRate(r.value)]));
+    const repoRate = new Map(repos.map((r) => [r.repositoryId, successRate(r.value)]));
     legendTotals = Object.fromEntries(keys.map((k) => [k, formatRate(repoRate.get(k) ?? 0)]));
   } else {
     series = [{ key: RATE_KEY, label: t("detail_success_series_rate") }];
     days = d.daily.map((p) => {
       const values: Record<string, number> = {};
       if (p.value.ended > 0) values[RATE_KEY] = successRate(p.value) * 100;
-      return { date: p.date, values };
+      return { date: p.date, values, recorded: p.value.ended > 0 };
     });
     legendTotals = { [RATE_KEY]: formatRate(successRate(d.average)) };
   }
@@ -129,7 +138,7 @@ export function successDetailData(
 
   const failed = d.failedSessions.rows;
   const withReasons = hasEndReasons(failed);
-  const rows = failed.map((r) => failedRow(r, withReasons, t, formatEnded));
+  const rows = failed.map((r) => failedRow(r, withReasons, t, formatInstant));
 
   let filters: MetricDetailData["filters"];
   if (withReasons) {
@@ -158,11 +167,11 @@ export function successDetailData(
     ) : undefined;
 
   const afterTable =
-    d.repositories.length > 0 ? (
+    repos.length > 0 ? (
       <ShareList
         testId="success-repos"
         title={t("detail_success_repos_title")}
-        items={d.repositories.map((r) => ({
+        items={repos.map((r) => ({
           key: r.repositoryId,
           label: repoLabel(r.repositoryId),
           value: t("detail_success_repo_rate", {

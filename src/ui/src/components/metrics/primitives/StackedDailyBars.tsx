@@ -40,6 +40,8 @@ export interface StackedDailyBarsProps {
 
 const HEIGHT = 100;
 const BAR_GAP = 0.2;
+/** Height of the baseline mark on a recorded day that totals zero. */
+const ZERO_MARK = 1.5;
 
 function swatchClass(index: number): string {
   return styles[`series${index % SERIES_SWATCHES}`] ?? "";
@@ -110,6 +112,16 @@ export function StackedDailyBars({
                   data-series={series[seg.index].key}
                 />
               ))}
+              {day.recorded && dayTotal(day, series) === 0 && (
+                <rect
+                  className={styles.zeroMark}
+                  data-testid="chart-zero"
+                  x={i + BAR_GAP / 2}
+                  y={HEIGHT - ZERO_MARK}
+                  width={1 - BAR_GAP}
+                  height={ZERO_MARK}
+                />
+              )}
             </g>
           ))}
           {markerPct != null && (

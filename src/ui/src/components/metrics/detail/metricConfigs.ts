@@ -61,6 +61,8 @@ export const METRIC_DETAIL_CONFIGS: Readonly<Record<MetricKey, MetricDetailConfi
       { key: "repository" },
       { key: "why" },
       { key: "turns", numeric: true, format: num },
+      // Days are bucketed by start, so a clicked bar lists sessions by it.
+      { key: "started" },
       { key: "length", numeric: true },
       { key: "ended" },
     ],

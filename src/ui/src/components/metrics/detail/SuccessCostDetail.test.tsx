@@ -248,9 +248,83 @@ describe("success detail", () => {
     expect(document.querySelector('li[data-series="r1"]')?.textContent).toBe("seed-shop70%");
   });
 
+  it("merges every removed repository into one series, legend rate and repository line", async () => {
+    const detail = success({
+      daily: [
+        {
+          date: "2026-12-01",
+          value: { completedOk: 6, ended: 10, rate: 0.6 },
+          splits: {
+            r1: { completedOk: 4, ended: 6, rate: 4 / 6 },
+            r2: { completedOk: 1, ended: 2, rate: 0.5 },
+            r3: { completedOk: 1, ended: 2, rate: 0.5 },
+          },
+        },
+      ],
+      repositories: [
+        { repositoryId: "r1", name: "seed-shop", value: { completedOk: 4, ended: 6, rate: 4 / 6 }, share: 0.6 },
+        { repositoryId: "r2", name: null, value: { completedOk: 1, ended: 2, rate: 0.5 }, share: 0.2 },
+        { repositoryId: "r3", name: null, value: { completedOk: 0, ended: 2, rate: 0 }, share: 0.2 },
+      ],
+    });
+    getMetricDetail.mockImplementation(() => Promise.resolve({ metric: "success", ...detail }));
+    await open("success");
+    await actUi(() => radio("Repository").click());
+    await settle();
+    const legend = [...document.querySelectorAll("li[data-series]")].map((li) => li.textContent);
+    // Removed: 1 of 4 ended sessions finished cleanly, pooled rather than averaged.
+    expect(legend).toEqual(["seed-shop67%", "Removed repository25%"]);
+    // One segment for both removed repos: their 2 clean finishes of the day's 10 ended.
+    const segments = document.querySelectorAll('g[data-date="2026-12-01"] rect');
+    expect(segments).toHaveLength(2);
+    expect(Number(segments[1].getAttribute("height"))).toBeCloseTo(20);
+    const repos = document.querySelector("[data-testid=success-repos]")!;
+    expect(repos.textContent?.match(/Removed repository/g)).toHaveLength(1);
+    expect(repos.textContent).toContain("Removed repository25% · 1 of 4");
+  });
+
+  it("marks a day whose ended sessions all failed, unlike a day nothing ended, in both splits", async () => {
+    const detail = success({
+      daily: [
+        { date: "2026-12-01", value: { completedOk: 0, ended: 3, rate: 0 }, splits: { r1: { completedOk: 0, ended: 3, rate: 0 } } },
+        { date: "2026-12-02", value: { completedOk: 0, ended: 0, rate: 0 }, splits: {} },
+      ],
+    });
+    getMetricDetail.mockImplementation(() => Promise.resolve({ metric: "success", ...detail }));
+    const marked = () =>
+      [...document.querySelectorAll("[data-testid=chart-zero]")].map((el) => el.closest("g")?.getAttribute("data-date"));
+    await open("success");
+    expect(marked()).toEqual(["2026-12-01"]);
+    expect(document.querySelector('[data-day="2026-12-01"]')?.getAttribute("aria-label")).toBe("2026-12-01: 0%");
+    await actUi(() => radio("Repository").click());
+    await settle();
+    expect(marked()).toEqual(["2026-12-01"]);
+  });
+
+  it("lists when each session started, the day a clicked bar filters on", async () => {
+    // Started on Dec 1, ended on Dec 2: it belongs to Dec 1's bar.
+    const detail = success({
+      failedSessions: {
+        rows: [failed({ startedAt: "2026-12-01T12:00:00Z", endedAt: "2026-12-02T12:00:00Z" })],
+        total: 1,
+      },
+    });
+    getMetricDetail.mockImplementation(() => Promise.resolve({ metric: "success", ...detail }));
+    await open("success");
+    await actUi(() =>
+      document.querySelector('[data-day="2026-12-01"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+    );
+    expect(bodyRows()).toHaveLength(1);
+    const cells = [...bodyRows()[0].querySelectorAll("td")].map((td) => td.textContent);
+    const started = headers().indexOf("Started");
+    const ended = headers().indexOf("Ended");
+    expect(started).toBeGreaterThan(-1);
+    expect(cells[started]).not.toBe(cells[ended]);
+  });
+
   it("hides the Why column, the reason chips and the breakdown while every end reason is null", async () => {
     await open("success");
-    expect(headers()).toEqual(["Session", "Repository", "Turns", "Length", "Ended"]);
+    expect(headers()).toEqual(["Session", "Repository", "Turns", "Started", "Length", "Ended"]);
     expect(document.querySelector("[role=radiogroup][aria-label='Filter by reason']")).toBeNull();
     expect(document.querySelector("[data-testid=success-reasons]")).toBeNull();
     expect(dialogText()).not.toContain("Why sessions didn't finish");
@@ -548,6 +622,27 @@ describe("cost detail", () => {
       const legend = [...document.querySelectorAll("li[data-series]")].map((li) => li.textContent);
       expect(legend).toEqual(["seed-shop$610.00", "claudette$390.00"]);
       expect(document.querySelector("[data-testid=cost-note]")?.textContent).not.toContain("no model");
+    });
+
+    it("pools every removed repository into one series and one repository line", async () => {
+      const detail = cost({
+        daily: [{ date: "2026-12-02", value: 1000, splits: { r1: 600, r2: 250, r3: 150 } }],
+        repositories: [
+          { repositoryId: "r1", name: "seed-shop", value: 600, share: 0.6 },
+          { repositoryId: "r2", name: null, value: 250, share: 0.25 },
+          { repositoryId: "r3", name: null, value: 150, share: 0.15 },
+        ],
+        noModelUsd: 0,
+      });
+      getMetricDetail.mockImplementation(() => Promise.resolve({ metric: "cost", ...detail }));
+      await open("cost");
+      await actUi(() => radio("Repository").click());
+      await settle();
+      const legend = [...document.querySelectorAll("li[data-series]")].map((li) => li.textContent);
+      expect(legend).toEqual(["seed-shop$600.00", "Removed repository$400.00"]);
+      const repos = document.querySelector("[data-testid=cost-repos]")!;
+      expect(repos.textContent?.match(/Removed repository/g)).toHaveLength(1);
+      expect(repos.textContent).toContain("Removed repository$400.00 · 40%");
     });
   });
 });
