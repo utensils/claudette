@@ -1,10 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ActiveConnection,
   ChatMessage,
   ChatSession,
   InitialData,
+  EnrolProgress,
+  EnrolStarted,
   PairResult,
+  RelayDevice,
+  RelayStatus,
   SavedConnection,
+  ScanKind,
+  SignInProgress,
+  SignInStarted,
   VersionInfo,
 } from "../types";
 
@@ -34,6 +42,64 @@ export function connectSaved(id: string): Promise<SavedConnection> {
 
 export function forgetConnection(id: string): Promise<void> {
   return invoke<void>("forget_connection", { id });
+}
+
+// ---------- Relay (#1122) ----------
+
+export function classifyScan(content: string): Promise<ScanKind> {
+  return invoke<ScanKind>("classify_scan", { content });
+}
+
+export function relayStatus(): Promise<RelayStatus> {
+  return invoke<RelayStatus>("relay_status");
+}
+
+// `code` absent: `linkOrUrl` is an enrolment link from a QR code.
+export function relayBeginEnrol(
+  linkOrUrl: string,
+  code?: string,
+): Promise<EnrolStarted> {
+  return invoke<EnrolStarted>("relay_begin_enrol", {
+    linkOrUrl,
+    code: code ?? null,
+  });
+}
+
+export function relayPollEnrol(): Promise<EnrolProgress> {
+  return invoke<EnrolProgress>("relay_poll_enrol");
+}
+
+export function relayConfirmEnrol(matches: boolean): Promise<EnrolProgress> {
+  return invoke<EnrolProgress>("relay_confirm_enrol", { matches });
+}
+
+export function relayStartSignIn(relayUrl: string): Promise<SignInStarted> {
+  return invoke<SignInStarted>("relay_start_sign_in", { relayUrl });
+}
+
+export function relayPollSignIn(): Promise<SignInProgress> {
+  return invoke<SignInProgress>("relay_poll_sign_in");
+}
+
+export function relayCancel(): Promise<void> {
+  return invoke<void>("relay_cancel");
+}
+
+export function relayDevices(): Promise<RelayDevice[]> {
+  return invoke<RelayDevice[]>("relay_devices");
+}
+
+export function relayConnect(deviceId: string): Promise<ActiveConnection> {
+  return invoke<ActiveConnection>("relay_connect", { deviceId });
+}
+
+export function relaySignOut(): Promise<void> {
+  return invoke<void>("relay_sign_out");
+}
+
+// Close a live connection without forgetting it.
+export function disconnect(id: string): Promise<void> {
+  return invoke<void>("disconnect", { id });
 }
 
 // Generic JSON-RPC passthrough. The webview is the protocol authority —

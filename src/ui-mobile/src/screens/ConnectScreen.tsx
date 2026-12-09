@@ -1,32 +1,49 @@
 import { useEffect, useState } from "react";
 import {
+  classifyScan,
   connectSaved,
   forgetConnection,
   listSavedConnections,
   pairWithConnectionString,
+  relayStatus,
 } from "../services/rpc";
 import { isScannerAvailable, scanQr } from "../services/scanner";
-import type { SavedConnection } from "../types";
+import type { ActiveConnection, RelayStatus, SavedConnection } from "../types";
 
 interface Props {
-  onConnected: (conn: SavedConnection) => void;
+  onConnected: (conn: ActiveConnection) => void;
+  // Open the relay screen, optionally redeeming a scanned enrolment link.
+  onOpenRelay: (enrolLink?: string) => void;
 }
 
-export function ConnectScreen({ onConnected }: Props) {
+export function ConnectScreen({ onConnected, onOpenRelay }: Props) {
   const [saved, setSaved] = useState<SavedConnection[]>([]);
   const [showPaste, setShowPaste] = useState(false);
   const [pasteValue, setPasteValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scannerOk, setScannerOk] = useState(false);
+  const [relay, setRelay] = useState<RelayStatus | null>(null);
 
   useEffect(() => {
     void listSavedConnections().then(setSaved).catch((e) => setError(String(e)));
     void isScannerAvailable().then(setScannerOk);
+    // Reads the app's relay database only; no keychain, no network.
+    void relayStatus().then(setRelay).catch(() => setRelay(null));
   }, []);
 
   const handlePair = async (connectionString: string) => {
     setError(null);
+    // One scanner for both flows: a relay enrolment link goes to the
+    // relay screen; anything else is a direct pairing string, unchanged.
+    if ((await classifyScan(connectionString)) === "relay_enrolment") {
+      if (relay && !relay.supported) {
+        setError(relay.unsupported_reason ?? "The relay is not available here.");
+        return;
+      }
+      onOpenRelay(connectionString);
+      return;
+    }
     setBusy(true);
     try {
       const result = await pairWithConnectionString(connectionString);
@@ -107,6 +124,25 @@ export function ConnectScreen({ onConnected }: Props) {
         </section>
       )}
 
+      {relay && (
+        <section className="connect-section">
+          <h2 className="section-title">Relay</h2>
+          {relay.supported ? (
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() => onOpenRelay()}
+            >
+              {relay.enrolled
+                ? "Your machines over the relay"
+                : "Add this phone to your relay account"}
+            </button>
+          ) : (
+            <p className="hint">{relay.unsupported_reason}</p>
+          )}
+        </section>
+      )}
+
       <section className="connect-section">
         <h2 className="section-title">Pair a new server</h2>
         <button
@@ -149,7 +185,8 @@ export function ConnectScreen({ onConnected }: Props) {
       <footer className="footnote">
         Pairing is encrypted with TLS + fingerprint pinning. The pairing
         token is one-time; the long-lived session token is stored in this
-        app's sandboxed data directory.
+        app's sandboxed data directory. Relay sessions are end-to-end
+        encrypted; this phone's relay key stays in the iOS Keychain.
       </footer>
     </div>
   );

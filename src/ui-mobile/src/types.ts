@@ -11,6 +11,57 @@ export interface SavedConnection {
   created_at: string;
 }
 
+// What the post-connect screens need from a connection: a direct pairing
+// (`SavedConnection`) and a relayed session both provide it.
+export interface ActiveConnection {
+  id: string;
+  name: string;
+}
+
+// ---------- Relay (#1122) ----------
+
+export interface RelayStatus {
+  supported: boolean;
+  unsupported_reason: string | null;
+  relay_url: string | null;
+  enrolled: boolean;
+}
+
+export interface EnrolStarted {
+  relay_url: string;
+  device_fingerprint: string;
+  expires_in: number;
+}
+
+export type EnrolProgress =
+  | { state: "pending" }
+  | { state: "denied" }
+  | { state: "confirm_account"; account_fingerprint: string }
+  | { state: "enrolled" };
+
+export interface SignInStarted {
+  browser_url: string;
+  user_code: string;
+  expires_in: number;
+  interval: number;
+}
+
+export type SignInProgress =
+  | { state: "pending" }
+  | { state: "denied" }
+  | ({ state: "enrolling" } & EnrolStarted);
+
+export interface RelayDevice {
+  device_id: string;
+  name: string;
+  kind: "desktop" | "mobile" | "server";
+  fingerprint: string;
+  is_self: boolean;
+  online: { connectable: boolean; app_version: string | null } | null;
+}
+
+export type ScanKind = "pairing" | "relay_enrolment" | "unknown";
+
 export interface PairResult {
   connection: SavedConnection;
 }

@@ -18,12 +18,12 @@ import { PlanApprovalCard, type PlanInput } from "../components/PlanApprovalCard
 import type {
   ChatMessage,
   ChatSession,
-  SavedConnection,
+  ActiveConnection,
   Workspace,
 } from "../types";
 
 interface Props {
-  connection: SavedConnection;
+  connection: ActiveConnection;
   workspace: Workspace;
   session: ChatSession;
   onBack: () => void;
