@@ -218,6 +218,7 @@ impl World {
                 app_version: "0.31.0-test".into(),
                 timings: timings(),
                 direct: None,
+                access: None,
             },
         );
         Self {
@@ -1144,4 +1145,41 @@ async fn a_slow_guest_still_learns_why_its_session_ended() {
         ended_reason(&t).await.as_deref(),
         Some(end_reason::DEVICE_REVOKED)
     );
+}
+
+/// Removing one of your own devices ends its session but leaves the
+/// agents it prompted running: they are your own work, not a person's
+/// whose access was taken away (#1126 review).
+#[tokio::test]
+async fn removing_an_own_device_leaves_its_agents_running() {
+    let w = World::new().await;
+    let t = w.connect(&w.b, None).await.unwrap();
+    let v = call(
+        &t,
+        "send_chat_message",
+        json!({"chat_session_id": "c1", "content": "hi"}),
+    )
+    .await;
+    assert!(v.get("error").is_none(), "{v}");
+    let pty = call(&t, "spawn_pty", json!({})).await["result"]["pty_id"]
+        .as_u64()
+        .unwrap();
+    revoke(&w, w.b.device_id());
+    w.relay.announce_log_updated(w.account);
+    assert_eq!(
+        ended_reason(&t).await.as_deref(),
+        Some(end_reason::DEVICE_REVOKED)
+    );
+    // The cleanup that would stop agents runs before terminals close.
+    wait_until(|| w.host.closed_ptys() == vec![pty]).await;
+    let stopped: Vec<String> = w
+        .host
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.method == "stop_agent")
+        .map(|c| c.params.to_string())
+        .collect();
+    assert!(stopped.is_empty(), "{stopped:?}");
 }

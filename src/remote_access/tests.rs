@@ -399,3 +399,660 @@ mod confinement {
         assert!(confine::diff_request(&db, &wt, "src/main.rs", "origin/main").is_ok());
     }
 }
+
+mod scoping {
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    use serde_json::{Value, json};
+
+    use super::super::methods::{LOCAL_ONLY_METHODS, REMOTE_METHODS};
+    use super::super::scope::{self, MethodScope, Scope, ScopeEnv};
+    use super::super::{AccessDenied, CallerContext, Role, authorize, authorize_scoped, events};
+    use crate::db::Database;
+    use crate::db::test_support::{make_repo, make_workspace};
+
+    /// Workspace `wa` (repo `ra`) holds the guest's work; workspace `wb`
+    /// (repo `rb`) is someone else's, its names carrying `SECRET-B`.
+    struct Fixture {
+        db: Database,
+        _dir: tempfile::TempDir,
+        wt_a: std::path::PathBuf,
+        wt_b: std::path::PathBuf,
+        chat_a: String,
+        chat_b: String,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let wt_a = dir.path().join("a");
+        let wt_b = dir.path().join("b");
+        std::fs::create_dir_all(wt_a.join("src")).unwrap();
+        std::fs::create_dir_all(&wt_b).unwrap();
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&make_repo("ra", "/tmp/ra", "repo-a"))
+            .unwrap();
+        db.insert_repository(&make_repo("rb", "/tmp/rb", "SECRET-B-repo"))
+            .unwrap();
+        let mut a = make_workspace("wa", "ra", "alpha");
+        a.worktree_path = Some(wt_a.to_string_lossy().into_owned());
+        db.insert_workspace(&a).unwrap();
+        let mut b = make_workspace("wb", "rb", "SECRET-B");
+        b.worktree_path = Some(wt_b.to_string_lossy().into_owned());
+        db.insert_workspace(&b).unwrap();
+        let chat_a = db.default_session_id_for_workspace("wa").unwrap().unwrap();
+        let chat_b = db.default_session_id_for_workspace("wb").unwrap().unwrap();
+        Fixture {
+            db,
+            _dir: dir,
+            wt_a,
+            wt_b,
+            chat_a,
+            chat_b,
+        }
+    }
+
+    fn workspace_a() -> Scope {
+        Scope::Granted {
+            workspaces: BTreeSet::from(["wa".to_string()]),
+            repositories: BTreeSet::new(),
+        }
+    }
+
+    fn guest(role: Role, scope: Scope) -> CallerContext {
+        CallerContext::relay_session("s1", "Kim's laptop", role, Arc::new(scope), "dev", "acct")
+    }
+
+    fn owns_7(id: u64) -> bool {
+        id == 7
+    }
+
+    fn check(f: &Fixture, scope: Scope, method: &str, params: Value) -> Result<(), AccessDenied> {
+        let env = ScopeEnv {
+            db: &f.db,
+            owns_pty: &owns_7,
+        };
+        authorize_scoped(&guest(Role::Owner, scope), method, params, &env).map(|_| ())
+    }
+
+    /// Params naming B under every spelling any host reads.
+    fn b_params(f: &Fixture) -> Value {
+        json!({
+            "workspace_id": "wb",
+            "workspaceId": "wb",
+            "chat_session_id": f.chat_b,
+            "session_id": f.chat_b,
+            "repository_id": "rb",
+            "repo_id": "rb",
+            "worktree_path": f.wt_b.to_string_lossy(),
+            "file_path": "x",
+            "merge_base": "main",
+            "commit_hash": "abc",
+            "attachment_id": "att-b",
+            "pty_id": 99,
+            "key": "theme",
+            "path": "/etc",
+            "id": "x",
+        })
+    }
+
+    #[test]
+    fn every_remote_method_has_a_scope_rule() {
+        let missing: Vec<&str> = REMOTE_METHODS
+            .iter()
+            .map(|(m, _)| *m)
+            .filter(|m| scope::method_scope(m).is_none())
+            .collect();
+        assert!(missing.is_empty(), "no scope rule for {missing:?}");
+        for (m, _) in scope::METHOD_SCOPES {
+            assert!(
+                REMOTE_METHODS.iter().any(|(r, _)| r == m),
+                "{m} has a scope rule but is not remote-callable"
+            );
+        }
+    }
+
+    #[test]
+    fn every_forwarded_event_has_a_scope_rule() {
+        let missing: Vec<&str> = events::REMOTE_EVENTS
+            .iter()
+            .map(|(e, _)| *e)
+            .filter(|e| scope::event_scope(e).is_none())
+            .collect();
+        assert!(missing.is_empty(), "no scope rule for events {missing:?}");
+    }
+
+    #[test]
+    fn a_method_without_a_scope_rule_is_refused_to_a_scoped_caller() {
+        let f = fixture();
+        // A method a future row adds to the role table but not the scope
+        // table: refused even though the role check passes.
+        let env = ScopeEnv {
+            db: &f.db,
+            owns_pty: &owns_7,
+        };
+        assert!(matches!(
+            scope::check_call(&workspace_a(), &env, "brand_new_method", &mut json!({})),
+            Err(AccessDenied::NotGranted { .. })
+        ));
+        assert!(
+            scope::check_call(&Scope::Machine, &env, "brand_new_method", &mut json!({})).is_ok()
+        );
+    }
+
+    #[test]
+    fn plain_authorize_fails_closed_for_a_scoped_caller() {
+        let err = authorize(&guest(Role::Owner, workspace_a()), "version", json!({})).unwrap_err();
+        assert!(matches!(err, AccessDenied::NotGranted { .. }));
+        assert_eq!(err.rpc_error()["data"]["reason"], "not_granted");
+        // Paired and own devices see the whole machine.
+        assert!(
+            authorize(
+                &CallerContext::paired_session("p", "phone", Role::Viewer),
+                "version",
+                json!({})
+            )
+            .is_ok()
+        );
+    }
+
+    /// Every remote method, called with B's ids, is refused to a guest
+    /// granted only A, except those that name nothing (their results are
+    /// filtered instead).
+    #[test]
+    fn a_guest_granted_one_workspace_cannot_call_anything_in_another() {
+        let f = fixture();
+        for (method, _) in REMOTE_METHODS {
+            let rule = scope::method_scope(method).unwrap();
+            let result = check(&f, workspace_a(), method, b_params(&f));
+            match rule {
+                MethodScope::NoHostData | MethodScope::Listing => {
+                    assert!(result.is_ok(), "{method}: {result:?}")
+                }
+                _ => assert!(
+                    matches!(result, Err(AccessDenied::NotGranted { .. })),
+                    "{method} reached workspace B: {result:?}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn a_guest_with_no_grant_can_call_nothing_that_names_anything() {
+        let f = fixture();
+        let a = json!({"workspace_id": "wa", "chat_session_id": f.chat_a});
+        for (method, _) in REMOTE_METHODS {
+            if !matches!(
+                scope::method_scope(method),
+                Some(MethodScope::NoHostData | MethodScope::Listing)
+            ) {
+                assert!(
+                    check(&f, Scope::Nothing, method, a.clone()).is_err(),
+                    "{method}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_granted_workspace_is_reachable_under_its_rules() {
+        let f = fixture();
+        let s = workspace_a;
+        assert!(
+            check(
+                &f,
+                s(),
+                "get_chat_snapshot",
+                json!({"chat_session_id": f.chat_a})
+            )
+            .is_ok()
+        );
+        assert!(check(&f, s(), "list_chat_sessions", json!({"workspace_id": "wa"})).is_ok());
+        let wt = f.wt_a.to_string_lossy();
+        assert!(
+            check(
+                &f,
+                s(),
+                "load_file_diff",
+                json!({"worktree_path": wt, "file_path": "src", "merge_base": "main"})
+            )
+            .is_ok()
+        );
+        assert!(
+            check(
+                &f,
+                s(),
+                "spawn_pty",
+                json!({"workspace_id": "wa", "cwd": f.wt_a.join("src")})
+            )
+            .is_ok()
+        );
+        assert!(check(&f, s(), "write_pty", json!({"pty_id": 7})).is_ok());
+        // A workspace grant does not cover creating workspaces in its repo.
+        assert!(check(&f, s(), "create_workspace", json!({"repository_id": "ra"})).is_err());
+        // A repository grant covers its workspaces and creating new ones.
+        let repo = Scope::Granted {
+            workspaces: BTreeSet::new(),
+            repositories: BTreeSet::from(["ra".to_string()]),
+        };
+        assert!(
+            check(
+                &f,
+                repo.clone(),
+                "create_workspace",
+                json!({"repository_id": "ra"})
+            )
+            .is_ok()
+        );
+        assert!(
+            check(
+                &f,
+                repo,
+                "get_chat_session",
+                json!({"chat_session_id": f.chat_a})
+            )
+            .is_ok()
+        );
+        // Machine-wide methods stay refused even inside the scope.
+        assert!(check(&f, s(), "read_plan_file", json!({"path": "/x"})).is_err());
+        assert!(
+            check(
+                &f,
+                s(),
+                "add_session_additional_dir",
+                json!({"chat_session_id": f.chat_a, "path": "/"})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn every_spelling_of_an_id_must_be_in_scope() {
+        let f = fixture();
+        for params in [
+            json!({"chat_session_id": f.chat_a, "session_id": f.chat_b}),
+            json!({"chat_session_id": f.chat_b, "session_id": f.chat_a}),
+            json!({"chat_session_id": f.chat_a, "chatSessionId": f.chat_b}),
+            json!({"chat_session_id": f.chat_a, "session_id": 5}),
+            json!({}),
+        ] {
+            assert!(
+                check(&f, workspace_a(), "send_chat_message", params.clone()).is_err(),
+                "{params}"
+            );
+        }
+        assert!(
+            check(
+                &f,
+                workspace_a(),
+                "create_chat_session",
+                json!({"workspace_id": "wa", "workspaceId": "wb"})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_terminal_cannot_start_outside_its_workspace() {
+        let f = fixture();
+        for cwd in [f.wt_b.clone(), f.wt_a.join(".."), "/".into()] {
+            assert!(
+                check(
+                    &f,
+                    workspace_a(),
+                    "spawn_pty",
+                    json!({"workspace_id": "wa", "cwd": cwd})
+                )
+                .is_err(),
+                "{cwd:?}"
+            );
+        }
+        // Someone else's terminal, by id.
+        for m in ["write_pty", "resize_pty", "close_pty"] {
+            assert!(
+                check(&f, workspace_a(), m, json!({"pty_id": 8})).is_err(),
+                "{m}"
+            );
+        }
+    }
+
+    fn desktop_initial_data(f: &Fixture) -> Value {
+        json!({
+            "repositories": [{"id": "ra", "name": "repo-a"}, {"id": "rb", "name": "SECRET-B-repo"}],
+            "workspaces": [
+                {"id": "wa", "repository_id": "ra", "name": "alpha"},
+                {"id": "wb", "repository_id": "rb", "name": "SECRET-B"}
+            ],
+            "worktree_base_dir": "/Users/host/SECRET-B-base",
+            "default_branches": {"ra": "main", "rb": "SECRET-B-main"},
+            "last_messages": [
+                {"workspace_id": "wa", "content": "hi"},
+                {"workspace_id": "wb", "chat_session_id": f.chat_b, "content": "SECRET-B"}
+            ],
+            "scm_cache": [{"workspace_id": "wb", "repo_id": "rb", "pr_json": "SECRET-B"}],
+            "workspace_scm_links": [{"workspace_id": "wb", "title": "SECRET-B"}],
+            "manual_workspace_order_repo_ids": ["ra", "rb"],
+            "some_future_field": "SECRET-B"
+        })
+    }
+
+    #[test]
+    fn listings_show_only_the_granted_workspace() {
+        let f = fixture();
+        let out = scope::filter_result(
+            &workspace_a(),
+            &f.db,
+            "load_initial_data",
+            desktop_initial_data(&f),
+        );
+        assert!(!out.to_string().contains("SECRET-B"), "{out}");
+        assert_eq!(
+            out["workspaces"],
+            json!([{"id": "wa", "repository_id": "ra", "name": "alpha"}])
+        );
+        assert_eq!(out["repositories"][0]["id"], "ra");
+        assert_eq!(out["default_branches"], json!({"ra": "main"}));
+        assert_eq!(out["manual_workspace_order_repo_ids"], json!(["ra"]));
+        assert_eq!(out["worktree_base_dir"], "");
+        let ws = scope::filter_result(
+            &workspace_a(),
+            &f.db,
+            "list_workspaces",
+            json!([{"id": "wa"}, {"id": "wb", "name": "SECRET-B"}]),
+        );
+        assert_eq!(ws, json!([{"id": "wa"}]));
+        // Nothing granted: empty listings.
+        let none = scope::filter_result(
+            &Scope::Nothing,
+            &f.db,
+            "load_initial_data",
+            desktop_initial_data(&f),
+        );
+        assert_eq!(none["workspaces"], json!([]));
+        assert_eq!(none["repositories"], json!([]));
+        assert!(!none.to_string().contains("SECRET-B"));
+        // The whole machine sees everything as sent.
+        let all = scope::filter_result(
+            &Scope::Machine,
+            &f.db,
+            "load_initial_data",
+            desktop_initial_data(&f),
+        );
+        assert_eq!(all, desktop_initial_data(&f));
+    }
+
+    #[test]
+    fn events_reach_a_guest_only_from_its_workspace() {
+        let f = fixture();
+        let mut lookup = &f.db;
+        let mut sees = |e: Value| scope::event_in_scope(&workspace_a(), &mut lookup, &owns_7, &e);
+        assert!(sees(
+            json!({"event": "agent-stream", "payload": {"workspace_id": "wa", "chat_session_id": f.chat_a, "session_id": f.chat_a}})
+        ));
+        assert!(!sees(
+            json!({"event": "agent-stream", "payload": {"workspace_id": "wb", "chat_session_id": f.chat_b}})
+        ));
+        // A mismatched pair is refused.
+        assert!(!sees(
+            json!({"event": "agent-stream", "payload": {"workspace_id": "wa", "chat_session_id": f.chat_b}})
+        ));
+        assert!(!sees(
+            json!({"event": "subagent-run-updated", "payload": {"session_id": f.chat_b}})
+        ));
+        assert!(sees(
+            json!({"event": "subagent-run-updated", "payload": {"session_id": f.chat_a}})
+        ));
+        assert!(!sees(
+            json!({"event": "chat-turn-started", "payload": {"workspaceId": "wb", "chatSessionId": f.chat_b}})
+        ));
+        assert!(sees(
+            json!({"event": "chat-session-created", "payload": {"id": f.chat_a, "workspace_id": "wa", "session_id": "cli-uuid"}})
+        ));
+        assert!(!sees(
+            json!({"event": "workspaces-changed", "payload": {"workspace_id": "wb"}})
+        ));
+        assert!(sees(
+            json!({"event": "pty-output", "payload": {"pty_id": 7}})
+        ));
+        assert!(!sees(
+            json!({"event": "pty-output", "payload": {"pty_id": 8}})
+        ));
+        // No id, an unknown event, a machine-only one: dropped.
+        assert!(!sees(json!({"event": "agent-stream", "payload": {}})));
+        assert!(!sees(
+            json!({"event": "something-new", "payload": {"workspace_id": "wa"}})
+        ));
+        assert!(!sees(
+            json!({"event": "agent-task-output", "payload": {"tab_id": 1}})
+        ));
+    }
+
+    #[test]
+    fn grant_and_ask_settings_are_not_remotely_writable() {
+        use super::super::check_remote_setting_write;
+        assert!(check_remote_setting_write(crate::relay::grants::SETTING_ASK_BEFORE_JOIN).is_err());
+        for m in [
+            "relay_grant_person",
+            "relay_set_person_role",
+            "relay_remove_person",
+            "relay_set_ask_before_join",
+            "relay_answer_join_request",
+            "relay_confirm_invite_grant",
+            "relay_propose_invite_grant",
+        ] {
+            assert!(LOCAL_ONLY_METHODS.contains(&m), "{m}");
+            assert!(
+                authorize(
+                    &CallerContext::paired_session("p", "x", Role::Owner),
+                    m,
+                    json!({})
+                )
+                .is_err()
+            );
+        }
+    }
+
+    fn authorized(
+        f: &Fixture,
+        role: Role,
+        scope: Scope,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, AccessDenied> {
+        let env = ScopeEnv {
+            db: &f.db,
+            owns_pty: &owns_7,
+        };
+        authorize_scoped(&guest(role, scope), method, params, &env).map(|c| c.params().clone())
+    }
+
+    /// C2: a terminal with no cwd starts in the worktree on every host
+    /// (one host uses its own directory for an empty cwd), and a cwd must
+    /// be a directory.
+    #[test]
+    fn a_terminal_with_no_cwd_starts_in_the_worktree() {
+        let f = fixture();
+        let wt = std::fs::canonicalize(&f.wt_a).unwrap();
+        for params in [
+            json!({"workspace_id": "wa"}),
+            json!({"workspace_id": "wa", "cwd": null}),
+            json!({"workspace_id": "wa", "cwd": ""}),
+        ] {
+            let out = authorized(
+                &f,
+                Role::Operator,
+                workspace_a(),
+                "spawn_pty",
+                params.clone(),
+            )
+            .unwrap();
+            assert_eq!(out["cwd"], wt.to_string_lossy().as_ref(), "{params}");
+        }
+        // A cwd that is a file inside the worktree is not a directory.
+        std::fs::write(f.wt_a.join("notes.txt"), "x").unwrap();
+        assert!(
+            authorized(
+                &f,
+                Role::Operator,
+                workspace_a(),
+                "spawn_pty",
+                json!({"workspace_id": "wa", "cwd": f.wt_a.join("notes.txt")})
+            )
+            .is_err()
+        );
+        // The whole machine is left as sent.
+        let out = authorized(
+            &f,
+            Role::Operator,
+            Scope::Machine,
+            "spawn_pty",
+            json!({"workspace_id": "wa"}),
+        )
+        .unwrap();
+        assert!(out.get("cwd").is_none());
+    }
+
+    /// Finding 1: git pathspec magic and globs match files nobody named.
+    #[test]
+    fn a_diff_file_path_with_pathspec_magic_or_globs_is_refused() {
+        let f = fixture();
+        let wt = f.wt_a.to_string_lossy();
+        for file in ["*", "src/*.rs", ":(top)x", ":!x", "a?b", "[ab]", "x:y"] {
+            for method in ["load_file_diff", "load_commit_file_diff"] {
+                assert!(
+                    authorized(
+                        &f,
+                        Role::Viewer,
+                        workspace_a(),
+                        method,
+                        json!({"worktree_path": wt, "file_path": file, "merge_base": "main", "commit_hash": "a"})
+                    )
+                    .is_err(),
+                    "{method} {file}"
+                );
+            }
+        }
+    }
+
+    /// Finding 5: a scoped caller sees repository and workspace rows
+    /// through an allow-list: no host path, scripts, instructions or
+    /// declared inputs.
+    #[test]
+    fn listed_rows_carry_only_allowed_fields() {
+        let f = fixture();
+        let repos = json!([{
+            "id": "ra", "name": "repo-a", "path": "/Users/host/SECRET-path",
+            "setup_script": "SECRET-setup", "archive_script": "SECRET-archive",
+            "custom_instructions": "SECRET-instructions", "required_inputs": [{"key": "SECRET"}],
+            "branch_rename_preferences": "SECRET-pref", "future_field": "SECRET-future",
+            "base_branch": "main", "path_valid": true
+        }]);
+        let out = scope::filter_result(&workspace_a(), &f.db, "list_repositories", repos.clone());
+        assert!(!out.to_string().contains("SECRET"), "{out}");
+        assert_eq!(out[0]["path"], "");
+        assert_eq!(out[0]["base_branch"], "main");
+        let init = scope::filter_result(
+            &workspace_a(),
+            &f.db,
+            "load_initial_data",
+            json!({
+                "repositories": repos,
+                "workspaces": [{"id": "wa", "repository_id": "ra", "name": "alpha",
+                    "worktree_path": "/wt/a", "input_values": {"TOKEN": "SECRET-input"}}],
+            }),
+        );
+        assert!(!init.to_string().contains("SECRET"), "{init}");
+        assert_eq!(init["workspaces"][0]["worktree_path"], "/wt/a");
+        let ws = scope::filter_result(
+            &workspace_a(),
+            &f.db,
+            "list_workspaces",
+            json!([{"id": "wa", "input_values": {"TOKEN": "SECRET-input"}}]),
+        );
+        assert_eq!(ws, json!([{"id": "wa"}]));
+    }
+
+    /// Finding 3: a scoped caller's prompt never bypasses approval,
+    /// whatever its role, and it may not prompt or steer an agent that
+    /// runs without approval.
+    #[test]
+    fn a_scoped_caller_is_clamped_whatever_its_role() {
+        let f = fixture();
+        for role in [Role::Approver, Role::Operator, Role::Owner] {
+            let out = authorized(
+                &f,
+                role,
+                workspace_a(),
+                "send_chat_message",
+                json!({"chat_session_id": f.chat_a, "permission_level": "full"}),
+            )
+            .unwrap();
+            assert_eq!(out["permission_level"], "standard", "{role}");
+            let scoped = guest(role, workspace_a());
+            assert!(
+                super::super::check_prompt(&scoped, Some(true)).is_err(),
+                "{role}"
+            );
+            assert!(super::super::check_steer(&scoped, None).is_err(), "{role}");
+        }
+        // The whole machine keeps what an Approver may do.
+        let machine = guest(Role::Approver, Scope::Machine);
+        assert!(super::super::check_prompt(&machine, Some(true)).is_ok());
+        let out = authorized(
+            &f,
+            Role::Approver,
+            Scope::Machine,
+            "send_chat_message",
+            json!({"chat_session_id": f.chat_a, "permission_level": "full"}),
+        )
+        .unwrap();
+        assert_eq!(out["permission_level"], "full");
+    }
+
+    /// P3: unknown ids are remembered for a moment, then looked up again;
+    /// an event about a workspace granted by id still arrives once its row
+    /// is gone.
+    #[test]
+    fn the_event_lookup_remembers_misses_briefly_and_keeps_deleted_grants() {
+        use super::super::scope::{CachedLookup, ScopeLookup};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.db");
+        let db = Database::open(&path).unwrap();
+        db.insert_repository(&make_repo("ra", "/tmp/ra", "repo-a"))
+            .unwrap();
+
+        let mut cached = CachedLookup::new(Some(path.clone()));
+        assert_eq!(cached.workspace_repository("wa"), None);
+        db.insert_workspace(&make_workspace("wa", "ra", "alpha"))
+            .unwrap();
+        // Remembered as missing.
+        assert_eq!(cached.workspace_repository("wa"), None);
+        // Without the memory, found at once.
+        let mut fresh =
+            CachedLookup::new(Some(path.clone())).with_miss_ttl(std::time::Duration::ZERO);
+        assert_eq!(fresh.workspace_repository("zz"), None);
+        db.insert_workspace(&make_workspace("zz", "ra", "zed"))
+            .unwrap();
+        assert_eq!(fresh.workspace_repository("zz").as_deref(), Some("ra"));
+
+        // Deleted, but granted by id: its events still arrive.
+        let mut empty = CachedLookup::new(None);
+        let deleted = json!({"event": "workspaces-changed", "payload": {"workspace_id": "gone"}});
+        let granted_gone = Scope::Granted {
+            workspaces: BTreeSet::from(["gone".to_string()]),
+            repositories: BTreeSet::new(),
+        };
+        assert!(scope::event_in_scope(
+            &granted_gone,
+            &mut empty,
+            &owns_7,
+            &deleted
+        ));
+        assert!(!scope::event_in_scope(
+            &workspace_a(),
+            &mut empty,
+            &owns_7,
+            &deleted
+        ));
+    }
+}

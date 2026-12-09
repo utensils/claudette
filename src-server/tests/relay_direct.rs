@@ -270,6 +270,7 @@ impl World {
                     listener: Arc::clone(&listener),
                     offer,
                 })),
+                access: None,
             },
         );
         Self {
@@ -1137,6 +1138,7 @@ impl RawPipe {
                 account_fingerprint: String::new(),
             },
             Role::Owner,
+            claudette::remote_access::scope::Scope::Machine,
         );
         let attachment = registry.attach(&session).unwrap();
         let host = RecordingHost::new();
@@ -1324,6 +1326,7 @@ async fn an_upgrade_dropped_mid_handoff_leaves_the_session_to_its_grace() {
             account_fingerprint: String::new(),
         },
         Role::Owner,
+        claudette::remote_access::scope::Scope::Machine,
     );
     // A pipe attachment nobody serves: the handoff never comes.
     let _pipe = registry.attach(&session).unwrap();
@@ -1441,6 +1444,7 @@ async fn a_role_change_during_the_cutover_reaches_the_direct_socket() {
             account_fingerprint: String::new(),
         },
         Role::Owner,
+        claudette::remote_access::scope::Scope::Machine,
     );
     // A pipe attachment nobody serves: the upgrade waits out its handoff,
     // which leaves time to change the role mid-cutover.

@@ -316,6 +316,25 @@ impl RpcHost for TauriRpcHost {
         let agents = state.agents.read().await;
         live_agent_bypasses_approval(agents.get(chat_session_id)?)
     }
+
+    fn db_path(&self) -> Option<std::path::PathBuf> {
+        Some(self.state().db_path.clone())
+    }
+
+    fn prompted_chat(&self, method: &str, params: &Value) -> Option<String> {
+        desktop_prompted_chat(method, params)
+    }
+}
+
+/// The chat the desktop's IPC handlers act on: `send_chat_message` reads
+/// `session_id` first (`parse_send_chat_params`), steering reads
+/// `chat_session_id` first (`param_chat_session_id`).
+fn desktop_prompted_chat(method: &str, params: &Value) -> Option<String> {
+    if method == "send_chat_message" {
+        claudette_server::host::chat_id_preferring(params, "session_id", "chat_session_id")
+    } else {
+        claudette_server::host::chat_id_preferring(params, "chat_session_id", "session_id")
+    }
 }
 
 impl TauriRpcHost {
@@ -393,6 +412,25 @@ impl TauriRpcHost {
 
 #[cfg(test)]
 mod tests {
+    /// #1178: only the chat the desktop's handler acts on is recorded.
+    #[test]
+    fn the_prompted_chat_is_the_one_the_desktop_handler_reads() {
+        let both = serde_json::json!({"chat_session_id": "a", "session_id": "b"});
+        assert_eq!(
+            super::desktop_prompted_chat("send_chat_message", &both).as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            super::desktop_prompted_chat("steer_queued_chat_message", &both).as_deref(),
+            Some("a")
+        );
+        let one = serde_json::json!({"chat_session_id": "a"});
+        assert_eq!(
+            super::desktop_prompted_chat("send_chat_message", &one).as_deref(),
+            Some("a")
+        );
+    }
+
     use super::*;
 
     #[test]

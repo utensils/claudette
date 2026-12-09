@@ -30,6 +30,7 @@ pub mod plan;
 pub mod plugin;
 pub mod plugins_runtime;
 pub mod relay;
+pub mod relay_people;
 pub mod remote;
 pub mod repository;
 pub mod scheduling;

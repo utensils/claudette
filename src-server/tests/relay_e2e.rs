@@ -822,6 +822,7 @@ async fn the_desktop_host_opens_a_direct_listener_only_when_on() {
                 candidates: Some(vec!["127.0.0.1".parse().unwrap()]),
                 ..DirectListenerConfig::default()
             },
+            None,
         )
         .await
         .expect("desktop host starts");

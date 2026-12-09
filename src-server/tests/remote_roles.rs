@@ -515,3 +515,28 @@ async fn the_standalone_diff_handlers_refuse_paths_outside_shared_workspaces() {
         assert!(!err.contains("PRIVATE"));
     }
 }
+
+/// Hosts disagree on which spelling of the chat id wins, so a bypassing
+/// agent named under either one refuses a Collaborator, even when the
+/// other spelling names an agent that asks, or is null.
+#[tokio::test]
+async fn a_collaborator_cannot_reach_a_bypassing_agent_under_another_spelling() {
+    let f = setup().await;
+    let t = connect_as(&f, "collaborator-token").await;
+    for method in ["send_chat_message", "steer_queued_chat_message"] {
+        for ids in [
+            json!({"chat_session_id": null, "session_id": "bypass"}),
+            json!({"chat_session_id": "asks", "session_id": "bypass"}),
+        ] {
+            let mut params = ids.clone();
+            params["content"] = json!("hi");
+            params["permission_level"] = json!("readonly");
+            let resp = send(&t, method, params).await;
+            assert_eq!(
+                resp["error"]["data"]["code"], FORBIDDEN_CODE,
+                "{method} {ids}: {resp}"
+            );
+        }
+        assert!(!f.host.saw(method), "{method} reached the host");
+    }
+}

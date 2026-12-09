@@ -334,6 +334,7 @@ async fn a_relayed_session_carries_rpc_like_a_direct_connection() {
             app_version: "test".into(),
             timings: timings(),
             direct: None,
+            access: None,
         },
     );
 
@@ -388,6 +389,7 @@ async fn the_phone_keeps_its_sessions_on_the_relay() {
             app_version: "test".into(),
             timings: timings(),
             direct: Some(offer.clone()),
+            access: None,
         },
     );
     let transport = open_session(phone.as_ref(), &b64(&host_key), "Phone", timings())

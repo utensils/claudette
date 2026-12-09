@@ -4,7 +4,7 @@
 //! The session layer (Noise, logical sessions, the connect flows) lives in
 //! [`claudette::relay::session`]. This module is the part that needs a
 //! host: every request on a relayed session goes through the same
-//! [`authorize_call`] as a paired WSS connection, with the caller built
+//! role checks as a paired WSS connection ([`crate::host::authorize_call`]), with the caller built
 //! from the session's *current* role, and every event goes through the
 //! same per-role filter. Events come from the host's own bus, which both
 //! hosts already redact for remote clients (no shell environment, argv
@@ -18,19 +18,22 @@ use std::path::Path;
 use std::sync::Arc;
 
 use claudette::db::Database;
+use claudette::relay::grants::{GrantsAccess, PersonGrants};
 use claudette::relay::session::direct::TRANSPORT_MOVED;
 use claudette::relay::session::{
     AcceptorConfig, AcceptorHandle, AttachSignal, Attachment, EventHandoff, Inbound,
     LogicalSession, SecureChannel, SessionServer, SessionTimings, Signaling, TrySendError,
     run_acceptor,
 };
+use claudette::relay::session::{GuestAccess, JoinApprovals};
 use claudette::relay::{RelayClient, RelayDeps, RelayError, RelaySettings};
+use claudette::remote_access::scope::Scope;
 use claudette::remote_access::{self, Role};
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc};
 
 use crate::handler;
-use crate::host::{RpcHost, authorize_call};
+use crate::host::{RpcHost, authorize_session_call, scoped_result};
 use crate::relay_direct::{DirectListener, DirectListenerConfig};
 
 /// The error a host answers `authenticate` and `revoke_session` with
@@ -79,6 +82,46 @@ impl SessionServer for RpcSessionServer {
     async fn close_ptys(&self, session: Arc<LogicalSession>, ptys: Vec<u64>) {
         close_session_ptys(&*self.host, &session, ptys).await;
     }
+
+    async fn stop_agents(&self, session: Arc<LogicalSession>, chats: Vec<String>) {
+        stop_session_agents(&*self.host, &session, chats).await;
+    }
+}
+
+/// Stop the agents of chats a session prompted, and drop their queued
+/// prompts (`stop_agent` does both), once the session lost access to them
+/// (#1126). Run as the session's [`LogicalSession::cleanup_caller`].
+async fn stop_session_agents(host: &dyn RpcHost, session: &LogicalSession, chats: Vec<String>) {
+    let caller = session.cleanup_caller(Role::Approver);
+    for chat in chats {
+        match authorize_session_call(
+            host,
+            &caller,
+            "stop_agent",
+            json!({ "chat_session_id": chat }),
+            &|_| false,
+        )
+        .await
+        {
+            Ok(call) => {
+                if let Err(error) = host.dispatch(call).await {
+                    tracing::debug!(target: "claudette::relay", %chat, %error, "could not stop a relayed session's agent");
+                }
+            }
+            Err(e) => {
+                tracing::warn!(target: "claudette::relay", %chat, error = %e, "could not stop a relayed session's agent");
+            }
+        }
+    }
+}
+
+/// The repository of workspace `id` on `host`, `None` when unknown.
+fn workspace_repository(host: &dyn RpcHost, id: &str) -> Option<String> {
+    let db = Database::open(&host.db_path()?).ok()?;
+    db.scope_workspace(id)
+        .ok()
+        .flatten()
+        .map(|w| w.repository_id)
 }
 
 /// Close terminals a session opened. Checked as the session's caller, at
@@ -86,12 +129,21 @@ impl SessionServer for RpcSessionServer {
 /// leave it running.
 async fn close_session_ptys(host: &dyn RpcHost, session: &LogicalSession, ptys: Vec<u64>) {
     let role = session.role().max(Role::Operator);
+    let caller = session.caller_with_role(role);
+    // Only the terminals handed over here, which the session opened (it
+    // may no longer hold them: a scope narrowed or the session ended).
+    let listed = ptys.clone();
+    let owns = move |id: u64| listed.contains(&id);
     for pty_id in ptys {
-        match remote_access::authorize(
-            &session.caller_with_role(role),
+        match authorize_session_call(
+            host,
+            &caller,
             "close_pty",
             json!({ "pty_id": pty_id }),
-        ) {
+            &owns,
+        )
+        .await
+        {
             Ok(call) => {
                 let _ = host.dispatch(call).await;
             }
@@ -269,6 +321,9 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
     let mut role_notice: Option<Role> = link.announce_role_at_start().then_some(current_role);
     let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS));
     let mut slot: Option<OwnedSemaphorePermit> = None;
+    // Chat → workspace → repository, for scoping events (#1126); only
+    // consulted while the session's scope is narrower than the machine.
+    let mut lookup = claudette::remote_access::scope::CachedLookup::new(host.db_path());
     let timings = session.timings();
     // Set once the session moved to a direct transport: this one then
     // only answers the requests it already carried, for `cutover_drain`.
@@ -393,7 +448,13 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
             event = recv_event(&mut events) => match event {
                 // The current role, so a lowered role stops terminal
                 // output at once.
-                Ok(envelope) if remote_access::events::may_receive(session.role(), &envelope) => {
+                Ok(envelope) if remote_access::events::may_receive(session.role(), &envelope)
+                    && claudette::remote_access::scope::event_in_scope(
+                        &session.scope(),
+                        &mut lookup,
+                        &|id| session.owns_pty(id),
+                        &envelope,
+                    ) => {
                     match link.try_event(&envelope) {
                         Ok(()) => {}
                         Err(TrySendError::Full) => dropped += 1,
@@ -433,10 +494,23 @@ async fn handle_request<L: SessionLink>(
     let closing_pty = (method == "close_pty")
         .then(|| params.get("pty_id").and_then(Value::as_u64))
         .flatten();
-    // The role as it is now (D24); a request already running keeps the
-    // role it was checked with.
+    // The chat the host acts on, read as that host reads it: only it is
+    // stopped later, not another chat a second spelling names (#1178).
+    let prompted_chat: Option<String> =
+        if matches!(method, "send_chat_message" | "steer_queued_chat_message") {
+            host.prompted_chat(method, &params)
+        } else {
+            None
+        };
+    let pty_workspace = (method == "spawn_pty")
+        .then(|| params.get("workspace_id").and_then(Value::as_str))
+        .flatten()
+        .map(String::from);
+    // The role and scope as they are now (D24); a request already running
+    // keeps what it was checked with.
     let caller = session.caller();
-    let call = match authorize_call(&*host, &caller, method, params).await {
+    let owns = |id: u64| session.owns_pty(id);
+    let call = match authorize_session_call(&*host, &caller, method, params, &owns).await {
         Ok(call) => call,
         Err(denied) => {
             tracing::info!(
@@ -454,11 +528,27 @@ async fn handle_request<L: SessionLink>(
     let result = host.dispatch(call).await;
     match (method, &result) {
         ("spawn_pty", Ok(v)) => {
-            if let Some(pty_id) = v.get("pty_id").and_then(Value::as_u64)
-                && !session.track_pty(pty_id)
+            if let Some(pty_id) = v.get("pty_id").and_then(Value::as_u64) {
+                let repo = pty_workspace
+                    .as_deref()
+                    .and_then(|ws| workspace_repository(&*host, ws));
+                let in_scope = |scope: &Scope, ws: &str| {
+                    repo.as_deref()
+                        .is_some_and(|r| scope.allows_workspace_of(ws, r))
+                };
+                if !session.track_pty(pty_id, pty_workspace, in_scope) {
+                    // The session ended, or its scope narrowed past this
+                    // workspace, while the terminal was starting.
+                    close_session_ptys(&*host, &session, vec![pty_id]).await;
+                }
+            }
+        }
+        ("send_chat_message" | "steer_queued_chat_message", Ok(_)) => {
+            if let Some(chat) = prompted_chat
+                && !session.track_prompt(&chat, &caller.scope)
             {
-                // The session ended while this terminal was starting.
-                close_session_ptys(&*host, &session, vec![pty_id]).await;
+                // Access was taken away while this prompt was running.
+                stop_session_agents(&*host, &session, vec![chat]).await;
             }
         }
         ("close_pty", _) => {
@@ -468,6 +558,7 @@ async fn handle_request<L: SessionLink>(
         }
         _ => {}
     }
+    let result = result.map(|v| scoped_result(&*host, &caller, method, v));
     link.respond(&handler::rpc_envelope(id, result)).await;
 }
 
@@ -478,6 +569,7 @@ async fn handle_request<L: SessionLink>(
 /// host's hello does not offer `direct_wss`. Separate from
 /// [`start_relay_host_with_direct`] so tests can run it on an in-process
 /// relay.
+#[allow(clippy::too_many_arguments)]
 pub fn start_acceptor(
     db_path: &Path,
     signaling: Arc<dyn Signaling>,
@@ -486,6 +578,7 @@ pub fn start_acceptor(
     app_version: &str,
     timings: SessionTimings,
     direct_config: DirectListenerConfig,
+    access: Option<Arc<dyn GuestAccess>>,
 ) -> (AcceptorHandle, Option<Arc<DirectListener>>) {
     // Fails closed: a database that cannot be read keeps sessions on the
     // relay rather than opening a listener the user may have turned off.
@@ -509,6 +602,7 @@ pub fn start_acceptor(
             direct: direct
                 .clone()
                 .map(|d| d as Arc<dyn claudette::relay::session::DirectOffer>),
+            access,
         },
     );
     (acceptor, direct)
@@ -523,6 +617,8 @@ pub struct RelayHost {
     /// connections are on (`relay_direct_connections`). It binds only once
     /// a session asks for it.
     direct: Option<Arc<DirectListener>>,
+    /// The person grants of this relay origin (#1126).
+    grants: PersonGrants,
 }
 
 impl RelayHost {
@@ -533,6 +629,13 @@ impl RelayHost {
     /// The direct listener, when direct connections are on.
     pub fn direct_listener(&self) -> Option<&Arc<DirectListener>> {
         self.direct.as_ref()
+    }
+
+    /// The person grants of this host's relay origin. Pass
+    /// [`Self::sessions`] to their write calls so changes reach live
+    /// sessions at once.
+    pub fn grants(&self) -> &PersonGrants {
+        &self.grants
     }
 
     /// The live relayed sessions (list, end one, change a role).
@@ -641,6 +744,7 @@ pub async fn start_relay_host_with_direct(
         server_name,
         app_version,
         direct_config,
+        None,
     )
     .await
     .map(Some)
@@ -653,6 +757,11 @@ pub async fn start_relay_host_with_direct(
 /// The desktop shares one client between its relay settings and the host,
 /// because two clients of one device would race token refreshes, which
 /// the relay treats as reuse.
+///
+/// Other accounts' devices get what their person grants in `db_path` give
+/// (#1126). `approvals` is where "ask me before anyone joins" asks the host
+/// user; without one (headless), every such connect is refused while the
+/// setting is on.
 pub async fn start_relay_host_on(
     client: Arc<RelayClient>,
     db_path: &Path,
@@ -660,6 +769,7 @@ pub async fn start_relay_host_on(
     server_name: String,
     app_version: &str,
     direct_config: DirectListenerConfig,
+    approvals: Option<Arc<JoinApprovals>>,
 ) -> Result<RelayHost, String> {
     if client.own_account().is_none() {
         return Err(RelayError::NotEnrolled.to_string());
@@ -668,6 +778,8 @@ pub async fn start_relay_host_on(
     // Stored before the push, and re-sent after every (re)join.
     let _ = client.set_connectable(true).await;
     let signaling: Arc<dyn Signaling> = Arc::clone(&client) as Arc<dyn Signaling>;
+    let grants = PersonGrants::new(db_path.to_path_buf(), client.origin().clone());
+    let access: Arc<dyn GuestAccess> = Arc::new(GrantsAccess::new(grants.clone(), approvals));
     let (acceptor, direct) = start_acceptor(
         db_path,
         signaling,
@@ -676,11 +788,13 @@ pub async fn start_relay_host_on(
         app_version,
         SessionTimings::default(),
         direct_config,
+        Some(access),
     );
     tracing::info!(target: "claudette::relay", origin = %client.origin().as_str(), "accepting relayed sessions");
     Ok(RelayHost {
         client,
         acceptor,
         direct,
+        grants,
     })
 }

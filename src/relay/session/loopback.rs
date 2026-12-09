@@ -636,6 +636,17 @@ impl Signaling for LoopbackDevice {
         self.send_unchecked_connect_request(host_device_id, resume_session_id)
     }
 
+    async fn send_contact_connect_request(
+        &self,
+        host_account: Uuid,
+        host_device_id: [u8; 32],
+        resume_session_id: Option<Uuid>,
+    ) -> Result<PendingConnect, RelayError> {
+        let pin = self.refresh_pin(host_account)?;
+        pin.require_active(&host_device_id)?;
+        self.send_unchecked_connect_request(host_device_id, resume_session_id)
+    }
+
     async fn cancel_connect(&self, _pending: &PendingConnect) -> Result<(), RelayError> {
         Ok(())
     }

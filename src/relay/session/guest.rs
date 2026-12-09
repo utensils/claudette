@@ -20,8 +20,11 @@ use super::signaling::PeerHead;
 use super::signaling::Signaling;
 use super::transport::{GuestDirect, RelayTransport};
 use super::{SessionError, SessionTimings, exchange_hello, hello_head, verify_peer_head};
-use crate::relay::encoding::parse_uuid;
-use crate::relay::signaling::{ConnectOutcome, PendingConnect, PipeReady, RelayEvent};
+use crate::relay::device_log::ActiveDevice;
+use crate::relay::encoding::{RelayOrigin, now_ms, parse_uuid};
+use crate::relay::signaling::{
+    ConnectAnswer, ConnectOutcome, PendingConnect, PipeReady, RelayEvent, verify_connect_answer,
+};
 
 /// How a guest connects.
 #[derive(Debug, Clone, Copy)]
@@ -72,17 +75,111 @@ pub async fn connect_with(
     timings: SessionTimings,
     options: ConnectOptions,
 ) -> Result<RelayTransport, SessionError> {
+    connect_impl(
+        signaling,
+        None,
+        host_device_id,
+        resume_session_id,
+        client_name,
+        app_version,
+        timings,
+        options,
+    )
+    .await
+}
+
+/// Connect to `host_device_id`, a device of another account,
+/// `host_account`, that this device has pinned (a person who shared a
+/// machine, phase 2). The host decides what this device may do from its
+/// grants (#1126). Needs a [`Signaling`] that can ask another account's
+/// device ([`Signaling::send_contact_connect_request`]).
+#[allow(clippy::too_many_arguments)]
+pub async fn connect_to_contact(
+    signaling: &dyn Signaling,
+    host_account: Uuid,
+    host_device_id: [u8; 32],
+    resume_session_id: Option<Uuid>,
+    client_name: &str,
+    app_version: &str,
+    timings: SessionTimings,
+    options: ConnectOptions,
+) -> Result<RelayTransport, SessionError> {
+    connect_impl(
+        signaling,
+        Some(host_account),
+        host_device_id,
+        resume_session_id,
+        client_name,
+        app_version,
+        timings,
+        options,
+    )
+    .await
+}
+
+/// The host's device from the pinned log of `host_account` (`None`: the
+/// own account).
+fn host_device_in(
+    signaling: &dyn Signaling,
+    host_account: Option<Uuid>,
+    host_device_id: &[u8; 32],
+) -> Result<ActiveDevice, SessionError> {
+    match host_account {
+        None => Ok(signaling.host_device(host_device_id)?),
+        Some(account) => {
+            let pin = signaling
+                .pinned(account)
+                .ok_or(crate::relay::RelayError::Mismatch(
+                    "host account not pinned",
+                ))?;
+            Ok(pin
+                .require_active(host_device_id)
+                .map_err(crate::relay::RelayError::from)?
+                .clone())
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn connect_impl(
+    signaling: &dyn Signaling,
+    host_account: Option<Uuid>,
+    host_device_id: [u8; 32],
+    resume_session_id: Option<Uuid>,
+    client_name: &str,
+    app_version: &str,
+    timings: SessionTimings,
+    options: ConnectOptions,
+) -> Result<RelayTransport, SessionError> {
     // Subscribe before asking, or the answer can slip past.
     let mut events = signaling.events();
-    let pending = signaling
-        .send_connect_request(host_device_id, resume_session_id)
-        .await?;
-    // The host's X25519 key comes from the verified own log (just
-    // refreshed by the request), never from the relay's messages.
-    let host = signaling.host_device(&host_device_id)?;
+    let pending = match host_account {
+        None => {
+            signaling
+                .send_connect_request(host_device_id, resume_session_id)
+                .await?
+        }
+        Some(account) => {
+            signaling
+                .send_contact_connect_request(account, host_device_id, resume_session_id)
+                .await?
+        }
+    };
+    // The host's X25519 key comes from the verified log (just refreshed
+    // by the request), never from the relay's messages.
+    let host = host_device_in(signaling, host_account, &host_device_id)?;
+    let verify = |answer: &ConnectAnswer| -> Result<ConnectOutcome, crate::relay::RelayError> {
+        match host_account {
+            None => signaling.verify_connect_answer(answer, &pending),
+            Some(_) => {
+                let origin = RelayOrigin::parse(&pending.request.relay_origin)?;
+                verify_connect_answer(answer, &pending, &host, &origin, now_ms())
+            }
+        }
+    };
     let waited = tokio::time::timeout(
         timings.connect,
-        wait_for_session(signaling, &mut events, &pending),
+        wait_for_session(&mut events, &pending, &verify),
     )
     .await;
     let (session_id, ready) = match waited {
@@ -134,19 +231,17 @@ pub async fn connect_with(
         channel.close().await;
         return Err(SessionError::Protocol("hello names another session".into()));
     }
-    // The host is a device of the own account, so its head is the own
-    // log's.
-    let checked = match signaling.own_pin() {
-        Some(pin) => verify_peer_head(signaling, pin.account_id(), &host_hello).await,
-        None => Err(SessionError::Relay(crate::relay::RelayError::NotEnrolled)),
+    // The host's head is its account's log head: the own log's, or the
+    // pinned contact's.
+    let checked = match (host_account, signaling.own_pin()) {
+        (Some(account), _) => verify_peer_head(signaling, account, &host_hello).await,
+        (None, Some(pin)) => verify_peer_head(signaling, pin.account_id(), &host_hello).await,
+        (None, None) => Err(SessionError::Relay(crate::relay::RelayError::NotEnrolled)),
     };
     let refused = match checked {
         Ok(PeerHead::Current) => None,
         // The newer log must still list the host.
-        Ok(PeerHead::Advanced) => signaling
-            .host_device(&host_device_id)
-            .err()
-            .map(SessionError::from),
+        Ok(PeerHead::Advanced) => host_device_in(signaling, host_account, &host_device_id).err(),
         Ok(other) => Some(SessionError::PeerLog {
             reason: other
                 .refusal_reason()
@@ -181,9 +276,9 @@ pub async fn connect_with(
 /// Wait for the verified answer and this side's pipe ticket, in whichever
 /// order the relay delivers them.
 async fn wait_for_session(
-    signaling: &dyn Signaling,
     events: &mut tokio::sync::broadcast::Receiver<RelayEvent>,
     pending: &PendingConnect,
+    verify: &(dyn Fn(&ConnectAnswer) -> Result<ConnectOutcome, crate::relay::RelayError> + Sync),
 ) -> Result<(Uuid, PipeReady), SessionError> {
     let request_id = pending.request.request_id;
     let mut accepted: Option<Uuid> = None;
@@ -202,7 +297,7 @@ async fn wait_for_session(
         let ours = |id: &str| parse_uuid("request_id", id).ok() == Some(request_id);
         match event {
             RelayEvent::ConnectAnswer(answer) if ours(&answer.request_id) => {
-                match signaling.verify_connect_answer(&answer, pending)? {
+                match verify(&answer)? {
                     ConnectOutcome::Accepted { session_id } => accepted = Some(session_id),
                     ConnectOutcome::Denied(reason) => return Err(SessionError::Denied(reason)),
                 }
