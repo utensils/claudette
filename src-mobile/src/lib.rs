@@ -15,10 +15,14 @@
 //! before any screens exist.
 
 pub mod commands;
+pub mod direct;
+pub mod link;
 pub mod relay;
 pub mod relay_commands;
 pub mod state;
 pub mod storage;
+#[cfg(test)]
+mod test_support;
 
 /// Tauri entry point. The `mobile_entry_point` attribute exposes a
 /// FFI-friendly `start_app` symbol when building for iOS / Android so
@@ -62,6 +66,8 @@ pub fn run() {
             commands::connect_saved,
             commands::forget_connection,
             commands::send_rpc,
+            commands::connection_states,
+            commands::resume_connections,
             relay_commands::classify_scan,
             relay_commands::relay_status,
             relay_commands::relay_begin_enrol,
