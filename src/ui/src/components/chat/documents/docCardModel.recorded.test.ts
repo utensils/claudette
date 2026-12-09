@@ -1,18 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { docCardModel } from "./docCardModel";
-import { normalizeDocToolCall } from "./docToolCall";
+import { isDocCardActivity, normalizeDocToolCall } from "./docToolCall";
 import { RECORDED, RECORDED_HTML, recordedActivities, type Harness } from "./docToolShapes.test-util";
 
 // Real tool calls recorded from a live dev app (Claude Code and Antigravity;
 // Codex is still derived, see docToolShapes.test-util.ts).
 
-const RECORDED_HARNESSES: Harness[] = ["claude_code", "antigravity"];
+type RecordedHarness = Extract<Harness, "claude_code" | "antigravity">;
+const RECORDED_HARNESSES: RecordedHarness[] = ["claude_code", "antigravity"];
 
-const IDS: Record<string, string> = {
+const IDS: Record<RecordedHarness, string> = {
   claude_code: "1145a5a7-8cca-4ffb-b084-ff2425cdbad0",
   antigravity: "9eb932b3-5133-4b4f-bce6-7289d23197a9",
 };
-const TITLES: Record<string, string> = {
+const TITLES: Record<RecordedHarness, string> = {
   claude_code: "UAT Claude Code",
   antigravity: "UAT Antigravity",
 };
@@ -72,7 +73,19 @@ describe("recorded document tool calls", () => {
         });
       });
 
-      it("gives doc_guide no card, live or not", () => {
+      it("gates cards on isDocCardActivity: false for doc_guide, true for the card tools", () => {
+        // ToolActivityRow checks this before docCardModel, so it is the real
+        // reason a doc_guide call renders as the ordinary row.
+        expect(isDocCardActivity(activityFor(harness, "doc_guide"))).toBe(false);
+        for (const label of ["doc_create ok", "doc_edit ok", "doc_edit conflict"]) {
+          expect(isDocCardActivity(activityFor(harness, label))).toBe(true);
+        }
+      });
+
+      it("pins docCardModel for the truncated doc_guide result", () => {
+        // docCardModel does not filter by tool. It is null here only because
+        // the recorded (truncated) result is not parseable, not because
+        // doc_guide is not a card tool.
         const activity = activityFor(harness, "doc_guide");
         expect(docCardModel(activity, false)).toBeNull();
         expect(docCardModel(activity, true)).toBeNull();
@@ -94,7 +107,7 @@ describe("recorded document tool calls", () => {
   });
 
   it("Antigravity adds toolSummary to the input and stores bare result strings", () => {
-    for (const label of ["doc_guide", "doc_edit ok", "doc_edit conflict"]) {
+    for (const label of ["doc_guide", "doc_create ok", "doc_edit ok", "doc_edit conflict"]) {
       const activity = activityFor("antigravity", label);
       const input = JSON.parse(activity.inputJson) as Record<string, unknown>;
       expect(typeof input.toolSummary).toBe("string");

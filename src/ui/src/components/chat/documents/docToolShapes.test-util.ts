@@ -149,6 +149,10 @@ export interface RecordedCall {
  *  with a stale base_version (version conflict). Local paths are scrubbed; the
  *  doc_guide results are truncated (marked in the text); the doc_create `html`
  *  was shortened to a small valid document, everything else is verbatim. */
+// The shortened html is a stand-in: the later doc_edit inputs still target the
+// original (unshortened) document text, so the recordings are not
+// self-consistent as a document. The card model never reads document text
+// beyond its size and script hosts, so that does not matter here.
 export const RECORDED_HTML = "<!doctype html><html><head><title>UAT</title></head><body><h1>UAT</h1></body></html>";
 export const RECORDED: RecordedCall[] = [
   {
