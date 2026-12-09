@@ -14,8 +14,9 @@ use claudette::documents::error::DocumentError;
 use claudette::documents::export::{ExportedDocument, clear_temp_dir, export_dir};
 use claudette::documents::store::DocumentStore;
 use claudette::model::{
-    DiffKind, Document, DocumentDiff, DocumentMetaResult, DocumentMetaUpdate, DocumentSearch,
-    DocumentSearchHit, DocumentVersion, DocumentVersionContent, DocumentWriteResult,
+    DiffKind, Document, DocumentDiff, DocumentFacets, DocumentMetaResult, DocumentMetaUpdate,
+    DocumentSearch, DocumentSearchHit, DocumentVersion, DocumentVersionContent,
+    DocumentWriteResult,
 };
 
 use crate::document_events::{DocumentChangedPayload, emit_document_changed};
@@ -63,6 +64,12 @@ pub async fn documents_count(
     state: State<'_, AppState>,
 ) -> Result<u64, String> {
     with_store(&state, move |s| s.count(&query)).await
+}
+
+/// The values the library's filters offer: only those some document has.
+#[tauri::command]
+pub async fn documents_facets(state: State<'_, AppState>) -> Result<DocumentFacets, String> {
+    with_store(&state, |s| s.facets()).await
 }
 
 #[tauri::command]

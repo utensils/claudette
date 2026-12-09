@@ -31,11 +31,11 @@ pub use chat_session::{AttentionKind, ChatSession, SessionStatus, validate_sessi
 pub use checkpoint::{CheckpointFile, CompletedTurnData, ConversationCheckpoint, TurnToolActivity};
 pub use document::{
     ClaudeArtifactsMode, ConflictVersion, DiffKind, DiffOp, DiffRow, DiffStats, Document,
-    DocumentAuthor, DocumentConflict, DocumentDiff, DocumentEdit, DocumentMetaResult,
-    DocumentMetaUpdate, DocumentProvenance, DocumentSearch, DocumentSearchHit, DocumentSource,
-    DocumentVersion, DocumentVersionContent, DocumentWarning, DocumentWriteResult,
-    DocumentsUnavailableReason, GuideBundle, MatchRange, NewDocument, SearchScope, SearchSnippet,
-    WarningCode, WriteOrigin, WriteSource,
+    DocumentAuthor, DocumentConflict, DocumentDiff, DocumentEdit, DocumentFacetEntry,
+    DocumentFacets, DocumentMetaResult, DocumentMetaUpdate, DocumentProvenance, DocumentSearch,
+    DocumentSearchHit, DocumentSource, DocumentVersion, DocumentVersionContent, DocumentWarning,
+    DocumentWriteResult, DocumentsUnavailableReason, GuideBundle, MatchRange, NewDocument,
+    SearchScope, SearchSnippet, WarningCode, WriteOrigin, WriteSource,
 };
 pub use end_reason::EndReason;
 pub use metric_detail::{

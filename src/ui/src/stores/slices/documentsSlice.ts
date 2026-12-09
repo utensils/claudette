@@ -1,10 +1,12 @@
 import type { StateCreator } from "zustand";
 import {
   countDocuments,
+  getDocumentFacets,
   getDocumentsAvailability,
   searchDocuments,
 } from "../../services/tauri/documents";
 import type {
+  DocumentFacets,
   DocumentSearch,
   DocumentSearchHit,
   DocumentsAvailability,
@@ -27,6 +29,14 @@ export interface DocumentsFilters {
   /** Show only pinned documents. */
   pinned: boolean;
 }
+
+export const EMPTY_DOCUMENT_FACETS: DocumentFacets = {
+  repositories: [],
+  workspaces: [],
+  harnesses: [],
+  tags: [],
+  pinned_count: 0,
+};
 
 export const DEFAULT_DOCUMENTS_FILTERS: DocumentsFilters = {
   query: "",
@@ -96,6 +106,9 @@ export interface DocumentsSlice {
   documentsCount: number;
   /** Every non-archived document: the sidebar badge. */
   documentsTotalCount: number;
+  /** What the filters can be set to, and the pinned count. Reloaded with the
+   *  list; kept as it was if that one call fails. */
+  documentsFacets: DocumentFacets;
   documentsFilters: DocumentsFilters;
   documentsViewMode: DocumentsViewMode;
   documentsLoading: boolean;
@@ -129,6 +142,7 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
     documentsList: [],
     documentsCount: 0,
     documentsTotalCount: 0,
+    documentsFacets: EMPTY_DOCUMENT_FACETS,
     documentsFilters: DEFAULT_DOCUMENTS_FILTERS,
     documentsViewMode: "grid",
     documentsLoading: false,
@@ -166,13 +180,20 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
       const search = documentsFiltersToSearch(get().documentsFilters);
       set({ documentsLoading: true });
       try {
-        const [hits, count, total] = await Promise.all([
+        const [hits, count, total, facets] = await Promise.all([
           searchDocuments(search),
           countDocuments({ ...search, limit: null, offset: null }),
           countDocuments({}),
+          // The list matters more than its filter choices: a failure here
+          // keeps the previous choices instead of failing the refresh.
+          getDocumentFacets().catch((err) => {
+            console.debug("Document facets unavailable", err);
+            return null;
+          }),
         ]);
         if (seq !== refreshSeq) return;
         set({
+          ...(facets ? { documentsFacets: facets } : {}),
           documentsList: hits,
           documentsCount: count,
           documentsTotalCount: total,

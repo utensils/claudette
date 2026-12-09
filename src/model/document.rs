@@ -422,3 +422,24 @@ mod tests {
         assert_eq!(all, serde_json::json!({"kind": "all"}));
     }
 }
+
+/// A repository or workspace a document was written in, named as it was at
+/// the time (documents outlive both).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentFacetEntry {
+    pub id: String,
+    pub name: Option<String>,
+    /// For a workspace, the repository it was written in, when known.
+    pub repository_id: Option<String>,
+}
+
+/// The values the library's filters can take: only those some document has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentFacets {
+    pub repositories: Vec<DocumentFacetEntry>,
+    pub workspaces: Vec<DocumentFacetEntry>,
+    pub harnesses: Vec<String>,
+    pub tags: Vec<String>,
+    /// Pinned documents that are not archived.
+    pub pinned_count: u64,
+}

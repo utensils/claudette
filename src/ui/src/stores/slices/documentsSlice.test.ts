@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   searchDocuments: vi.fn(),
   countDocuments: vi.fn(),
   getDocumentsAvailability: vi.fn(),
+  getDocumentFacets: vi.fn(),
 }));
 
 vi.mock("../../services/tauri/documents", () => mocks);
@@ -12,6 +13,7 @@ import type { DocumentRecord, DocumentSearchHit } from "../../types/documents";
 import { useAppStore } from "../useAppStore";
 import {
   DEFAULT_DOCUMENTS_FILTERS,
+  EMPTY_DOCUMENT_FACETS,
   DOCUMENTS_AVAILABILITY_RETRIES,
   DOCUMENTS_AVAILABILITY_RETRY_MS,
   DOCUMENTS_REFRESH_DELAY_MS,
@@ -60,6 +62,7 @@ describe("documentsSlice", () => {
     mocks.searchDocuments.mockReset().mockResolvedValue([]);
     mocks.countDocuments.mockReset().mockResolvedValue(0);
     mocks.getDocumentsAvailability.mockReset();
+    mocks.getDocumentFacets.mockReset().mockResolvedValue(EMPTY_DOCUMENT_FACETS);
     reset();
   });
 
@@ -97,6 +100,43 @@ describe("documentsSlice", () => {
     });
   });
 
+  it("each filter maps to its own core field, alone and combined", () => {
+    const now = Date.parse("2026-12-09T12:00:00.000Z");
+    const only = (patch: Partial<typeof DEFAULT_DOCUMENTS_FILTERS>) =>
+      documentsFiltersToSearch({ ...DEFAULT_DOCUMENTS_FILTERS, ...patch }, now);
+    expect(only({ repositoryId: "r1" })).toEqual({ limit: 200, repository_id: "r1" });
+    expect(only({ workspaceId: "w1" })).toEqual({ limit: 200, workspace_id: "w1" });
+    expect(only({ harness: "CLI" })).toEqual({ limit: 200, harness: "CLI" });
+    expect(only({ tag: "ci" })).toEqual({ limit: 200, tags: ["ci"] });
+    expect(only({ archived: true })).toEqual({ limit: 200, archived: true });
+    expect(only({ pinned: true })).toEqual({ limit: 200, pinned: true });
+    expect(only({ query: "latency" })).toEqual({ limit: 200, query: "latency" });
+    expect(only({ updated: "day" }).updated_after).toBe("2026-12-08T12:00:00.000Z");
+    expect(only({ updated: "week" }).updated_after).toBe("2026-12-02T12:00:00.000Z");
+    expect(only({ updated: "month" }).updated_after).toBe("2026-11-09T12:00:00.000Z");
+    // Unset filters never leak into the request.
+    expect(only({ query: "   " })).toEqual({ limit: 200 });
+  });
+
+  it("changing a filter refreshes the list with that filter, and a reset clears it", async () => {
+    vi.useFakeTimers();
+    useAppStore.getState().setDocumentsFilters({ repositoryId: "r1", harness: "codex" });
+    useAppStore.getState().setDocumentsFilters({ tag: "ci" });
+    await vi.advanceTimersByTimeAsync(DOCUMENTS_REFRESH_DELAY_MS);
+    expect(mocks.searchDocuments).toHaveBeenCalledTimes(1);
+    expect(mocks.searchDocuments).toHaveBeenLastCalledWith({
+      limit: 200,
+      repository_id: "r1",
+      harness: "codex",
+      tags: ["ci"],
+    });
+
+    useAppStore.getState().resetDocumentsFilters();
+    await vi.advanceTimersByTimeAsync(DOCUMENTS_REFRESH_DELAY_MS);
+    expect(mocks.searchDocuments).toHaveBeenLastCalledWith({ limit: 200 });
+    expect(useAppStore.getState().documentsFilters).toEqual(DEFAULT_DOCUMENTS_FILTERS);
+  });
+
   it("refresh loads the list, the filtered count and the unfiltered total", async () => {
     mocks.searchDocuments.mockResolvedValue([hit("a"), hit("b")]);
     mocks.countDocuments.mockImplementation(async (q: { tags?: string[] }) => (q.tags ? 2 : 9));
@@ -110,6 +150,27 @@ describe("documentsSlice", () => {
     expect(s.documentsTotalCount).toBe(9);
     expect(s.documentsLoading).toBe(false);
     expect(mocks.countDocuments).toHaveBeenCalledWith({});
+  });
+
+  it("loads the filter choices with the list and keeps them if that call fails", async () => {
+    const facets = {
+      repositories: [{ id: "r1", name: "seed-shop", repository_id: null }],
+      workspaces: [{ id: "w1", name: "checkout", repository_id: "r1" }],
+      harnesses: ["codex"],
+      tags: ["ci"],
+      pinned_count: 2,
+    };
+    mocks.getDocumentFacets.mockResolvedValue(facets);
+    await useAppStore.getState().refreshDocuments();
+    expect(useAppStore.getState().documentsFacets).toEqual(facets);
+
+    mocks.getDocumentFacets.mockRejectedValue(new Error("boom"));
+    mocks.searchDocuments.mockResolvedValue([hit("a")]);
+    await useAppStore.getState().refreshDocuments();
+    const s = useAppStore.getState();
+    expect(s.documentsFacets).toEqual(facets);
+    expect(s.documentsList).toHaveLength(1);
+    expect(s.documentsError).toBeNull();
   });
 
   it("drops a reply that a newer refresh overtook", async () => {

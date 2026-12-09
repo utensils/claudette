@@ -151,6 +151,35 @@ describe("DocumentFrame", () => {
     expect(onOpenLink).toHaveBeenCalledWith("https://example.com/");
   });
 
+  it("a non-interactive frame ignores selections and links but still reports its height", async () => {
+    const onSelection = vi.fn();
+    const onOpenLink = vi.fn();
+    const { container } = await renderUi(
+      <DocumentFrame
+        documentId={ID}
+        version={2}
+        title=""
+        autoHeight
+        interactive={false}
+        onSelection={onSelection}
+        onOpenLink={onOpenLink}
+      />,
+    );
+    const frame = frameOf(container);
+    focused = frame;
+    expect(frame.getAttribute("tabindex")).toBe("-1");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-popups");
+
+    await post(frame.contentWindow, { kind: "selection", quote: "picked" });
+    await post(frame.contentWindow, { kind: "open-link", url: "https://example.com/" });
+    await post(frame.contentWindow, { kind: "height", height: 400 });
+
+    expect(onSelection).not.toHaveBeenCalled();
+    expect(onOpenLink).not.toHaveBeenCalled();
+    expect(shownUrl()).toBeNull();
+    expect(frameOf(container).style.height).toBe("400px");
+  });
+
   it("refuses a link when the frame does not have focus, even with activation", async () => {
     const onOpenLink = vi.fn();
     const { container } = await renderUi(

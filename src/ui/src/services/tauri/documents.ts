@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   DiffKind,
   DocumentDiff,
+  DocumentFacets,
   DocumentMetaResult,
   DocumentMetaUpdate,
   DocumentRecord,
@@ -29,6 +30,11 @@ export function searchDocuments(query: DocumentSearch): Promise<DocumentSearchHi
 /** How many documents `searchDocuments` would find with no limit. */
 export function countDocuments(query: DocumentSearch): Promise<number> {
   return invoke("documents_count", { query });
+}
+
+/** The values the library's filters offer: only those some document has. */
+export function getDocumentFacets(): Promise<DocumentFacets> {
+  return invoke("documents_facets");
 }
 
 export function getDocument(id: string): Promise<DocumentRecord> {
