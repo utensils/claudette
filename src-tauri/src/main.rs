@@ -18,6 +18,7 @@ mod notification_macos;
 mod ops_hooks;
 #[cfg(feature = "voice")]
 mod platform_speech;
+mod presence;
 mod pty;
 mod pty_tracker;
 #[cfg(feature = "server")]
@@ -673,6 +674,7 @@ fn main() {
         .manage(remote_manager)
         .manage(relay_ui::RelayUiState::default())
         .manage(relay_people::RelayPeopleState::default())
+        .manage(presence::PresenceState::default())
         .manage(mcp_supervisor)
         .manage(claudette::process_watch::ChildProcessWatch::default());
     #[cfg(feature = "server")]
@@ -1503,6 +1505,8 @@ fn main() {
             commands::relay_people::relay_answer_join_request,
             commands::relay_people::relay_propose_invite_grant,
             commands::relay_people::relay_confirm_invite_grant,
+            commands::presence::presence_report_local,
+            commands::presence::presence_leave_local,
             // Usage
             commands::usage::get_claude_code_usage,
             commands::usage::get_session_usage,

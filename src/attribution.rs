@@ -324,9 +324,12 @@ pub fn claim(
 
 impl Pending {
     /// Finish after the host ran the call: record an answer or approval
-    /// that succeeded, or drop a prompt's claim if its message was never
-    /// written. Failures are logged, not returned: the action already
-    /// happened (or did not), whatever the record says.
+    /// that succeeded, or drop the claim of a prompt that failed before
+    /// its message was written. A prompt or steer that succeeded keeps its
+    /// claim even if its message is not written yet: a host may queue a
+    /// steer and write it when the current turn ends. Failures are logged,
+    /// not returned: the action already happened (or did not), whatever
+    /// the record says.
     pub fn finish(self, succeeded: bool) {
         let db = match Database::open(&self.db_path) {
             Ok(db) => db,
@@ -336,7 +339,8 @@ impl Pending {
             }
         };
         let result = match (&self.row.message_id, succeeded) {
-            (Some(message_id), _) => db.release_unused_message_attribution(message_id),
+            (Some(_), true) => Ok(()),
+            (Some(message_id), false) => db.release_unused_message_attribution(message_id),
             (None, true) => db.record_tool_attribution(&self.row),
             (None, false) => Ok(()),
         };

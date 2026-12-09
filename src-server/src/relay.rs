@@ -457,6 +457,8 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
                     ) => {
                     match link.try_event(&envelope) {
                         Ok(()) => {}
+                        // Presence heals itself; no resync for it.
+                        Err(TrySendError::Full) if remote_access::events::is_droppable(&envelope) => {}
                         Err(TrySendError::Full) => dropped += 1,
                         Err(TrySendError::Session(_)) => break,
                     }
@@ -466,6 +468,9 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
                 Err(broadcast::error::RecvError::Closed) => break,
             },
         }
+    }
+    if session.is_ended() {
+        host.caller_left(&session.caller());
     }
     link.close().await;
 }
@@ -525,7 +530,7 @@ async fn handle_request<L: SessionLink>(
             return;
         }
     };
-    let result = host.dispatch_rpc(call).await;
+    let result = crate::host::dispatch_attributed(&*host, call).await;
     match (method, &result) {
         ("spawn_pty", Ok(v)) => {
             if let Some(pty_id) = v.get("pty_id").and_then(Value::as_u64) {

@@ -153,6 +153,21 @@ fn a_prompt_that_was_never_written_leaves_no_author() {
     );
 }
 
+/// A host may queue a steer and write its message when the turn ends.
+#[test]
+fn a_steer_queued_by_the_host_keeps_its_author_until_written() {
+    let (_dir, path, chat) = world();
+    let mut params = json!({"chat_session_id": chat});
+    normalize_params("steer_queued_chat_message", &mut params);
+    let id = params["message_id"].as_str().unwrap().to_string();
+    claim(&path, &kim(), "steer_queued_chat_message", &params, Some(&chat))
+        .unwrap()
+        .unwrap()
+        .finish(true);
+    persist(&path, &id);
+    assert_eq!(history(&path, &chat)[0].author, Some(kim_author()));
+}
+
 #[test]
 fn a_prompt_that_failed_after_writing_its_message_keeps_its_author() {
     let (_dir, path, chat) = world();

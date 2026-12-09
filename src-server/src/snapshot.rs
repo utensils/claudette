@@ -130,6 +130,7 @@ pub async fn build(
         .list_chat_messages_page(chat_session_id, limit + 1, before_message_id)
         .map_err(|e| e.to_string())?;
     let has_more = trim_peeked_message_page(&mut messages, limit);
+    claudette::attribution::attach_authors(&db, &mut messages);
 
     let total_count = db
         .count_chat_messages_for_session(chat_session_id)
