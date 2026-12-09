@@ -100,6 +100,35 @@ test-rust: ## Tests for claudette, -server, -cli (CI: Test; T=<filter>)
 test-ui: $(UI)/node_modules ## Frontend tests with vitest (CI: Frontend; T=<path or pattern>)
 	cd $(UI) && $(RUN) bun run test $(T)
 
+# --- Mobile front end (src/ui-mobile) ----------------------------------------------
+# Separate from the desktop targets above: `lint-mobile` and `test-mobile` mean the
+# claudette-mobile Rust crate. Not part of `make check` or CI yet (CI has no job for it).
+
+UIM := src/ui-mobile
+
+.PHONY: setup-ui-mobile typecheck-ui-mobile lint-ui-mobile test-ui-mobile build-ui-mobile check-ui-mobile
+
+$(UIM)/node_modules: $(UIM)/package.json $(UIM)/bun.lock
+	cd $(UIM) && $(RUN) bun install --frozen-lockfile
+	@touch $@
+
+setup-ui-mobile: $(UIM)/node_modules ## Install the mobile front end's dependencies
+
+typecheck-ui-mobile: $(UIM)/node_modules ## TypeScript project build check for src/ui-mobile
+	cd $(UIM) && $(RUN) bunx tsc -b
+
+lint-ui-mobile: $(UIM)/node_modules ## Raw-colour check + ESLint for src/ui-mobile
+	cd $(UIM) && $(RUN) bun run lint:css
+	cd $(UIM) && $(RUN) bun run lint
+
+test-ui-mobile: $(UIM)/node_modules ## vitest for src/ui-mobile (T=<path or pattern>)
+	cd $(UIM) && $(RUN) bun run test $(T)
+
+build-ui-mobile: $(UIM)/node_modules ## Production build of src/ui-mobile (tsc + vite)
+	cd $(UIM) && $(RUN) bun run build
+
+check-ui-mobile: typecheck-ui-mobile lint-ui-mobile test-ui-mobile build-ui-mobile ## All the src/ui-mobile checks
+
 test-tauri: sidecar ## Tests for claudette-tauri (CI only compiles them; T=<filter>)
 	$(RUN) cargo test -p claudette-tauri $(T)
 

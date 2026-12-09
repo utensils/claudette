@@ -1,0 +1,21 @@
+.chip {
+  --chip-color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--chip-color) 40%, var(--divider));
+  border-radius: var(--radius-pill);
+  color: var(--chip-color);
+  font-size: var(--type-chip-size);
+  font-weight: 500;
+  line-height: var(--type-chip-lh);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.neutral { --chip-color: var(--text-muted); }
+.ok      { --chip-color: var(--chip-ok); }
+.warn    { --chip-color: var(--chip-warn); }
+.bad     { --chip-color: var(--chip-bad); }
+.ask     { --chip-color: var(--chip-ask); }

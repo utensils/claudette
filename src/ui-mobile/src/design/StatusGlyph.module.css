@@ -1,0 +1,62 @@
+/* The 3x3 pixel glyph. Cells are currentColor squares; the state class sets
+   the colour. Cell maps live in StatusGlyph.tsx. */
+
+.root {
+  display: inline-grid;
+  grid-template-columns: repeat(3, var(--glyph-cell));
+  grid-template-rows: repeat(3, var(--glyph-cell));
+  flex: none;
+  vertical-align: middle;
+  color: var(--text-dim);
+}
+
+.sizeSm { --glyph-cell: 3px; }
+.sizeLg { --glyph-cell: 5px; }
+
+.cell {
+  background: currentColor;
+  opacity: 0;
+}
+
+.on { opacity: 1; }
+
+.running  { color: var(--status-running); }
+.needsYou { color: var(--badge-ask); }
+.plan     { color: var(--badge-plan); }
+.done     { color: var(--badge-done); }
+.stopped  { color: var(--status-stopped); }
+.idle     { color: var(--status-idle); }
+.sleeping { color: var(--status-idle); }
+
+/* Running: a 3-cell snake around the ring. Each ring cell runs the same
+   8-step loop (lit for 3 steps) offset by its place on the ring, so the lit
+   run walks clockwise one cell per --pulse-step. */
+.running .ring {
+  opacity: 0.25;
+  animation: glyphSnake calc(var(--pulse-step) * 8) step-end infinite;
+  animation-delay: calc(var(--pulse-step) * (var(--ring-step) - 8));
+}
+
+@keyframes glyphSnake {
+  0%    { opacity: 1; }
+  37.5% { opacity: 0.25; }
+  100%  { opacity: 0.25; }
+}
+
+/* Needs you: the plus blinks. */
+.needsYou .on {
+  animation: glyphBlink 1.6s step-end infinite;
+}
+
+@keyframes glyphBlink {
+  0%   { opacity: 1; }
+  50%  { opacity: 0.25; }
+  100% { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Running freezes on its top row; needs-you holds steady. */
+  .running .ring { animation: none; opacity: 0.25; }
+  .running .ring.top { opacity: 1; }
+  .needsYou .on { animation: none; opacity: 1; }
+}

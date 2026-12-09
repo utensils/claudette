@@ -1,0 +1,94 @@
+.group {
+  container-type: inline-size;
+  margin: 0;
+  padding: 2px 12px;
+  list-style: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-2xl);
+  background: var(--surface-card);
+  min-width: 0;
+}
+
+.item {
+  border-top: 1px solid var(--divider-soft);
+}
+
+.item:first-child {
+  border-top: 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 12px 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+.pressable {
+  cursor: pointer;
+}
+
+.leading {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.title {
+  color: var(--text-primary);
+  font-size: var(--type-row-size);
+  font-weight: 500;
+  line-height: var(--type-row-lh);
+  overflow-wrap: anywhere;
+}
+
+.subtitle {
+  color: var(--text-dim);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  flex: none;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.trailing {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--text-dim);
+}
+
+/* At accessibility text sizes (container under 12rem) a row stacks: the
+   glyph and the meta share the first line, the text takes the full width
+   below, so a title wraps at word breaks instead of inside them. */
+@container (max-width: 12rem) {
+  .row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+  .leading { grid-column: 1; grid-row: 1; }
+  .meta,
+  .trailing { grid-column: 2; grid-row: 1; }
+  .text { grid-column: 1 / -1; grid-row: 2; }
+}

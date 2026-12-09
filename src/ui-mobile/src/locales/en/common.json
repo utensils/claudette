@@ -1,0 +1,17 @@
+{
+  "back": "Back",
+  "sheet_close": "Close",
+  "tab_badge_one": "{{count}} waiting",
+  "tab_badge_other": "{{count}} waiting",
+  "agent_status_running": "Running",
+  "agent_status_needs_you": "Needs you",
+  "agent_status_plan": "Plan ready",
+  "agent_status_done": "Done",
+  "agent_status_stopped": "Stopped",
+  "agent_status_idle": "Idle",
+  "agent_status_sleeping": "Sleeping",
+  "model_source_input": "chosen for this agent",
+  "model_source_definition_default": "set by the agent definition",
+  "model_source_parent": "inherited from the parent session",
+  "model_source_provider": "reported by the provider"
+}
