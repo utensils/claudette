@@ -1600,7 +1600,9 @@ HTTP errors use the status code shown and this body:
 - **Stolen device:** another device revokes it (6.5). Hosts end its sessions. The reverse holds too: any active device can revoke all the others, so a thief with an unlocked device can lock the owner out. Recovery then needs an operator recovery code (5.2), and every peer sees an identity change. v1 accepts this; a quorum or delay for revocations is a possible later change.
 - **Network attacker:** everything uses TLS. Pipe content is additionally protected by Noise.
 - **Guessing codes:** invite codes have 80 bits, enrolment codes 60 bits with a 10-minute TTL, and tickets 256 bits, all rate-limited (15). A guessed enrolment code still needs the fingerprint approval.
-- **Malicious guest with a valid role:** bounded by host-side roles (B12). A remote caller can never write `relay_*` settings or role grants, and the captured shell environment is never sent to a guest (#1111).
+- **Malicious guest with a valid role:** bounded by host-side roles (B12). A remote caller can never write `relay_*` settings or role grants, and the captured shell environment is never sent to a guest (#1111). Two consequences of roles to keep in mind:
+  - An approval can outlast the prompt it answers. `submit_agent_approval` takes an ACP `option_id`, so an Approver can choose an `allow_always` option. The agent then runs that tool for the rest of its session without asking, including on later prompts from a Collaborator, who could not have approved it.
+  - Only an Owner of the whole machine acts as the host user for factory side effects (a lead's held wakes, D34), decided from the authorized role and never from a param. Host cleanup after a revoke never does. Factory runs an Owner started are not stopped when that grant is removed (#1210).
 
 ### 17.4 DoS considerations
 

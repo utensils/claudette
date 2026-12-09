@@ -127,6 +127,10 @@ pub struct CallerContext {
     pub account_id: Option<String>,
     /// What part of the machine the caller may see.
     pub scope: Arc<scope::Scope>,
+    /// The host's own cleanup after this caller's access ended (stopping
+    /// agents it prompted), not a request the caller sent. Such a call is
+    /// never the factory owner's own, whatever the role ([`Self::is_owner_acting`]).
+    pub host_cleanup: bool,
 }
 
 impl CallerContext {
@@ -143,6 +147,7 @@ impl CallerContext {
             device_id: None,
             account_id: None,
             scope: Arc::new(scope::Scope::Machine),
+            host_cleanup: false,
         }
     }
 
@@ -169,7 +174,16 @@ impl CallerContext {
             device_id: Some(device_id.into()),
             account_id: Some(account_id.into()),
             scope,
+            host_cleanup: false,
         }
+    }
+
+    /// Whether this call acts as the machine's owner for owner-only side
+    /// effects (a factory lead's held wakes, D34): an Owner of the whole
+    /// machine making its own request. Decided from the authorized role,
+    /// never from a param.
+    pub fn is_owner_acting(&self) -> bool {
+        self.role == Role::Owner && self.scope.is_machine() && !self.host_cleanup
     }
 }
 

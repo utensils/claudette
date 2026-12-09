@@ -356,6 +356,31 @@ fn document_methods_are_never_remote_callable() {
     }
 }
 
+/// Only a whole-machine Owner's own request acts as the factory owner
+/// (D34): every lower role, a scoped caller and host cleanup do not.
+#[test]
+fn only_a_whole_machine_owner_acts_as_the_owner() {
+    for role in Role::ALL {
+        assert_eq!(
+            caller(role).is_owner_acting(),
+            role == Role::Owner,
+            "{role:?}"
+        );
+    }
+    let scoped = CallerContext::relay_session(
+        "s",
+        "Kim",
+        Role::Owner,
+        std::sync::Arc::new(scope::Scope::Nothing),
+        "dev",
+        "acct",
+    );
+    assert!(!scoped.is_owner_acting());
+    let mut cleanup = caller(Role::Owner);
+    cleanup.host_cleanup = true;
+    assert!(!cleanup.is_owner_acting());
+}
+
 #[test]
 fn role_management_is_never_remote_callable() {
     for method in methods::LOCAL_ONLY_METHODS {

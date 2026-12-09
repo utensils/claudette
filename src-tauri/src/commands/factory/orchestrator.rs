@@ -1487,6 +1487,24 @@ pub(crate) async fn as_ipc_caller<F: std::future::Future>(
     }
 }
 
+/// [`not_the_owner`] for a call from a paired or relayed device, decided
+/// from the role it was authorized with: only an Owner of the whole
+/// machine acts as the owner (and may hold or release a lead's wakes). A
+/// Collaborator's send, an Approver's stop and the relay's revoke cleanup
+/// ([`claudette::remote_access::CallerContext::host_cleanup`], whatever
+/// its role) do not. `caller_session_id` can still mark an
+/// Owner's call as an agent's ([`as_ipc_caller`]), never the reverse.
+pub(crate) async fn as_remote_caller<F: std::future::Future>(
+    caller: &claudette::remote_access::CallerContext,
+    fut: F,
+) -> F::Output {
+    if caller.is_owner_acting() {
+        fut.await
+    } else {
+        not_the_owner(fut).await
+    }
+}
+
 /// Whether the send or stop running now is the owner's own.
 pub(crate) fn by_the_owner() -> bool {
     NOT_THE_OWNER.try_with(|_| ()).is_err()

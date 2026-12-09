@@ -185,135 +185,152 @@ impl RpcHost for TauriRpcHost {
     async fn dispatch(&self, call: AuthorizedCall) -> Result<Value, String> {
         use crate::commands;
 
-        let (_caller, method, mut params) = call.into_parts();
+        let (caller, method, mut params) = call.into_parts();
         let method = method.as_str();
         let app = &self.app;
-        match method {
-            "load_initial_data" => to_value(commands::data::load_initial_data(self.state()).await?),
-            "load_chat_history" => to_value(
-                commands::chat::send::load_chat_history(chat_session_param(&params)?, self.state())
-                    .await?,
-            ),
-            "load_diff_files" => to_value(
-                commands::diff::load_diff_files(str_param(&params, "workspace_id")?, self.state())
-                    .await?,
-            ),
-            "load_file_diff" => to_value({
-                self.confine_diff(&params, "merge_base")?;
-                commands::diff::load_file_diff(
-                    str_param(&params, "worktree_path")?,
-                    str_param(&params, "merge_base")?,
-                    str_param(&params, "file_path")?,
-                    params
-                        .get("diff_layer")
-                        .and_then(|v| v.as_str())
-                        .map(String::from),
-                )
-                .await?
-            }),
-            "load_commit_file_diff" => to_value({
-                self.confine_diff(&params, "commit_hash")?;
-                commands::diff::load_commit_file_diff(
-                    str_param(&params, "worktree_path")?,
-                    str_param(&params, "commit_hash")?,
-                    str_param(&params, "file_path")?,
-                )
-                .await?
-            }),
-            "prepare_cross_harness_migration" => {
-                commands::chat::lifecycle::prepare_cross_harness_migration(
-                    chat_session_param(&params)?,
-                    app.clone(),
-                    self.state(),
-                )
-                .await?;
-                Ok(json!(null))
-            }
-            "read_plan_file" => {
-                to_value(commands::plan::read_plan_file(str_param(&params, "path")?).await?)
-            }
-            "restore_workspace" => {
-                let id = str_param(&params, "workspace_id")?;
-                let worktree_path =
-                    commands::workspace::restore_workspace(id, app.clone(), self.state()).await?;
-                Ok(json!({ "worktree_path": worktree_path }))
-            }
-            "submit_agent_approval" => {
-                commands::chat::interaction::submit_agent_approval(
-                    chat_session_param(&params)?,
-                    str_param(&params, "tool_use_id")?,
-                    params
-                        .get("approved")
-                        .and_then(|v| v.as_bool())
-                        .ok_or("missing approved")?,
-                    params
-                        .get("reason")
-                        .and_then(|v| v.as_str())
-                        .map(String::from),
-                    params
-                        .get("option_id")
-                        .or_else(|| params.get("optionId"))
-                        .and_then(|v| v.as_str())
-                        .map(String::from),
-                    app.clone(),
-                    self.state(),
-                )
-                .await?;
-                Ok(json!(null))
-            }
-            "list_chat_child_processes" => {
-                let watch = app.state::<claudette::process_watch::ChildProcessWatch>();
-                let mut value = to_value(watch.snapshot(&chat_session_param(&params)?))?;
-                claudette::process_watch::redact_for_remote(&mut value);
-                Ok(value)
-            }
-            "list_child_runs" => {
-                commands::chat::child_runs::remote_list(app, &chat_session_param(&params)?)
-            }
-            "request_child_run_stop" => commands::chat::child_runs::remote_request_stop(
-                app,
-                &chat_session_param(&params)?,
-                &str_param(&params, "id")?,
-            ),
-            "spawn_pty" => self.spawn_pty(&params).await,
-            "write_pty" => {
-                let data: Vec<u8> = params
-                    .get("data")
-                    .cloned()
-                    .map(serde_json::from_value)
-                    .transpose()
-                    .map_err(|e| format!("invalid data: {e}"))?
-                    .unwrap_or_default();
-                crate::pty::write_pty(u64_param(&params, "pty_id")?, data, self.state()).await?;
-                Ok(json!(null))
-            }
-            "resize_pty" => {
-                crate::pty::resize_pty(
-                    u64_param(&params, "pty_id")?,
-                    u16_param_or(&params, "cols", 80),
-                    u16_param_or(&params, "rows", 24),
-                    self.state(),
-                )
-                .await?;
-                Ok(json!(null))
-            }
-            "close_pty" => {
-                crate::pty::close_pty(u64_param(&params, "pty_id")?, self.state()).await?;
-                Ok(json!(null))
-            }
-            _ => {
-                // The standalone server's `create_workspace` takes
-                // `repository_id`; the IPC handler takes `repo_id`.
-                if method == "create_workspace"
-                    && params.get("repo_id").is_none()
-                    && let Some(repo_id) = params.get("repository_id").cloned()
-                    && let Some(obj) = params.as_object_mut()
-                {
-                    obj.insert("repo_id".into(), repo_id);
+        // Whether this call is the factory owner's own (D34: an owner's
+        // send releases a lead's held wakes, an owner's stop holds them) is
+        // decided from the role the call was authorized with, never from a
+        // param: below Owner, every method here runs as not the owner's.
+        let serve = async {
+            match method {
+                "load_initial_data" => {
+                    to_value(commands::data::load_initial_data(self.state()).await?)
                 }
-                crate::ipc::dispatch_remote(app, method, &params).await
+                "load_chat_history" => to_value(
+                    commands::chat::send::load_chat_history(
+                        chat_session_param(&params)?,
+                        self.state(),
+                    )
+                    .await?,
+                ),
+                "load_diff_files" => to_value(
+                    commands::diff::load_diff_files(
+                        str_param(&params, "workspace_id")?,
+                        self.state(),
+                    )
+                    .await?,
+                ),
+                "load_file_diff" => to_value({
+                    self.confine_diff(&params, "merge_base")?;
+                    commands::diff::load_file_diff(
+                        str_param(&params, "worktree_path")?,
+                        str_param(&params, "merge_base")?,
+                        str_param(&params, "file_path")?,
+                        params
+                            .get("diff_layer")
+                            .and_then(|v| v.as_str())
+                            .map(String::from),
+                    )
+                    .await?
+                }),
+                "load_commit_file_diff" => to_value({
+                    self.confine_diff(&params, "commit_hash")?;
+                    commands::diff::load_commit_file_diff(
+                        str_param(&params, "worktree_path")?,
+                        str_param(&params, "commit_hash")?,
+                        str_param(&params, "file_path")?,
+                    )
+                    .await?
+                }),
+                "prepare_cross_harness_migration" => {
+                    commands::chat::lifecycle::prepare_cross_harness_migration(
+                        chat_session_param(&params)?,
+                        app.clone(),
+                        self.state(),
+                    )
+                    .await?;
+                    Ok(json!(null))
+                }
+                "read_plan_file" => {
+                    to_value(commands::plan::read_plan_file(str_param(&params, "path")?).await?)
+                }
+                "restore_workspace" => {
+                    let id = str_param(&params, "workspace_id")?;
+                    let worktree_path =
+                        commands::workspace::restore_workspace(id, app.clone(), self.state())
+                            .await?;
+                    Ok(json!({ "worktree_path": worktree_path }))
+                }
+                "submit_agent_approval" => {
+                    commands::chat::interaction::submit_agent_approval(
+                        chat_session_param(&params)?,
+                        str_param(&params, "tool_use_id")?,
+                        params
+                            .get("approved")
+                            .and_then(|v| v.as_bool())
+                            .ok_or("missing approved")?,
+                        params
+                            .get("reason")
+                            .and_then(|v| v.as_str())
+                            .map(String::from),
+                        params
+                            .get("option_id")
+                            .or_else(|| params.get("optionId"))
+                            .and_then(|v| v.as_str())
+                            .map(String::from),
+                        app.clone(),
+                        self.state(),
+                    )
+                    .await?;
+                    Ok(json!(null))
+                }
+                "list_chat_child_processes" => {
+                    let watch = app.state::<claudette::process_watch::ChildProcessWatch>();
+                    let mut value = to_value(watch.snapshot(&chat_session_param(&params)?))?;
+                    claudette::process_watch::redact_for_remote(&mut value);
+                    Ok(value)
+                }
+                "list_child_runs" => {
+                    commands::chat::child_runs::remote_list(app, &chat_session_param(&params)?)
+                }
+                "request_child_run_stop" => commands::chat::child_runs::remote_request_stop(
+                    app,
+                    &chat_session_param(&params)?,
+                    &str_param(&params, "id")?,
+                ),
+                "spawn_pty" => self.spawn_pty(&params).await,
+                "write_pty" => {
+                    let data: Vec<u8> = params
+                        .get("data")
+                        .cloned()
+                        .map(serde_json::from_value)
+                        .transpose()
+                        .map_err(|e| format!("invalid data: {e}"))?
+                        .unwrap_or_default();
+                    crate::pty::write_pty(u64_param(&params, "pty_id")?, data, self.state())
+                        .await?;
+                    Ok(json!(null))
+                }
+                "resize_pty" => {
+                    crate::pty::resize_pty(
+                        u64_param(&params, "pty_id")?,
+                        u16_param_or(&params, "cols", 80),
+                        u16_param_or(&params, "rows", 24),
+                        self.state(),
+                    )
+                    .await?;
+                    Ok(json!(null))
+                }
+                "close_pty" => {
+                    crate::pty::close_pty(u64_param(&params, "pty_id")?, self.state()).await?;
+                    Ok(json!(null))
+                }
+                _ => {
+                    // The standalone server's `create_workspace` takes
+                    // `repository_id`; the IPC handler takes `repo_id`.
+                    if method == "create_workspace"
+                        && params.get("repo_id").is_none()
+                        && let Some(repo_id) = params.get("repository_id").cloned()
+                        && let Some(obj) = params.as_object_mut()
+                    {
+                        obj.insert("repo_id".into(), repo_id);
+                    }
+                    crate::ipc::dispatch_remote(app, method, &params).await
+                }
             }
-        }
+        };
+        crate::commands::factory::orchestrator::as_remote_caller(&caller, serve).await
     }
 
     /// Factory methods keep their `{code, message}` error, as over the
@@ -323,7 +340,9 @@ impl RpcHost for TauriRpcHost {
     /// (possibly rewritten) method and params, never the raw request.
     async fn dispatch_rpc(&self, call: AuthorizedCall) -> Result<Value, RpcError> {
         use crate::commands::factory::ipc as factory_ipc;
-        if let Some(result) = factory_ipc::dispatch(&self.app, call.method(), call.params()).await {
+        use crate::commands::factory::orchestrator::as_remote_caller;
+        let factory = factory_ipc::dispatch(&self.app, call.method(), call.params());
+        if let Some(result) = as_remote_caller(call.caller(), factory).await {
             return result.map_err(factory_ipc::rpc_error);
         }
         self.dispatch(call).await.map_err(|message| RpcError {
@@ -523,6 +542,29 @@ mod tests {
         let mapped = body.find("result.map_err(factory_ipc::rpc_error)").unwrap();
         let rest = body.find("self.dispatch(call)").unwrap();
         assert!(factory < mapped && mapped < rest);
+    }
+
+    /// Every method this host serves, and the factory branch, runs inside
+    /// `as_remote_caller` with the authorized caller, so only an Owner's
+    /// own call can hold or release a factory lead's wakes (D34). The
+    /// decision itself is tested in `orchestrator_tests`.
+    #[test]
+    fn every_remote_call_runs_as_its_authorized_caller() {
+        let src = include_str!("remote_host.rs");
+        let dispatch = &src[src
+            .find("async fn dispatch(&self, call: AuthorizedCall)")
+            .unwrap()..];
+        let dispatch = &dispatch[..dispatch.find("async fn dispatch_rpc(").unwrap()];
+        assert!(dispatch.contains("let (caller, method, mut params) = call.into_parts();"));
+        let serve = dispatch.find("let serve = async {").unwrap();
+        let first_arm = dispatch.find("\"load_initial_data\" =>").unwrap();
+        let wrapped = dispatch
+            .find("crate::commands::factory::orchestrator::as_remote_caller(&caller, serve).await")
+            .unwrap();
+        assert!(serve < first_arm && first_arm < wrapped);
+        let rpc = &src[src.find("async fn dispatch_rpc(").unwrap()..];
+        let rpc = &rpc[..rpc.find("fn subscribe(").unwrap()];
+        assert!(rpc.contains("as_remote_caller(call.caller(), factory).await"));
     }
 
     #[test]

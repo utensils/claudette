@@ -180,6 +180,47 @@ fn every_desktop_factory_method_has_a_role_and_a_scope() {
         "factory_proposal_dismiss",
         4,
     );
+    // Every factory method's role, pinned: these pure reads are Viewer,
+    // and every other factory method (writes, setup helpers, proposal
+    // actions, anything that can start or steer a factory agent) is Owner.
+    // Moving any one of them fails here.
+    const VIEWER_READS: &[&str] = &[
+        "factory_list",
+        "factory_get",
+        "factory_status",
+        "factory_runs",
+        "factory_roles",
+        "factory_events",
+        "factory_usage",
+        "factory_insights",
+        "factory_overview",
+        "factory_task_review_rounds",
+        "factory_get_overview",
+        "factory_task_story",
+        "factory_portfolio",
+        "factory_proposal_get",
+        "factory_proposal_list",
+    ];
+    let all: Vec<&String> = factory.iter().chain(&start).chain(&proposals).collect();
+    assert_eq!(
+        all.len(),
+        47,
+        "a factory method was added or removed: give it a role here"
+    );
+    for v in VIEWER_READS {
+        assert!(
+            all.iter().any(|m| m == v),
+            "{v} is no longer a factory method"
+        );
+    }
+    for m in &all {
+        let expected = if VIEWER_READS.contains(&m.as_str()) {
+            claudette::remote_access::Role::Viewer
+        } else {
+            claudette::remote_access::Role::Owner
+        };
+        assert_eq!(required_role(m), Some(expected), "{m}");
+    }
     for m in factory.iter().chain(&start).chain(&proposals) {
         assert_eq!(
             claudette::remote_access::scope::method_scope(m),
