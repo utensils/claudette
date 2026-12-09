@@ -1059,3 +1059,39 @@ async fn connects_waiting_for_approval_do_not_hold_verification_slots() {
         task.abort();
     }
 }
+
+/// #1178: only the chat the host acted on is recorded, so a second
+/// spelling naming another chat is not stopped on revoke.
+#[tokio::test]
+async fn a_second_spelling_naming_another_chat_is_not_stopped() {
+    let w = World::new().await;
+    w.grant_machine(Role::Collaborator);
+    let t = w.connect().await.unwrap();
+    let v = call(
+        &t,
+        "send_chat_message",
+        json!({"chat_session_id": w.chat_a, "session_id": w.chat_b, "content": "hi"}),
+    )
+    .await;
+    assert!(!refused(&v), "{v}");
+    assert_eq!(
+        w.acceptor.registry().all()[0].prompted_chats(),
+        vec![w.chat_a.clone()]
+    );
+    w.grants
+        .revoke(w.kim_account, Some(w.acceptor.registry()))
+        .unwrap();
+    wait_until(|| {
+        w.calls_of("stop_agent")
+            .iter()
+            .any(|p| p["chat_session_id"] == w.chat_a.as_str())
+    })
+    .await;
+    assert!(
+        !w.calls_of("stop_agent")
+            .iter()
+            .any(|p| p["chat_session_id"] == w.chat_b.as_str()),
+        "{:?}",
+        w.calls_of("stop_agent")
+    );
+}

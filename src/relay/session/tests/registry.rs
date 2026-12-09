@@ -327,3 +327,24 @@ async fn revoking_access_stops_started_agents_but_disconnecting_does_not() {
     assert_eq!(c.session.id, d.id);
     assert!(c.chats.is_empty(), "a grace expiry leaves agents running");
 }
+
+/// Removing one of the host user's own devices never stops agents it
+/// prompted: they are the host user's own work.
+#[tokio::test]
+async fn an_own_device_ended_as_revoked_stops_no_agents() {
+    use crate::remote_access::scope::Scope;
+    let (reg, mut cleanup) = SessionRegistry::new(timings());
+    let s = reg.create(guest(1, true), Role::Owner, Scope::Machine);
+    assert!(s.track_prompt("chat-a", &Scope::Machine));
+    assert!(s.prompted_chats().is_empty(), "own devices are not tracked");
+    assert!(reg.end(&s, end_reason::DEVICE_REVOKED));
+    let c = next_cleanup(&mut cleanup).await;
+    assert!(c.chats.is_empty(), "{:?}", c.chats);
+
+    // Even a chat recorded some other way is not handed to cleanup.
+    let o = reg.create(guest(1, true), Role::Owner, Scope::Machine);
+    o.record_prompt_unchecked("chat-b");
+    assert!(reg.end(&o, end_reason::DEVICE_REVOKED));
+    let c = next_cleanup(&mut cleanup).await;
+    assert!(c.chats.is_empty(), "{:?}", c.chats);
+}

@@ -48,6 +48,29 @@ pub trait RpcHost: Send + Sync + 'static {
     fn db_path(&self) -> Option<PathBuf> {
         None
     }
+
+    /// The chat a `send_chat_message` or `steer_queued_chat_message` with
+    /// `params` acts on, read the way this host's handler reads it (hosts
+    /// disagree on which spelling wins). Only that chat is recorded as
+    /// prompted, so a second spelling naming another chat is never
+    /// stopped on the guest's behalf. The default is the standalone
+    /// handler's: `chat_session_id`, else `session_id`.
+    fn prompted_chat(&self, method: &str, params: &serde_json::Value) -> Option<String> {
+        let _ = method;
+        chat_id_preferring(params, "chat_session_id", "session_id")
+    }
+}
+
+/// `params[first]`, or `params[second]` when `first` is absent, as a
+/// non-empty string. A present `first` that is not a string (`null`) does
+/// not fall through, exactly as the hosts' handlers read it.
+pub fn chat_id_preferring(params: &serde_json::Value, first: &str, second: &str) -> Option<String> {
+    params
+        .get(first)
+        .or_else(|| params.get(second))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from)
 }
 
 /// The role check every acceptor runs before dispatching to a host: the

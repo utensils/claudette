@@ -339,8 +339,13 @@ impl LogicalSession {
     /// agent, under a caller whose scope was `authorized_with`. `false`
     /// when the session ended meanwhile because its access was revoked,
     /// or lost the whole machine since: the caller stops that agent at
-    /// once, since nothing else will.
+    /// once, since nothing else will. A device of the host's own account
+    /// is never tracked: removing it is not taking a person's access
+    /// away, and its agents are the host user's own work.
     pub fn track_prompt(&self, chat_session_id: &str, authorized_with: &Scope) -> bool {
+        if self.guest.own_account {
+            return true;
+        }
         let inner = lock(&self.inner);
         if let State::Ended(reason) = inner.state {
             return !revokes_access(reason);
@@ -351,6 +356,13 @@ impl LogicalSession {
         }
         prompted.insert(chat_session_id.to_string());
         true
+    }
+
+    /// Record a prompted chat without [`Self::track_prompt`]'s checks, so
+    /// tests can reach the guards behind it.
+    #[cfg(test)]
+    pub(crate) fn record_prompt_unchecked(&self, chat_session_id: &str) {
+        lock(&self.prompted).insert(chat_session_id.to_string());
     }
 
     /// Chats the session prompted, for the host's session list and tests.
@@ -726,11 +738,13 @@ impl SessionRegistry {
         let prompted: Vec<String> = lock(&session.prompted).drain().collect();
         // Disconnecting (a grace period running out, the host stopping)
         // leaves agents running; losing access stops them.
-        let chats = if session.end_reason().is_some_and(revokes_access) {
-            prompted
-        } else {
-            Vec::new()
-        };
+        // Own devices never stop agents, whatever ended them.
+        let chats =
+            if !session.guest.own_account && session.end_reason().is_some_and(revokes_access) {
+                prompted
+            } else {
+                Vec::new()
+            };
         let _ = self.cleanup.send(Cleanup {
             session: Arc::clone(session),
             ptys,

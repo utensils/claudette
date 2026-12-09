@@ -494,18 +494,13 @@ async fn handle_request<L: SessionLink>(
     let closing_pty = (method == "close_pty")
         .then(|| params.get("pty_id").and_then(Value::as_u64))
         .flatten();
-    // Every spelling hosts read the chat under (they disagree on which
-    // wins), so whichever one the host used is stopped later.
-    let prompted_chats: Vec<String> =
+    // The chat the host acts on, read as that host reads it: only it is
+    // stopped later, not another chat a second spelling names (#1178).
+    let prompted_chat: Option<String> =
         if matches!(method, "send_chat_message" | "steer_queued_chat_message") {
-            ["chat_session_id", "session_id"]
-                .iter()
-                .filter_map(|k| params.get(*k).and_then(Value::as_str))
-                .filter(|c| !c.is_empty())
-                .map(String::from)
-                .collect()
+            host.prompted_chat(method, &params)
         } else {
-            Vec::new()
+            None
         };
     let pty_workspace = (method == "spawn_pty")
         .then(|| params.get("workspace_id").and_then(Value::as_str))
@@ -549,15 +544,11 @@ async fn handle_request<L: SessionLink>(
             }
         }
         ("send_chat_message" | "steer_queued_chat_message", Ok(_)) => {
-            let mut lost = Vec::new();
-            for chat in &prompted_chats {
-                if !session.track_prompt(chat, &caller.scope) {
-                    lost.push(chat.clone());
-                }
-            }
-            if !lost.is_empty() {
+            if let Some(chat) = prompted_chat
+                && !session.track_prompt(&chat, &caller.scope)
+            {
                 // Access was taken away while this prompt was running.
-                stop_session_agents(&*host, &session, lost).await;
+                stop_session_agents(&*host, &session, vec![chat]).await;
             }
         }
         ("close_pty", _) => {
