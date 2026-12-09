@@ -319,23 +319,24 @@ defmodule ClaudetteRelay.Devices do
 
   @doc """
   Whether `reader` (an active device of `reader_account`) may read the log of
-  `account_id` (6.6): its own account, or a recent connect offer from that
-  account to the reader, or an accepted request from the reader to it.
+  `account_id` (6.6): its own account, a team shared with that account, or a
+  recent connect offer from that account to the reader, or an accepted request
+  from the reader to it.
   """
   def can_read_log?(reader_account, _reader_device, reader_account), do: true
 
   def can_read_log?(reader_account, reader_device, account_id) do
     since = DateTime.add(DateTime.utc_now(), -Config.timeout(:recent_connect_s), :second)
-    _ = reader_account
 
-    Repo.exists?(
-      from r in RecentConnect,
-        where:
-          (r.guest_account_id == ^account_id and r.host_device_id == ^reader_device and
-             r.offered_at >= ^since) or
-            (r.guest_device_id == ^reader_device and r.host_account_id == ^account_id and
-               r.accepted_at >= ^since)
-    )
+    ClaudetteRelay.Teams.share_team?(reader_account, account_id) or
+      Repo.exists?(
+        from r in RecentConnect,
+          where:
+            (r.guest_account_id == ^account_id and r.host_device_id == ^reader_device and
+               r.offered_at >= ^since) or
+              (r.guest_device_id == ^reader_device and r.host_account_id == ^account_id and
+                 r.accepted_at >= ^since)
+      )
   end
 
   @doc "Ids of the account's active devices."

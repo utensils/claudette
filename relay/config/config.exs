@@ -63,6 +63,10 @@ config :claudette_relay, :timeouts,
   pipe_peer_wait_ms: 30_000,
   pipe_idle_ms: 120_000,
   pipe_idle_check_ms: 5_000,
+  # Team invites (12.3): at most this far ahead, and kept this long past
+  # expiry so a late redeem still gets invite_expired.
+  team_invite_max_ttl_s: 604_800,
+  team_invite_grace_s: 86_400,
   # How often expired rows are deleted; nil runs no sweeper.
   sweep_interval_ms: 600_000
 
@@ -77,7 +81,14 @@ config :claudette_relay, :policy,
   token_nonces_per_device: 4,
   pending_per_guest_device: 5,
   pending_per_host_device: 20,
-  log_page_entries: 1_000
+  log_page_entries: 1_000,
+  # Teams (12): teams an account may belong to, members per team, and open
+  # (unused, undeclined, unexpired) invites per team.
+  teams_per_account: 50,
+  members_per_team: 100,
+  open_invites_per_team: 50,
+  # Open targeted invites addressed to one account, across all teams.
+  open_invites_per_target: 20
 
 # Rate limits (PROTOCOL.md section 15): {count, window in seconds}. Enforced
 # in-process per node (ClaudetteRelay.RateLimit).
@@ -96,7 +107,12 @@ config :claudette_relay, :rate_limits,
   token_nonce_ip: {30, 3_600},
   token_device_ip: {30, 3_600},
   token_device_device: {10, 3_600},
-  device_log_get_device: {60, 60}
+  device_log_get_device: {60, 60},
+  team_create_account: {10, 3_600},
+  team_invite_create_account: {30, 3_600},
+  team_invite_redeem_device: {30, 3_600},
+  # Every other team_* event (list, share, leave, rename, remove, decline).
+  team_action_device: {60, 60}
 
 # Seconds an IP stays blocked after too many failed invite or enrolment codes.
 config :claudette_relay, :failed_code_block_s, 3_600
@@ -139,6 +155,7 @@ config :phoenix, :filter_parameters, [
   "response",
   "record",
   "entry",
+  "invite",
   "binding_sig",
   "password"
 ]

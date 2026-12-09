@@ -17,7 +17,7 @@ defmodule ClaudetteRelay.Capabilities do
   # that implements it. `direct_wss` is advisory (PROTOCOL.md 3.2): the relay
   # never sees candidates, so implementing it means only reporting the
   # operator's choice.
-  @implemented MapSet.new([:pipe, :direct_wss, :oidc, :invite_codes])
+  @implemented MapSet.new([:pipe, :direct_wss, :teams, :oidc, :invite_codes])
 
   @limit_keys [
     :pipe_max_bytes,

@@ -7,7 +7,7 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
 
   use ClaudetteRelayWeb, :channel
 
-  alias ClaudetteRelay.{Devices, Enrolments, Realtime}
+  alias ClaudetteRelay.{Devices, Enrolments, Realtime, Teams}
   alias ClaudetteRelay.Protocol.Encoding
   alias ClaudetteRelay.Realtime.DeviceRegistry
   alias ClaudetteRelayWeb.Errors
@@ -78,6 +78,9 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
     notify_connectable(ctx.device_id)
     {:ok, %{}}
   end
+
+  # 12.2: teams, sharing and invites.
+  defp dispatch(ctx, "team_" <> _ = event, p), do: Teams.dispatch(event, ctx, p)
 
   defp dispatch(_ctx, _event, _payload), do: {:error, :invalid_request}
 

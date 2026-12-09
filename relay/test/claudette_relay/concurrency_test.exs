@@ -21,18 +21,19 @@ defmodule ClaudetteRelay.ConcurrencyTest do
     Pipe,
     RateLimit,
     Repo,
+    Teams,
     TestDevice,
     TokenOps,
     Tokens
   }
 
   alias ClaudetteRelay.Pipe.Quota
-  alias ClaudetteRelay.Protocol.{Keys, Layouts}
-  alias ClaudetteRelay.Schemas.{Account, Device, LogEntry, LoginRequest}
+  alias ClaudetteRelay.Protocol.{Encoding, Keys, Layouts}
+  alias ClaudetteRelay.Schemas.{Account, Device, LogEntry, LoginRequest, TeamMember}
   alias Ecto.Adapters.SQL.Sandbox
 
   @racers 16
-  @tables ~w(recent_connects login_requests enrolments enrol_tickets devices device_log_entries nonces tokens invites accounts)
+  @tables ~w(team_invites team_shared_devices team_members teams recent_connects login_requests enrolments enrol_tickets devices device_log_entries nonces tokens invites accounts)
 
   setup do
     Sandbox.mode(Repo, :auto)
@@ -344,5 +345,128 @@ defmodule ClaudetteRelay.ConcurrencyTest do
     assert Enum.count(results, &match?({:ok, _, _}, &1)) == 1
     assert Process.alive?(pipe_server(results))
     Enum.each(racers, &send(&1, :done))
+  end
+
+  defp teams_on do
+    features = Application.fetch_env!(:claudette_relay, :features)
+    Application.put_env(:claudette_relay, :features, Map.put(features, :teams, true))
+    on_exit(fn -> Application.put_env(:claudette_relay, :features, features) end)
+  end
+
+  defp team_ctx(a),
+    do: %{account_id: a.account_id, account_bin: a.account_bin, device_id: a.root.ed_pub}
+
+  defp members(team_id),
+    do: Repo.aggregate(from(m in TeamMember, where: m.team_id == ^team_id), :count)
+
+  test "a link invite is redeemed exactly once, by one of many accounts" do
+    teams_on()
+    owner = account_with_root()
+
+    {:ok, %{team_id: team_id}} =
+      Teams.dispatch("team_create", team_ctx(owner), %{"name" => "Race"})
+
+    {_, secret, record, sig} = TestDevice.team_invite(owner.root, bin(team_id), owner.account_bin)
+
+    {:ok, %{invite_id: invite_id}} =
+      Teams.dispatch("team_invite_create", team_ctx(owner), %{
+        "team_id" => team_id,
+        "invite" => record,
+        "signature" => sig
+      })
+
+    racers = for _ <- 1..@racers, do: account_with_root()
+    payload = %{"invite_id" => invite_id, "secret" => Encoding.b64(secret)}
+
+    results =
+      race(fn i ->
+        Teams.dispatch("team_invite_redeem", team_ctx(Enum.at(racers, i - 1)), payload)
+      end)
+
+    assert oks(results) == 1
+    assert Enum.count(results, &(&1 == {:error, :invalid_invite})) == @racers - 1
+    assert members(team_id) == 2
+  end
+
+  test "a targeted invite redeemed by several devices of its account at once joins it once" do
+    teams_on()
+    owner = account_with_root()
+    target = account_with_root()
+    devices = for _ <- 2..@racers, do: TestDevice.new()
+    Enum.each(devices, &enrol(target.account_id, target.root, &1))
+
+    {:ok, %{team_id: team_id}} =
+      Teams.dispatch("team_create", team_ctx(owner), %{"name" => "Race"})
+
+    {_, nil, record, sig} =
+      TestDevice.team_invite(owner.root, bin(team_id), owner.account_bin,
+        target: target.account_bin
+      )
+
+    {:ok, %{invite_id: invite_id}} =
+      Teams.dispatch("team_invite_create", team_ctx(owner), %{
+        "team_id" => team_id,
+        "target_account_id" => target.account_id,
+        "invite" => record,
+        "signature" => sig
+      })
+
+    ctxs = [team_ctx(target) | Enum.map(devices, &%{team_ctx(target) | device_id: &1.ed_pub})]
+
+    results =
+      race(fn i ->
+        Teams.dispatch("team_invite_redeem", Enum.at(ctxs, i - 1), %{"invite_id" => invite_id})
+      end)
+
+    assert oks(results) == 1
+    assert members(team_id) == 2
+  end
+
+  test "teams_per_account is exact under concurrent creates and redeems by one account" do
+    teams_on()
+
+    owner = account_with_root()
+    joiner = account_with_root()
+    half = div(@racers, 2)
+
+    invites =
+      for i <- 1..half do
+        {:ok, %{team_id: team_id}} =
+          Teams.dispatch("team_create", team_ctx(owner), %{"name" => "T#{i}"})
+
+        {_, secret, record, sig} =
+          TestDevice.team_invite(owner.root, bin(team_id), owner.account_bin)
+
+        {:ok, %{invite_id: id}} =
+          Teams.dispatch("team_invite_create", team_ctx(owner), %{
+            "team_id" => team_id,
+            "invite" => record,
+            "signature" => sig
+          })
+
+        %{"invite_id" => id, "secret" => Encoding.b64(secret)}
+      end
+
+    # The owner made its teams; now cap every account at 4.
+    policy = Application.fetch_env!(:claudette_relay, :policy)
+    Application.put_env(:claudette_relay, :policy, Keyword.put(policy, :teams_per_account, 4))
+    on_exit(fn -> Application.put_env(:claudette_relay, :policy, policy) end)
+
+    results =
+      race(fn i ->
+        if i <= half,
+          do: Teams.dispatch("team_create", team_ctx(joiner), %{"name" => "J#{i}"}),
+          else:
+            Teams.dispatch("team_invite_redeem", team_ctx(joiner), Enum.at(invites, i - half - 1))
+      end)
+
+    assert oks(results) == 4
+    assert Enum.count(results, &(&1 == {:error, :too_many_teams})) == @racers - 4
+
+    assert Repo.aggregate(
+             from(m in TeamMember, where: m.account_id == ^joiner.account_id),
+             :count
+           ) ==
+             4
   end
 end
