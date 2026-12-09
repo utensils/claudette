@@ -4,8 +4,9 @@
 //! subprocesses, doesn't touch git, doesn't open SQLite. Its only job is
 //! to open an authenticated WSS connection to a paired Claudette server
 //! (desktop GUI or headless `claudette-server`), pipe RPC calls + events
-//! between the webview and that server, and keep the session token in
-//! the OS keychain.
+//! between the webview and that server. With a relay (#1122) it can also
+//! enrol in the user's relay account and reach their machines through it
+//! (`relay`).
 //!
 //! The full feature set is built up across Phases 5–8 of the mobile
 //! foundation work; this scaffold ships just enough to compile and boot
@@ -13,6 +14,8 @@
 //! before any screens exist.
 
 pub mod commands;
+pub mod relay;
+pub mod relay_commands;
 pub mod state;
 pub mod storage;
 
@@ -32,6 +35,9 @@ pub fn run() {
         .init();
 
     let connections = state::ConnectionManager::default();
+    // Holds no client until the user starts an enrolment or opens the
+    // relay device list: nothing relay-related runs at launch.
+    let relay = relay::RelayState::default();
 
     // The barcode-scanner plugin is `#![cfg(mobile)]` upstream — it only
     // exists on iOS / Android targets. Branch the builder so the desktop
@@ -42,9 +48,10 @@ pub fn run() {
     #[cfg(mobile)]
     let builder = tauri::Builder::default()
         .manage(connections)
+        .manage(relay)
         .plugin(tauri_plugin_barcode_scanner::init());
     #[cfg(not(mobile))]
-    let builder = tauri::Builder::default().manage(connections);
+    let builder = tauri::Builder::default().manage(connections).manage(relay);
 
     builder
         .invoke_handler(tauri::generate_handler![
@@ -54,6 +61,18 @@ pub fn run() {
             commands::connect_saved,
             commands::forget_connection,
             commands::send_rpc,
+            relay_commands::classify_scan,
+            relay_commands::relay_status,
+            relay_commands::relay_begin_enrol,
+            relay_commands::relay_poll_enrol,
+            relay_commands::relay_confirm_enrol,
+            relay_commands::relay_start_sign_in,
+            relay_commands::relay_poll_sign_in,
+            relay_commands::relay_cancel,
+            relay_commands::relay_devices,
+            relay_commands::relay_connect,
+            relay_commands::relay_sign_out,
+            relay_commands::disconnect,
         ])
         .run(tauri::generate_context!())
         .expect("error while running claudette mobile app");

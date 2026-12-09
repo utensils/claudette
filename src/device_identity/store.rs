@@ -78,7 +78,11 @@ impl KeychainStore {
     /// fails here with [`IdentityError::KeychainUnavailable`].
     pub fn native(service: &str) -> Result<Self, IdentityError> {
         let store = native_store()?;
-        Ok(Self::with_credential_store(store, service, NATIVE_MODIFIERS))
+        Ok(Self::with_credential_store(
+            store,
+            service,
+            NATIVE_MODIFIERS,
+        ))
     }
 
     /// Wrap a `keyring-core` store the caller built, for platforms where

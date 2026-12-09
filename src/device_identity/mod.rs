@@ -158,6 +158,17 @@ pub fn instance_account(data_dir: &Path) -> Result<String, IdentityError> {
     keychain_account(data_dir)
 }
 
+/// Keychain account name for an app that always runs as one sandboxed
+/// instance: `relay-device-identity:app`.
+///
+/// For the iOS app (#1122). Its data container path can change across app
+/// updates, so [`keychain_account`]'s path hash would silently give the
+/// phone a new identity; the app sandbox already makes it one instance,
+/// which is what the path hash exists to tell apart on desktops.
+pub fn sandboxed_app_account() -> String {
+    format!("{KEYCHAIN_ACCOUNT_PREFIX}:app")
+}
+
 /// Version byte at the start of the keychain item.
 const STORAGE_VERSION: u8 = 1;
 const STORAGE_LEN: usize = 1 + 32 + 32;

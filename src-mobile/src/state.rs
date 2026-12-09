@@ -18,12 +18,24 @@ use tokio::task::JoinHandle;
 /// doesn't leak duplicate forwarders.
 pub struct Connection {
     pub id: String,
-    pub host: String,
-    pub port: u16,
+    pub route: Route,
     pub server_name: String,
-    pub fingerprint: String,
     pub transport: Arc<dyn Transport>,
     pub event_forwarder: Option<JoinHandle<()>>,
+}
+
+/// How a connection reaches its server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    /// Direct WSS to a paired server, its TLS certificate pinned.
+    Direct {
+        host: String,
+        port: u16,
+        fingerprint: String,
+    },
+    /// A relayed session to one of the account's devices (#1122),
+    /// end-to-end encrypted to that device's key.
+    Relay { origin: String, device_id: String },
 }
 
 impl Clone for Connection {
@@ -34,10 +46,8 @@ impl Clone for Connection {
         // populated, and removing that entry aborts the task.
         Self {
             id: self.id.clone(),
-            host: self.host.clone(),
-            port: self.port,
+            route: self.route.clone(),
             server_name: self.server_name.clone(),
-            fingerprint: self.fingerprint.clone(),
             transport: Arc::clone(&self.transport),
             event_forwarder: None,
         }
