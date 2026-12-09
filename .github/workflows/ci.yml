@@ -17,8 +17,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Decides whether a PR touches the app at all. A PR that only changes the
-  # docs site (site/**, built by deploy-site.yml) skips the app jobs below.
+  # Decides which parts of the repo a PR touches. `app` covers everything
+  # except the docs site (site/**, built by deploy-site.yml) and the relay
+  # (relay/**, checked by the Relay job); `relay` covers relay/** plus the
+  # shared files that define its toolchain and CI. A docs-only or relay-only
+  # PR skips the app jobs below, and an app-only PR skips the relay jobs.
   #
   # The gating is done with job-level `if:` rather than workflow-level
   # `paths-ignore`: `Format` and `Test` are required checks, and a workflow
@@ -32,6 +35,7 @@ jobs:
     if: github.event_name == 'pull_request'
     outputs:
       app: ${{ steps.filter.outputs.app }}
+      relay: ${{ steps.filter.outputs.relay }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -44,19 +48,26 @@ jobs:
           files="$(git diff --no-renames --name-only "origin/${{ github.base_ref }}...HEAD")"
           printf 'Changed files:\n%s\n' "$files"
 
+          # Every file is checked (no early exit) so a mixed PR sets both.
           app=false
+          relay=false
           while IFS= read -r f; do
             [ -n "$f" ] || continue
             case "$f" in
               site/*|.github/workflows/deploy-site.yml) ;;
-              *) app=true; echo "App change: $f"; break ;;
+              relay/*) relay=true; echo "Relay change: $f" ;;
+              # Shared files that also define the relay's toolchain or CI.
+              .github/workflows/ci.yml|mise.toml|Makefile)
+                app=true; relay=true; echo "App and relay change: $f" ;;
+              *) app=true; echo "App change: $f" ;;
             esac
           done <<< "$files"
 
           # An empty diff is unexpected; run everything rather than nothing.
-          [ -n "$files" ] || app=true
+          if [ -z "$files" ]; then app=true; relay=true; fi
 
           echo "app=$app" | tee -a "$GITHUB_OUTPUT"
+          echo "relay=$relay" | tee -a "$GITHUB_OUTPUT"
 
   migration-guard:
     name: Migration guard
@@ -241,6 +252,91 @@ jobs:
       - run: bun run build
       - run: bunx playwright install --with-deps chromium
       - run: bun run smoke:bundle
+
+  # The relay service (relay/, Phoenix). Same fail-open gate as the app jobs,
+  # keyed on the `relay` output. Keep the versions in step with
+  # relay/mise.toml and relay/Dockerfile.
+  relay:
+    name: Relay
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.relay == 'true') }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      MIX_ENV: test
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v6
+      - uses: erlef/setup-beam@v1
+        id: beam
+        with:
+          otp-version: "29.1.2"
+          elixir-version: "1.20.4"
+          version-type: strict
+      - uses: actions/cache@v4
+        with:
+          path: |
+            relay/deps
+            relay/_build
+          key: relay-${{ runner.os }}-otp${{ steps.beam.outputs.otp-version }}-elixir${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('relay/mix.lock') }}
+          restore-keys: |
+            relay-${{ runner.os }}-otp${{ steps.beam.outputs.otp-version }}-elixir${{ steps.beam.outputs.elixir-version }}-
+      - run: mix deps.get
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix test --warnings-as-errors
+
+  # Runs the current client against the last released relay (relay-v* tag),
+  # so a client change that breaks an older relay inside the compatibility
+  # window fails here. Until a relay release exists it explains why and
+  # passes.
+  relay-skew:
+    name: Relay skew
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true' || needs.changes.outputs.relay == 'true') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Find the latest relay release
+        id: release
+        run: |
+          # ls-remote, not `git tag`: the checkout is shallow and has no tags.
+          tag="$(
+            git ls-remote --tags --refs origin 'refs/tags/relay-v*' \
+              | sed 's#.*refs/tags/##' \
+              | sort -V \
+              | tail -n 1
+          )"
+          if [ -z "$tag" ]; then
+            echo "No relay-v* release tag exists yet, so there is no released relay to test against. Skipping."
+          else
+            echo "Latest relay release: $tag"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Run the client suite against the released relay
+        if: steps.release.outputs.tag != ''
+        env:
+          RELAY_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          # TODO(relay e2e): build relay/ at "$RELAY_TAG" (git worktree or
+          # its Docker image), start it with a Postgres service, and run the
+          # current client's relay suite against it. Until that suite exists
+          # this step only records which release it would test.
+          echo "::notice title=Relay skew::Client suite against $RELAY_TAG is not implemented yet."
 
   # Note: Windows is not built in this CI pipeline. Windows artifacts
   # are produced by the nightly (`.github/workflows/nightly.yml`) and
