@@ -44,6 +44,20 @@ const ERROR_KEYS = {
   too_many_pipes: "relay_error_too_many_pipes",
   quota_exceeded: "relay_error_quota_exceeded",
   sign_in_required: "relay_error_sign_in_required",
+  // Client-side codes (`code` in src/relay/control/error.rs).
+  relay_disabled: "relay_error_relay_disabled",
+  protocol_error: "relay_error_protocol_error",
+  mismatch: "relay_error_mismatch",
+  first_contact: "relay_error_first_contact",
+  database: "relay_error_database",
+  closed: "relay_error_closed",
+  no_pending_flow: "relay_error_no_pending_flow",
+  unknown_request: "relay_error_unknown_request",
+  unknown_device: "relay_error_unknown_device",
+  connect_cancelled: "relay_error_connect_cancelled",
+  invalid_request: "relay_error_invalid_request",
+  request_changed: "relay_error_request_changed",
+  unknown: "relay_error_unknown",
 } as const satisfies Record<string, SettingsKey>;
 
 function isRelayUiError(value: unknown): value is RelayUiError {
@@ -61,10 +75,11 @@ export function toRelayUiError(error: unknown): RelayUiError {
   return { code: "unknown", message: String(error) };
 }
 
-/** The localized message for a relay error code, or the code's message. */
+/** The localized message for a relay error code. A code without its own
+ *  message gets a localized fallback naming the code. */
 export function relayErrorText(t: TFunction<"settings">, error: RelayUiError): string {
   const key = (ERROR_KEYS as Record<string, SettingsKey>)[error.code];
-  return key ? String(t(key)) : error.message;
+  return key ? String(t(key)) : String(t("relay_error_other", { code: error.code }));
 }
 
 /** The remote connection id of a relayed session to `deviceId`
@@ -128,10 +143,7 @@ export function connectionLabelKey(status: RelayStatus): SettingsKey {
   }
 }
 
-/** Whole minutes left of `expiresIn` seconds counted from `issuedAt` (ms). */
-export function minutesLeft(expiresIn: number, issuedAt: number, now: number): number {
-  // Clamp: a `now` captured before the ticket arrived must not add time.
-  const elapsed = Math.max(0, now - issuedAt);
-  const left = expiresIn * 1000 - elapsed;
-  return Math.max(0, Math.ceil(left / 60_000));
+/** Whole minutes left until `expiresAtMs` (Unix ms); 0 once it passed. */
+export function minutesLeft(expiresAtMs: number, now: number): number {
+  return Math.max(0, Math.ceil((expiresAtMs - now) / 60_000));
 }

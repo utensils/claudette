@@ -14,6 +14,7 @@ import {
   showMyMachines,
   toRelayUiError,
 } from "../relay/relayModel";
+import { markRelaySessionEnded } from "../relay/relaySessionEnded";
 import { RemoteConnectionGroup } from "./RemoteSections";
 import { connectRelayDevice, disconnectRelayDevice } from "./relayConnectionActions";
 import styles from "./Sidebar.module.css";
@@ -57,6 +58,7 @@ export function MyMachines() {
     const unlisten = listen<SessionEndedPayload>(SESSION_ENDED_EVENT, (event) => {
       const id = event.payload.remote_connection_id;
       if (!id) return;
+      markRelaySessionEnded(id);
       const name = relayConnectionName(useAppStore.getState().relayStatus, id) ?? id;
       const reason = relayErrorText(tSettings, {
         code: event.payload.reason ?? "ended_by_host",

@@ -150,7 +150,7 @@ libc = "0.2"
 relay-test-support = []
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 
 [build-dependencies]
 # Probes PATH for direnv/mise/nix so env-provider integration tests

@@ -94,7 +94,7 @@ pub const REMOTE_METHODS: &[(&str, Role)] = &[
 ];
 
 /// The Tauri commands that manage pairing and roles ("Share this
-/// machine"). They exist only on the machine itself, alongside the
+/// machine") and this device's relay account. They exist only on the machine itself, alongside the
 /// headless `claudette-server` subcommands (which aren't RPC at all), and
 /// are never remote-callable whatever the caller's role: a paired device
 /// can't raise its own role, lower someone else's, or revoke another
@@ -111,6 +111,25 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "start_local_server",
     "stop_local_server",
     "get_local_server_status",
+    // Relay account, sign-in, enrolment and own devices (#1121).
+    "relay_get_status",
+    "relay_start",
+    "relay_set_enabled",
+    "relay_set_url",
+    "relay_set_direct_connections",
+    "relay_clear_error",
+    "relay_sign_in_invite",
+    "relay_start_oidc",
+    "relay_redeem",
+    "relay_confirm_account",
+    "relay_cancel_flow",
+    "relay_create_ticket",
+    "relay_revoke_ticket",
+    "relay_approve_request",
+    "relay_deny_request",
+    "relay_revoke_device",
+    "relay_sign_out",
+    "relay_connect_device",
 ];
 
 /// The lowest role that may call `method` remotely, or `None` when no

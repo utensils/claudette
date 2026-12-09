@@ -60,6 +60,11 @@ pub mod code {
     pub const CONNECT_DENIED: &str = "connect_denied";
     pub const HOST_BUSY: &str = "host_busy";
     pub const CANCELLED: &str = "connect_cancelled";
+    /// A command argument the UI should never send (an unknown revoke
+    /// reason).
+    pub const INVALID_REQUEST: &str = "invalid_request";
+    /// An enrolment request no longer matches the one the user compared.
+    pub const REQUEST_CHANGED: &str = "request_changed";
 }
 
 impl From<RelayError> for RelayUiError {

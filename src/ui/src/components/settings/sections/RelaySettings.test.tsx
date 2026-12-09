@@ -169,7 +169,7 @@ describe("RelaySettings", () => {
       "13579 24680 13579 24680 13579 24680",
     );
     await actUi(() => button(c, "relay_request_approve").click());
-    expect(services.relayApproveRequest).toHaveBeenCalledWith("enr-1");
+    expect(services.relayApproveRequest).toHaveBeenCalledWith("enr-1", "new");
 
     // One remove button: this device has none.
     await actUi(() => button(c, "relay_device_revoke").click());
@@ -177,6 +177,43 @@ describe("RelaySettings", () => {
     const confirm = [...c.querySelectorAll("button")].filter((b) => b.textContent === "relay_device_revoke");
     await actUi(() => confirm[confirm.length - 1].click());
     expect(services.relayRevokeDevice).toHaveBeenCalledWith("laptop", "retired");
+  });
+
+  it("shows a live ticket's code and QR, with no way to copy its secret link", async () => {
+    const c = await render(
+      makeStatus({
+        ticket: {
+          ticket_id: "t-1",
+          code: "K7QM-2XPA-9DRT",
+          qr_url: "https://relay.example.com/enrol#v=1&s=SECRET&d=x",
+          expires_in: 600,
+          expires_at_ms: Date.now() + 600_000,
+        },
+      }),
+    );
+    const ticket = c.querySelector("[data-testid='relay-ticket']");
+    expect(ticket?.textContent).toContain("K7QM-2XPA-9DRT");
+    expect(ticket?.querySelector("canvas")).not.toBeNull();
+    expect(c.textContent).not.toContain("relay_ticket_copy_link");
+    expect(c.textContent).not.toContain("SECRET");
+  });
+
+  it("hides an expired ticket's code and QR", async () => {
+    const c = await render(
+      makeStatus({
+        ticket: {
+          ticket_id: "t-1",
+          code: "K7QM-2XPA-9DRT",
+          qr_url: "https://relay.example.com/enrol#v=1&s=SECRET&d=x",
+          expires_in: 600,
+          expires_at_ms: Date.now() - 1,
+        },
+      }),
+    );
+    expect(c.querySelector("[data-testid='relay-ticket']")).toBeNull();
+    expect(c.querySelector("canvas")).toBeNull();
+    expect(c.textContent).not.toContain("K7QM-2XPA-9DRT");
+    expect(c.querySelector("[data-testid='relay-ticket-expired']")?.textContent).toBe("relay_ticket_expired");
   });
 
   it("shows rollback and unavailable logs as localized problems", async () => {

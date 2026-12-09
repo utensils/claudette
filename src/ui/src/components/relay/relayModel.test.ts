@@ -26,7 +26,31 @@ describe("relay errors", () => {
     expect(relayErrorText(t, { code: "device_log_unavailable", message: "x" })).toBe(
       "t:relay_error_device_log_unavailable",
     );
-    expect(relayErrorText(t, { code: "brand_new", message: "raw message" })).toBe("raw message");
+  });
+
+  it("localizes every client-side code a user can reach, and names any other code", () => {
+    for (const code of [
+      "relay_disabled",
+      "protocol_error",
+      "mismatch",
+      "first_contact",
+      "database",
+      "closed",
+      "no_pending_flow",
+      "unknown_request",
+      "unknown_device",
+      "connect_cancelled",
+      "invalid_request",
+      "request_changed",
+      "unknown",
+    ]) {
+      expect(relayErrorText(t, { code, message: "English" })).toBe(`t:relay_error_${code}`);
+    }
+    const withArgs = ((key: string, opts?: { code?: string }) =>
+      `${key}(${opts?.code ?? ""})`) as unknown as TFunction<"settings">;
+    expect(relayErrorText(withArgs, { code: "brand_new", message: "English only" })).toBe(
+      "relay_error_other(brand_new)",
+    );
   });
 
   it("accepts any rejection shape", () => {
@@ -92,13 +116,11 @@ describe("status line", () => {
     expect(stopped("other")).toBe("relay_stopped_other");
   });
 
-  it("counts down ticket minutes", () => {
-    expect(minutesLeft(600, 0, 0)).toBe(10);
-    expect(minutesLeft(600, 0, 61_000)).toBe(9);
-    expect(minutesLeft(600, 0, 700_000)).toBe(0);
-  });
-
-  it("never shows more time than the ticket has when the clock reading predates it", () => {
-    expect(minutesLeft(600, 120_000, 0)).toBe(10);
+  it("counts down ticket minutes to the expiry the core stamped", () => {
+    expect(minutesLeft(600_000, 0)).toBe(10);
+    expect(minutesLeft(600_000, 61_000)).toBe(9);
+    expect(minutesLeft(600_000, 599_999)).toBe(1);
+    expect(minutesLeft(600_000, 600_000)).toBe(0);
+    expect(minutesLeft(600_000, 700_000)).toBe(0);
   });
 });

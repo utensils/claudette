@@ -56,7 +56,7 @@ export function RelayAccount({ status, run, busy }: { status: RelayStatus; run: 
                     size="sm"
                     variant="ghost"
                     disabled={busy !== null}
-                    onClick={() => void run(`deny:${r.enrolment_id}`, () => relayDenyRequest(r.enrolment_id))}
+                    onClick={() => void run(`deny:${r.enrolment_id}`, () => relayDenyRequest(r.enrolment_id, r.device_id))}
                   >
                     {t("relay_request_deny")}
                   </Button>
@@ -65,7 +65,7 @@ export function RelayAccount({ status, run, busy }: { status: RelayStatus; run: 
                     variant="primary"
                     disabled={busy !== null}
                     onClick={() =>
-                      void run(`approve:${r.enrolment_id}`, () => relayApproveRequest(r.enrolment_id))
+                      void run(`approve:${r.enrolment_id}`, () => relayApproveRequest(r.enrolment_id, r.device_id))
                     }
                   >
                     {t("relay_request_approve")}

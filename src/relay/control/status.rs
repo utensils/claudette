@@ -73,6 +73,16 @@ impl StopView {
     }
 }
 
+/// An enrolment ticket with the moment it expires, stamped when the
+/// relay issued it, so every view counts down to the same instant.
+#[derive(Debug, Clone, Serialize)]
+pub struct TicketView {
+    #[serde(flatten)]
+    pub ticket: CreatedTicket,
+    /// Unix time in milliseconds.
+    pub expires_at_ms: u64,
+}
+
 /// The account this device is enrolled in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AccountView {
@@ -125,8 +135,9 @@ pub struct RelayStatus {
     pub enrolment: Option<EnrolmentView>,
     /// Devices asking to join, each to compare by fingerprint.
     pub requests: Vec<PendingEnrolment>,
-    /// The enrolment ticket this device is showing.
-    pub ticket: Option<CreatedTicket>,
+    /// The enrolment ticket this device is showing, until it expires or
+    /// a request made with it is answered.
+    pub ticket: Option<TicketView>,
     /// The last failed operation or background flow.
     pub error: Option<RelayUiError>,
     /// Why the own device log is not trusted right now

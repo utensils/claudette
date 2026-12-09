@@ -209,6 +209,36 @@ impl RemoteConnectionManager {
     }
 }
 
+/// The entry a relayed session to one of the account's devices is listed
+/// under. It is never saved: relayed sessions have no host, port or token.
+pub fn relayed_connection_info(id: String, name: String) -> RemoteConnectionInfo {
+    RemoteConnectionInfo {
+        id,
+        name,
+        host: String::new(),
+        port: 0,
+        session_token: None,
+        cert_fingerprint: None,
+        auto_connect: false,
+        created_at: String::new(),
+    }
+}
+
+/// A new connection's first call. On failure the transport is closed, so
+/// the caller never registers a session it could not load.
+pub async fn load_initial_data_or_close(
+    transport: &dyn Transport,
+) -> Result<serde_json::Value, String> {
+    let result = transport
+        .send(serde_json::json!({"method": "load_initial_data", "params": {}}))
+        .await
+        .and_then(rpc_result);
+    if result.is_err() {
+        let _ = transport.close().await;
+    }
+    result
+}
+
 /// Unwrap a JSON-RPC response envelope into `result` or the server's error
 /// message. A response with neither is treated as a `null` result.
 pub fn rpc_result(response: serde_json::Value) -> Result<serde_json::Value, String> {
@@ -333,6 +363,64 @@ pub struct DiscoveredServer {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A transport that answers every call with `reply` and counts closes.
+    struct Scripted {
+        reply: Result<serde_json::Value, String>,
+        closes: std::sync::atomic::AtomicUsize,
+        events: broadcast::Sender<claudette::transport::ServerEvent>,
+        closed: tokio::sync::watch::Sender<bool>,
+    }
+
+    impl Scripted {
+        fn new(reply: Result<serde_json::Value, String>) -> Self {
+            Self {
+                reply,
+                closes: Default::default(),
+                events: broadcast::channel(1).0,
+                closed: tokio::sync::watch::channel(false).0,
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Transport for Scripted {
+        async fn send(&self, _request: serde_json::Value) -> Result<serde_json::Value, String> {
+            self.reply.clone()
+        }
+        fn event_stream(&self) -> broadcast::Receiver<claudette::transport::ServerEvent> {
+            self.events.subscribe()
+        }
+        async fn close(&self) -> Result<(), String> {
+            self.closes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            true
+        }
+        fn closed(&self) -> tokio::sync::watch::Receiver<bool> {
+            self.closed.subscribe()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_first_call_closes_the_transport() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let rpc_error = Scripted::new(Ok(json!({"id": 1, "error": {"message": "denied"}})));
+        let err = load_initial_data_or_close(&rpc_error).await.unwrap_err();
+        assert_eq!(err, "denied");
+        assert_eq!(rpc_error.closes.load(SeqCst), 1);
+
+        let broken = Scripted::new(Err("pipe closed".into()));
+        assert!(load_initial_data_or_close(&broken).await.is_err());
+        assert_eq!(broken.closes.load(SeqCst), 1);
+
+        let fine = Scripted::new(Ok(json!({"id": 1, "result": {"repos": []}})));
+        let data = load_initial_data_or_close(&fine).await.unwrap();
+        assert_eq!(data, json!({"repos": []}));
+        assert_eq!(fine.closes.load(SeqCst), 0, "a loaded session stays open");
+    }
 
     #[test]
     fn empty_advertised_fingerprint_never_counts_as_paired() {

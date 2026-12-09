@@ -1,6 +1,7 @@
 //! [`RelayControl`] against the fake relay: nothing runs for a disabled
 //! or unenrolled relay at launch, invite sign-in, code enrolment with the
-//! account fingerprint comparison, approval and refusal.
+//! account fingerprint comparison, approval and refusal, tickets, revoke
+//! and sign-out, settings that restart the client, and the OIDC poll.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -14,8 +15,10 @@ use crate::relay::channels::ChannelsConfig;
 use crate::relay::client::{RelayDeps, SETTING_ENABLED, SETTING_URL};
 use crate::relay::control::{
     ConnectionView, DepsFactory, RelayControl, RelayControlHooks, RelayPhase, RelayStatus,
-    SETTING_DIRECT_CONNECTIONS, code,
+    SETTING_DIRECT_CONNECTIONS, code, parse_revoke_reason,
 };
+use crate::relay::device_log::{RevokeReason, VerifiedLog};
+use crate::relay::encoding::{b64, b64_decode_fixed};
 use crate::relay::enrol::UserConfirmed;
 
 #[derive(Default)]
@@ -211,7 +214,7 @@ async fn invite_sign_in_and_code_enrolment() {
 
     let b = device(&phoenix, "bbbbbbbbbbbbbbbb", "Laptop");
     b.control.start().await.unwrap();
-    b.control.redeem(&ticket.code).await.unwrap();
+    b.control.redeem(&ticket.ticket.code).await.unwrap();
     assert_eq!(b.control.status().phase, RelayPhase::AwaitingApproval);
 
     let s = wait_for(&a.control, "A sees the request", |s| !s.requests.is_empty()).await;
@@ -223,6 +226,7 @@ async fn invite_sign_in_and_code_enrolment() {
     a.control
         .approve_request(
             &request.enrolment_id.to_string(),
+            &b64(&request.device_id),
             UserConfirmed::fingerprints_match(),
         )
         .await
@@ -278,11 +282,12 @@ async fn refusing_the_account_fingerprint_enrols_nothing() {
 
     let b = device(&phoenix, "dddddddddddddddd", "Laptop");
     b.control.start().await.unwrap();
-    b.control.redeem(&ticket.code).await.unwrap();
+    b.control.redeem(&ticket.ticket.code).await.unwrap();
     let s = wait_for(&a.control, "request", |s| !s.requests.is_empty()).await;
     a.control
         .approve_request(
             &s.requests[0].enrolment_id.to_string(),
+            &b64(&s.requests[0].device_id),
             UserConfirmed::fingerprints_match(),
         )
         .await
@@ -316,15 +321,345 @@ async fn denied_enrolment_is_reported() {
 
     let b = device(&phoenix, "ffffffffffffffff", "Laptop");
     b.control.start().await.unwrap();
-    b.control.redeem(&ticket.code).await.unwrap();
+    b.control.redeem(&ticket.ticket.code).await.unwrap();
     let s = wait_for(&a.control, "request", |s| !s.requests.is_empty()).await;
     a.control
-        .deny_request(&s.requests[0].enrolment_id.to_string())
+        .deny_request(
+            &s.requests[0].enrolment_id.to_string(),
+            &b64(&s.requests[0].device_id),
+        )
         .await
         .unwrap();
-    assert!(a.control.status().requests.is_empty());
+    let s = a.control.status();
+    assert!(s.requests.is_empty());
+    assert!(s.ticket.is_none(), "an answered request spends its ticket");
     let s = wait_for(&b.control, "denied", |s| s.error.is_some()).await;
     assert_eq!(s.error.unwrap().code, code::ENROLMENT_DENIED);
     assert_eq!(s.phase, RelayPhase::SignedOut);
     a.control.shutdown().await;
+}
+
+/// The device id bytes of `status`.
+fn device_bytes(status: &RelayStatus) -> [u8; 32] {
+    b64_decode_fixed::<32>("device_id", status.device_id.as_deref().unwrap()).unwrap()
+}
+
+/// A signs in with an invite and becomes the account's root device.
+async fn root(phoenix: &FakePhoenix, instance: &str) -> Device {
+    phoenix.relay.lock().invites.insert("ABCD2345".into());
+    let a = device(phoenix, instance, "Studio Mac");
+    a.control.start().await.unwrap();
+    a.control
+        .sign_in_with_invite("ABCD2345", "Sean")
+        .await
+        .unwrap();
+    wait_for(&a.control, "A ready", |s| s.ready).await;
+    a
+}
+
+/// `name` joins A's account with a fresh ticket.
+async fn join(phoenix: &FakePhoenix, a: &Device, instance: &str, name: &str) -> Device {
+    let ticket = a.control.create_ticket(false).await.unwrap();
+    let b = device(phoenix, instance, name);
+    b.control.start().await.unwrap();
+    b.control.redeem(&ticket.ticket.code).await.unwrap();
+    let s = wait_for(&a.control, "request", |s| !s.requests.is_empty()).await;
+    let r = &s.requests[0];
+    a.control
+        .approve_request(
+            &r.enrolment_id.to_string(),
+            &b64(&r.device_id),
+            UserConfirmed::fingerprints_match(),
+        )
+        .await
+        .unwrap();
+    wait_for(&b.control, "confirm", |s| {
+        s.phase == RelayPhase::ConfirmAccount
+    })
+    .await;
+    b.control
+        .confirm_account(Some(UserConfirmed::fingerprints_match()))
+        .await
+        .unwrap();
+    wait_for(&b.control, "joined", |s| s.ready).await;
+    b
+}
+
+/// A `device_revoked` push is only the relay's word. While the verified
+/// log still lists this device as active, the account and its pin stay;
+/// the device goes offline and says why.
+#[tokio::test]
+async fn a_revoked_push_alone_keeps_the_pin() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "1111111111111111").await;
+    let before = a.control.status();
+    let me = device_bytes(&before);
+    assert!(phoenix.push_to(
+        &me,
+        "device_revoked",
+        serde_json::json!({"device_id": b64(&me)})
+    ));
+    let s = wait_for(&a.control, "offline with the reason", |s| {
+        s.error.as_ref().is_some_and(|e| e.code == "device_revoked")
+            && s.connection == ConnectionView::Offline
+    })
+    .await;
+    assert_eq!(s.phase, RelayPhase::Enrolled, "still enrolled here");
+    assert_eq!(
+        s.account.map(|a| a.fingerprint),
+        before.account.map(|a| a.fingerprint),
+        "the pin survives"
+    );
+    assert!(*a.hooks.stopped.lock().unwrap() >= 1, "stopped serving");
+}
+
+/// Revoking a device in the log, then the relay's push, makes the revoked
+/// device forget its account; signing out revokes this device in the log.
+#[tokio::test]
+async fn revoke_device_and_sign_out() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "2222222222222222").await;
+    let b = join(&phoenix, &a, "3333333333333333", "Laptop").await;
+    let c = join(&phoenix, &a, "4444444444444444", "Server").await;
+    let b_id = device_bytes(&b.control.status());
+    let c_id = device_bytes(&c.control.status());
+    let account = uuid::Uuid::parse_str(&a.control.status().account.unwrap().account_id).unwrap();
+    let active = |d: &[u8; 32]| {
+        let log = phoenix.relay.lock().accounts[&account].1.clone();
+        VerifiedLog::verify(account, &log)
+            .unwrap()
+            .state()
+            .active_device(d)
+            .is_some()
+    };
+
+    a.control
+        .revoke_device(&b64(&b_id), RevokeReason::Retired)
+        .await
+        .unwrap();
+    assert!(!active(&b_id), "B is revoked in the log");
+    // The relay tells B; B's own check of the log confirms it.
+    assert!(phoenix.push_to(
+        &b_id,
+        "device_revoked",
+        serde_json::json!({"device_id": b64(&b_id)})
+    ));
+    let s = wait_for(&b.control, "B forgot its account", |s| {
+        s.phase == RelayPhase::SignedOut
+    })
+    .await;
+    assert!(s.account.is_none());
+    assert_eq!(s.error.unwrap().code, "device_revoked");
+
+    c.control.sign_out().await.unwrap();
+    assert!(!active(&c_id), "signing out revokes C in the log");
+    let s = c.control.status();
+    assert_eq!(s.phase, RelayPhase::SignedOut);
+    assert!(s.account.is_none());
+    a.control.shutdown().await;
+}
+
+#[test]
+fn revoke_reasons_parse_and_unknown_ones_are_refused() {
+    assert_eq!(
+        parse_revoke_reason("retired").unwrap(),
+        RevokeReason::Retired
+    );
+    assert_eq!(parse_revoke_reason("lost").unwrap(), RevokeReason::Lost);
+    assert_eq!(
+        parse_revoke_reason("compromised").unwrap(),
+        RevokeReason::Compromised
+    );
+    for bad in ["", "Retired", "stolen"] {
+        assert_eq!(
+            parse_revoke_reason(bad).unwrap_err().code,
+            code::INVALID_REQUEST,
+            "{bad:?}"
+        );
+    }
+}
+
+/// The relay can't swap a request between the comparison and the click:
+/// approval names the device shown, and a re-push of a known id for
+/// another device withdraws it.
+#[tokio::test]
+async fn an_approval_is_bound_to_the_device_compared() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "5555555555555555").await;
+
+    let t1 = a.control.create_ticket(false).await.unwrap();
+    let b = device(&phoenix, "6666666666666666", "Laptop");
+    b.control.start().await.unwrap();
+    b.control.redeem(&t1.ticket.qr_url).await.unwrap();
+    let s = wait_for(&a.control, "B's request", |s| s.requests.len() == 1).await;
+    let b_request = s.requests[0].clone();
+
+    // A second device asks with a second ticket.
+    let t2 = a.control.create_ticket(false).await.unwrap();
+    let c = device(&phoenix, "7777777777777777", "Intruder");
+    c.control.start().await.unwrap();
+    c.control.redeem(&t2.ticket.qr_url).await.unwrap();
+    let s = wait_for(&a.control, "C's request", |s| s.requests.len() == 2).await;
+    let c_request = s
+        .requests
+        .iter()
+        .find(|r| r.name == "Intruder")
+        .unwrap()
+        .clone();
+
+    // Approving B's id with C's device (what a swapped screen would send)
+    // is refused and approves nothing.
+    let err = a
+        .control
+        .approve_request(
+            &b_request.enrolment_id.to_string(),
+            &b64(&c_request.device_id),
+            UserConfirmed::fingerprints_match(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, code::REQUEST_CHANGED);
+    assert_eq!(a.control.status().requests.len(), 2);
+
+    a.control.clear_error();
+    // The relay re-pushes B's id carrying C's genuine request.
+    let mut forged = phoenix
+        .relay
+        .lock()
+        .enrol_pushes
+        .iter()
+        .find(|p| p["ticket_id"] == serde_json::json!(t2.ticket.ticket_id.to_string()))
+        .unwrap()
+        .clone();
+    forged["enrolment_id"] = serde_json::json!(b_request.enrolment_id.to_string());
+    let a_id = device_bytes(&a.control.status());
+    assert!(phoenix.push_to(&a_id, "enrol_request", forged));
+    let s = wait_for(&a.control, "B's request withdrawn", |s| {
+        s.error
+            .as_ref()
+            .is_some_and(|e| e.code == code::REQUEST_CHANGED)
+    })
+    .await;
+    assert!(
+        s.requests
+            .iter()
+            .all(|r| r.enrolment_id != b_request.enrolment_id),
+        "the changed request can't be approved"
+    );
+    a.control.shutdown().await;
+}
+
+/// A ticket carries an absolute expiry and is forgotten when it passes:
+/// hidden, and its secret dropped so a late request is refused.
+#[tokio::test]
+async fn an_expired_ticket_is_forgotten() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "8888888888888888").await;
+    phoenix.relay.lock().ticket_expires_in = Some(1);
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let t = a.control.create_ticket(false).await.unwrap();
+    assert!(t.expires_at_ms >= before + 1000 && t.expires_at_ms <= before + 3000);
+    assert_eq!(
+        a.control.status().ticket.map(|v| v.expires_at_ms),
+        Some(t.expires_at_ms)
+    );
+    wait_for(&a.control, "ticket gone", |s| s.ticket.is_none()).await;
+
+    let b = device(&phoenix, "9999999999999999", "Laptop");
+    b.control.start().await.unwrap();
+    b.control.redeem(&t.ticket.code).await.unwrap();
+    let s = wait_for(&a.control, "late request refused", |s| s.error.is_some()).await;
+    assert!(s.requests.is_empty(), "{:?}", s.error);
+    a.control.shutdown().await;
+}
+
+/// Connecting to this device, or to one not in the account, is refused
+/// before anything is sent.
+#[tokio::test]
+async fn connect_refuses_self_and_strangers() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "aaaabbbbccccdddd").await;
+    let me = a.control.status().device_id.unwrap();
+    let err = a.control.connect_to(&me).await.err().unwrap();
+    assert_eq!(err.code, code::UNKNOWN_DEVICE);
+    let err = a.control.connect_to(&b64(&[9; 32])).await.err().unwrap();
+    assert_eq!(err.code, code::UNKNOWN_DEVICE);
+    a.control.shutdown().await;
+}
+
+/// Turning the relay off stops the host; on again goes live again. A new
+/// URL tears the client down and starts one for the new relay.
+#[tokio::test]
+async fn settings_stop_and_restart_the_client() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "eeeeffff00001111").await;
+    assert_eq!(*a.hooks.started.lock().unwrap(), 1);
+
+    a.control.set_enabled(false).await.unwrap();
+    let s = a.control.status();
+    assert_eq!(s.phase, RelayPhase::Off);
+    assert_eq!(s.connection, ConnectionView::Offline);
+    assert_eq!(*a.hooks.stopped.lock().unwrap(), 1);
+    a.control.set_enabled(true).await.unwrap();
+    wait_for(&a.control, "live again", |s| s.ready).await;
+    assert_eq!(*a.hooks.started.lock().unwrap(), 2);
+
+    let origin = phoenix.relay.origin.as_str().to_string();
+    let _ = a.control.set_url("https://other-relay.example.com").await;
+    assert_eq!(
+        *a.hooks.stopped.lock().unwrap(),
+        2,
+        "the old client stopped"
+    );
+    let s = a.control.status();
+    assert_eq!(s.url, "https://other-relay.example.com");
+    assert_ne!(s.phase, RelayPhase::Enrolled);
+    a.control.set_url(&origin).await.unwrap();
+    wait_for(&a.control, "back on the first relay", |s| {
+        s.phase == RelayPhase::Enrolled && s.ready
+    })
+    .await;
+    assert_eq!(*a.hooks.started.lock().unwrap(), 3);
+    a.control.shutdown().await;
+}
+
+/// The OIDC poll waits the relay's interval, adds 5 s on `slow_down`, and
+/// ends the flow on `denied`.
+#[tokio::test(start_paused = true)]
+async fn oidc_poll_slows_down_and_ends_on_denial() {
+    let phoenix = FakePhoenix::start().await;
+    phoenix
+        .relay
+        .lock()
+        .oidc_script
+        .extend(["slow_down", "pending", "denied"]);
+    let a = device(&phoenix, "0000111122223333", "Studio Mac");
+    a.control.start().await.unwrap();
+    let started = tokio::time::Instant::now();
+    let view = a.control.start_oidc().await.unwrap();
+    assert_eq!(view.user_code, "482-913");
+    assert_eq!(a.control.status().phase, RelayPhase::SigningIn);
+    // Polls at 5, 15 and 25 s: longer than `wait_for` allows.
+    let s = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            let s = a.control.status();
+            if s.error.is_some() {
+                return s;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .expect("the sign-in ends");
+    assert_eq!(s.error.unwrap().code, code::LOGIN_DENIED);
+    assert_eq!(s.phase, RelayPhase::SignedOut);
+    let polls = phoenix.relay.lock().oidc_polls.clone();
+    assert_eq!(polls.len(), 3);
+    let secs = |a: tokio::time::Instant, b: tokio::time::Instant| (b - a).as_secs();
+    assert_eq!(secs(started, polls[0]), 5, "the relay's interval");
+    assert_eq!(secs(polls[0], polls[1]), 10, "slow_down adds 5 s");
+    assert_eq!(secs(polls[1], polls[2]), 10, "and keeps it");
 }

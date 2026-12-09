@@ -91,6 +91,8 @@ export interface RelayTicket {
   code: string;
   qr_url: string;
   expires_in: number;
+  /** When the ticket expires (Unix ms), stamped by the core when issued. */
+  expires_at_ms: number;
 }
 
 export interface RelayUiError {

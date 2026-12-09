@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import QRCode from "qrcode";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Button } from "../../../ui";
 import { SettingGroup, SettingRow } from "../../SettingRow";
 import { relayCreateTicket, relayRevokeTicket } from "../../../../services/tauri";
@@ -11,7 +10,8 @@ import styles from "./RelaySettings.module.css";
 
 type Run = (name: string, action: () => Promise<unknown>) => Promise<boolean>;
 
-/** Show a one-time enrolment code (and its link as a QR code). */
+/** Show a one-time enrolment code and its QR code until it expires. The
+ *  link holds the ticket secret, so it is shown only as the QR code. */
 export function RelayAddDevice({
   ticket,
   run,
@@ -23,26 +23,25 @@ export function RelayAddDevice({
 }) {
   const { t } = useTranslation("settings");
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // When this ticket was first seen, to count down its expiry.
-  const [issued, setIssued] = useState<{ id: string; at: number } | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const minutes = ticket ? minutesLeft(ticket.expires_at_ms, now) : 0;
+  const live = ticket !== null && minutes > 0;
 
   useEffect(() => {
     if (!ticket) return;
     setNow(Date.now());
-    setIssued((prev) => (prev?.id === ticket.ticket_id ? prev : { id: ticket.ticket_id, at: Date.now() }));
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, [ticket]);
 
   useEffect(() => {
-    if (!canvasRef.current || !ticket) return;
+    if (!canvasRef.current || !ticket || !live) return;
     QRCode.toCanvas(canvasRef.current, ticket.qr_url, {
       width: 320,
       margin: 2,
       errorCorrectionLevel: "M",
     }).catch((err) => console.error("Failed to render enrolment QR:", err));
-  }, [ticket]);
+  }, [ticket, live]);
 
   return (
     <SettingGroup title={t("relay_add_device_group")}>
@@ -61,7 +60,14 @@ export function RelayAddDevice({
           </Button>
         </span>
       </SettingRow>
-      {ticket && (
+      {ticket && !live && (
+        <SettingRow label={t("relay_ticket_code")}>
+          <span className={styles.meta} data-testid="relay-ticket-expired">
+            {t("relay_ticket_expired")}
+          </span>
+        </SettingRow>
+      )}
+      {ticket && live && (
         <SettingRow label={t("relay_ticket_code")} stacked>
           <div className={styles.ticket} data-testid="relay-ticket">
             <div className={styles.qrFrame}>
@@ -70,14 +76,9 @@ export function RelayAddDevice({
             <div className={styles.stack}>
               <span className={styles.code}>{ticket.code}</span>
               <span className={styles.meta}>
-                {t("relay_ticket_expires", {
-                  minutes: minutesLeft(ticket.expires_in, issued?.at ?? now, now),
-                })}
+                {t("relay_ticket_expires", { minutes })}
               </span>
               <span className={styles.inline}>
-                <Button size="sm" onClick={() => void writeText(ticket.qr_url)}>
-                  {t("relay_ticket_copy_link")}
-                </Button>
                 <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void run("revoke-ticket", relayRevokeTicket)}>
                   {t("relay_ticket_revoke")}
                 </Button>

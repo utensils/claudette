@@ -13,6 +13,7 @@
 //! client to whatever serves relayed sessions (the app's relay host).
 
 mod error;
+mod requests;
 mod status;
 
 use std::path::PathBuf;
@@ -26,16 +27,19 @@ use uuid::Uuid;
 pub use error::{RelayUiError, code};
 pub use status::{
     AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, SignInView, StopView,
+    TicketView,
 };
+
+use requests::Request;
 
 use super::channels::ConnectionState;
 use super::device_log::{DeviceKind, Pin, RevokeReason};
 use super::encoding::{RelayOrigin, b64_decode_fixed};
-use super::enrol::{EnrolQr, PendingEnrolment, UserConfirmed};
+use super::enrol::{EnrolQr, UserConfirmed};
 use super::signaling::RelayEvent;
 use super::{
-    ApprovedEnrolment, CreatedTicket, EnrolmentStatus, EnrolmentWaiter, OwnDevice, RelayClient,
-    RelayDeps, RelayError, RelaySettings, SETTING_ENABLED, SETTING_URL, TicketInput,
+    ApprovedEnrolment, EnrolmentStatus, EnrolmentWaiter, OwnDevice, RelayClient, RelayDeps,
+    RelayError, RelaySettings, SETTING_ENABLED, SETTING_URL, TicketInput,
 };
 use crate::db::Database;
 use crate::relay::session::{RelayTransport, SessionTimings};
@@ -110,8 +114,8 @@ struct State {
     stop_reason: Option<StopView>,
     ready: bool,
     devices: Vec<OwnDevice>,
-    requests: Vec<PendingEnrolment>,
-    ticket: Option<CreatedTicket>,
+    requests: Vec<Request>,
+    ticket: Option<TicketView>,
     account_name: Option<String>,
     error: Option<RelayUiError>,
     log_problem: Option<RelayUiError>,
@@ -706,20 +710,54 @@ impl RelayControl {
     // ---- Managing the account's devices ----
 
     /// Create an enrolment ticket for another device (`server` for a
-    /// headless `claudette-server`). Replaces the one shown.
-    pub async fn create_ticket(&self, server: bool) -> Result<CreatedTicket, RelayUiError> {
+    /// headless `claudette-server`). Replaces the one shown. It is
+    /// forgotten here when it expires.
+    pub async fn create_ticket(self: &Arc<Self>, server: bool) -> Result<TicketView, RelayUiError> {
         let client = self.client()?;
         let old = self.lock().ticket.take();
         if let Some(old) = old {
-            let _ = client.revoke_enrol_ticket(old.ticket_id).await;
+            let _ = client.revoke_enrol_ticket(old.ticket.ticket_id).await;
         }
         let ticket = client
             .create_enrol_ticket(server)
             .await
             .map_err(|e| self.fail(e))?;
-        self.lock().ticket = Some(ticket.clone());
+        let view = TicketView {
+            expires_at_ms: unix_ms().saturating_add(ticket.expires_in.saturating_mul(1000)),
+            ticket,
+        };
+        self.lock().ticket = Some(view.clone());
         self.publish();
-        Ok(ticket)
+        let me = Arc::downgrade(self);
+        let ticket_id = view.ticket.ticket_id;
+        let ttl = Duration::from_secs(view.ticket.expires_in);
+        tokio::spawn(async move {
+            tokio::time::sleep(ttl).await;
+            if let Some(this) = me.upgrade() {
+                this.drop_ticket(&client, ticket_id);
+            }
+        });
+        Ok(view)
+    }
+
+    /// Forget `ticket_id` here: hide it if shown, and drop its secret so a
+    /// request still naming it is refused.
+    fn drop_ticket(&self, client: &RelayClient, ticket_id: Uuid) {
+        client.forget_enrol_ticket(ticket_id);
+        let shown = {
+            let mut st = self.lock();
+            let shown = st
+                .ticket
+                .as_ref()
+                .is_some_and(|t| t.ticket.ticket_id == ticket_id);
+            if shown {
+                st.ticket = None;
+            }
+            shown
+        };
+        if shown {
+            self.publish();
+        }
     }
 
     /// Withdraw the ticket shown.
@@ -729,50 +767,55 @@ impl RelayControl {
         self.publish();
         if let Some(old) = old {
             client
-                .revoke_enrol_ticket(old.ticket_id)
+                .revoke_enrol_ticket(old.ticket.ticket_id)
                 .await
                 .map_err(|e| self.fail(e))?;
         }
         Ok(())
     }
 
-    fn take_request(&self, enrolment_id: &str) -> Result<PendingEnrolment, RelayUiError> {
-        let mut st = self.lock();
-        let idx = st
-            .requests
-            .iter()
-            .position(|r| r.enrolment_id.to_string() == enrolment_id)
-            .ok_or_else(|| {
-                RelayUiError::new(code::UNKNOWN_REQUEST, "that enrolment request is gone")
-            })?;
-        Ok(st.requests.remove(idx))
+    /// The request the user answered: its id and the device id they were
+    /// shown must both match (see [`requests`]).
+    fn take_request(&self, enrolment_id: &str, device_id: &str) -> Result<Request, RelayUiError> {
+        let taken = requests::take(&mut self.lock().requests, enrolment_id, device_id);
+        taken.map_err(|e| self.fail(e))
     }
 
     /// Approve a device after the user compared its fingerprint.
+    /// `device_id` is the device shown to them.
     pub async fn approve_request(
         &self,
         enrolment_id: &str,
+        device_id: &str,
         confirmed: UserConfirmed,
     ) -> Result<(), RelayUiError> {
         let client = self.client()?;
-        let request = self.take_request(enrolment_id)?;
+        let request = self.take_request(enrolment_id, device_id)?;
         self.publish();
-        client
-            .approve_enrolment(&request, confirmed)
-            .await
-            .map_err(|e| self.fail(e))?;
-        // A used ticket is spent.
-        self.lock().ticket = None;
+        let result = client.approve_enrolment(&request.pending, confirmed).await;
+        // Answered either way: the ticket it used is spent.
+        if let Some(t) = request.ticket_id {
+            self.drop_ticket(&client, t);
+        }
+        result.map_err(|e| self.fail(e))?;
         self.refresh_devices(&client);
         Ok(())
     }
 
-    pub async fn deny_request(&self, enrolment_id: &str) -> Result<(), RelayUiError> {
+    /// Decline a device. `device_id` is the device shown to the user.
+    pub async fn deny_request(
+        &self,
+        enrolment_id: &str,
+        device_id: &str,
+    ) -> Result<(), RelayUiError> {
         let client = self.client()?;
-        let request = self.take_request(enrolment_id)?;
+        let request = self.take_request(enrolment_id, device_id)?;
         self.publish();
+        if let Some(t) = request.ticket_id {
+            self.drop_ticket(&client, t);
+        }
         client
-            .deny_enrolment(request.enrolment_id)
+            .deny_enrolment(request.pending.enrolment_id)
             .await
             .map_err(|e| self.fail(e))
     }
@@ -810,10 +853,12 @@ impl RelayControl {
         if account.is_some() {
             let me = b64_decode_fixed::<32>("device_id", &client.device_id())
                 .map_err(|e| self.fail(RelayError::from(e)))?;
-            client
-                .revoke_device(me, reason)
-                .await
-                .map_err(|e| self.fail(e))?;
+            // The client re-checks the log after appending; once this
+            // device is revoked that check says so, which is the goal.
+            match client.revoke_device(me, reason).await {
+                Ok(_) | Err(RelayError::DeviceRevoked) => {}
+                Err(e) => return Err(self.fail(e)),
+            }
         }
         self.forget_here(&client, account).await;
         Ok(())
@@ -834,6 +879,32 @@ impl RelayControl {
             None => {
                 let _ = client.revoke_tokens().await;
             }
+        }
+        self.publish();
+    }
+
+    /// The relay pushed `device_revoked` for this device. The push alone
+    /// is not trusted: the pin is forgotten only if the verified own log
+    /// shows this device revoked. Otherwise the device goes offline with
+    /// the error shown and keeps its pin.
+    async fn on_revoked_push(&self, client: &RelayClient) {
+        let account = client.own_account();
+        let confirmed = matches!(
+            client.refresh_own_log().await,
+            Err(RelayError::DeviceRevoked)
+        );
+        self.lock().error = Some(RelayError::DeviceRevoked.into());
+        if confirmed {
+            self.forget_here(client, account).await;
+            return;
+        }
+        tracing::warn!(
+            target: "claudette::relay",
+            "the relay says this device was revoked but the verified device log does not; keeping the account"
+        );
+        {
+            let _guard = self.lifecycle.lock().await;
+            self.go_offline().await;
         }
         self.publish();
     }
@@ -883,6 +954,24 @@ impl RelayControl {
         .await?;
         Ok((transport, name))
     }
+}
+
+/// Parse a revoke reason from the UI (`retired`, `lost`, `compromised`).
+/// Anything else is refused rather than read as `retired`.
+pub fn parse_revoke_reason(reason: &str) -> Result<RevokeReason, RelayUiError> {
+    serde_json::from_value(serde_json::Value::String(reason.to_string())).map_err(|_| {
+        RelayUiError::new(
+            code::INVALID_REQUEST,
+            format!("unknown revoke reason {reason:?}"),
+        )
+    })
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
 }
 
 fn client_app_version() -> String {
@@ -1031,7 +1120,7 @@ fn build_status(st: &State) -> RelayStatus {
         devices: st.devices.clone(),
         sign_in,
         enrolment,
-        requests: st.requests.clone(),
+        requests: st.requests.iter().map(|r| r.pending.clone()).collect(),
         ticket: st.ticket.clone(),
         error: st.error.clone(),
         log_problem: st.log_problem.clone(),
@@ -1109,9 +1198,12 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                     Ok(RelayEvent::EnrolRequest(push)) => {
                         match client.review_enrol_request(&push).await {
                             Ok(pending) => {
+                                let ticket_id = push.ticket_id.as_deref().and_then(|t| Uuid::parse_str(t).ok());
                                 let mut st = this.lock();
-                                st.requests.retain(|r| r.enrolment_id != pending.enrolment_id);
-                                st.requests.push(pending);
+                                if let Err(e) = requests::add(&mut st.requests, Request { pending, ticket_id }) {
+                                    tracing::warn!(target: "claudette::relay", error = %e, "refused a changed enrolment request");
+                                    st.error = Some(e);
+                                }
                             }
                             Err(e) => {
                                 tracing::warn!(target: "claudette::relay", error = %e, "refused an enrolment request");
@@ -1121,16 +1213,14 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                         this.publish();
                     }
                     Ok(RelayEvent::EnrolClosed { enrolment_id, .. }) => {
-                        this.lock().requests.retain(|r| r.enrolment_id.to_string() != enrolment_id);
+                        this.lock().requests.retain(|r| r.pending.enrolment_id.to_string() != enrolment_id);
                         this.publish();
                     }
                     Ok(RelayEvent::DeviceRevoked { device_id }) if device_id == client.device_id() => {
-                        let account = client.own_account();
-                        this.lock().error = Some(RelayError::DeviceRevoked.into());
                         let client = Arc::clone(&client);
                         // Not awaited here: going offline aborts this task.
                         tokio::spawn(async move {
-                            this.forget_here(&client, account).await;
+                            this.on_revoked_push(&client).await;
                         });
                         return;
                     }

@@ -35,9 +35,9 @@ If you sign in with SSO to an account that already has devices, one of them has 
 
 Every further device joins through one you already use.
 
-1. On a device that is already signed in, open **Settings > Relay > Add a device** and choose **Show a code**. It shows a one-time code and a QR code, valid for 10 minutes. For a headless `claudette-server`, use **Code for a headless server** (60 minutes).
-2. On the new device, turn the relay on, enter the same relay URL, and under **Add to an existing account** type the code or paste the link. The mobile app scans the QR code instead.
-3. The new device shows its **fingerprint**: six groups of five digits. The first device shows a request under **Devices asking to join** with the fingerprint it received. Compare them digit by digit, then choose **Fingerprints match, approve**.
+1. On a device that is already signed in, open **Settings > Relay > Add a device** and choose **Show a code**. It shows a one-time code and a QR code, valid for 10 minutes; both are hidden when it expires. For a headless `claudette-server`, use **Code for a headless server** (60 minutes). The QR code's link carries the code's secret, so Claudette doesn't offer to copy it.
+2. On the new device, turn the relay on, enter the same relay URL, and under **Add to an existing account** type the code. The mobile app scans the QR code instead.
+3. The new device shows its **fingerprint**: six groups of five digits. The first device shows a request under **Devices asking to join** with the fingerprint it received. Compare them digit by digit, then choose **Fingerprints match, approve**. Approving or denying uses up the code. If the relay changes a request after it is shown, Claudette withdraws it instead of approving something you didn't compare; ask the new device to try again.
 4. When you typed a code, the new device then shows your **account fingerprint**. Compare it with the one shown beside the request on the first device and choose **They match**. Choosing **They don't match** stops the enrolment and trusts nothing.
 
 The fingerprint checks are what stop a relay from swapping in a key of its own: the code only routes the request.

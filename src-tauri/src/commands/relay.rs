@@ -1,21 +1,25 @@
 //! Relay settings, sign-in, enrolment and own devices (#1121). Thin
 //! wrappers over [`claudette::relay::control::RelayControl`]; see
-//! [`crate::relay_ui`]. None of these is reachable from a remote client
-//! (they are Tauri commands only, and remote writes to `relay_*` settings
-//! are refused by the role table).
-
-use std::sync::Arc;
+//! [`crate::relay_ui`]. None of these is reachable from a remote client:
+//! they are Tauri commands only, listed in
+//! `claudette::remote_access::methods::LOCAL_ONLY_METHODS`, and remote
+//! writes to `relay_*` settings are refused by the role table.
 
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
-use claudette::relay::CreatedTicket;
-use claudette::relay::control::{RelayStatus, RelayUiError, SignInView};
-use claudette::relay::device_log::RevokeReason;
+use claudette::relay::control::{
+    RelayStatus, RelayUiError, SignInView, TicketView, code, parse_revoke_reason,
+};
 use claudette::relay::enrol::UserConfirmed;
 
 use crate::relay_ui::control;
-use crate::remote::{RemoteConnectionInfo, RemoteConnectionManager};
+use std::sync::Arc;
+
+use crate::remote::{
+    RemoteConnectionInfo, RemoteConnectionManager, load_initial_data_or_close,
+    relayed_connection_info,
+};
 
 type R<T> = Result<T, RelayUiError>;
 
@@ -94,7 +98,7 @@ pub async fn relay_cancel_flow(app: AppHandle) -> R<()> {
 }
 
 #[tauri::command]
-pub async fn relay_create_ticket(app: AppHandle, server: bool) -> R<CreatedTicket> {
+pub async fn relay_create_ticket(app: AppHandle, server: bool) -> R<TicketView> {
     control(&app)?.create_ticket(server).await
 }
 
@@ -104,25 +108,33 @@ pub async fn relay_revoke_ticket(app: AppHandle) -> R<()> {
 }
 
 /// Approve after the user confirmed the new device's fingerprint.
+/// `device_id` is the device shown to them; a request that no longer
+/// matches it is refused.
 #[tauri::command]
-pub async fn relay_approve_request(app: AppHandle, enrolment_id: String) -> R<()> {
+pub async fn relay_approve_request(
+    app: AppHandle,
+    enrolment_id: String,
+    device_id: String,
+) -> R<()> {
     control(&app)?
-        .approve_request(&enrolment_id, UserConfirmed::fingerprints_match())
+        .approve_request(
+            &enrolment_id,
+            &device_id,
+            UserConfirmed::fingerprints_match(),
+        )
         .await
 }
 
 #[tauri::command]
-pub async fn relay_deny_request(app: AppHandle, enrolment_id: String) -> R<()> {
-    control(&app)?.deny_request(&enrolment_id).await
+pub async fn relay_deny_request(app: AppHandle, enrolment_id: String, device_id: String) -> R<()> {
+    control(&app)?.deny_request(&enrolment_id, &device_id).await
 }
 
+/// `reason` is `retired`, `lost` or `compromised`; anything else is
+/// refused with `invalid_request`.
 #[tauri::command]
 pub async fn relay_revoke_device(app: AppHandle, device_id: String, reason: String) -> R<()> {
-    let reason = match reason.as_str() {
-        "lost" => RevokeReason::Lost,
-        "compromised" => RevokeReason::Compromised,
-        _ => RevokeReason::Retired,
-    };
+    let reason = parse_revoke_reason(&reason)?;
     control(&app)?.revoke_device(&device_id, reason).await
 }
 
@@ -152,25 +164,78 @@ pub async fn relay_connect_device(
     manager: State<'_, RemoteConnectionManager>,
 ) -> R<RelayConnectResult> {
     let (transport, name) = control(&app)?.connect_to(&device_id).await?;
-    let info = RemoteConnectionInfo {
-        id: relay_connection_id(&device_id),
-        name,
-        host: String::new(),
-        port: 0,
-        session_token: None,
-        cert_fingerprint: None,
-        auto_connect: false,
-        created_at: String::new(),
-    };
-    use claudette::transport::Transport;
-    let initial_data = transport
-        .send(serde_json::json!({"method": "load_initial_data", "params": {}}))
+    let info = relayed_connection_info(relay_connection_id(&device_id), name);
+    // A session whose first call fails is closed, not registered.
+    let initial_data = load_initial_data_or_close(&transport)
         .await
-        .and_then(crate::remote::rpc_result)
-        .ok();
+        .map_err(|e| {
+            tracing::warn!(target: "claudette::relay", device_id = %device_id, error = %e, "relayed session failed to load");
+            RelayUiError::new(code::PROTOCOL, e)
+        })?;
     manager.add(info.clone(), Arc::new(transport), app).await;
     Ok(RelayConnectResult {
         connection: info,
-        initial_data,
+        initial_data: Some(initial_data),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every relay command manages this device's relay account, so none
+    /// may be reached by a remote caller, whatever its role.
+    #[test]
+    fn relay_commands_are_local_only() {
+        use claudette::remote_access::methods::{LOCAL_ONLY_METHODS, required_role};
+        // Naming each function keeps this list in step with the commands.
+        let _ = (
+            relay_get_status,
+            relay_start,
+            relay_set_enabled,
+            relay_set_url,
+            relay_set_direct_connections,
+            relay_clear_error,
+            relay_sign_in_invite,
+            relay_start_oidc,
+            relay_redeem,
+            relay_confirm_account,
+            relay_cancel_flow,
+            relay_create_ticket,
+            relay_revoke_ticket,
+            relay_approve_request,
+            relay_deny_request,
+            relay_revoke_device,
+            relay_sign_out,
+            relay_connect_device,
+        );
+        let names = [
+            "relay_get_status",
+            "relay_start",
+            "relay_set_enabled",
+            "relay_set_url",
+            "relay_set_direct_connections",
+            "relay_clear_error",
+            "relay_sign_in_invite",
+            "relay_start_oidc",
+            "relay_redeem",
+            "relay_confirm_account",
+            "relay_cancel_flow",
+            "relay_create_ticket",
+            "relay_revoke_ticket",
+            "relay_approve_request",
+            "relay_deny_request",
+            "relay_revoke_device",
+            "relay_sign_out",
+            "relay_connect_device",
+        ];
+        assert_eq!(names.len(), 18);
+        for name in names {
+            assert!(
+                LOCAL_ONLY_METHODS.contains(&name),
+                "{name} is not listed local-only"
+            );
+            assert!(required_role(name).is_none(), "{name} is remote-callable");
+        }
+    }
 }

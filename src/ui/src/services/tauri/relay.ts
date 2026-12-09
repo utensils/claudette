@@ -66,13 +66,14 @@ export function relayRevokeTicket(): Promise<void> {
   return invoke("relay_revoke_ticket");
 }
 
-/** Approve a device after the user confirmed its fingerprint. */
-export function relayApproveRequest(enrolmentId: string): Promise<void> {
-  return invoke("relay_approve_request", { enrolmentId });
+/** Approve a device after the user confirmed its fingerprint. `deviceId`
+ *  is the device shown; the core refuses if the request no longer matches. */
+export function relayApproveRequest(enrolmentId: string, deviceId: string): Promise<void> {
+  return invoke("relay_approve_request", { enrolmentId, deviceId });
 }
 
-export function relayDenyRequest(enrolmentId: string): Promise<void> {
-  return invoke("relay_deny_request", { enrolmentId });
+export function relayDenyRequest(enrolmentId: string, deviceId: string): Promise<void> {
+  return invoke("relay_deny_request", { enrolmentId, deviceId });
 }
 
 export function relayRevokeDevice(

@@ -322,11 +322,11 @@ See [CLI Client](/claudette/features/cli-client/) for what the `claudette` comma
 | Relay URL | The relay's origin, for example `https://relay.example.com` (`http://` only for `localhost`). Saved in canonical form; changing it reconnects to the new relay. | Empty |
 | Direct connections | Lets a relayed session move to a direct connection when both machines can reach each other. Takes effect on relays and app versions that support it. | On |
 | Status | The relay's version, protocol, offered features (invite codes, single sign-on, relayed sessions, direct connections, teams) and this device's connection. | — |
-| Sign in | Invite code (with your name) or single sign-on in the browser, shown only when the relay offers them; or **Add to an existing account** with a code or link from another of your devices. Shows this device's fingerprint. | — |
+| Sign in | Invite code (with your name) or single sign-on in the browser, shown only when the relay offers them; or **Add to an existing account** with a code from another of your devices. Shows this device's fingerprint. | — |
 | Account | Account name and fingerprint, this device's fingerprint, and **Sign out**, which removes this device from the account. | — |
 | Devices asking to join | Each request shows the new device's fingerprint to compare before **Fingerprints match, approve** or **Deny**. | — |
 | Your devices | Every device in the account with presence and fingerprint. **Remove** revokes a device at once. | — |
-| Add a device | **Show a code** shows a one-time code and its link as a QR code (10 minutes); **Code for a headless server** lasts 60 minutes. **Withdraw** cancels it. | — |
+| Add a device | **Show a code** shows a one-time code and its link as a QR code (10 minutes), hidden once it expires; **Code for a headless server** lasts 60 minutes. **Withdraw** cancels it. | — |
 
 ### Plugins
 

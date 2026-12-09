@@ -908,6 +908,13 @@ impl RelayClient {
         })
     }
 
+    /// Forget a ticket's code and secret here without telling the relay
+    /// (it expired, or a request made with it was answered). A request
+    /// that still names it is then refused.
+    pub fn forget_enrol_ticket(&self, ticket_id: Uuid) {
+        self.inner.tickets.lock().expect("lock").remove(&ticket_id);
+    }
+
     /// Revoke a ticket this device created.
     pub async fn revoke_enrol_ticket(&self, ticket_id: Uuid) -> Result<(), RelayError> {
         self.inner.tickets.lock().expect("lock").remove(&ticket_id);
