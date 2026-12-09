@@ -1098,18 +1098,17 @@ fn merge_scm_results(
     branch: &str,
     previous: Option<&ScmCacheEntry>,
 ) -> ScmFetchOutcome {
+    // A listing that does not decode is a failed call too ("could not
+    // tell"), not "no pull request".
+    let prs_result = prs_result
+        .map_err(|e| e.to_string())
+        .and_then(|val| pull_request_for_branch(&val, branch));
     let prs_failed = prs_result.is_err();
     let ci_failed = ci_result.is_err();
 
     let (pull_request, prs_err) = match prs_result {
-        Ok(val) => {
-            let parsed = pull_request_for_branch(&val, branch);
-            (parsed, None)
-        }
-        Err(e) => (
-            previous.and_then(|p| p.pull_request.clone()),
-            Some(e.to_string()),
-        ),
+        Ok(parsed) => (parsed, None),
+        Err(e) => (previous.and_then(|p| p.pull_request.clone()), Some(e)),
     };
 
     let (ci_checks, ci_err) = match ci_result {
@@ -2630,6 +2629,37 @@ mod tests {
         assert!(outcome.ci_checks.is_empty());
         assert!(outcome.error.is_none());
         assert!(outcome.should_persist);
+    }
+
+    /// A listing whose row for the branch does not decode (GitLab's MR
+    /// state `locked`, which `PrState` lacks) is a failed call: the prior PR
+    /// is kept and the error reported, never "no PR".
+    #[test]
+    fn an_undecodable_listing_is_an_error_not_no_pr() {
+        let prior = make_entry(Some(make_pr("feature/x", 3)), vec![]);
+        let mut row = serde_json::to_value(make_pr("feature/x", 3)).unwrap();
+        row["state"] = serde_json::json!("locked");
+
+        let outcome = merge_scm_results(
+            Ok(serde_json::json!([row.clone()])),
+            Ok(serde_json::Value::Array(vec![])),
+            "feature/x",
+            Some(&prior),
+        );
+        assert_eq!(outcome.pull_request.map(|pr| pr.number), Some(3));
+        assert!(outcome.error.is_some());
+
+        let outcome = merge_scm_results(
+            Ok(serde_json::json!([row])),
+            Ok(serde_json::Value::Array(vec![])),
+            "feature/x",
+            None,
+        );
+        assert!(outcome.pull_request.is_none());
+        assert!(
+            outcome.error.is_some(),
+            "no prior data: still an error, so a create pre-check fails closed"
+        );
     }
 
     #[test]

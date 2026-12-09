@@ -37,11 +37,26 @@ impl ScmOperations for PluginRegistry {
     }
 }
 
-/// The pull request for `branch` in a `list_pull_requests` result.
-pub fn pull_request_for_branch(value: &Value, branch: &str) -> Option<PullRequest> {
-    serde_json::from_value::<Vec<PullRequest>>(value.clone())
-        .ok()
-        .and_then(|prs| prs.into_iter().find(|pr| pr.branch == branch))
+/// The pull request for `branch` in a `list_pull_requests` result:
+/// `Ok(None)` when the listing has none for it.
+///
+/// Only rows for `branch` are decoded, so a row this build cannot read on
+/// another branch (a GitLab MR in state `locked`, say) does not hide this
+/// branch's. A listing that is not a list, or a row for `branch` that does
+/// not decode, is an error: "could not tell", never "none".
+pub fn pull_request_for_branch(value: &Value, branch: &str) -> Result<Option<PullRequest>, String> {
+    let rows = value
+        .as_array()
+        .ok_or_else(|| "the provider's pull request listing is not a list".to_string())?;
+    for row in rows {
+        if row.get("branch").and_then(Value::as_str) != Some(branch) {
+            continue;
+        }
+        return serde_json::from_value::<PullRequest>(row.clone())
+            .map(Some)
+            .map_err(|e| format!("could not read the provider's pull request for {branch}: {e}"));
+    }
+    Ok(None)
 }
 
 /// The raw results of `list_pull_requests` and `ci_status` for `branch`.
@@ -69,7 +84,7 @@ pub async fn fetch_pr_and_checks<O: ScmOperations>(
     drop(permit);
 
     let should_fetch_ci = match &prs_result {
-        Ok(value) => pull_request_for_branch(value, branch).is_some(),
+        Ok(value) => !matches!(pull_request_for_branch(value, branch), Ok(None)),
         Err(_) => true,
     };
     if !should_fetch_ci {
@@ -199,7 +214,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            pull_request_for_branch(&prs.unwrap(), "feat").map(|p| p.number),
+            pull_request_for_branch(&prs.unwrap(), "feat")
+                .unwrap()
+                .map(|p| p.number),
             Some(2)
         );
         assert_eq!(ci.unwrap()[0]["name"], "build");
@@ -235,6 +252,29 @@ mod tests {
             .unwrap();
         assert!(prs.is_err());
         assert_eq!(fake.ops(), ["list_pull_requests", "ci_status"]);
+    }
+
+    #[test]
+    fn an_unreadable_row_for_the_branch_is_an_error_not_none() {
+        let mut locked = pr_json(3, "feat", "open");
+        locked["state"] = json!("locked");
+        assert!(pull_request_for_branch(&json!([locked.clone()]), "feat").is_err());
+        assert!(pull_request_for_branch(&json!({"not": "a list"}), "feat").is_err());
+        // Another branch's unreadable row does not hide this branch's.
+        let mut other = locked;
+        other["branch"] = json!("other");
+        let listing = json!([other, pr_json(4, "feat", "open")]);
+        assert_eq!(
+            pull_request_for_branch(&listing, "feat")
+                .unwrap()
+                .map(|p| p.number),
+            Some(4)
+        );
+        assert!(
+            pull_request_for_branch(&json!([]), "feat")
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// The arguments the desktop's `scm_create_pr` has always sent.
