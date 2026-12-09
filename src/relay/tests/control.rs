@@ -955,30 +955,28 @@ async fn teams_through_the_control_keep_the_link_secret_out_of_status() {
     .await;
     assert_eq!(s.teams.teams[0].devices[0].name, "Sean's Mac");
 
-    // Sean accepts Kim's fingerprint through the control.
-    let s = wait_for(&a.control, "Kim", |s| !s.teams.contacts.is_empty()).await;
-    let kim = &s.teams.contacts[0];
-    let fp = kim.fingerprint.clone().unwrap();
-    assert!(
-        a.control
-            .contact_compare_fingerprint(&kim.account_id.to_string(), &fp)
-            .unwrap()
-    );
-    let err = a
-        .control
-        .contact_trust(
-            &kim.account_id.to_string(),
-            "00000 00000 00000 00000 00000 00000",
-        )
-        .unwrap_err();
-    assert_eq!(err.code, "identity_changed");
-    a.control
-        .contact_trust(&kim.account_id.to_string(), &fp)
-        .unwrap();
-    wait_for(&a.control, "Kim verified", |s| {
-        s.teams.contacts[0].status == crate::relay::teams::ContactStatus::Verified
+    // Sean has pinned Kim on first use and compares the fingerprint
+    // through the control.
+    let s = wait_for(&a.control, "Kim pinned", |s| {
+        s.teams
+            .contacts
+            .first()
+            .is_some_and(|c| c.status == crate::relay::teams::ContactStatus::Pinned)
     })
     .await;
+    let kim = &s.teams.contacts[0];
+    let fp = kim.fingerprint.clone().unwrap();
+    let account = kim.account_id.to_string();
+    assert!(
+        a.control
+            .contact_compare_fingerprint(&account, &fp)
+            .unwrap()
+    );
+    assert!(
+        !a.control
+            .contact_compare_fingerprint(&account, "00000 00000 00000 00000 00000 00000")
+            .unwrap()
+    );
 
     // A second redeem of the spent link is refused; its error and every
     // status leave the secret out.

@@ -149,8 +149,8 @@ impl RelayControl {
             .map_err(|e| self.fail(e))
     }
 
-    /// Accept a targeted invite. A first-time inviter then waits in the
-    /// teams snapshot for [`Self::contact_trust`].
+    /// Accept a targeted invite. A first-time inviter is pinned on first
+    /// use; its fingerprint is in the teams snapshot to compare.
     pub async fn team_accept_invite(&self, invite_id: &str) -> Result<JoinedTeam, RelayUiError> {
         let client = self.team_client()?;
         let invite = id("invite_id", invite_id)?;
@@ -166,17 +166,6 @@ impl RelayControl {
         client
             .decline_team_invite(invite)
             .await
-            .map_err(|e| self.fail(e))
-    }
-
-    /// Pin a teammate seen for the first time. `fingerprint` is the one
-    /// the user compared; it must still be the one offered.
-    pub fn contact_trust(&self, account_id: &str, fingerprint: &str) -> Result<(), RelayUiError> {
-        let client = self.team_client()?;
-        let account = id("account_id", account_id)?;
-        client
-            .trust_contact(account, fingerprint)
-            .map(|_| ())
             .map_err(|e| self.fail(e))
     }
 

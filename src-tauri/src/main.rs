@@ -1517,7 +1517,6 @@ fn main() {
             commands::relay_teams::relay_team_redeem_link,
             commands::relay_teams::relay_team_accept_invite,
             commands::relay_teams::relay_team_decline_invite,
-            commands::relay_teams::relay_contact_trust,
             commands::relay_teams::relay_contact_reverify,
             commands::relay_teams::relay_contact_compare_fingerprint,
             // Usage

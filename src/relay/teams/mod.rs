@@ -8,16 +8,16 @@
 //! So the relay cannot slip in a device, swap a key, or roll a log back
 //! without the teammate turning into a refusal ([`ContactStatus`]):
 //!
-//! - unpinned account: [`ContactStatus::FirstContact`], held until the
-//!   user accepts its fingerprint ([`super::RelayClient::trust_contact`]),
-//!   except an inviter whose link fingerprint matched, which is pinned at
-//!   redeem (§12.3);
+//! - unpinned account: pinned on first use from its verified log (§6.7,
+//!   D66), with its fingerprint shown for optional comparison. A link
+//!   inviter is pinned only if the link's fingerprint matches (§12.3).
+//!   Pinning grants nothing; host grants do (#1126);
 //! - pinned account whose served log fails the pin:
 //!   [`ContactStatus::IdentityChanged`] (a new root) or
 //!   [`ContactStatus::Refused`] (substituted key, rollback, fork). The pin
 //!   is never changed by this; a pin also outlives the membership, so an
 //!   account that leaves and comes back with another key is refused, not
-//!   offered as a new first contact.
+//!   pinned again as if new.
 //!
 //! [`TeamsState`] holds the last `team_list`, per-team presence and the
 //! teammates' standing, and publishes a [`TeamsSnapshot`]. A background
@@ -55,10 +55,11 @@ pub use wire::{
 
 use super::channels::{ChannelEvent, ChannelsClient};
 use super::client::{Inner, fetch_log_with};
-use super::device_log::{DeviceKind, Pin, TrustError, WireHead};
+use super::device_log::VerifiedLog;
+use super::device_log::{DeviceKind, Pin, TrustError, WireHead, check_fingerprint};
 use super::encoding::{b64, b64_decode_fixed, now_ms, serialize_uuid};
 use super::error::{ErrorCode, RelayError};
-use super::pins::{FirstContact, PinCheck};
+use super::pins::PinCheck;
 use super::signaling::{OnlineDevice, PresenceTracker};
 use crate::remote_access::Role;
 
@@ -78,7 +79,6 @@ struct Proposal {
 #[derive(Debug, Clone)]
 enum Contact {
     Pinned(Pin),
-    FirstContact(FirstContact),
     IdentityChanged {
         pinned_fingerprint: String,
         new_fingerprint: String,
@@ -91,10 +91,9 @@ enum Contact {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ContactStatus {
-    /// Pinned, and the relay's log extends the pin.
-    Verified,
-    /// Not pinned yet: compare `fingerprint` out of band, then accept it.
-    FirstContact,
+    /// Pinned (on first use, or through a link's fingerprint), and the
+    /// relay's log extends the pin. `fingerprint` is there to compare.
+    Pinned,
     /// Pinned, but the relay now serves another root (§6.7). Refused
     /// until the user re-verifies out of band.
     IdentityChanged {
@@ -116,9 +115,8 @@ pub struct ContactView {
     pub account_id: Uuid,
     /// The relay's display name (unauthenticated).
     pub display_name: String,
-    /// The account fingerprint: the pinned one, or for a first contact the
-    /// one to compare before accepting. For an identity change, the
-    /// pinned one (the new one is in the status).
+    /// The pinned account fingerprint, for optional comparison. For an
+    /// identity change, the pinned one (the new one is in the status).
     pub fingerprint: Option<String>,
     pub status: ContactStatus,
     /// A role this device proposed when it invited this account (#1126).
@@ -215,6 +213,29 @@ struct St {
     /// sync that started before one is stale and is not committed (the
     /// push already asked for another sync).
     epoch: u64,
+    /// Redeems in flight. While one runs, no teammate is pinned on first
+    /// use: the team it joins lists the inviter before the invite's checks
+    /// (the link fingerprint above all) have run.
+    redeeming: usize,
+    /// Account fingerprints that links named for their inviters. An
+    /// unpinned account listed here is pinned only if its log matches,
+    /// even when it is met through a team rather than the redeem.
+    link_fingerprints: HashMap<Uuid, String>,
+    /// Inviters whose invite failed its checks. Never pinned on first use
+    /// in this process, even if leaving the team failed.
+    refused_inviters: HashMap<Uuid, RelayError>,
+}
+
+/// Holds off first-use pinning while a redeem runs ([`St::redeeming`]).
+pub(super) struct RedeemGuard(Arc<TeamsState>);
+
+impl Drop for RedeemGuard {
+    fn drop(&mut self) {
+        let mut st = self.0.lock();
+        st.redeeming = st.redeeming.saturating_sub(1);
+        drop(st);
+        self.0.request_sync();
+    }
 }
 
 /// Teams state of one [`super::RelayClient`].
@@ -470,13 +491,40 @@ impl TeamsState {
         self.publish(&st);
     }
 
-    /// The held first contact for `account_id`, if the user is to accept
-    /// one.
-    fn first_contact(&self, account_id: Uuid) -> Option<FirstContact> {
-        match self.lock().contacts.get(&account_id) {
-            Some(Contact::FirstContact(c)) => Some(c.clone()),
-            _ => None,
+    pub(super) fn begin_redeem(self: &Arc<Self>) -> RedeemGuard {
+        self.lock().redeeming += 1;
+        RedeemGuard(Arc::clone(self))
+    }
+
+    pub(super) fn expect_fingerprint(&self, account_id: Uuid, fingerprint: &str) {
+        self.lock()
+            .link_fingerprints
+            .insert(account_id, fingerprint.to_string());
+    }
+
+    fn refuse_inviter(&self, account_id: Uuid, error: RelayError) {
+        let mut st = self.lock();
+        st.refused_inviters.insert(account_id, error.clone());
+        st.contacts.insert(account_id, Contact::Refused(error));
+        st.epoch += 1;
+        self.publish(&st);
+    }
+
+    fn redeeming(&self) -> bool {
+        self.lock().redeeming > 0
+    }
+
+    /// Whether `log` may be pinned on first use for `account_id`: not a
+    /// refused inviter, and the fingerprint a link named, if any.
+    fn may_pin_first(&self, account_id: Uuid, log: &VerifiedLog) -> Result<(), RelayError> {
+        let st = self.lock();
+        if let Some(e) = st.refused_inviters.get(&account_id) {
+            return Err(e.clone());
         }
+        if let Some(fp) = st.link_fingerprints.get(&account_id) {
+            check_fingerprint(fp, &log.account_fingerprint())?;
+        }
+        Ok(())
     }
 
     fn set_contact(&self, account_id: Uuid, contact: Contact) {
@@ -515,14 +563,7 @@ fn proposed_role(
 
 fn contact_view(account_id: Uuid, name: &str, c: &Contact, proposed: Option<Role>) -> ContactView {
     let (fingerprint, status) = match c {
-        Contact::Pinned(pin) => (
-            Some(pin.log().account_fingerprint()),
-            ContactStatus::Verified,
-        ),
-        Contact::FirstContact(fc) => (
-            Some(fc.account_fingerprint.clone()),
-            ContactStatus::FirstContact,
-        ),
+        Contact::Pinned(pin) => (Some(pin.log().account_fingerprint()), ContactStatus::Pinned),
         Contact::IdentityChanged {
             pinned_fingerprint,
             new_fingerprint,
@@ -804,6 +845,27 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
     Synced::Done
 }
 
+/// Pin an account met through a team for the first time, from its verified
+/// log (§6.7, D66), unless [`TeamsState::may_pin_first`] objects.
+/// `pin_first` keeps a pin stored meanwhile; one for another root is not
+/// this log's, so it is refused here and the next check classifies it
+/// against the pin.
+pub(super) fn pin_teammate(
+    inner: &Inner,
+    account_id: Uuid,
+    log: &VerifiedLog,
+    display_name: Option<&str>,
+) -> Result<Pin, RelayError> {
+    inner.teams.may_pin_first(account_id, log)?;
+    let pin = inner.pins.pin_first(log, false, display_name)?;
+    if pin.root() != log.root() {
+        return Err(RelayError::Mismatch(
+            "another pin was stored for this account meanwhile",
+        ));
+    }
+    Ok(pin)
+}
+
 /// Check one teammate's log against its pin. The relay's `head` only
 /// decides whether a fetch is needed.
 async fn check_contact(
@@ -834,7 +896,15 @@ async fn check_contact(
     };
     match checked {
         Ok(PinCheck::Pinned(p)) => Contact::Pinned(p),
-        Ok(PinCheck::Unpinned(log)) => Contact::FirstContact(FirstContact::new(log, Some(name))),
+        // A redeem in flight decides about its inviter first.
+        Ok(PinCheck::Unpinned(_)) if inner.teams.redeeming() => {
+            Contact::Unavailable("waiting for a team invite to be checked".into())
+        }
+        Ok(PinCheck::Unpinned(log)) => match pin_teammate(inner, account, &log, Some(&name)) {
+            Ok(pin) => Contact::Pinned(pin),
+            Err(e @ RelayError::Db(_)) => Contact::Unavailable(e.to_string()),
+            Err(e) => Contact::Refused(e),
+        },
         Err(RelayError::Trust(TrustError::IdentityChanged {
             pinned_fingerprint,
             served_fingerprint,

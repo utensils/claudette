@@ -212,7 +212,6 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_team_redeem_link",
     "relay_team_accept_invite",
     "relay_team_decline_invite",
-    "relay_contact_trust",
     "relay_contact_reverify",
     "relay_contact_compare_fingerprint",
 ];

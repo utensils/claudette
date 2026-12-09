@@ -92,13 +92,6 @@ pub async fn relay_team_decline_invite(app: AppHandle, invite_id: String) -> R<(
     control(&app)?.team_decline_invite(&invite_id).await
 }
 
-/// Pin a teammate after the user compared `fingerprint` out of band.
-#[tauri::command]
-pub async fn relay_contact_trust(app: AppHandle, account_id: String, fingerprint: String) -> R<()> {
-    control(&app)?.contact_trust(&account_id, &fingerprint)
-}
-
-/// Accept a teammate's changed identity after re-verifying it.
 #[tauri::command]
 pub async fn relay_contact_reverify(
     app: AppHandle,
@@ -141,7 +134,6 @@ mod tests {
             relay_team_redeem_link,
             relay_team_accept_invite,
             relay_team_decline_invite,
-            relay_contact_trust,
             relay_contact_reverify,
             relay_contact_compare_fingerprint,
         );
@@ -156,11 +148,10 @@ mod tests {
             "relay_team_redeem_link",
             "relay_team_accept_invite",
             "relay_team_decline_invite",
-            "relay_contact_trust",
             "relay_contact_reverify",
             "relay_contact_compare_fingerprint",
         ];
-        assert_eq!(names.len(), 13);
+        assert_eq!(names.len(), 12);
         for name in names {
             assert!(
                 LOCAL_ONLY_METHODS.contains(&name),

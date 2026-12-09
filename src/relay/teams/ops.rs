@@ -10,11 +10,10 @@ use super::invite::{
     CreatedInvite, InviteLink, RedeemReply, Redeemed, check_inviter, check_redeemed_record,
     new_invite,
 };
-use super::{Contact, Proposal, TeamsSnapshot};
-use crate::relay::device_log::{Pin, TrustError, check_fingerprint};
+use super::{Contact, Proposal, TeamsSnapshot, pin_teammate};
+use crate::relay::device_log::{Pin, check_fingerprint};
 use crate::relay::encoding::b64;
 use crate::relay::error::RelayError;
-use crate::relay::pins::FirstContact;
 use crate::relay::{AccountStatus, RelayClient};
 use crate::remote_access::Role;
 
@@ -29,10 +28,10 @@ pub struct JoinedTeam {
     pub inviter_display_name: String,
     /// The inviter's account fingerprint (its root, §4.3).
     pub inviter_fingerprint: String,
-    /// True when the inviter is pinned: already before, or now because the
-    /// link's fingerprint matched. False for a targeted invite from an
-    /// account seen for the first time: the user compares the fingerprint
-    /// and accepts it with [`RelayClient::trust_contact`].
+    /// True when the inviter was already pinned, or the link's fingerprint
+    /// matched. False for a targeted invite from an account seen for the
+    /// first time: it is pinned on first use (§6.7), and the fingerprint
+    /// is there for the user to compare.
     pub inviter_verified: bool,
 }
 
@@ -218,9 +217,12 @@ impl RelayClient {
     /// log root must have the link's fingerprint (a hard failure); and the
     /// record must be signed by a device active in that log. Then the
     /// inviter is pinned (or its pin checked). If a check fails, this
-    /// account leaves the team again and nothing is pinned. If only the
-    /// relay is unreachable mid-way, the membership is kept and the error
-    /// returned; the inviter then shows as a first contact.
+    /// account leaves the team again, nothing is pinned, and the inviter is
+    /// never pinned on first use through a team in this process. If only
+    /// the relay is unreachable mid-way, the membership is kept and the
+    /// error returned; the inviter is then pinned through the team only if
+    /// its log has the link's fingerprint. No teammate is pinned on first
+    /// use while a redeem runs.
     pub async fn redeem_invite_link(&self, link: &InviteLink) -> Result<JoinedTeam, RelayError> {
         if link.origin != self.inner.origin {
             return Err(RelayError::Mismatch(
@@ -228,6 +230,7 @@ impl RelayClient {
             ));
         }
         let own = self.teams_account().await?;
+        let _hold = self.inner.teams.begin_redeem();
         let r = self
             .team_push(
                 "team_invite_redeem",
@@ -237,6 +240,11 @@ impl RelayClient {
         let reply = RedeemReply::parse(&r);
         let checked = match &reply {
             Ok(reply) => {
+                // Also binds a first-use pin through the team, should the
+                // checks below not complete.
+                self.inner
+                    .teams
+                    .expect_fingerprint(reply.inviter.account_id, &link.inviter_fingerprint);
                 self.verify_redeemed(
                     reply,
                     &Redeemed::Link(link),
@@ -247,16 +255,17 @@ impl RelayClient {
             }
             Err(e) => Err(e.clone()),
         };
-        self.after_redeem(reply.ok().map(|r| r.team_id), checked)
-            .await
+        self.after_redeem(reply.ok(), checked).await
     }
 
     /// Accept a targeted invite (`team_invited`, or `team_list`'s
     /// `invites`). The record must target this account and be signed by a
     /// device active in the inviter's log. An inviter seen for the first
-    /// time is held as a first contact for the user to accept.
+    /// time is pinned on first use (§6.7); if a check fails it never is,
+    /// in this process.
     pub async fn accept_team_invite(&self, invite_id: Uuid) -> Result<JoinedTeam, RelayError> {
         let own = self.teams_account().await?;
+        let _hold = self.inner.teams.begin_redeem();
         let r = self
             .team_push(
                 "team_invite_redeem",
@@ -271,8 +280,7 @@ impl RelayClient {
             }
             Err(e) => Err(e.clone()),
         };
-        self.after_redeem(reply.ok().map(|r| r.team_id), checked)
-            .await
+        self.after_redeem(reply.ok(), checked).await
     }
 
     /// `team_invite_decline` (target only, #1166).
@@ -288,7 +296,7 @@ impl RelayClient {
 
     async fn after_redeem(
         &self,
-        team_id: Option<Uuid>,
+        reply: Option<RedeemReply>,
         checked: Result<JoinedTeam, RelayError>,
     ) -> Result<JoinedTeam, RelayError> {
         match checked {
@@ -296,7 +304,12 @@ impl RelayClient {
             Err(e) if is_transport(&e) => Err(e),
             Err(e) => {
                 tracing::warn!(target: "claudette::relay", error = %e, "refused a redeemed team invite; leaving the team");
-                if let Some(t) = team_id
+                if let Some(r) = &reply {
+                    self.inner
+                        .teams
+                        .refuse_inviter(r.inviter.account_id, e.clone());
+                }
+                if let Some(t) = reply.map(|r| r.team_id)
                     && let Err(le) = self.leave_team(t).await
                 {
                     tracing::warn!(target: "claudette::relay", error = %le, "could not leave the team after a refused invite");
@@ -329,23 +342,12 @@ impl RelayClient {
         let fingerprint = log.account_fingerprint();
         let verified = match status {
             AccountStatus::Pinned(_) => true,
-            // The link's fingerprint authenticated the account out of band.
-            AccountStatus::FirstContact(c) if link_fingerprint.is_some() => {
-                let pin = self
-                    .inner
-                    .pins
-                    .pin_first(c.log(), false, c.display_name.as_deref())?;
-                // `pin_first` keeps a pin someone stored meanwhile; it must
-                // be the account the link named.
-                check_fingerprint(&fingerprint, &pin.log().account_fingerprint())?;
-                self.inner.teams.set_contact(inviter, Contact::Pinned(pin));
-                true
-            }
+            // A link's fingerprint (checked above) authenticated the account
+            // out of band; a targeted invite is trust on first use.
             AccountStatus::FirstContact(c) => {
-                self.inner
-                    .teams
-                    .set_contact(inviter, Contact::FirstContact(c));
-                false
+                let pin = pin_teammate(&self.inner, inviter, c.log(), c.display_name.as_deref())?;
+                self.inner.teams.set_contact(inviter, Contact::Pinned(pin));
+                link_fingerprint.is_some()
             }
         };
         Ok(JoinedTeam {
@@ -358,56 +360,17 @@ impl RelayClient {
         })
     }
 
-    /// Accept a teammate seen for the first time, after the user compared
-    /// `shown_fingerprint` out of band. Pins exactly the log that
-    /// fingerprint came from; if the relay has since served another one,
-    /// the fingerprints differ and nothing is pinned.
-    pub fn trust_contact(
-        &self,
-        account_id: Uuid,
-        shown_fingerprint: &str,
-    ) -> Result<Pin, RelayError> {
-        let contact: FirstContact =
-            self.inner
-                .teams
-                .first_contact(account_id)
-                .ok_or(RelayError::Mismatch(
-                    "no first contact is waiting for this account",
-                ))?;
-        check_fingerprint(shown_fingerprint, &contact.account_fingerprint)?;
-        let pin = self.trust_on_first_use(&contact)?;
-        if pin.root() != contact.log().root() {
-            return Err(TrustError::FingerprintMismatch {
-                expected: contact.account_fingerprint.clone(),
-                actual: pin.log().account_fingerprint(),
-            }
-            .into());
-        }
-        self.inner
-            .teams
-            .set_contact(account_id, Contact::Pinned(pin.clone()));
-        self.inner.teams.request_sync();
-        Ok(pin)
-    }
-
     /// Out-of-band comparison: whether `typed` (spaces optional) is the
-    /// fingerprint of `account_id` as pinned, or as offered for a first
-    /// contact.
+    /// pinned fingerprint of `account_id`.
     pub fn contact_fingerprint_matches(
         &self,
         account_id: Uuid,
         typed: &str,
     ) -> Result<bool, RelayError> {
-        let actual = match self.pin(account_id)? {
-            Some(pin) => pin.log().account_fingerprint(),
-            None => self
-                .inner
-                .teams
-                .first_contact(account_id)
-                .map(|c| c.account_fingerprint)
-                .ok_or(RelayError::Mismatch("this account is not known here"))?,
-        };
-        Ok(check_fingerprint(typed, &actual).is_ok())
+        let pin = self
+            .pin(account_id)?
+            .ok_or(RelayError::Mismatch("this account is not pinned here"))?;
+        Ok(check_fingerprint(typed, &pin.log().account_fingerprint()).is_ok())
     }
 
     /// After the user re-verified a teammate's changed identity out of
