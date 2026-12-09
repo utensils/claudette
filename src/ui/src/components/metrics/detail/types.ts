@@ -65,6 +65,12 @@ export interface MetricDetailData {
   legendTotals?: Readonly<Record<string, string>>;
   /** Lowest top for the chart's scale (100 for a percentage). */
   chartMax?: number;
+  /** How many rows matched in all, when the backend capped `rows`
+   *  (`RowList.total`). Defaults to `rows.length`. */
+  rowTotal?: number;
+  /** Shown under the list when `rowTotal` exceeds the rows loaded: says
+   *  the day and chip filters cover only the loaded rows. */
+  rowsCappedNote?: string;
   /** Title over the list; defaults to "Sessions". */
   tableTitle?: string;
   /** Filter chips over the list, matched against `DetailRow.filter`. */

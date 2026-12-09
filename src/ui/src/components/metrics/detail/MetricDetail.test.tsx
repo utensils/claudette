@@ -24,6 +24,12 @@ vi.mock("../../../services/tauri/metrics", async (importOriginal) => ({
   getMetricDetail: (metric: string, ...rest: unknown[]) => getMetricDetail(metric, ...rest),
 }));
 
+// Navigation (restoring archived chats) is covered in openDetailChat.test.tsx.
+const openDetailChat = vi.fn((_workspaceId: string, _chatId: string) => Promise.resolve(true));
+vi.mock("./openDetailChat", () => ({
+  openDetailChat: (workspaceId: string, chatId: string) => openDetailChat(workspaceId, chatId),
+}));
+
 import "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { DashboardMetrics } from "../../../types/metrics";
@@ -191,14 +197,11 @@ describe("detail table", () => {
   });
 
   it("opens the row's session and closes the modal", async () => {
-    const selectWorkspace = vi.fn();
-    const selectSession = vi.fn();
-    useAppStore.setState({ selectWorkspace, selectSession });
+    openDetailChat.mockClear();
     await open();
     await actUi(() => document.querySelector<HTMLElement>('[data-row-id="2"]')!.click());
     expect(useAppStore.getState().activeModal).toBeNull();
-    expect(selectWorkspace).toHaveBeenCalledWith("w2");
-    expect(selectSession).toHaveBeenCalledWith("w2", "s2");
+    expect(openDetailChat).toHaveBeenCalledWith("w2", "s2");
   });
 
   it("copies the visible rows as CSV, following the day filter", async () => {

@@ -137,6 +137,7 @@
   "detail_cost_note_sources": "{{reported}} informado por el backend, {{estimated}} estimado a partir de tokens y precios de lista.",
   "detail_cost_note_no_model": "{{amount}} es anterior al {{date}} o de espacios de trabajo eliminados, así que no tiene modelo.",
   "detail_cost_note_no_model_undated": "{{amount}} es de turnos antiguos o de espacios de trabajo eliminados, así que no tiene modelo.",
+  "detail_cost_rows_capped": "Se muestran las {{shown}} más caras de {{total}} sesiones. Los filtros por día solo cubren estas.",
   "detail_success_split_none": "Ninguno",
   "detail_success_context_ended": "{{clean}} de {{ended}} sesiones terminadas acabaron correctamente",
   "detail_success_context_running": "{{count}} aún en curso, sin contar",
@@ -150,10 +151,13 @@
   "detail_success_reason_stopped": "Detenida por ti",
   "detail_success_reason_no_reply": "Sin respuesta",
   "detail_success_reason_limit": "Límite",
+  "detail_success_reason_rolled_back": "Revertida",
+  "detail_success_reason_interrupted": "Interrumpida",
   "detail_success_repos_title": "Por repositorio",
   "detail_success_repo_rate": "{{rate}} · {{clean}} de {{ended}}",
   "detail_success_repo_removed": "Repositorio eliminado",
   "detail_success_workspace_deleted": "Espacio de trabajo eliminado",
   "detail_success_hint_deleted": "Su espacio de trabajo se eliminó, así que no se puede abrir",
-  "detail_success_hint_unlinked": "Su chat ha cambiado, así que no se puede abrir"
+  "detail_success_hint_unlinked": "Su chat ha cambiado, así que no se puede abrir",
+  "detail_success_rows_capped": "Se muestran las {{shown}} más recientes de {{total}} sesiones. Los filtros por día y motivo solo cubren estas."
 }

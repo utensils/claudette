@@ -137,6 +137,7 @@
   "detail_cost_note_sources": "{{reported}} informado pelo backend, {{estimated}} estimado a partir de tokens e preços de tabela.",
   "detail_cost_note_no_model": "{{amount}} é de antes de {{date}} ou de workspaces excluídos, então não tem modelo.",
   "detail_cost_note_no_model_undated": "{{amount}} é de turnos antigos ou de workspaces excluídos, então não tem modelo.",
+  "detail_cost_rows_capped": "Mostrando as {{shown}} mais caras de {{total}} sessões. Os filtros por dia cobrem só estas.",
   "detail_success_split_none": "Nenhum",
   "detail_success_context_ended": "{{clean}} de {{ended}} sessões encerradas terminaram sem problemas",
   "detail_success_context_running": "{{count}} ainda em execução, não contadas",
@@ -150,10 +151,13 @@
   "detail_success_reason_stopped": "Interrompida por você",
   "detail_success_reason_no_reply": "Sem resposta",
   "detail_success_reason_limit": "Limite",
+  "detail_success_reason_rolled_back": "Revertida",
+  "detail_success_reason_interrupted": "Interrompida",
   "detail_success_repos_title": "Por repositório",
   "detail_success_repo_rate": "{{rate}} · {{clean}} de {{ended}}",
   "detail_success_repo_removed": "Repositório removido",
   "detail_success_workspace_deleted": "Workspace excluído",
   "detail_success_hint_deleted": "O workspace foi excluído, então não pode ser aberta",
-  "detail_success_hint_unlinked": "O chat mudou, então não pode ser aberta"
+  "detail_success_hint_unlinked": "O chat mudou, então não pode ser aberta",
+  "detail_success_rows_capped": "Mostrando as {{shown}} mais recentes de {{total}} sessões. Os filtros por dia e motivo cobrem só estas."
 }

@@ -137,6 +137,7 @@
   "detail_cost_note_sources": "{{reported}} はバックエンドの報告値、{{estimated}} はトークン数と定価からの推定値です。",
   "detail_cost_note_no_model": "{{amount}} は {{date}} より前、または削除されたワークスペースのもので、モデルの記録がありません。",
   "detail_cost_note_no_model_undated": "{{amount}} は古いターン、または削除されたワークスペースのもので、モデルの記録がありません。",
+  "detail_cost_rows_capped": "{{total}} 件中コストの高い {{shown}} 件を表示しています。日付の絞り込みはこの範囲だけが対象です。",
   "detail_success_split_none": "なし",
   "detail_success_context_ended": "終了した {{ended}} 件中 {{clean}} 件が正常に完了",
   "detail_success_context_running": "{{count}} 件は実行中のため対象外",
@@ -150,10 +151,13 @@
   "detail_success_reason_stopped": "あなたが停止",
   "detail_success_reason_no_reply": "応答なし",
   "detail_success_reason_limit": "上限",
+  "detail_success_reason_rolled_back": "ロールバック",
+  "detail_success_reason_interrupted": "中断",
   "detail_success_repos_title": "リポジトリ別",
   "detail_success_repo_rate": "{{rate}} · {{ended}} 件中 {{clean}} 件",
   "detail_success_repo_removed": "削除されたリポジトリ",
   "detail_success_workspace_deleted": "削除されたワークスペース",
   "detail_success_hint_deleted": "ワークスペースが削除されたため開けません",
-  "detail_success_hint_unlinked": "チャットが別のセッションに移ったため開けません"
+  "detail_success_hint_unlinked": "チャットが別のセッションに移ったため開けません",
+  "detail_success_rows_capped": "{{total}} 件中最新の {{shown}} 件を表示しています。日付と理由の絞り込みはこの範囲だけが対象です。"
 }

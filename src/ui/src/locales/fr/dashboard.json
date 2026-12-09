@@ -137,6 +137,7 @@
   "detail_cost_note_sources": "{{reported}} déclaré par le backend, {{estimated}} estimé à partir des tokens et des prix catalogue.",
   "detail_cost_note_no_model": "{{amount}} date d'avant le {{date}} ou vient d'espaces de travail supprimés, sans modèle.",
   "detail_cost_note_no_model_undated": "{{amount}} vient d'anciens tours ou d'espaces de travail supprimés, sans modèle.",
+  "detail_cost_rows_capped": "Affichage des {{shown}} plus coûteuses sur {{total}} sessions. Les filtres par jour ne portent que sur celles-ci.",
   "detail_success_split_none": "Aucun",
   "detail_success_context_ended": "{{clean}} sur {{ended}} sessions terminées se sont bien finies",
   "detail_success_context_running": "{{count}} encore en cours, non comptées",
@@ -150,10 +151,13 @@
   "detail_success_reason_stopped": "Arrêtée par vous",
   "detail_success_reason_no_reply": "Pas de réponse",
   "detail_success_reason_limit": "Limite",
+  "detail_success_reason_rolled_back": "Annulée",
+  "detail_success_reason_interrupted": "Interrompue",
   "detail_success_repos_title": "Par dépôt",
   "detail_success_repo_rate": "{{rate}} · {{clean}} sur {{ended}}",
   "detail_success_repo_removed": "Dépôt supprimé",
   "detail_success_workspace_deleted": "Espace de travail supprimé",
   "detail_success_hint_deleted": "Son espace de travail a été supprimé, elle ne peut pas être ouverte",
-  "detail_success_hint_unlinked": "Son chat a changé, elle ne peut pas être ouverte"
+  "detail_success_hint_unlinked": "Son chat a changé, elle ne peut pas être ouverte",
+  "detail_success_rows_capped": "Affichage des {{shown}} plus récentes sur {{total}} sessions. Les filtres par jour et par motif ne portent que sur celles-ci."
 }

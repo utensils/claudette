@@ -5,6 +5,7 @@ import { Modal } from "../../modals/Modal";
 import { MetricDetailFrame } from "./MetricDetailFrame";
 import { detailColumns, METRIC_DETAIL_CONFIGS, metricHeadline, splitOptions } from "./metricConfigs";
 import { metricDetailLoader } from "./metricLoaders";
+import { openDetailChat } from "./openDetailChat";
 import {
   DETAIL_RANGES,
   EMPTY_DETAIL,
@@ -35,8 +36,6 @@ export function MetricDetailModal({ load }: { load?: MetricDetailLoader } = {}) 
   const dashboardRange = useAppStore((s) => s.dashboardRange);
   const metrics = useAppStore((s) => s.dashboardMetrics);
   const closeModal = useAppStore((s) => s.closeModal);
-  const selectWorkspace = useAppStore((s) => s.selectWorkspace);
-  const selectSession = useAppStore((s) => s.selectSession);
   const metric = readMetric(modalData.metric);
   const navigated = useRef(false);
   // Stable per metric and language, so the frame refetches only on range
@@ -63,10 +62,10 @@ export function MetricDetailModal({ load }: { load?: MetricDetailLoader } = {}) 
     (row: DetailRow) => {
       navigated.current = true;
       closeModal();
-      selectWorkspace(row.workspaceId);
-      selectSession(row.workspaceId, row.sessionId);
+      // Restores an archived chat before selecting it.
+      void openDetailChat(row.workspaceId, row.sessionId);
     },
-    [closeModal, selectWorkspace, selectSession],
+    [closeModal],
   );
 
   if (!metric) return null;

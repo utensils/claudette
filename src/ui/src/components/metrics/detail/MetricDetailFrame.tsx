@@ -243,7 +243,9 @@ export function MetricDetailFrame({
           </h4>
           {data && allRows.length > 0 && (
             <span className={styles.count}>
-              {t("workspaces_shown", { shown: rows.length, total: allRows.length })}
+              {day || filter
+                ? t("workspaces_shown", { shown: rows.length, total: allRows.length })
+                : t("workspaces_shown", { shown: allRows.length, total: Math.max(data.rowTotal ?? 0, allRows.length) })}
             </span>
           )}
           {day && (
@@ -308,6 +310,11 @@ export function MetricDetailFrame({
               })}
             </tbody>
           </table>
+        )}
+        {data?.rowsCappedNote && (data.rowTotal ?? 0) > allRows.length && (
+          <p className={styles.note} data-testid="detail-rows-capped">
+            {data.rowsCappedNote}
+          </p>
         )}
       </section>
 

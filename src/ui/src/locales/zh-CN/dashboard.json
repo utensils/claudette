@@ -137,6 +137,7 @@
   "detail_cost_note_sources": "{{reported}} 由后端上报，{{estimated}} 根据令牌数和标价估算。",
   "detail_cost_note_no_model": "{{amount}} 来自 {{date}} 之前或已删除的工作区，因此没有模型记录。",
   "detail_cost_note_no_model_undated": "{{amount}} 来自较早的轮次或已删除的工作区，因此没有模型记录。",
+  "detail_cost_rows_capped": "显示 {{total}} 个会话中费用最高的 {{shown}} 个。按日筛选只覆盖这些会话。",
   "detail_success_split_none": "无",
   "detail_success_context_ended": "{{ended}} 个已结束会话中有 {{clean}} 个顺利完成",
   "detail_success_context_running": "{{count}} 个仍在运行，未计入",
@@ -150,10 +151,13 @@
   "detail_success_reason_stopped": "被你停止",
   "detail_success_reason_no_reply": "无回复",
   "detail_success_reason_limit": "达到上限",
+  "detail_success_reason_rolled_back": "已回滚",
+  "detail_success_reason_interrupted": "已中断",
   "detail_success_repos_title": "按仓库",
   "detail_success_repo_rate": "{{rate}} · {{ended}} 个中 {{clean}} 个",
   "detail_success_repo_removed": "已移除的仓库",
   "detail_success_workspace_deleted": "已删除的工作区",
   "detail_success_hint_deleted": "其工作区已删除，无法打开",
-  "detail_success_hint_unlinked": "其聊天已切换到新会话，无法打开"
+  "detail_success_hint_unlinked": "其聊天已切换到新会话，无法打开",
+  "detail_success_rows_capped": "显示 {{total}} 个会话中最近的 {{shown}} 个。按日和按原因筛选只覆盖这些会话。"
 }

@@ -63,7 +63,8 @@ export function StackedDailyBars({
   legendTotals,
   minMax,
 }: StackedDailyBarsProps) {
-  const max = Math.max(chartMax(series, days, average?.value), minMax ?? 0);
+  const floor = minMax != null && Number.isFinite(minMax) ? minMax : 0;
+  const max = Math.max(chartMax(series, days, average?.value), floor);
   const width = Math.max(1, days.length);
   const totals = seriesTotals(series, days);
   const markerIndex = marker ? days.findIndex((d) => d.date === marker.date) : -1;

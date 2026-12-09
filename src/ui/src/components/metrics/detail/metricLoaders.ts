@@ -9,7 +9,10 @@ function monthDay(lang: string) {
   const fmt = new Intl.DateTimeFormat(lang, { month: "short", day: "numeric" });
   return {
     /** An RFC3339 timestamp, in local time. */
-    instant: (iso: string) => fmt.format(new Date(iso)),
+    instant: (iso: string) => {
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? iso : fmt.format(d);
+    },
     /** A local `YYYY-MM-DD` date, without a timezone shift. */
     date: (ymd: string) => {
       const [y, m, d] = ymd.split("-").map(Number);

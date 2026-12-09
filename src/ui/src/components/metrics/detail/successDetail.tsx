@@ -30,6 +30,8 @@ const REASON_KEYS = {
   stopped: "detail_success_reason_stopped",
   no_reply: "detail_success_reason_no_reply",
   limit: "detail_success_reason_limit",
+  rolled_back: "detail_success_reason_rolled_back",
+  interrupted: "detail_success_reason_interrupted",
 } as const;
 
 export function reasonLabel(reason: string, t: TFunction<"dashboard">): string {
@@ -186,6 +188,11 @@ export function successDetailData(
     // Rates are drawn on a 0-100% scale, not stretched to the tallest day.
     chartMax: 100,
     rows,
+    rowTotal: d.failedSessions.total,
+    rowsCappedNote: t("detail_success_rows_capped", {
+      shown: failed.length,
+      total: d.failedSessions.total,
+    }),
     tableTitle: t("detail_success_table_title"),
     filters,
     beforeTable,

@@ -12,6 +12,12 @@ vi.mock("../../../services/tauri/metrics", async (importOriginal) => ({
   getMetricDetail: (...args: unknown[]) => getMetricDetail(...args),
 }));
 
+// Navigation (restoring archived chats) is covered in openDetailChat.test.tsx.
+const openDetailChat = vi.fn((_workspaceId: string, _chatId: string) => Promise.resolve(true));
+vi.mock("./openDetailChat", () => ({
+  openDetailChat: (workspaceId: string, chatId: string) => openDetailChat(workspaceId, chatId),
+}));
+
 import "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
 import type {
@@ -186,20 +192,15 @@ async function open(metric: "success" | "cost", range = "30d") {
   await settle();
 }
 
-const selectWorkspace = vi.fn();
-const selectSession = vi.fn();
 
 beforeEach(() => {
   getMetricDetail.mockReset();
-  selectWorkspace.mockReset();
-  selectSession.mockReset();
+  openDetailChat.mockClear();
   useAppStore.setState({
     dashboardMetrics: metrics,
     dashboardRange: "30d",
     activeModal: null,
     modalData: {},
-    selectWorkspace,
-    selectSession,
   });
 });
 
@@ -316,14 +317,65 @@ describe("success detail", () => {
     expect(gone.textContent).toContain("Its workspace was deleted, so it can't be opened");
     expect(gone.textContent).toContain("Deleted workspace");
     await actUi(() => gone.click());
-    expect(selectSession).not.toHaveBeenCalled();
+    expect(openDetailChat).not.toHaveBeenCalled();
     expect(useAppStore.getState().activeModal).toBe(METRIC_DETAIL_MODAL);
 
     expect(live.getAttribute("tabindex")).toBe("0");
     await actUi(() => live.click());
-    expect(selectWorkspace).toHaveBeenCalledWith("w1");
-    expect(selectSession).toHaveBeenCalledWith("w1", "c1");
+    expect(openDetailChat).toHaveBeenCalledWith("w1", "c1");
     expect(useAppStore.getState().activeModal).toBeNull();
+  });
+
+  it("labels and filters the rolled_back and interrupted reasons", async () => {
+    const detail = success({
+      reasons: [
+        { reason: "rolled_back", count: 1 },
+        { reason: "interrupted", count: 1 },
+      ],
+      failedSessions: {
+        rows: [
+          failed({ endReason: "rolled_back" }),
+          failed({ agentSessionId: "a2", chatSessionId: "c2", endReason: "interrupted" }),
+        ],
+        total: 2,
+      },
+    });
+    getMetricDetail.mockImplementation(() => Promise.resolve({ metric: "success", ...detail }));
+    await open("success");
+    expect(bodyRows()[0].textContent).toContain("Rolled back");
+    expect(bodyRows()[1].textContent).toContain("Interrupted");
+    expect(document.querySelector("[data-testid=success-reasons]")?.textContent).toContain("Rolled back");
+    const chips = document.querySelector("[role=radiogroup][aria-label='Filter by reason']")!;
+    const chip = (label: string) =>
+      [...chips.querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent?.startsWith(label))!;
+    await actUi(() => chip("Interrupted").click());
+    expect(bodyRows().map((r) => r.getAttribute("data-row-id"))).toEqual(["a2"]);
+    await actUi(() => chip("Rolled back").click());
+    expect(bodyRows().map((r) => r.getAttribute("data-row-id"))).toEqual(["a1"]);
+  });
+
+  it("counts against the full total when the list is capped, and says filters cover the loaded rows", async () => {
+    const capped = success();
+    getMetricDetail.mockImplementation(() =>
+      Promise.resolve({ metric: "success", ...capped, failedSessions: { ...capped.failedSessions, total: 350 } }),
+    );
+    await open("success");
+    const count = () => document.querySelector("section[aria-labelledby] h4 + span")?.textContent;
+    expect(count()).toBe("2 of 350");
+    expect(document.querySelector("[data-testid=detail-rows-capped]")?.textContent).toBe(
+      "Showing the 2 most recent of 350 sessions. Day and reason filters cover only these.",
+    );
+    await actUi(() =>
+      document.querySelector('[data-day="2026-12-02"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+    );
+    // A day filter only sees the loaded rows: counted against those.
+    expect(count()).toBe("1 of 2");
+  });
+
+  it("shows no capped note when every matching row is loaded", async () => {
+    await open("success");
+    expect(document.querySelector("section[aria-labelledby] h4 + span")?.textContent).toBe("2 of 2");
+    expect(document.querySelector("[data-testid=detail-rows-capped]")).toBeNull();
   });
 
   it("says a row whose chat moved on can't be opened", async () => {
@@ -438,6 +490,50 @@ describe("cost detail", () => {
       await actUi(() => radio("Today").click());
       await settle();
       expect(getMetricDetail).toHaveBeenLastCalledWith("cost", "today", "effort");
+    });
+
+    it("keeps sub-cent spend: the chart and legend add up to the header", async () => {
+      const daily = Array.from({ length: 30 }, (_, i) => ({
+        date: `2026-11-${String(i + 1).padStart(2, "0")}`,
+        value: 0.004,
+        splits: {},
+      }));
+      getMetricDetail.mockImplementation(() =>
+        Promise.resolve({ metric: "cost", ...cost({ totalUsd: 0.12, noModelUsd: 0.12, daily, firstTurnUsageDate: null }) }),
+      );
+      await open("cost");
+      expect(document.querySelector("[data-testid=detail-value]")?.textContent).toBe("$0.12");
+      expect(document.querySelector('li[data-series="__unsplit__"]')?.textContent).toBe("No model recorded$0.12");
+      expect(document.querySelectorAll('rect[data-series="__unsplit__"]')).toHaveLength(30);
+      expect(document.querySelector("[data-testid=cost-note]")?.textContent).toContain("$0.12 is from older turns");
+    });
+
+    it("treats float noise in the remainder as zero", async () => {
+      // Both orders: 0.1 + 0.2 overshoots 0.3, and 0.7 + 0.2 + 0.1 falls
+      // short of 1 by ~1e-16, which must not become a "No model" sliver.
+      expect(1 - (0.7 + 0.2 + 0.1)).toBeGreaterThan(0);
+      const daily: CostDetail["daily"] = [
+        { date: "2026-12-01", value: 0.3, splits: { a: 0.1, b: 0.2 } },
+        { date: "2026-12-02", value: 1, splits: { c: 0.7, b: 0.2, a: 0.1 } },
+      ];
+      getMetricDetail.mockImplementation(() =>
+        Promise.resolve({ metric: "cost", ...cost({ totalUsd: 1.3, noModelUsd: 0, daily }) }),
+      );
+      await open("cost");
+      const legend = [...document.querySelectorAll("li[data-series]")].map((li) => li.getAttribute("data-series"));
+      expect(legend).toEqual(["c", "b", "a"]);
+    });
+
+    it("counts top sessions against the full total when capped", async () => {
+      const base = cost();
+      getMetricDetail.mockImplementation(() =>
+        Promise.resolve({ metric: "cost", ...base, topSessions: { ...base.topSessions, total: 350 } }),
+      );
+      await open("cost");
+      expect(document.querySelector("section[aria-labelledby] h4 + span")?.textContent).toBe("3 of 350");
+      expect(document.querySelector("[data-testid=detail-rows-capped]")?.textContent).toContain(
+        "Showing the 3 most expensive of 350 sessions.",
+      );
     });
 
     it("names repository series by name for the repository split", async () => {

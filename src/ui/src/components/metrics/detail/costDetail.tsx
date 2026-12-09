@@ -10,8 +10,9 @@ import type { DetailRow, MetricDetailData } from "./types";
  *  usage was recorded, deleted workspaces, or a blank split key. */
 export const UNSPLIT_KEY = "__unsplit__";
 
-/** Below half a cent a remainder is float noise, not spend. */
-const EPSILON = 0.005;
+/** Float noise from subtracting split values (0.3 - 0.1 - 0.2), not spend.
+ *  Real sub-cent spend is kept; it's rounded only when displayed. */
+const EPSILON = 1e-6;
 
 const SOURCE_KEYS = {
   reported: "detail_cost_source_reported",
@@ -70,7 +71,7 @@ export function costDetailData(
       }
     }
     const rest = Math.max(0, p.value - placed);
-    if (rest >= EPSILON) {
+    if (rest > EPSILON) {
       values[UNSPLIT_KEY] = rest;
       unsplitSeen = true;
     }
@@ -98,7 +99,7 @@ export function costDetailData(
       }),
     );
   }
-  if (d.noModelUsd >= EPSILON) {
+  if (d.noModelUsd > EPSILON) {
     noteLines.push(
       d.firstTurnUsageDate
         ? t("detail_cost_note_no_model", {
@@ -137,6 +138,11 @@ export function costDetailData(
     marker: d.firstTurnUsageDate ? { date: d.firstTurnUsageDate, label: t("detail_cost_marker") } : undefined,
     average: d.daily.length > 0 ? { value: avg, label: averageLabel } : undefined,
     rows: d.topSessions.rows.map((r) => costRow(r, t)),
+    rowTotal: d.topSessions.total,
+    rowsCappedNote: t("detail_cost_rows_capped", {
+      shown: d.topSessions.rows.length,
+      total: d.topSessions.total,
+    }),
     tableTitle: t("detail_cost_table_title"),
     afterTable,
   };

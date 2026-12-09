@@ -116,10 +116,12 @@ export const METRIC_DETAIL_CONFIGS: Readonly<Record<MetricKey, MetricDetailConfi
 };
 
 export function splitOptions(config: MetricDetailConfig, t: TFunction<"dashboard">): SplitOption[] {
-  return config.split.map((value) => ({
-    value,
-    label: value === "none" ? t(config.noneLabelKey ?? "detail_success_split_none") : t(`detail_split_${value}`),
-  }));
+  return config.split.map((value) => ({ value, label: t(splitLabelKey(config, value)) }));
+}
+
+/** The dashboard string for a split option's label. */
+export function splitLabelKey(config: MetricDetailConfig, value: SplitKey) {
+  return value === "none" ? (config.noneLabelKey ?? "detail_success_split_none") : (`detail_split_${value}` as const);
 }
 
 export function detailColumns(config: MetricDetailConfig, t: TFunction<"dashboard">): DetailColumn[] {

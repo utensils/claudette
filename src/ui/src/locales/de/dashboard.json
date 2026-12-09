@@ -137,6 +137,7 @@
   "detail_cost_note_sources": "{{reported}} vom Backend gemeldet, {{estimated}} aus Tokenzahlen und Listenpreisen geschätzt.",
   "detail_cost_note_no_model": "{{amount}} stammen aus der Zeit vor dem {{date}} oder aus gelöschten Workspaces und haben daher kein Modell.",
   "detail_cost_note_no_model_undated": "{{amount}} stammen aus älteren Turns oder gelöschten Workspaces und haben daher kein Modell.",
+  "detail_cost_rows_capped": "Die {{shown}} teuersten von {{total}} Sitzungen. Tagesfilter gelten nur für diese.",
   "detail_success_split_none": "Keine",
   "detail_success_context_ended": "{{clean}} von {{ended}} beendeten Sitzungen sauber abgeschlossen",
   "detail_success_context_running": "{{count}} laufen noch, nicht gezählt",
@@ -150,10 +151,13 @@
   "detail_success_reason_stopped": "Von dir gestoppt",
   "detail_success_reason_no_reply": "Keine Antwort",
   "detail_success_reason_limit": "Limit",
+  "detail_success_reason_rolled_back": "Zurückgesetzt",
+  "detail_success_reason_interrupted": "Unterbrochen",
   "detail_success_repos_title": "Nach Repository",
   "detail_success_repo_rate": "{{rate}} · {{clean}} von {{ended}}",
   "detail_success_repo_removed": "Entferntes Repository",
   "detail_success_workspace_deleted": "Gelöschter Workspace",
   "detail_success_hint_deleted": "Der Workspace wurde gelöscht, daher kann sie nicht geöffnet werden",
-  "detail_success_hint_unlinked": "Der Chat ist weitergezogen, daher kann sie nicht geöffnet werden"
+  "detail_success_hint_unlinked": "Der Chat ist weitergezogen, daher kann sie nicht geöffnet werden",
+  "detail_success_rows_capped": "Die {{shown}} neuesten von {{total}} Sitzungen. Tages- und Grundfilter gelten nur für diese."
 }

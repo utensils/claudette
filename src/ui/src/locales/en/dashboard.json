@@ -137,6 +137,7 @@
   "detail_cost_note_sources": "{{reported}} reported by the backend, {{estimated}} estimated from token counts and list prices.",
   "detail_cost_note_no_model": "{{amount}} is from before {{date}} or from deleted workspaces, so it has no model.",
   "detail_cost_note_no_model_undated": "{{amount}} is from older turns or deleted workspaces, so it has no model.",
+  "detail_cost_rows_capped": "Showing the {{shown}} most expensive of {{total}} sessions. Day filters cover only these.",
   "detail_success_split_none": "None",
   "detail_success_context_ended": "{{clean}} of {{ended}} ended sessions finished cleanly",
   "detail_success_context_running": "{{count}} still running, not counted",
@@ -150,10 +151,13 @@
   "detail_success_reason_stopped": "Stopped by you",
   "detail_success_reason_no_reply": "No reply",
   "detail_success_reason_limit": "Limit",
+  "detail_success_reason_rolled_back": "Rolled back",
+  "detail_success_reason_interrupted": "Interrupted",
   "detail_success_repos_title": "By repository",
   "detail_success_repo_rate": "{{rate}} · {{clean}} of {{ended}}",
   "detail_success_repo_removed": "Removed repository",
   "detail_success_workspace_deleted": "Deleted workspace",
   "detail_success_hint_deleted": "Its workspace was deleted, so it can't be opened",
-  "detail_success_hint_unlinked": "Its chat has moved on, so it can't be opened"
+  "detail_success_hint_unlinked": "Its chat has moved on, so it can't be opened",
+  "detail_success_rows_capped": "Showing the {{shown}} most recent of {{total}} sessions. Day and reason filters cover only these."
 }
