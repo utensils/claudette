@@ -46,13 +46,15 @@ The CLI exposes routines for automation and scripts:
 claudette routine list
 claudette routine create <session-id> "0 9 * * 1-5" "Check open PRs" --name weekday-prs
 claudette routine create <session-id> "30 14 28 2 *" "Review the launch checklist" --once
+claudette routine create --new-session <workspace-id> "0 9 * * 1-5" "Check open PRs"
+claudette routine create --new-workspace <repo-id> "0 9 * * 1-5" "Triage new issues" --backend anthropic --model opus
 claudette routine run weekday-prs
 claudette routine pause weekday-prs
 claudette routine resume weekday-prs
 claudette routine delete weekday-prs
 ```
 
-`routine create` accepts literal prompts, `@file` prompts, and `-` for stdin, matching `chat send`. `routine resume` also re-arms a task that was switched off automatically (archived workspace, dispatch error) and clears its failure count. A one-shot wakeup that already fired can't be resumed — use `routine run` to fire it again.
+`routine create` accepts literal prompts, `@file` prompts, and `-` for stdin, matching `chat send`. Pass `--new-session` to create a fresh chat session in the target workspace on each fire, or `--new-workspace` to create a fresh git worktree workspace (with its default session) in the target repository on each fire. `routine resume` also re-arms a task that was switched off automatically (archived workspace, dispatch error) and clears its failure count. A one-shot wakeup that already fired can't be resumed — use `routine run` to fire it again.
 
 ## Loops and Schedules view
 
@@ -78,7 +80,7 @@ A calendar of seven days starting today, so the next week is always ahead of you
 - A loop that fires more often than every two hours (every 15 minutes, hourly in working hours) is drawn as one band per day in the **Repeating** row above the grid, with its cadence and how many times it fires a day. A loop that's running right now shows the running glyph.
 - A line marks the current time.
 
-Click a chip or band to open its card: the prompt, when it fires (or fired), the schedule in words and cron, the workspace and session, backend and model, and the last run with a link to its session. The card has **Run now**, **Pause** / **Resume**, and **Delete** (click twice to confirm). Arrow keys move between chips in time order; Escape closes the card.
+Click a chip or band to open its card: the prompt, when it fires (or fired), the schedule in words and cron, the workspace and session, backend and model, and the last run with a link to its session. The card has **Run now**, **Edit** (for tasks that have not run yet), **Pause** / **Resume**, and **Delete** (click twice to confirm). Arrow keys move between chips in time order; Escape closes the card.
 
 Beside the calendar, **Up next** lists what needs attention (with **Run now**), then the coming fires by day. A repeating loop shows once, with its next fire and how many more times it fires that day. Paused tasks sit at the bottom with **Resume**. Under 1100px wide, Up next moves above the calendar and shows the next five fires.
 
@@ -98,25 +100,29 @@ Each row shows:
 - A **status**: *Running* (its session has a turn in progress), *Active*, *Failing ×N* (still armed, but recent fires errored), *Off* (switched off automatically, with the reason — e.g. the workspace was archived), *Paused*, or *Done* (a one-shot that already fired).
 - The schedule in plain language next to the raw cron expression, a **countdown bar** to the next fire, and when it last ran.
 - The **backend and model** the fired turn will run on, when the task pins one.
-- The target **workspace › session**. Click the session to jump to it. For *new session each run* tasks, **open** next to "last run" jumps to the session the most recent fire created.
+- The target **workspace › session** (or **repository › new workspace each run**). Click the session to jump to it. For *new session each run* and *new workspace each run* tasks, **open** next to "last run" jumps to the workspace and session the most recent fire created.
 - The last error inline when a task is failing or off.
 
 Expand a row to see the full prompt, the reason (for agent-created wakeups), and its **recent runs** — each with its outcome, whether it was triggered manually, and a link to the session it landed in.
 
-Row actions: **Run now** (same as `routine run`), **Pause** / **Resume**, and **Delete** (click twice to confirm). Resuming re-arms the task at its next cron match (or its original fire time, firing immediately if that passed while paused) and clears the failure count.
+Row actions: **Run now** (same as `routine run`), **Edit** (available until the task's first run), **Pause** / **Resume**, and **Delete** (click twice to confirm). Resuming re-arms the task at its next cron match (or its original fire time, firing immediately if that passed while paused) and clears the failure count.
 
 At the bottom, **Recent activity** lists the latest fires across every task.
 
 The **clock icon** in the sidebar carries a badge with the number of armed tasks. It turns into a **!** when something needs attention, and pulses while a scheduled run is in progress. The same list (without the monitoring extras) also appears under **Settings → Automation**.
 
-### Creating a task from the GUI
+### Creating and editing a task from the GUI
 
 The **New scheduled task** button at the top of the page opens a dialog with two modes:
 
-- **One-shot (wakeup)** — pick a target, a date/time, and a prompt.
-- **Recurring (cron)** — pick a target, write a standard 5-field cron expression (e.g. `0 9 * * 1-5`), optionally name the routine, choose recurring or one-shot, and write the prompt.
+- **One-shot (wakeup)** — pick a target, optional model, date/time, and prompt.
+- **Recurring (cron)** — pick a target, optional model, standard 5-field cron expression (e.g. `0 9 * * 1-5`), optional routine name, recurring or one-shot mode, and prompt.
 
-**Choosing a target.** The dialog has a cascading picker: select a **repository**, then a **workspace** in it, then either an existing **session** in that workspace *or* **✦ New session each run**. New-session tasks create a brand-new chat session in the workspace every time they fire — so a recurring loop gets a clean session per run instead of piling onto one. (The cascade can target any workspace, not just the one you currently have open.)
+**Choosing a target.** The dialog has a cascading picker: select a **repository**, then either an existing **workspace** in it *or* **✦ New workspace each run**. When targeting an existing workspace, pick an existing **session** *or* **✦ New session each run**. New-session tasks create a brand-new chat session in the workspace every time they fire — so a recurring loop gets a clean session per run instead of piling onto one. New-workspace tasks create a brand-new git worktree workspace (with setup scripts and environment provisioning) and fresh default chat session in the repository each time they fire, and work even when the repository has no active workspaces yet. (The cascade can target any repository or workspace, not just the one you currently have open.)
+
+**Choosing a model.** Leave **Model** on **Default model** to inherit your configured default provider and model at fire time, or pick any enabled provider's model (Claude, Codex, Antigravity, Ollama, etc.) to pin it on the task.
+
+**Editing before first run.** Any scheduled task or loop that has not yet fired (neither on schedule nor via **Run now**) exposes an **Edit** button on its List row and calendar card, reopening the dialog prefilled with its current type, target, model, schedule, and prompt. Once a task has run, it can no longer be edited.
 
 ### Seeing what fired
 

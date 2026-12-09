@@ -3,7 +3,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::scheduling::{
     PAUSED_BY_USER_REASON, ScheduleTarget, ScheduledTask, ScheduledTaskKind, ScheduledTaskRun,
-    next_cron_run_utc, utc_now_rfc3339,
+    ScheduledTaskUpdate, next_cron_run_utc, utc_now_rfc3339,
 };
 
 /// Runs kept per task; older history is pruned on insert.
@@ -11,34 +11,69 @@ const MAX_RUNS_PER_TASK: i64 = 50;
 
 use super::Database;
 
+struct ResolvedScheduleTarget {
+    chat_session_id: Option<String>,
+    workspace_id: Option<String>,
+    repository_id: String,
+    create_new_session: bool,
+    create_new_workspace: bool,
+}
+
 impl Database {
-    /// Resolve a [`ScheduleTarget`] into the stored `(chat_session_id,
-    /// workspace_id, create_new_session)` triple. Reuse-mode derives the
-    /// workspace from the session; new-session-mode stores the workspace
-    /// directly and leaves the session NULL until fire time.
+    /// Resolve a [`ScheduleTarget`] into its stored columns. Reuse-mode
+    /// derives workspace and repository from the session; new-session-mode
+    /// derives repository from the workspace; new-workspace-mode stores the
+    /// repository directly and leaves workspace and session NULL until fire
+    /// time.
     fn resolve_schedule_target(
         &self,
         target: &ScheduleTarget,
-    ) -> Result<(Option<String>, String, bool), rusqlite::Error> {
+    ) -> Result<ResolvedScheduleTarget, rusqlite::Error> {
         match target {
             ScheduleTarget::Session(session_id) => {
-                let workspace_id = self.workspace_id_for_chat_session(session_id)?;
-                Ok((Some(session_id.clone()), workspace_id, false))
+                let (workspace_id, repository_id) =
+                    self.workspace_and_repo_for_chat_session(session_id)?;
+                Ok(ResolvedScheduleTarget {
+                    chat_session_id: Some(session_id.clone()),
+                    workspace_id: Some(workspace_id),
+                    repository_id,
+                    create_new_session: false,
+                    create_new_workspace: false,
+                })
             }
             ScheduleTarget::NewSessionInWorkspace(workspace_id) => {
                 // Mirror the implicit existence check the `Session` arm gets
-                // from `workspace_id_for_chat_session`: refuse to persist a row
-                // whose workspace doesn't exist (it could never fire, since the
-                // due-query joins `workspaces`).
-                let exists: bool = self.conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id = ?1)",
+                // from `workspace_and_repo_for_chat_session`: refuse to persist
+                // a row whose workspace doesn't exist.
+                let repository_id: String = self.conn.query_row(
+                    "SELECT repository_id FROM workspaces WHERE id = ?1",
                     params![workspace_id],
+                    |row| row.get(0),
+                )?;
+                Ok(ResolvedScheduleTarget {
+                    chat_session_id: None,
+                    workspace_id: Some(workspace_id.clone()),
+                    repository_id,
+                    create_new_session: true,
+                    create_new_workspace: false,
+                })
+            }
+            ScheduleTarget::NewWorkspaceInRepository(repository_id) => {
+                let exists: bool = self.conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM repositories WHERE id = ?1)",
+                    params![repository_id],
                     |row| row.get(0),
                 )?;
                 if !exists {
                     return Err(rusqlite::Error::QueryReturnedNoRows);
                 }
-                Ok((None, workspace_id.clone(), true))
+                Ok(ResolvedScheduleTarget {
+                    chat_session_id: None,
+                    workspace_id: None,
+                    repository_id: repository_id.clone(),
+                    create_new_session: true,
+                    create_new_workspace: true,
+                })
             }
         }
     }
@@ -52,22 +87,23 @@ impl Database {
         backend_id: Option<&str>,
         model: Option<&str>,
     ) -> Result<ScheduledTask, rusqlite::Error> {
-        let (chat_session_id, workspace_id, create_new_session) =
-            self.resolve_schedule_target(target)?;
+        let resolved = self.resolve_schedule_target(target)?;
         let id = uuid::Uuid::new_v4().to_string();
         let now = utc_now_rfc3339();
         let fire_at = fire_at.to_rfc3339();
         self.conn.execute(
             "INSERT INTO agent_scheduled_tasks
-                (id, chat_session_id, workspace_id, create_new_session, kind, prompt, reason,
-                 fire_at, recurring, enabled, created_at, updated_at, next_fire_at,
-                 backend_id, model)
-             VALUES (?1, ?2, ?3, ?4, 'wakeup', ?5, ?6, ?7, 0, 1, ?8, ?8, ?7, ?9, ?10)",
+                (id, chat_session_id, workspace_id, repository_id, create_new_session,
+                 create_new_workspace, kind, prompt, reason, fire_at, recurring, enabled,
+                 created_at, updated_at, next_fire_at, backend_id, model)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'wakeup', ?7, ?8, ?9, 0, 1, ?10, ?10, ?9, ?11, ?12)",
             params![
                 id,
-                chat_session_id,
-                workspace_id,
-                create_new_session as i64,
+                resolved.chat_session_id,
+                resolved.workspace_id,
+                resolved.repository_id,
+                resolved.create_new_session as i64,
+                resolved.create_new_workspace as i64,
                 prompt,
                 reason,
                 fire_at,
@@ -91,8 +127,7 @@ impl Database {
         backend_id: Option<&str>,
         model: Option<&str>,
     ) -> Result<ScheduledTask, rusqlite::Error> {
-        let (chat_session_id, workspace_id, create_new_session) =
-            self.resolve_schedule_target(target)?;
+        let resolved = self.resolve_schedule_target(target)?;
         let id = uuid::Uuid::new_v4().to_string();
         let now_dt = Utc::now();
         let next = next_cron_run_utc(cron_expr, now_dt).ok_or_else(|| {
@@ -104,15 +139,17 @@ impl Database {
         let next = next.to_rfc3339();
         self.conn.execute(
             "INSERT INTO agent_scheduled_tasks
-                (id, chat_session_id, workspace_id, create_new_session, kind, name, prompt,
-                 cron_expr, recurring, enabled, created_at, updated_at, next_fire_at,
-                 backend_id, model)
-             VALUES (?1, ?2, ?3, ?4, 'cron', ?5, ?6, ?7, ?8, 1, ?9, ?9, ?10, ?11, ?12)",
+                (id, chat_session_id, workspace_id, repository_id, create_new_session,
+                 create_new_workspace, kind, name, prompt, cron_expr, recurring, enabled,
+                 created_at, updated_at, next_fire_at, backend_id, model)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'cron', ?7, ?8, ?9, ?10, 1, ?11, ?11, ?12, ?13, ?14)",
             params![
                 id,
-                chat_session_id,
-                workspace_id,
-                create_new_session as i64,
+                resolved.chat_session_id,
+                resolved.workspace_id,
+                resolved.repository_id,
+                resolved.create_new_session as i64,
+                resolved.create_new_workspace as i64,
                 name.filter(|s| !s.trim().is_empty()),
                 prompt,
                 cron_expr,
@@ -127,16 +164,140 @@ impl Database {
             .ok_or(rusqlite::Error::QueryReturnedNoRows)
     }
 
+    pub fn has_agent_scheduled_task_runs(&self, task_id: &str) -> Result<bool, rusqlite::Error> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_scheduled_task_runs WHERE task_id = ?1)",
+            params![task_id],
+            |row| row.get(0),
+        )
+    }
+
+    /// Edit a scheduled task that has not run yet (no `last_fired_at` and no
+    /// recorded rows in `agent_scheduled_task_runs`). Recomputes `next_fire_at`
+    /// when the task is armed; preserves `enabled = 0` / `next_fire_at = NULL`
+    /// when paused.
+    pub fn update_agent_scheduled_task(
+        &self,
+        id: &str,
+        update: &ScheduledTaskUpdate<'_>,
+    ) -> Result<ScheduledTask, String> {
+        let existing = self
+            .get_agent_scheduled_task(id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("scheduled routine not found: {id}"))?;
+        if existing.last_fired_at.is_some()
+            || self
+                .has_agent_scheduled_task_runs(&existing.id)
+                .map_err(|e| e.to_string())?
+        {
+            return Err("cannot edit a scheduled task that has already run".to_string());
+        }
+
+        let resolved = self
+            .resolve_schedule_target(update.target)
+            .map_err(|e| e.to_string())?;
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let (name, fire_at_str, cron_expr_str, recurring, next_fire_at) = match update.kind {
+            ScheduledTaskKind::Wakeup => {
+                let fire_at = update
+                    .fire_at
+                    .ok_or_else(|| "delay_seconds or fire_at is required".to_string())?;
+                let fire_at_str = fire_at.to_rfc3339();
+                let next = if existing.enabled {
+                    Some(fire_at_str.clone())
+                } else {
+                    None
+                };
+                (None, Some(fire_at_str), None, false, next)
+            }
+            ScheduledTaskKind::Cron => {
+                let expr = update
+                    .cron_expr
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| "cron_expr is required".to_string())?;
+                let next_dt = next_cron_run_utc(expr, now_dt).ok_or_else(|| {
+                    format!("invalid cron expression or no fire time in next year: {expr}")
+                })?;
+                let next = if existing.enabled {
+                    Some(next_dt.to_rfc3339())
+                } else {
+                    None
+                };
+                (
+                    update.name.map(str::trim).filter(|s| !s.is_empty()),
+                    None,
+                    Some(expr),
+                    update.recurring,
+                    next,
+                )
+            }
+        };
+
+        let updated = self
+            .conn
+            .execute(
+                "UPDATE agent_scheduled_tasks
+                 SET chat_session_id = ?2,
+                     workspace_id = ?3,
+                     repository_id = ?4,
+                     create_new_session = ?5,
+                     create_new_workspace = ?6,
+                     kind = ?7,
+                     name = ?8,
+                     prompt = ?9,
+                     fire_at = ?10,
+                     cron_expr = ?11,
+                     recurring = ?12,
+                     next_fire_at = ?13,
+                     backend_id = ?14,
+                     model = ?15,
+                     updated_at = ?16
+                 WHERE id = ?1
+                   AND last_fired_at IS NULL
+                   AND NOT EXISTS (
+                       SELECT 1 FROM agent_scheduled_task_runs WHERE task_id = ?1
+                   )",
+                params![
+                    existing.id,
+                    resolved.chat_session_id,
+                    resolved.workspace_id,
+                    resolved.repository_id,
+                    resolved.create_new_session as i64,
+                    resolved.create_new_workspace as i64,
+                    update.kind.as_str(),
+                    name,
+                    update.prompt,
+                    fire_at_str,
+                    cron_expr_str,
+                    if recurring { 1 } else { 0 },
+                    next_fire_at,
+                    update.backend_id.map(str::trim).filter(|s| !s.is_empty()),
+                    update.model.map(str::trim).filter(|s| !s.is_empty()),
+                    now,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        if updated == 0 {
+            return Err("cannot edit a scheduled task that has already run".to_string());
+        }
+        self.get_agent_scheduled_task(&existing.id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("scheduled routine not found: {}", existing.id))
+    }
+
     pub fn get_agent_scheduled_task(
         &self,
         id: &str,
     ) -> Result<Option<ScheduledTask>, rusqlite::Error> {
         self.conn
             .query_row(
-                "SELECT id, chat_session_id, workspace_id, create_new_session, kind, name, prompt,
-                        reason, fire_at, cron_expr, recurring, enabled, created_at, updated_at,
-                        last_fired_at, next_fire_at, failure_count, last_failed_at,
-                        last_error, disabled_reason, backend_id, model
+                "SELECT id, chat_session_id, workspace_id, repository_id, create_new_session,
+                        create_new_workspace, kind, name, prompt, reason, fire_at, cron_expr,
+                        recurring, enabled, created_at, updated_at, last_fired_at, next_fire_at,
+                        failure_count, last_failed_at, last_error, disabled_reason, backend_id,
+                        model
                  FROM agent_scheduled_tasks
                  WHERE id = ?1",
                 params![id],
@@ -147,10 +308,11 @@ impl Database {
 
     pub fn list_agent_scheduled_tasks(&self) -> Result<Vec<ScheduledTask>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, chat_session_id, workspace_id, create_new_session, kind, name, prompt,
-                    reason, fire_at, cron_expr, recurring, enabled, created_at, updated_at,
-                    last_fired_at, next_fire_at, failure_count, last_failed_at,
-                    last_error, disabled_reason, backend_id, model
+            "SELECT id, chat_session_id, workspace_id, repository_id, create_new_session,
+                    create_new_workspace, kind, name, prompt, reason, fire_at, cron_expr,
+                    recurring, enabled, created_at, updated_at, last_fired_at, next_fire_at,
+                    failure_count, last_failed_at, last_error, disabled_reason, backend_id,
+                    model
              FROM agent_scheduled_tasks
              ORDER BY enabled DESC, next_fire_at IS NULL, next_fire_at, created_at",
         )?;
@@ -162,10 +324,11 @@ impl Database {
         chat_session_id: &str,
     ) -> Result<Vec<ScheduledTask>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, chat_session_id, workspace_id, create_new_session, kind, name, prompt,
-                    reason, fire_at, cron_expr, recurring, enabled, created_at, updated_at,
-                    last_fired_at, next_fire_at, failure_count, last_failed_at,
-                    last_error, disabled_reason, backend_id, model
+            "SELECT id, chat_session_id, workspace_id, repository_id, create_new_session,
+                    create_new_workspace, kind, name, prompt, reason, fire_at, cron_expr,
+                    recurring, enabled, created_at, updated_at, last_fired_at, next_fire_at,
+                    failure_count, last_failed_at, last_error, disabled_reason, backend_id,
+                    model
              FROM agent_scheduled_tasks
              WHERE chat_session_id = ?1
              ORDER BY enabled DESC, next_fire_at IS NULL, next_fire_at, created_at",
@@ -180,19 +343,27 @@ impl Database {
     ) -> Result<Vec<ScheduledTask>, rusqlite::Error> {
         let now = now.to_rfc3339();
         let mut stmt = self.conn.prepare(
-            "SELECT t.id, t.chat_session_id, t.workspace_id, t.create_new_session, t.kind, t.name,
-                    t.prompt, t.reason, t.fire_at, t.cron_expr, t.recurring, t.enabled,
-                    t.created_at, t.updated_at, t.last_fired_at, t.next_fire_at, t.failure_count,
+            "SELECT t.id, t.chat_session_id, t.workspace_id, t.repository_id,
+                    t.create_new_session, t.create_new_workspace, t.kind, t.name, t.prompt,
+                    t.reason, t.fire_at, t.cron_expr, t.recurring, t.enabled, t.created_at,
+                    t.updated_at, t.last_fired_at, t.next_fire_at, t.failure_count,
                     t.last_failed_at, t.last_error, t.disabled_reason, t.backend_id, t.model
              FROM agent_scheduled_tasks t
-             JOIN workspaces w ON w.id = t.workspace_id
+             JOIN repositories r ON r.id = t.repository_id
+             LEFT JOIN workspaces w ON w.id = t.workspace_id
              WHERE t.enabled = 1
                AND t.next_fire_at IS NOT NULL
                AND t.next_fire_at <= ?1
-               AND w.status = 'active'
-               AND w.sleeping = 0
-               AND w.worktree_path IS NOT NULL
-               AND TRIM(w.worktree_path) <> ''
+               AND (
+                   t.create_new_workspace = 1
+                   OR (
+                       w.id IS NOT NULL
+                       AND w.status = 'active'
+                       AND w.sleeping = 0
+                       AND w.worktree_path IS NOT NULL
+                       AND TRIM(w.worktree_path) <> ''
+                   )
+               )
              ORDER BY t.next_fire_at, t.created_at",
         )?;
         stmt.query_map(params![now], parse_scheduled_task_row)?
@@ -204,13 +375,20 @@ impl Database {
             .query_row(
                 "SELECT t.next_fire_at
                  FROM agent_scheduled_tasks t
-                 JOIN workspaces w ON w.id = t.workspace_id
+                 JOIN repositories r ON r.id = t.repository_id
+                 LEFT JOIN workspaces w ON w.id = t.workspace_id
                  WHERE t.enabled = 1
                    AND t.next_fire_at IS NOT NULL
-                   AND w.status = 'active'
-                   AND w.sleeping = 0
-                   AND w.worktree_path IS NOT NULL
-                   AND TRIM(w.worktree_path) <> ''
+                   AND (
+                       t.create_new_workspace = 1
+                       OR (
+                           w.id IS NOT NULL
+                           AND w.status = 'active'
+                           AND w.sleeping = 0
+                           AND w.worktree_path IS NOT NULL
+                           AND TRIM(w.worktree_path) <> ''
+                       )
+                   )
                  ORDER BY t.next_fire_at
                  LIMIT 1",
                 [],
@@ -342,6 +520,7 @@ impl Database {
                  disabled_reason = ?2,
                  updated_at = ?1
              WHERE enabled = 1
+               AND create_new_workspace = 0
                AND next_fire_at IS NOT NULL
                AND next_fire_at <= ?1
                AND EXISTS (
@@ -450,6 +629,7 @@ impl Database {
     pub fn record_agent_scheduled_task_run(
         &self,
         task_id: &str,
+        workspace_id: Option<&str>,
         chat_session_id: Option<&str>,
         source: &str,
         fired_at: DateTime<Utc>,
@@ -458,6 +638,7 @@ impl Database {
         let run = ScheduledTaskRun {
             id: uuid::Uuid::new_v4().to_string(),
             task_id: task_id.to_string(),
+            workspace_id: workspace_id.map(str::to_string),
             chat_session_id: chat_session_id.map(str::to_string),
             source: source.to_string(),
             fired_at: fired_at.to_rfc3339(),
@@ -465,11 +646,12 @@ impl Database {
         };
         self.conn.execute(
             "INSERT INTO agent_scheduled_task_runs
-                (id, task_id, chat_session_id, source, fired_at, error)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                (id, task_id, workspace_id, chat_session_id, source, fired_at, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 run.id,
                 run.task_id,
+                run.workspace_id,
                 run.chat_session_id,
                 run.source,
                 run.fired_at,
@@ -497,7 +679,7 @@ impl Database {
         limit: usize,
     ) -> Result<Vec<ScheduledTaskRun>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, task_id, chat_session_id, source, fired_at, error
+            "SELECT id, task_id, workspace_id, chat_session_id, source, fired_at, error
              FROM agent_scheduled_task_runs
              WHERE ?1 IS NULL OR task_id = ?1
              ORDER BY fired_at DESC
@@ -507,10 +689,11 @@ impl Database {
             Ok(ScheduledTaskRun {
                 id: row.get(0)?,
                 task_id: row.get(1)?,
-                chat_session_id: row.get(2)?,
-                source: row.get(3)?,
-                fired_at: row.get(4)?,
-                error: row.get(5)?,
+                workspace_id: row.get(2)?,
+                chat_session_id: row.get(3)?,
+                source: row.get(4)?,
+                fired_at: row.get(5)?,
+                error: row.get(6)?,
             })
         })?
         .collect()
@@ -525,7 +708,7 @@ impl Database {
         limit: usize,
     ) -> Result<Vec<ScheduledTaskRun>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, task_id, chat_session_id, source, fired_at, error
+            "SELECT id, task_id, workspace_id, chat_session_id, source, fired_at, error
              FROM agent_scheduled_task_runs
              WHERE fired_at >= ?1 AND fired_at < ?2
              ORDER BY fired_at
@@ -537,56 +720,62 @@ impl Database {
                 Ok(ScheduledTaskRun {
                     id: row.get(0)?,
                     task_id: row.get(1)?,
-                    chat_session_id: row.get(2)?,
-                    source: row.get(3)?,
-                    fired_at: row.get(4)?,
-                    error: row.get(5)?,
+                    workspace_id: row.get(2)?,
+                    chat_session_id: row.get(3)?,
+                    source: row.get(4)?,
+                    fired_at: row.get(5)?,
+                    error: row.get(6)?,
                 })
             },
         )?
         .collect()
     }
 
-    fn workspace_id_for_chat_session(
+    fn workspace_and_repo_for_chat_session(
         &self,
         chat_session_id: &str,
-    ) -> Result<String, rusqlite::Error> {
+    ) -> Result<(String, String), rusqlite::Error> {
         self.conn.query_row(
-            "SELECT workspace_id FROM chat_sessions WHERE id = ?1",
+            "SELECT cs.workspace_id, w.repository_id
+             FROM chat_sessions cs
+             JOIN workspaces w ON w.id = cs.workspace_id
+             WHERE cs.id = ?1",
             params![chat_session_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
     }
 }
 
 fn parse_scheduled_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledTask> {
-    let kind_raw: String = row.get(4)?;
+    let kind_raw: String = row.get(6)?;
     let kind = kind_raw.parse().map_err(|e: String| {
-        rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, e.into())
+        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, e.into())
     })?;
     Ok(ScheduledTask {
         id: row.get(0)?,
         chat_session_id: row.get(1)?,
         workspace_id: row.get(2)?,
-        create_new_session: row.get::<_, i64>(3)? != 0,
+        repository_id: row.get(3)?,
+        create_new_session: row.get::<_, i64>(4)? != 0,
+        create_new_workspace: row.get::<_, i64>(5)? != 0,
         kind,
-        name: row.get(5)?,
-        prompt: row.get(6)?,
-        reason: row.get(7)?,
-        fire_at: row.get(8)?,
-        cron_expr: row.get(9)?,
-        recurring: row.get::<_, i64>(10)? != 0,
-        enabled: row.get::<_, i64>(11)? != 0,
-        created_at: row.get(12)?,
-        updated_at: row.get(13)?,
-        last_fired_at: row.get(14)?,
-        next_fire_at: row.get(15)?,
-        failure_count: row.get(16)?,
-        last_failed_at: row.get(17)?,
-        last_error: row.get(18)?,
-        disabled_reason: row.get(19)?,
-        backend_id: row.get(20)?,
-        model: row.get(21)?,
+        name: row.get(7)?,
+        prompt: row.get(8)?,
+        reason: row.get(9)?,
+        fire_at: row.get(10)?,
+        cron_expr: row.get(11)?,
+        recurring: row.get::<_, i64>(12)? != 0,
+        enabled: row.get::<_, i64>(13)? != 0,
+        created_at: row.get(14)?,
+        updated_at: row.get(15)?,
+        last_fired_at: row.get(16)?,
+        next_fire_at: row.get(17)?,
+        failure_count: row.get(18)?,
+        last_failed_at: row.get(19)?,
+        last_error: row.get(20)?,
+        disabled_reason: row.get(21)?,
+        backend_id: row.get(22)?,
+        model: row.get(23)?,
     })
 }
 
@@ -708,6 +897,7 @@ mod tests {
         for i in 0..(MAX_RUNS_PER_TASK + 5) {
             db.record_agent_scheduled_task_run(
                 &task.id,
+                Some(&session.workspace_id),
                 Some(&session.id),
                 "scheduled",
                 start + chrono::Duration::seconds(i),
@@ -717,6 +907,7 @@ mod tests {
         }
         db.record_agent_scheduled_task_run(
             &task.id,
+            None,
             None,
             "manual",
             start + chrono::Duration::hours(1),
@@ -730,7 +921,12 @@ mod tests {
         assert_eq!(runs.len() as i64, MAX_RUNS_PER_TASK);
         assert_eq!(runs[0].source, "manual");
         assert_eq!(runs[0].error.as_deref(), Some("nope"));
+        assert!(runs[0].workspace_id.is_none());
         assert!(runs[0].chat_session_id.is_none());
+        assert_eq!(
+            runs[1].workspace_id.as_deref(),
+            Some(session.workspace_id.as_str())
+        );
         assert_eq!(db.list_agent_scheduled_task_runs(None, 3).unwrap().len(), 3);
 
         // Runs go with their task.
@@ -761,7 +957,7 @@ mod tests {
         // Fractional seconds, as Utc::now() records them.
         for mins in [-30, 0, 59, 60, 90] {
             let at = base + chrono::Duration::minutes(mins) + chrono::Duration::milliseconds(250);
-            db.record_agent_scheduled_task_run(&task.id, None, "scheduled", at, None)
+            db.record_agent_scheduled_task_run(&task.id, None, None, "scheduled", at, None)
                 .unwrap();
         }
         let runs = db
@@ -1091,13 +1287,17 @@ mod tests {
             .unwrap();
         assert!(task.chat_session_id.is_none());
         assert!(task.create_new_session);
-        assert_eq!(task.workspace_id, ws.id);
+        assert!(!task.create_new_workspace);
+        assert_eq!(task.workspace_id.as_deref(), Some(ws.id.as_str()));
+        assert_eq!(task.repository_id, repo.id);
 
         // Round-trips through the row parser.
         let listed = db.get_agent_scheduled_task(&task.id).unwrap().unwrap();
         assert!(listed.chat_session_id.is_none());
         assert!(listed.create_new_session);
-        assert_eq!(listed.workspace_id, ws.id);
+        assert!(!listed.create_new_workspace);
+        assert_eq!(listed.workspace_id.as_deref(), Some(ws.id.as_str()));
+        assert_eq!(listed.repository_id, repo.id);
 
         // A new-session task in an active workspace with a worktree is due.
         db.conn
@@ -1129,5 +1329,334 @@ mod tests {
         );
         assert!(err.is_err());
         assert!(db.list_agent_scheduled_tasks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn new_workspace_target_fires_without_any_existing_workspace() {
+        let db = Database::open_in_memory().unwrap();
+        let repo = make_repo("repo", "/tmp/repo", "repo");
+        db.insert_repository(&repo).unwrap();
+
+        let now = Utc::now();
+        let wakeup = db
+            .create_agent_wakeup(
+                &ScheduleTarget::NewWorkspaceInRepository(repo.id.clone()),
+                now - chrono::Duration::minutes(1),
+                "triage issues in a fresh worktree",
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(wakeup.chat_session_id.is_none());
+        assert!(wakeup.workspace_id.is_none());
+        assert_eq!(wakeup.repository_id, repo.id);
+        assert!(wakeup.create_new_session);
+        assert!(wakeup.create_new_workspace);
+
+        let cron = db
+            .create_agent_cron_task(
+                &ScheduleTarget::NewWorkspaceInRepository(repo.id.clone()),
+                Some("daily-fresh"),
+                "0 9 * * *",
+                "daily fresh check",
+                true,
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(cron.workspace_id.is_none());
+        assert_eq!(cron.repository_id, repo.id);
+        assert!(cron.create_new_workspace);
+
+        // Must be returned by due + next_fire_at even with 0 workspaces in the repo.
+        let due = db.due_agent_scheduled_tasks(now).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].id, wakeup.id);
+        assert!(db.next_agent_schedule_fire_at().unwrap().is_some());
+
+        // Must NOT be disabled by the missing-worktree sweep.
+        let disabled = db
+            .disable_due_agent_scheduled_tasks_without_worktrees(
+                now,
+                "workspace_unavailable",
+                "Workspace has no worktree",
+            )
+            .unwrap();
+        assert_eq!(disabled, 0);
+        assert!(
+            db.get_agent_scheduled_task(&wakeup.id)
+                .unwrap()
+                .unwrap()
+                .enabled
+        );
+
+        // Recording a run stores the workspace_id created for that fire.
+        let run = db
+            .record_agent_scheduled_task_run(
+                &wakeup.id,
+                Some("ws-created-at-fire"),
+                Some("sess-created-at-fire"),
+                "scheduled",
+                now,
+                None,
+            )
+            .unwrap();
+        assert_eq!(run.workspace_id.as_deref(), Some("ws-created-at-fire"));
+        assert_eq!(run.chat_session_id.as_deref(), Some("sess-created-at-fire"));
+
+        // Deleting the repository cascades to delete the task and its runs.
+        db.delete_repository(&repo.id).unwrap();
+        assert!(db.list_agent_scheduled_tasks().unwrap().is_empty());
+        assert!(
+            db.list_agent_scheduled_task_runs(None, 10)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn new_workspace_target_rejects_unknown_repository() {
+        let db = Database::open_in_memory().unwrap();
+        let err = db.create_agent_cron_task(
+            &ScheduleTarget::NewWorkspaceInRepository("ghost-repo".into()),
+            None,
+            "0 9 * * *",
+            "hi",
+            true,
+            None,
+            None,
+        );
+        assert!(err.is_err());
+        assert!(db.list_agent_scheduled_tasks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn new_workspace_migration_preserves_tasks_and_runs_with_foreign_keys_on() {
+        let db = Database::open_in_memory().unwrap();
+        let repo = make_repo("repo-1", "/tmp/repo-1", "repo-1");
+        db.insert_repository(&repo).unwrap();
+        let ws = make_workspace("ws-1", &repo.id, "work");
+        db.insert_workspace(&ws).unwrap();
+        let session = db.create_chat_session(&ws.id).unwrap();
+
+        // Rewind to the exact pre-migration schema for `agent_scheduled_tasks`
+        // and `agent_scheduled_task_runs`, seed an existing task + run, then
+        // re-run the migration with PRAGMA foreign_keys = ON.
+        db.execute_batch(
+            "DROP TABLE agent_scheduled_task_runs;
+             DROP TABLE agent_scheduled_tasks;
+             CREATE TABLE agent_scheduled_tasks (
+                 id                 TEXT PRIMARY KEY,
+                 chat_session_id    TEXT REFERENCES chat_sessions(id) ON DELETE CASCADE,
+                 workspace_id       TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                 create_new_session INTEGER NOT NULL DEFAULT 0,
+                 kind               TEXT NOT NULL CHECK (kind IN ('wakeup', 'cron')),
+                 name               TEXT,
+                 prompt             TEXT NOT NULL,
+                 reason             TEXT,
+                 fire_at            TEXT,
+                 cron_expr          TEXT,
+                 recurring          INTEGER NOT NULL DEFAULT 0,
+                 enabled            INTEGER NOT NULL DEFAULT 1,
+                 created_at         TEXT NOT NULL DEFAULT (datetime('now')),
+                 updated_at         TEXT NOT NULL DEFAULT (datetime('now')),
+                 last_fired_at      TEXT,
+                 next_fire_at       TEXT,
+                 backend_id         TEXT,
+                 model              TEXT,
+                 failure_count      INTEGER NOT NULL DEFAULT 0,
+                 last_failed_at     TEXT,
+                 last_error         TEXT,
+                 disabled_reason    TEXT
+             );
+             CREATE TABLE agent_scheduled_task_runs (
+                 id              TEXT PRIMARY KEY,
+                 task_id         TEXT NOT NULL REFERENCES agent_scheduled_tasks(id) ON DELETE CASCADE,
+                 chat_session_id TEXT,
+                 source          TEXT NOT NULL,
+                 fired_at        TEXT NOT NULL,
+                 error           TEXT
+             );
+             DELETE FROM schema_migrations
+             WHERE id = '20261209023826_agent_scheduled_tasks_new_workspace';",
+        )
+        .unwrap();
+
+        db.conn
+            .execute(
+                "INSERT INTO agent_scheduled_tasks
+                    (id, chat_session_id, workspace_id, create_new_session, kind, name, prompt,
+                     cron_expr, recurring, enabled, next_fire_at)
+                 VALUES ('legacy-task', ?1, ?2, 0, 'cron', 'morning', 'check CI', '0 9 * * *', 1, 1, '2027-01-01T09:00:00Z')",
+                params![session.id, ws.id],
+            )
+            .unwrap();
+        db.conn
+            .execute(
+                "INSERT INTO agent_scheduled_task_runs
+                    (id, task_id, chat_session_id, source, fired_at, error)
+                 VALUES ('legacy-run', 'legacy-task', ?1, 'scheduled', '2026-12-01T09:00:00Z', NULL)",
+                params![session.id],
+            )
+            .unwrap();
+
+        db.run_migrations_for_test().unwrap();
+
+        let task = db
+            .get_agent_scheduled_task("legacy-task")
+            .unwrap()
+            .expect("legacy task should survive migration");
+        assert_eq!(task.repository_id, repo.id);
+        assert_eq!(task.workspace_id.as_deref(), Some(ws.id.as_str()));
+        assert!(!task.create_new_workspace);
+
+        let runs = db
+            .list_agent_scheduled_task_runs(Some("legacy-task"), 10)
+            .unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].id, "legacy-run");
+        assert_eq!(runs[0].workspace_id.as_deref(), Some(ws.id.as_str()));
+        assert_eq!(
+            runs[0].chat_session_id.as_deref(),
+            Some(session.id.as_str())
+        );
+
+        // ON DELETE CASCADE from tasks -> runs still holds after table rebuild.
+        db.delete_agent_scheduled_task("legacy-task").unwrap();
+        assert!(
+            db.list_agent_scheduled_task_runs(None, 10)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn updates_unrun_task_across_targets_kinds_and_models() {
+        let db = Database::open_in_memory().unwrap();
+        let repo = make_repo("repo", "/tmp/repo", "repo");
+        db.insert_repository(&repo).unwrap();
+        let ws = make_workspace("ws", &repo.id, "work");
+        db.insert_workspace(&ws).unwrap();
+        let session = db.create_chat_session(&ws.id).unwrap();
+
+        let fire_at = Utc::now() + chrono::Duration::hours(1);
+        let task = db
+            .create_agent_wakeup(
+                &ScheduleTarget::Session(session.id.clone()),
+                fire_at,
+                "initial prompt",
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+
+        // Switch from existing session wakeup -> new-workspace cron with model pinned.
+        let edited = db
+            .update_agent_scheduled_task(
+                &task.id,
+                &ScheduledTaskUpdate {
+                    target: &ScheduleTarget::NewWorkspaceInRepository(repo.id.clone()),
+                    kind: ScheduledTaskKind::Cron,
+                    name: Some("nightly-check"),
+                    prompt: "updated prompt",
+                    fire_at: None,
+                    cron_expr: Some("0 9 * * *"),
+                    recurring: true,
+                    backend_id: Some("anthropic"),
+                    model: Some("sonnet"),
+                },
+            )
+            .unwrap();
+        assert_eq!(edited.kind, ScheduledTaskKind::Cron);
+        assert!(edited.create_new_workspace);
+        assert!(edited.create_new_session);
+        assert!(edited.workspace_id.is_none());
+        assert!(edited.chat_session_id.is_none());
+        assert_eq!(edited.repository_id, repo.id);
+        assert_eq!(edited.name.as_deref(), Some("nightly-check"));
+        assert_eq!(edited.prompt, "updated prompt");
+        assert_eq!(edited.cron_expr.as_deref(), Some("0 9 * * *"));
+        assert!(edited.fire_at.is_none());
+        assert!(edited.next_fire_at.is_some());
+        assert_eq!(edited.backend_id.as_deref(), Some("anthropic"));
+        assert_eq!(edited.model.as_deref(), Some("sonnet"));
+
+        // Pausing keeps it editable while un-run, and leaves next_fire_at None.
+        db.pause_agent_scheduled_task(&edited.id, Utc::now())
+            .unwrap();
+        let new_fire = Utc::now() + chrono::Duration::hours(3);
+        let edited_paused = db
+            .update_agent_scheduled_task(
+                &edited.id,
+                &ScheduledTaskUpdate {
+                    target: &ScheduleTarget::NewSessionInWorkspace(ws.id.clone()),
+                    kind: ScheduledTaskKind::Wakeup,
+                    name: None,
+                    prompt: "paused wakeup",
+                    fire_at: Some(new_fire),
+                    cron_expr: None,
+                    recurring: false,
+                    backend_id: None,
+                    model: None,
+                },
+            )
+            .unwrap();
+        assert!(!edited_paused.enabled);
+        assert!(edited_paused.next_fire_at.is_none());
+        assert_eq!(
+            edited_paused.fire_at.as_deref(),
+            Some(new_fire.to_rfc3339().as_str())
+        );
+        assert!(!edited_paused.create_new_workspace);
+        assert!(edited_paused.create_new_session);
+        assert_eq!(edited_paused.workspace_id.as_deref(), Some(ws.id.as_str()));
+        assert!(edited_paused.backend_id.is_none());
+        assert!(edited_paused.model.is_none());
+    }
+
+    #[test]
+    fn refuses_editing_task_that_has_already_run() {
+        let (db, session) = db_with_session();
+        let task = db
+            .create_agent_cron_task(
+                &ScheduleTarget::Session(session.id.clone()),
+                Some("hourly"),
+                "0 * * * *",
+                "check",
+                true,
+                None,
+                None,
+            )
+            .unwrap();
+        // Even a manual run (no last_fired_at change) locks the task from edits.
+        db.record_agent_scheduled_task_run(
+            &task.id,
+            Some(&session.workspace_id),
+            Some(&session.id),
+            "manual",
+            Utc::now(),
+            None,
+        )
+        .unwrap();
+
+        let err = db
+            .update_agent_scheduled_task(
+                &task.id,
+                &ScheduledTaskUpdate {
+                    target: &ScheduleTarget::Session(session.id.clone()),
+                    kind: ScheduledTaskKind::Cron,
+                    name: Some("hourly"),
+                    prompt: "changed",
+                    fire_at: None,
+                    cron_expr: Some("0 * * * *"),
+                    recurring: true,
+                    backend_id: None,
+                    model: None,
+                },
+            )
+            .unwrap_err();
+        assert!(err.contains("already run"));
     }
 }

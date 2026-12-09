@@ -329,4 +329,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261208010855_subagent_model_attribution.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261209023826_agent_scheduled_tasks_new_workspace",
+        sql: include_str!("20261209023826_agent_scheduled_tasks_new_workspace.sql"),
+        legacy_version: None,
+    },
 ];

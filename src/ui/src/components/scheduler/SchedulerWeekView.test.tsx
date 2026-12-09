@@ -14,7 +14,9 @@ function makeTask(overrides: Partial<ScheduledTask> = {}): ScheduledTask {
     id: "t1",
     chat_session_id: null,
     workspace_id: "w1",
+    repository_id: "r1",
     create_new_session: true,
+    create_new_workspace: false,
     kind: "cron",
     name: "Triage new issues",
     prompt: "Label new issues",
@@ -68,6 +70,7 @@ function makeCtx(onRun = vi.fn()): TaskContext {
     busyId: null,
     onOpenSession: vi.fn(),
     onRun,
+    onEdit: vi.fn(),
     onPause: vi.fn(),
     onResume: vi.fn(),
     onDelete: vi.fn(),
@@ -112,6 +115,9 @@ describe("SchedulerWeekView", () => {
     const run = [...card.querySelectorAll("button")].find((b) => b.textContent === "run_now")!;
     await actUi(() => run.click());
     expect(onRun).toHaveBeenCalledWith(tasks[0]);
+
+    const edit = [...card.querySelectorAll("button")].find((b) => b.textContent === "edit");
+    expect(edit).toBeDefined();
 
     await actUi(() => {
       card.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

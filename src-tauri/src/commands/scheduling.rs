@@ -7,8 +7,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use claudette::db::Database;
 use claudette::model::{ChatMessage, ChatRole};
 use claudette::scheduling::{
-    ScheduleTarget, ScheduledTask, ScheduledTaskKind, ScheduledTaskRun, cron_to_human,
-    resume_fire_time,
+    ScheduleTarget, ScheduledTask, ScheduledTaskKind, ScheduledTaskRun, ScheduledTaskUpdate,
+    cron_to_human, resume_fire_time,
 };
 
 use claudette::scheduling_calendar::{ScheduleCalendar, build_calendar, parse_range};
@@ -29,14 +29,24 @@ pub(crate) fn notify_schedules_changed(app: &AppHandle) {
 
 /// Resolve the GUI/IPC command arguments into a [`ScheduleTarget`].
 ///
-/// `create_new_session` requires a `workspace_id` (the scheduler makes a fresh
-/// session there each fire); otherwise a concrete `session_id` is reused.
+/// `create_new_workspace` requires a `repository_id` (the scheduler allocates
+/// a fresh workspace + default session each fire); `create_new_session`
+/// requires a `workspace_id` (fresh session per fire in that workspace);
+/// otherwise a concrete `session_id` is reused.
 fn build_schedule_target(
     session_id: Option<String>,
     workspace_id: Option<String>,
+    repository_id: Option<String>,
     create_new_session: Option<bool>,
+    create_new_workspace: Option<bool>,
 ) -> Result<ScheduleTarget, String> {
-    if create_new_session.unwrap_or(false) {
+    if create_new_workspace.unwrap_or(false) {
+        let repo = repository_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or("repository_id is required when create_new_workspace is set")?;
+        Ok(ScheduleTarget::NewWorkspaceInRepository(repo))
+    } else if create_new_session.unwrap_or(false) {
         let ws = workspace_id
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
@@ -48,6 +58,11 @@ fn build_schedule_target(
             .filter(|s| !s.is_empty());
         match sid {
             Some(sid) => Ok(ScheduleTarget::Session(sid)),
+            // A caller that supplied only a repository likely meant new-workspace.
+            None if repository_id.is_some() => Err(
+                "session_id is required, or set create_new_workspace: true to target a repository"
+                    .to_string(),
+            ),
             // A caller that supplied only a workspace likely meant new-session.
             None if workspace_id.is_some() => Err(
                 "session_id is required, or set create_new_session: true to target a workspace"
@@ -56,6 +71,59 @@ fn build_schedule_target(
             None => Err("session_id is required".to_string()),
         }
     }
+}
+
+/// Build default input values from a repository's declared `required_inputs`
+/// schema so unattended workspace creation succeeds whenever every required
+/// field has a default. Returns `None` when the repository declares no inputs.
+fn default_repository_inputs(
+    repo: &claudette::model::Repository,
+) -> Option<std::collections::HashMap<String, String>> {
+    let schema = repo.required_inputs.as_ref()?;
+    if schema.is_empty() {
+        return None;
+    }
+    let mut map = std::collections::HashMap::new();
+    for field in schema {
+        match field {
+            claudette::model::RepositoryInputField::Boolean { key, default, .. } => {
+                map.insert(
+                    key.clone(),
+                    if default.unwrap_or(false) {
+                        "true".to_string()
+                    } else {
+                        "false".to_string()
+                    },
+                );
+            }
+            claudette::model::RepositoryInputField::String { key, default, .. } => {
+                if let Some(val) = default {
+                    map.insert(key.clone(), val.clone());
+                }
+            }
+            claudette::model::RepositoryInputField::Number { key, default, .. } => {
+                if let Some(val) = default {
+                    map.insert(key.clone(), val.to_string());
+                }
+            }
+        }
+    }
+    Some(map)
+}
+
+/// Fail fast at schedule creation time if a `NewWorkspaceInRepository` target
+/// points at a repository that requires interactive inputs without defaults.
+fn validate_new_workspace_target(db: &Database, target: &ScheduleTarget) -> Result<(), String> {
+    let ScheduleTarget::NewWorkspaceInRepository(repo_id) = target else {
+        return Ok(());
+    };
+    let repo = db
+        .get_repository(repo_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Repository not found".to_string())?;
+    let defaults = default_repository_inputs(&repo);
+    claudette::ops::workspace::validate_repository_inputs(&repo, defaults.as_ref())?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,7 +165,9 @@ impl ScheduledTaskView {
 pub async fn schedule_wakeup(
     session_id: Option<String>,
     workspace_id: Option<String>,
+    repository_id: Option<String>,
     create_new_session: Option<bool>,
+    create_new_workspace: Option<bool>,
     delay_seconds: Option<i64>,
     fire_at: Option<String>,
     prompt: String,
@@ -110,9 +180,16 @@ pub async fn schedule_wakeup(
     if prompt.trim().is_empty() {
         return Err("prompt is required".to_string());
     }
-    let target = build_schedule_target(session_id, workspace_id, create_new_session)?;
+    let target = build_schedule_target(
+        session_id,
+        workspace_id,
+        repository_id,
+        create_new_session,
+        create_new_workspace,
+    )?;
     let fire_at = resolve_fire_at(delay_seconds, fire_at.as_deref())?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    validate_new_workspace_target(&db, &target)?;
     let task = db
         .create_agent_wakeup(
             &target,
@@ -127,7 +204,7 @@ pub async fn schedule_wakeup(
     post_creation_note(
         &app,
         &state.db_path,
-        &task.workspace_id,
+        task.workspace_id.as_deref(),
         task.chat_session_id.as_deref(),
         format!(
             "Scheduled wakeup for {}. Manage it from the scheduler (clock icon in the sidebar).",
@@ -142,7 +219,9 @@ pub async fn schedule_wakeup(
 pub async fn create_cron_routine(
     session_id: Option<String>,
     workspace_id: Option<String>,
+    repository_id: Option<String>,
     create_new_session: Option<bool>,
+    create_new_workspace: Option<bool>,
     name: Option<String>,
     cron_expr: String,
     prompt: String,
@@ -155,9 +234,16 @@ pub async fn create_cron_routine(
     if prompt.trim().is_empty() {
         return Err("prompt is required".to_string());
     }
-    let target = build_schedule_target(session_id, workspace_id, create_new_session)?;
+    let target = build_schedule_target(
+        session_id,
+        workspace_id,
+        repository_id,
+        create_new_session,
+        create_new_workspace,
+    )?;
     let cron_expr = cron_expr.trim().to_string();
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    validate_new_workspace_target(&db, &target)?;
     let task = db
         .create_agent_cron_task(
             &target,
@@ -173,7 +259,7 @@ pub async fn create_cron_routine(
     post_creation_note(
         &app,
         &state.db_path,
-        &task.workspace_id,
+        task.workspace_id.as_deref(),
         task.chat_session_id.as_deref(),
         format!(
             "Looping (`{cron_expr}` — {}). Manage it from the scheduler (clock icon in the sidebar).",
@@ -181,6 +267,61 @@ pub async fn create_cron_routine(
         ),
     );
     Ok(task.into())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn update_scheduled_routine(
+    id: String,
+    kind: ScheduledTaskKind,
+    session_id: Option<String>,
+    workspace_id: Option<String>,
+    repository_id: Option<String>,
+    create_new_session: Option<bool>,
+    create_new_workspace: Option<bool>,
+    delay_seconds: Option<i64>,
+    fire_at: Option<String>,
+    name: Option<String>,
+    cron_expr: Option<String>,
+    prompt: String,
+    recurring: Option<bool>,
+    backend_id: Option<String>,
+    model: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ScheduledTaskView, String> {
+    if prompt.trim().is_empty() {
+        return Err("prompt is required".to_string());
+    }
+    let target = build_schedule_target(
+        session_id,
+        workspace_id,
+        repository_id,
+        create_new_session,
+        create_new_workspace,
+    )?;
+    let fire_at = match kind {
+        ScheduledTaskKind::Wakeup => Some(resolve_fire_at(delay_seconds, fire_at.as_deref())?),
+        ScheduledTaskKind::Cron => None,
+    };
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    validate_new_workspace_target(&db, &target)?;
+    let task = db.update_agent_scheduled_task(
+        &id,
+        &ScheduledTaskUpdate {
+            target: &target,
+            kind,
+            name: name.as_deref(),
+            prompt: prompt.trim(),
+            fire_at,
+            cron_expr: cron_expr.as_deref(),
+            recurring: recurring.unwrap_or(true),
+            backend_id: backend_id.as_deref(),
+            model: model.as_deref(),
+        },
+    )?;
+    notify_schedules_changed(&app);
+    Ok(ScheduledTaskView::with_last_run(task, &db))
 }
 
 #[tauri::command]
@@ -427,10 +568,12 @@ pub async fn dispatch_task_prompt(
     source: &str,
 ) -> Result<(), String> {
     let task_id = task.id.clone();
-    let (session_id, result) = dispatch_task_prompt_inner(app.clone(), task, source).await;
+    let (workspace_id, session_id, result) =
+        dispatch_task_prompt_inner(app.clone(), task, source).await;
     let recorded = Database::open(&app.state::<AppState>().db_path).and_then(|db| {
         db.record_agent_scheduled_task_run(
             &task_id,
+            workspace_id.as_deref(),
             session_id.as_deref(),
             source,
             Utc::now(),
@@ -448,24 +591,96 @@ pub async fn dispatch_task_prompt(
     result
 }
 
-/// Fire a task and report which session took the prompt (`None` when the
-/// fire failed before a session accepted it).
+/// Fire a task and report which workspace and session took the prompt (`None`
+/// when the fire failed before one accepted it).
 async fn dispatch_task_prompt_inner(
     app: AppHandle,
     task: ScheduledTask,
     source: &str,
-) -> (Option<String>, Result<(), String>) {
+) -> (Option<String>, Option<String>, Result<(), String>) {
     let prompt = build_dispatch_prompt(&task, source);
-    // Resolve where this fire lands. `create_new_session` rows make a fresh
-    // session in the target workspace on every fire (so a recurring cron gets
-    // a clean session per run); reuse rows dispatch into their stored session.
-    if task.create_new_session {
+    // Resolve where this fire lands:
+    //  1. `create_new_workspace`: allocate a fresh git worktree + default chat
+    //     session in `repository_id` on every fire.
+    //  2. `create_new_session`: create a fresh chat session in `workspace_id`
+    //     on every fire.
+    //  3. Reuse: dispatch into the stored `chat_session_id`.
+    if task.create_new_workspace {
+        let state = app.state::<AppState>();
+        let repo = match Database::open(&state.db_path)
+            .map_err(|e| e.to_string())
+            .and_then(|db| {
+                db.get_repository(&task.repository_id)
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| "Repository not found".to_string())
+            }) {
+            Ok(repo) => repo,
+            Err(err) => return (None, None, Err(err)),
+        };
+        let slug = claudette::names::NameGenerator::new().generate().slug();
+        let input_values = default_repository_inputs(&repo);
+        let created = match crate::commands::workspace::create_workspace_inner(
+            &task.repository_id,
+            &slug,
+            false,
+            false,
+            input_values,
+            &app,
+            &state,
+        )
+        .await
+        {
+            Ok(created) => created,
+            Err(err) => return (None, None, Err(err)),
+        };
+        let workspace_id = created.workspace.id.clone();
+        let session_id = created.default_session_id.clone();
+        let session = Database::open(&state.db_path)
+            .ok()
+            .and_then(|db| db.get_chat_session(&session_id).ok().flatten());
+        let result = dispatch_prompt_to_session_inner(
+            app.clone(),
+            session_id.clone(),
+            prompt,
+            task.backend_id,
+            task.model,
+            Some(task.id),
+            // Announce the workspace's default session so the frontend store
+            // tracks live `agent_status` before the user opens the workspace.
+            session,
+        )
+        .await;
+        if result.is_err() {
+            // The fire never started — tear down the empty workspace we just
+            // created so a persistently-failing cron doesn't accrete blank
+            // worktrees on disk.
+            let supervisor =
+                app.state::<std::sync::Arc<claudette::mcp_supervisor::McpSupervisor>>();
+            let _ = crate::commands::workspace::delete_workspaces_bulk_inner(
+                std::slice::from_ref(&workspace_id),
+                None,
+                &app,
+                &state,
+                supervisor.as_ref(),
+            )
+            .await;
+            return (None, None, result);
+        }
+        (Some(workspace_id), Some(session_id), result)
+    } else if task.create_new_session {
+        let Some(workspace_id) = task.workspace_id.clone() else {
+            return (
+                None,
+                None,
+                Err("scheduled task has no target workspace".to_string()),
+            );
+        };
         let state = app.state::<AppState>();
         let session = match Database::open(&state.db_path)
-            .and_then(|db| db.create_chat_session(&task.workspace_id))
+            .and_then(|db| db.create_chat_session(&workspace_id))
         {
             Ok(session) => session,
-            Err(err) => return (None, Err(err.to_string())),
+            Err(err) => return (Some(workspace_id), None, Err(err.to_string())),
         };
         let session_id = session.id.clone();
         let result = dispatch_prompt_to_session_inner(
@@ -486,12 +701,13 @@ async fn dispatch_task_prompt_inner(
             // The fire never started — roll back the empty session we made so
             // a persistently-failing cron doesn't accrete blank tabs.
             let _ = db.archive_chat_session(&session_id);
-            return (None, result);
+            return (Some(workspace_id), None, result);
         }
-        (Some(session_id), result)
+        (Some(workspace_id), Some(session_id), result)
     } else {
         let Some(session_id) = task.chat_session_id.clone() else {
             return (
+                task.workspace_id.clone(),
                 None,
                 Err("scheduled task has no target session".to_string()),
             );
@@ -509,7 +725,7 @@ async fn dispatch_task_prompt_inner(
             None,
         )
         .await;
-        (Some(session_id), result)
+        (task.workspace_id.clone(), Some(session_id), result)
     }
 }
 
@@ -613,14 +829,14 @@ async fn dispatch_prompt_to_session_inner(
 fn post_creation_note(
     app: &AppHandle,
     db_path: &std::path::Path,
-    workspace_id: &str,
+    workspace_id: Option<&str>,
     chat_session_id: Option<&str>,
     content: String,
 ) {
-    // New-session tasks have no session at schedule time — there's nowhere to
-    // post the confirmation, so skip it. The task still appears in the
-    // scheduler view.
-    let Some(chat_session_id) = chat_session_id else {
+    // New-session and new-workspace tasks have no session at schedule time —
+    // there's nowhere to post the confirmation, so skip it. The task still
+    // appears in the scheduler view.
+    let (Some(workspace_id), Some(chat_session_id)) = (workspace_id, chat_session_id) else {
         return;
     };
     let message = ChatMessage {
@@ -682,6 +898,7 @@ fn is_terminal_scheduled_task_error(error: &str) -> bool {
         || error.contains("workspace not found")
         || error.contains("chat session not found")
         || error.contains("repository not found")
+        || error.contains("missing value for required input")
 }
 
 fn resolve_fire_at(
@@ -706,8 +923,10 @@ mod tests {
         ScheduledTask {
             id: "task-1".into(),
             chat_session_id: Some("chat-1".into()),
-            workspace_id: "ws-1".into(),
+            workspace_id: Some("ws-1".into()),
+            repository_id: "repo-1".into(),
             create_new_session: false,
+            create_new_workspace: false,
             kind,
             name: Some("morning".into()),
             prompt: "Check the PR".into(),
@@ -744,6 +963,27 @@ mod tests {
             "Workspace has no worktree"
         ));
         assert!(is_terminal_scheduled_task_error("chat session not found"));
+        assert!(is_terminal_scheduled_task_error(
+            "Missing value for required input \"TICKET\"."
+        ));
         assert!(!is_terminal_scheduled_task_error("network timeout"));
+    }
+
+    #[test]
+    fn build_schedule_target_handles_all_modes() {
+        assert_eq!(
+            build_schedule_target(Some("s1".into()), None, None, None, None).unwrap(),
+            ScheduleTarget::Session("s1".into())
+        );
+        assert_eq!(
+            build_schedule_target(None, Some("w1".into()), None, Some(true), None).unwrap(),
+            ScheduleTarget::NewSessionInWorkspace("w1".into())
+        );
+        assert_eq!(
+            build_schedule_target(None, None, Some("r1".into()), None, Some(true)).unwrap(),
+            ScheduleTarget::NewWorkspaceInRepository("r1".into())
+        );
+        assert!(build_schedule_target(None, None, None, None, Some(true)).is_err());
+        assert!(build_schedule_target(None, None, Some("r1".into()), None, None).is_err());
     }
 }

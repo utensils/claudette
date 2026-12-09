@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ScheduledTask } from "../../services/tauri";
 import {
+  canEdit,
   canResume,
   cycleProgress,
   formatAgo,
   formatCountdown,
   liveSessionId,
+  liveWorkspaceId,
   matchesFilter,
   summarize,
   taskStatus,
@@ -16,7 +18,9 @@ function makeTask(overrides: Partial<ScheduledTask> = {}): ScheduledTask {
     id: "t1",
     chat_session_id: "s1",
     workspace_id: "w1",
+    repository_id: "r1",
     create_new_session: false,
+    create_new_workspace: false,
     kind: "cron",
     name: null,
     prompt: "run the tests",
@@ -64,11 +68,12 @@ describe("taskStatus", () => {
   });
 });
 
-describe("liveSessionId", () => {
+describe("liveSessionId / liveWorkspaceId", () => {
   it("uses the last run's session for new-session tasks", () => {
     const run = {
       id: "r1",
       task_id: "t1",
+      workspace_id: "w1",
       chat_session_id: "fresh",
       source: "scheduled" as const,
       fired_at: "2026-10-30T10:05:00Z",
@@ -81,6 +86,59 @@ describe("liveSessionId", () => {
       liveSessionId(makeTask({ create_new_session: true, chat_session_id: null, last_run: run })),
     ).toBe("fresh");
     expect(liveSessionId(makeTask())).toBe("s1");
+    expect(liveWorkspaceId(makeTask())).toBe("w1");
+  });
+
+  it("uses the last run's workspace and session for new-workspace tasks", () => {
+    const run = {
+      id: "r2",
+      task_id: "t1",
+      workspace_id: "ws-fresh",
+      chat_session_id: "sess-fresh",
+      source: "scheduled" as const,
+      fired_at: "2026-10-30T10:05:00Z",
+      error: null,
+    };
+    const idle = makeTask({
+      create_new_workspace: true,
+      create_new_session: true,
+      workspace_id: null,
+      chat_session_id: null,
+    });
+    expect(liveWorkspaceId(idle)).toBeNull();
+    expect(liveSessionId(idle)).toBeNull();
+    const ran = makeTask({
+      create_new_workspace: true,
+      create_new_session: true,
+      workspace_id: null,
+      chat_session_id: null,
+      last_run: run,
+    });
+    expect(liveWorkspaceId(ran)).toBe("ws-fresh");
+    expect(liveSessionId(ran)).toBe("sess-fresh");
+  });
+});
+
+describe("canEdit", () => {
+  it("allows editing only before the task has ever fired", () => {
+    expect(canEdit(makeTask())).toBe(true);
+    expect(canEdit(makeTask({ enabled: false, disabled_reason: "paused" }))).toBe(true);
+    expect(canEdit(makeTask({ last_fired_at: "2026-10-30T10:05:00Z" }))).toBe(false);
+    expect(
+      canEdit(
+        makeTask({
+          last_run: {
+            id: "r1",
+            task_id: "t1",
+            workspace_id: "w1",
+            chat_session_id: "s1",
+            source: "manual",
+            fired_at: "2026-10-30T10:05:00Z",
+            error: null,
+          },
+        }),
+      ),
+    ).toBe(false);
   });
 });
 

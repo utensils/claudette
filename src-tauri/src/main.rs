@@ -1282,6 +1282,7 @@ fn main() {
             // Native agent scheduling
             commands::scheduling::schedule_wakeup,
             commands::scheduling::create_cron_routine,
+            commands::scheduling::update_scheduled_routine,
             commands::scheduling::list_scheduled_routines,
             commands::scheduling::delete_scheduled_routine,
             commands::scheduling::run_scheduled_routine,
