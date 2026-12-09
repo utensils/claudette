@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { loadInitialData } from "../services/rpc";
 import type { InitialData, ActiveConnection, Workspace } from "../types";
+import { errorMessage } from "../client/errors";
 
 interface Props {
   connection: ActiveConnection;
@@ -24,7 +25,7 @@ export function WorkspacesScreen({
       const result = await loadInitialData(connection.id);
       setData(result);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setRefreshing(false);
     }

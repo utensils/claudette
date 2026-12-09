@@ -22,6 +22,7 @@ import type {
   RelayStatus,
   SignInStarted,
 } from "../types";
+import { errorMessage } from "../client/errors";
 
 interface Props {
   // An enrolment link scanned on the connect screen, to redeem at once.
@@ -83,7 +84,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
         setDevices(await relayDevices());
         setError(null);
       } catch (e) {
-        if (!(await checkRemoved())) setError(String(e));
+        if (!(await checkRemoved())) setError(errorMessage(e));
       } finally {
         if (!quiet) setBusy(false);
       }
@@ -105,7 +106,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
         setPhase({ kind: "waiting", started });
         return true;
       } catch (e) {
-        setError(String(e));
+        setError(errorMessage(e));
         return false;
       } finally {
         setBusy(false);
@@ -156,7 +157,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
         }
       })
       .catch((e) => {
-        setError(String(e));
+        setError(errorMessage(e));
         setPhase({ kind: "choose" });
       });
   }, [initialLink, begin, loadDevices]);
@@ -215,7 +216,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
         })
         .catch((e) => {
           if (cancelled) return;
-          setError(String(e));
+          setError(errorMessage(e));
           setPhase({ kind: "choose" });
         })
         .finally(() => {
@@ -270,7 +271,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
         })
         .catch((e) => {
           if (cancelled) return;
-          setError(String(e));
+          setError(errorMessage(e));
           setPhase({ kind: "choose" });
         })
         .finally(() => {
@@ -312,7 +313,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       const started = await relayStartSignIn(relayUrl);
       setPhase({ kind: "signing-in", started });
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -324,7 +325,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
     try {
       applyEnrolProgress(await relayConfirmEnrol(matches));
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
       setPhase({ kind: "choose" });
     } finally {
       setBusy(false);
@@ -342,7 +343,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
     try {
       onConnected(await relayConnect(device.device_id));
     } catch (e) {
-      if (!(await checkRemoved())) setError(String(e));
+      if (!(await checkRemoved())) setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -357,7 +358,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       setStatus(await relayStatus());
       setPhase({ kind: "off" });
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -372,7 +373,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       setPhase({ kind: "devices" });
       void loadDevices();
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -387,7 +388,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       setStatus(await relayStatus());
       setPhase({ kind: "choose" });
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }

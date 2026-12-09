@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { errorMessage } from "../client/errors";
 
 export interface PlanInput {
   plan?: string;
@@ -34,7 +35,7 @@ export function PlanApprovalCard({ input, onSubmit, onDismiss }: Props) {
     try {
       await onSubmit(true);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -46,7 +47,7 @@ export function PlanApprovalCard({ input, onSubmit, onDismiss }: Props) {
     try {
       await onSubmit(false, reason.trim() || undefined);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }

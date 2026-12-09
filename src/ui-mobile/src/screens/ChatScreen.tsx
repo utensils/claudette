@@ -21,6 +21,7 @@ import type {
   ActiveConnection,
   Workspace,
 } from "../types";
+import { errorMessage } from "../client/errors";
 
 interface Props {
   connection: ActiveConnection;
@@ -74,7 +75,7 @@ export function ChatScreen({ connection, workspace, session, onBack }: Props) {
       const history = await loadChatHistory(connection.id, session.id);
       setMessages(history);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     }
   };
 
@@ -166,7 +167,7 @@ export function ChatScreen({ connection, workspace, session, onBack }: Props) {
       // assistant draft.
       setAgentActive(true);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
       setMessages((prev) =>
         prev ? prev.filter((m) => m.id !== optimistic.id) : null,
       );
@@ -183,7 +184,7 @@ export function ChatScreen({ connection, workspace, session, onBack }: Props) {
       setDraft(null);
       void refreshHistory();
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     }
   };
 

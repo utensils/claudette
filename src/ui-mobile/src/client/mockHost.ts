@@ -1,0 +1,418 @@
+import { BASELINE_FEATURES, LEGACY_UNKNOWN_METHOD } from "./capabilities";
+import {
+  CONNECTION_RESUMED_EVENT,
+  CONNECTION_STATE_EVENT,
+  type ConnectionStatus,
+  type LinkState,
+} from "./connection";
+import { asRecord, str, type Json } from "./decode";
+import type { MethodName } from "./methods";
+import {
+  CHANGES_FEATURE,
+  FACTORIES_FEATURE,
+  INBOX_CHANGED_EVENT,
+  INBOX_FEATURE,
+  INBOX_METHOD,
+  USAGE_FEATURE,
+} from "./provisional";
+import type { Transport, Unlisten } from "./transport";
+
+// A fake native side and host for tests and for screen work before the
+// server items merge. It answers the Tauri commands the client sends
+// (`send_rpc`, `connect_saved`, `connection_states`,
+// `resume_connections`) with canned replies, plays B1's connection events
+// and the Inbox change event, and can hold replies to release them in any
+// order.
+//
+//   const host = new MockHost({ profile: "desktop" });
+//   host.setInbox({ needs_you: [wireQuestion({ tool_use_id: "t1" })], running: [] });
+//   const client = new MobileClient({ transport: host, foreground: host.foreground });
+
+/** Which host to play. The legacy ones answer `capabilities` the two old ways. */
+export type HostProfile = "desktop" | "server" | "legacy-desktop" | "legacy-server";
+
+export type RpcHandler = (params: Json, connectionId: string) => unknown;
+
+export interface MockHostOptions {
+  profile?: HostProfile;
+  /** Override the advertised features (desktop and server profiles). */
+  features?: string[];
+}
+
+export interface HeldCall {
+  method: string;
+  params: Json;
+  resolve(value: unknown): void;
+  reject(error: unknown): void;
+}
+
+export interface InboxWire {
+  needs_you: Json[];
+  running: Json[];
+  summary?: Json;
+}
+
+const DESKTOP_FEATURES = [
+  ...BASELINE_FEATURES,
+  INBOX_FEATURE,
+  ...Object.values(CHANGES_FEATURE),
+  ...Object.values(USAGE_FEATURE),
+  FACTORIES_FEATURE,
+].sort();
+const SERVER_FEATURES = [...BASELINE_FEATURES, INBOX_FEATURE].sort();
+
+let nextToolUse = 1;
+
+export function wireQuestion(fields: Json = {}): Json {
+  return {
+    kind: "question",
+    workspace_id: "ws-1",
+    workspace_name: "fix-login",
+    repository_name: "claudette",
+    chat_session_id: "chat-1",
+    tool_use_id: `tool-${nextToolUse++}`,
+    waiting_since: "2026-12-09T10:00:00Z",
+    questions: [
+      {
+        question: "Which database should the tests use?",
+        header: "Database",
+        options: [
+          { label: "SQLite", description: "In memory" },
+          { label: "Postgres", description: null },
+        ],
+        multi_select: false,
+      },
+    ],
+    ...fields,
+  };
+}
+
+export function wirePlan(fields: Json = {}): Json {
+  return {
+    kind: "plan",
+    workspace_id: "ws-1",
+    chat_session_id: "chat-2",
+    tool_use_id: `tool-${nextToolUse++}`,
+    plan_file: "plans/refactor.md",
+    step_count: 4,
+    ...fields,
+  };
+}
+
+export function wirePermission(fields: Json = {}): Json {
+  return {
+    kind: "permission",
+    workspace_id: "ws-2",
+    chat_session_id: "chat-3",
+    tool_use_id: `tool-${nextToolUse++}`,
+    tool_name: "Bash",
+    target: "rm -rf target",
+    ...fields,
+  };
+}
+
+export function wireRunning(fields: Json = {}): Json {
+  return {
+    workspace_id: "ws-1",
+    chat_session_id: "chat-9",
+    title: "Refactor the parser",
+    started_at: "2026-12-09T09:30:00Z",
+    latest_tool: "Edit",
+    latest_target: "src/parser.rs",
+    ...fields,
+  };
+}
+
+function capabilitiesReply(profile: HostProfile, features?: string[]): RpcHandler {
+  return () => {
+    switch (profile) {
+      case "legacy-server":
+        throw LEGACY_UNKNOWN_METHOD;
+      case "legacy-desktop":
+        return { protocol: "claudette-ipc", version: 1, app_version: "0.30.0", methods: ["capabilities"] };
+      case "desktop":
+      case "server":
+        return {
+          protocol: profile === "desktop" ? "claudette-ipc" : "claudette-ws",
+          version: 1,
+          app_version: "0.31.0",
+          methods: ["capabilities"],
+          remote_protocol: 1,
+          host_kind: profile,
+          features: features ?? (profile === "desktop" ? DESKTOP_FEATURES : SERVER_FEATURES),
+        };
+    }
+  };
+}
+
+export class MockHost implements Transport {
+  /** Every command invoked, in order. */
+  readonly calls: { command: string; args: Json }[] = [];
+  private readonly handlers = new Map<string, RpcHandler>();
+  private readonly listeners = new Map<string, Set<(payload: unknown) => void>>();
+  private readonly states = new Map<string, ConnectionStatus>();
+  private readonly held = new Map<string, HeldCall[]>();
+  private readonly heldCommands = new Map<string, (() => void)[]>();
+  private foregroundHandlers = new Set<() => void>();
+  private inbox: InboxWire = { needs_you: [], running: [] };
+  /** What `resume_connections` does; nothing by default. */
+  onResume: () => void = () => {};
+
+  constructor(options: MockHostOptions = {}) {
+    const profile = options.profile ?? "desktop";
+    const servesInbox = profile === "desktop" || profile === "server";
+    this.handlers.set("capabilities", capabilitiesReply(profile, options.features));
+    for (const [method, handler] of Object.entries(this.defaults())) {
+      if (method === INBOX_METHOD && !servesInbox) continue;
+      this.handlers.set(method, handler);
+    }
+  }
+
+  /** A `Foreground` source the test fires with `comeToForeground()`. */
+  readonly foreground = {
+    onForeground: (handler: () => void): Unlisten => {
+      this.foregroundHandlers.add(handler);
+      return () => this.foregroundHandlers.delete(handler);
+    },
+  };
+
+  comeToForeground(): void {
+    for (const h of [...this.foregroundHandlers]) h();
+  }
+
+  /** Replace the reply for `method`. Throw a string to fail like the host. */
+  reply(method: MethodName | string, handler: RpcHandler): void {
+    this.handlers.set(method, handler);
+  }
+
+  /** Hold calls to `method` until the test settles them, in any order. */
+  hold(method: string): HeldCall[] {
+    const list: HeldCall[] = [];
+    this.held.set(method, list);
+    return list;
+  }
+
+  release(method: string): void {
+    this.held.delete(method);
+  }
+
+  /**
+   * Hold the replies of a Tauri command (`connect_saved`, `connection_states`).
+   * Each reply is computed when the command is invoked, as the native side
+   * would, and delivered when the test calls its entry.
+   */
+  holdCommand(command: string): (() => void)[] {
+    const list: (() => void)[] = [];
+    this.heldCommands.set(command, list);
+    return list;
+  }
+
+  /** `send_rpc` calls, optionally for one method. */
+  rpcCalls(method?: string): { method: string; params: Json; connectionId: string }[] {
+    return this.calls
+      .filter((c) => c.command === "send_rpc")
+      .map((c) => ({
+        method: str(c.args, "method") ?? "",
+        params: asRecord(c.args.params) ?? {},
+        connectionId: str(c.args, "connectionId") ?? "",
+      }))
+      .filter((c) => method === undefined || c.method === method);
+  }
+
+  setInbox(feed: InboxWire): void {
+    this.inbox = feed;
+  }
+
+  /** Emit any Tauri event. */
+  emit(event: string, payload: unknown): void {
+    for (const h of [...(this.listeners.get(event) ?? [])]) h(payload);
+  }
+
+  /** B1's `connection-state` for `id`. */
+  setState(id: string, state: LinkState, lastDataAt: number | null = null): void {
+    const status = { ...state, connection_id: id, last_data_at: lastDataAt } as ConnectionStatus;
+    this.states.set(id, status);
+    this.emit(CONNECTION_STATE_EVENT, status);
+  }
+
+  /** Set the state without telling anyone (what `connection_states()` will report). */
+  setStateQuietly(id: string, state: LinkState): void {
+    this.states.set(id, { ...state, connection_id: id, last_data_at: null } as ConnectionStatus);
+  }
+
+  /** The link dropped. */
+  drop(id: string, attempt = 1): void {
+    this.setState(id, { state: "reconnecting", attempt, next_retry_at: Date.now() + 1000 });
+  }
+
+  /** A reconnect as B1 reports it: `connected`, then `connection-resumed`. */
+  reconnect(id: string): void {
+    this.setState(id, { state: "connected" });
+    this.emit(CONNECTION_RESUMED_EVENT, { connection_id: id });
+  }
+
+  /** What B1's `resume_connections` does for `id`: a link that is down reconnects now; a live one stays as it is. */
+  resumeIfDown(id: string): void {
+    if (this.states.get(id)?.state !== "connected") this.reconnect(id);
+  }
+
+  /** The Inbox change event for `id`. */
+  inboxChanged(id: string): void {
+    this.emit(INBOX_CHANGED_EVENT, { connection_id: id, payload: {} });
+  }
+
+  // ---------- Transport ----------
+
+  invoke(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    this.calls.push({ command, args });
+    const reply = this.invokeNow(command, args);
+    const held = this.heldCommands.get(command);
+    if (!held) return reply;
+    return new Promise((resolve, reject) => held.push(() => reply.then(resolve, reject)));
+  }
+
+  private invokeNow(command: string, args: Record<string, unknown>): Promise<unknown> {
+    switch (command) {
+      case "send_rpc":
+        return this.rpc(
+          str(args, "connectionId") ?? "",
+          str(args, "method") ?? "",
+          asRecord(args.params) ?? {},
+        );
+      case "connection_states":
+        return Promise.resolve([...this.states.values()]);
+      case "resume_connections":
+        this.onResume();
+        return Promise.resolve(null);
+      case "connect_saved": {
+        const id = str(args, "id") ?? "";
+        if (!this.states.has(id)) this.states.set(id, { connection_id: id, state: "connected", last_data_at: null });
+        return Promise.resolve({
+          id,
+          name: "Mock desktop",
+          host: "127.0.0.1",
+          port: 7683,
+          created_at: "2026-12-09T00:00:00Z",
+          status: this.states.get(id),
+        });
+      }
+      default:
+        return Promise.reject(`Unknown command: ${command}`);
+    }
+  }
+
+  listen(event: string, handler: (payload: unknown) => void): Promise<Unlisten> {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(handler);
+    return Promise.resolve(() => {
+      set.delete(handler);
+    });
+  }
+
+  private rpc(connectionId: string, method: string, params: Json): Promise<unknown> {
+    const state = this.states.get(connectionId);
+    if (state && state.state !== "connected") {
+      return Promise.reject({
+        kind: "offline",
+        connection_id: connectionId,
+        message: "Not connected to the server; the request was not sent.",
+      });
+    }
+    const held = this.held.get(method);
+    if (held) {
+      return new Promise((resolve, reject) => held.push({ method, params, resolve, reject }));
+    }
+    const handler = this.handlers.get(method);
+    if (!handler) return Promise.reject(`Unknown method: ${method}`);
+    try {
+      return Promise.resolve(handler(params, connectionId));
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }
+
+  /** Remove an answered item from the feed and announce it, as A1's host does. */
+  private answer(params: Json, kind: string, connectionId: string): null {
+    const toolUseId = str(params, "tool_use_id");
+    const chatId = str(params, "chat_session_id");
+    const index = this.inbox.needs_you.findIndex(
+      (i) => i.kind === kind && i.tool_use_id === toolUseId && i.chat_session_id === chatId,
+    );
+    if (index < 0) throw "This item is no longer pending.";
+    this.inbox = { ...this.inbox, needs_you: this.inbox.needs_you.filter((_, i) => i !== index) };
+    queueMicrotask(() => this.inboxChanged(connectionId));
+    return null;
+  }
+
+  private defaults(): Record<string, RpcHandler> {
+    const workspace = {
+      id: "ws-1",
+      name: "fix-login",
+      repository_id: "repo-1",
+      branch_name: "fix/login",
+      worktree_path: "/tmp/ws-1",
+      status: "Active",
+    };
+    const session = {
+      id: "chat-1",
+      workspace_id: "ws-1",
+      name: "Fix login",
+      archived: false,
+      created_at: "2026-12-09T09:00:00Z",
+    };
+    return {
+      load_initial_data: () => ({
+        repositories: [{ id: "repo-1", name: "claudette", path: "/tmp/claudette" }],
+        workspaces: [workspace],
+        worktree_base_dir: "/tmp",
+      }),
+      list_chat_sessions: () => [session],
+      get_chat_session: () => session,
+      create_chat_session: (p) => ({ ...session, id: "chat-new", workspace_id: str(p, "workspace_id") }),
+      load_chat_history: () => [],
+      get_chat_snapshot: () => ({
+        session,
+        messages: [],
+        attachments: [],
+        completed_turns: [],
+        pending_controls: [],
+        has_more: false,
+        total_count: 0,
+      }),
+      send_chat_message: () => null,
+      stop_agent: () => null,
+      submit_agent_answer: (p, c) => this.answer(p, "question", c),
+      submit_plan_approval: (p, c) => this.answer(p, "plan", c),
+      submit_agent_approval: (p, c) => this.answer(p, "permission", c),
+      load_diff_files: () => ({ files: [], merge_base: "abc123", staged_files: null }),
+      load_file_diff: (p) => ({ path: str(p, "file_path"), hunks: [], is_binary: false }),
+      load_commit_file_diff: (p) => ({ path: str(p, "file_path"), hunks: [], is_binary: false }),
+      restore_workspace: () => null,
+      [INBOX_METHOD]: () => ({
+        needs_you: this.inbox.needs_you,
+        running: this.inbox.running,
+        summary: this.inbox.summary ?? {
+          running: this.inbox.running.length,
+          needs_you: this.inbox.needs_you.length,
+          server_time: "2026-12-09T10:05:00Z",
+        },
+      }),
+      list_workspace_commits: () => [],
+      get_workspace_checks: () => ({ pr: null, overall: null, checks: [] }),
+      create_pull_request: () => ({ number: 1, url: "https://example.invalid/pr/1" }),
+      get_workspace_churn_batch: () => [],
+      get_usage_summary: () => ({ cost_usd: 0, sessions: 0, success_rate: null, tokens: 0, by_model: [] }),
+      get_plan_limits: () => [],
+      list_models: () => [],
+      factory_portfolio: () => ({ factories: [] }),
+      factory_overview: () => ({ lanes: { queued: 0, in_flight: 0, review: 0, done: 0 } }),
+      factory_runs: () => [],
+      factory_owner_action_complete: () => null,
+      factory_review_loop_answer: () => null,
+    };
+  }
+}

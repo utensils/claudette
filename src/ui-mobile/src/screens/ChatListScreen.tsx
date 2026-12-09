@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createChatSession, listChatSessions } from "../services/rpc";
 import type { ChatSession, ActiveConnection, Workspace } from "../types";
+import { errorMessage } from "../client/errors";
 
 interface Props {
   connection: ActiveConnection;
@@ -25,7 +26,7 @@ export function ChatListScreen({
       const result = await listChatSessions(connection.id, workspace.id, false);
       setSessions(result);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     }
   };
 
@@ -43,7 +44,7 @@ export function ChatListScreen({
       // user to tap it — matches the desktop's flow.
       onOpenSession(session);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }

@@ -9,6 +9,7 @@ import {
 } from "../services/rpc";
 import { isScannerAvailable, scanQr } from "../services/scanner";
 import type { ActiveConnection, RelayStatus, SavedConnection } from "../types";
+import { errorMessage } from "../client/errors";
 
 interface Props {
   onConnected: (conn: ActiveConnection) => void;
@@ -26,7 +27,7 @@ export function ConnectScreen({ onConnected, onOpenRelay }: Props) {
   const [relay, setRelay] = useState<RelayStatus | null>(null);
 
   useEffect(() => {
-    void listSavedConnections().then(setSaved).catch((e) => setError(String(e)));
+    void listSavedConnections().then(setSaved).catch((e) => setError(errorMessage(e)));
     void isScannerAvailable().then(setScannerOk);
     // Reads the app's relay database only; no keychain, no network.
     void relayStatus().then(setRelay).catch(() => setRelay(null));
@@ -49,7 +50,7 @@ export function ConnectScreen({ onConnected, onOpenRelay }: Props) {
       const result = await pairWithConnectionString(connectionString);
       onConnected(result.connection);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -72,7 +73,7 @@ export function ConnectScreen({ onConnected, onOpenRelay }: Props) {
       const conn = await connectSaved(id);
       onConnected(conn);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -84,7 +85,7 @@ export function ConnectScreen({ onConnected, onOpenRelay }: Props) {
       await forgetConnection(id);
       setSaved((prev) => prev.filter((c) => c.id !== id));
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     }
   };
 
