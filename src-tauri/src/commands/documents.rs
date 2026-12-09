@@ -242,7 +242,7 @@ pub async fn documents_open_in_browser(
 /// app's own data folder, so it cannot trigger a macOS permission prompt.
 pub fn spawn_startup_sweep(
     db_path: PathBuf,
-    boot: std::sync::Arc<crate::boot_probation::BootProbation>,
+    boot: std::sync::Arc<crate::boot_probation::BootProbationState>,
 ) {
     tauri::async_runtime::spawn(async move {
         boot.wait_until_acknowledged().await;
