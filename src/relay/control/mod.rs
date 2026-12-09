@@ -24,7 +24,9 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 pub use error::{RelayUiError, code};
-pub use status::{AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, SignInView};
+pub use status::{
+    AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, SignInView, StopView,
+};
 
 use super::channels::ConnectionState;
 use super::device_log::{DeviceKind, Pin, RevokeReason};
@@ -105,6 +107,7 @@ struct State {
     forwarder: Option<JoinHandle<()>>,
     flow: Flow,
     connection: ConnectionView,
+    stop_reason: Option<StopView>,
     ready: bool,
     devices: Vec<OwnDevice>,
     requests: Vec<PendingEnrolment>,
@@ -161,6 +164,7 @@ impl RelayControl {
                 forwarder: None,
                 flow: Flow::None,
                 connection: ConnectionView::Offline,
+                stop_reason: None,
                 ready: false,
                 devices: Vec::new(),
                 requests: Vec::new(),
@@ -311,6 +315,7 @@ impl RelayControl {
             }
             st.live = false;
             st.connection = ConnectionView::Offline;
+            st.stop_reason = None;
             st.ready = false;
             st.devices.clear();
             st.requests.clear();
@@ -336,6 +341,7 @@ impl RelayControl {
             }
             st.live = false;
             st.connection = ConnectionView::Offline;
+            st.stop_reason = None;
             st.ready = false;
             st.devices.clear();
             st.requests.clear();
@@ -962,6 +968,18 @@ fn connection_view(s: &ConnectionState) -> ConnectionView {
     }
 }
 
+fn stop_view(s: &ConnectionState) -> Option<StopView> {
+    match s {
+        ConnectionState::Stopped(reason) => {
+            if StopView::from_reason(reason).is_some() {
+                tracing::warn!(target: "claudette::relay", %reason, "relay socket stopped");
+            }
+            StopView::from_reason(reason)
+        }
+        _ => None,
+    }
+}
+
 fn build_status(st: &State) -> RelayStatus {
     let client = st.client.as_ref();
     let own = client.and_then(|c| c.own_account());
@@ -1008,6 +1026,7 @@ fn build_status(st: &State) -> RelayStatus {
         } else {
             ConnectionView::Offline
         },
+        stop_reason: if st.live { st.stop_reason } else { None },
         ready: st.live && st.ready,
         devices: st.devices.clone(),
         sign_in,
@@ -1036,7 +1055,9 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
     if let Some(this) = current(&me) {
         {
             let mut st = this.lock();
-            st.connection = connection_view(&conn.borrow_and_update());
+            let state = conn.borrow_and_update().clone();
+            st.connection = connection_view(&state);
+            st.stop_reason = stop_view(&state);
             st.ready = *ready.borrow_and_update();
             let devices = presence.borrow_and_update().clone();
             if !devices.is_empty() {
@@ -1073,9 +1094,13 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
             }
             changed = conn.changed() => {
                 if changed.is_err() { return; }
-                let view = connection_view(&conn.borrow_and_update());
+                let state = conn.borrow_and_update().clone();
                 let Some(this) = current(&me) else { return };
-                this.lock().connection = view;
+                {
+                    let mut st = this.lock();
+                    st.connection = connection_view(&state);
+                    st.stop_reason = stop_view(&state);
+                }
                 this.publish();
             }
             event = events.recv() => {

@@ -79,6 +79,7 @@ Claudette keeps a verified copy of your account's device list and checks every l
 - **The relay served an older device list than this device has already seen** (`device_log_rollback`): nothing is trusted and the connection is refused. This can mean the relay is misbehaving. It shows as a warning in Settings and as the reason when a connection is refused.
 - **Your device list couldn't be fetched** (`device_log_unavailable`): the other machine reported a newer list that couldn't be fetched to check it. Only that connection is refused; try again.
 - **This device was removed from your account**: another device revoked this one. Claudette signs this device out of the relay; add it again to come back.
+- **Offline, with a reason**: when the relay refuses this device for good, the **Connection** row says why instead of a bare "Offline": the device was removed, it needs to sign in again, or the relay needs a newer Claudette. Other refusals, such as a rejected socket signature, are retried and show as **Reconnecting**.
 
 ## Self-host a relay
 

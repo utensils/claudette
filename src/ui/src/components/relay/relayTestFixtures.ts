@@ -25,6 +25,7 @@ export function makeStatus(overrides: Partial<RelayStatus> = {}): RelayStatus {
     device_fingerprint: "11111 22222 33333 44444 55555 66666",
     account: null,
     connection: "connected",
+    stop_reason: null,
     ready: true,
     devices: [],
     sign_in: null,

@@ -15,6 +15,14 @@ export type RelayPhase =
 
 export type RelayConnection = "offline" | "connecting" | "connected" | "reconnecting";
 
+/** Why the socket stopped for good (`StopView` in `src/relay/control/status.rs`). */
+export type RelayStopReason =
+  | "device_revoked"
+  | "not_enrolled"
+  | "sign_in_required"
+  | "incompatible"
+  | "other";
+
 export type RelayDeviceKind = "desktop" | "mobile" | "server";
 
 export interface RelayFeatures {
@@ -100,6 +108,7 @@ export interface RelayStatus {
   device_fingerprint: string | null;
   account: RelayAccount | null;
   connection: RelayConnection;
+  stop_reason: RelayStopReason | null;
   ready: boolean;
   devices: RelayOwnDevice[];
   sign_in: RelaySignIn | null;

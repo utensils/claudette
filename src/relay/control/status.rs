@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use super::error::RelayUiError;
+use crate::relay::channels::StopReason;
 use crate::relay::discovery::Discovery;
 use crate::relay::enrol::PendingEnrolment;
 use crate::relay::{CreatedTicket, OwnDevice};
@@ -42,6 +43,34 @@ pub enum ConnectionView {
     Connecting,
     Connected,
     Reconnecting,
+}
+
+/// Why the control socket stopped for good, when the relay refused this
+/// device rather than the app shutting it down. The UI shows it in
+/// place of a bare "Offline".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopView {
+    DeviceRevoked,
+    NotEnrolled,
+    SignInRequired,
+    Incompatible,
+    /// Any other fatal socket-auth failure (logged in full).
+    Other,
+}
+
+impl StopView {
+    /// The view of a stop reason; `None` for the app's own shutdown.
+    pub fn from_reason(reason: &StopReason) -> Option<Self> {
+        match reason {
+            StopReason::ShutDown => None,
+            StopReason::DeviceRevoked => Some(Self::DeviceRevoked),
+            StopReason::NotEnrolled => Some(Self::NotEnrolled),
+            StopReason::SignInRequired => Some(Self::SignInRequired),
+            StopReason::Incompatible => Some(Self::Incompatible),
+            StopReason::Other { .. } => Some(Self::Other),
+        }
+    }
 }
 
 /// The account this device is enrolled in.
@@ -86,6 +115,8 @@ pub struct RelayStatus {
     pub device_fingerprint: Option<String>,
     pub account: Option<AccountView>,
     pub connection: ConnectionView,
+    /// Why the socket stopped, if the relay refused this device.
+    pub stop_reason: Option<StopView>,
     /// True while the socket is joined and the own device log checks out.
     pub ready: bool,
     /// Own devices (this one included) with presence.
@@ -101,4 +132,36 @@ pub struct RelayStatus {
     /// Why the own device log is not trusted right now
     /// (`device_log_rollback`, `identity_changed`, ...).
     pub log_problem: Option<RelayUiError>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_view_hides_shutdown_and_keeps_refusals() {
+        assert_eq!(StopView::from_reason(&StopReason::ShutDown), None);
+        assert_eq!(
+            StopView::from_reason(&StopReason::DeviceRevoked),
+            Some(StopView::DeviceRevoked)
+        );
+        assert_eq!(
+            StopView::from_reason(&StopReason::SignInRequired),
+            Some(StopView::SignInRequired)
+        );
+        assert_eq!(
+            StopView::from_reason(&StopReason::Incompatible),
+            Some(StopView::Incompatible)
+        );
+        assert_eq!(
+            StopView::from_reason(&StopReason::Other {
+                message: "x".into()
+            }),
+            Some(StopView::Other)
+        );
+        assert_eq!(
+            serde_json::to_value(StopView::SignInRequired).unwrap(),
+            serde_json::json!("sign_in_required")
+        );
+    }
 }

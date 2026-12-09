@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
+import type { RelayStatus } from "../../types/relay";
 import {
   connectionLabelKey,
   isConnectable,
@@ -79,6 +80,16 @@ describe("status line", () => {
     expect(connectionLabelKey(makeStatus({ connection: "offline", ready: false }))).toBe(
       "relay_connection_offline",
     );
+  });
+
+  it("says why the relay stopped the socket instead of a bare offline", () => {
+    const stopped = (stop_reason: RelayStatus["stop_reason"]) =>
+      connectionLabelKey(makeStatus({ connection: "offline", ready: false, stop_reason }));
+    expect(stopped("device_revoked")).toBe("relay_stopped_device_revoked");
+    expect(stopped("not_enrolled")).toBe("relay_stopped_not_enrolled");
+    expect(stopped("sign_in_required")).toBe("relay_stopped_sign_in_required");
+    expect(stopped("incompatible")).toBe("relay_stopped_incompatible");
+    expect(stopped("other")).toBe("relay_stopped_other");
   });
 
   it("counts down ticket minutes", () => {

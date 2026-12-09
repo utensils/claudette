@@ -2,7 +2,7 @@
 
 import type { TFunction } from "i18next";
 import type settingsEn from "../../locales/en/settings.json";
-import type { RelayOwnDevice, RelayStatus, RelayUiError } from "../../types/relay";
+import type { RelayOwnDevice, RelayStatus, RelayStopReason, RelayUiError } from "../../types/relay";
 
 type SettingsKey = keyof typeof settingsEn;
 
@@ -105,6 +105,14 @@ export function relayConnectionName(
   );
 }
 
+const STOP_LABEL: Record<RelayStopReason, SettingsKey> = {
+  device_revoked: "relay_stopped_device_revoked",
+  not_enrolled: "relay_stopped_not_enrolled",
+  sign_in_required: "relay_stopped_sign_in_required",
+  incompatible: "relay_stopped_incompatible",
+  other: "relay_stopped_other",
+};
+
 /** What the status line says about the connection. */
 export function connectionLabelKey(status: RelayStatus): SettingsKey {
   if (status.connection === "connected" && !status.ready) return "relay_connection_verifying";
@@ -116,7 +124,7 @@ export function connectionLabelKey(status: RelayStatus): SettingsKey {
     case "reconnecting":
       return "relay_connection_reconnecting";
     default:
-      return "relay_connection_offline";
+      return status.stop_reason ? STOP_LABEL[status.stop_reason] : "relay_connection_offline";
   }
 }
 
