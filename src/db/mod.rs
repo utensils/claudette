@@ -122,6 +122,9 @@ mod commands;
 
 mod usage;
 
+mod relay;
+pub use relay::{RelayPinEntryRow, RelayPinRow};
+
 #[cfg(test)]
 pub(crate) mod test_support;
 

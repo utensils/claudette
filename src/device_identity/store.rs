@@ -40,6 +40,17 @@ pub trait SecretStore: Send + Sync {
 
     /// Create or replace the secret stored under `account`.
     fn set(&self, account: &str, secret: &[u8]) -> Result<(), IdentityError>;
+
+    /// Remove the secret stored under `account`; `Ok` if there was none.
+    ///
+    /// Added for relay tokens (#1118), which must be discarded after a
+    /// failed refresh. The default overwrites the item with zero bytes,
+    /// a tombstone that readers of such items treat as "none"; the
+    /// keychain and memory stores delete for real. Never call this on the
+    /// device identity's own item.
+    fn delete(&self, account: &str) -> Result<(), IdentityError> {
+        self.set(account, &[])
+    }
 }
 
 /// The OS keychain, through `keyring-core` and the platform's store crate.
@@ -103,6 +114,13 @@ impl SecretStore for KeychainStore {
         self.entry(account)?
             .set_secret(secret)
             .map_err(map_keyring_error)
+    }
+
+    fn delete(&self, account: &str) -> Result<(), IdentityError> {
+        match self.entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+            Err(e) => Err(map_keyring_error(e)),
+        }
     }
 }
 
@@ -200,6 +218,12 @@ impl SecretStore for MemoryStore {
         items.insert(account.to_string(), Zeroizing::new(secret.to_vec()));
         Ok(())
     }
+
+    fn delete(&self, account: &str) -> Result<(), IdentityError> {
+        let mut items = self.items.lock().unwrap_or_else(|p| p.into_inner());
+        items.remove(account);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -229,6 +253,16 @@ mod tests {
         // keyring-core's in-process mock; the real keychain is never opened.
         let mock = keyring_core::mock::Store::new().unwrap();
         let store = KeychainStore::with_store(mock, "svc");
+        assert!(store.get("acct").unwrap().is_none());
+    }
+
+    #[test]
+    fn keychain_adapter_delete_removes_the_item_and_tolerates_a_missing_one() {
+        let mock = keyring_core::mock::Store::new().unwrap();
+        let store = KeychainStore::with_store(mock, "svc");
+        store.delete("acct").unwrap();
+        store.set("acct", b"tokens").unwrap();
+        store.delete("acct").unwrap();
         assert!(store.get("acct").unwrap().is_none());
     }
 

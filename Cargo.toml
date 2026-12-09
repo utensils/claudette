@@ -90,6 +90,10 @@ zeroize = "1"
 # Platform-independent keychain API. Each OS's store crate is a
 # target-specific dependency below, so a build carries only its own.
 keyring-core = "1"
+# TLS roots for the relay control socket (`src/relay/channels.rs`): the
+# same platform verifier `reqwest` 0.13 uses for relay HTTPS, so both trust
+# the OS store. Already in the lockfile through reqwest.
+rustls-platform-verifier = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 # Read fresh PATH from HKCU + HKLM Environment registry keys so we pick up

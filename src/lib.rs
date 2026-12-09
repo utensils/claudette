@@ -40,6 +40,7 @@ pub mod plugin_runtime;
 pub mod process;
 pub mod process_tree;
 pub mod process_watch;
+pub mod relay;
 pub mod remote_access;
 pub mod rpc;
 pub mod scheduling;

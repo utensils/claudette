@@ -334,4 +334,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261209023826_agent_scheduled_tasks_new_workspace.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261209101027_relay_pins",
+        sql: include_str!("20261209101027_relay_pins.sql"),
+        legacy_version: None,
+    },
 ];
