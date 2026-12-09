@@ -167,6 +167,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
             query={searchQuery}
             onOpenFile={openFile}
             resolveFilePath={resolveFilePath}
+            collapsibleCodeBlocks
           />
         ) : searchQuery ? (
           // While the search bar is open, render user messages as plain

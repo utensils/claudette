@@ -437,7 +437,7 @@ pub async fn fork_workspace_at_checkpoint(
 
     let worktree_base = state.worktree_base_dir.read().await.clone();
 
-    let outcome = fork::fork_workspace_at_checkpoint(
+    let mut outcome = fork::fork_workspace_at_checkpoint(
         &mut db,
         ForkInputs {
             source_workspace_id: &workspace_id,
@@ -450,6 +450,41 @@ pub async fn fork_workspace_at_checkpoint(
     )
     .await
     .map_err(|e| e.to_string())?;
+
+    // If the source session is backed by a live ACP / Antigravity session and
+    // we're forking from its latest checkpoint, prefer native `session/fork`
+    // so the forked workspace continues the real ACP conversation instead of
+    // falling back to a synthetic text prelude.
+    if !outcome.session_resumed
+        && let Ok(Some(cp)) = db.get_checkpoint(&checkpoint_id)
+        && let Ok(all_cps) = db.list_checkpoints_for_session(&cp.chat_session_id)
+        && all_cps.last().is_some_and(|latest| latest.id == cp.id)
+    {
+        let persistent = {
+            let agents = state.agents.read().await;
+            agents
+                .get(&cp.chat_session_id)
+                .and_then(|s| s.persistent_session.clone())
+        };
+        if let Some(ps) = persistent
+            && let Some(Ok(forked_sid)) = ps.fork_acp_session().await
+            && let Ok(Some(new_chat_session_id)) =
+                db.default_session_id_for_workspace(&outcome.workspace.id)
+        {
+            let turn_count = db
+                .get_chat_session(&cp.chat_session_id)
+                .ok()
+                .flatten()
+                .map(|s| s.turn_count.max(1))
+                .unwrap_or(1);
+            if db
+                .save_chat_session_state(&new_chat_session_id, &forked_sid, turn_count)
+                .is_ok()
+            {
+                outcome.session_resumed = true;
+            }
+        }
+    }
 
     // When the harness-native transcript copy did not apply (Pi / Codex
     // forks have no JSONL to copy, Claude-CLI forks where the JSONL was

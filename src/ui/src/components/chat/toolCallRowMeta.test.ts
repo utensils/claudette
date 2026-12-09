@@ -17,6 +17,7 @@ describe("toolCallReadLines", () => {
     const text = "     1→a\n     2→b\n     3→c\n";
     expect(toolCallReadLines({ toolName: "Read", resultText: text })).toBe(3);
     expect(toolCallReadLines({ toolName: "Read", resultText: "1\tone" })).toBe(1);
+    expect(toolCallReadLines({ toolName: "Read", resultText: "1: first\n2: second\n" })).toBe(2);
   });
 
   it("ignores reminders and notes appended to the output", () => {

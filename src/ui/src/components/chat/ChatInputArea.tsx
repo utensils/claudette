@@ -66,13 +66,21 @@ export function shouldSteerQueuedTopOnImmediateSend({
   hasQueuedMessages,
   hasComposerPayload,
   isRemote,
+  supportsMidTurnSteer = true,
 }: {
   isRunning: boolean;
   hasQueuedMessages: boolean;
   hasComposerPayload: boolean;
   isRemote: boolean;
+  supportsMidTurnSteer?: boolean;
 }): boolean {
-  return isRunning && !isRemote && hasQueuedMessages && !hasComposerPayload;
+  return (
+    isRunning &&
+    !isRemote &&
+    supportsMidTurnSteer &&
+    hasQueuedMessages &&
+    !hasComposerPayload
+  );
 }
 
 /** Extract the @-query based on cursor position in the textarea. */
@@ -96,6 +104,7 @@ export function ChatInputArea({
   onRunShellCommand,
   onStop,
   isRunning,
+  supportsMidTurnSteer = true,
   workspaceEnvironmentPreparing,
   isRemote,
   hasQueuedMessages,
@@ -128,6 +137,7 @@ export function ChatInputArea({
   onRunShellCommand: (command: string) => void | Promise<void>;
   onStop: () => void | Promise<void>;
   isRunning: boolean;
+  supportsMidTurnSteer?: boolean;
   workspaceEnvironmentPreparing: boolean;
   isRemote: boolean;
   hasQueuedMessages: boolean;
@@ -335,15 +345,19 @@ export function ChatInputArea({
   // "Commit…" in the right rail adds to the draft instead of replacing it.
   useComposerAppend(setChatInput, setComposerMode, textareaRef);
 
+  const selectedModelProvider = useAppStore(
+    (s) => s.selectedModelProvider[sessionId] ?? "anthropic",
+  );
+
   const refreshSlashCommands = useCallback(() => {
-    listSlashCommands(projectPath, selectedWorkspaceId)
+    listSlashCommands(projectPath, selectedWorkspaceId, sessionId)
       .then(setSlashCommands)
       .catch((e) => console.error("Failed to load slash commands:", e));
-  }, [pluginRefreshToken, projectPath, selectedWorkspaceId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pluginRefreshToken, projectPath, selectedWorkspaceId, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let cancelled = false;
-    listSlashCommands(projectPath, selectedWorkspaceId)
+    listSlashCommands(projectPath, selectedWorkspaceId, sessionId)
       .then((cmds) => {
         if (!cancelled) setSlashCommands(cmds);
       })
@@ -351,7 +365,20 @@ export function ChatInputArea({
     return () => {
       cancelled = true;
     };
-  }, [projectPath, selectedWorkspaceId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectPath, selectedWorkspaceId, sessionId, selectedModelProvider]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const onAcpCommands = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string }>).detail;
+      if (!detail?.sessionId || detail.sessionId === sessionId) {
+        refreshSlashCommands();
+      }
+    };
+    window.addEventListener("claudette:acp-commands-updated", onAcpCommands);
+    return () => {
+      window.removeEventListener("claudette:acp-commands-updated", onAcpCommands);
+    };
+  }, [sessionId, refreshSlashCommands]);
 
   // The picker filters by the command-name token (text before the first
   // whitespace) so it stays open while the user types arguments — this
@@ -572,17 +599,18 @@ export function ChatInputArea({
     if (shouldSteerQueuedTopOnImmediateSend({
       isRunning,
       isRemote,
+      supportsMidTurnSteer,
       hasQueuedMessages,
       hasComposerPayload: !!chatInput.trim() || pendingAttachments.length > 0,
     }) && onSteerQueuedTop) {
       void onSteerQueuedTop();
       return;
     }
-    // Mid-turn steering isn't supported over the remote transport yet
-    // (Codex P2). Fall back to the normal send path — which queues for
+    // Mid-turn steering isn't supported over the remote transport or ACP
+    // harnesses yet. Fall back to the normal send path — which queues for
     // after the current turn — instead of consuming the composer and
-    // dropping the text on the floor.
-    if (isRemote) {
+    // dropping the text on the floor or surfacing an unsupported error.
+    if (isRemote || !supportsMidTurnSteer) {
       handleSend();
       return;
     }

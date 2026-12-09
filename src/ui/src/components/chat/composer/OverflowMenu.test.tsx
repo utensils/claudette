@@ -97,8 +97,15 @@ vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
   writeText: vi.fn(() => Promise.resolve()),
 }));
 
+const selectedModelEntryMock = vi.hoisted(() => ({
+  value: {
+    supportsFastMode: true,
+    runtimeHarness: "claude_code",
+  } as { supportsFastMode?: boolean; runtimeHarness?: string },
+}));
+
 vi.mock("../useSelectedModelEntry", () => ({
-  useSelectedModelEntry: () => ({ supportsFastMode: true }),
+  useSelectedModelEntry: () => selectedModelEntryMock.value,
 }));
 
 vi.mock("../chatHelpers", () => ({
@@ -209,6 +216,10 @@ function findMenuItemByLabel(
 }
 
 beforeEach(() => {
+  selectedModelEntryMock.value = {
+    supportsFastMode: true,
+    runtimeHarness: "claude_code",
+  };
   serviceMocks.getClaudeRemoteControlStatus.mockClear();
   serviceMocks.setClaudeRemoteControl.mockClear();
   serviceMocks.setAppSetting.mockClear();
@@ -446,5 +457,17 @@ describe("OverflowMenu — Remote Control mid-turn enable", () => {
     await rerenderMenu(root, { sessionId: "s2", isRunning: false });
 
     expect(serviceMocks.setClaudeRemoteControl).not.toHaveBeenCalled();
+  });
+});
+
+describe("OverflowMenu — harness capability gating", () => {
+  it("hides the overflow menu on Antigravity ACP when no supported items remain", async () => {
+    selectedModelEntryMock.value = {
+      supportsFastMode: false,
+      runtimeHarness: "antigravity_acp",
+    };
+    const { container } = await renderMenu({ isRunning: false });
+    expect(container.querySelector('button[aria-label="More options"]')).toBeNull();
+    expect(serviceMocks.getClaudeRemoteControlStatus).not.toHaveBeenCalled();
   });
 });

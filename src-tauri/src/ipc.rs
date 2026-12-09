@@ -92,6 +92,7 @@ const METHODS: &[&str] = &[
     "submit_plan_approval",
     "schedule_wakeup",
     "routine.create",
+    "routine.update",
     "routine.list",
     "routine.delete",
     "routine.run",
@@ -529,6 +530,7 @@ pub(crate) async fn dispatch_method(
         "submit_plan_approval" => handle_submit_plan_approval(app, params).await,
         "schedule_wakeup" => handle_schedule_wakeup(app, params).await,
         "routine.create" => handle_routine_create(app, params).await,
+        "routine.update" => handle_routine_update(app, params).await,
         "routine.list" => handle_routine_list(app).await,
         "routine.delete" => handle_routine_delete(app, params).await,
         "routine.run" => handle_routine_run(app, params).await,
@@ -1053,9 +1055,19 @@ async fn handle_schedule_wakeup(
         .or_else(|| params.get("workspaceId"))
         .and_then(|v| v.as_str())
         .map(ToOwned::to_owned);
+    let repository_id = params
+        .get("repository_id")
+        .or_else(|| params.get("repositoryId"))
+        .or_else(|| params.get("repo_id"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
     let create_new_session = params
         .get("create_new_session")
         .or_else(|| params.get("createNewSession"))
+        .and_then(|v| v.as_bool());
+    let create_new_workspace = params
+        .get("create_new_workspace")
+        .or_else(|| params.get("createNewWorkspace"))
         .and_then(|v| v.as_bool());
     let prompt = string_param(params, "prompt")?;
     let delay_seconds = params
@@ -1084,7 +1096,9 @@ async fn handle_schedule_wakeup(
     let value = crate::commands::scheduling::schedule_wakeup(
         session_id,
         workspace_id,
+        repository_id,
         create_new_session,
+        create_new_workspace,
         delay_seconds,
         fire_at,
         prompt,
@@ -1111,9 +1125,19 @@ async fn handle_routine_create(
         .or_else(|| params.get("workspaceId"))
         .and_then(|v| v.as_str())
         .map(ToOwned::to_owned);
+    let repository_id = params
+        .get("repository_id")
+        .or_else(|| params.get("repositoryId"))
+        .or_else(|| params.get("repo_id"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
     let create_new_session = params
         .get("create_new_session")
         .or_else(|| params.get("createNewSession"))
+        .and_then(|v| v.as_bool());
+    let create_new_workspace = params
+        .get("create_new_workspace")
+        .or_else(|| params.get("createNewWorkspace"))
         .and_then(|v| v.as_bool());
     let cron_expr = string_param(params, "cron_expr").or_else(|_| string_param(params, "cron"))?;
     let prompt = string_param(params, "prompt")?;
@@ -1135,7 +1159,92 @@ async fn handle_routine_create(
     let value = crate::commands::scheduling::create_cron_routine(
         session_id,
         workspace_id,
+        repository_id,
         create_new_session,
+        create_new_workspace,
+        name,
+        cron_expr,
+        prompt,
+        recurring,
+        backend_id,
+        model,
+        app.clone(),
+        state,
+    )
+    .await?;
+    serde_json::to_value(value).map_err(|e| e.to_string())
+}
+
+async fn handle_routine_update(
+    app: &AppHandle,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let id = string_param(params, "id")?;
+    let kind_raw = string_param(params, "kind")?;
+    let kind: claudette::scheduling::ScheduledTaskKind = kind_raw.parse()?;
+    let session_id = string_param(params, "session_id")
+        .or_else(|_| string_param(params, "chat_session_id"))
+        .or_else(|_| string_param(params, "session"))
+        .ok();
+    let workspace_id = params
+        .get("workspace_id")
+        .or_else(|| params.get("workspaceId"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let repository_id = params
+        .get("repository_id")
+        .or_else(|| params.get("repositoryId"))
+        .or_else(|| params.get("repo_id"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let create_new_session = params
+        .get("create_new_session")
+        .or_else(|| params.get("createNewSession"))
+        .and_then(|v| v.as_bool());
+    let create_new_workspace = params
+        .get("create_new_workspace")
+        .or_else(|| params.get("createNewWorkspace"))
+        .and_then(|v| v.as_bool());
+    let delay_seconds = params
+        .get("delay_seconds")
+        .or_else(|| params.get("delaySeconds"))
+        .and_then(|v| v.as_i64());
+    let fire_at = params
+        .get("fire_at")
+        .or_else(|| params.get("fireAt"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let name = params
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let cron_expr = params
+        .get("cron_expr")
+        .or_else(|| params.get("cron"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let prompt = string_param(params, "prompt")?;
+    let recurring = params.get("recurring").and_then(|v| v.as_bool());
+    let backend_id = params
+        .get("backend_id")
+        .or_else(|| params.get("backendId"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let model = params
+        .get("model")
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let state = app_state(app)?;
+    let value = crate::commands::scheduling::update_scheduled_routine(
+        id,
+        kind,
+        session_id,
+        workspace_id,
+        repository_id,
+        create_new_session,
+        create_new_workspace,
+        delay_seconds,
+        fire_at,
         name,
         cron_expr,
         prompt,
@@ -1384,7 +1493,37 @@ async fn handle_submit_agent_approval(
     app: &AppHandle,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    handle_submit_plan_approval(app, params).await
+    let chat_session_id = param_chat_session_id(params)?;
+    let tool_use_id = params
+        .get("tool_use_id")
+        .or_else(|| params.get("toolUseId"))
+        .and_then(|v| v.as_str())
+        .ok_or("missing tool_use_id")?
+        .to_string();
+    let approved = params
+        .get("approved")
+        .and_then(|v| v.as_bool())
+        .ok_or("missing approved")?;
+    let reason = params
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let option_id = params
+        .get("option_id")
+        .or_else(|| params.get("optionId"))
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let state = app_state(app)?;
+    crate::commands::chat::interaction::submit_agent_approval(
+        chat_session_id,
+        tool_use_id,
+        approved,
+        reason,
+        option_id,
+        state,
+    )
+    .await?;
+    Ok(json!({ "ok": true }))
 }
 
 /// Delegates to the shared `commands::workspace::archive_workspace_inner`

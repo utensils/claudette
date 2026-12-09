@@ -1,3 +1,82 @@
+.wrapper {
+  margin: 12px 0;
+}
+
+.preContainer {
+  position: relative;
+}
+
+/* Override `.body :where(pre)` margin inside the collapsible wrapper so
+   `.wrapper` owns vertical spacing and `.body > :first-child / :last-child`
+   margin collapse keeps working. */
+.wrapper .pre {
+  margin: 0;
+}
+
+.wrapperCollapsible .pre {
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+}
+
+.wrapperCollapsed .pre {
+  max-height: 184px;
+  overflow: hidden;
+}
+
+.fade {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 0;
+  height: 48px;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(to bottom, transparent, var(--chat-input-bg));
+}
+
+.toggleBar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 6px var(--space-3);
+  background: var(--chat-input-bg);
+  border: 1px solid var(--divider);
+  border-radius: 0 0 8px 8px;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-caption-weight);
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.toggleBar:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.toggleBar:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.toggleIcon {
+  flex-shrink: 0;
+}
+
+.lineCount {
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
 .copyButton {
   position: absolute;
   top: 6px;
@@ -13,16 +92,29 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1;
+  z-index: 2;
   line-height: 0;
 }
 
-/* pre already has position: relative from ChatPanel.module.css */
-pre:hover > .copyButton {
+/* Keep copy discoverable at rest on collapsed previews so users can copy the
+   full block in one click without expanding it first. */
+.copyButtonVisible {
+  opacity: 0.75;
+}
+
+/* pre already has position: relative from MessageMarkdown.module.css */
+pre:hover > .copyButton,
+.preContainer:hover > .copyButton {
   opacity: 0.7;
 }
 
-pre:hover > .copyButton:hover {
+.wrapper:hover .copyButtonVisible {
+  opacity: 0.9;
+}
+
+pre:hover > .copyButton:hover,
+.preContainer:hover > .copyButton:hover,
+.copyButtonVisible:hover {
   opacity: 1;
   background: var(--hover-bg);
   color: var(--text-primary);
@@ -30,8 +122,8 @@ pre:hover > .copyButton:hover {
 
 .copyButton:focus-visible {
   opacity: 1;
-  outline: 2px solid var(--accent-primary);
-  outline-offset: 1px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .copyButton:active {
@@ -41,4 +133,11 @@ pre:hover > .copyButton:hover {
 .copyButton[data-state="copied"] {
   color: var(--accent-primary);
   opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggleBar,
+  .copyButton {
+    transition: none;
+  }
 }

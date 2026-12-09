@@ -221,8 +221,8 @@ pub async fn open_in_editor(path: String) -> Result<(), String> {
     }
     // Run synchronously so errors propagate back to the frontend instead
     // of getting silently dropped on stderr inside a spawned task. The
-    // helper is a thin wrapper around `open` / `xdg-open` / `cmd start`,
-    // all of which return as soon as the OS hands off — no blocking.
+    // helper spawns `open` / `xdg-open` or calls `ShellExecuteExW`, all of
+    // which return as soon as the OS hands off — no blocking.
     opener::open(&expanded).map_err(|e| format!("Failed to open {expanded:?}: {e}"))
 }
 
@@ -283,16 +283,12 @@ fn expand_home_tilde(path: &str) -> String {
     path.to_string()
 }
 
-/// Returns true if the URL uses a scheme safe for opening in the system browser.
-fn is_safe_url_scheme(url: &str) -> bool {
-    url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")
-}
-
 #[tauri::command]
 pub async fn open_url(url: String) -> Result<(), String> {
-    if !is_safe_url_scheme(&url) {
-        return Err(format!("Blocked URL with unsupported scheme: {url}"));
-    }
+    // Parse and normalise before handing anything to the OS: only
+    // http, https and mailto, no control characters (see
+    // `claudette::external_url`).
+    let url = url_to_open(&url)?;
     tauri::async_runtime::spawn(async move {
         if let Err(e) = opener::open(&url) {
             tracing::warn!(
@@ -306,79 +302,39 @@ pub async fn open_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) mod opener {
-
-    pub fn open(path: &str) -> std::io::Result<()> {
-        #[cfg(target_os = "macos")]
-        let cmd = claudette::process::std_command("open").arg(path).spawn();
-
-        #[cfg(target_os = "linux")]
-        let cmd = claudette::process::std_command("xdg-open")
-            .arg(path)
-            .spawn();
-
-        #[cfg(target_os = "windows")]
-        let cmd = claudette::process::std_command("cmd")
-            .args(["/C", "start", "", path])
-            .spawn();
-
-        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-        let cmd = Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "Unsupported platform",
-        ));
-
-        cmd.map(crate::commands::settings::spawn_and_reap)
-    }
+/// The string `open_url` hands to the opener: the normalised URL, or the
+/// error message returned to the frontend.
+fn url_to_open(url: &str) -> Result<String, String> {
+    use claudette::external_url::{ExternalUrlError, normalize_external_url};
+    normalize_external_url(url).map_err(|e| match e {
+        ExternalUrlError::UnsupportedScheme(_) => {
+            format!("Blocked URL with unsupported scheme: {url}")
+        }
+        other => format!("Blocked URL {url:?}: {other}"),
+    })
 }
+
+pub(crate) mod opener;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn is_safe_url_scheme_allows_http() {
-        assert!(is_safe_url_scheme("http://example.com"));
+    fn open_url_hands_on_the_normalised_url() {
+        assert_eq!(
+            url_to_open("HTTPS://Bücher.Example/a b?q=1&r=2").as_deref(),
+            Ok("https://xn--bcher-kva.example/a%20b?q=1&r=2")
+        );
     }
 
     #[test]
-    fn is_safe_url_scheme_allows_https() {
-        assert!(is_safe_url_scheme("https://github.com/utensils/claudette"));
-    }
-
-    #[test]
-    fn is_safe_url_scheme_allows_mailto() {
-        assert!(is_safe_url_scheme("mailto:user@example.com"));
-    }
-
-    #[test]
-    fn is_safe_url_scheme_blocks_file() {
-        assert!(!is_safe_url_scheme("file:///etc/passwd"));
-    }
-
-    #[test]
-    fn is_safe_url_scheme_blocks_javascript() {
-        assert!(!is_safe_url_scheme("javascript:alert(1)"));
-    }
-
-    #[test]
-    fn is_safe_url_scheme_blocks_data() {
-        assert!(!is_safe_url_scheme("data:text/html,<h1>hi</h1>"));
-    }
-
-    #[test]
-    fn is_safe_url_scheme_blocks_empty() {
-        assert!(!is_safe_url_scheme(""));
-    }
-
-    #[test]
-    fn is_safe_url_scheme_blocks_relative_path() {
-        assert!(!is_safe_url_scheme("/some/path"));
-    }
-
-    #[test]
-    fn is_safe_url_scheme_blocks_fragment() {
-        assert!(!is_safe_url_scheme("#section"));
+    fn open_url_keeps_its_unsupported_scheme_message() {
+        assert_eq!(
+            url_to_open("file:///etc/passwd"),
+            Err("Blocked URL with unsupported scheme: file:///etc/passwd".to_string())
+        );
+        assert!(url_to_open("https://example.com/\n").is_err());
     }
 
     #[test]

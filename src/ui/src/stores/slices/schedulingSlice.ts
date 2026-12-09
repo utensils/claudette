@@ -37,11 +37,15 @@ const preloading = new Set<string>();
 
 function preloadTaskSessions(get: () => AppState, tasks: ScheduledTask[]) {
   const loaded = get().sessionsLoadedByWorkspace;
-  const pending = new Set(
-    tasks
-      .map((task) => task.workspace_id)
-      .filter((wsId) => !loaded[wsId] && !preloading.has(wsId)),
-  );
+  const pending = new Set<string>();
+  for (const task of tasks) {
+    const wsId = task.create_new_workspace
+      ? task.last_run?.workspace_id
+      : task.workspace_id;
+    if (wsId && !loaded[wsId] && !preloading.has(wsId)) {
+      pending.add(wsId);
+    }
+  }
   for (const wsId of pending) {
     preloading.add(wsId);
     listChatSessions(wsId)
