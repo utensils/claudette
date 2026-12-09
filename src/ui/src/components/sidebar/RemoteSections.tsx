@@ -170,7 +170,10 @@ export function RemoteSections() {
   );
 }
 
-function RemoteConnectionGroup({
+/** One connection: a header with connect / disconnect, then its repos and
+ *  workspaces while connected. Also used by "My machines" for relayed
+ *  sessions, which have no saved entry to remove. */
+export function RemoteConnectionGroup({
   conn,
   isActive,
   isConnecting,
@@ -179,6 +182,8 @@ function RemoteConnectionGroup({
   onDisconnect,
   onCancelReconnect,
   onRemove,
+  connectDisabled = false,
+  connectTitle,
 }: {
   conn: RemoteConnectionInfo;
   isActive: boolean;
@@ -189,7 +194,12 @@ function RemoteConnectionGroup({
   onConnect: () => void;
   onDisconnect: () => void;
   onCancelReconnect: () => void;
-  onRemove: () => void;
+  /** Omitted for connections that can't be removed here. */
+  onRemove?: () => void;
+  /** The machine can't be reached now (offline): connecting is disabled. */
+  connectDisabled?: boolean;
+  /** Overrides the connect button's tooltip. */
+  connectTitle?: string;
 }) {
   const { t } = useTranslation("sidebar");
   const repositories = useAppStore((s) => s.repositories);
@@ -307,7 +317,7 @@ function RemoteConnectionGroup({
         <span className={`${styles.repoName} ${styles.sectionLabel}`}>
           <span className={styles.repoTitle}>{conn.name}</span>
         </span>
-        {!isActive && !isConnecting && (
+        {onRemove && !isActive && !isConnecting && (
           <button
             className={`${styles.iconBtn} ${styles.smallBtnDim}`}
             onClick={onRemove}
@@ -329,8 +339,14 @@ function RemoteConnectionGroup({
           <button
             className={`${styles.iconBtn} ${isConnecting ? styles.smallBtnConnecting : styles.smallBtn}`}
             onClick={() => (isActive ? onDisconnect() : onConnect())}
-            disabled={isConnecting}
-            title={isConnecting ? t("workspace_connecting") : isActive ? t("workspace_disconnect") : t("workspace_connect")}
+            disabled={isConnecting || (!isActive && connectDisabled)}
+            title={
+              isConnecting
+                ? t("workspace_connecting")
+                : isActive
+                  ? t("workspace_disconnect")
+                  : (connectTitle ?? t("workspace_connect"))
+            }
           >
             {isConnecting ? "…" : isActive ? "×" : "→"}
           </button>

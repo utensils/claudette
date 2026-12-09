@@ -864,6 +864,18 @@ fn handle_push(
             Ok(json!({}))
         }
         "connect_cancel" => Ok(json!({})),
+        "enrol_deny" => {
+            let id = payload["enrolment_id"].as_str().unwrap_or("").to_string();
+            if let Some(e) = st.enrolments.get_mut(&id) {
+                e.denied = true;
+            }
+            Ok(json!({}))
+        }
+        "enrol_ticket_revoke" => {
+            let id = payload["ticket_id"].as_str().unwrap_or("");
+            st.tickets.remove(id);
+            Ok(json!({}))
+        }
         _ => Err("invalid_request"),
     }
 }

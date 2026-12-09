@@ -29,6 +29,7 @@ pub mod pinned_prompts;
 pub mod plan;
 pub mod plugin;
 pub mod plugins_runtime;
+pub mod relay;
 pub mod remote;
 pub mod repository;
 pub mod scheduling;

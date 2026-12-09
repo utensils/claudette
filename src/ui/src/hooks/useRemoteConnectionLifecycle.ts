@@ -7,6 +7,7 @@ import {
   listRemoteConnections,
 } from "../services/tauri";
 import { useAppStore } from "../stores/useAppStore";
+import { relayConnectionName } from "../components/relay/relayModel";
 import {
   connectRemoteConnection,
   dropConnectionState,
@@ -28,8 +29,10 @@ export const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 
 function connectionName(id: string): string {
+  const state = useAppStore.getState();
   return (
-    useAppStore.getState().remoteConnections.find((c) => c.id === id)?.name ??
+    state.remoteConnections.find((c) => c.id === id)?.name ??
+    relayConnectionName(state.relayStatus, id) ??
     id
   );
 }

@@ -634,10 +634,39 @@ pub async fn start_relay_host_with_direct(
         client.shutdown().await;
         return Ok(None);
     }
+    start_relay_host_on(
+        Arc::new(client),
+        db_path,
+        host,
+        server_name,
+        app_version,
+        direct_config,
+    )
+    .await
+    .map(Some)
+}
+
+/// Serve `host` over an already started, enrolled `client`: open the
+/// control socket (if it is not open yet), become connectable and run the
+/// acceptor, with a direct listener when `relay_direct_connections` is on
+/// in `db_path` (read now, so a change takes effect at the next start).
+/// The desktop shares one client between its relay settings and the host,
+/// because two clients of one device would race token refreshes, which
+/// the relay treats as reuse.
+pub async fn start_relay_host_on(
+    client: Arc<RelayClient>,
+    db_path: &Path,
+    host: Arc<dyn RpcHost>,
+    server_name: String,
+    app_version: &str,
+    direct_config: DirectListenerConfig,
+) -> Result<RelayHost, String> {
+    if client.own_account().is_none() {
+        return Err(RelayError::NotEnrolled.to_string());
+    }
     client.connect().await.map_err(|e| e.to_string())?;
     // Stored before the push, and re-sent after every (re)join.
     let _ = client.set_connectable(true).await;
-    let client = Arc::new(client);
     let signaling: Arc<dyn Signaling> = Arc::clone(&client) as Arc<dyn Signaling>;
     let (acceptor, direct) = start_acceptor(
         db_path,
@@ -649,9 +678,9 @@ pub async fn start_relay_host_with_direct(
         direct_config,
     );
     tracing::info!(target: "claudette::relay", origin = %client.origin().as_str(), "accepting relayed sessions");
-    Ok(Some(RelayHost {
+    Ok(RelayHost {
         client,
         acceptor,
         direct,
-    }))
+    })
 }

@@ -97,6 +97,47 @@ impl ErrorCode {
         }
     }
 
+    /// The wire spelling (§16), the inverse of [`ErrorCode::parse`].
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::UnsupportedVersion => "unsupported_version",
+            Self::InvalidRequest => "invalid_request",
+            Self::InvalidInvite => "invalid_invite",
+            Self::InviteExpired => "invite_expired",
+            Self::LoginExpired => "login_expired",
+            Self::SlowDown => "slow_down",
+            Self::TokenInvalid => "token_invalid",
+            Self::TokenExpired => "token_expired",
+            Self::TokenRevoked => "token_revoked",
+            Self::RefreshReused => "refresh_reused",
+            Self::PreEnrolmentOnly => "pre_enrolment_only",
+            Self::LogNotEmpty => "log_not_empty",
+            Self::InvalidTicket => "invalid_ticket",
+            Self::TicketExpired => "ticket_expired",
+            Self::DeviceKnown => "device_known",
+            Self::EnrolmentMismatch => "enrolment_mismatch",
+            Self::EnrolmentExpired => "enrolment_expired",
+            Self::EnrolmentClosed => "enrolment_closed",
+            Self::SeqConflict => "seq_conflict",
+            Self::DeviceLogInvalid => "device_log_invalid",
+            Self::DeviceRevoked => "device_revoked",
+            Self::NonceInvalid => "nonce_invalid",
+            Self::SignatureInvalid => "signature_invalid",
+            Self::ClockSkew => "clock_skew",
+            Self::UnauthorizedTopic => "unauthorized_topic",
+            Self::DeviceOffline => "device_offline",
+            Self::NotReachable => "not_reachable",
+            Self::TooManyPending => "too_many_pending",
+            Self::TooManyPipes => "too_many_pipes",
+            Self::QuotaExceeded => "quota_exceeded",
+            Self::RateLimited => "rate_limited",
+            Self::FeatureDisabled => "feature_disabled",
+            Self::TooManyTickets => "too_many_tickets",
+            Self::Unauthorized => "unauthorized",
+            Self::Other(code) => code,
+        }
+    }
+
     /// True for the codes that mean "this access token cannot be used".
     pub fn is_token_failure(&self) -> bool {
         matches!(
@@ -310,5 +351,22 @@ mod tests {
             ErrorCode::parse("brand_new_code"),
             ErrorCode::Other("brand_new_code".into())
         );
+    }
+
+    #[test]
+    fn codes_round_trip_through_their_wire_spelling() {
+        for code in [
+            "invalid_invite",
+            "login_expired",
+            "ticket_expired",
+            "device_known",
+            "enrolment_expired",
+            "device_revoked",
+            "too_many_tickets",
+            "rate_limited",
+            "brand_new_code",
+        ] {
+            assert_eq!(ErrorCode::parse(code).as_str(), code);
+        }
     }
 }

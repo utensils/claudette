@@ -188,6 +188,15 @@ pub struct EnrolmentWaiter {
     pub expires_in: u64,
 }
 
+impl EnrolmentWaiter {
+    /// Whether the user must compare the account fingerprint after
+    /// approval (code and sign-in flows). A scanned QR carries the
+    /// approver's id, which authenticates the account without it.
+    pub fn needs_account_confirmation(&self) -> bool {
+        matches!(self.check, AccountCheck::UserConfirmsFingerprint)
+    }
+}
+
 /// An approved enrolment waiting for the account to be authenticated.
 #[derive(Debug, Clone)]
 pub struct ApprovedEnrolment {

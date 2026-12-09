@@ -25,6 +25,7 @@
 pub mod api;
 pub mod channels;
 pub mod client;
+pub mod control;
 pub mod device_log;
 pub mod discovery;
 pub mod encoding;

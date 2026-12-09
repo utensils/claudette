@@ -177,5 +177,11 @@
   "child_runs_log_copied": "Log path copied",
   "child_runs_run_badge": "Run",
   "child_processes_show_all": "Show all processes ({{count}} more)",
-  "child_processes_show_agents": "Show agents only"
+  "child_processes_show_agents": "Show agents only",
+  "my_machines_section": "My machines",
+  "my_machines_connect": "Connect to {{name}} through the relay",
+  "my_machines_offline": "Offline",
+  "my_machines_not_connectable": "Not accepting connections",
+  "my_machines_session_ended": "Session with {{name}} ended: {{reason}}",
+  "my_machines_connect_failed": "Couldn't connect to {{name}}: {{reason}}"
 }

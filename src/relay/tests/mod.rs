@@ -12,6 +12,7 @@
 
 mod channels;
 mod client;
+mod control;
 mod device_log;
 mod enrol;
 mod fake;

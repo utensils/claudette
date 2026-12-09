@@ -18,6 +18,7 @@ mod pty;
 mod pty_tracker;
 #[cfg(feature = "server")]
 mod relay_host;
+mod relay_ui;
 mod remote;
 #[cfg(feature = "server")]
 mod remote_host;
@@ -665,6 +666,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(app_state)
         .manage(remote_manager)
+        .manage(relay_ui::RelayUiState::default())
         .manage(mcp_supervisor)
         .manage(claudette::process_watch::ChildProcessWatch::default());
     #[cfg(feature = "server")]
@@ -781,9 +783,9 @@ fn main() {
             if let Err(e) = mdns::start_mdns_browser(app.handle()) {
                 tracing::warn!(target: "claudette::mdns", error = %e, "failed to start browser");
             }
-            // Relayed sessions: only when the relay is enabled (#1119).
-            #[cfg(feature = "server")]
-            relay_host::spawn_if_enabled(app.handle().clone());
+            // Relayed sessions: only when the relay is enabled and this
+            // device is enrolled (#1119, D52).
+            relay_ui::spawn_if_enabled(app.handle().clone());
 
             // Discover `claude --help` flags BEFORE the first turn can fire,
             // so user-toggled flags from Settings are honoured even on a
@@ -1400,6 +1402,25 @@ fn main() {
             commands::remote::send_remote_command,
             commands::remote::list_active_remote_connections,
             commands::remote::set_remote_auto_connect,
+            // Relay
+            commands::relay::relay_get_status,
+            commands::relay::relay_start,
+            commands::relay::relay_set_enabled,
+            commands::relay::relay_set_url,
+            commands::relay::relay_set_direct_connections,
+            commands::relay::relay_clear_error,
+            commands::relay::relay_sign_in_invite,
+            commands::relay::relay_start_oidc,
+            commands::relay::relay_redeem,
+            commands::relay::relay_confirm_account,
+            commands::relay::relay_cancel_flow,
+            commands::relay::relay_create_ticket,
+            commands::relay::relay_revoke_ticket,
+            commands::relay::relay_approve_request,
+            commands::relay::relay_deny_request,
+            commands::relay::relay_revoke_device,
+            commands::relay::relay_sign_out,
+            commands::relay::relay_connect_device,
             // Usage
             commands::usage::get_claude_code_usage,
             commands::usage::get_session_usage,
