@@ -52,6 +52,8 @@ enum AgentBase {
     ClaudeConfig,
     /// Codex home dir — `$CODEX_HOME` or `~/.codex`.
     CodexHome,
+    /// Antigravity CLI data dir — `~/.gemini/antigravity-cli`.
+    AntigravityData,
 }
 
 /// One segment of an allow-list sub-path.
@@ -107,6 +109,14 @@ const ROOTS: &[AgentFileRoot] = &[
         extensions: &["md"],
         kind: AgentFileKind::Memory,
     },
+    // Antigravity artifacts —
+    // `<antigravity-data>/brain/<conversation-id>/**/*.md`.
+    AgentFileRoot {
+        base: AgentBase::AntigravityData,
+        sub_path: &[Lit("brain"), Any],
+        extensions: &["md"],
+        kind: AgentFileKind::ProjectFile,
+    },
     // Broad Claude Code project catch — any other `.md` under a project
     // directory (`<claude-config>/projects/<slug>/**/*.md`).
     AgentFileRoot {
@@ -121,6 +131,7 @@ const ROOTS: &[AgentFileRoot] = &[
 struct AgentBases {
     claude_config: Option<PathBuf>,
     codex_home: Option<PathBuf>,
+    antigravity_data: Option<PathBuf>,
 }
 
 impl AgentBases {
@@ -128,6 +139,7 @@ impl AgentBases {
         match base {
             AgentBase::ClaudeConfig => self.claude_config.as_deref(),
             AgentBase::CodexHome => self.codex_home.as_deref(),
+            AgentBase::AntigravityData => self.antigravity_data.as_deref(),
         }
     }
 }
@@ -150,6 +162,9 @@ fn resolve_agent_bases(
             .or_else(|| home_dir.as_ref().map(|home| home.join(".claude"))),
         codex_home: override_dir(codex_home_env)
             .or_else(|| home_dir.as_ref().map(|home| home.join(".codex"))),
+        antigravity_data: home_dir
+            .as_ref()
+            .map(|home| home.join(".gemini").join("antigravity-cli")),
     }
 }
 
@@ -264,11 +279,13 @@ mod tests {
         path
     }
 
-    /// Agent bases rooted at `<dir>/.claude` and `<dir>/.codex`.
+    /// Agent bases rooted at `<dir>/.claude`, `<dir>/.codex`, and
+    /// `<dir>/.gemini/antigravity-cli`.
     fn bases_under(dir: &TempDir) -> AgentBases {
         AgentBases {
             claude_config: Some(dir.path().join(".claude")),
             codex_home: Some(dir.path().join(".codex")),
+            antigravity_data: Some(dir.path().join(".gemini").join("antigravity-cli")),
         }
     }
 
@@ -423,8 +440,20 @@ mod tests {
         let bases = AgentBases {
             claude_config: Some(dir.path().join("claude-config")),
             codex_home: None,
+            antigravity_data: None,
         };
         let (_canonical, kind) = classify_agent_file_within(&path, &bases).unwrap();
         assert_eq!(kind, AgentFileKind::Plan);
+    }
+
+    #[test]
+    fn classifies_antigravity_brain_artifact() {
+        let dir = TempDir::new().unwrap();
+        let path = touch(
+            &dir,
+            ".gemini/antigravity-cli/brain/conv-123/implementation_plan.md",
+        );
+        let (_canonical, kind) = classify_agent_file_within(&path, &bases_under(&dir)).unwrap();
+        assert_eq!(kind, AgentFileKind::ProjectFile);
     }
 }

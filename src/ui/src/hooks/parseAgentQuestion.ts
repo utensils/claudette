@@ -18,6 +18,7 @@ export function parseAskUserQuestion(
       question: typeof q.question === "string" ? q.question : "",
       options: parseOptions(q.options),
       multiSelect: q.multiSelect === true,
+      ...(q.optional === true ? { optional: true } : {}),
     }));
   }
 
@@ -28,6 +29,7 @@ export function parseAskUserQuestion(
         question: parsed.question,
         options: parseOptions(parsed.options),
         multiSelect: false,
+        ...(parsed.optional === true ? { optional: true } : {}),
       },
     ];
   }

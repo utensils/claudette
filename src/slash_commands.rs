@@ -54,6 +54,78 @@ impl SlashCommand {
     }
 }
 
+/// Built-in Antigravity slash commands surfaced before an ACP subprocess has
+/// spawned and sent its live `available_commands_update`.
+pub fn antigravity_builtin_slash_commands() -> Vec<crate::agent::AcpSlashCommand> {
+    const BUILTINS: &[(&str, &str)] = &[
+        (
+            "goal",
+            "Run until the specified goal is completely finished.",
+        ),
+        (
+            "schedule",
+            "Run an instruction on a recurring schedule or as a one-time timer.",
+        ),
+        ("browser", "Invoke a browser agent for web tasks."),
+        ("grill-me", "Interview me to align on a plan."),
+        (
+            "teamwork",
+            "Invoke a team of agents to autonomously tackle large projects.",
+        ),
+        (
+            "learn",
+            "Reflect on recent successes or corrections to capture reusable skills or rules.",
+        ),
+        (
+            "boost",
+            "Invoke the Boost multi-agent orchestrator for complex tasks.",
+        ),
+        (
+            "swarm",
+            "Run parallel agents collaborating through a shared message board.",
+        ),
+    ];
+    BUILTINS
+        .iter()
+        .map(|(name, desc)| crate::agent::AcpSlashCommand {
+            name: (*name).to_string(),
+            description: (*desc).to_string(),
+            input_hint: None,
+        })
+        .collect()
+}
+
+/// Merge dynamically advertised ACP slash commands into `commands`, skipping
+/// any command name or alias already registered (so native Claudette commands
+/// like `/compact` and `/plan` keep their local handlers without duplicates).
+pub fn merge_acp_slash_commands(
+    commands: &mut Vec<SlashCommand>,
+    acp_commands: &[crate::agent::AcpSlashCommand],
+    source_label: &str,
+) {
+    let mut existing: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for cmd in commands.iter() {
+        existing.insert(cmd.name.to_ascii_lowercase());
+        for alias in &cmd.aliases {
+            existing.insert(alias.to_ascii_lowercase());
+        }
+    }
+    for acp in acp_commands {
+        let name = acp.name.trim().trim_start_matches('/');
+        if name.is_empty() || !existing.insert(name.to_ascii_lowercase()) {
+            continue;
+        }
+        commands.push(SlashCommand {
+            name: name.to_string(),
+            description: acp.description.clone(),
+            source: source_label.to_string(),
+            aliases: Vec::new(),
+            argument_hint: acp.input_hint.clone(),
+            kind: None,
+        });
+    }
+}
+
 /// Build the registry of native slash commands.
 ///
 /// Each entry is fully described here (canonical name, aliases, argument hint, kind).
@@ -1271,5 +1343,36 @@ mod tests {
         assert_eq!(commands[0].name, "deploy");
         assert_eq!(commands[0].description, "Deploy the app to production.");
         assert_eq!(commands[0].source, "project");
+    }
+
+    #[test]
+    fn test_merge_acp_slash_commands_deduplicates_and_strips_leading_slash() {
+        let mut commands = vec![SlashCommand::file_based(
+            "plan".into(),
+            "Local plan command".into(),
+            "builtin",
+        )];
+        merge_acp_slash_commands(
+            &mut commands,
+            &[
+                crate::agent::AcpSlashCommand {
+                    name: "/plan".into(),
+                    description: "Duplicate should be skipped".into(),
+                    input_hint: None,
+                },
+                crate::agent::AcpSlashCommand {
+                    name: "/goal".into(),
+                    description: "Run until goal is met".into(),
+                    input_hint: Some("<goal>".into()),
+                },
+            ],
+            "antigravity",
+        );
+
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0].description, "Local plan command");
+        assert_eq!(commands[1].name, "goal");
+        assert_eq!(commands[1].source, "antigravity");
+        assert_eq!(commands[1].argument_hint.as_deref(), Some("<goal>"));
     }
 }

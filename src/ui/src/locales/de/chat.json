@@ -57,6 +57,7 @@
   "missing_worktree_recreate_failed": "Worktree konnte nicht neu erstellt werden: {{error}}",
   "missing_worktree_archive_failed": "Workspace konnte nicht archiviert werden: {{error}}",
   "agent_question_next": "Weiter",
+  "agent_question_skip": "Überspringen",
   "change_model": "Modell wechseln",
   "change_model_extra_usage": "Modell wechseln (zusätzliche Nutzung: 1M Context wird zu API-Preisen abgerechnet)",
   "fast_mode_enable": "Fast-Modus aktivieren (schnellerer Output, gleiches Modell)",

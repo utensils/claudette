@@ -19,6 +19,7 @@ interface QueuedMessagesPopoverProps {
   queuedMessages: QueuedMessage[];
   isRemote: boolean;
   isRunning: boolean;
+  supportsMidTurnSteer?: boolean;
   isSteeringQueued: boolean;
   steerQueuedTooltip: string;
   onEditingChange: (isEditing: boolean) => void;
@@ -32,6 +33,7 @@ export function QueuedMessagesPopover({
   queuedMessages,
   isRemote,
   isRunning,
+  supportsMidTurnSteer = true,
   isSteeringQueued,
   steerQueuedTooltip,
   onEditingChange,
@@ -194,7 +196,7 @@ export function QueuedMessagesPopover({
                   >
                     <Icon name="edit" size={14} />
                   </button>
-                  {!isRemote && (
+                  {!isRemote && (!isRunning || supportsMidTurnSteer) && (
                     <button
                       className={styles.queuedSteer}
                       onClick={() => onSteerMessage(message.id)}

@@ -58,6 +58,8 @@ export function AgentQuestionCard({
     };
 
     const hasSelections = currentSelections.size > 0;
+    const isOptional = q.optional === true;
+    const canSendFreeform = isOptional || freeform.trim().length > 0;
 
     return (
       <div className={styles.card}>
@@ -102,7 +104,9 @@ export function AgentQuestionCard({
             {t("agent_question_submit_answer")}
           </button>
         )}
-        <div className={styles.divider}>{t("agent_question_or_type")}</div>
+        {q.options.length > 0 && (
+          <div className={styles.divider}>{t("agent_question_or_type")}</div>
+        )}
         <div className={styles.freeformRow}>
           <textarea
             className={styles.freeformInput}
@@ -112,7 +116,7 @@ export function AgentQuestionCard({
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 const text = freeform.trim();
-                if (text) respondSingle(text);
+                if (text || isOptional) respondSingle(text);
               }
             }}
             placeholder={t("agent_question_placeholder")}
@@ -122,11 +126,13 @@ export function AgentQuestionCard({
             className={styles.submitBtn}
             onClick={() => {
               const text = freeform.trim();
-              if (text) respondSingle(text);
+              if (text || isOptional) respondSingle(text);
             }}
-            disabled={!freeform.trim()}
+            disabled={!canSendFreeform}
           >
-            {t("agent_question_send")}
+            {isOptional && !freeform.trim()
+              ? t("agent_question_skip")
+              : t("agent_question_send")}
           </button>
         </div>
       </div>
@@ -140,6 +146,7 @@ export function AgentQuestionCard({
   const currentFreeform = freeformTexts[currentIndex] ?? "";
   const currentSelections = selections[currentIndex] ?? new Set<number>();
   const isMultiSelect = q.multiSelect ?? false;
+  const isOptional = q.optional === true;
 
   const getCurrentAnswer = (): string | null => {
     const text = currentFreeform.trim();
@@ -158,11 +165,14 @@ export function AgentQuestionCard({
     for (let i = 0; i < total; i++) {
       const qItem = question.questions[i];
       const answer = finalAnswers[i];
-      if (answer) {
+      if (answer !== undefined && (answer !== "" || qItem.optional)) {
         payload[qItem.question] = answer;
       }
     }
-    if (Object.keys(payload).length > 0) {
+    if (
+      Object.keys(payload).length > 0 ||
+      question.questions.every((item) => item.optional)
+    ) {
       onRespond(payload);
     }
   };
@@ -201,8 +211,8 @@ export function AgentQuestionCard({
 
   const handleNext = () => {
     const answer = getCurrentAnswer();
-    if (!answer) return;
-    const newAnswers = { ...answers, [currentIndex]: answer };
+    if (answer === null && !isOptional) return;
+    const newAnswers = { ...answers, [currentIndex]: answer ?? "" };
     setAnswers(newAnswers);
     if (isLast) {
       submitAll(newAnswers);
@@ -215,7 +225,7 @@ export function AgentQuestionCard({
     if (isFirst) return;
     // Save current answer before going back
     const answer = getCurrentAnswer();
-    if (answer) {
+    if (answer !== null) {
       setAnswers((prev) => ({ ...prev, [currentIndex]: answer }));
     }
     setCurrentIndex((i) => i - 1);
@@ -229,7 +239,13 @@ export function AgentQuestionCard({
     }
   };
 
-  const canAdvance = getCurrentAnswer() !== null;
+  const currentAnswer = getCurrentAnswer();
+  const canAdvance = isOptional || currentAnswer !== null;
+  const nextLabel = isLast
+    ? t("agent_question_submit")
+    : currentAnswer === null && isOptional
+      ? t("agent_question_skip")
+      : t("agent_question_next");
 
   return (
     <div className={styles.card}>
@@ -275,7 +291,9 @@ export function AgentQuestionCard({
         )}
       </div>
 
-      <div className={styles.divider}>{t("agent_question_or_type")}</div>
+      {q.options.length > 0 && (
+        <div className={styles.divider}>{t("agent_question_or_type")}</div>
+      )}
 
       <div className={styles.freeformRow}>
         <textarea
@@ -306,7 +324,7 @@ export function AgentQuestionCard({
           onClick={handleNext}
           disabled={!canAdvance}
         >
-          {isLast ? t("agent_question_submit") : t("agent_question_next")}
+          {nextLabel}
         </button>
       </div>
     </div>

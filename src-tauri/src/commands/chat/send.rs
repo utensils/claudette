@@ -11,8 +11,7 @@ use claudette::agent::{
     AgentSettings, AntigravityAcpOptions, AntigravityAcpSession, AntigravityPermissionLevel,
     ClaudeCodeHarness, CodexAppServerOptions, CodexAppServerSession, CodexPermissionLevel,
     ControlRequestInner, FileAttachment, InnerStreamEvent, PersistentSessionStart,
-    StartContentBlock, StreamEvent, is_codex_approval_tool_name,
-    normalize_antigravity_reasoning_effort, normalize_codex_reasoning_effort,
+    StartContentBlock, StreamEvent, is_codex_approval_tool_name, normalize_codex_reasoning_effort,
 };
 use claudette::agent_backend::AgentBackendRuntimeHarness;
 use claudette::base64_decode;
@@ -1465,40 +1464,32 @@ pub async fn send_chat_message(
     // MCP nudges (scheduling always; `send_to_user` and the interaction tools
     // when their toggles are on) → per-repo instructions. Resume turns reuse
     // the persistent CLI process and never re-pass the prompt.
-    let nudge = claudette::agent_mcp::compose_mcp_nudge(
+    let nudge = claudette::agent_mcp::compose_mcp_nudge_for_harness(
+        backend_runtime.harness,
         send_to_user_enabled,
         interaction_enabled,
         rich_blocks_enabled,
     );
-    // Claude CLI exposes the interactive tools via the Claudette MCP bridge, so
-    // the rule block steers to ours (`mcp__claudette__ask_user`, …) when the
-    // experimental feature is on, falling back to the native AskUserQuestion
-    // mandate when it's off (the pre-feature behavior).
-    let claude_mcp_rules = claudette::agent_mcp::claude_code_mcp_rules(interaction_enabled);
+    let harness_rules =
+        claudette::agent_mcp::harness_mcp_rules(backend_runtime.harness, interaction_enabled);
     let custom_instructions = claudette::global_prompt::compose_system_prompt(
         session.custom_instructions.as_deref(),
         Some(nudge.as_str()),
-        Some(claude_mcp_rules.as_str()),
+        harness_rules.as_deref(),
     );
     session.turn_count += 1;
     session.refresh_pending_attention();
 
     // backend_runtime / resolved_model were resolved up front (before
-    // persist). Reuse them here instead of re-resolving.
+    // persist). Reuse them here instead of re-resolving. ACP harnesses apply
+    // model/effort changes live via `session/set_config_option`, so only Codex
+    // folds reasoning effort into the respawn hash.
     if backend_runtime.harness == AgentBackendRuntimeHarness::CodexAppServer
         && let Some(codex_effort) = normalize_codex_reasoning_effort(effort.as_deref())
     {
         backend_runtime
             .hash
             .push_str(&format!("|codex-reasoning-effort:{codex_effort}"));
-    } else if matches!(
-        backend_runtime.harness,
-        AgentBackendRuntimeHarness::AntigravityAcp | AgentBackendRuntimeHarness::Acp
-    ) && let Some(agy_effort) = normalize_antigravity_reasoning_effort(effort.as_deref())
-    {
-        backend_runtime
-            .hash
-            .push_str(&format!("|acp-reasoning-effort:{agy_effort}"));
     }
 
     // Resolve user-toggled `claude --help` flags from the cached defs.
@@ -2156,6 +2147,25 @@ pub async fn send_chat_message(
         let local_user_message_uuid = uuid::Uuid::new_v4().to_string();
         session.active_pid = Some(reuse_pid);
         session.remember_local_user_message_uuid(local_user_message_uuid.clone());
+        if matches!(
+            ps.kind(),
+            claudette::agent::AgentHarnessKind::AntigravityAcp
+                | claudette::agent::AgentHarnessKind::Acp
+        ) {
+            let acp_perm = match codex_permission_level {
+                CodexPermissionLevel::Readonly => AcpPermissionLevel::Readonly,
+                CodexPermissionLevel::Standard => AcpPermissionLevel::Standard,
+                CodexPermissionLevel::Full => AcpPermissionLevel::Full,
+            };
+            let _ = ps
+                .update_acp_session_config(
+                    agent_settings.model.as_deref(),
+                    agent_settings.effort.as_deref(),
+                    acp_perm,
+                    agent_settings.plan_mode,
+                )
+                .await;
+        }
         let turn_result = if is_native_compact {
             ps.start_compact().await
         } else {

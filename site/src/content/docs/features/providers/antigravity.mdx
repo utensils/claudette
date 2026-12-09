@@ -44,13 +44,15 @@ When sign-in finishes, Claudette automatically tears down any stale `agy acp` su
 ## Runtime behavior
 
 1. Claudette spawns `agy acp` in the workspace worktree with `AGY_CLI_DISABLE_AUTO_UPDATE=true` so background CLI updaters never interrupt active turns.
-2. Sessions use `session/new` for fresh conversations and `session/resume` (falling back to `session/load`) when continuing a saved chat session, preserving Claudette's custom instructions across resumes.
-3. Reasoning depth maps Claudette's effort levels (`Low`, `Medium`, `High`, `Extra High`) to Antigravity's ACP `thought_level` / `thinking_level` config option (`max` normalizes to `xhigh`; empty/`auto` normalizes to `high`). Toggle **Show thinking** in the chat toolbar to display or hide streamed `agent_thought_chunk` reasoning blocks.
-4. **Plan mode** sets Antigravity's ACP `mode` config option to `plan` and omits `--dangerously-skip-permissions`.
-5. **MCP servers** configured in Claudette (including Claudette's built-in scheduling and interaction bridge) are translated into ACP `mcpServers` entries (both `stdio` and `http` transports).
-6. **Image attachments** are forwarded as ACP `image` content blocks when the server advertises image capability; text attachments are forwarded as text blocks.
-7. **Tool approvals and interactive prompts** (`session/request_permission` and `elicitation/create`) surface in Claudette's inline approval and question cards. Interactive user prompts are never auto-approved.
-8. **Permission levels** map to Antigravity ACP flags and mode:
+2. Sessions use `session/new` for fresh conversations, `session/resume` (falling back to `session/load`) when continuing a saved chat session, and `session/fork` when forking a workspace from the latest checkpoint, preserving Claudette's custom instructions across resumes.
+3. **Live configuration switching:** changing the selected Antigravity model or reasoning effort calls ACP `session/set_config_option` directly on the running session without restarting `agy acp` or dropping conversation context. Reasoning depth maps Claudette's effort levels (`Low`, `Medium`, `High`, `Extra High`) to Antigravity's ACP `thought_level` / `thinking_level` config option (`max` normalizes to `xhigh`; empty/`auto` normalizes to `high`). Toggle **Show thinking** in the chat toolbar to display or hide per-phase `agent_thought_chunk` reasoning blocks.
+4. **Rich tool rendering & task progress:** Antigravity's native tools (`update_steps`, `invoke_subagent`, `run_workflow`, `edit_file`, `write_file`, `read_file`, `search_web`, `run_command`, and `mcp_<server>_<tool>`) are normalized into Claudette's task tracker, subagent/workflow cards, edit summaries, file-read counts, and MCP server groups. Markdown artifacts written under `~/.gemini/antigravity-cli/brain/<conversation-id>/` open directly in Claudette's file viewer when clicked in chat.
+5. **Plan mode** sets Antigravity's ACP `mode` config option to `plan`, omits `--dangerously-skip-permissions`, syncs mode changes back to Claudette's plan toggle, and presents a plan approval card when the agent finishes planning.
+6. **Slash commands:** the `/` autocomplete menu merges live commands and skills advertised by `agy acp` (`available_commands_update`) alongside Claudette's built-in commands.
+7. **MCP servers** configured in Claudette (including Claudette's built-in scheduling and interaction bridge) are translated into ACP `mcpServers` entries (both `stdio` and `http` transports).
+8. **Image attachments** are forwarded as ACP `image` content blocks when the server advertises image capability; text attachments are forwarded as text blocks.
+9. **Tool approvals and interactive prompts** (`session/request_permission` and `elicitation/create`) surface in Claudette's inline approval and question cards, including option-specific approvals (**Approve** / **Always allow**), security warnings, optional/skippable free-text fields, and combined choice + "Other" follow-up prompts. Interactive user prompts are never auto-approved.
+10. **Permission levels** map to Antigravity ACP flags and mode:
 
 | Claudette permission | CLI flag | ACP mode |
 |---|---|---|

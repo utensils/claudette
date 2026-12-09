@@ -676,99 +676,14 @@ pub(crate) fn token_usage_from_prompt_result(
 }
 
 pub(crate) fn resolve_acp_tool_name(update: &Value, previous: Option<&str>) -> String {
-    match update.get("kind").and_then(Value::as_str) {
-        Some("execute") => return "Bash".to_string(),
-        Some("read") => return "Read".to_string(),
-        Some("edit") => return "Edit".to_string(),
-        Some("search") => return "Grep".to_string(),
-        Some("fetch") => return "WebFetch".to_string(),
-        _ => {}
-    }
-    update
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .or(previous)
-        .or_else(|| {
-            update
-                .get("title")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-        })
-        .or_else(|| update.get("kind").and_then(Value::as_str))
-        .unwrap_or("tool")
-        .to_string()
+    super::tools::resolve_acp_tool_name_with_mcp(update, previous, &[])
 }
 
 /// Normalize ACP `rawInput` command/path variants and `diff` content blocks
 /// into shapes Claudette's `ToolActivityRow` renders cleanly.
 pub fn normalize_acp_tool_input(update: &Value) -> Option<Value> {
-    if let Some(content) = update.get("content").and_then(Value::as_array) {
-        for block in content {
-            if block.get("type").and_then(Value::as_str) == Some("diff")
-                && let Some(path) = block.get("path").and_then(Value::as_str)
-            {
-                let old_text = block
-                    .get("oldText")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let new_text = block
-                    .get("newText")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                return Some(json!({
-                    "file_path": path,
-                    "old_string": old_text,
-                    "new_string": new_text,
-                }));
-            }
-        }
-    }
-
-    let raw_input = update.get("rawInput")?;
-    if let Some(obj) = raw_input.as_object() {
-        let command = first_string_field(
-            obj,
-            &["CommandLine", "command_line", "commandLine", "command"],
-        );
-        let cwd = first_string_field(
-            obj,
-            &[
-                "Cwd",
-                "WorkingDirectory",
-                "working_dir",
-                "workingDir",
-                "cwd",
-            ],
-        );
-        if let Some(command) = command {
-            let mut normalized = serde_json::Map::new();
-            normalized.insert("command".to_string(), Value::String(command));
-            if let Some(cwd) = cwd {
-                normalized.insert("cwd".to_string(), Value::String(cwd));
-            }
-            return Some(Value::Object(normalized));
-        }
-        let file_path = first_string_field(
-            obj,
-            &[
-                "file_path",
-                "filePath",
-                "TargetFile",
-                "target_file",
-                "path",
-                "Path",
-            ],
-        );
-        if let Some(path) = file_path {
-            let mut normalized = obj.clone();
-            normalized
-                .entry("file_path".to_string())
-                .or_insert_with(|| Value::String(path));
-            return Some(Value::Object(normalized));
-        }
-    }
-    Some(raw_input.clone())
+    let tool_name = resolve_acp_tool_name(update, None);
+    super::tools::normalize_acp_tool_input_for_tool(update, &tool_name)
 }
 
 pub(crate) fn extract_acp_exit_code(update: &Value) -> Option<i64> {
@@ -942,6 +857,12 @@ pub fn acp_server_request_to_control_event_with_label(
             }
 
             let security_warning = extract_agy_security_warning(&options);
+            if let Some(ref warning) = security_warning {
+                input.insert(
+                    "securityWarning".to_string(),
+                    Value::String(warning.clone()),
+                );
+            }
             let title = tool_call
                 .get("title")
                 .and_then(Value::as_str)
@@ -967,88 +888,7 @@ pub fn acp_server_request_to_control_event_with_label(
             })))
         }
         "elicitation/create" => {
-            if params.get("mode").and_then(Value::as_str) != Some("form") {
-                return Ok(None);
-            }
-            let message = params
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let suppress_message = is_generic_question_form_message(message);
-            let Some(properties) = params
-                .get("requestedSchema")
-                .and_then(|s| s.get("properties"))
-                .and_then(Value::as_object)
-            else {
-                return Err("ACP elicitation form missing requestedSchema.properties".to_string());
-            };
-
-            let mut questions = Vec::new();
-            let mut field_meta = Vec::new();
-            for (idx, (key, prop)) in properties.iter().enumerate() {
-                let prop_type = prop.get("type").and_then(Value::as_str).unwrap_or("string");
-                let title = prop.get("title").and_then(Value::as_str).unwrap_or(key);
-                let desc = prop.get("description").and_then(Value::as_str);
-                let q_text = if !suppress_message && idx == 0 && !message.is_empty() {
-                    format!("{message}\n\n{title}")
-                } else if let Some(d) = desc {
-                    format!("{title}\n{d}")
-                } else {
-                    title.to_string()
-                };
-                let mut options = Vec::new();
-                if prop_type == "boolean" {
-                    options.push(json!({ "label": "Yes", "description": "true" }));
-                    options.push(json!({ "label": "No", "description": "false" }));
-                } else if let Some(one_of) = prop.get("oneOf").and_then(Value::as_array) {
-                    for choice in one_of {
-                        if let Some(val) = choice.get("const").and_then(Value::as_str) {
-                            let label = choice.get("title").and_then(Value::as_str).unwrap_or(val);
-                            let cdesc = choice
-                                .get("description")
-                                .and_then(Value::as_str)
-                                .unwrap_or("");
-                            options.push(
-                                json!({ "label": label, "description": cdesc, "value": val }),
-                            );
-                        }
-                    }
-                } else if let Some(enums) = prop.get("enum").and_then(Value::as_array) {
-                    for val in enums.iter().filter_map(Value::as_str) {
-                        options.push(json!({ "label": val, "description": "" }));
-                    }
-                }
-                questions.push(json!({
-                    "id": key,
-                    "header": title,
-                    "question": q_text,
-                    "multiSelect": prop_type == "array",
-                    "options": options,
-                }));
-                field_meta.push(json!({
-                    "key": key,
-                    "question": q_text,
-                    "type": prop_type,
-                    "options": options,
-                }));
-            }
-            if questions.is_empty() {
-                return Ok(None);
-            }
-            let tool_use_id = format!("acp-elicit-{request_id}");
-            let input = json!({
-                "acpMethod": "elicitation/create",
-                "acpFieldMeta": field_meta,
-                "questions": questions,
-            });
-            Ok(Some(AgentEvent::Stream(StreamEvent::ControlRequest {
-                request_id,
-                request: ControlRequestInner::CanUseTool {
-                    tool_name: "AskUserQuestion".to_string(),
-                    tool_use_id,
-                    input,
-                },
-            })))
+            super::elicitation::elicitation_request_to_control_event(request_id, params)
         }
         _ => Ok(None),
     }
@@ -1058,17 +898,6 @@ pub fn acp_server_request_to_control_event(
     request: &AcpRpcRequest,
 ) -> Result<Option<AgentEvent>, String> {
     acp_server_request_to_control_event_with_label(request, "Antigravity")
-}
-
-fn is_generic_question_form_message(message: &str) -> bool {
-    let trimmed = message.trim();
-    if trimmed == "The agent has a question." {
-        return true;
-    }
-    trimmed
-        .strip_prefix("The agent has ")
-        .and_then(|rest| rest.strip_suffix(" questions."))
-        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn extract_agy_security_warning(options: &[Value]) -> Option<String> {
@@ -1112,11 +941,36 @@ pub fn build_acp_approval_response_payload(
     original_input: &Value,
     approved: bool,
 ) -> Result<Value, String> {
+    build_acp_approval_response_payload_with_option(original_input, approved, None)
+}
+
+/// Build the `send_control_response` payload for an ACP approval, optionally
+/// selecting an explicit ACP `optionId` (e.g. `allow_always` vs `allow_once`).
+pub fn build_acp_approval_response_payload_with_option(
+    original_input: &Value,
+    approved: bool,
+    explicit_option_id: Option<&str>,
+) -> Result<Value, String> {
     let options = original_input
         .get("acpOptions")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if let Some(requested_id) = explicit_option_id.map(str::trim).filter(|s| !s.is_empty())
+        && options
+            .iter()
+            .any(|opt| opt.get("optionId").and_then(Value::as_str) == Some(requested_id))
+    {
+        return Ok(json!({
+            "acpMethod": "session/request_permission",
+            "response": {
+                "outcome": {
+                    "outcome": "selected",
+                    "optionId": requested_id,
+                },
+            },
+        }));
+    }
     let preferred_kinds: &[&str] = if approved {
         &["allow_once", "allow_always"]
     } else {
@@ -1190,63 +1044,10 @@ pub fn build_acp_user_input_response_payload(
                 "response": { "outcome": outcome },
             }))
         }
-        "elicitation/create" => {
-            let mut content = serde_json::Map::new();
-            if let Some(fields) = original_input.get("acpFieldMeta").and_then(Value::as_array) {
-                for field in fields {
-                    let Some(key) = field.get("key").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    let Some(q_text) = field.get("question").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    let Some(answer) = answers.get(q_text).or_else(|| answers.get(key)) else {
-                        continue;
-                    };
-                    let prop_type = field
-                        .get("type")
-                        .and_then(Value::as_str)
-                        .unwrap_or("string");
-                    let value = match prop_type {
-                        "boolean" => {
-                            let lower = answer.trim().to_ascii_lowercase();
-                            Value::Bool(matches!(lower.as_str(), "yes" | "true" | "1"))
-                        }
-                        "array" => Value::Array(
-                            answer
-                                .split(',')
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .map(|s| Value::String(s.to_string()))
-                                .collect(),
-                        ),
-                        _ => {
-                            let mapped = field
-                                .get("options")
-                                .and_then(Value::as_array)
-                                .and_then(|opts| {
-                                    opts.iter().find_map(|opt| {
-                                        (opt.get("label").and_then(Value::as_str)
-                                            == Some(answer.as_str()))
-                                        .then(|| opt.get("value").and_then(Value::as_str))
-                                        .flatten()
-                                    })
-                                })
-                                .unwrap_or(answer.as_str());
-                            Value::String(mapped.to_string())
-                        }
-                    };
-                    content.insert(key.to_string(), value);
-                }
-            }
-            Ok(json!({
-                "acpMethod": method,
-                "response": {
-                    "action": "accept",
-                    "content": Value::Object(content),
-                },
-            }))
-        }
+        "elicitation/create" => Ok(super::elicitation::build_elicitation_response_payload(
+            original_input,
+            answers,
+        )),
         _ => Err(format!("Unsupported ACP user-input method `{method}`")),
     }
 }

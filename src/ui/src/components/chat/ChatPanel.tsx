@@ -88,6 +88,7 @@ export function ChatPanel() {
     showThinkingBlocks,
     slashCommandsByWorkspace,
     steerQueuedTooltip,
+    supportsMidTurnSteer,
     toolDisplayMode,
     updateQueuedMessage,
     workspaceEnvironmentError,
@@ -304,12 +305,10 @@ export function ChatPanel() {
   ) => {
     const trimmed = content.trim();
     if ((!trimmed && !attachments?.length) || !activeSessionId) return;
-    if (ws?.remote_connection_id) {
-      // Mid-turn steering isn't supported over the remote transport yet,
-      // but the typed message must NOT be lost — fall back to the normal
-      // send path so it lands in the queue (which IS supported remotely).
-      // ChatInputArea also catches this earlier; this is defense in depth
-      // for any future caller that bypasses the composer (Copilot review).
+    if (ws?.remote_connection_id || !supportsMidTurnSteer) {
+      // Mid-turn steering isn't supported over the remote transport or ACP
+      // harnesses yet, so fall back to the normal send path and queue the
+      // message cleanly instead of dropping it or surfacing a steer error.
       await handleSend(content, mentionedFiles, attachments);
       return;
     }
@@ -349,6 +348,10 @@ export function ChatPanel() {
       const filesSet = mentionedFiles?.length ? new Set(mentionedFiles) : undefined;
       removeQueuedMessage(sessionId, queuedMessage.id);
       await handleSend(content, filesSet, attachments);
+      return;
+    }
+
+    if (!supportsMidTurnSteer) {
       return;
     }
 
@@ -605,6 +608,7 @@ export function ChatPanel() {
           showChatAuthLoginPanel={showChatAuthLoginPanel}
           showThinkingBlocks={showThinkingBlocks}
           steerQueuedTooltip={steerQueuedTooltip}
+          supportsMidTurnSteer={supportsMidTurnSteer}
           toolDisplayMode={toolDisplayMode}
           updateQueuedMessage={updateQueuedMessage}
           workspaceEnvironmentError={workspaceEnvironmentError}

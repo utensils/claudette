@@ -30,6 +30,7 @@ pub use acp::{
 pub use antigravity_acp::{
     AntigravityAcpOptions, AntigravityAcpSession, AntigravityPermissionLevel,
     apply_antigravity_acp_env, build_antigravity_approval_response_payload,
+    build_antigravity_approval_response_payload_with_option,
     build_antigravity_user_input_response_payload, is_antigravity_acp_control_input,
     normalize_antigravity_reasoning_effort, parse_agy_model_listing,
 };
