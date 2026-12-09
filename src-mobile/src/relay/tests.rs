@@ -153,16 +153,54 @@ async fn an_enrolled_phone_builds_its_dependencies_on_demand() {
 }
 
 #[tokio::test]
-async fn sign_out_turns_the_relay_off() {
+async fn turning_off_keeps_the_enrolment_for_turning_back_on() {
     let dir = tempfile::tempdir().unwrap();
     let path = db(dir.path());
     save_settings(&path, &RelayOrigin::parse(ORIGIN).unwrap()).unwrap();
     pin(&path, true);
     let (relay, called) = state();
 
-    relay.sign_out(&path).await.unwrap();
-    assert!(!relay.status(&path).unwrap().enrolled);
+    relay.turn_off(&path).await.unwrap();
+    let s = relay.status(&path).unwrap();
+    assert!(!s.enrolled && s.turned_off);
+    assert_eq!(s.relay_url.as_deref(), Some(ORIGIN));
+    // Off means off: nothing starts.
+    assert!(relay.devices(&path).await.unwrap().is_empty());
+
+    relay.turn_on(&path).unwrap();
+    let s = relay.status(&path).unwrap();
+    assert!(s.enrolled && !s.turned_off);
     assert!(!called.load(Ordering::SeqCst));
+}
+
+#[test]
+fn turning_on_needs_an_enrolment() {
+    let dir = tempfile::tempdir().unwrap();
+    let (relay, _) = state();
+    assert!(relay.turn_on(&dir.path().join(RELAY_DB_FILE)).is_err());
+    let path = db(dir.path());
+    save_settings(&path, &RelayOrigin::parse(ORIGIN).unwrap()).unwrap();
+    assert!(relay.turn_on(&path).is_err(), "settings without a pin");
+}
+
+#[test]
+fn status_on_a_fresh_install_creates_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(RELAY_DB_FILE);
+    let (relay, _) = state();
+    let s = relay.status(&path).unwrap();
+    assert!(s.supported && !s.enrolled && !s.turned_off);
+    assert!(!path.exists());
+}
+
+#[test]
+fn the_install_id_is_kept_and_names_the_keychain_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(dir.path());
+    let id = install_id(&path).unwrap();
+    assert_eq!(install_id(&path).unwrap(), id);
+    let other = tempfile::tempdir().unwrap();
+    assert_ne!(install_id(&db(other.path())).unwrap(), id, "a reinstall");
 }
 
 #[tokio::test]

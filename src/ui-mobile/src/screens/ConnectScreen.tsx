@@ -135,7 +135,9 @@ export function ConnectScreen({ onConnected, onOpenRelay }: Props) {
             >
               {relay.enrolled
                 ? "Your machines over the relay"
-                : "Add this phone to your relay account"}
+                : relay.turned_off
+                  ? "Relay (turned off)"
+                  : "Add this phone to your relay account"}
             </button>
           ) : (
             <p className="hint">{relay.unsupported_reason}</p>
@@ -185,8 +187,9 @@ export function ConnectScreen({ onConnected, onOpenRelay }: Props) {
       <footer className="footnote">
         Pairing is encrypted with TLS + fingerprint pinning. The pairing
         token is one-time; the long-lived session token is stored in this
-        app's sandboxed data directory. Relay sessions are end-to-end
-        encrypted; this phone's relay key stays in the iOS Keychain.
+        app's sandboxed data directory.
+        {relay?.supported &&
+          " Relay sessions are end-to-end encrypted; this phone's relay key stays in the iOS Keychain."}
       </footer>
     </div>
   );

@@ -7,9 +7,10 @@ import {
   relayDevices,
   relayPollEnrol,
   relayPollSignIn,
-  relaySignOut,
   relayStartSignIn,
   relayStatus,
+  relayTurnOff,
+  relayTurnOn,
 } from "../services/rpc";
 import { scanQr } from "../services/scanner";
 import type {
@@ -30,12 +31,19 @@ interface Props {
 type Phase =
   | { kind: "loading" }
   | { kind: "choose" }
+  | { kind: "off" }
   | { kind: "signing-in"; started: SignInStarted }
   | { kind: "waiting"; started: EnrolStarted }
   | { kind: "confirm"; accountFingerprint: string }
   | { kind: "devices" };
 
 const ENROL_POLL_MS = 2000;
+
+// A poll error that ends the flow (the Rust side or the relay has dropped
+// it). Anything else, such as a network blip, is retried.
+function isFatal(e: unknown): boolean {
+  return /expired|No enrolment|No sign-in|not started/i.test(String(e));
+}
 
 // Relay sign-in, enrolment and the account's machines (#1122). Every
 // relay operation runs in Rust core; this screen only steps through it.
@@ -80,6 +88,8 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
         setStatus(s);
         if (!s.supported) {
           setPhase({ kind: "choose" });
+        } else if (s.turned_off) {
+          setPhase({ kind: "off" });
         } else if (s.enrolled) {
           setPhase({ kind: "devices" });
           void loadDevices();
@@ -97,54 +107,109 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       });
   }, [initialLink, begin, loadDevices]);
 
-  // Poll the enrolment while it waits for the other device.
+  // Poll the enrolment while it waits for the other device: one request
+  // at a time, results ignored once the phase has moved on, and transient
+  // errors retried until the enrolment expires.
   useEffect(() => {
     if (phase.kind !== "waiting") return;
+    let cancelled = false;
+    let inFlight = false;
+    const deadline = Date.now() + phase.started.expires_in * 1000;
     const timer = window.setInterval(() => {
-      void relayPollEnrol()
+      if (inFlight || cancelled) return;
+      if (Date.now() > deadline) {
+        setError("The request expired before it was approved. Start again.");
+        void relayCancel();
+        setPhase({ kind: "choose" });
+        return;
+      }
+      inFlight = true;
+      relayPollEnrol()
         .then((p) => {
-          if (p.state === "denied") {
+          if (cancelled) return;
+          if (p.state === "pending") {
+            setError(null);
+          } else if (p.state === "denied") {
             setError("The other device declined this phone.");
             setPhase({ kind: "choose" });
           } else if (p.state === "confirm_account") {
+            setError(null);
             setPhase({
               kind: "confirm",
               accountFingerprint: p.account_fingerprint,
             });
-          } else if (p.state === "enrolled") {
+          } else {
+            setError(null);
             setPhase({ kind: "devices" });
             void relayStatus().then(setStatus);
             void loadDevices();
           }
         })
         .catch((e) => {
-          setError(String(e));
-          setPhase({ kind: "choose" });
+          if (cancelled) return;
+          if (isFatal(e)) {
+            setError(String(e));
+            setPhase({ kind: "choose" });
+          } else {
+            setError(`${String(e)} Retrying…`);
+          }
+        })
+        .finally(() => {
+          inFlight = false;
         });
     }, ENROL_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [phase.kind, loadDevices]);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [phase, loadDevices]);
 
-  // Poll single sign-on at the interval the relay asked for.
+  // Poll single sign-on at the interval the relay asked for, the same way.
   useEffect(() => {
     if (phase.kind !== "signing-in") return;
+    let cancelled = false;
+    let inFlight = false;
+    const deadline = Date.now() + phase.started.expires_in * 1000;
     const every = Math.max(phase.started.interval, 2) * 1000;
     const timer = window.setInterval(() => {
-      void relayPollSignIn()
+      if (inFlight || cancelled) return;
+      if (Date.now() > deadline) {
+        setError("Sign-in expired. Start again.");
+        void relayCancel();
+        setPhase({ kind: "choose" });
+        return;
+      }
+      inFlight = true;
+      relayPollSignIn()
         .then((p) => {
-          if (p.state === "denied") {
+          if (cancelled) return;
+          if (p.state === "pending") {
+            setError(null);
+          } else if (p.state === "denied") {
             setError("Sign-in was declined.");
             setPhase({ kind: "choose" });
-          } else if (p.state === "enrolling") {
+          } else {
+            setError(null);
             setPhase({ kind: "waiting", started: p });
           }
         })
         .catch((e) => {
-          setError(String(e));
-          setPhase({ kind: "choose" });
+          if (cancelled) return;
+          if (isFatal(e)) {
+            setError(String(e));
+            setPhase({ kind: "choose" });
+          } else {
+            setError(`${String(e)} Retrying…`);
+          }
+        })
+        .finally(() => {
+          inFlight = false;
         });
     }, every);
-    return () => window.clearInterval(timer);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [phase]);
 
   const handleScan = async () => {
@@ -207,15 +272,36 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
     }
   };
 
-  const handleSignOut = async () => {
+  const handleTurnOff = async () => {
     setError(null);
     try {
-      await relaySignOut();
+      await relayTurnOff();
       setDevices([]);
       setStatus(await relayStatus());
-      setPhase({ kind: "choose" });
+      setPhase({ kind: "off" });
     } catch (e) {
       setError(String(e));
+    }
+  };
+
+  const handleTurnOn = async () => {
+    setError(null);
+    try {
+      await relayTurnOn();
+      setStatus(await relayStatus());
+      setPhase({ kind: "devices" });
+      void loadDevices();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const copyLink = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setError(null);
+    } catch {
+      setError("Could not copy. Select the link and copy it instead.");
     }
   };
 
@@ -293,6 +379,20 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
           </>
         )}
 
+        {phase.kind === "off" && (
+          <section className="connect-section">
+            <h2 className="section-title">The relay is turned off</h2>
+            <p className="hint">
+              This phone is still in your relay account. Turn the relay back on
+              to reach your machines. To remove the phone from the account,
+              revoke it from your desktop.
+            </p>
+            <button className="primary" onClick={() => void handleTurnOn()}>
+              Turn the relay on
+            </button>
+          </section>
+        )}
+
         {phase.kind === "signing-in" && (
           <section className="connect-section">
             <h2 className="section-title">Finish signing in</h2>
@@ -308,6 +408,12 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
             >
               {phase.started.browser_url}
             </a>
+            <button
+              className="secondary"
+              onClick={() => void copyLink(phase.started.browser_url)}
+            >
+              Copy link
+            </button>
             <p className="status">Waiting for sign-in…</p>
             <button className="secondary" onClick={() => void handleCancel()}>
               Cancel
@@ -395,8 +501,8 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
             >
               {busy ? "Working…" : "Refresh"}
             </button>
-            <button className="secondary" onClick={() => void handleSignOut()}>
-              Sign out of the relay
+            <button className="secondary" onClick={() => void handleTurnOff()}>
+              Turn off the relay on this phone
             </button>
           </section>
         )}

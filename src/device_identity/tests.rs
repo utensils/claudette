@@ -390,3 +390,15 @@ fn prefix_matches_the_protocol_layouts() {
         b"claudette-relay\0fingerprint\0v1\0".to_vec()
     );
 }
+
+#[test]
+fn install_accounts_are_per_install_and_never_a_path_hash() {
+    let a = uuid::Uuid::new_v4();
+    let b = uuid::Uuid::new_v4();
+    let name = install_account(&a);
+    assert!(name.starts_with(&format!("{KEYCHAIN_ACCOUNT_PREFIX}:install-")));
+    assert_eq!(name, install_account(&a), "stable for one install");
+    assert_ne!(name, install_account(&b), "a reinstall gets its own key");
+    let dir = tempfile::tempdir().unwrap();
+    assert_ne!(name, keychain_account(dir.path()).unwrap());
+}

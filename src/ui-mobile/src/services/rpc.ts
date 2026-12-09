@@ -93,8 +93,13 @@ export function relayConnect(deviceId: string): Promise<ActiveConnection> {
   return invoke<ActiveConnection>("relay_connect", { deviceId });
 }
 
-export function relaySignOut(): Promise<void> {
-  return invoke<void>("relay_sign_out");
+// Turning off keeps the enrolment; turning on resumes it.
+export function relayTurnOff(): Promise<void> {
+  return invoke<void>("relay_turn_off");
+}
+
+export function relayTurnOn(): Promise<void> {
+  return invoke<void>("relay_turn_on");
 }
 
 // Close a live connection without forgetting it.

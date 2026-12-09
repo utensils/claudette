@@ -56,7 +56,7 @@ You add the phone from a device that is already in the account, usually your des
 
 Without a camera, open **Add this phone to your relay account**, enter the relay address and the code from **Add a device**, and tap **Use code**. After the desktop approves, the phone shows the account fingerprint: tap **They match** only if the desktop shows the same one. **They don't match** stops the enrolment and the phone trusts nothing.
 
-If your relay offers single sign-on, enter its address and tap **Sign in with single sign-on**. Open the link the phone shows in your browser, check that the page shows the same code, and sign in. The phone then asks your other devices to approve it, as above. An account with no devices yet must be set up on a desktop first: a phone cannot be the first device of an account.
+If your relay offers single sign-on, enter its address and tap **Sign in with single sign-on**. Open the link the phone shows in your browser (or tap **Copy link** and paste it there), check that the page shows the same code, and sign in. The phone then asks your other devices to approve it, as above. An account with no devices yet must be set up on a desktop first: a phone cannot be the first device of an account.
 
 ### Open a machine
 
@@ -64,9 +64,11 @@ If your relay offers single sign-on, enter its address and tap **Sign in with si
 
 The session is end-to-end encrypted between the phone and that machine with their device keys; the relay forwards bytes it cannot read. The machine treats the phone as one of your own devices.
 
-### Sign out
+### Turn the relay off
 
-**Sign out of the relay** on the machines list revokes the phone's relay tokens and turns the relay off on the phone. To remove the phone from the account for good, revoke it from another device in the account.
+**Turn off the relay on this phone** on the machines list ends any relayed session and stops the phone from contacting the relay. The phone stays in your account: **Turn the relay on** resumes without adding it again. To remove the phone from the account, revoke it from another device in the account.
+
+If you delete and reinstall the app, add the phone again: the new install gets a new device key, and the old one stays listed in your account until you revoke it.
 
 ## Security model
 

@@ -91,19 +91,24 @@ impl RelaySettings {
         let Some(settings) = Self::from_db(&db)? else {
             return Ok(None);
         };
-        let origin = settings.origin.as_str();
+        Ok(settings.has_own_pin(&db)?.then_some(settings))
+    }
+
+    /// Whether `db` holds an own account pin for this relay, i.e. this
+    /// device is enrolled with it. Database only.
+    pub fn has_own_pin(&self, db: &Database) -> Result<bool, RelayError> {
+        let origin = self.origin.as_str();
         // Own account first (see `relay_pin_accounts`).
         let accounts = db
             .relay_pin_accounts(origin)
             .map_err(|e| RelayError::Db(e.to_string()))?;
         let Some(first) = accounts.first() else {
-            return Ok(None);
+            return Ok(false);
         };
-        let own = db
+        Ok(db
             .relay_pin_load(origin, first)
             .map_err(|e| RelayError::Db(e.to_string()))?
-            .is_some_and(|row| row.is_own);
-        Ok(own.then_some(settings))
+            .is_some_and(|row| row.is_own))
     }
 }
 

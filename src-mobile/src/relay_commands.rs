@@ -176,9 +176,10 @@ pub async fn disconnect(
     Ok(())
 }
 
-/// Stop using the relay on this phone (tokens revoked, relay off).
+/// Turn the relay off on this phone; live relayed sessions end. The
+/// enrolment stays ([`RelayState::turn_off`]).
 #[tauri::command]
-pub async fn relay_sign_out(
+pub async fn relay_turn_off(
     app: tauri::AppHandle,
     relay: tauri::State<'_, RelayState>,
     manager: tauri::State<'_, ConnectionManager>,
@@ -190,5 +191,14 @@ pub async fn relay_sign_out(
             let _ = c.transport.close().await;
         }
     }
-    relay.sign_out(&db_path(&app)?).await
+    relay.turn_off(&db_path(&app)?).await
+}
+
+/// Turn the relay back on for an enrolled phone.
+#[tauri::command]
+pub fn relay_turn_on(
+    app: tauri::AppHandle,
+    relay: tauri::State<'_, RelayState>,
+) -> Result<(), String> {
+    relay.turn_on(&db_path(&app)?)
 }

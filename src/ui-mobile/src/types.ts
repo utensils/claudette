@@ -24,7 +24,10 @@ export interface RelayStatus {
   supported: boolean;
   unsupported_reason: string | null;
   relay_url: string | null;
+  // Enrolled and turned on.
   enrolled: boolean;
+  // Enrolled but turned off on this phone.
+  turned_off: boolean;
 }
 
 export interface EnrolStarted {

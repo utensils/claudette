@@ -27,9 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use claudette::db::Database;
-use claudette::device_identity::{
-    IdentityError, KEYCHAIN_SERVICE, KeychainStore, SecretStore, sandboxed_app_account,
-};
+use claudette::device_identity::{IdentityError, SecretStore, install_account};
 use claudette::relay::api::{OidcLogin, OidcPoll};
 use claudette::relay::channels::ChannelsConfig;
 use claudette::relay::device_log::DeviceKind;
@@ -46,6 +44,10 @@ use tokio::sync::Mutex;
 
 /// The relay database in the app's data directory.
 pub const RELAY_DB_FILE: &str = "relay.sqlite";
+
+/// `app_settings` key in the relay database: this install's id, which
+/// names its keychain item ([`install_account`]).
+pub const SETTING_INSTALL_ID: &str = "relay_install_id";
 
 /// How long a connect waits for the control socket to be joined.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -88,7 +90,9 @@ pub fn platform_store() -> Result<Arc<dyn SecretStore>, IdentityError> {
     // the OS keychain core already supports.
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
-        Ok(Arc::new(KeychainStore::native(KEYCHAIN_SERVICE)?))
+        Ok(Arc::new(claudette::device_identity::KeychainStore::native(
+            claudette::device_identity::KEYCHAIN_SERVICE,
+        )?))
     }
 }
 
@@ -97,24 +101,45 @@ pub fn platform_store() -> Result<Arc<dyn SecretStore>, IdentityError> {
 /// Protected Data store needs a provisioning profile.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-fn ios_keychain_store() -> Result<KeychainStore, IdentityError> {
+fn ios_keychain_store() -> Result<claudette::device_identity::KeychainStore, IdentityError> {
     let store = apple_native_keyring_store::protected::Store::new()
         .map_err(|e| IdentityError::KeychainUnavailable(e.to_string()))?;
-    Ok(KeychainStore::with_credential_store(
-        store as Arc<keyring_core::CredentialStore>,
-        KEYCHAIN_SERVICE,
-        IOS_KEYCHAIN_MODIFIERS,
-    ))
+    Ok(
+        claudette::device_identity::KeychainStore::with_credential_store(
+            store as Arc<keyring_core::CredentialStore>,
+            claudette::device_identity::KEYCHAIN_SERVICE,
+            IOS_KEYCHAIN_MODIFIERS,
+        ),
+    )
 }
 
-/// The relay dependencies on the phone: the platform store, a fixed
-/// keychain account (see [`sandboxed_app_account`]) and the app's relay
+/// This install's id from the relay database, created on first use.
+pub fn install_id(db_path: &Path) -> Result<uuid::Uuid, RelayError> {
+    let db = Database::open(db_path).map_err(|e| RelayError::Db(e.to_string()))?;
+    let stored = db
+        .get_app_setting(SETTING_INSTALL_ID)
+        .map_err(|e| RelayError::Db(e.to_string()))?;
+    if let Some(id) = stored
+        .as_deref()
+        .and_then(|s| uuid::Uuid::parse_str(s).ok())
+    {
+        return Ok(id);
+    }
+    let id = uuid::Uuid::new_v4();
+    db.set_app_setting(SETTING_INSTALL_ID, &id.to_string())
+        .map_err(|e| RelayError::Db(e.to_string()))?;
+    Ok(id)
+}
+
+/// The relay dependencies on the phone: the platform store, this
+/// install's keychain account ([`install_account`]) and the app's relay
 /// database.
 pub fn native_deps(db_path: PathBuf) -> Result<RelayDeps, RelayError> {
+    let identity_account = install_account(&install_id(&db_path)?);
     Ok(RelayDeps {
         http: Arc::new(ReqwestBackend::new().map_err(RelayError::Network)?),
         store: platform_store()?,
-        identity_account: sandboxed_app_account(),
+        identity_account,
         db_path,
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         channels: ChannelsConfig::default(),
@@ -204,7 +229,11 @@ pub struct RelayStatus {
     pub unsupported_reason: Option<String>,
     /// The relay this phone is enrolled with.
     pub relay_url: Option<String>,
+    /// Enrolled and turned on.
     pub enrolled: bool,
+    /// Enrolled but turned off on this phone ([`RelayState::turn_off`]);
+    /// [`RelayState::turn_on`] resumes without enrolling again.
+    pub turned_off: bool,
 }
 
 /// An enrolment waiting for approval on another device.
@@ -294,21 +323,30 @@ impl RelayState {
 
     /// Database only: no keychain, no network.
     pub fn status(&self, db_path: &Path) -> Result<RelayStatus, String> {
-        if let Some(reason) = unsupported_reason() {
-            return Ok(RelayStatus {
-                supported: false,
-                unsupported_reason: Some(reason.to_string()),
-                relay_url: None,
-                enrolled: false,
-            });
-        }
-        let enrolled = RelaySettings::enabled_and_enrolled(db_path).map_err(err)?;
-        Ok(RelayStatus {
+        let mut status = RelayStatus {
             supported: true,
             unsupported_reason: None,
-            relay_url: enrolled.as_ref().map(|s| s.origin.as_str().to_string()),
-            enrolled: enrolled.is_some(),
-        })
+            relay_url: None,
+            enrolled: false,
+            turned_off: false,
+        };
+        if let Some(reason) = unsupported_reason() {
+            status.supported = false;
+            status.unsupported_reason = Some(reason.to_string());
+            return Ok(status);
+        }
+        // Never create the database just to say "not enrolled": this runs
+        // on the first screen of every launch.
+        if !db_path.exists() {
+            return Ok(status);
+        }
+        let Some((settings, enabled)) = enrolled_relay(db_path).map_err(err)? else {
+            return Ok(status);
+        };
+        status.relay_url = Some(settings.origin.as_str().to_string());
+        status.enrolled = enabled;
+        status.turned_off = !enabled;
+        Ok(status)
     }
 
     fn ensure_supported() -> Result<(), String> {
@@ -537,9 +575,12 @@ impl RelayState {
         let Some(client) = self.enrolled_client(db_path).await? else {
             return Ok(Vec::new());
         };
-        // A fresh socket fills presence after the joins; wait briefly so
-        // the first list is not empty for no reason.
-        let _ = client.wait_ready(Duration::from_secs(5)).await;
+        // Presence is filled after the joins; before that the list would be
+        // empty, which reads as "no machines". Say the relay is unreachable
+        // instead.
+        client.wait_ready(READY_TIMEOUT).await.map_err(|e| {
+            format!("Could not reach the relay ({e}). Check your connection and try again.")
+        })?;
         Ok(hosts(client.presence().borrow().clone()))
     }
 
@@ -574,18 +615,50 @@ impl RelayState {
         Ok((transport, device))
     }
 
-    /// Stop using the relay on this phone: the tokens are revoked and the
-    /// relay is turned off. The device identity and pins stay, so a later
-    /// enrolment reuses this phone's key.
-    pub async fn sign_out(&self, db_path: &Path) -> Result<(), String> {
+    /// Turn the relay off on this phone: the control socket closes and
+    /// nothing relay-related runs until [`RelayState::turn_on`]. The
+    /// enrolment (device key, tokens, pins) stays, because the account can
+    /// never add this key again (`relay/PROTOCOL.md` §6.3 rule 7); removing
+    /// the phone from the account is a revoke from another device.
+    pub async fn turn_off(&self, db_path: &Path) -> Result<(), String> {
         *self.flow.lock().await = None;
         if let Some(c) = self.client.lock().await.take() {
-            let _ = c.revoke_tokens().await;
             c.close().await;
         }
         let db = Database::open(db_path).map_err(err)?;
         db.set_app_setting(SETTING_ENABLED, "false").map_err(err)
     }
+
+    /// Turn the relay back on for an enrolled phone. Database only.
+    pub fn turn_on(&self, db_path: &Path) -> Result<(), String> {
+        Self::ensure_supported()?;
+        if !db_path.exists() || enrolled_relay(db_path).map_err(err)?.is_none() {
+            return Err("This phone is not enrolled with a relay".into());
+        }
+        let db = Database::open(db_path).map_err(err)?;
+        db.set_app_setting(SETTING_ENABLED, "true").map_err(err)
+    }
+}
+
+/// The relay this phone is enrolled with (turned on or not), and whether
+/// it is turned on. Database only.
+fn enrolled_relay(db_path: &Path) -> Result<Option<(RelaySettings, bool)>, RelayError> {
+    let db = Database::open(db_path).map_err(|e| RelayError::Db(e.to_string()))?;
+    let get = |k: &str| {
+        db.get_app_setting(k)
+            .map_err(|e| RelayError::Db(e.to_string()))
+    };
+    let Some(url) = get(SETTING_URL)? else {
+        return Ok(None);
+    };
+    let settings = RelaySettings {
+        origin: RelayOrigin::parse(&url)?,
+    };
+    if !settings.has_own_pin(&db)? {
+        return Ok(None);
+    }
+    let enabled = RelaySettings::from_db(&db)?.is_some();
+    Ok(Some((settings, enabled)))
 }
 
 /// Authenticate and pin the account, record the relay as this phone's,

@@ -158,15 +158,18 @@ pub fn instance_account(data_dir: &Path) -> Result<String, IdentityError> {
     keychain_account(data_dir)
 }
 
-/// Keychain account name for an app that always runs as one sandboxed
-/// instance: `relay-device-identity:app`.
+/// Keychain account name for one install of a sandboxed app:
+/// `relay-device-identity:install-<32 hex>`.
 ///
-/// For the iOS app (#1122). Its data container path can change across app
-/// updates, so [`keychain_account`]'s path hash would silently give the
-/// phone a new identity; the app sandbox already makes it one instance,
-/// which is what the path hash exists to tell apart on desktops.
-pub fn sandboxed_app_account() -> String {
-    format!("{KEYCHAIN_ACCOUNT_PREFIX}:app")
+/// For the iOS app (#1122), whose data container path can change across
+/// app updates, so [`keychain_account`]'s path hash would silently give
+/// the phone a new identity. The caller generates `install_id` once and
+/// keeps it in the app's data directory: updates keep it, and an
+/// uninstall removes it while the keychain item survives, so a reinstall
+/// gets a fresh key instead of one the account already lists (a device
+/// key can never be added twice, `relay/PROTOCOL.md` §6.3 rule 7).
+pub fn install_account(install_id: &uuid::Uuid) -> String {
+    format!("{KEYCHAIN_ACCOUNT_PREFIX}:install-{}", install_id.simple())
 }
 
 /// Version byte at the start of the keychain item.

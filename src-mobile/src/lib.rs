@@ -71,7 +71,8 @@ pub fn run() {
             relay_commands::relay_cancel,
             relay_commands::relay_devices,
             relay_commands::relay_connect,
-            relay_commands::relay_sign_out,
+            relay_commands::relay_turn_off,
+            relay_commands::relay_turn_on,
             relay_commands::disconnect,
         ])
         .run(tauri::generate_context!())
