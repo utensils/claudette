@@ -201,6 +201,7 @@ pub fn ask_rules_for_session(review_session: bool, allowed_tools: &[String]) -> 
 }
 
 mod review_reads;
+pub(crate) mod shell_words;
 pub use review_reads::is_review_read_command;
 
 #[cfg(test)]

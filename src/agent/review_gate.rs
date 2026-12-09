@@ -38,6 +38,7 @@ use super::acp::{
 use super::codex_app_server::{
     CodexPermissionLevel, JsonRpcMessage, JsonRpcRequest, write_jsonrpc_message,
 };
+use crate::permissions::shell_words::unwrap_shell;
 
 /// The host's answer to one approval request of a review session.
 #[derive(Debug, Clone, PartialEq)]
@@ -243,45 +244,6 @@ fn codex_command_decision(params: &Value, worktree: &Path) -> (bool, String) {
         .and_then(unwrap_shell)
         .is_some_and(crate::permissions::is_review_read_command);
     (allowed, subject)
-}
-
-/// The shells Codex wraps commands in, by bare name or absolute path.
-const WRAPPER_SHELLS: &[&str] = &[
-    "sh",
-    "bash",
-    "zsh",
-    "/bin/sh",
-    "/bin/bash",
-    "/bin/zsh",
-    "/usr/bin/sh",
-    "/usr/bin/bash",
-    "/usr/bin/zsh",
-    "/usr/local/bin/bash",
-    "/usr/local/bin/zsh",
-    "/opt/homebrew/bin/bash",
-    "/opt/homebrew/bin/zsh",
-];
-
-/// The command a Codex shell wrapper runs: `<shell> -lc '<cmd>'` or
-/// `<shell> -c '<cmd>'` gives `<cmd>`, one level only, and `None` when the
-/// wrapper is malformed or the inner command has a quote of its own. A
-/// command that is not wrapped is returned as it is. The inner command still
-/// has to pass the review read rule, which refuses pipes, `;`, `&&`,
-/// redirects, substitutions and nested shells.
-fn unwrap_shell(command: &str) -> Option<&str> {
-    let command = command.trim();
-    let Some((shell, rest)) = command.split_once(' ') else {
-        return Some(command);
-    };
-    if !WRAPPER_SHELLS.contains(&shell) {
-        return Some(command);
-    }
-    let (flag, script) = rest.split_once(' ')?;
-    if !matches!(flag, "-c" | "-lc") {
-        return None;
-    }
-    let inner = script.strip_prefix('\'')?.strip_suffix('\'')?;
-    (!inner.contains('\'')).then_some(inner)
 }
 
 /// The method, plus the fields the decision used: for a command approval

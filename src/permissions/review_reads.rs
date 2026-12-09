@@ -12,6 +12,8 @@
 //! `git blame` textconv, clean filters and fsmonitor; `git log -p` and
 //! `git show` textconv. No pager runs, because stdout is not a terminal.
 
+use super::shell_words::plain_words;
+
 /// The read-only `gh` subcommands, each with the only flags it may pass. Every
 /// flag here only selects or formats what is printed on stdout. Left out on
 /// purpose: `-R`/`--repo` (points gh at any host), `--web`/`-w` (launches a
@@ -170,23 +172,6 @@ const REVIEW_GIT_READS: &[(&str, &[&[&str]])] = &[
 ///   `--config-env`) or a longer subcommand name is refused.
 pub fn is_review_read_command(command: &str) -> bool {
     is_review_gh_read(command) || is_review_git_read(command)
-}
-
-/// The words of `command` when it passes the shared character and word
-/// rules, else `None`.
-fn plain_words(command: &str) -> Option<Vec<&str>> {
-    let allowed_char = |c: char| c.is_ascii_alphanumeric() || " -_.,:/=+@%~".contains(c);
-    if !command.chars().all(allowed_char) {
-        return None;
-    }
-    let words: Vec<&str> = command.split(' ').filter(|w| !w.is_empty()).collect();
-    if words
-        .iter()
-        .any(|w| w.starts_with('~') || w.starts_with('='))
-    {
-        return None;
-    }
-    Some(words)
 }
 
 /// A flag word's name: `--flag=value` is judged by `--flag`.
