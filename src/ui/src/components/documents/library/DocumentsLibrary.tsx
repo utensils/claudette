@@ -7,6 +7,7 @@ import {
   setDocumentPinned,
 } from "../../../services/tauri/documents";
 import { Button, LoadingLabel } from "../../ui";
+import { DocumentReview } from "../review/DocumentReview";
 import { DocumentCard } from "./DocumentCard";
 import { LibraryFilters } from "./LibraryFilters";
 import { gridColumns, hasActiveFilters, nextItemIndex } from "./libraryModel";
@@ -16,9 +17,16 @@ import styles from "./DocumentsLibrary.module.css";
 const MIN_CARD_PX = 260;
 const GRID_GAP_PX = 16;
 
-/** The documents library: search, filters, and the grid or list of every
- *  document any harness published. Opens a document in the pane. */
+/** The documents area: the review view while a document is open in it, the
+ *  library otherwise. */
 export function DocumentsLibrary() {
+  const open = useAppStore((s) => s.openDocument);
+  return open ? <DocumentReview open={open} /> : <LibraryBrowser />;
+}
+
+/** The documents library: search, filters, and the grid or list of every
+ *  document any harness published. Opening one shows its review view. */
+function LibraryBrowser() {
   const { t } = useTranslation("documents");
   const hits = useAppStore((s) => s.documentsList);
   const count = useAppStore((s) => s.documentsCount);
@@ -33,8 +41,7 @@ export function DocumentsLibrary() {
   const setView = useAppStore((s) => s.setDocumentsViewMode);
   const refresh = useAppStore((s) => s.refreshDocuments);
   const refreshFacets = useAppStore((s) => s.refreshDocumentsFacets);
-  const openDocumentPane = useAppStore((s) => s.openDocumentPane);
-  const closeDocuments = useAppStore((s) => s.closeDocuments);
+  const openDocumentInLibrary = useAppStore((s) => s.openDocumentInLibrary);
   const addToast = useAppStore((s) => s.addToast);
 
   // Show what is there now, then refresh in case events were missed while
@@ -90,20 +97,8 @@ export function DocumentsLibrary() {
   const fail = (err: unknown) =>
     addToast(t("library.action_failed", { message: err instanceof Error ? err.message : String(err) }));
 
-  // Interim: the review view will open here. Until then a document opens in
-  // the pane beside the chat, which only shows with a workspace selected and
-  // the library closed. With no workspace the library stays and the document
-  // opens in the browser instead, with a toast saying so.
-  const open = (documentId: string) => {
-    if (useAppStore.getState().selectedWorkspaceId === null) {
-      void openDocumentInBrowser(documentId)
-        .then(() => addToast(t("library.opened_in_browser")))
-        .catch(fail);
-      return;
-    }
-    openDocumentPane(documentId);
-    closeDocuments();
-  };
+  // A card always opens the review view, on the current version.
+  const open = (documentId: string) => openDocumentInLibrary(documentId);
   const togglePinned = (id: string, pinned: boolean) =>
     void setDocumentPinned(id, pinned).catch(fail);
   const toggleArchived = (id: string, archived: boolean) =>

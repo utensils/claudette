@@ -12,6 +12,16 @@ use crate::model::{DiffOp, DiffRow, DiffStats};
 /// only, so the UI never receives a huge row list.
 pub const MAX_DIFF_LINES: usize = 20_000;
 
+/// Past this many rows in the hunks (changed lines plus kept context) a diff
+/// is reported as counts only. [`MAX_DIFF_LINES`] bounds the input, not the
+/// output: 20,000 changed lines would still send 20,000 rows.
+pub const MAX_DIFF_ROWS: usize = 4_000;
+
+/// Past this many bytes of row text in the hunks a diff is reported as counts
+/// only. Minified HTML is one line per side, so a row count alone would let
+/// two 5 MB rows through.
+pub const MAX_DIFF_BYTES: usize = 1_000_000;
+
 /// Unchanged lines kept on each side of a change in hunks.
 pub const CONTEXT_LINES: usize = 3;
 
@@ -116,7 +126,15 @@ pub fn hunks(old: &str, new: &str) -> Option<(DiffStats, Vec<Vec<DiffRow>>)> {
             });
         }
     }
-    Some((s, group(rows)))
+    let hunks = group(rows);
+    let (row_count, byte_count) = hunks
+        .iter()
+        .flatten()
+        .fold((0usize, 0usize), |(r, b), row| (r + 1, b + row.text.len()));
+    if row_count > MAX_DIFF_ROWS || byte_count > MAX_DIFF_BYTES {
+        return None;
+    }
+    Some((s, hunks))
 }
 
 fn group(rows: Vec<DiffRow>) -> Vec<Vec<DiffRow>> {
@@ -194,6 +212,52 @@ mod tests {
         assert!(first.iter().any(|r| r.op == DiffOp::Ins && r.text == "L2"));
         // Changes at lines 2 and 18 are far apart: lines 9..11 are cut.
         assert!(hunks.iter().flatten().all(|r| r.old_line != Some(10)));
+    }
+
+    fn numbered(n: usize, suffix: &str) -> String {
+        // No trailing newline: that would add one more (empty) unchanged row.
+        (0..n)
+            .map(|i| format!("{i}{suffix}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn output_row_cap_degrades_to_counts_at_the_boundary() {
+        // Every line changes, so every row is kept: rows = removed + added.
+        let at_cap = hunks(
+            &numbered(MAX_DIFF_ROWS / 2, ""),
+            &numbered(MAX_DIFF_ROWS / 2, "x"),
+        );
+        let (at_stats, rows) = at_cap.expect("exactly the cap still renders");
+        assert_eq!(rows.iter().map(Vec::len).sum::<usize>(), MAX_DIFF_ROWS);
+        assert_eq!(at_stats.added, (MAX_DIFF_ROWS / 2) as u64);
+
+        let over = numbered(MAX_DIFF_ROWS / 2 + 1, "");
+        let over_new = numbered(MAX_DIFF_ROWS / 2 + 1, "x");
+        assert!(hunks(&over, &over_new).is_none());
+        // Counts stay exact past the output cap (input is under MAX_DIFF_LINES).
+        let s = stats(&over, &over_new);
+        assert_eq!(s.added, (MAX_DIFF_ROWS / 2 + 1) as u64);
+        assert_eq!(s.removed, (MAX_DIFF_ROWS / 2 + 1) as u64);
+    }
+
+    #[test]
+    fn output_byte_cap_stops_one_huge_line() {
+        // Two lines, far under the row cap, but one side is a single huge line.
+        let big = "a".repeat(MAX_DIFF_BYTES);
+        assert!(hunks(&big, "b").is_none());
+        assert_eq!(
+            stats(&big, "b"),
+            DiffStats {
+                added: 1,
+                removed: 1
+            }
+        );
+        // Just under the cap (old + new text together) still renders.
+        let fits = "a".repeat(MAX_DIFF_BYTES - 1);
+        assert!(hunks(&fits, "b").is_some());
+        assert!(hunks(&fits, "bb").is_none());
     }
 
     #[test]
