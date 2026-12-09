@@ -577,6 +577,7 @@ impl FactoryHost for TauriHost {
                 cache_read_tokens: None,
                 cache_creation_tokens: None,
                 scheduled_task_id: None,
+                author: None,
             };
             let _ = self.app.emit("chat-message", &message);
         }
