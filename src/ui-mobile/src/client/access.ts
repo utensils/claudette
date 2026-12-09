@@ -43,6 +43,9 @@ export const METHOD_ROLE: Readonly<Record<string, Role>> = {
   load_diff_files: "viewer",
   load_file_diff: "viewer",
   load_commit_file_diff: "viewer",
+  list_workspace_commits: "viewer",
+  get_workspace_churn: "viewer",
+  get_pr_status: "viewer",
   send_chat_message: "collaborator",
   submit_agent_answer: "collaborator",
   create_chat_session: "collaborator",
@@ -50,6 +53,7 @@ export const METHOD_ROLE: Readonly<Record<string, Role>> = {
   submit_plan_approval: "approver",
   stop_agent: "approver",
   restore_workspace: "operator",
+  create_pull_request: "operator",
 };
 
 /** Whether `role` may call `method`. An unknown role allows everything. */

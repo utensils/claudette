@@ -46,6 +46,9 @@ describe("capability gating", () => {
     expect(session.supports(FEATURE.diff)).toBe(true);
     expect(session.supports(INBOX_FEATURE)).toBe(true);
     expect(session.supports(CHANGES_FEATURE.createPr)).toBe(false);
+    expect(session.supports(CHANGES_FEATURE.prStatus)).toBe(false);
+    expect(session.supports(CHANGES_FEATURE.commits)).toBe(true);
+    expect(session.supports(CHANGES_FEATURE.churn)).toBe(true);
   });
 
   it.each(["legacy-desktop", "legacy-server"] as const)(
