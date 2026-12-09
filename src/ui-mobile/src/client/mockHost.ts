@@ -59,7 +59,13 @@ const DESKTOP_FEATURES = [
   ...Object.values(USAGE_FEATURE),
   FACTORIES_FEATURE,
 ].sort();
-const SERVER_FEATURES = [...BASELINE_FEATURES, INBOX_FEATURE].sort();
+// The headless server serves commits and churn, not pull requests.
+const SERVER_FEATURES = [
+  ...BASELINE_FEATURES,
+  INBOX_FEATURE,
+  CHANGES_FEATURE.commits,
+  CHANGES_FEATURE.churn,
+].sort();
 
 let nextToolUse = 1;
 
@@ -401,10 +407,36 @@ export class MockHost implements Transport {
           server_time: "2026-12-09T10:05:00Z",
         },
       }),
-      list_workspace_commits: () => [],
-      get_workspace_checks: () => ({ pr: null, overall: null, checks: [] }),
-      create_pull_request: () => ({ number: 1, url: "https://example.invalid/pr/1" }),
-      get_workspace_churn_batch: () => [],
+      list_workspace_commits: () => ({ merge_base: "abc123", commits: [], truncated: false }),
+      get_pr_status: (p) => ({
+        workspace_id: str(p, "workspace_id"),
+        provider: null,
+        pull_request: null,
+        checks: [],
+        ci_status: null,
+        error: null,
+      }),
+      create_pull_request: (p) => ({
+        created: true,
+        pull_request: {
+          number: 1,
+          title: str(p, "title"),
+          state: p.draft === true ? "draft" : "open",
+          url: "https://example.invalid/pr/1",
+          author: "",
+          branch: "claudette/fix-login",
+          base: str(p, "base"),
+          draft: p.draft === true,
+          ci_status: null,
+        },
+      }),
+      get_workspace_churn: (p) =>
+        (Array.isArray(p.workspace_ids) ? p.workspace_ids : []).map((id) => ({
+          workspace_id: id,
+          additions: 0,
+          deletions: 0,
+          commits: 0,
+        })),
       get_usage_summary: () => ({ cost_usd: 0, sessions: 0, success_rate: null, tokens: 0, by_model: [] }),
       get_plan_limits: () => [],
       list_models: () => [],

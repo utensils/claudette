@@ -16,6 +16,7 @@ use claudette::scm::types::{
     CiCheck, CiCheckStatus, CiFailureLog, CiOverallStatus, Issue, IssueScope, PullRequest,
     PullRequestScope,
 };
+use claudette::scm::workspace_pr::{self, pull_request_for_branch};
 
 use crate::state::{AppState, AsyncGateEntry, RepoListEntry, ScmCacheEntry};
 
@@ -257,8 +258,8 @@ pub async fn load_scm_detail(
 
     let branch = ctx.workspace.branch_name.clone();
     let registry = state.inner().plugins_snapshot().await;
-    let (prs_result, ci_result) = fetch_branch_scm_results(
-        &registry,
+    let (prs_result, ci_result) = workspace_pr::fetch_pr_and_checks(
+        &*registry,
         &state.scm_semaphore,
         &provider_name,
         &branch,
@@ -340,13 +341,12 @@ pub async fn scm_create_pr(
     .ok_or("No SCM provider configured for this repository")?;
 
     let ws_info = make_workspace_info(&ctx.workspace, &ctx.repo);
-    let args = serde_json::json!({
-        "title": title,
-        "body": body,
-        "base": base,
-        "branch": ctx.workspace.branch_name,
-        "draft": draft,
-    });
+    let request = workspace_pr::NewPullRequest {
+        title,
+        body,
+        base,
+        draft,
+    };
 
     let _permit = state
         .scm_semaphore
@@ -355,8 +355,7 @@ pub async fn scm_create_pr(
         .map_err(|e| e.to_string())?;
     let registry = state.plugins.read().await;
 
-    let result = registry
-        .call_operation(&provider, "create_pull_request", args, ws_info)
+    let result = workspace_pr::open_pull_request(&**registry, &provider, ws_info, &request)
         .await
         .map_err(|e| {
             let err = e.to_string();
@@ -1099,18 +1098,17 @@ fn merge_scm_results(
     branch: &str,
     previous: Option<&ScmCacheEntry>,
 ) -> ScmFetchOutcome {
+    // A listing that does not decode is a failed call too ("could not
+    // tell"), not "no pull request".
+    let prs_result = prs_result
+        .map_err(|e| e.to_string())
+        .and_then(|val| pull_request_for_branch(&val, branch));
     let prs_failed = prs_result.is_err();
     let ci_failed = ci_result.is_err();
 
     let (pull_request, prs_err) = match prs_result {
-        Ok(val) => {
-            let parsed = pull_request_for_branch(&val, branch);
-            (parsed, None)
-        }
-        Err(e) => (
-            previous.and_then(|p| p.pull_request.clone()),
-            Some(e.to_string()),
-        ),
+        Ok(parsed) => (parsed, None),
+        Err(e) => (previous.and_then(|p| p.pull_request.clone()), Some(e)),
     };
 
     let (ci_checks, ci_err) = match ci_result {
@@ -1138,12 +1136,6 @@ fn merge_scm_results(
         error,
         should_persist,
     }
-}
-
-fn pull_request_for_branch(value: &serde_json::Value, branch: &str) -> Option<PullRequest> {
-    serde_json::from_value::<Vec<PullRequest>>(value.clone())
-        .ok()
-        .and_then(|prs| prs.into_iter().find(|pr| pr.branch == branch))
 }
 
 fn scm_cache_entry_is_no_pr(entry: &ScmCacheEntry) -> bool {
@@ -1340,46 +1332,6 @@ async fn persist_scm_cache(
     }
 }
 
-async fn fetch_branch_scm_results(
-    registry: &claudette::plugin_runtime::PluginRegistry,
-    scm_semaphore: &tokio::sync::Semaphore,
-    provider_name: &str,
-    branch: &str,
-    ws_info: WorkspaceInfo,
-) -> Result<
-    (
-        Result<serde_json::Value, PluginError>,
-        Result<serde_json::Value, PluginError>,
-    ),
-    String,
-> {
-    let args = serde_json::json!({"branch": branch});
-    let _permit = scm_semaphore.acquire().await.map_err(|e| e.to_string())?;
-    let prs_result = registry
-        .call_operation(
-            provider_name,
-            "list_pull_requests",
-            args.clone(),
-            ws_info.clone(),
-        )
-        .await;
-    drop(_permit);
-
-    let should_fetch_ci = match &prs_result {
-        Ok(value) => pull_request_for_branch(value, branch).is_some(),
-        Err(_) => true,
-    };
-    if !should_fetch_ci {
-        return Ok((prs_result, Ok(serde_json::Value::Array(vec![]))));
-    }
-
-    let _permit = scm_semaphore.acquire().await.map_err(|e| e.to_string())?;
-    let ci_result = registry
-        .call_operation(provider_name, "ci_status", args, ws_info)
-        .await;
-    Ok((prs_result, ci_result))
-}
-
 fn make_workspace_info(
     workspace: &claudette::model::Workspace,
     repo: &claudette::model::Repository,
@@ -1498,8 +1450,8 @@ async fn poll_workspace_scm(app_state: &AppState, workspace_id: &str) -> Option<
 
     let branch = ctx.workspace.branch_name.clone();
     let registry = app_state.plugins_snapshot().await;
-    let (prs_result, ci_result) = fetch_branch_scm_results(
-        &registry,
+    let (prs_result, ci_result) = workspace_pr::fetch_pr_and_checks(
+        &*registry,
         &app_state.scm_semaphore,
         &provider_name,
         &branch,
@@ -2677,6 +2629,37 @@ mod tests {
         assert!(outcome.ci_checks.is_empty());
         assert!(outcome.error.is_none());
         assert!(outcome.should_persist);
+    }
+
+    /// A listing whose row for the branch does not decode (GitLab's MR
+    /// state `locked`, which `PrState` lacks) is a failed call: the prior PR
+    /// is kept and the error reported, never "no PR".
+    #[test]
+    fn an_undecodable_listing_is_an_error_not_no_pr() {
+        let prior = make_entry(Some(make_pr("feature/x", 3)), vec![]);
+        let mut row = serde_json::to_value(make_pr("feature/x", 3)).unwrap();
+        row["state"] = serde_json::json!("locked");
+
+        let outcome = merge_scm_results(
+            Ok(serde_json::json!([row.clone()])),
+            Ok(serde_json::Value::Array(vec![])),
+            "feature/x",
+            Some(&prior),
+        );
+        assert_eq!(outcome.pull_request.map(|pr| pr.number), Some(3));
+        assert!(outcome.error.is_some());
+
+        let outcome = merge_scm_results(
+            Ok(serde_json::json!([row])),
+            Ok(serde_json::Value::Array(vec![])),
+            "feature/x",
+            None,
+        );
+        assert!(outcome.pull_request.is_none());
+        assert!(
+            outcome.error.is_some(),
+            "no prior data: still an error, so a create pre-check fails closed"
+        );
     }
 
     #[test]

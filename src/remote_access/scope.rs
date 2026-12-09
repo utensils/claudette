@@ -838,6 +838,7 @@ pub fn filter_result(scope: &Scope, db: &Database, method: &str, result: Value) 
             }
             Value::Object(out)
         }
+        "get_workspace_churn" => keep_items(Some(&result), by_ws),
         // A listing this function does not know how to filter: nothing.
         _ => Value::Null,
     }

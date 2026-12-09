@@ -1,8 +1,8 @@
 import { arr, asRecord, num, str, type Json } from "./decode";
 
-// PROVISIONAL: everything here is typed from issues #1184 (A1, inbox),
-// #1185 (A2, changes), #1186 (A3, usage) and #1187 (A4, factories), whose
-// server side has not merged. When one merges, change its names and wire
+// PROVISIONAL: everything here (except A2, whose server side is in) is
+// typed from issues #1184 (A1, inbox), #1186 (A3, usage) and #1187 (A4,
+// factories), whose server side has not merged. When one merges, change its names and wire
 // shapes here (and its fixtures in ./mockHost.ts); nothing else in the
 // client names them. Features listed here are gated like any other, so a
 // host that lacks them (every host today) hides them.
@@ -191,36 +191,87 @@ export function decodeInboxFeed(raw: unknown): InboxFeed | null {
 }
 
 // ---------- A2: changes (#1185) ----------
+// Not provisional: the contract of `src/model/capabilities/changes.rs` and
+// `src/ops/changes.rs`. Commits and churn are served by both hosts; PR
+// status and creating a PR by the desktop only.
 
 export const CHANGES_FEATURE = {
-  commits: "commits",
-  checks: "checks",
+  commits: "commit_list",
+  churn: "workspace_churn",
+  prStatus: "pr_status",
   createPr: "create_pr",
-  churn: "churn",
 } as const;
 
 export interface CommitSummary {
   hash: string;
+  short_hash: string;
   subject: string;
   author: string;
+  /** Committer date, RFC 3339. */
   date: string;
-  additions?: number | null;
-  deletions?: number | null;
+  additions: number;
+  deletions: number;
+  files_changed: number;
 }
 
-/** `"pending"`, `"success"`, `"failure"`, `"neutral"`, or a newer status. */
+/** `list_workspace_commits`: newest first, at most `limit` (default 100, max 500). */
+export interface WorkspaceCommits {
+  merge_base: string;
+  commits: CommitSummary[];
+  /** More commits exist than `limit` allowed. */
+  truncated: boolean;
+}
+
+/** `"pending"`, `"success"`, `"failure"`, `"cancelled"`, `"skipped"`, or a newer status. */
 export type CheckStatus = string;
 
-export interface WorkspaceChecks {
-  pr: { number: number; url: string; state: string } | null;
-  overall: CheckStatus | null;
-  checks: { name: string; status: CheckStatus; url?: string | null }[];
+export interface PullRequest {
+  number: number;
+  title: string;
+  /** `"open"`, `"draft"`, `"merged"`, `"closed"`, or a newer state. */
+  state: string;
+  url: string;
+  author: string;
+  branch: string;
+  base: string;
+  draft: boolean;
+  ci_status: CheckStatus | null;
+  merged_at?: string | null;
 }
 
+export interface CiCheck {
+  name: string;
+  status: CheckStatus;
+  url: string | null;
+  started_at: string | null;
+}
+
+/** `get_pr_status` (desktop only). */
+export interface PrStatus {
+  workspace_id: string;
+  /** The SCM provider plugin; `null` when none matches the repository. */
+  provider: string | null;
+  pull_request: PullRequest | null;
+  checks: CiCheck[];
+  /** Overall status of `checks`, else the PR's own rollup. */
+  ci_status: CheckStatus | null;
+  /** The provider's last error; earlier data may still be shown. */
+  error: string | null;
+}
+
+/** `create_pull_request` (desktop only, Operator). */
+export interface CreatedPullRequest {
+  /** `false`: the branch already had this open PR, and nothing was opened. */
+  created: boolean;
+  pull_request: PullRequest;
+}
+
+/** One row of `get_workspace_churn`: lines from the workspace's agent commits. */
 export interface WorkspaceChurn {
   workspace_id: string;
   additions: number;
   deletions: number;
+  commits: number;
 }
 
 // ---------- A3: usage (#1186) ----------
@@ -270,13 +321,16 @@ export const FACTORY_UPDATED_EVENT = "factory-updated";
 /** Params and results of the provisional methods. Names are guesses until each area merges. */
 export interface ProvisionalMethods {
   inbox_feed: { params: Record<string, never>; result: unknown };
-  list_workspace_commits: { params: { workspace_id: string }; result: CommitSummary[] };
-  get_workspace_checks: { params: { workspace_id: string }; result: WorkspaceChecks };
+  list_workspace_commits: {
+    params: { workspace_id: string; limit?: number };
+    result: WorkspaceCommits;
+  };
+  get_pr_status: { params: { workspace_id: string }; result: PrStatus };
   create_pull_request: {
     params: { workspace_id: string; title: string; body: string; base: string; draft: boolean };
-    result: { number: number; url: string };
+    result: CreatedPullRequest;
   };
-  get_workspace_churn_batch: { params: { workspace_ids: string[] }; result: WorkspaceChurn[] };
+  get_workspace_churn: { params: { workspace_ids: string[] }; result: WorkspaceChurn[] };
   get_usage_summary: { params: { range: UsageRange }; result: UsageSummary };
   get_plan_limits: { params: Record<string, never>; result: PlanLimitWindow[] };
   list_models: { params: Record<string, never>; result: ModelOption[] };
