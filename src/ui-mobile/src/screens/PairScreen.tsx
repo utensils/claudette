@@ -4,6 +4,7 @@ import {
   BottomSheet,
   Card,
   GroupedList,
+  Icon,
   IconButton,
   ListRow,
   PillButton,
@@ -133,7 +134,9 @@ export function PairScreen({ onOpen, onOpenRelay }: PairScreenProps) {
   return (
     <Screen>
       <header className={styles.intro}>
-        <StatusGlyph state="needs-you" size="lg" decorative />
+        <span className={styles.tile} aria-hidden="true">
+          <Icon name="chat" size={28} />
+        </span>
         <h1 className={styles.title}>{t("title")}</h1>
         <p className={styles.body}>{t("body")}</p>
       </header>
@@ -144,7 +147,6 @@ export function PairScreen({ onOpen, onOpenRelay }: PairScreenProps) {
           <PillButton
             label={t("scan")}
             variant="primary"
-            icon="attach"
             disabled={busy || scanner === false}
             onPress={() => void scan()}
           />
@@ -159,31 +161,6 @@ export function PairScreen({ onOpen, onOpenRelay }: PairScreenProps) {
         ) : null}
       </Card>
 
-      <PillRow>
-        <PillButton
-          label={showCode ? t("hide_code") : t("enter_code")}
-          variant="ghost"
-          onPress={() => setShowCode((v) => !v)}
-        />
-      </PillRow>
-      {showCode ? (
-        <div className={styles.code}>
-          <TextInputRow
-            label={t("code_label")}
-            placeholder={t("code_placeholder")}
-            value={code}
-            onChange={setCode}
-            onSubmit={() => code.trim() && void pair(code.trim())}
-          />
-          <PillRow>
-            <PillButton
-              label={busy ? t("pairing") : t("pair")}
-              disabled={busy || !code.trim()}
-              onPress={() => void pair(code.trim())}
-            />
-          </PillRow>
-        </div>
-      ) : null}
       {error ? (
         <p role="alert" className={styles.error}>
           {error}
@@ -204,6 +181,35 @@ export function PairScreen({ onOpen, onOpenRelay }: PairScreenProps) {
         </section>
       ) : null}
 
+      <PillRow>
+        <PillButton
+          label={showCode ? t("hide_code") : t("enter_code")}
+          variant="ghost"
+          onPress={() => setShowCode((v) => !v)}
+        />
+      </PillRow>
+      {showCode ? (
+        <div className={styles.code}>
+          <TextInputRow
+            label={t("code_label")}
+            placeholder={t("code_placeholder")}
+            value={code}
+            onChange={setCode}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            inputMode="url"
+            onSubmit={() => code.trim() && void pair(code.trim())}
+          />
+          <PillRow>
+            <PillButton
+              label={busy ? t("pairing") : t("pair")}
+              disabled={busy || !code.trim()}
+              onPress={() => void pair(code.trim())}
+            />
+          </PillRow>
+        </div>
+      ) : null}
       {relay ? (
         <section className={styles.section} aria-label={t("relay_section")}>
           <SectionHeader title={t("relay_section")} />
@@ -282,7 +288,7 @@ function SavedMachine({ machine, onOpen }: { machine: Saved; onOpen: () => void 
   } else {
     glyph = "sleeping";
     const seen = inbox.updatedAt ?? status?.last_data_at ?? null;
-    line = seen === null ? t("unreachable") : t("last_seen", { when: longAgo(tShell, seen, now) });
+    line = seen === null ? t("unreachable") : t("asleep_last_seen", { when: longAgo(tShell, seen, now) });
   }
 
   return (
@@ -290,6 +296,7 @@ function SavedMachine({ machine, onOpen }: { machine: Saved; onOpen: () => void 
       leading={<StatusGlyph state={glyph} size="lg" />}
       title={machine.name}
       subtitle={line}
+      trailing={<Icon name="chevron-right" size={16} />}
       onPress={onOpen}
     />
   );

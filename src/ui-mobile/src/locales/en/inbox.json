@@ -24,5 +24,10 @@
   "error_title": "The inbox did not load",
   "retry": "Try again",
   "nothing_loaded_title": "Nothing loaded yet",
-  "nothing_loaded_body": "The inbox shows up once {{name}} is reachable."
+  "nothing_loaded_body": "The inbox shows up once {{name}} is reachable.",
+  "wants_to_run": "wants to run",
+  "view_only": "View only. This phone's role on this machine cannot answer.",
+  "needs_you_count": "Needs you · {{count}}",
+  "running_count": "Running · {{count}}",
+  "kind_permission_command": "permission request"
 }

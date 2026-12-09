@@ -5,6 +5,7 @@ import {
   FEATURE,
   RpcFailure,
   toRpcError,
+  useCan,
   useConnectionStatus,
   useFeatureGate,
   useLinkUps,
@@ -50,7 +51,9 @@ export function PlanScreen({ machine, chatSessionId, toolUseId, title, onBack, o
   const client = useMobileClient();
   const session = client.session(machine.id);
   const status = useConnectionStatus(machine.id);
-  const gate = useFeatureGate(machine.id, FEATURE.planApproval, "submit_plan_approval");
+  const gate = useFeatureGate(machine.id, FEATURE.planApproval);
+  // The role is known only once the host has said; until then nothing is hidden on role grounds.
+  const canApprove = useCan(machine.id, FEATURE.planApproval, "submit_plan_approval");
   const linkUps = useLinkUps(machine.id);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [feedback, setFeedback] = useState("");
@@ -141,11 +144,18 @@ export function PlanScreen({ machine, chatSessionId, toolUseId, title, onBack, o
     <Screen
       header={<NavBar variant="compact" title={t("title")} subtitle={title ?? undefined} onBack={onBack} />}
       footer={
-        load.kind === "ready" ? (
+        load.kind === "ready" && gate === "supported" && !canApprove ? (
           <Composer>
+            <p className={styles.viewOnly}>{t("view_only")}</p>
+          </Composer>
+        ) : load.kind === "ready" ? (
+          <Composer>
+            {/* The caption wraps at any text size; a placeholder inside a one-line field would be cut off. */}
+            <p className={styles.askCaption} aria-hidden="true">
+              {t("ask_label")}
+            </p>
             <TextInputRow
               label={t("ask_label")}
-              placeholder={t("ask_placeholder")}
               value={feedback}
               onChange={setFeedback}
               onSubmit={canDecide ? () => void decide(false) : undefined}

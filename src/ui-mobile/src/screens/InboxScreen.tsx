@@ -12,7 +12,7 @@ import {
   type NeedsYouItem,
   type RunningItem,
 } from "../client";
-import { NeedsYouCard, type PromptView } from "../components/NeedsYouCard";
+import { NeedsYouCard, usePromptAccess, type PromptView } from "../components/NeedsYouCard";
 import { QuestionSheet } from "../components/QuestionSheet";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
 import { Notice } from "../shell/Notice";
@@ -42,6 +42,7 @@ function promptOf(item: NeedsYouItem, fallbackTitle: string): PromptView {
           ? item.target
           : null,
     toolName: item.kind === "permission" ? item.toolName : null,
+    isCommand: item.kind === "permission" && item.toolName === "Bash",
     stepCount: item.kind === "plan" ? item.stepCount : null,
     waitingSince: item.waitingSince,
   };
@@ -60,6 +61,7 @@ export function InboxScreen({ machine, onPairAgain, onOpenChat, onReviewPlan }: 
   const status = useConnectionStatus(machine.id);
   const gate = useFeatureGate(machine.id, INBOX_FEATURE);
   const inbox = useInbox(machine.id);
+  const access = usePromptAccess(machine.id, INBOX_FEATURE);
   const now = useNow();
   const [sheet, setSheet] = useState<QuestionItem | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -100,11 +102,12 @@ export function InboxScreen({ machine, onPairAgain, onOpenChat, onReviewPlan }: 
         ) : null}
         {needsYou.length > 0 ? (
           <section className={styles.section} aria-label={t("needs_you")}>
-            <SectionHeader title={t("needs_you")} trailing={needsYou.length} />
+            <SectionHeader title={t("needs_you_count", { count: needsYou.length })} />
             {needsYou.map((item) => (
               <NeedsYouCard
                 key={item.id}
                 prompt={promptOf(item, t("workspace_fallback"))}
+                canAct={access[item.kind]}
                 busy={inbox.answering.has(item.id) || !connected}
                 onOpen={() =>
                   onOpenChat({ chatSessionId: item.chatSessionId, workspaceId: item.workspaceId, title: item.workspaceName })
@@ -127,7 +130,7 @@ export function InboxScreen({ machine, onPairAgain, onOpenChat, onReviewPlan }: 
         ) : null}
         {running.length > 0 ? (
           <section className={styles.section} aria-label={t("running")}>
-            <SectionHeader title={t("running")} trailing={running.length} />
+            <SectionHeader title={t("running_count", { count: running.length })} />
             <GroupedList label={t("running_list")}>
               {running.map((r) => (
                 <ListRow

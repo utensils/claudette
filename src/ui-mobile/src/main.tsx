@@ -15,11 +15,12 @@ async function boot() {
     const params = new URLSearchParams(window.location.search);
     if (params.has("mock")) {
       const { createDevClient } = await import("./dev/devClient");
+      const { startRoute } = await import("./dev/startRoute");
       const client = await createDevClient(params);
       root.render(
         <React.StrictMode>
           <MobileClientProvider client={client}>
-            <App initial={params.get("route")} />
+            <App initial={startRoute(params.get("route"))} />
           </MobileClientProvider>
         </React.StrictMode>,
       );

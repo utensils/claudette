@@ -1,21 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { App } from "./App";
 import { setup } from "./test/harness";
-
-vi.mock("./services/rpc", () => ({
-  relayStatus: vi.fn(async () => ({
-    supported: true,
-    unsupported_reason: null,
-    relay_url: null,
-    enrolled: false,
-    turned_off: false,
-    removed: null,
-    store_name: null,
-  })),
-  disconnect: vi.fn(async () => undefined),
-}));
 
 describe("App", () => {
   it("boots to Pair, opens a machine into the tabs, and shows the needs-you badge", async () => {
@@ -71,7 +58,7 @@ describe("App", () => {
     const { renderUi } = await setup({ connect: false });
     renderUi(<App />);
     await userEvent.click(await screen.findByRole("button", { name: /Studio/ }));
-    await userEvent.click(await screen.findByRole("button", { name: "Studio" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Switch machine/ }));
     expect(await screen.findByRole("heading", { name: "Pair with Claudette" })).toBeInTheDocument();
   });
 });

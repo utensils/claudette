@@ -13,7 +13,7 @@
   "code_placeholder": "claudette://host:7683/…",
   "pair": "Pair",
   "pairing": "Pairing…",
-  "saved": "Saved",
+  "saved": "Saved machines",
   "manage": "Manage saved machines",
   "none_saved": "No saved machines.",
   "forget": "Forget {{name}}",
@@ -23,12 +23,12 @@
   "connecting": "Connecting…",
   "auth_failed": "Pair again to use this machine",
   "unreachable": "Not reachable",
-  "last_seen": "Last seen {{when}}",
   "relay_section": "Relay",
   "relay_unavailable": "The relay is not available here.",
   "relay_attention": "Relay (needs attention)",
   "relay_machines": "Your machines over the relay",
   "relay_off": "Relay (turned off)",
   "relay_add": "Add this phone to your relay account",
-  "footnote": "Pairing is encrypted with TLS and fingerprint pinning. The pairing code works once; the long-lived session token stays in this app's secure storage."
+  "footnote": "Pairing is encrypted with TLS and fingerprint pinning. The pairing code works once; the long-lived session token stays in this app's secure storage.",
+  "asleep_last_seen": "Asleep · last seen {{when}}"
 }

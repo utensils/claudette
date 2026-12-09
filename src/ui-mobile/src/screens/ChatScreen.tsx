@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Chip, Composer, NavBar, PillButton, PillRow, BottomSheet, SendButton, TextInputRow } from "../design";
+import { Chip, Composer, NavBar, StatusGlyph, PillButton, PillRow, BottomSheet, SendButton, TextInputRow } from "../design";
 import {
   FEATURE,
   USAGE_FEATURE,
@@ -22,7 +22,7 @@ import { pendingFromPrompt, pendingFromSnapshot, planOf, questionsOf, targetOf, 
 import { applyStreamEvent, EMPTY_TURN, type LiveTurn } from "../chat/stream";
 import { buildTimeline, liveItems, persistedToolIds } from "../chat/timeline";
 import { ChoiceList } from "../components/ChoiceList";
-import { NeedsYouCard, type PromptView } from "../components/NeedsYouCard";
+import { NeedsYouCard, usePromptAccess, type PromptView } from "../components/NeedsYouCard";
 import { QuestionSheet } from "../components/QuestionSheet";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
 import { Notice } from "../shell/Notice";
@@ -54,6 +54,8 @@ interface Header {
 }
 
 const MINUS = "−";
+/** Taps on Stop this soon after it replaced Send are ignored. */
+const STOP_GUARD_MS = 600;
 
 function isRunning(snapshot: ChatSnapshot): boolean {
   const status = asRecord(snapshot.session)?.agent_status;
@@ -75,6 +77,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
   const chatGate = useFeatureGate(machine.id, FEATURE.chat);
   const canSend = useCan(machine.id, FEATURE.chat, "send_chat_message");
   const canStop = useCan(machine.id, FEATURE.chat, "stop_agent");
+  const access = usePromptAccess(machine.id, FEATURE.chat);
   const modelsGate = useFeatureGate(machine.id, USAGE_FEATURE.models);
   const linkUps = useLinkUps(machine.id);
   const connected = status?.state === "connected";
@@ -118,9 +121,24 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
   }, [session, chatSessionId, applySnapshot]);
 
   // Open, and again after every reconnect (a resume): the snapshot is the truth.
+  // Events missed while the link was down cannot be replayed, so the live
+  // rows kept from before the drop (tools shown as running that have since
+  // finished, a half-written draft) are dropped; what is still running shows
+  // again from the next event.
+  const seenLinkUps = useRef(linkUps);
   useEffect(() => {
-    if (connected) void fetchSnapshot();
+    if (!connected) return;
+    if (seenLinkUps.current !== linkUps) {
+      seenLinkUps.current = linkUps;
+      setLive(EMPTY_TURN);
+    }
+    void fetchSnapshot();
   }, [connected, linkUps, fetchSnapshot]);
+
+  // A question answered elsewhere (seen on the next snapshot) closes its sheet.
+  useEffect(() => {
+    setSheet((open) => (open && !prompts.some((c) => c.toolUseId === open.toolUseId) ? null : open));
+  }, [prompts]);
 
   // The live stream and prompts for this chat.
   useEffect(() => {
@@ -208,10 +226,15 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
     if (el) el.scrollTop = el.scrollHeight;
   }, [timeline, liveRows.length, live.text, optimistic.length, prompts.length]);
 
+  // Send turns into Stop under the same thumb; for a moment after a send, Stop ignores taps.
+  const stopArmedAt = useRef(0);
+  const showStop = running && !text.trim();
+
   const submit = useCallback(async () => {
     const content = text.trim();
     if (!content || !connected || !canSend) return;
     const id = newMessageId();
+    stopArmedAt.current = Date.now() + STOP_GUARD_MS;
     setFailure(null);
     setOptimistic((prev) => [...prev, { id, text: content }]);
     setText("");
@@ -224,6 +247,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
         ...(planMode ? { plan_mode: true } : {}),
         ...(model ? { model: model.model, backend_id: model.backend_id } : {}),
       });
+      stopArmedAt.current = Date.now() + STOP_GUARD_MS;
       setRunning(true);
     } catch (e) {
       setOptimistic((prev) => prev.filter((o) => o.id !== id));
@@ -233,6 +257,8 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
   }, [text, connected, canSend, session, chatSessionId, planMode, model]);
 
   const stop = useCallback(async () => {
+    // A second tap of a double tap on Send lands on Stop: ignore it.
+    if (Date.now() < stopArmedAt.current) return;
     setFailure(null);
     try {
       await session.rpc.call("stop_agent", { chat_session_id: chatSessionId });
@@ -291,6 +317,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
     repository: header?.workspace ?? null,
     body: c.kind === "question" ? (questionsOf(c.input)[0]?.question ?? null) : c.kind === "permission" ? targetOf(c.input) : null,
     toolName: c.kind === "permission" ? c.toolName : null,
+    isCommand: c.kind === "permission" && c.toolName === "Bash",
     stepCount: c.kind === "plan" ? (planOf(c.input).match(/^\s{0,3}\d+[.)]\s/gm)?.length ?? null) : null,
     waitingSince: null,
   });
@@ -307,6 +334,17 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
         actions={
           <PillRow>
             <PillButton label={t("retry")} onPress={() => void fetchSnapshot()} />
+          </PillRow>
+        }
+      />
+    ) : !connected && status?.state !== "connecting" && status?.state !== "auth_failed" ? (
+      <Notice
+        glyph="sleeping"
+        title={t("offline_title")}
+        body={t("offline_body", { name: machine.name })}
+        actions={
+          <PillRow>
+            <PillButton label={t("offline_retry")} onPress={() => void client.command("resume_connections").catch(() => undefined)} />
           </PillRow>
         }
       />
@@ -327,6 +365,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
           <NeedsYouCard
             key={c.toolUseId}
             prompt={promptView(c)}
+            canAct={access[c.kind]}
             busy={answering.has(c.toolUseId) || !connected}
             onAnswer={() => setSheet(c)}
             onReviewPlan={() => onReviewPlan(c.toolUseId)}
@@ -364,7 +403,17 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
   return (
     <Screen
       contentRef={scroller}
-      header={<NavBar variant="compact" title={sessionName} subtitle={subtitle || undefined} onBack={onBack} />}
+      header={
+        <NavBar
+          variant="compact"
+          title={sessionName}
+          subtitle={subtitle || undefined}
+          onBack={onBack}
+          trailing={
+            running ? <StatusGlyph state="running" size="sm" label={t("running_state")} /> : prompts.length > 0 ? <StatusGlyph state="needs-you" size="sm" /> : null
+          }
+        />
+      }
       footer={
         <Composer>
           <PillRow>
@@ -385,7 +434,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
             onSubmit={() => void submit()}
             disabled={!connected || !canSend}
             trailing={
-              running && !text.trim() ? (
+              showStop ? (
                 <SendButton mode="stop" label={t("stop")} disabled={!connected || !canStop} onPress={() => void stop()} />
               ) : (
                 <SendButton mode="send" label={t("send")} disabled={sendDisabled} onPress={() => void submit()} />

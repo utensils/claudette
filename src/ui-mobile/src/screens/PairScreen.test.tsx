@@ -30,7 +30,7 @@ describe("PairScreen", () => {
     host.setState("saved-2", { state: "offline", since: Date.now() - 3 * 3_600_000, attempt: 2, next_retry_at: Date.now() }, Date.now() - 3 * 3_600_000);
     renderUi(ui());
     expect(await screen.findByText("2 running · 3 need you")).toBeInTheDocument();
-    expect(screen.getByText("Last seen 3 hours ago")).toBeInTheDocument();
+    expect(screen.getByText("Asleep · last seen 3 hours ago")).toBeInTheDocument();
   });
 
   it("opens a saved machine", async () => {
@@ -94,6 +94,31 @@ describe("PairScreen", () => {
     await userEvent.type(screen.getByRole("textbox", { name: "Pairing code" }), "claudette://10.0.0.2:7683/x");
     await userEvent.click(screen.getByRole("button", { name: "Pair" }));
     await waitFor(() => expect(onOpen).toHaveBeenCalled());
+  });
+
+  it("keeps iOS from capitalising or correcting the code: claudette:// must stay lower case", async () => {
+    const { renderUi } = await setup({ connect: false });
+    renderUi(ui());
+    await userEvent.click(await screen.findByRole("button", { name: "Enter a code instead" }));
+    const field = screen.getByRole("textbox", { name: "Pairing code" });
+    expect(field).toHaveAttribute("autocapitalize", "none");
+    expect(field).toHaveAttribute("autocorrect", "off");
+    expect(field).toHaveAttribute("spellcheck", "false");
+    expect(field).toHaveAttribute("inputmode", "url");
+  });
+
+  it("orders camera, saved machines, then the code link, with Relay below it", async () => {
+    const { host, renderUi } = await setup({ connect: false });
+    host.relay = { ...(host.relay as object), supported: true };
+    renderUi(ui());
+    const scan = await screen.findByRole("button", { name: "Scan QR code" });
+    const saved = await screen.findByRole("heading", { name: "Saved machines" });
+    const code = screen.getByRole("button", { name: "Enter a code instead" });
+    const relay = await screen.findByRole("heading", { name: "Relay" });
+    const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(scan, saved)).toBe(true);
+    expect(before(saved, code)).toBe(true);
+    expect(before(code, relay)).toBe(true);
   });
 
   it("shows why a code was refused", async () => {

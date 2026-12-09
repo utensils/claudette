@@ -87,6 +87,13 @@ export function QuestionSheet({ open, questions, onSubmit, onClose }: QuestionSh
     else setIndex(index + 1);
   };
 
+  /** Skip leaves this question out, including anything already picked for it. */
+  const skip = () => {
+    const cleared = { ...picks, [index]: EMPTY };
+    setPicks(cleared);
+    advance(cleared);
+  };
+
   return (
     <BottomSheet open={open} onClose={onClose} label={t("sheet_label")}>
       <div className={styles.progress}>
@@ -98,7 +105,6 @@ export function QuestionSheet({ open, questions, onSubmit, onClose }: QuestionSh
       {pick.chosen.has(OTHER) ? (
         <TextInputRow
           label={t("other_label")}
-          placeholder={t("other_placeholder")}
           value={pick.other}
           onChange={(other) => setPicks((prev) => ({ ...prev, [index]: { ...(prev[index] ?? EMPTY), other } }))}
         />
@@ -112,7 +118,7 @@ export function QuestionSheet({ open, questions, onSubmit, onClose }: QuestionSh
         </div>
       ) : null}
       <PillRow>
-        <PillButton label={t("skip")} variant="ghost" disabled={busy} onPress={() => advance(picks)} />
+        <PillButton label={t("skip")} variant="ghost" disabled={busy} onPress={skip} />
         <PillButton
           label={isLast ? t("send") : t("next")}
           variant="primary"

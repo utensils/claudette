@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { MACHINE, setup } from "../test/harness";
@@ -170,6 +170,36 @@ describe("the question sheet", () => {
     });
   });
 
+  it("does not send an option that was picked and then skipped", async () => {
+    const { host } = await open();
+    await userEvent.click(screen.getByRole("button", { name: /Our own table/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await screen.findByText("Question 2 of 2");
+    await userEvent.click(screen.getByRole("button", { name: /30 days/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(host.rpcCalls("submit_agent_answer")).toHaveLength(1));
+    expect(host.rpcCalls("submit_agent_answer")[0].params.answers).toEqual({
+      "Which retention rule applies?": "30 days",
+    });
+  });
+
+  it("dismisses when the only picks were skipped", async () => {
+    const { host } = await open();
+    await userEvent.click(screen.getByRole("button", { name: /Our own table/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await userEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await waitFor(() => expect(host.rpcCalls("submit_agent_answer")).toHaveLength(1));
+    expect(host.rpcCalls("submit_agent_answer")[0].params.answers).toEqual({
+      __dismissed: "User dismissed the prompt without responding.",
+    });
+  });
+
+  it("has a Close control inside the dialog", async () => {
+    await open();
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("takes free text under Something else", async () => {
     const { host } = await open();
     await userEvent.click(screen.getByRole("button", { name: /Something else/ }));
@@ -266,5 +296,47 @@ describe("the connection", () => {
     const before = host.rpcCalls("inbox_feed").length;
     act(() => host.comeToForeground());
     await waitFor(() => expect(host.rpcCalls("inbox_feed").length).toBe(before + 1));
+  });
+});
+
+describe("section headers and permission cards", () => {
+  it("counts in the header, and a command reads inline", async () => {
+    const { renderUi } = await setup();
+    renderUi(ui());
+    await heading("Saved payment methods");
+    expect(screen.getByRole("heading", { name: "Needs you · 3" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Running · 2" })).toBeInTheDocument();
+    expect(cardOf("Rich data blocks").textContent).toContain("wants to run git push");
+  });
+});
+
+describe("roles", () => {
+  it.each([
+    ["viewer", { answer: false, plan: false, permission: false }],
+    ["collaborator", { answer: true, plan: false, permission: false }],
+    ["approver", { answer: true, plan: true, permission: true }],
+    ["owner", { answer: true, plan: true, permission: true }],
+  ] as const)("a %s sees only the actions its role allows, with no dead buttons", async (role, can) => {
+    const { renderUi } = await setup({ role });
+    renderUi(ui());
+    await heading("Saved payment methods");
+    const has = (card: string, button: string) => !!inCard(card, button);
+    expect(has("Saved payment methods", "Answer")).toBe(can.answer);
+    expect(has("Order history pagination", "Approve")).toBe(can.plan);
+    expect(has("Rich data blocks", "Allow once")).toBe(can.permission);
+    expect(has("Rich data blocks", "Deny")).toBe(can.permission);
+    // Reading the plan is not an approval; it stays.
+    expect(has("Order history pagination", "Review plan")).toBe(can.plan);
+    const readOnly = [can.answer, can.plan, can.permission].filter((c) => !c).length;
+    expect(screen.queryAllByText(/View only/)).toHaveLength(readOnly);
+    for (const b of screen.getAllByRole("button")) expect(b).toBeEnabled();
+  });
+
+  it("shows every action while the role is not yet known", async () => {
+    const { renderUi } = await setup();
+    renderUi(ui());
+    await heading("Saved payment methods");
+    expect(inCard("Saved payment methods", "Answer")).toBeTruthy();
+    expect(screen.queryByText(/View only/)).not.toBeInTheDocument();
   });
 });

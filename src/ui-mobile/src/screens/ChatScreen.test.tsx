@@ -71,6 +71,63 @@ describe("the conversation", () => {
     expect(screen.getAllByText("2 agents")).toHaveLength(1);
   });
 
+  it("replaces the screen with the new snapshot after a resume: new message, answered question gone, new question, stale live rows dropped", async () => {
+    const { host, renderUi } = await setup({
+      configure: (h) =>
+        h.reply("get_chat_snapshot", () => {
+          const s = chatSnapshot();
+          return { ...s, session: { ...s.session, agent_status: "Running" } };
+        }),
+    });
+    renderUi(ui());
+    await screen.findByText(FIRST);
+    // Before the drop: a live tool row, and the first question is pending.
+    act(() =>
+      host.emit("agent-stream", {
+        connection_id: "saved-1",
+        payload: {
+          workspace_id: "ws-1",
+          session_id: "chat-1",
+          event: { Stream: { type: "assistant", message: { content: [{ type: "tool_use", id: "live-1", name: "Bash", input: { command: "npm test" } }] } } },
+        },
+      }),
+    );
+    expect(await screen.findByText("npm test")).toBeInTheDocument();
+    expect(screen.getByText("Where should card fingerprints live?")).toBeInTheDocument();
+
+    act(() => host.drop("saved-1"));
+    expect(await screen.findByText("Reconnecting")).toBeInTheDocument();
+    // While the link is down the host moves on: a new message, the old question answered elsewhere, a new one asked.
+    host.reply("get_chat_snapshot", () => {
+      const s = chatSnapshot();
+      return {
+        ...s,
+        session: { ...s.session, agent_status: "Running" },
+        messages: [
+          ...s.messages,
+          { id: "m3", workspace_id: "ws-1", chat_session_id: "chat-1", role: "Assistant", content: "Going with our own table.", created_at: "2026-12-09T09:05:00Z" },
+        ],
+        pending_controls: [
+          {
+            tool_use_id: "tool-q2",
+            tool_name: "AskUserQuestion",
+            kind: "ask_user_question",
+            input: { questions: [{ question: "Which region should the table live in?", header: "Region", multiSelect: false, options: [{ label: "eu-west", description: "" }] }] },
+          },
+        ],
+      };
+    });
+    act(() => host.reconnect("saved-1"));
+
+    expect(await screen.findByText("Going with our own table.")).toBeInTheDocument();
+    expect(screen.getByText("Which region should the table live in?")).toBeInTheDocument();
+    expect(screen.queryByText("Where should card fingerprints live?")).not.toBeInTheDocument();
+    expect(screen.queryByText("npm test")).not.toBeInTheDocument();
+    expect(screen.getAllByText(FIRST)).toHaveLength(1);
+    expect(screen.getAllByText("Going with our own table.")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Answer" })).toHaveLength(1);
+  });
+
   it("does not add a prompt twice when the event repeats what the snapshot already holds", async () => {
     const { host, renderUi } = await setup();
     renderUi(ui());
@@ -268,3 +325,91 @@ describe("prompts in the chat", () => {
   });
 });
 
+
+describe("what a chat shows", () => {
+  it("names a search by its pattern, not the folder it looked in", async () => {
+    const { renderUi } = await setup();
+    renderUi(ui());
+    await screen.findByText(FIRST);
+    expect(screen.getByText("fingerprint")).toBeInTheDocument();
+    expect(screen.queryByText("src/")).not.toBeInTheDocument();
+  });
+
+  it("shows the running glyph in the header while an agent runs, and a command prompt reads inline", async () => {
+    const { host, renderUi } = await setup({
+      configure: (h) =>
+        h.reply("get_chat_snapshot", () => {
+          const s = chatSnapshot();
+          return { ...s, session: { ...s.session, agent_status: "Running" } };
+        }),
+    });
+    renderUi(ui());
+    await screen.findByText(FIRST);
+    expect(within(screen.getByRole("banner")).getByRole("img", { name: "Agent running" })).toBeInTheDocument();
+    act(() =>
+      host.emit("agent-permission-prompt", {
+        connection_id: "saved-1",
+        payload: { workspace_id: "ws-1", chat_session_id: "chat-1", tool_use_id: "tool-bash", tool_name: "Bash", request_id: "r2", input: { command: "git push" } },
+      }),
+    );
+    const card = (await screen.findByRole("button", { name: "Allow once" })).closest("article") as HTMLElement;
+    expect(card.textContent).toContain("wants to run git push");
+  });
+
+  it("opened while offline shows an offline state with a retry, not a loading state", async () => {
+    const { host, renderUi } = await setup({ connect: false });
+    act(() => host.setState("saved-1", { state: "offline", since: Date.now(), attempt: 1, next_retry_at: Date.now() + 1000 }));
+    renderUi(ui());
+    expect(await screen.findByText("Not connected")).toBeInTheDocument();
+    expect(screen.queryByText("Loading the chat")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(host.calls.some((c) => c.command === "resume_connections")).toBe(true);
+  });
+});
+
+describe("the Send to Stop swap", () => {
+  it("ignores a second tap right after Send, then Stop works", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { host, renderUi } = await setup();
+      renderUi(ui());
+      await screen.findByText(FIRST);
+      await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Go{Enter}");
+      const stop = await screen.findByRole("button", { name: "Stop agent" });
+      await userEvent.click(stop); // the double tap's second tap
+      expect(host.rpcCalls("stop_agent")).toHaveLength(0);
+      vi.setSystemTime(Date.now() + 1000);
+      await userEvent.click(screen.getByRole("button", { name: "Stop agent" }));
+      await waitFor(() => expect(host.rpcCalls("stop_agent")).toHaveLength(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("roles", () => {
+  const prompt = () => ({
+    workspace_id: "ws-1",
+    chat_session_id: "chat-1",
+    tool_use_id: "tool-bash",
+    tool_name: "Bash",
+    request_id: "r2",
+    input: { command: "git push" },
+  });
+
+  it.each([
+    ["viewer", false, false],
+    ["collaborator", true, false],
+    ["approver", true, true],
+  ] as const)("a %s can answer: %s, approve: %s", async (role, canAnswer, canApprove) => {
+    const { host, renderUi } = await setup({ role });
+    renderUi(ui());
+    await screen.findByText(FIRST);
+    act(() => host.emit("agent-permission-prompt", { connection_id: "saved-1", payload: prompt() }));
+    await screen.findByText(/git push/);
+    expect(!!screen.queryByRole("button", { name: "Answer" })).toBe(canAnswer);
+    expect(!!screen.queryByRole("button", { name: "Allow once" })).toBe(canApprove);
+    expect(!!screen.queryByRole("button", { name: "Deny" })).toBe(canApprove);
+    expect(screen.queryAllByText(/View only/)).toHaveLength(canAnswer && canApprove ? 0 : canAnswer || canApprove ? 1 : 2);
+  });
+});

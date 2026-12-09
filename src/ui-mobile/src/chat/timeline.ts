@@ -14,6 +14,8 @@ export interface Subagent {
   description: string | null;
   model: string | null;
   running: boolean;
+  /** Ended badly: failed, stopped or killed. */
+  failed: boolean;
   lastTool: string | null;
   lastTarget: string | null;
 }
@@ -57,13 +59,14 @@ function activityOf(raw: unknown): Activity | null {
           description: str(a, "agent_description") ?? str(input, "description"),
           model: str(a, "agent_model") ?? str(input, "model"),
           running: status === "running",
+          failed: status === "failed" || status === "stopped" || status === "killed" || status === "error",
           lastTool: str(a, "agent_last_tool_name"),
           lastTarget: null,
         },
       },
     };
   }
-  return { id, ordinal, item: { kind: "tool", name, target: targetOf(input) ?? str(a, "summary") } };
+  return { id, ordinal, item: { kind: "tool", name, target: targetOf(input, name) ?? str(a, "summary") } };
 }
 
 function roleOf(raw: string | null): "user" | "assistant" | "system" {
@@ -159,6 +162,7 @@ export function liveItems(tools: readonly LiveTool[], persisted: ReadonlySet<str
             description: t.description,
             model: t.model,
             running: !t.done,
+            failed: false,
             lastTool: t.lastTool,
             lastTarget: t.lastTarget,
           },

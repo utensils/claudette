@@ -99,3 +99,29 @@ describe("PlanScreen", () => {
     expect(screen.getByRole("button", { name: "Keep planning" })).toBeDisabled();
   });
 });
+
+describe("PlanScreen roles", () => {
+  it("shows the plan read-only to a collaborator: no Approve and run, no Ask for changes", async () => {
+    const { renderUi } = await setup({ role: "collaborator" });
+    renderUi(ui());
+    expect(await screen.findByText("Add a cursor type")).toBeInTheDocument();
+    expect(screen.getByText(/View only/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve and run" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Keep planning" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Ask for changes" })).not.toBeInTheDocument();
+  });
+
+  it("lets an approver decide", async () => {
+    const { renderUi } = await setup({ role: "approver" });
+    renderUi(ui());
+    expect(await screen.findByRole("button", { name: "Approve and run" })).toBeEnabled();
+    expect(screen.queryByText(/View only/)).not.toBeInTheDocument();
+  });
+
+  it("has an ask field whose caption wraps rather than a placeholder that can be cut off", async () => {
+    const { renderUi } = await setup();
+    renderUi(ui());
+    const field = await screen.findByRole("textbox", { name: "Ask for changes" });
+    expect(field).not.toHaveAttribute("placeholder");
+  });
+});

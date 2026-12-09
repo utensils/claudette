@@ -1,14 +1,14 @@
 import { useReducer } from "react";
 import { useTranslation } from "react-i18next";
-import { NavBar, PillButton, TabBar, type TabBarItem } from "./design";
-import { FEATURE, FACTORIES_FEATURE, USAGE_FEATURE, useInbox } from "./client";
-import { disconnect } from "./services/rpc";
+import { NavBar, TabBar, type TabBarItem } from "./design";
+import { FEATURE, FACTORIES_FEATURE, USAGE_FEATURE, useInbox, useMobileClient } from "./client";
 import type { ActiveConnection } from "./types";
 import { ChatScreen } from "./screens/ChatScreen";
 import { InboxScreen } from "./screens/InboxScreen";
 import { PairScreen } from "./screens/PairScreen";
 import { PlanScreen } from "./screens/PlanScreen";
 import { RelayScreen } from "./screens/RelayScreen";
+import { MachinePill } from "./shell/MachinePill";
 import { FeatureTab } from "./shell/FeatureTab";
 import { navigate, type Route, type Tab } from "./shell/nav";
 import { Screen } from "./shell/Screen";
@@ -19,25 +19,10 @@ const isRelayed = (c: ActiveConnection) => c.id.startsWith("relay:");
 
 const START: Route = { kind: "pair" };
 
-// Dev builds only (`?route=` with the mock host): start past the Pair screen.
-function startRoute(initial: string | null | undefined): Route {
-  const machine = { id: "saved-1", name: "Studio" };
-  switch (initial) {
-    case "inbox":
-      return { kind: "main", machine, tab: "inbox", stack: [] };
-    case "chat":
-      return { kind: "main", machine, tab: "inbox", stack: [{ kind: "chat", chatSessionId: "chat-1", workspaceId: "ws-1", title: "Saved payment methods" }] };
-    case "plan":
-      return { kind: "main", machine, tab: "inbox", stack: [{ kind: "plan", chatSessionId: "chat-2", workspaceId: "ws-1", toolUseId: "tool-p", title: "Order history pagination" }] };
-    case "relay":
-      return { kind: "relay" };
-    default:
-      return START;
-  }
-}
-
-export function App({ initial }: { initial?: string | null } = {}) {
-  const [route, dispatch] = useReducer(navigate, initial, startRoute);
+/** `initial` lets a dev build start past the Pair screen; production never passes it. */
+export function App({ initial = START }: { initial?: Route } = {}) {
+  const [route, dispatch] = useReducer(navigate, initial);
+  const client = useMobileClient();
 
   switch (route.kind) {
     case "pair":
@@ -61,7 +46,7 @@ export function App({ initial }: { initial?: string | null } = {}) {
           route={route}
           dispatch={dispatch}
           onSwitchMachine={() => {
-            if (isRelayed(route.machine)) void disconnect(route.machine.id).catch(() => undefined);
+            if (isRelayed(route.machine)) void client.command("disconnect", { id: route.machine.id }).catch(() => undefined);
             dispatch({ type: "pair" });
           }}
         />
@@ -126,12 +111,7 @@ function Main({ route, dispatch, onSwitchMachine }: MainProps) {
         <NavBar
           title={items.find((i) => i.id === tab)?.label ?? ""}
           trailing={
-            <PillButton
-              label={machine.name}
-              variant="ghost"
-              icon="chevron-left"
-              onPress={onSwitchMachine}
-            />
+            <MachinePill machine={machine} onPress={onSwitchMachine} />
           }
         />
       }

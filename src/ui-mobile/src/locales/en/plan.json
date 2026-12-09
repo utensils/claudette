@@ -21,8 +21,8 @@
   "risk_secrets": "Touches secrets or credentials",
   "risk_production": "Affects production",
   "ask_label": "Ask for changes",
-  "ask_placeholder": "Ask for changes…",
   "keep_planning": "Keep planning",
   "approve_run": "Approve and run",
-  "decide_failed": "Not sent"
+  "decide_failed": "Not sent",
+  "view_only": "View only. This phone's role on this machine cannot approve plans."
 }

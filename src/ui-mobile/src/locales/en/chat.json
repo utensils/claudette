@@ -19,5 +19,9 @@
   "plan_on": "Plan on",
   "plan_off": "Plan off",
   "model_default": "Default model",
-  "model_sheet": "Model"
+  "model_sheet": "Model",
+  "offline_title": "Not connected",
+  "offline_body": "Claudette cannot reach {{name}} to load this chat.",
+  "offline_retry": "Try again",
+  "running_state": "Agent running"
 }

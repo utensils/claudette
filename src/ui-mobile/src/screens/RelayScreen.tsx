@@ -1,22 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GroupedList, ListRow, NavBar, PillButton, PillRow, SectionHeader, TextInputRow } from "../design";
 import { Screen } from "../shell/Screen";
 import styles from "./RelayScreen.module.css";
-import {
-  relayBeginEnrol,
-  relayCancel,
-  relayConfirmEnrol,
-  relayConnect,
-  relayDevices,
-  relayPollEnrol,
-  relayPollSignIn,
-  relayReset,
-  relayStartSignIn,
-  relayStatus,
-  relayTurnOff,
-  relayTurnOn,
-} from "../services/rpc";
+import { relayApi } from "../services/rpc";
 import { scanQr } from "../services/scanner";
 import type {
   ActiveConnection,
@@ -27,6 +14,7 @@ import type {
   SignInStarted,
 } from "../types";
 import { errorMessage } from "../client/errors";
+import { useMobileClient } from "../client";
 
 interface Props {
   // An enrolment link scanned on the connect screen, to redeem at once.
@@ -56,6 +44,21 @@ const DEVICES_REFRESH_MS = 10000;
 // never interprets error text: progress states say whether to go on.
 export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
   const { t } = useTranslation("relay");
+  const client = useMobileClient();
+  const {
+    relayBeginEnrol,
+    relayCancel,
+    relayConfirmEnrol,
+    relayConnect,
+    relayDevices,
+    relayPollEnrol,
+    relayPollSignIn,
+    relayReset,
+    relayStartSignIn,
+    relayStatus,
+    relayTurnOff,
+    relayTurnOn,
+  } = useMemo(() => relayApi(client), [client]);
   const [status, setStatus] = useState<RelayStatus | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [devices, setDevices] = useState<RelayDevice[]>([]);
@@ -75,7 +78,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       return true;
     }
     return false;
-  }, []);
+  }, [relayStatus]);
 
   const loadDevices = useCallback(
     async (quiet = false) => {
@@ -92,7 +95,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
         if (!quiet) setBusy(false);
       }
     },
-    [checkRemoved],
+    [checkRemoved, relayDevices],
   );
 
   // Resolves to whether the enrolment started.
@@ -115,7 +118,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
         setBusy(false);
       }
     },
-    [],
+    [relayBeginEnrol],
   );
 
   // "Remove and add again": the old enrolment may be gone even if the
@@ -135,7 +138,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
     setPhase({ kind: "devices" });
     void relayStatus().then(setStatus);
     void loadDevices();
-  }, [loadDevices]);
+  }, [loadDevices, relayStatus]);
 
   useEffect(() => {
     void relayStatus()
@@ -163,7 +166,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
         setError(errorMessage(e));
         setPhase({ kind: "choose" });
       });
-  }, [initialLink, begin, loadDevices]);
+  }, [initialLink, begin, loadDevices, relayStatus]);
 
   const applyEnrolProgress = useCallback(
     (p: EnrolProgress) => {
@@ -230,7 +233,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [phase, applyEnrolProgress, t]);
+  }, [phase, applyEnrolProgress, t, relayCancel, relayPollEnrol]);
 
   // Poll single sign-on at the interval the relay asked for, the same way.
   useEffect(() => {
@@ -285,7 +288,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [phase, t]);
+  }, [phase, t, relayCancel, relayPollSignIn]);
 
   // Keep the machine list current while it is shown.
   useEffect(() => {
@@ -424,8 +427,25 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
           </section>
           <section className={styles.section}>
             <SectionHeader title={t("by_hand")} />
-            <TextInputRow label={t("relay_address")} placeholder={t("relay_address_placeholder")} value={relayUrl} onChange={setRelayUrl} />
-            <TextInputRow label={t("code_label")} placeholder={t("code_placeholder")} value={code} onChange={setCode} />
+            <TextInputRow
+              label={t("relay_address")}
+              placeholder={t("relay_address_placeholder")}
+              value={relayUrl}
+              onChange={setRelayUrl}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              inputMode="url"
+            />
+            <TextInputRow
+              label={t("code_label")}
+              placeholder={t("code_placeholder")}
+              value={code}
+              onChange={setCode}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+            />
             <PillRow>
               <PillButton
                 label={t("use_code")}

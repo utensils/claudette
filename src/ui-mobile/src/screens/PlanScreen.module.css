@@ -103,3 +103,12 @@
   line-height: var(--type-meta-lh);
   overflow-wrap: anywhere;
 }
+
+.askCaption,
+.viewOnly {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  overflow-wrap: anywhere;
+}

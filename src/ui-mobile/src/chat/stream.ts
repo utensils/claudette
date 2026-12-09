@@ -77,7 +77,7 @@ export function applyStreamEvent(turn: LiveTurn, event: unknown): LiveTurn {
       if (!id || !name) continue;
       if (parent) {
         // A subagent's own tool call: it is the parent's "latest" line.
-        tools = tools.map((t) => (t.id === parent ? { ...t, lastTool: name, lastTarget: targetOf(asRecord(b.input) ?? {}) } : t));
+        tools = tools.map((t) => (t.id === parent ? { ...t, lastTool: name, lastTarget: targetOf(asRecord(b.input) ?? {}, name) } : t));
       } else if (!tools.some((t) => t.id === id)) {
         const input = asRecord(b.input) ?? {};
         tools = [
@@ -85,7 +85,7 @@ export function applyStreamEvent(turn: LiveTurn, event: unknown): LiveTurn {
           {
             id,
             name,
-            target: targetOf(input),
+            target: targetOf(input, name),
             model: str(input, "model"),
             description: str(input, "description"),
             isAgent: AGENT_TOOLS.has(name),

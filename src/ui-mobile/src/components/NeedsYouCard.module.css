@@ -43,3 +43,17 @@
   line-height: var(--type-meta-lh);
   overflow-wrap: anywhere;
 }
+
+.inlineCode {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  overflow-wrap: anywhere;
+}
+
+.viewOnly {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+}

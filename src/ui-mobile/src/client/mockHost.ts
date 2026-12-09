@@ -37,6 +37,8 @@ export interface MockHostOptions {
   profile?: HostProfile;
   /** Override the advertised features (desktop and server profiles). */
   features?: string[];
+  /** The role the host reports for this phone (`capabilities.role`). */
+  role?: string;
 }
 
 export interface HeldCall {
@@ -152,7 +154,7 @@ export function wireRunning(fields: Json = {}): Json {
   };
 }
 
-function capabilitiesReply(profile: HostProfile, features?: string[]): RpcHandler {
+function capabilitiesReply(profile: HostProfile, features?: string[], role?: string): RpcHandler {
   return () => {
     switch (profile) {
       case "legacy-server":
@@ -169,6 +171,7 @@ function capabilitiesReply(profile: HostProfile, features?: string[]): RpcHandle
           remote_protocol: 1,
           host_kind: profile,
           features: features ?? (profile === "desktop" ? DESKTOP_FEATURES : SERVER_FEATURES),
+          ...(role ? { role } : {}),
         };
     }
   };
@@ -202,13 +205,15 @@ export class MockHost implements Transport {
     removed: null,
     store_name: "the iOS Keychain",
   };
+  /** What `relay_devices` returns. */
+  relayDevices: Json[] = [];
   /** What `resume_connections` does; nothing by default. */
   onResume: () => void = () => {};
 
   constructor(options: MockHostOptions = {}) {
     const profile = options.profile ?? "desktop";
     const servesInbox = profile === "desktop" || profile === "server";
-    this.handlers.set("capabilities", capabilitiesReply(profile, options.features));
+    this.handlers.set("capabilities", capabilitiesReply(profile, options.features, options.role));
     for (const [method, handler] of Object.entries(this.defaults())) {
       if (method === INBOX_METHOD && !servesInbox) continue;
       this.handlers.set(method, handler);
@@ -354,6 +359,18 @@ export class MockHost implements Transport {
         return Promise.resolve(classifyScan(str(args, "content") ?? ""));
       case "relay_status":
         return Promise.resolve(this.relay);
+      case "relay_devices":
+        return Promise.resolve(this.relayDevices);
+      case "relay_connect": {
+        const id = str(args, "deviceId") ?? "";
+        const device = this.relayDevices.find((d) => str(d, "device_id") === id);
+        return Promise.resolve({ id: `relay:${id}`, name: (device && str(device, "name")) ?? "Relayed machine" });
+      }
+      case "relay_cancel":
+      case "relay_turn_off":
+      case "relay_turn_on":
+      case "relay_reset":
+        return Promise.resolve(null);
       case "disconnect":
         return Promise.resolve(null);
       case "connect_saved": {

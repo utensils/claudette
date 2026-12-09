@@ -36,5 +36,7 @@
   "update_title": "Update Claudette on your desktop",
   "update_body": "{{feature}} needs a newer Claudette on {{name}}.",
   "soon_title": "{{feature}} is coming to this phone",
-  "soon_body": "This screen arrives in a later build."
+  "soon_body": "This screen arrives in a later build.",
+  "machine_pill": "{{name}}, {{status}}. Switch machine",
+  "banner_state_connected": "Connected"
 }

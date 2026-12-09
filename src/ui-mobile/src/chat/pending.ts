@@ -66,9 +66,13 @@ export function planOf(input: Json): string {
   return str(input, "plan") ?? "";
 }
 
-/** What a permission prompt wants to run or touch, for its card. */
-export function targetOf(input: Json): string | null {
-  for (const key of ["command", "file_path", "path", "url", "pattern"]) {
+/** What a permission prompt wants to run or touch, for its card. A search names its pattern, not the folder it looks in. */
+export function targetOf(input: Json, toolName?: string | null): string | null {
+  const keys =
+    toolName === "Grep" || toolName === "Glob"
+      ? ["pattern", "command", "file_path", "path", "url"]
+      : ["command", "file_path", "path", "url", "pattern"];
+  for (const key of keys) {
     const v = str(input, key);
     if (v) return v;
   }

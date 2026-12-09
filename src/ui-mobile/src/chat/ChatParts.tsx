@@ -33,10 +33,12 @@ export function SubagentCard({ agents }: { agents: Subagent[] }) {
   const running = agents.filter((a) => a.running);
   const model = agents.find((a) => a.model)?.model ?? null;
   const live = running.find((a) => a.lastTool) ?? null;
+  // Running while any agent runs; else stopped if one ended badly; else done.
+  const glyph = running.length > 0 ? "running" : agents.some((a) => a.failed) ? "stopped" : "done";
   return (
     <Card as="section" className={styles.agents}>
       <div className={styles.agentsHead}>
-        <StatusGlyph state={running.length > 0 ? "running" : "done"} size="sm" />
+        <StatusGlyph state={glyph} size="sm" />
         <b className={styles.agentsCount}>{t("agents_count", { count: agents.length })}</b>
         <span className={styles.agentsRunning}>{t("agents_running", { count: running.length })}</span>
         {model ? <ModelChip model={model} className={styles.agentsModel} /> : null}

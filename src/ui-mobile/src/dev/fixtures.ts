@@ -166,11 +166,13 @@ export interface FixtureOptions {
   profile?: HostProfile;
   /** Start with nothing waiting. */
   empty?: boolean;
+  /** The phone's role on the host. */
+  role?: string;
 }
 
 /** A mock host with the fixtures above, connected as `saved-1`. */
 export function fixtureHost(options: FixtureOptions = {}): MockHost {
-  const host = new MockHost({ profile: options.profile ?? "desktop" });
+  const host = new MockHost({ profile: options.profile ?? "desktop", role: options.role });
   host.setInbox(options.empty ? { needs_you: [], running: [] } : INBOX);
   host.reply("get_chat_snapshot", (p) =>
     p.chat_session_id === "chat-2" ? planSnapshot() : chatSnapshot(),
