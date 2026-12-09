@@ -24,7 +24,14 @@ The **Share this machine** modal shows the connection string and renders it as a
 claudette://work-laptop.local:7683/aBcDeFgH1234...
 ```
 
-**Stop sharing** closes the server and disconnects every paired device. **Reset pairing** issues a new connection string and revokes every paired device; each one has to pair again. Use it if a device is lost or the string leaked.
+**Each connection string pairs one device.** As soon as a device pairs, the string (and its QR code) stops working and the modal shows a new one. Devices that already paired keep their access. Claudette shows a notification naming the device and the role it paired with.
+
+- **New devices pair as** sets the [role](#roles) the next device gets. It starts at **Owner**, which is the access every paired device had before roles existed. Changing it issues a new connection string, so a string you handed out earlier can't pair with the new role.
+- **Paired devices** lists every device paired with this machine, with when it paired and when it was last seen. Pick a role from a device's menu to change it: the device is disconnected and gets the new role when it reconnects. Claudette on a desktop reconnects on its own within a few seconds. **Revoke** (click it twice to confirm) disconnects the device and forgets it; it has to pair again.
+- **Stop sharing** closes the server and disconnects every paired device.
+- **Reset pairing** issues a new connection string and revokes every paired device; each one has to pair again. Use it if a device is lost or a string leaked.
+
+Roles and paired devices can only be changed on the machine itself. A paired device, even an Owner, can only un-pair itself.
 
 ## Headless Server (Standalone)
 
@@ -44,9 +51,11 @@ On startup it prints the connection string:
 claudette-server v0.28.0 listening on wss://0.0.0.0:7683
 Name: Work Laptop
 
-Connection string (paste into Claudette):
+Connection string (paste into Claudette; it pairs one device):
   claudette://work-laptop.local:7683/aBcDeFgH1234...
 ```
+
+Each connection string pairs one device. When a device pairs, the running server prints the string that replaces it.
 
 The standalone server reads the same database as the desktop app on that machine. Add repositories with the desktop app (or the [`claudette` CLI](/claudette/features/cli-client/)) on the server machine; remote clients can't add repositories yet. At startup the standalone server also captures the user's login-shell environment, so agents and terminals get the same `PATH` and toolchains as an interactive shell.
 
@@ -87,8 +96,21 @@ Terminals opened on a remote workspace get IDs of their own on your machine, so 
 # Regenerate the pairing token (revokes all existing sessions)
 claudette-server regenerate-token
 
-# Print the current connection string
+# Print the current connection string (it pairs one device; needs an existing config)
 claudette-server show-connection-string
+
+# Print a fresh connection string; the previous one stops working.
+# --role sets the role the next device pairs with (default: unchanged, Owner at first)
+claudette-server new-pairing --role viewer
+
+# List paired devices with their ids, roles, and when they were last seen
+claudette-server devices
+
+# Change a device's role (by id, or a unique prefix of it)
+claudette-server set-role 3f9a2c collaborator
+
+# Revoke one device
+claudette-server revoke 3f9a2c
 
 # Bind to a specific interface or port
 claudette-server --bind 192.168.1.50 --port 9000
@@ -96,6 +118,8 @@ claudette-server --bind 192.168.1.50 --port 9000
 # Disable mDNS advertisement
 claudette-server --no-mdns
 ```
+
+These subcommands edit the server's `server.toml` and work whether or not the server is running. A running server picks a change up within about a second: a device whose role changed or that was revoked is disconnected; one whose role changed gets the new role when it reconnects.
 
 ## Security
 
@@ -105,7 +129,7 @@ All traffic is encrypted with **TLS**. The local app pins the server's certifica
 - Later connections authenticate with the saved session token, and only if the server presents the pinned certificate.
 - If the server's certificate changes, the connection is refused until you pair again.
 
-Treat the connection string like a password: anyone who pairs with it gets the Owner role.
+Treat the connection string like a password until it's used: the first device to pair with it gets the role chosen for new devices (Owner unless you changed it). A string can pair only one device, and if two devices try the same string at once, only one succeeds.
 
 ## Roles
 
@@ -119,7 +143,7 @@ Each paired device has a role, and the machine being shared checks it on every r
 | **Operator** | Open terminals and see terminal output, add folders to a session, and create, archive, or restore workspaces |
 | **Owner** | Everything, including the machine's settings, routines, plugins, and plan files |
 
-- **Existing devices are Owners.** Every device paired before roles existed, and every device paired now, keeps full access. Choosing a lower role for a device is coming with role management.
+- **Existing devices are Owners.** Every device paired before roles existed keeps full access, and new devices pair as Owner unless you choose another role under **New devices pair as**. Change a device's role in **Paired devices**, or with `claudette-server set-role` on a headless server.
 - **Collaborators can't skip tool approval.** A Viewer can't send prompts. A Collaborator's prompt runs at the read-only or standard permission level: a request for full access (or a prompt from an older app that sends no level) runs at standard, which still asks before running shell commands. A Collaborator can steer or queue a message into a running turn only when that turn asks for approval. Steering a turn that runs with full access needs an Approver.
 - **Some settings are never remote.** No device, not even an Owner, can change relay settings or role grants over a pairing. Change those on the machine itself.
 - **Terminal output needs Operator.** Output from every terminal on the shared machine, including ones opened there, is sent only to Operators and Owners.

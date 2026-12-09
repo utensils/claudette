@@ -35,6 +35,8 @@ clap = { version = "4", features = ["derive"] }
 futures-util = "0.3"
 gethostname = "1"
 hex = "0.4"
+# Constant-time token comparison (already in the lockfile via rustls).
+subtle = "2.6"
 # Structured logging. We re-emit through the Rust `tracing` registry
 # so when the server is embedded inside the Tauri binary (the default
 # `server` feature path), every event lands in the same daily log

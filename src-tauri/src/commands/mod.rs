@@ -35,6 +35,7 @@ pub mod scheduling;
 pub mod scm;
 pub mod session_dirs;
 pub mod settings;
+pub mod share;
 pub mod shell;
 pub mod slash_commands;
 pub mod storage;

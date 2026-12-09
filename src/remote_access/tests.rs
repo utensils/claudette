@@ -292,6 +292,37 @@ fn moved_methods_sit_at_their_new_roles() {
     assert_eq!(methods::required_role("read_plan_file"), Some(Role::Owner));
 }
 
+#[test]
+fn role_management_is_never_remote_callable() {
+    for method in methods::LOCAL_ONLY_METHODS {
+        assert!(
+            methods::required_role(method).is_none(),
+            "{method} is local-only but sits in the remote table"
+        );
+        assert!(
+            matches!(
+                denied(
+                    Role::Owner,
+                    method,
+                    json!({"id": "sess-2", "role": "owner"})
+                ),
+                AccessDenied::UnknownMethod { .. }
+            ),
+            "{method} reached an Owner"
+        );
+    }
+}
+
+#[test]
+fn roles_parse_from_their_spelling_in_any_case() {
+    for role in Role::ALL {
+        assert_eq!(role.as_str().parse::<Role>().unwrap(), role);
+        assert_eq!(role.to_string().parse::<Role>().unwrap(), role);
+    }
+    assert!("admin".parse::<Role>().is_err());
+    assert!("".parse::<Role>().is_err());
+}
+
 mod confinement {
     use super::super::confine;
     use crate::db::Database;

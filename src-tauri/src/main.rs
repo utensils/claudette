@@ -1463,6 +1463,10 @@ fn main() {
             commands::remote::stop_local_server,
             commands::remote::reset_local_server_pairing,
             commands::remote::get_local_server_status,
+            commands::share::list_local_server_devices,
+            commands::share::set_local_server_device_role,
+            commands::share::revoke_local_server_device,
+            commands::share::set_local_server_pairing_role,
             // Debug (dev builds only — cfg-gated in commands/debug.rs)
             #[cfg(debug_assertions)]
             commands::debug::debug_eval_js,
