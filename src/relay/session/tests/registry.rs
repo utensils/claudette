@@ -26,6 +26,7 @@ fn guest(device: u8, own: bool) -> GuestIdentity {
         device_name: format!("device {device}"),
         device_fingerprint: String::new(),
         account_fingerprint: String::new(),
+        display_name: None,
     }
 }
 

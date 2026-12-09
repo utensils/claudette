@@ -4,6 +4,7 @@ pub use child_run::{ChildRun, ChildRunStatus};
 mod subagent;
 pub use subagent::{SubagentRun, SubagentRunUpdate};
 mod attachment;
+mod author;
 pub mod cesp;
 mod chat_message;
 mod chat_session;
@@ -29,6 +30,7 @@ mod workspace;
 
 pub use agent_conclusion::AgentConclusion;
 pub use attachment::{Attachment, AttachmentOrigin};
+pub use author::Author;
 pub use cesp::{
     CespCategorySounds, CespManifest, CespSound, InstalledPack, InstalledPackMeta, RegistryIndex,
     RegistryPack,

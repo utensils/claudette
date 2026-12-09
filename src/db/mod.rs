@@ -133,6 +133,8 @@ mod relay_grants;
 pub use relay_grants::{GrantTargetKind, InviteProposalRow, PersonGrantRow, ScopedWorkspaceRow};
 
 mod documents;
+mod attribution;
+pub use attribution::{AttributionRow, ClaimMessageError};
 
 #[cfg(test)]
 pub(crate) mod test_support;

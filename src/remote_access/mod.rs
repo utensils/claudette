@@ -131,6 +131,14 @@ pub struct CallerContext {
     /// agents it prompted), not a request the caller sent. Such a call is
     /// never the factory owner's own, whatever the role ([`Self::is_owner_acting`]).
     pub host_cleanup: bool,
+    /// Relayed sessions: the verified fingerprint of the guest's account
+    /// (its pinned device log). What attribution records as the identity.
+    pub account_fingerprint: Option<String>,
+    /// Relayed sessions: the name the relay supplied for the guest's
+    /// account. Unverified: shown next to the fingerprint, never trusted.
+    pub display_name: Option<String>,
+    /// Relayed sessions: the guest is a device of this host's own account.
+    pub own_account: bool,
 }
 
 impl CallerContext {
@@ -148,6 +156,9 @@ impl CallerContext {
             account_id: None,
             scope: Arc::new(scope::Scope::Machine),
             host_cleanup: false,
+            account_fingerprint: None,
+            display_name: None,
+            own_account: false,
         }
     }
 
@@ -175,6 +186,9 @@ impl CallerContext {
             account_id: Some(account_id.into()),
             scope,
             host_cleanup: false,
+            account_fingerprint: None,
+            display_name: None,
+            own_account: false,
         }
     }
 
@@ -184,6 +198,21 @@ impl CallerContext {
     /// never from a param.
     pub fn is_owner_acting(&self) -> bool {
         self.role == Role::Owner && self.scope.is_machine() && !self.host_cleanup
+    }
+
+    /// Add who a relayed caller's account is: its verified fingerprint,
+    /// the relay-supplied (unverified) name, and whether it is this
+    /// host's own account. Used to attribute what the caller does (#1127).
+    pub fn with_account_identity(
+        mut self,
+        account_fingerprint: impl Into<String>,
+        display_name: Option<String>,
+        own_account: bool,
+    ) -> Self {
+        self.account_fingerprint = Some(account_fingerprint.into());
+        self.display_name = display_name.filter(|n| !n.trim().is_empty());
+        self.own_account = own_account;
+        self
     }
 }
 

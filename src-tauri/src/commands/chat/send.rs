@@ -374,6 +374,7 @@ fn post_agent_auth_failure_message(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
 
     match Database::open(db_path).and_then(|db| db.insert_chat_message(&message)) {
@@ -846,6 +847,7 @@ fn prepare_user_send(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id,
+        author: None,
     };
 
     let mut att_models: Vec<claudette::model::Attachment> = Vec::new();
@@ -2012,6 +2014,7 @@ pub async fn send_chat_message(
                 cache_read_tokens: None,
                 cache_creation_tokens: None,
                 scheduled_task_id: None,
+                author: None,
             };
             if let Err(err) = db.insert_chat_message(&warning) {
                 // Logging-only: a missing warning shouldn't block the turn.
@@ -3080,6 +3083,7 @@ pub async fn send_chat_message(
                     cache_read_tokens: None,
                     cache_creation_tokens: None,
                     scheduled_task_id: None,
+                    author: None,
                 };
                 let _ = db.insert_chat_message(&msg);
             }
@@ -3716,6 +3720,7 @@ mod tests {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         }
     }
 

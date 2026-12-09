@@ -373,6 +373,7 @@ fn copy_history(
             cache_read_tokens: msg.cache_read_tokens,
             cache_creation_tokens: msg.cache_creation_tokens,
             scheduled_task_id: msg.scheduled_task_id.clone(),
+            author: None,
         };
         db.insert_chat_message(&copied)?;
     }
@@ -687,6 +688,7 @@ mod tests {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         }
     }
 
@@ -1242,6 +1244,7 @@ mod tests {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         })
         .unwrap();
         db.insert_checkpoint(&ConversationCheckpoint {

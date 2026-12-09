@@ -1,0 +1,365 @@
+//! Workspace presence (issue #1127, relay phase 2): who is looking at a
+//! workspace, typing in one of its chats, or in one of its terminals.
+//!
+//! Presence is small, frequent and droppable. Participants report it
+//! (guests with the `presence.update` method, the host's own user through
+//! the app), every report lives for a short time, and the host publishes
+//! one [`PRESENCE_EVENT`] per workspace whenever what it shows changes. A
+//! lost event heals itself: participants report again well within
+//! [`PRESENCE_TTL`], and a participant who stops reporting expires.
+//!
+//! Events are per workspace and carry `workspace_id`, so the event filter
+//! sends each one only to callers whose scope covers that workspace, at the
+//! minimum role in [`crate::remote_access::events::REMOTE_EVENTS`].
+//!
+//! [`PresenceBoard`] is the state, with the clock passed in; [`PresenceHub`]
+//! wraps it for a host, with a sweeper task that expires old reports.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::db::Database;
+use crate::model::Author;
+use crate::remote_access::{CallerContext, Role};
+
+/// The event a host publishes with a workspace's [`WorkspacePresence`].
+pub const PRESENCE_EVENT: &str = "workspace-presence";
+
+/// The key of the host's own user.
+pub const LOCAL_PARTICIPANT: &str = "local";
+
+/// How long a report lasts. Clients report every [`REPORT_INTERVAL`].
+pub const PRESENCE_TTL: Duration = Duration::from_secs(30);
+
+/// How often a client reports while it shows a workspace.
+pub const REPORT_INTERVAL: Duration = Duration::from_secs(10);
+
+/// How long "typing" lasts after the last keystroke report.
+pub const TYPING_TTL: Duration = Duration::from_secs(6);
+
+/// How often the hub looks for expired reports.
+const SWEEP_INTERVAL: Duration = Duration::from_secs(2);
+
+/// What a participant says it is doing, in one workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PresenceReport {
+    pub workspace_id: String,
+    #[serde(default)]
+    pub chat_session_id: Option<String>,
+    #[serde(default)]
+    pub typing: bool,
+    #[serde(default)]
+    pub in_terminal: bool,
+}
+
+impl PresenceReport {
+    /// Read a report from `presence.update` params.
+    pub fn from_params(params: &Value) -> Result<Self, String> {
+        let mut report: PresenceReport =
+            serde_json::from_value(params.clone()).map_err(|e| format!("invalid presence: {e}"))?;
+        if report.workspace_id.is_empty() {
+            return Err("missing workspace_id".into());
+        }
+        report.chat_session_id = report.chat_session_id.filter(|c| !c.is_empty());
+        Ok(report)
+    }
+
+    /// Drop what `role` could not be doing: typing needs a role that can
+    /// send prompts (Collaborator), a terminal needs Operator. `None` is
+    /// the host's own user.
+    pub fn clamp_to(mut self, role: Option<Role>) -> Self {
+        if let Some(role) = role {
+            self.typing &= role >= Role::Collaborator;
+            self.in_terminal &= role >= Role::Operator;
+        }
+        self
+    }
+}
+
+/// One participant as others see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Participant {
+    /// Opaque and stable for the participant's session. `"local"` is the
+    /// host's own user.
+    pub key: String,
+    /// `None`: the host's own user.
+    pub author: Option<Author>,
+    pub chat_session_id: Option<String>,
+    pub typing: bool,
+    pub in_terminal: bool,
+}
+
+/// Everyone present in one workspace: the [`PRESENCE_EVENT`] payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WorkspacePresence {
+    pub workspace_id: String,
+    /// Sorted by key.
+    pub participants: Vec<Participant>,
+}
+
+#[derive(Debug, Clone)]
+struct Entry {
+    author: Option<Author>,
+    workspace_id: String,
+    chat_session_id: Option<String>,
+    typing_until: Option<Instant>,
+    in_terminal: bool,
+    until: Instant,
+}
+
+impl Entry {
+    fn shown(&self, key: &str, now: Instant) -> Participant {
+        Participant {
+            key: key.to_string(),
+            author: self.author.clone(),
+            chat_session_id: self.chat_session_id.clone(),
+            typing: self.typing_until.is_some_and(|t| t > now),
+            in_terminal: self.in_terminal,
+        }
+    }
+}
+
+/// Presence state. Every participant is in at most one workspace.
+#[derive(Debug, Default)]
+pub struct PresenceBoard {
+    entries: BTreeMap<String, Entry>,
+}
+
+impl PresenceBoard {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Everyone in `workspace_id` at `now`.
+    pub fn snapshot(&self, workspace_id: &str, now: Instant) -> WorkspacePresence {
+        WorkspacePresence {
+            workspace_id: workspace_id.to_string(),
+            participants: self
+                .entries
+                .iter()
+                .filter(|(_, e)| e.workspace_id == workspace_id && e.until > now)
+                .map(|(k, e)| e.shown(k, now))
+                .collect(),
+        }
+    }
+
+    /// Record `report` from participant `key`. Returns the workspaces whose
+    /// presence changed: the one reported, and the one it left, if any.
+    pub fn report(
+        &mut self,
+        key: &str,
+        author: Option<Author>,
+        report: PresenceReport,
+        now: Instant,
+    ) -> Vec<String> {
+        let before = self.entries.get(key).map(|e| (e.workspace_id.clone(), e.shown(key, now)));
+        let typing_until = if report.typing {
+            Some(now + TYPING_TTL)
+        } else {
+            None
+        };
+        let entry = Entry {
+            author,
+            workspace_id: report.workspace_id,
+            chat_session_id: report.chat_session_id,
+            typing_until,
+            in_terminal: report.in_terminal,
+            until: now + PRESENCE_TTL,
+        };
+        let after = (entry.workspace_id.clone(), entry.shown(key, now));
+        self.entries.insert(key.to_string(), entry);
+        match before {
+            Some(before) if before == after => Vec::new(),
+            Some((old_ws, _)) if old_ws != after.0 => vec![old_ws, after.0],
+            _ => vec![after.0],
+        }
+    }
+
+    /// Participant `key` left. Returns the workspace it was in.
+    pub fn leave(&mut self, key: &str) -> Vec<String> {
+        self.entries
+            .remove(key)
+            .map(|e| vec![e.workspace_id])
+            .unwrap_or_default()
+    }
+
+    /// Drop expired reports and stale "typing". Returns the workspaces
+    /// whose presence changed.
+    pub fn expire(&mut self, now: Instant) -> Vec<String> {
+        let mut changed = BTreeSet::new();
+        self.entries.retain(|_, e| {
+            if e.until <= now {
+                changed.insert(e.workspace_id.clone());
+                return false;
+            }
+            if e.typing_until.is_some_and(|t| t <= now) {
+                e.typing_until = None;
+                changed.insert(e.workspace_id.clone());
+            }
+            true
+        });
+        changed.into_iter().collect()
+    }
+}
+
+type Publish = Box<dyn Fn(&WorkspacePresence) + Send + Sync>;
+
+/// A host's presence: the board, a publisher for [`PRESENCE_EVENT`], and
+/// a sweeper that runs while anyone is present.
+pub struct PresenceHub {
+    board: Mutex<PresenceBoard>,
+    publish: Publish,
+    sweeping: AtomicBool,
+}
+
+impl std::fmt::Debug for PresenceHub {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PresenceHub").finish_non_exhaustive()
+    }
+}
+
+impl PresenceHub {
+    /// `publish` is called with a workspace's presence whenever it
+    /// changes. It must not block.
+    pub fn new(publish: impl Fn(&WorkspacePresence) + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            board: Mutex::new(PresenceBoard::new()),
+            publish: Box::new(publish),
+            sweeping: AtomicBool::new(false),
+        })
+    }
+
+    fn board(&self) -> std::sync::MutexGuard<'_, PresenceBoard> {
+        self.board.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn publish_changed(&self, changed: Vec<String>, now: Instant) {
+        if changed.is_empty() {
+            return;
+        }
+        let snapshots: Vec<WorkspacePresence> = {
+            let board = self.board();
+            changed.iter().map(|ws| board.snapshot(ws, now)).collect()
+        };
+        for snapshot in &snapshots {
+            (self.publish)(snapshot);
+        }
+    }
+
+    /// Record a report and return the reported workspace's presence.
+    pub fn report(
+        self: &Arc<Self>,
+        key: &str,
+        author: Option<Author>,
+        report: PresenceReport,
+    ) -> WorkspacePresence {
+        let now = Instant::now();
+        let workspace_id = report.workspace_id.clone();
+        let changed = self.board().report(key, author, report, now);
+        self.publish_changed(changed, now);
+        self.ensure_sweeper();
+        self.board().snapshot(&workspace_id, now)
+    }
+
+    /// Participant `key` left.
+    pub fn leave(&self, key: &str) {
+        let changed = self.board().leave(key);
+        self.publish_changed(changed, Instant::now());
+    }
+
+    /// Everyone in `workspace_id` now.
+    pub fn snapshot(&self, workspace_id: &str) -> WorkspacePresence {
+        self.board().snapshot(workspace_id, Instant::now())
+    }
+
+    /// Expire old reports every [`SWEEP_INTERVAL`] until nobody is
+    /// present. Needs a Tokio runtime; without one, reports only expire
+    /// as later reports arrive.
+    fn ensure_sweeper(self: &Arc<Self>) {
+        if self.sweeping.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            self.sweeping.store(false, Ordering::Release);
+            return;
+        };
+        let hub = Arc::downgrade(self);
+        runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(SWEEP_INTERVAL).await;
+                let Some(hub) = hub.upgrade() else {
+                    return;
+                };
+                let now = Instant::now();
+                let changed = hub.board().expire(now);
+                hub.publish_changed(changed, now);
+                if hub.board().is_empty() {
+                    hub.sweeping.store(false, Ordering::Release);
+                    // A report may have come in after the check above.
+                    if hub.board().is_empty() || hub.sweeping.swap(true, Ordering::AcqRel) {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// The participant key of a remote caller: opaque, so one guest never
+/// learns another's session id, and never [`LOCAL_PARTICIPANT`].
+pub fn participant_key(caller: &CallerContext) -> String {
+    let digest = crate::db::sha256_hex(format!("presence:{}", caller.session_id).as_bytes());
+    format!("p-{}", &digest[..16])
+}
+
+/// Serve `presence.update` and `presence.leave` for a remote caller, on
+/// any host. The identity comes from `caller`, never from `params`. The
+/// call already passed the role and scope checks, so the workspace is in
+/// the caller's scope; a chat that is not in that workspace is dropped.
+/// `presence.update` answers `{"you": <key>, "presence": <workspace>}`.
+pub fn serve_remote_call(
+    hub: &Arc<PresenceHub>,
+    db: Option<&Database>,
+    caller: &CallerContext,
+    method: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let key = participant_key(caller);
+    match method {
+        "presence.update" => {
+            let mut report = PresenceReport::from_params(params)?.clamp_to(Some(caller.role));
+            if let Some(chat) = report.chat_session_id.as_deref() {
+                let in_workspace = db
+                    .and_then(|db| db.scope_chat_workspace(chat).ok().flatten())
+                    .is_some_and(|ws| ws == report.workspace_id);
+                if !in_workspace {
+                    report.chat_session_id = None;
+                }
+            }
+            let presence = hub.report(&key, Some(Author::from_caller(caller)), report);
+            Ok(json!({ "you": key, "presence": presence }))
+        }
+        "presence.leave" => {
+            hub.leave(&key);
+            Ok(json!({ "ok": true }))
+        }
+        _ => Err(format!("Unknown method: {method}")),
+    }
+}
+
+/// Whether `method` is one [`serve_remote_call`] serves.
+pub fn is_presence_method(method: &str) -> bool {
+    matches!(method, "presence.update" | "presence.leave")
+}
+
+#[cfg(test)]
+mod tests;
