@@ -19,6 +19,10 @@ const store = vi.hoisted(() => ({
   settingsOpen: false,
   fuzzyFinderOpen: false,
   commandPaletteOpen: false,
+  factories: [] as unknown[],
+  tasksByFactory: {} as Record<string, unknown[]>,
+  factoryViewTab: {} as Record<string, string>,
+  setFactoryViewTab: vi.fn(),
 }));
 
 vi.mock("../../stores/useAppStore", () => ({
@@ -48,6 +52,7 @@ vi.mock("./ResizeHandle", () => ({ ResizeHandle: () => <div /> }));
 vi.mock("./Toast", () => ({ ToastContainer: () => <div /> }));
 vi.mock("../shared/AppTooltip", () => ({ AppTooltip: () => <div /> }));
 vi.mock("../../hooks/useSubagentRunSync", () => ({ useSubagentRunSync: () => {} }));
+vi.mock("../../hooks/useFactorySync", () => ({ useFactorySync: vi.fn() }));
 vi.mock("../../hooks/useAgentStream", () => ({ useAgentStream: vi.fn() }));
 vi.mock("../../hooks/useWorkflowActivityStatus", () => ({
   useWorkflowActivityStatus: vi.fn(),

@@ -5,7 +5,7 @@ import styles from "./PlanApprovalCard.module.css";
 
 interface AgentApprovalCardProps {
   approval: AgentApproval;
-  onRespond: (approved: boolean, reason?: string) => void;
+  onRespond: (approved: boolean, reason?: string, optionId?: string) => void;
 }
 
 export function AgentApprovalCard({ approval, onRespond }: AgentApprovalCardProps) {
@@ -18,6 +18,8 @@ export function AgentApprovalCard({ approval, onRespond }: AgentApprovalCardProp
   const agent = approval.agentLabel ?? "Codex";
   const title = t(`agent_approval_${approval.kind}_title`, { agent });
   const description = t(`agent_approval_${approval.kind}_description`, { agent });
+  const allowOnceOption = approval.options?.find((opt) => opt.kind === "allow_once");
+  const allowAlwaysOption = approval.options?.find((opt) => opt.kind === "allow_always");
   const deny = () => {
     const reason = supportsDenyReason ? feedback.trim() : "";
     onRespond(false, reason || undefined);
@@ -32,6 +34,12 @@ export function AgentApprovalCard({ approval, onRespond }: AgentApprovalCardProp
         <br />
         {description}
       </div>
+
+      {approval.securityWarning && (
+        <div className={styles.warningBox} role="alert">
+          {approval.securityWarning}
+        </div>
+      )}
 
       {approval.details.length > 0 && (
         <div className={styles.permissions}>
@@ -52,9 +60,28 @@ export function AgentApprovalCard({ approval, onRespond }: AgentApprovalCardProp
         </div>
       )}
 
-      <button className={styles.approveBtn} onClick={() => onRespond(true)}>
-        {t("agent_approval_approve")}
-      </button>
+      {allowAlwaysOption && allowOnceOption ? (
+        <div className={styles.approveRow}>
+          <button
+            type="button"
+            className={styles.approveBtn}
+            onClick={() => onRespond(true, undefined, allowOnceOption.optionId)}
+          >
+            {allowOnceOption.label || t("agent_approval_approve")}
+          </button>
+          <button
+            type="button"
+            className={styles.approveSecondaryBtn}
+            onClick={() => onRespond(true, undefined, allowAlwaysOption.optionId)}
+          >
+            {allowAlwaysOption.label}
+          </button>
+        </div>
+      ) : (
+        <button type="button" className={styles.approveBtn} onClick={() => onRespond(true)}>
+          {t("agent_approval_approve")}
+        </button>
+      )}
 
       <div className={styles.divider}>{t("agent_approval_or_deny")}</div>
 

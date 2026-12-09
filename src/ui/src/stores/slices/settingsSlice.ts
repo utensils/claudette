@@ -61,6 +61,12 @@ export interface SettingsSlice {
   /// Hydrated in App.tsx at boot; read via `useRichBlocksEnabled`.
   richBlocksEnabled: boolean;
   setRichBlocksEnabled: (enabled: boolean) => void;
+  /// Whether individual factory subagent (worker/reviewer) completions and
+  /// activity trigger sounds, notifications, and unread workspace badges.
+  /// Off by default; persisted as `factory_subagent_notifications` and
+  /// hydrated in App.tsx at boot.
+  factorySubagentNotifications: boolean;
+  setFactorySubagentNotifications: (enabled: boolean) => void;
 
   // Claudette Terminal (read-only mirror of agent shell + workspace provisioning output)
   claudetteTerminalEnabled: boolean;
@@ -197,6 +203,9 @@ export const createSettingsSlice: StateCreator<
     set({ extendedToolCallOutput: enabled }),
   richBlocksEnabled: true,
   setRichBlocksEnabled: (enabled) => set({ richBlocksEnabled: enabled }),
+  factorySubagentNotifications: false,
+  setFactorySubagentNotifications: (enabled) =>
+    set({ factorySubagentNotifications: enabled }),
 
   claudetteTerminalEnabled: true,
   setClaudetteTerminalEnabled: (enabled) =>

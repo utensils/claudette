@@ -135,6 +135,18 @@ When enabled, Claudette watches the SCM polling results for active workspaces. A
 
 GitHub and GitLab providers attempt to include failed log output in the prompt. Providers that do not implement log fetching still create the session with failed check names and links.
 
+### Factories
+
+App-level recipe templates for [factories](/claudette/features/factories/): who does what, with which model and prompt. A factory's own recipe is edited from its header, see [Editing a recipe](/claudette/features/factories/#editing-a-recipe).
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| Silence threshold (seconds) | How long a factory run can say nothing before it counts as silent and the factory nudges it. Saved when you leave the field. A value under 30 or over 86400 (one day) is refused with the reason shown, and the saved value stays. | 600 |
+| Recipe templates | The saved recipes, in order. The first one is the recipe a new factory starts from in a project whose `.claudette.json` has no `factory.recipe`, and it is marked **default**. Templates are also saved from a factory's recipe editor. | None (the built-in recipe) |
+| New template | Opens the recipe editor on the built-in recipe. Give the template a name and **Save template**; saving under an existing name replaces it. A recipe with problems cannot be saved. | — |
+| Edit | Opens a template in the editor. Saving under a different name adds a template and keeps the original. | — |
+| Delete | Removes a template after a confirming second click. | — |
+
 ### Repositories
 
 Per-repository settings (setup and archive scripts, branch overrides, Claude CLI flag overrides, pinned prompts, and more) are documented in [Per-Repo Settings](/claudette/features/per-repo-settings/). Each registered repository has its own entry in the nav, under **Repositories**.
@@ -191,6 +203,17 @@ Agent processes (Claude Code, Codex and Antigravity chats) also get two chat-sco
 | `CLAUDETTE_CHILD_AUTH` | Credential that lets commands in this chat register runs with Claudette. Valid only for this chat and only until Claudette quits; never stored. | 64 hex characters |
 
 For Codex chats, Claudette passes the workspace variables and these two through Codex's `shell_environment_policy.set`, so they reach Codex shell commands even when your Codex config limits which variables it inherits. The workspace variables are set when the Codex app server starts. The two chat variables are set on each Codex thread instead, so the credential never appears on the app server's command line, where other users of the machine could read it. Your own `shell_environment_policy` settings still apply.
+
+Agent sessions in the desktop app also get these:
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `CLAUDETTE_SESSION_ID` | The chat session the agent runs in | `9f8e7d6c-...` |
+| `CLAUDETTE_FACTORY_ID` | The [factory](/claudette/features/factories/) the session's run belongs to. Set only for factory runs. | `5a4b3c2d-...` |
+| `CLAUDETTE_FACTORY_RUN_ID` | The factory run | `1e2f3a4b-...` |
+| `CLAUDETTE_FACTORY_ROLE` | The run's recipe role id | `implement-routine` |
+
+They are fixed when the agent process starts. A fix round sent into a worker's running session keeps the original run's values, so identify the session with `CLAUDETTE_SESSION_ID`.
 
 These are useful in [setup scripts](/claudette/features/per-repo-settings/#setup-script), [archive scripts](/claudette/features/per-repo-settings/#archive-script), [notification commands](#notification-command), and any tools you run in the [integrated terminal](/claudette/features/integrated-terminal/).
 
@@ -259,6 +282,7 @@ Use **Settings > Keyboard** to review, rebind, or disable keyboard shortcuts. Di
 | Active pack | When OpenPeon is selected, the sound pack used for event sounds. Manage packs via **Browse packs**. | — |
 | Volume | Playback volume for notification sounds (0–100%). | 100% |
 | Mute all sounds | Silence every notification sound without changing per-event selections. | Off |
+| Factory subagent notifications | Play sounds, show OS notifications, mark worker workspaces unread, and update tray attention for individual factory workers and reviewers. When off, only the lead and factory milestones notify you. | Off |
 | Event sounds | Per-event sound selectors for **input required**, **plan needs review**, **agent finished**, **error**, and **session started**. Each row has a preview button. | Default |
 | Notification command | Custom shell command to run on notification | — |
 

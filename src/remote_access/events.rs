@@ -34,6 +34,9 @@ pub const REMOTE_EVENTS: &[(&str, Role)] = &[
     ("workspace_env_progress", Role::Viewer),
     ("workflow-activity-status", Role::Viewer),
     (crate::transport::EVENTS_DROPPED_EVENT, Role::Viewer),
+    // The factory board's refresh signal (`{factory_id}`); the same role as
+    // the factory reads it prompts.
+    ("factory-updated", Role::Viewer),
     // Operator: terminal output, from any terminal on the machine
     // (including the local user's own).
     ("pty-output", Role::Operator),

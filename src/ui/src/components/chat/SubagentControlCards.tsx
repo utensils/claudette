@@ -39,7 +39,7 @@ export function SubagentControlCards({ sessionId, connectionId, setError }: Prop
       const approval = parseCodexApproval(sessionId, id, name, input);
       if (!approval) return null;
       card = <AgentApprovalCard approval={approval}
-        onRespond={(approved, reason) => void respond(id, submitAgentApproval(sessionId, id, approved, reason, connectionId))} />;
+        onRespond={(approved, reason, optionId) => void respond(id, submitAgentApproval(sessionId, id, approved, reason, connectionId, optionId))} />;
     }
     return <Fragment key={id}>{typeof label === "string" && <strong>{label}</strong>}{card}</Fragment>;
   });

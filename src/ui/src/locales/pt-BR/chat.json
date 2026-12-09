@@ -53,6 +53,7 @@
   "missing_worktree_recreate_failed": "Falha ao recriar worktree: {{error}}",
   "missing_worktree_archive_failed": "Falha ao arquivar workspace: {{error}}",
   "agent_question_next": "Próximo",
+  "agent_question_skip": "Pular",
   "change_model": "Alterar modelo",
   "change_model_extra_usage": "Alterar modelo (uso adicional: contexto de 1M cobrado a taxas da API)",
   "fast_mode_enable": "Ativar modo rápido (saída mais veloz, mesmo modelo)",

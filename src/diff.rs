@@ -66,6 +66,59 @@ async fn run_git(path: &str, args: &[&str]) -> Result<String, DiffError> {
     }
 }
 
+/// The lines each file gained between two commits, as `(first, count)`
+/// ranges in the new file, from `git diff -U0` hunk headers. A pure
+/// deletion (count 0) is left out. Paths are the new side's, renames off.
+pub async fn added_line_ranges(
+    repo_path: &str,
+    from: &str,
+    to: &str,
+) -> Result<HashMap<String, Vec<(u64, u64)>>, DiffError> {
+    let text = run_git(
+        repo_path,
+        &[
+            "diff",
+            "-U0",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-renames",
+            from,
+            to,
+            "--",
+        ],
+    )
+    .await?;
+    Ok(parse_added_line_ranges(&text))
+}
+
+/// [`added_line_ranges`]'s parser: `+++ b/<path>` names the file, and each
+/// `@@ -a,b +c,d @@` adds `(c, d)` (`d` defaults to 1).
+pub fn parse_added_line_ranges(text: &str) -> HashMap<String, Vec<(u64, u64)>> {
+    let mut out: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
+    let mut file: Option<String> = None;
+    for line in text.lines() {
+        if let Some(path) = line.strip_prefix("+++ ") {
+            file = path.strip_prefix("b/").map(str::to_string);
+            continue;
+        }
+        let (Some(path), Some(rest)) = (file.as_ref(), line.strip_prefix("@@ ")) else {
+            continue;
+        };
+        let Some(new) = rest.split_whitespace().find(|p| p.starts_with('+')) else {
+            continue;
+        };
+        let mut parts = new[1..].splitn(2, ',');
+        let start = parts.next().and_then(|n| n.parse::<u64>().ok());
+        let count = parts.next().map_or(Some(1), |n| n.parse::<u64>().ok());
+        if let (Some(start), Some(count)) = (start, count)
+            && count > 0
+        {
+            out.entry(path.clone()).or_default().push((start, count));
+        }
+    }
+    out
+}
+
 /// Get the merge base between two refs.
 pub async fn merge_base(repo_path: &str, branch: &str, base: &str) -> Result<String, DiffError> {
     run_git(repo_path, &["merge-base", "--", base, branch]).await

@@ -40,6 +40,24 @@ pub const REMOTE_METHODS: &[(&str, Role)] = &[
     ("list_child_runs", Role::Viewer),
     // Clients call it on their own after showing a chat; no user action.
     ("clear_attention", Role::Viewer),
+    // Software factory reads (the board, runs, events, usage, insights,
+    // proposals): pure database reads, whole machine only (see
+    // `scope::METHOD_SCOPES`).
+    ("factory_list", Role::Viewer),
+    ("factory_get", Role::Viewer),
+    ("factory_status", Role::Viewer),
+    ("factory_runs", Role::Viewer),
+    ("factory_roles", Role::Viewer),
+    ("factory_events", Role::Viewer),
+    ("factory_usage", Role::Viewer),
+    ("factory_insights", Role::Viewer),
+    ("factory_overview", Role::Viewer),
+    ("factory_task_review_rounds", Role::Viewer),
+    ("factory_get_overview", Role::Viewer),
+    ("factory_task_story", Role::Viewer),
+    ("factory_portfolio", Role::Viewer),
+    ("factory_proposal_get", Role::Viewer),
+    ("factory_proposal_list", Role::Viewer),
     // Collaborator: prompts and answers.
     ("send_chat_message", Role::Collaborator),
     ("steer_queued_chat_message", Role::Collaborator),
@@ -91,6 +109,42 @@ pub const REMOTE_METHODS: &[(&str, Role)] = &[
     ("child_run.update", Role::Owner),
     ("child_run.finish", Role::Owner),
     ("child_run.poll", Role::Owner),
+    // Software factory control. A factory runs its lead and workers at the
+    // factory's own permission level (which can skip tool approval), and a
+    // remote call without `caller_session_id` acts as the owner (D34), so
+    // every factory write, setup helper and proposal action is Owner.
+    ("factory_create", Role::Owner),
+    ("factory_update_settings", Role::Owner),
+    ("factory_pause", Role::Owner),
+    ("factory_resume", Role::Owner),
+    ("factory_complete", Role::Owner),
+    ("factory_archive", Role::Owner),
+    ("factory_task_create", Role::Owner),
+    ("factory_task_update", Role::Owner),
+    ("factory_task_move", Role::Owner),
+    ("factory_task_block", Role::Owner),
+    ("factory_task_restart", Role::Owner),
+    ("factory_task_link", Role::Owner),
+    ("factory_backlog_reorder", Role::Owner),
+    ("factory_run_spawn", Role::Owner),
+    ("factory_run_resume", Role::Owner),
+    ("factory_run_stop", Role::Owner),
+    ("factory_review_spawn", Role::Owner),
+    ("factory_run_report", Role::Owner),
+    ("factory_run_nudge", Role::Owner),
+    ("factory_decision_record", Role::Owner),
+    ("factory_owner_action_add", Role::Owner),
+    ("factory_owner_action_complete", Role::Owner),
+    ("factory_lesson_record", Role::Owner),
+    ("factory_task_request_changes", Role::Owner),
+    ("factory_describe_review_loop", Role::Owner),
+    ("factory_review_loop_answer", Role::Owner),
+    ("factory_review_loop_override", Role::Owner),
+    ("factory_link_pr", Role::Owner),
+    ("factory_validate_setup", Role::Owner),
+    ("factory_setup_estimate", Role::Owner),
+    ("factory_proposal_dismiss", Role::Owner),
+    ("factory_proposal_clear_refusal", Role::Owner),
 ];
 
 /// The Tauri commands that manage pairing and roles ("Share this

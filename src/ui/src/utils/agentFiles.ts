@@ -64,6 +64,12 @@ const ROOTS: AgentFileRoot[] = [
     extensions: ["md"],
     kind: "memory",
   },
+  // Antigravity artifacts — ~/.gemini/antigravity-cli/brain/<id>/**/*.md
+  {
+    anchor: [{ lit: ".gemini" }, { lit: "antigravity-cli" }, { lit: "brain" }, { any: true }],
+    extensions: ["md"],
+    kind: "project-file",
+  },
   // Broad Claude Code project catch — any other .md under a project dir.
   {
     anchor: [{ lit: ".claude" }, { lit: "projects" }, { any: true }],

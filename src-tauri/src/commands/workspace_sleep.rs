@@ -153,7 +153,10 @@ async fn stop_workspace_agents(workspace_id: &str, state: &AppState) {
         {
             // An interrupted turn is a failed session; an idle one ended
             // cleanly.
-            let _ = db.end_agent_session(&session.session_id, !mid_turn);
+            let _ = db.end_agent_session(
+                &session.session_id,
+                claudette::model::EndReason::for_sleep(mid_turn),
+            );
         }
     }
 }

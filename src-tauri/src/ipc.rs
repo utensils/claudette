@@ -46,6 +46,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::commands::factory::ipc as factory_ipc;
 use crate::state::AppState;
 
 /// Wire-protocol identifier sent in the `capabilities` response. Distinct
@@ -154,7 +155,8 @@ struct PendingAgentControl {
 enum PendingAgentControlKind {
     AskUserQuestion,
     ExitPlanMode,
-    /// Forward-compatible bucket for future Claude tool-control kinds.
+    Approval,
+    /// Forward-compatible bucket for future tool-control kinds.
     Unknown,
 }
 
@@ -392,6 +394,9 @@ struct TokenedRequest {
 /// unknown method returns an error that the client surfaces as-is.
 async fn dispatch(app: &AppHandle, req: RpcRequest) -> RpcResponse {
     let id = req.id.clone();
+    if let Some(result) = factory_ipc::dispatch(app, &req.method, &req.params).await {
+        return factory_ipc::rpc_response(id, result);
+    }
     match dispatch_method(app, &req.method, &req.params).await {
         Ok(value) => RpcResponse::ok(id, value),
         Err(msg) => RpcResponse::err(id, msg),
@@ -406,20 +411,16 @@ pub(crate) async fn dispatch_method(
     method: &str,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    // Paired remote clients reach factory methods here, as "code: message".
+    if let Some(result) = factory_ipc::dispatch(app, method, params).await {
+        return result.map_err(|e| e.to_string());
+    }
     match method {
         "capabilities" => Ok(serde_json::to_value(&Capabilities {
             protocol: PROTOCOL_NAME.to_string(),
             version: PROTOCOL_VERSION,
             app_version: env!("CARGO_PKG_VERSION").to_string(),
-            methods: {
-                // `Capabilities.methods` is documented as a sorted list
-                // (see `claudette::rpc`). `METHODS` is in declaration
-                // order for readability — sort here so the wire response
-                // matches the contract.
-                let mut m: Vec<String> = METHODS.iter().map(|s| s.to_string()).collect();
-                m.sort();
-                m
-            },
+            methods: capability_methods(),
         })
         .unwrap_or(serde_json::Value::Null)),
         "version" => Ok(json!({ "version": env!("CARGO_PKG_VERSION") })),
@@ -547,6 +548,20 @@ pub(crate) async fn dispatch_method(
     }
 }
 
+/// `Capabilities.methods` is documented as a sorted list (see
+/// `claudette::rpc`). `METHODS` and the factory group are in declaration
+/// order for readability, so sort here.
+fn capability_methods() -> Vec<String> {
+    let mut m: Vec<String> = METHODS
+        .iter()
+        .chain(factory_ipc::METHODS)
+        .chain(crate::commands::factory::start::ipc_methods())
+        .map(|s| s.to_string())
+        .collect();
+    m.sort();
+    m
+}
+
 /// Helper for sync DB operations. Opens a fresh connection (mirrors the
 /// convention in `commands/`), passes it to `f`, and converts the result.
 fn with_db<F>(app: &AppHandle, f: F) -> Result<serde_json::Value, String>
@@ -607,6 +622,9 @@ async fn handle_create_workspace(
         skip_setup,
         preserve_supplied_name,
         input_values,
+        None,
+        None,
+        false,
         app,
         &state,
     )
@@ -671,10 +689,16 @@ fn pending_controls_for_session(
             tool_use_id: tool_use_id.clone(),
             tool_name: pending.tool_name.clone(),
             input: pending.original_input.clone(),
-            kind: match pending.tool_name.as_str() {
-                "AskUserQuestion" => PendingAgentControlKind::AskUserQuestion,
-                "ExitPlanMode" => PendingAgentControlKind::ExitPlanMode,
-                _ => PendingAgentControlKind::Unknown,
+            kind: if pending.tool_name == "AskUserQuestion" {
+                PendingAgentControlKind::AskUserQuestion
+            } else if pending.tool_name == "ExitPlanMode" {
+                PendingAgentControlKind::ExitPlanMode
+            } else if claudette::agent::is_codex_approval_tool_name(&pending.tool_name)
+                || claudette::agent::is_antigravity_acp_control_input(&pending.original_input)
+            {
+                PendingAgentControlKind::Approval
+            } else {
+                PendingAgentControlKind::Unknown
             },
         })
         .collect();
@@ -1018,25 +1042,29 @@ async fn handle_send_chat_message(
     let parsed = parse_send_chat_params(params)?;
 
     let state = app_state(app)?;
-    crate::commands::chat::send::send_chat_message(
-        parsed.session_id,
-        parsed.message_id,
-        parsed.content,
-        parsed.mentioned_files,
-        parsed.permission_level,
-        parsed.model,
-        parsed.fast_mode,
-        parsed.thinking_enabled,
-        parsed.plan_mode,
-        parsed.effort,
-        parsed.chrome_enabled,
-        parsed.disable_1m_context,
-        parsed.backend_id,
-        parsed.attachments,
-        // IPC / CLI sends are user-driven, never scheduler-fired.
-        None,
-        app.clone(),
-        state,
+    crate::commands::factory::orchestrator::as_ipc_caller(
+        params,
+        crate::commands::chat::send::send_chat_message(
+            parsed.session_id,
+            parsed.message_id,
+            parsed.content,
+            parsed.mentioned_files,
+            parsed.permission_level,
+            parsed.model,
+            parsed.fast_mode,
+            parsed.thinking_enabled,
+            parsed.plan_mode,
+            parsed.effort,
+            parsed.chrome_enabled,
+            parsed.disable_1m_context,
+            parsed.backend_id,
+            parsed.attachments,
+            // IPC / CLI sends are user-driven, never scheduler-fired.
+            None,
+            None,
+            app.clone(),
+            state,
+        ),
     )
     .await?;
     Ok(json!({ "ok": true }))
@@ -1403,7 +1431,11 @@ async fn handle_stop_agent(
 ) -> Result<serde_json::Value, String> {
     let chat_session_id = param_chat_session_id(params)?;
     let state = app_state(app)?;
-    crate::commands::chat::lifecycle::stop_agent(chat_session_id, app.clone(), state).await?;
+    crate::commands::factory::orchestrator::as_ipc_caller(
+        params,
+        crate::commands::chat::lifecycle::stop_agent(chat_session_id, app.clone(), state),
+    )
+    .await?;
     Ok(json!({ "ok": true }))
 }
 
@@ -1418,10 +1450,62 @@ async fn handle_reset_agent_session(
     Ok(json!({ "ok": true }))
 }
 
+/// Refuse prompt-answering and attention-clearing IPC calls from any active
+/// factory session's shell (`caller_session_id` / `CLAUDETTE_SESSION_ID`):
+/// - subagents (workers/fixers/reviewers) cannot self-approve or clear
+///   attention via CLI IPC;
+/// - leads must use their audited MCP `run_respond` tool rather than bypassing
+///   audit logging and policy checks via raw CLI IPC.
+///
+/// Owner terminal calls (no caller session id) and ordinary non-factory
+/// sessions are allowed as before.
+fn check_interaction_caller(db: &Database, params: &serde_json::Value) -> Result<(), String> {
+    let caller_id = params
+        .get(crate::commands::factory::ipc::CALLER_PARAM)
+        .or_else(|| params.get("CLAUDETTE_SESSION_ID"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(caller_id) = caller_id else {
+        return Ok(());
+    };
+    let info = claudette::factory::orchestration::session_info(db, caller_id)
+        .map_err(|e| e.to_string())?;
+    if info
+        .active_run
+        .as_ref()
+        .is_some_and(|run| run.role_kind == claudette::model::RoleKind::Lead)
+    {
+        return Err(
+            "factory lead sessions cannot answer prompts or clear attention via raw CLI IPC; \
+             use the audited MCP `run_respond` tool instead"
+                .to_string(),
+        );
+    }
+    if info.reviewer || info.active_run.is_some() {
+        return Err(
+            "factory subagents cannot answer prompts or clear attention via CLI IPC; \
+             wait for the factory lead"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn ensure_not_factory_session_caller(
+    app: &AppHandle,
+    params: &serde_json::Value,
+) -> Result<(), String> {
+    let state = app_state(app)?;
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    check_interaction_caller(&db, params)
+}
+
 async fn handle_clear_attention(
     app: &AppHandle,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    ensure_not_factory_session_caller(app, params)?;
     let chat_session_id = param_chat_session_id(params)?;
     let state = app_state(app)?;
     crate::commands::chat::interaction::clear_attention(chat_session_id, app.clone(), state)
@@ -1433,6 +1517,7 @@ async fn handle_submit_agent_answer(
     app: &AppHandle,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    ensure_not_factory_session_caller(app, params)?;
     let chat_session_id = param_chat_session_id(params)?;
     let tool_use_id = params
         .get("tool_use_id")
@@ -1452,6 +1537,7 @@ async fn handle_submit_agent_answer(
         tool_use_id,
         answers,
         annotations,
+        app.clone(),
         state,
     )
     .await?;
@@ -1462,6 +1548,7 @@ async fn handle_submit_plan_approval(
     app: &AppHandle,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    ensure_not_factory_session_caller(app, params)?;
     let chat_session_id = param_chat_session_id(params)?;
     let tool_use_id = params
         .get("tool_use_id")
@@ -1483,6 +1570,7 @@ async fn handle_submit_plan_approval(
         tool_use_id,
         approved,
         reason,
+        app.clone(),
         state,
     )
     .await?;
@@ -1493,7 +1581,39 @@ async fn handle_submit_agent_approval(
     app: &AppHandle,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    handle_submit_plan_approval(app, params).await
+    ensure_not_factory_session_caller(app, params)?;
+    let chat_session_id = param_chat_session_id(params)?;
+    let tool_use_id = params
+        .get("tool_use_id")
+        .or_else(|| params.get("toolUseId"))
+        .and_then(|v| v.as_str())
+        .ok_or("missing tool_use_id")?
+        .to_string();
+    let approved = params
+        .get("approved")
+        .and_then(|v| v.as_bool())
+        .ok_or("missing approved")?;
+    let reason = params
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let option_id = params
+        .get("option_id")
+        .or_else(|| params.get("optionId"))
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let state = app_state(app)?;
+    crate::commands::chat::interaction::submit_agent_approval(
+        chat_session_id,
+        tool_use_id,
+        approved,
+        reason,
+        option_id,
+        app.clone(),
+        state,
+    )
+    .await?;
+    Ok(json!({ "ok": true }))
 }
 
 /// Delegates to the shared `commands::workspace::archive_workspace_inner`
@@ -1878,6 +1998,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn capabilities_advertise_the_factory_group_sorted() {
+        let methods = capability_methods();
+        for m in crate::commands::factory::ipc::METHODS {
+            assert!(methods.iter().any(|x| x == m), "{m} not advertised");
+        }
+        assert!(methods.iter().any(|x| x == "list_workspaces"));
+        assert!(
+            methods.windows(2).all(|w| w[0] < w[1]),
+            "sorted, no duplicates"
+        );
+    }
+
+    #[test]
     fn child_run_methods_are_advertised() {
         for method in [
             "child_run.start",
@@ -2078,6 +2211,200 @@ pub(crate) mod tests {
         assert_eq!(controls[0].kind, PendingAgentControlKind::AskUserQuestion);
         assert_eq!(controls[0].input["questions"][0]["question"], "Proceed?");
         assert_eq!(controls[1].kind, PendingAgentControlKind::ExitPlanMode);
+    }
+
+    #[test]
+    fn pending_controls_classify_codex_and_acp_approvals() {
+        let mut agent = fresh_agent_state("s-approvals", None);
+        agent.pending_permissions.insert(
+            "a_codex".into(),
+            crate::state::PendingPermission {
+                child_owned: false,
+                request_id: "req-c".into(),
+                tool_name: "CodexCommandApproval".into(),
+                original_input: json!({ "command": "cargo test" }),
+            },
+        );
+        agent.pending_permissions.insert(
+            "b_acp".into(),
+            crate::state::PendingPermission {
+                child_owned: false,
+                request_id: "req-a".into(),
+                tool_name: "AntigravityPermission".into(),
+                original_input: json!({ "acpMethod": "session/request_permission", "title": "Edit file" }),
+            },
+        );
+
+        let controls = pending_controls_for_session(Some(&agent));
+        assert_eq!(controls.len(), 2);
+        assert_eq!(controls[0].kind, PendingAgentControlKind::Approval);
+        assert_eq!(controls[1].kind, PendingAgentControlKind::Approval);
+    }
+
+    #[test]
+    fn check_interaction_caller_blocks_all_factory_sessions() {
+        use claudette::factory::lead::{NewLeadRun, create_factory_with_lead};
+        use claudette::factory::recipe::default_recipe;
+        use claudette::factory::runs::{PlanRun, mark_running, plan_run};
+        use claudette::factory::state::{NewFactory, NewTask, create_task};
+        use claudette::model::{Repository, RoleKind, Workspace, WorkspaceStatus};
+
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&Repository {
+            id: "r1".into(),
+            path: "/tmp/r1".into(),
+            name: "r1".into(),
+            path_slug: "r1".into(),
+            icon: None,
+            created_at: String::new(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: Some("main".into()),
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        })
+        .unwrap();
+        for ws in ["lead-ws", "w1"] {
+            db.insert_workspace(&Workspace {
+                id: ws.into(),
+                repository_id: "r1".into(),
+                name: ws.into(),
+                branch_name: format!("b/{ws}"),
+                worktree_path: Some(format!("/tmp/{ws}")),
+                status: WorkspaceStatus::Active,
+                agent_status: AgentStatus::Idle,
+                status_line: String::new(),
+                created_at: String::new(),
+                sort_order: 0,
+                input_values: None,
+                sleeping: false,
+            })
+            .unwrap();
+        }
+        let (f, _) = create_factory_with_lead(
+            &db,
+            NewFactory {
+                repository_id: "r1".into(),
+                lead_workspace_id: "lead-ws".into(),
+                lead_session_id: None,
+                name: "F".into(),
+                goal: "G".into(),
+                recipe: default_recipe(),
+                permissions: Default::default(),
+                max_workers: 2,
+                budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
+            },
+            Vec::new(),
+            NewLeadRun {
+                role_id: "lead".into(),
+                agent: Default::default(),
+                permission: "full".into(),
+                chat_session_id: "lead-s".into(),
+                choice_reason: None,
+            },
+        )
+        .unwrap();
+        let t = create_task(
+            &db,
+            NewTask {
+                factory_id: f.id.clone(),
+                title: "t".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let w = plan_run(
+            &db,
+            PlanRun {
+                factory_id: f.id.clone(),
+                task_id: Some(t.id.clone()),
+                role_kind: RoleKind::Implement,
+                role_id: "implement-routine".into(),
+                agent: Default::default(),
+                permission: Some("full".into()),
+                deadline_at: None,
+                choice_reason: None,
+                parent_run_id: None,
+                case_insensitive_paths: false,
+            },
+        )
+        .unwrap();
+        mark_running(&db, &w.id, "w1", "worker-s").unwrap();
+
+        // Owner terminal (no caller_session_id): allowed.
+        assert!(check_interaction_caller(&db, &json!({ "session_id": "worker-s" })).is_ok());
+        // Ordinary non-factory chat session: allowed.
+        assert!(
+            check_interaction_caller(
+                &db,
+                &json!({ "session_id": "worker-s", "caller_session_id": "plain-s" })
+            )
+            .is_ok()
+        );
+        // Factory lead session: refused (must use audited MCP `run_respond`).
+        let lead_err = check_interaction_caller(
+            &db,
+            &json!({ "session_id": "worker-s", "caller_session_id": "lead-s" }),
+        )
+        .unwrap_err();
+        assert!(lead_err.contains("run_respond"), "{lead_err}");
+        let lead_env_err = check_interaction_caller(
+            &db,
+            &json!({ "session_id": "worker-s", "CLAUDETTE_SESSION_ID": "lead-s" }),
+        )
+        .unwrap_err();
+        assert!(lead_env_err.contains("run_respond"), "{lead_env_err}");
+        // Factory subagent session (via caller_session_id or CLAUDETTE_SESSION_ID): refused!
+        assert!(
+            check_interaction_caller(
+                &db,
+                &json!({ "session_id": "worker-s", "caller_session_id": "worker-s" })
+            )
+            .is_err()
+        );
+        assert!(
+            check_interaction_caller(
+                &db,
+                &json!({ "session_id": "worker-s", "CLAUDETTE_SESSION_ID": "worker-s" })
+            )
+            .is_err()
+        );
+    }
+
+    /// Every IPC method that answers a prompt or clears attention refuses a
+    /// factory caller before it reads anything else. The helper above holds
+    /// the policy; this pins that each handler still calls it first, so a
+    /// handler rewritten on a merge cannot drop the guard unnoticed.
+    #[test]
+    fn interaction_handlers_check_the_factory_caller_first() {
+        let src = include_str!("ipc.rs");
+        for (method, handler) in [
+            ("clear_attention", "handle_clear_attention"),
+            ("submit_agent_answer", "handle_submit_agent_answer"),
+            ("submit_plan_approval", "handle_submit_plan_approval"),
+            ("submit_agent_approval", "handle_submit_agent_approval"),
+        ] {
+            let arm = format!("\"{method}\" => {handler}(app, params).await,");
+            assert!(src.contains(&arm), "dispatch arm missing: {arm}");
+            let start = src
+                .find(&format!("async fn {handler}("))
+                .unwrap_or_else(|| panic!("{handler} not found"));
+            let body = &src[start..];
+            let body = &body[body.find("{\n").unwrap() + 2..];
+            let first = body.lines().next().unwrap().trim();
+            assert_eq!(
+                first, "ensure_not_factory_session_caller(app, params)?;",
+                "{handler} must check the factory caller first"
+            );
+        }
     }
 
     /// Regression: the IPC handler historically dropped every agent-

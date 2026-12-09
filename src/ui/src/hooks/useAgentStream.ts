@@ -43,6 +43,7 @@ import {
 import { debugChat } from "../utils/chatDebug";
 import { StreamDeltaBuffer } from "./streamDeltaBuffer";
 import { makeChatMessage } from "../utils/chatMessage";
+import { shouldSuppressFactoryUnread } from "../utils/factoryNotifications";
 import { extractLatestCallUsage } from "../utils/extractLatestCallUsage";
 import { buildCompactionSentinel } from "../utils/compactionSentinel";
 import { pickMeterUsageFromResult } from "./pickMeterUsageFromResult";
@@ -59,6 +60,7 @@ import {
   firstApprovalDetailString,
   initialToolInputJson,
   isSubagentTranscriptEvent,
+  parseAcpApprovalOptions,
 } from "./useAgentStreamLogic";
 import {
   clearPromptStartTimeIfWorkspaceIdle,
@@ -486,11 +488,15 @@ export function parseCodexApproval(
   // absent, the approval card falls back to the historical `Codex`
   // wording, preserving the existing Codex experience verbatim.
   const agentLabel = stringField(input, "codexAgentLabel") ?? undefined;
+  const securityWarning = stringField(input, "securityWarning") ?? undefined;
+  const options = parseAcpApprovalOptions(input.acpOptions);
   const baseApproval = {
     sessionId,
     toolUseId,
     supportsDenyReason: false,
     agentLabel,
+    ...(options.length > 0 ? { options } : {}),
+    ...(securityWarning ? { securityWarning } : {}),
   };
 
   if (toolName === CODEX_COMMAND_APPROVAL_TOOL && kind === "commandExecution") {
@@ -947,6 +953,21 @@ export function useAgentStream() {
               updateWorkspace(wsId, { agent_status: "Running" });
               break;
             }
+            if (streamEvent.subtype === "acp_commands_updated") {
+              window.dispatchEvent(
+                new CustomEvent("claudette:acp-commands-updated", {
+                  detail: { sessionId },
+                }),
+              );
+              break;
+            }
+            if (
+              streamEvent.subtype === "acp_mode_changed" &&
+              typeof streamEvent.state === "string"
+            ) {
+              void setPlanModeAndPersist(sessionId, streamEvent.state === "plan");
+              break;
+            }
             // Other system subtypes (init, hook_*, etc.) — no action.
             break;
           }
@@ -1221,7 +1242,17 @@ export function useAgentStream() {
             pruneForegroundAgentTasks(useAppStore.getState(), sessionId);
             syncWorkspaceTurnStatus(wsId);
             clearPromptStartTimeIfWorkspaceIdle(wsId);
-            useAppStore.getState().markWorkspaceAsUnread(wsId);
+            const currentState = useAppStore.getState();
+            if (
+              !shouldSuppressFactoryUnread(
+                wsId,
+                currentState.factories,
+                currentState.tasksByFactory,
+                currentState.factorySubagentNotifications,
+              )
+            ) {
+              currentState.markWorkspaceAsUnread(wsId);
+            }
             break;
           }
           case "user": {

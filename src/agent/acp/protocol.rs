@@ -96,7 +96,9 @@ pub enum AcpPermissionLevel {
 impl AcpPermissionLevel {
     pub fn from_claudette_level(level: &str) -> Self {
         match level {
-            "readonly" => Self::Readonly,
+            // `review` (factory reviewers) maps like `readonly`: ACP `default`
+            // mode, never `--dangerously-skip-permissions`.
+            "readonly" | "review" => Self::Readonly,
             "standard" => Self::Standard,
             "full" => Self::Full,
             _ => Self::Readonly,
@@ -676,99 +678,14 @@ pub(crate) fn token_usage_from_prompt_result(
 }
 
 pub(crate) fn resolve_acp_tool_name(update: &Value, previous: Option<&str>) -> String {
-    match update.get("kind").and_then(Value::as_str) {
-        Some("execute") => return "Bash".to_string(),
-        Some("read") => return "Read".to_string(),
-        Some("edit") => return "Edit".to_string(),
-        Some("search") => return "Grep".to_string(),
-        Some("fetch") => return "WebFetch".to_string(),
-        _ => {}
-    }
-    update
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .or(previous)
-        .or_else(|| {
-            update
-                .get("title")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-        })
-        .or_else(|| update.get("kind").and_then(Value::as_str))
-        .unwrap_or("tool")
-        .to_string()
+    super::tools::resolve_acp_tool_name_with_mcp(update, previous, &[])
 }
 
 /// Normalize ACP `rawInput` command/path variants and `diff` content blocks
 /// into shapes Claudette's `ToolActivityRow` renders cleanly.
 pub fn normalize_acp_tool_input(update: &Value) -> Option<Value> {
-    if let Some(content) = update.get("content").and_then(Value::as_array) {
-        for block in content {
-            if block.get("type").and_then(Value::as_str) == Some("diff")
-                && let Some(path) = block.get("path").and_then(Value::as_str)
-            {
-                let old_text = block
-                    .get("oldText")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let new_text = block
-                    .get("newText")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                return Some(json!({
-                    "file_path": path,
-                    "old_string": old_text,
-                    "new_string": new_text,
-                }));
-            }
-        }
-    }
-
-    let raw_input = update.get("rawInput")?;
-    if let Some(obj) = raw_input.as_object() {
-        let command = first_string_field(
-            obj,
-            &["CommandLine", "command_line", "commandLine", "command"],
-        );
-        let cwd = first_string_field(
-            obj,
-            &[
-                "Cwd",
-                "WorkingDirectory",
-                "working_dir",
-                "workingDir",
-                "cwd",
-            ],
-        );
-        if let Some(command) = command {
-            let mut normalized = serde_json::Map::new();
-            normalized.insert("command".to_string(), Value::String(command));
-            if let Some(cwd) = cwd {
-                normalized.insert("cwd".to_string(), Value::String(cwd));
-            }
-            return Some(Value::Object(normalized));
-        }
-        let file_path = first_string_field(
-            obj,
-            &[
-                "file_path",
-                "filePath",
-                "TargetFile",
-                "target_file",
-                "path",
-                "Path",
-            ],
-        );
-        if let Some(path) = file_path {
-            let mut normalized = obj.clone();
-            normalized
-                .entry("file_path".to_string())
-                .or_insert_with(|| Value::String(path));
-            return Some(Value::Object(normalized));
-        }
-    }
-    Some(raw_input.clone())
+    let tool_name = resolve_acp_tool_name(update, None);
+    super::tools::normalize_acp_tool_input_for_tool(update, &tool_name)
 }
 
 pub(crate) fn extract_acp_exit_code(update: &Value) -> Option<i64> {
@@ -942,6 +859,12 @@ pub fn acp_server_request_to_control_event_with_label(
             }
 
             let security_warning = extract_agy_security_warning(&options);
+            if let Some(ref warning) = security_warning {
+                input.insert(
+                    "securityWarning".to_string(),
+                    Value::String(warning.clone()),
+                );
+            }
             let title = tool_call
                 .get("title")
                 .and_then(Value::as_str)
@@ -967,88 +890,7 @@ pub fn acp_server_request_to_control_event_with_label(
             })))
         }
         "elicitation/create" => {
-            if params.get("mode").and_then(Value::as_str) != Some("form") {
-                return Ok(None);
-            }
-            let message = params
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let suppress_message = is_generic_question_form_message(message);
-            let Some(properties) = params
-                .get("requestedSchema")
-                .and_then(|s| s.get("properties"))
-                .and_then(Value::as_object)
-            else {
-                return Err("ACP elicitation form missing requestedSchema.properties".to_string());
-            };
-
-            let mut questions = Vec::new();
-            let mut field_meta = Vec::new();
-            for (idx, (key, prop)) in properties.iter().enumerate() {
-                let prop_type = prop.get("type").and_then(Value::as_str).unwrap_or("string");
-                let title = prop.get("title").and_then(Value::as_str).unwrap_or(key);
-                let desc = prop.get("description").and_then(Value::as_str);
-                let q_text = if !suppress_message && idx == 0 && !message.is_empty() {
-                    format!("{message}\n\n{title}")
-                } else if let Some(d) = desc {
-                    format!("{title}\n{d}")
-                } else {
-                    title.to_string()
-                };
-                let mut options = Vec::new();
-                if prop_type == "boolean" {
-                    options.push(json!({ "label": "Yes", "description": "true" }));
-                    options.push(json!({ "label": "No", "description": "false" }));
-                } else if let Some(one_of) = prop.get("oneOf").and_then(Value::as_array) {
-                    for choice in one_of {
-                        if let Some(val) = choice.get("const").and_then(Value::as_str) {
-                            let label = choice.get("title").and_then(Value::as_str).unwrap_or(val);
-                            let cdesc = choice
-                                .get("description")
-                                .and_then(Value::as_str)
-                                .unwrap_or("");
-                            options.push(
-                                json!({ "label": label, "description": cdesc, "value": val }),
-                            );
-                        }
-                    }
-                } else if let Some(enums) = prop.get("enum").and_then(Value::as_array) {
-                    for val in enums.iter().filter_map(Value::as_str) {
-                        options.push(json!({ "label": val, "description": "" }));
-                    }
-                }
-                questions.push(json!({
-                    "id": key,
-                    "header": title,
-                    "question": q_text,
-                    "multiSelect": prop_type == "array",
-                    "options": options,
-                }));
-                field_meta.push(json!({
-                    "key": key,
-                    "question": q_text,
-                    "type": prop_type,
-                    "options": options,
-                }));
-            }
-            if questions.is_empty() {
-                return Ok(None);
-            }
-            let tool_use_id = format!("acp-elicit-{request_id}");
-            let input = json!({
-                "acpMethod": "elicitation/create",
-                "acpFieldMeta": field_meta,
-                "questions": questions,
-            });
-            Ok(Some(AgentEvent::Stream(StreamEvent::ControlRequest {
-                request_id,
-                request: ControlRequestInner::CanUseTool {
-                    tool_name: "AskUserQuestion".to_string(),
-                    tool_use_id,
-                    input,
-                },
-            })))
+            super::elicitation::elicitation_request_to_control_event(request_id, params)
         }
         _ => Ok(None),
     }
@@ -1058,17 +900,6 @@ pub fn acp_server_request_to_control_event(
     request: &AcpRpcRequest,
 ) -> Result<Option<AgentEvent>, String> {
     acp_server_request_to_control_event_with_label(request, "Antigravity")
-}
-
-fn is_generic_question_form_message(message: &str) -> bool {
-    let trimmed = message.trim();
-    if trimmed == "The agent has a question." {
-        return true;
-    }
-    trimmed
-        .strip_prefix("The agent has ")
-        .and_then(|rest| rest.strip_suffix(" questions."))
-        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn extract_agy_security_warning(options: &[Value]) -> Option<String> {
@@ -1112,15 +943,108 @@ pub fn build_acp_approval_response_payload(
     original_input: &Value,
     approved: bool,
 ) -> Result<Value, String> {
+    build_acp_approval_response_payload_with_option(original_input, approved, None)
+}
+
+/// ACP permission option kinds that decline the request. Every other kind,
+/// including a missing or unknown one, grants it.
+const ACP_REJECT_OPTION_KINDS: &[&str] = &["reject_once", "reject_always"];
+
+/// Whether selecting this permission option grants the request: every kind
+/// but a reject kind does, including a missing or unknown one.
+fn acp_option_grants(option: &Value) -> bool {
+    !option
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| ACP_REJECT_OPTION_KINDS.contains(&kind))
+}
+
+/// The request option an explicit `optionId` names, or `None` when the id is
+/// blank or not one of the request's `acpOptions` (the response then falls
+/// back to choosing by `approved`).
+fn find_explicit_acp_option<'a>(
+    original_input: &'a Value,
+    explicit_option_id: Option<&str>,
+) -> Option<&'a Value> {
+    let requested_id = explicit_option_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    original_input
+        .get("acpOptions")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|opt| opt.get("optionId").and_then(Value::as_str) == Some(requested_id))
+}
+
+/// Whether the ACP approval response built from these arguments grants the
+/// request. An explicit option the request offers decides by its kind (only
+/// `reject_once` / `reject_always` decline); otherwise `approved` decides.
+/// Callers that gate approvals (the factory review ceiling) use this so they
+/// judge what will actually be sent, not the `approved` flag alone.
+pub fn acp_approval_response_allows(
+    original_input: &Value,
+    approved: bool,
+    explicit_option_id: Option<&str>,
+) -> bool {
+    match find_explicit_acp_option(original_input, explicit_option_id) {
+        Some(opt) => acp_option_grants(opt),
+        None => approved,
+    }
+}
+
+/// The error for a denial (`approved = false`) that names an option granting
+/// the request, or `None` when `approved` and the option agree. No UI sends
+/// that pair; refusing it keeps `approved` truthful for every caller.
+pub fn acp_approval_option_mismatch(
+    original_input: &Value,
+    approved: bool,
+    explicit_option_id: Option<&str>,
+) -> Option<String> {
+    (!approved && acp_approval_response_allows(original_input, approved, explicit_option_id)).then(
+        || {
+            format!(
+                "approval_option_mismatch: option {:?} grants the request but approved is false",
+                explicit_option_id.unwrap_or_default().trim()
+            )
+        },
+    )
+}
+
+/// Build the `send_control_response` payload for an ACP approval, optionally
+/// selecting an explicit ACP `optionId` (e.g. `allow_always` vs `allow_once`).
+/// A denial that names a granting option is refused (see
+/// [`acp_approval_option_mismatch`]).
+pub fn build_acp_approval_response_payload_with_option(
+    original_input: &Value,
+    approved: bool,
+    explicit_option_id: Option<&str>,
+) -> Result<Value, String> {
+    if let Some(err) = acp_approval_option_mismatch(original_input, approved, explicit_option_id) {
+        return Err(err);
+    }
     let options = original_input
         .get("acpOptions")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if let Some(requested_id) = find_explicit_acp_option(original_input, explicit_option_id)
+        .and_then(|opt| opt.get("optionId"))
+        .and_then(Value::as_str)
+    {
+        return Ok(json!({
+            "acpMethod": "session/request_permission",
+            "response": {
+                "outcome": {
+                    "outcome": "selected",
+                    "optionId": requested_id,
+                },
+            },
+        }));
+    }
     let preferred_kinds: &[&str] = if approved {
         &["allow_once", "allow_always"]
     } else {
-        &["reject_once", "reject_always"]
+        ACP_REJECT_OPTION_KINDS
     };
     let selected_id = preferred_kinds.iter().find_map(|wanted| {
         options.iter().find_map(|opt| {
@@ -1156,6 +1080,44 @@ pub fn build_acp_approval_response_payload(
     }))
 }
 
+/// The permission option an answer to an `interaction_*` question selects:
+/// the first answer, matched against each option's name, then its id. `None`
+/// for any other input or an answer that matches no option (the response is
+/// then `cancelled`).
+fn find_answered_acp_option<'a>(
+    original_input: &'a Value,
+    answers: &HashMap<String, String>,
+) -> Option<&'a Value> {
+    if original_input.get("acpMethod").and_then(Value::as_str) != Some("session/request_permission")
+    {
+        return None;
+    }
+    let answer = answers.values().next().map(|s| s.trim())?;
+    original_input
+        .get("acpOptions")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|opt| {
+            let Some(oid) = opt.get("optionId").and_then(Value::as_str) else {
+                return false;
+            };
+            let name = opt.get("name").and_then(Value::as_str).unwrap_or(oid);
+            name == answer || oid == answer
+        })
+}
+
+/// Whether answering this ACP question grants a permission: the answer
+/// selects one of the request's permission options and its kind is not a
+/// reject kind. Questions without permission options (forms, Claude
+/// `AskUserQuestion`) and unmatched answers never grant. The factory review
+/// ceiling uses this on every answer path.
+pub fn acp_user_input_response_allows(
+    original_input: &Value,
+    answers: &HashMap<String, String>,
+) -> bool {
+    find_answered_acp_option(original_input, answers).is_some_and(acp_option_grants)
+}
+
 /// Build the `send_control_response` payload for an ACP question
 /// (`elicitation/create` form or `interaction_*` permission request).
 pub fn build_acp_user_input_response_payload(
@@ -1168,19 +1130,9 @@ pub fn build_acp_user_input_response_payload(
         .ok_or_else(|| "ACP user-input payload is missing acpMethod".to_string())?;
     match method {
         "session/request_permission" => {
-            let options = original_input
-                .get("acpOptions")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let chosen = answers.values().next().map(|s| s.trim());
-            let option_id = chosen.and_then(|answer| {
-                options.iter().find_map(|opt| {
-                    let oid = opt.get("optionId").and_then(Value::as_str)?;
-                    let name = opt.get("name").and_then(Value::as_str).unwrap_or(oid);
-                    (name == answer || oid == answer).then(|| oid.to_string())
-                })
-            });
+            let option_id = find_answered_acp_option(original_input, answers)
+                .and_then(|opt| opt.get("optionId"))
+                .and_then(Value::as_str);
             let outcome = match option_id {
                 Some(id) => json!({ "outcome": "selected", "optionId": id }),
                 None => json!({ "outcome": "cancelled" }),
@@ -1190,63 +1142,10 @@ pub fn build_acp_user_input_response_payload(
                 "response": { "outcome": outcome },
             }))
         }
-        "elicitation/create" => {
-            let mut content = serde_json::Map::new();
-            if let Some(fields) = original_input.get("acpFieldMeta").and_then(Value::as_array) {
-                for field in fields {
-                    let Some(key) = field.get("key").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    let Some(q_text) = field.get("question").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    let Some(answer) = answers.get(q_text).or_else(|| answers.get(key)) else {
-                        continue;
-                    };
-                    let prop_type = field
-                        .get("type")
-                        .and_then(Value::as_str)
-                        .unwrap_or("string");
-                    let value = match prop_type {
-                        "boolean" => {
-                            let lower = answer.trim().to_ascii_lowercase();
-                            Value::Bool(matches!(lower.as_str(), "yes" | "true" | "1"))
-                        }
-                        "array" => Value::Array(
-                            answer
-                                .split(',')
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .map(|s| Value::String(s.to_string()))
-                                .collect(),
-                        ),
-                        _ => {
-                            let mapped = field
-                                .get("options")
-                                .and_then(Value::as_array)
-                                .and_then(|opts| {
-                                    opts.iter().find_map(|opt| {
-                                        (opt.get("label").and_then(Value::as_str)
-                                            == Some(answer.as_str()))
-                                        .then(|| opt.get("value").and_then(Value::as_str))
-                                        .flatten()
-                                    })
-                                })
-                                .unwrap_or(answer.as_str());
-                            Value::String(mapped.to_string())
-                        }
-                    };
-                    content.insert(key.to_string(), value);
-                }
-            }
-            Ok(json!({
-                "acpMethod": method,
-                "response": {
-                    "action": "accept",
-                    "content": Value::Object(content),
-                },
-            }))
-        }
+        "elicitation/create" => Ok(super::elicitation::build_elicitation_response_payload(
+            original_input,
+            answers,
+        )),
         _ => Err(format!("Unsupported ACP user-input method `{method}`")),
     }
 }
@@ -1345,5 +1244,114 @@ pub(crate) async fn read_acp_message<R: AsyncBufRead + Unpin>(
         return serde_json::from_str::<AcpRpcMessage>(trimmed)
             .map(Some)
             .map_err(|e| format!("Failed to parse ACP JSON-RPC line: {e}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn permission_input() -> Value {
+        json!({
+            "acpMethod": "session/request_permission",
+            "acpOptions": [
+                { "optionId": "allow-1", "kind": "allow_once" },
+                { "optionId": "always-1", "kind": "allow_always" },
+                { "optionId": "reject-1", "kind": "reject_once" },
+                { "optionId": "never-1", "kind": "reject_always" },
+                { "optionId": "odd-1", "kind": "something_new" },
+            ],
+        })
+    }
+
+    fn selected(payload: &Value) -> &str {
+        payload["response"]["outcome"]["optionId"].as_str().unwrap()
+    }
+
+    /// The ceiling judges the option that will be sent: any option the request
+    /// offers grants unless its kind is a reject kind; an unknown or blank id
+    /// falls back to `approved`.
+    #[test]
+    fn acp_approval_response_allows_follows_the_explicit_option_kind() {
+        let input = permission_input();
+        for (approved, option, allows) in [
+            (false, Some("allow-1"), true),
+            (false, Some("always-1"), true),
+            (false, Some("odd-1"), true),
+            (true, Some("reject-1"), false),
+            (false, Some("never-1"), false),
+            (true, Some("missing"), true),
+            (false, Some("missing"), false),
+            (false, Some("  "), false),
+            (true, None, true),
+            (false, None, false),
+        ] {
+            assert_eq!(
+                acp_approval_response_allows(&input, approved, option),
+                allows,
+                "approved={approved} option={option:?}"
+            );
+        }
+    }
+
+    /// A denial naming a granting option is refused; every other pair builds
+    /// the payload it did before (allow-always button, reject by id, fallback).
+    #[test]
+    fn acp_approval_payload_refuses_a_denial_that_names_an_allow_option() {
+        let input = permission_input();
+        for option in ["allow-1", "always-1", "odd-1"] {
+            let err = build_acp_approval_response_payload_with_option(&input, false, Some(option))
+                .unwrap_err();
+            assert!(err.contains("approval_option_mismatch"), "{err}");
+        }
+        let build = |approved, option| {
+            build_acp_approval_response_payload_with_option(&input, approved, option).unwrap()
+        };
+        assert_eq!(selected(&build(true, Some("always-1"))), "always-1");
+        assert_eq!(selected(&build(true, Some("allow-1"))), "allow-1");
+        assert_eq!(selected(&build(false, Some("never-1"))), "never-1");
+        assert_eq!(selected(&build(true, Some("missing"))), "allow-1");
+        assert_eq!(selected(&build(false, Some("missing"))), "reject-1");
+        assert_eq!(selected(&build(false, None)), "reject-1");
+    }
+
+    /// An answer to an `interaction_*` question grants exactly when it
+    /// selects a non-reject permission option (by name or id); the payload
+    /// builder selects that same option.
+    #[test]
+    fn acp_user_input_response_allows_follows_the_answered_option_kind() {
+        let input = json!({
+            "acpMethod": "session/request_permission",
+            "acpOptions": [
+                { "optionId": "allow-1", "name": "Allow", "kind": "allow_once" },
+                { "optionId": "reject-1", "name": "Deny", "kind": "reject_once" },
+                { "optionId": "odd-1", "name": "Maybe", "kind": "something_new" },
+            ],
+        });
+        let answer = |a: &str| HashMap::from([("q".to_string(), a.to_string())]);
+        for (given, allows) in [
+            ("Allow", true),
+            ("allow-1", true),
+            (" Maybe ", true),
+            ("Deny", false),
+            ("reject-1", false),
+            ("unrelated", false),
+        ] {
+            assert_eq!(
+                acp_user_input_response_allows(&input, &answer(given)),
+                allows,
+                "{given}"
+            );
+        }
+        assert!(!acp_user_input_response_allows(&input, &HashMap::new()));
+        let payload = build_acp_user_input_response_payload(&input, &answer("Allow")).unwrap();
+        assert_eq!(selected(&payload), "allow-1");
+        let payload = build_acp_user_input_response_payload(&input, &answer("x")).unwrap();
+        assert_eq!(payload["response"]["outcome"]["outcome"], "cancelled");
+        // Genuine questions carry no permission options and never grant.
+        let form = json!({ "acpMethod": "elicitation/create", "acpOptions": input["acpOptions"] });
+        assert!(!acp_user_input_response_allows(&form, &answer("Allow")));
+        let claude = json!({ "questions": [{ "question": "q" }] });
+        assert!(!acp_user_input_response_allows(&claude, &answer("Allow")));
     }
 }

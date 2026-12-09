@@ -1,0 +1,95 @@
+{
+  "title": "Ciclo de revisão",
+  "section": {
+    "title": "Ciclo de revisão"
+  },
+  "switch": {
+    "label": "Usar um ciclo de revisão",
+    "on_hint": "Os revisores trabalham em paralelo, os achados são combinados e as correções são revisadas de novo, até as rodadas abaixo.",
+    "off_hint": "Desativado: uma rodada de revisão e uma de correção, como antes dos ciclos de revisão."
+  },
+  "described_as": "Descrito como: {{text}}",
+  "loop": {
+    "title": "Ciclo"
+  },
+  "fix": {
+    "label": "Corrigir com",
+    "same_session": "A sessão que implementa",
+    "fresh": "Uma nova execução «Tratar achados»",
+    "hint": "Quem trata os achados combinados de cada rodada."
+  },
+  "rounds": {
+    "label": "Rodadas sem perguntar",
+    "fewer": "Menos rodadas",
+    "more": "Mais rodadas"
+  },
+  "then": {
+    "label": "Depois",
+    "ask": "Perguntar a cada rodada",
+    "stop": "Parar e perguntar uma vez",
+    "continue": "Aceitar e continuar"
+  },
+  "blocking": {
+    "label": "Uma rodada é necessária para",
+    "p0p1": "P0 e P1",
+    "any": "Qualquer achado",
+    "none": "Nenhuma prioridade"
+  },
+  "rereview": {
+    "label": "As rodadas seguintes revisam",
+    "delta": "Só as correções",
+    "full": "A branch inteira"
+  },
+  "stop": {
+    "label": "Parar antes e perguntar quando",
+    "fix_outgrows_change": "as correções superam a mudança",
+    "findings_on_fix_code": "a maioria dos achados está no código de correção",
+    "preexisting_p0": "um P0 é anterior à mudança"
+  },
+  "scope": {
+    "label": "Aplica-se a",
+    "every_task": "Todas as tarefas",
+    "risky_only": "Só tarefas de risco",
+    "hint": "Tarefas de rotina podem manter uma só rodada de revisão."
+  },
+  "unknown_value": "Mantido como está: {{values}}.",
+  "describe": {
+    "title": "Descreva",
+    "label": "Descreva a revisão com suas próprias palavras",
+    "placeholder": "Após a implementação, revisar com Codex e Claude. Repetir 3 vezes sem perguntar e depois me perguntar.",
+    "read": "Ler",
+    "reading": "Lendo",
+    "hint": "O Claudette transforma isto nas etapas abaixo. Nada muda até você salvar.",
+    "read_as": "Entendido como",
+    "added": "Adicionado pelas regras de revisão do seu projeto",
+    "apply": "Aplicar",
+    "applied": "Aplicado ao rascunho. Salve a receita para mantê-lo.",
+    "no_patch": "Nada foi aplicado. Corrija o que foi sinalizado e leia de novo.",
+    "error": "Não foi possível ler: {{message}}"
+  },
+  "copy": {
+    "label": "Copiar como .claudette.json",
+    "hint": "Faça o commit e cada fábrica do projeto começa com esta revisão.",
+    "done": "Bloco de revisão copiado.",
+    "failed": "Não foi possível copiar: {{message}}"
+  },
+  "issue": {
+    "review_loop_on_non_review_role": "O papel {{role}} tem um ciclo de revisão mas não é um papel de revisão.",
+    "auto_rounds_out_of_range": "Papel {{role}}: as rodadas sem perguntar devem estar entre 1 e {{max}} (recebido {{value}}).",
+    "empty_blocking": "Papel {{role}}: escolha ao menos uma prioridade que torne uma rodada necessária.",
+    "unknown_loop_value": "Papel {{role}}: {{value}} não é um valor conhecido para {{field}}.",
+    "reviewer_prompt_on_non_review_role": "O papel {{role}} dá um prompt próprio a um revisor mas não é um papel de revisão.",
+    "prompt_on_fallback_or_merge_agent": "Papel {{role}}: só revisores podem ter prompt próprio; agentes de reserva e de combinação usam os prompts do papel.",
+    "unknown_reviewer_builtin": "Papel {{role}}, revisor {{n}}: brief integrado desconhecido {{name}}.",
+    "unknown_reviewer_skill": "Papel {{role}}, revisor {{n}}: este projeto não tem uma skill chamada {{name}}.",
+    "unknown_reviewer_command": "Papel {{role}}, revisor {{n}}: este projeto não tem um comando chamado {{name}}.",
+    "unknown_key": "Chave desconhecida {{key}} em {{path}}; foi ignorada.",
+    "review_overrides_recipe": "As configurações de revisão do repositório substituem estas partes do papel de revisão da receita: {{fields}}.",
+    "fix_without_loop": "«Corrigir com» só se aplica a um ciclo de revisão. Ative o ciclo para usá-lo.",
+    "unknown_agent_name": "{{name}} não é um agente que o Claudette conhece.",
+    "command_without_agent": "{{name}} é um comando, mas nenhum agente foi indicado para executá-lo.",
+    "nothing_understood": "Nada disso descreve uma revisão. Indique os agentes e quantas rodadas.",
+    "command_prompt_not_native": "Papel {{role}}, revisor {{n}} executa /{{name}}, mas seu agente não executa comandos de barra. Ele recebe o texto do comando se /{{name}} for um arquivo de comando; senão, as instruções de revisor com /{{name}} como foco.",
+    "command_prompt_not_native_merge": "Papel {{role}}: a fusão executa /{{name}}, mas seu agente não executa comandos de barra. Ela recebe o texto do comando se /{{name}} for um arquivo de comando; senão, as instruções de fusão com /{{name}} como foco."
+  }
+}

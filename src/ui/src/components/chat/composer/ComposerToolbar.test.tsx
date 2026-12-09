@@ -12,6 +12,7 @@ interface MockState {
   modelSelectorOpen: boolean;
   keybindings: Record<string, unknown>;
   claudeFlagsByWorkspace: Record<string, { resolved: string[] } | undefined>;
+  runsByFactory: Record<string, never[]>;
   setSelectedModel: ReturnType<typeof vi.fn>;
   setFastMode: ReturnType<typeof vi.fn>;
   setThinkingEnabled: ReturnType<typeof vi.fn>;
@@ -33,6 +34,7 @@ const appStore = vi.hoisted(
       modelSelectorOpen: false,
       keybindings: {},
       claudeFlagsByWorkspace: { w1: { resolved: [] } },
+      runsByFactory: {},
       setSelectedModel: vi.fn(),
       setFastMode: vi.fn(),
       setThinkingEnabled: vi.fn(),

@@ -1,0 +1,20 @@
+{
+  "factory": {
+    "review": {
+      "reviewers": [
+        { "agent": "codex", "model": "gpt-6-sol", "prompt": { "builtin": "review" } },
+        { "agent": "antigravity", "model": "gemini-4-neon", "prompt": { "builtin": "review" } },
+        { "agent": "claude-code", "model": "opus", "prompt": { "command": "/security-review" } }
+      ],
+      "merge": { "agent": "claude-code", "model": "opus" },
+      "fix": "same_session",
+      "loop": {
+        "auto_rounds": 3,
+        "then": "ask_each_round",
+        "blocking": ["P0", "P1"],
+        "rereview": "delta",
+        "stop_early": ["fix_outgrows_change", "findings_on_fix_code", "preexisting_p0"]
+      }
+    }
+  }
+}

@@ -57,6 +57,7 @@
   "missing_worktree_recreate_failed": "Failed to recreate worktree: {{error}}",
   "missing_worktree_archive_failed": "Failed to archive workspace: {{error}}",
   "agent_question_next": "Next",
+  "agent_question_skip": "Skip",
   "change_model": "Change model",
   "change_model_extra_usage": "Change model (extra usage: 1M context billed at API rates)",
   "fast_mode_enable": "Enable fast mode (faster output, same model)",

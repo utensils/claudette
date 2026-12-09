@@ -11,6 +11,7 @@ pub mod history_seeder;
 mod naming;
 mod process;
 mod provider_subagents;
+pub mod review_gate;
 mod session;
 pub mod subagent_model;
 pub mod subagent_tracking;
@@ -24,12 +25,14 @@ use crate::agent_backend::AgentBackendRuntime;
 pub use crate::model::SubagentRunUpdate;
 pub use acp::{
     AcpDialect, AcpPermissionLevel, AcpSession, AcpSessionOptions, AcpSlashCommand,
+    acp_approval_option_mismatch, acp_approval_response_allows, acp_user_input_response_allows,
     build_acp_approval_response_payload, build_acp_user_input_response_payload,
     is_acp_control_input,
 };
 pub use antigravity_acp::{
     AntigravityAcpOptions, AntigravityAcpSession, AntigravityPermissionLevel,
     apply_antigravity_acp_env, build_antigravity_approval_response_payload,
+    build_antigravity_approval_response_payload_with_option,
     build_antigravity_user_input_response_payload, is_antigravity_acp_control_input,
     normalize_antigravity_reasoning_effort, parse_agy_model_listing,
 };
@@ -104,6 +107,11 @@ pub struct AgentSettings {
     /// optional_value)`; boolean flags carry `None`. Appended to argv on
     /// every turn after Claudette's own args.
     pub extra_claude_flags: Vec<(String, Option<String>)>,
+    /// True when the session runs at the `review` permission level. Set from
+    /// the level by every caller (not inferred from the tool list), so the
+    /// review protections in the argv builders survive a changed tool list:
+    /// an explicit `--permission-mode default` and no user extra flags.
+    pub review_session: bool,
     /// Extra directories added to this session via `/add-dir` or `@add-dir`.
     /// Passed as `--add-dir <dir>` on every Claude Code spawn (fresh or resumed)
     /// and forwarded to other harnesses via their native mechanisms.
@@ -126,6 +134,7 @@ impl Default for AgentSettings {
             backend_runtime: AgentBackendRuntime::default(),
             hook_bridge: None,
             extra_claude_flags: Vec::new(),
+            review_session: false,
             additional_dirs: Vec::new(),
         }
     }

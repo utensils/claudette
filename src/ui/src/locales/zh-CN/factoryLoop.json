@@ -1,0 +1,95 @@
+{
+  "title": "评审循环",
+  "section": {
+    "title": "评审循环"
+  },
+  "switch": {
+    "label": "使用评审循环",
+    "on_hint": "评审者并行工作,其发现会被合并,修复后会再次评审,最多到下面设定的轮数。",
+    "off_hint": "关闭:一轮评审加一轮修复,与引入评审循环之前相同。"
+  },
+  "described_as": "描述为:{{text}}",
+  "loop": {
+    "title": "循环"
+  },
+  "fix": {
+    "label": "修复方式",
+    "same_session": "实现任务的会话",
+    "fresh": "全新的“处理发现”运行",
+    "hint": "由谁处理每轮合并后的发现。"
+  },
+  "rounds": {
+    "label": "无需询问的轮数",
+    "fewer": "减少轮数",
+    "more": "增加轮数"
+  },
+  "then": {
+    "label": "之后",
+    "ask": "每轮都询问我",
+    "stop": "停止并询问一次",
+    "continue": "接受并继续"
+  },
+  "blocking": {
+    "label": "需要新一轮的情况",
+    "p0p1": "P0 和 P1",
+    "any": "任何发现",
+    "none": "无优先级"
+  },
+  "rereview": {
+    "label": "后续轮次评审",
+    "delta": "仅修复内容",
+    "full": "整个分支"
+  },
+  "stop": {
+    "label": "出现以下情况时提前停止并询问",
+    "fix_outgrows_change": "修复内容超过原有改动",
+    "findings_on_fix_code": "大多数发现位于修复代码上",
+    "preexisting_p0": "P0 在改动之前就已存在"
+  },
+  "scope": {
+    "label": "适用于",
+    "every_task": "每个任务",
+    "risky_only": "仅高风险任务",
+    "hint": "常规任务可以只保留一轮评审。"
+  },
+  "unknown_value": "按原样保留:{{values}}。",
+  "describe": {
+    "title": "用文字描述",
+    "label": "用你自己的话描述评审",
+    "placeholder": "实现之后,用 Codex 和 Claude 评审。无需询问循环 3 次,然后问我。",
+    "read": "读取",
+    "reading": "读取中",
+    "hint": "Claudette 会把它转换为下面的步骤。保存之前不会有任何改变。",
+    "read_as": "理解为",
+    "added": "根据项目评审规则添加",
+    "apply": "应用",
+    "applied": "已应用到草稿。保存配方以保留。",
+    "no_patch": "未应用任何内容。请修正标记的问题后重新读取。",
+    "error": "无法读取:{{message}}"
+  },
+  "copy": {
+    "label": "复制为 .claudette.json",
+    "hint": "提交后,项目中的每个工厂都会以此评审设置启动。",
+    "done": "已复制评审部分。",
+    "failed": "无法复制:{{message}}"
+  },
+  "issue": {
+    "review_loop_on_non_review_role": "角色 {{role}} 有评审循环,但它不是评审角色。",
+    "auto_rounds_out_of_range": "角色 {{role}}:无需询问的轮数必须在 1 到 {{max}} 之间(当前为 {{value}})。",
+    "empty_blocking": "角色 {{role}}:请至少选择一个会触发新一轮的优先级。",
+    "unknown_loop_value": "角色 {{role}}:{{value}} 不是 {{field}} 的已知值。",
+    "reviewer_prompt_on_non_review_role": "角色 {{role}} 为评审者设置了专属提示词,但它不是评审角色。",
+    "prompt_on_fallback_or_merge_agent": "角色 {{role}}:只有评审者可以有专属提示词;备用和合并代理使用角色的提示词。",
+    "unknown_reviewer_builtin": "角色 {{role}},评审者 {{n}}:未知的内置简报 {{name}}。",
+    "unknown_reviewer_skill": "角色 {{role}},评审者 {{n}}:此项目没有名为 {{name}} 的技能。",
+    "unknown_reviewer_command": "角色 {{role}},评审者 {{n}}:此项目没有名为 {{name}} 的命令。",
+    "unknown_key": "{{path}} 中的未知键 {{key}} 已被忽略。",
+    "review_overrides_recipe": "仓库的评审设置会替换配方评审角色的以下部分:{{fields}}。",
+    "fix_without_loop": "“修复方式”仅适用于评审循环。请先开启循环再使用。",
+    "unknown_agent_name": "{{name}} 不是 Claudette 认识的代理。",
+    "command_without_agent": "{{name}} 是一个命令,但没有指定运行它的代理。",
+    "nothing_understood": "其中没有描述评审的内容。请指明代理以及运行的轮数。",
+    "command_prompt_not_native": "角色 {{role}} 的评审者 {{n}} 运行 /{{name}}，但其代理无法运行斜杠命令。如果 /{{name}} 是命令文件，它会收到该命令的文本，否则收到以 /{{name}} 为重点的评审说明。",
+    "command_prompt_not_native_merge": "角色 {{role}}：合并运行 /{{name}}，但其代理无法运行斜杠命令。如果 /{{name}} 是命令文件，它会收到该命令的文本，否则收到以 /{{name}} 为重点的合并说明。"
+  }
+}

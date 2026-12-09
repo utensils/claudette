@@ -34,6 +34,7 @@ import {
   type CheckpointsSlice,
 } from "./slices/checkpointsSlice";
 import { createDiffSlice, type DiffSlice } from "./slices/diffSlice";
+import { createFactorySlice, type FactorySlice } from "./slices/factorySlice";
 import {
   createFileTreeSlice,
   type FileTreeSlice,
@@ -132,6 +133,7 @@ export type AppState = RepositoriesSlice &
   PinnedPromptsSlice &
   PendingChatPromptsSlice &
   SchedulingSlice &
+  FactorySlice &
   SessionDirsSlice &
   SettingsSlice &
   RemoteSlice &
@@ -163,6 +165,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createPinnedPromptsSlice(...a),
   ...createPendingChatPromptsSlice(...a),
   ...createSchedulingSlice(...a),
+  ...createFactorySlice(...a),
   ...createSessionDirsSlice(...a),
   ...createSettingsSlice(...a),
   ...createRemoteSlice(...a),

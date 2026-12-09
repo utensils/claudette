@@ -315,6 +315,21 @@ pub const MIGRATIONS: &[Migration] = &[
         legacy_version: None,
     },
     Migration {
+        id: "20261125184433_turn_usage",
+        sql: include_str!("20261125184433_turn_usage.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261125184434_factories",
+        sql: include_str!("20261125184434_factories.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261127224927_usage_and_factory_lookup_indexes",
+        sql: include_str!("20261127224927_usage_and_factory_lookup_indexes.sql"),
+        legacy_version: None,
+    },
+    Migration {
         id: "20261204151154_workspace_sleeping",
         sql: include_str!("20261204151154_workspace_sleeping.sql"),
         legacy_version: None,
@@ -330,8 +345,28 @@ pub const MIGRATIONS: &[Migration] = &[
         legacy_version: None,
     },
     Migration {
+        id: "20261208143541_agent_session_end_reason",
+        sql: include_str!("20261208143541_agent_session_end_reason.sql"),
+        legacy_version: None,
+    },
+    Migration {
         id: "20261209023826_agent_scheduled_tasks_new_workspace",
         sql: include_str!("20261209023826_agent_scheduled_tasks_new_workspace.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261208013039_factory_run_last_activity",
+        sql: include_str!("20261208013039_factory_run_last_activity.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261208013139_factory_proposals",
+        sql: include_str!("20261208013139_factory_proposals.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261208202547_factory_delivery_mode",
+        sql: include_str!("20261208202547_factory_delivery_mode.sql"),
         legacy_version: None,
     },
     Migration {

@@ -102,6 +102,9 @@ pub async fn create_workspace(
         skip_setup.unwrap_or(false),
         false,
         input_values,
+        None,
+        None,
+        false,
         &app,
         &state,
     )
@@ -116,12 +119,16 @@ pub async fn create_workspace(
 /// this, `claudette workspace create` (and `claudette batch run`)
 /// would dispatch agent prompts into worktrees that haven't had their
 /// `.claudette.json` setup script run.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn create_workspace_inner(
     repo_id: &str,
     name: &str,
     skip_setup: bool,
     preserve_supplied_name: bool,
     input_values: Option<std::collections::HashMap<String, String>>,
+    base_branch_override: Option<&str>,
+    branch_name_override: Option<&str>,
+    suppress_session_start_sound: bool,
     app: &AppHandle,
     state: &AppState,
 ) -> Result<CreateWorkspaceResult, String> {
@@ -142,6 +149,8 @@ pub(crate) async fn create_workspace_inner(
         // server — share the same enforcement that way; we no longer have
         // to repeat the validate-then-persist dance per caller.
         input_values: input_values.as_ref(),
+        base_branch_override,
+        branch_name_override,
     };
     let out = if preserve_supplied_name {
         ops_workspace::create_preserving_supplied_name(
@@ -252,7 +261,7 @@ pub(crate) async fn create_workspace_inner(
             Path::new(&repo.path),
             Path::new(&out.worktree_path),
             repo.setup_script.as_deref(),
-            repo.base_branch.as_deref(),
+            base_branch_override.or(repo.base_branch.as_deref()),
             repo.default_remote.as_deref(),
             inputs_only_env.as_ref(),
             sink,
@@ -276,7 +285,9 @@ pub(crate) async fn create_workspace_inner(
     // TauriHooks inside the op.
     let hooks = TauriHooks::new(app.clone());
     hooks.workspace_changed(&out.workspace.id, WorkspaceChangeKind::Created);
-    hooks.notification(NotificationEvent::SessionStart);
+    if !suppress_session_start_sound {
+        hooks.notification(NotificationEvent::SessionStart);
+    }
 
     Ok(CreateWorkspaceResult {
         workspace: out.workspace,
@@ -437,7 +448,7 @@ pub async fn fork_workspace_at_checkpoint(
 
     let worktree_base = state.worktree_base_dir.read().await.clone();
 
-    let outcome = fork::fork_workspace_at_checkpoint(
+    let mut outcome = fork::fork_workspace_at_checkpoint(
         &mut db,
         ForkInputs {
             source_workspace_id: &workspace_id,
@@ -450,6 +461,41 @@ pub async fn fork_workspace_at_checkpoint(
     )
     .await
     .map_err(|e| e.to_string())?;
+
+    // If the source session is backed by a live ACP / Antigravity session and
+    // we're forking from its latest checkpoint, prefer native `session/fork`
+    // so the forked workspace continues the real ACP conversation instead of
+    // falling back to a synthetic text prelude.
+    if !outcome.session_resumed
+        && let Ok(Some(cp)) = db.get_checkpoint(&checkpoint_id)
+        && let Ok(all_cps) = db.list_checkpoints_for_session(&cp.chat_session_id)
+        && all_cps.last().is_some_and(|latest| latest.id == cp.id)
+    {
+        let persistent = {
+            let agents = state.agents.read().await;
+            agents
+                .get(&cp.chat_session_id)
+                .and_then(|s| s.persistent_session.clone())
+        };
+        if let Some(ps) = persistent
+            && let Some(Ok(forked_sid)) = ps.fork_acp_session().await
+            && let Ok(Some(new_chat_session_id)) =
+                db.default_session_id_for_workspace(&outcome.workspace.id)
+        {
+            let turn_count = db
+                .get_chat_session(&cp.chat_session_id)
+                .ok()
+                .flatten()
+                .map(|s| s.turn_count.max(1))
+                .unwrap_or(1);
+            if db
+                .save_chat_session_state(&new_chat_session_id, &forked_sid, turn_count)
+                .is_ok()
+            {
+                outcome.session_resumed = true;
+            }
+        }
+    }
 
     // When the harness-native transcript copy did not apply (Pi / Codex
     // forks have no JSONL to copy, Claude-CLI forks where the JSONL was
@@ -704,6 +750,7 @@ pub(crate) async fn archive_workspace_inner(
     supervisor: &McpSupervisor,
 ) -> Result<ArchiveWorkspaceOutput, String> {
     let mut db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    ops_workspace::check_removable(&db, id).map_err(|e| e.to_string())?;
 
     // The user-visible "delete branch on archive" setting lives in app
     // settings; we read it sync before the op so we can pass the boolean
@@ -733,6 +780,7 @@ pub(crate) async fn archive_workspace_inner(
             .collect();
         let mut sids = Vec::new();
         let mut pids = Vec::new();
+        crate::commands::chat::send::turn_usage::forget(&to_remove);
         for key in to_remove {
             if let Some(session) = agents.remove(&key) {
                 if !session.session_id.is_empty() {
@@ -749,7 +797,7 @@ pub(crate) async fn archive_workspace_inner(
         let _ = claudette::agent::stop_agent(pid).await;
     }
     for sid in &ended_sids {
-        let _ = db.end_agent_session(sid, true);
+        let _ = db.end_agent_session(sid, claudette::model::EndReason::Completed);
     }
 
     // Resolve and run the archive script before removing the worktree so it
@@ -1006,6 +1054,7 @@ pub async fn delete_workspace(
         return Ok(());
     };
 
+    ops_workspace::check_removable(&db, &id).map_err(|e| e.to_string())?;
     let repo_id = ws.repository_id.clone();
 
     let repos = db.list_repositories().map_err(|e| e.to_string())?;
@@ -1020,6 +1069,7 @@ pub async fn delete_workspace(
             .filter(|(_, s)| s.workspace_id == id)
             .map(|(k, _)| k.clone())
             .collect();
+        crate::commands::chat::send::turn_usage::forget(&to_remove);
         to_remove
             .into_iter()
             .filter_map(|key| agents.remove(&key).and_then(|s| s.active_pid))
@@ -1411,6 +1461,7 @@ async fn delete_workspaces_bulk_body(
                 .filter(|(_, s)| s.workspace_id == *id)
                 .map(|(k, _)| k.clone())
                 .collect();
+            crate::commands::chat::send::turn_usage::forget(&to_remove);
             to_remove
                 .into_iter()
                 .filter_map(|key| agents.remove(&key).and_then(|s| s.active_pid))

@@ -88,4 +88,15 @@ describe("parseAskUserQuestion", () => {
       { question: "No options here", options: [], multiSelect: false },
     ]);
   });
+
+  it("preserves optional flag when present", () => {
+    const result = parseAskUserQuestion({
+      questions: [
+        { question: "Required?", options: ["Yes"] },
+        { question: "Optional note", options: [], optional: true },
+      ],
+    });
+    expect(result[0].optional).toBeUndefined();
+    expect(result[1].optional).toBe(true);
+  });
 });

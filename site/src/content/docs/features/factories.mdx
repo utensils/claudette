@@ -1,0 +1,508 @@
+---
+title: Factories
+description: A lead agent that plans a backlog and runs worker and reviewer agents in their own workspaces, with a board you watch and approve from.
+---
+
+A **factory** is a workspace whose agent acts as a lead engineer. You give it a goal and a backlog; the lead writes a spec for each task, starts worker agents to implement them, has each change reviewed by agents from a different model family, and brings the finished work to you for approval.
+
+Factories run on the desktop app. See [Limits](#limits-and-what-is-not-supported-yet) for what is not supported yet.
+
+## How it fits together
+
+- **The lead** is an ordinary chat session in the factory's workspace. You talk to it like any other agent.
+- **Workers** are ordinary workspaces, one per task, each with its own git worktree and session. Because they are normal workspaces, you get the transcript, diff, terminal, checkpoints and attention badges for every worker, and you can click into any of them.
+- **Reviewers** run as extra sessions in the worker's workspace, on the same worktree.
+- **The factory core** in Claudette records what each run is for and what it returned: tasks, runs, leases on shared files, and an append-only log of decisions and owner actions. That state lives in Claudette's database, so a factory survives a restart or a fresh lead session.
+
+## Starting a factory
+
+Every way of starting a factory opens the same **Set up factory** sheet, so the rules and the defaults are the same wherever you begin. There are four ways in:
+
+- **The sidebar menu.** Choose **New factory** from a project's context menu (right-click the project in the sidebar). The sheet opens on that project.
+- **The command palette.** Run **New factory**. The sheet opens on the current project, or on the first local project when none is selected.
+- **The `/factory` slash command**, typed in a chat. `/factory <goal>` opens the sheet on the chat's project with the goal filled in, and `/factory` alone opens it empty. `/factory status` opens the board of the project's active factory (or, when none is active, its first factory that is not archived), and shows a notice if the project has none. The command never sends a prompt to the agent and never starts anything: you finish the sheet. The chat comes along as context (see [A chat as context](#a-chat-as-context)). A workspace on a remote connection answers that factories need a local project. See [Slash Commands](/claudette/features/slash-commands/).
+- **A proposal card in a chat.** An agent that thinks the work splits into parallel tasks can propose a factory, which appears as a card in the chat (see [Agents propose, people start](#agents-propose-people-start)). **Set up factory** on the card opens the sheet with the goal, name and tasks filled in.
+
+The sheet has three steps. **Next** checks the step you are on, and a problem is shown on the step it belongs to.
+
+1. **Goal.** The **project** (a local one), a **name** and a **goal**. The name appears in the sidebar and names the lead workspace. When the sheet came from a chat, a line names the chat.
+2. **Plan.** The draft backlog. It is optional, because the lead plans from your goal after you start. Each task has a title, a **Risky** toggle, and what it waits for (other tasks in the list, by position; a task cannot wait for itself and the dependencies cannot form a cycle). Tasks can be added, reordered and removed. A task that came from a proposal keeps the spec, acceptance bullets and hot files the agent wrote. Under the list the sheet shows what the lead will still ask you before it acts (merging and marking pull requests ready, unless you grant them in the next step, and anything marked risky, always) and an **estimate** of cost and time. The estimate comes from finished tasks of factories in this project: the middle half of what they cost and took, scaled to the number of tasks in the plan, with the hours divided by the worker limit. With fewer than five finished tasks the sheet says there is no estimate yet.
+3. **Guardrails.** The **worker limit** and **budget** (optional). When spend reaches the budget, new work stops starting and the lead is no longer woken (see [When the budget is reached](#when-the-budget-is-reached)). The **delivery** mode: **Per-task pull requests** (the default, or `factory.delivery_mode` in `.claudette.json`), where each task opens its own branch and pull request, or **Integration branch (1 PR)**, where verified tasks land locally onto one shared integration branch so the factory delivers a single pull request. In **Integration branch** mode, an optional **Integration branch** field lets you supply a custom branch name (leave it blank to derive one from your branch prefix and the factory name). The **standing permissions**, all off by default: push branches, open pull requests, mark pull requests ready, and merge after approval. In **Integration branch** mode, these govern the shared integration branch and its single pull request rather than individual task branches. For anything left off, the lead asks you first. The **recipe**: where it came from (the project's `.claudette.json`, your recipe templates, or the built-in default) and how many roles it has. **Customize recipe** opens the [recipe editor](#editing-a-recipe) for this one factory. Problems in the recipe are listed and keep both buttons disabled until they are fixed. Notes that do not block, such as a repository review setting that replaces part of the recipe (see [Review loops](/claudette/features/factory-review-loops/)), are listed beside them.
+
+The last step has two buttons:
+
+- **Start factory** creates the factory and sends the lead its brief.
+- **Save as draft** creates it paused, with its plan, and sends nothing. See [Drafts](#drafts).
+
+Either way the sheet closes and the factory's lead workspace opens. Errors from the backend, such as a project that needs required inputs, appear in the sheet.
+
+### Drafts
+
+A draft is a factory created with **Save as draft** (or `claudette factory create --draft`). It has its lead workspace, its tasks, worker limit, budget, permissions and recipe, and it is paused: no brief has gone to the lead, so nothing runs and nothing is spent. Its header button reads **Start** instead of **Resume**.
+
+**Start**, or `claudette factory resume`, sends the lead its brief for the first time and makes the factory active. That happens exactly once, even if two starts race. Afterwards pausing and resuming work as for any factory. A draft you never start can be archived like any paused factory.
+
+### A chat as context
+
+A factory started from a chat (with `/factory` or from a proposal card) records where it came from. The lead's first brief then ends with a **Source chat** section: the chat's title and its most recent messages from you and the agent, oldest first, up to 6 KiB of message text. Tool output, system rows and attachments are never included. A chat that has been deleted since adds nothing and never stops the start. The chat must belong to the same project as the factory.
+
+### Agents propose, people start
+
+An agent never creates or starts a factory. In an ordinary chat it has one factory tool, `propose_factory`, which only draws a proposal card in the chat. Nothing is created and nothing is spent, and the agent is told so. The arguments are the goal, a reason (one or two sentences on why the work splits well), 1 to 50 tasks and, optionally, a name and a suggested worker limit. Each task has a title and optionally a spec, acceptance bullets, a risk (`routine` or `risky`), the positions of the tasks it depends on, and hot files. A budget or permissions are not arguments: they are yours, set on the sheet.
+
+The proposal is checked with the same rules the sheet uses, plus these limits. The first problem is returned to the agent, which can fix it and call again.
+
+| Limit | Value |
+|---|---|
+| Tasks | 1 to 50 |
+| Reason | At most 600 characters |
+| Task title | At most 200 characters |
+| Goal, a task's spec, each acceptance bullet | At most 8 KiB each |
+| Acceptance bullets per task | At most 30 |
+| Hot files per task | At most 50, each at most 512 bytes |
+| The whole proposal | At most 128 KiB |
+
+On the card you choose:
+
+- **Set up factory** opens the sheet filled in from the proposal. Creating the factory from it marks the proposal accepted and links the two; if creation fails, the proposal is open again. One proposal creates at most one factory.
+- **Keep working here** dismisses it. The agent is then refused further proposals in that chat (`proposal_declined`) until you ask again with `/factory`.
+
+Afterwards the card shows what you did: that you kept working in the chat, or the factory it became (started, or saved as a draft) with its task count, worker limit and budget, and an **Open factory** button.
+
+`propose_factory` is offered only to ordinary chats. A session that is, or ever was, a factory's lead, worker or reviewer, or that sits in the workspace of an active or paused factory, is refused with `not_an_ordinary_chat`. An agent that runs `claudette factory create`, or starts a draft with `claudette factory resume`, is refused with `agent_cannot_start_factory` (see [From the command line](#from-the-command-line)).
+
+### What creation does
+
+You create a factory in a repository by giving it a name and a goal. Optionally you also give it an initial backlog, a worker limit, a budget in US dollars, a delivery mode (and custom integration branch name), and standing permissions. Claudette then:
+
+1. **Picks the recipe.** It uses the recipe you supply. Otherwise it takes the `factory.recipe` in the repository's `.claudette.json`, then the first app-level recipe template, then the built-in default recipe. A recipe with problems (no lead role, a role with no agents, an unknown permission, a lead role set to a permission other than `full`, and so on) is refused with the list of problems, and nothing is created.
+2. **Checks everything else before creating anything.** The name must not be empty, the worker limit must be at least 1, the budget must be zero or more, and each initial task needs a title. In **Integration branch** mode, a custom branch name must be a valid git branch name and cannot equal the repository's base branch (`integration_branch` cannot be set in **Per-task pull requests** mode). Initial tasks may wait for each other by position in the list, as the setup sheet and a proposal do (a position out of range, a task waiting for itself, a repeat and a cycle are refused). The CLI's `--task` takes titles only, and dependencies on existing tasks can only be added after creation. The lead's brief is also rendered once, so a recipe naming a skill or command the repository does not have is refused here.
+3. **Creates the lead workspace.** Its name comes from the factory name (`Release Train` becomes `release-train-lead`), and Claudette never auto-renames its branch. In **Integration branch** mode, the lead workspace checks out the integration branch (either your custom name or `<branch_prefix><factory-slug>`) cut from the repository's base branch. The repository's setup script runs as it does for any new workspace. If the script fails, the factory is still created, with an owner action asking you to check the workspace's terminal.
+4. **Writes the factory.** It records the factory, its tasks (in backlog, in the order given) and the lead's run.
+5. **Sends the lead brief** (unless you saved a draft: see [Drafts](#drafts)). The brief is the first message in the lead workspace's chat. It uses the lead role's backend, model and effort (the app defaults when the role leaves them out), with full permission. If the recipe has guidance on choosing between roles, the brief includes it under **Recipe guidance**.
+
+The factory, its tasks and the lead's run are written together, so a factory never exists without its lead. If anything in steps 3 and 4 fails, Claudette removes the lead workspace, its worktree and its branch, and no factory is left behind. If only the brief fails to send, the factory stays. Its lead run is marked failed, and an owner action reads "Lead brief could not be sent: ..." so you can fix the backend and message the lead yourself.
+
+The worker limit defaults to `factory.max_workers` in the repository's `.claudette.json`, or 3. The delivery mode defaults to `factory.delivery_mode` in `.claudette.json`, or `per_task_pr`.
+
+:::note
+Repositories that declare required workspace inputs cannot host a factory yet: creation is refused because there is no way to fill in the inputs for the lead or its workers.
+:::
+
+## The board
+
+A factory's view opens from a row of the all-factories page or from the needs-attention pill. The header has five tabs: **Overview** (the default), **Board**, **Tracks**, **Dashboard** and **Lead chat**, which is the ordinary chat with the lead. The Overview, Tracks and the glyphs are described on [Watching a factory](/claudette/features/factory-oversight/); this page covers the board and the rest. Use the Left and Right arrow keys to move between tabs. Switching tabs keeps the chat running, and a tab you have opened keeps its place (zoom, scroll, open panels) while you look at another; the choice is not remembered after a restart. A worker's workspace keeps its normal view, with a one-line breadcrumb above the chat (`factory › task`); the factory name takes you back to the board.
+
+**Header.** The factory's name and status (active, paused, completed, archived), and in **Integration branch** mode a pill with the integration branch name and (once linked) a clickable `PR #N` button, plus how many agents are running (the lead is not counted, so a factory with only its lead working says **No agents running**), tasks done out of total, spend, and worker capacity (running workers out of the limit). Spend shows a dash while the total is zero, and "est." when part of it is an estimate. **Pause** stops new work from starting and **Resume** lets it start again; a draft shows **Start** instead (see [Drafts](#drafts)). When new work is not starting, a line under the header says why: the factory is not active, every worker slot is in use, or the budget has been reached. At the budget the line also says that the lead is not being woken and gives the command that raises the budget.
+
+**Owner actions.** Things only you can do, such as approving a pull request or deciding something, stay pinned above the columns. Each has a **Done** button and an optional note. The strip is hidden when nothing is open, except at the budget: while the budget holds the lead it says so here too, even after you marked its owner action done.
+
+**Columns.** Backlog, In flight, In review, **Awaiting you** (tasks waiting for your approval) and Done, each with a count. A card shows a glyph for the task's state and the task title, then as they apply: a **Blocked** marker with the reason, **Risky**, a stall line (see [Stalled work](/claudette/features/factory-oversight/#stalled-work)), one line on what is going on, the number of fix rounds, the latest review verdict, one chip per active agent (role, backend and model, and whether it is running, queued or needs you), the pull request link, the cost so far, and how long ago the task last changed. See [Board cards](/claudette/features/factory-oversight/#board-cards). A card awaiting your approval also has the approval buttons (see [Approvals](#approvals)). Click an agent chip to open that agent's workspace and session. The Done column is a collapsed list of the newest 50 tasks, with **Show all** to expand it, and says how many there are in all.
+
+- **Cards do not move between columns.** The lead moves them. You decide the order of the backlog: drag a backlog card, or focus its title and press Alt+Up or Alt+Down, or use the arrow buttons on the card.
+- **New task** in the Backlog column opens a short form: title, spec, acceptance criteria (one per line) and risk. A completed or archived factory takes no new tasks, so its board has no **New task**.
+- **Details.** Click a card to open a side panel with the spec, acceptance criteria, what is out of scope, dependencies, hot files, the run history, and the decisions that touch the task. Backlog tasks can be edited there; tasks in other stages are read-only. A finished task stays openable after its workspace is archived. Press Escape to close the panel.
+  - **Run history.** Each run shows who ran it, how it ended and the summary from its report. **Report details** under the summary is collapsed until you open it. For a worker it lists the checks it ran with each result, what it could not verify, and the decisions it took. For a reviewer it lists the blocking findings (priority, category, `path:line`, the scenario and the fix), nits, and the risks it checked.
+  - **Review rounds.** A review with several reviewers is one entry: the consolidated result first, then each reviewer's own run and report under it. A consolidated finding says who raised it, for example "Raised by 2 of 3", counted against the whole panel, including a reviewer that failed. **Dropped** lists the findings the consolidation left out, each with the reviewer's original finding and the reason it was dropped. A reviewer that failed or never started is still listed.
+  - **Decisions.** The list updates while the panel is open, so a decision the lead records for the task appears without reopening it. They are read for that task alone, so they stay listed however long the factory's log grows.
+- **Empty and error states.** A new factory with no tasks says so and still offers **New task**. If the board cannot be loaded, the error is shown with a **Retry** button.
+
+### Tasks and stages
+
+Each task is a card on the factory's board. The lead moves cards through these stages:
+
+| Stage | Meaning |
+|---|---|
+| Backlog | Written but not started |
+| In flight | A worker is implementing it |
+| In review | Reviewers are checking the change |
+| Awaiting approval | Ready for you to approve |
+| Done | Merged or otherwise finished |
+
+You keep control of backlog order, the worker limit and approvals. By default the lead stops at "Awaiting approval"; merging after your approval is a standing permission you can grant per factory.
+
+### In the sidebar
+
+A factory is one unit in the sidebar. The lead workspace is the parent row, shown under the factory's name, and its workers are children that collapse into it.
+
+- **Collapsed by default.** The parent row still shows how many agents are running and how many need you, so collapsing never hides a blocked worker. Click the chevron to expand or collapse. A new worker never expands a collapsed factory.
+- **Children** show the task title (the workspace name if the task has none) and a chip with the active run's role and backend, or the task's stage when nothing is running. They are ordered by stage, then by backlog order. Archived workers leave the tree.
+- **Needs-attention pill.** Click it to open the first worker that needs you; if that worker is inside a collapsed factory, the factory opens.
+- **Selecting.** Clicking the factory's group header, anywhere outside its chevron and pills (which are buttons), opens the project's [all-factories page](/claudette/features/factory-oversight/#all-factories), not the lead workspace. Reach the lead from a row of that page (it opens the factory's Overview, with the **Lead chat** tab beside it), from the needs-attention pill, or from the sidebar's other routes to a workspace. Selecting a child row opens that worker.
+- **Ordering.** Workers are not drag-reordered. A factory drags as one unit, by its lead workspace. When the sidebar groups by status, the factory sits in the section of its most urgent member (needs you, then running, then idle).
+- **Keyboard.** The jump-to-project shortcuts skip workers inside a collapsed factory.
+
+### Changing, pausing and ending a factory
+
+After creation you can change a factory's name, goal, worker limit, budget (or clear it), standing permissions and recipe. Each change is checked the same way as at creation, and a changed recipe must pass the same checks. An archived factory's settings cannot change. Each change writes a note to the factory's log naming which settings changed, but not their values.
+
+### When the budget is reached
+
+The budget is a limit on what the factory spends, in US dollars. Spend is what its runs have cost so far, the figure in the header. A factory with no budget is never limited. Once spend is at or over the budget:
+
+- **No new run starts.** A worker, review, fix round or merge the lead asks for is refused. Agents already running carry on to the end of their turn, so spend can end a little over the budget.
+- **The lead is no longer woken.** Every wake is a lead turn, and a lead turn costs money, so finished runs, your approvals and change requests, and tasks you add stay pending instead of being sent.
+- **One last message still goes out.** The first time there is something to tell the lead after the budget is reached, it is sent with a closing line: the budget is reached, no run can be planned, nothing more will arrive until you raise the budget, so record where things stand and stop. That costs one lead turn. It is sent once for each budget amount, also across a restart. Like any wake it waits while the factory is paused, the lead is stopped, or the lead is busy. If it cannot be sent it is tried up to three times.
+- **You are told.** An owner action "Budget reached" opens as soon as the hold starts, once for each budget amount, and the header and the owner strip say that the lead is not being woken.
+
+To continue, raise the budget above what has been spent, or clear it, from a terminal:
+
+```bash
+claudette factory settings <factory> --budget 50
+claudette factory settings <factory> --clear-budget
+```
+
+Everything that was held is then delivered to the lead in one message. A new amount that is still at or under the spend keeps the hold, and allows one more last message for that amount. Raising or clearing the budget so that spend is under it also closes the open "Budget reached" owner action for you, with the note "budget raised or cleared". A budget raised while a message to the lead is on its way out sends an ordinary message, not the last one.
+
+You can still type to the lead in its chat while the budget holds it. That turn runs and spends like any other; the budget stops Claudette from starting turns, not you.
+
+The status controls are:
+
+| Action | From | Effect |
+|---|---|---|
+| Pause | Active | No new runs start; running agents carry on. |
+| Resume | Paused | New runs may start again. For a draft that was never started, **Start** (or the first resume) sends the lead its brief and makes the factory active. |
+| Complete | Active or paused | Ends the factory, marks the lead's run completed and stops the lead's agent. Refused while any worker or reviewer run has not finished; the lead keeps running. |
+| Archive | Active, paused or completed | Final. Marks the lead's run stopped and stops the lead's agent. Refused while any worker or reviewer run has not finished. Optionally also archives every worker workspace that is not already archived, stopping its agent first and keeping its branch, even if you have set branches to be deleted on archive. The lead workspace is left as it is. A worker that cannot be archived becomes an owner action; archiving the archived factory again with workers selected retries the ones left. |
+
+When archiving workers, a repository's archive script runs only if it is set to run without asking.
+
+CI auto-fix never starts a session in the lead or worker workspaces of an active or paused factory; the lead decides how a failing worker is fixed. Once the factory is completed or archived, its workspaces behave like any other.
+
+While a factory is active or paused, its lead workspace cannot be archived or deleted, from the app, the CLI, a paired client or PR auto-archive, and PR auto-archive also skips its worker workspaces. Complete or archive the factory first.
+
+## The lead and what it can do
+
+The lead drives its factory through tools on Claudette's built-in MCP server (`claudette`). Claude Code, Codex and Antigravity sessions all get this server. Claudette decides who is calling from the chat session the tool call comes from, never from what the agent passes in. The tools work only in the lead's own session, and only on its own factory, while the factory is active or paused:
+
+| Tool | What it does |
+|---|---|
+| `factory_status` | Reads the board: every stage with its tasks, the active runs, your open owner actions, recent decisions and spend. |
+| `task_create` | Adds a task to the backlog with its spec, acceptance bullets, risk, dependencies and hot files. |
+| `task_update` | Edits a task, links its issue or pull request, marks it blocked or clears that, or moves it to another stage. Moving a task to Done needs your approval (see [Approvals](#approvals)). |
+| `roles` | Lists the roles the recipe offers, with who runs each and your note on when to pick it, plus the recipe's current guidance on choosing between them. Guidance you edit later reaches the lead the next time it calls this tool. |
+| `run_spawn` | Starts a worker on a task with a role. It returns as soon as the run has started; it does not wait for the worker. |
+| `review_spawn` | Starts the review of a task's change. |
+| `run_resume` | Starts the fix round on a worker's run, with the review's blocking findings. |
+| `run_stop` | Stops a worker's or reviewer's run. The lead cannot stop its own run; that ends with the factory. |
+| `run_pending_requests` | Lists pending questions, plan approvals, or tool/command approval requests raised by active subagent runs. |
+| `run_respond` | Answers a subagent's pending question or approves/denies its plan or tool request. Reviewers stay read-only (`approved: true` is refused with `review_permission_ceiling`). |
+| `task_restart` | Starts a task over from the base branch, with a reason; see [Starting a task over](#starting-a-task-over). Only while the factory is active. |
+| `run_report` | Reads the report a run submitted (never its transcript). |
+| `decision_record` | Records a numbered decision (D1, D2, ...) with its reason. A decision about one task can name it, and then also shows in that task's side panel. |
+| `owner_action_add` | Adds something only you can do, such as an approval, to your list. An approval request names its task. |
+| `lesson_record` | Records a lesson learned and the rule that follows from it. |
+| `factory_link_pr` | Links the factory's single integration pull request (`pr_url`, `pr_number`, or both) so the header, overview, and CLI show it. |
+
+A tool call from any other session is refused with `not_a_factory_lead`. That includes another tab in the lead's workspace and the lead of a completed or archived factory. A task or run of another factory is reported as not found. Ordinary chats do not see the factory tools at all.
+
+The lead moves a task to Done only with your approval; see [Approvals](#approvals).
+
+### Waking the lead
+
+The lead does not poll. Whenever a run finishes or first needs attention, the lead gets **one** short message the next time it is idle. Each line names the run, its role, the task, the outcome and the start of the report's summary, and the message ends by pointing the lead at `factory_status`. Everything that happened since the last message goes into one message.
+
+- The message never interrupts the lead mid-turn or while it waits on you; it goes out when that turn ends. Background tasks the lead left running do not hold it back.
+- Each line is a single line, with long errors and titles cut short, and one message lists at most 20 items; the rest follow in the next message.
+- If the lead's session no longer exists, Claudette opens one owner action saying so and keeps the messages pending.
+- Pressing Stop in the lead's session holds its messages. The factory log records it, and the board's header says **Lead stopped by you; wakes held until you message the lead or resume**. The hold ends when you send the lead a message from the app, or with the `claudette` CLI in your own terminal, or when you resume the factory. A message through Claude Remote Control, a scheduled send, a monitor or an agent's shell does not end it, and a restart keeps it.
+- **Adding a task wakes the lead.** When you add a task to an active factory, from the board or with `claudette factory task add` in your own terminal, the lead gets a line `Owner added task <id> to the backlog: <title>` and takes one turn to look at it, which uses tokens like any other turn. Tasks you add close together arrive in one message, so they cost one turn, not one each. A task the lead creates itself does not wake it.
+- **A run that needs attention wakes the lead with prompt details.** When a worker or reviewer raises a question, plan, or approval prompt, the wake line includes the prompt's request id, kind, and a one-line summary, telling the lead to inspect it with `run_pending_requests` and answer it with `run_respond`. Distinct prompts on the same run can each wake the lead (up to a safety cap of 5 prompt wakes per run so a runaway loop cannot burn tokens). Answering the prompt immediately puts the run back to running, and a prompt answered before the lead was told never wakes it. The run's finish is still reported as usual.
+- **A silent run wakes the lead once.** When a run other than the lead's own goes silent (see [Stalled work](/claudette/features/factory-oversight/#stalled-work)), the lead gets a line for it, once for that stretch of silence.
+- A factory whose spend has reached its budget is not woken, apart from one last message; see [When the budget is reached](#when-the-budget-is-reached).
+- A paused, completed or archived factory holds its messages, including the line for a task you added meanwhile. They go out after you resume it.
+- Pending messages survive a restart and are delivered when Claudette starts.
+
+## Workers and reviewers
+
+A worker, fixer, reviewer or review merger has one factory tool, `report_submit`, which it calls once at the end to hand in its report (see [Reports and the reminder](#reports-and-the-reminder)). The report always settles the run of the session that calls the tool, never any other run. A session without an unfinished run gets `no_active_run`, and so does a second call after the report was accepted. A reviewer can submit only a review report, and a worker only a worker report. Workers and reviewers cannot use the lead's tools.
+
+Every permission level lets an agent call `report_submit`, so a worker role set to `standard` or `readonly` can still hand in its report. On Claude Code, the `readonly`, `standard` and `review` permissions all pre-approve `mcp__claudette__report_submit`; whether a call can settle anything is still decided by the session it comes from. Under `review`, Claude Code denies the lead's tools.
+
+The lead starts and steers runs through factory tools. Each run is one agent doing one job on one task: implementing it, reviewing it, or fixing review findings.
+
+### Starting a worker
+
+When the lead starts a worker on a task, Claudette:
+
+1. Renders the role's brief first. A brief that names a skill or command the repository does not have is refused, and nothing is created.
+2. Claims the task and its hot files, so no other worker can take them, and moves the card from Backlog to In flight.
+3. Creates a workspace named `<factory>-<task>`, for example `login-factory-add-login`, and runs the repository's setup script. In **Integration branch** mode, the worker's branch cuts from the integration branch rather than the repository base branch. Workspace names allow only letters, digits and hyphens. A repository that requires [inputs](/claudette/features/required-inputs/) cannot get worker workspaces yet.
+4. Sends the brief as the first message, with the role's backend, model, effort and permission.
+
+In **Integration branch** mode, workers commit on their branch and stop without opening a per-task pull request (`prUrl` stays `null`). After you approve a task, the lead merges that task branch locally onto the integration branch in its own workspace and runs checks after each merge, eventually delivering one pull request from the integration branch into the target base branch.
+
+If a step fails, the run is recorded as failed with the reason, its claims are released, and the lead is told. Anything already created (a workspace or a session) is left for you to inspect. If an earlier run already created the task's workspace, a retry reuses it with a new session instead of creating another. If that workspace was archived, it is restored first: the same workspace on the same branch. This is the one rule for implement runs, fix rounds and reviews, and a run that could not start anyway (wrong stage, paused factory, worker limit, budget) restores nothing. A task gets a fresh workspace from the base branch only when it has none. To give a task a fresh workspace on purpose, start it over (see [Starting a task over](#starting-a-task-over)).
+
+### Reviews
+
+A reviewer always gets a **new** session tab in the worker's workspace, named after the agent it runs on (for example `Review · Codex`, or `Review · Security · Claude` for a role labelled Security), and runs with the `review` permission. The tab and the composer's model picker show that agent's backend and model (the backend's default model when the recipe leaves it unset), and a message you type in the tab goes to the same agent. A recipe cannot give a reviewer more: a review role set to `full` or `standard` still runs at `review` (`readonly` is allowed). The cap is on the session, so a message you type in a review tab, a CLI send or a scheduled wakeup in that session also runs at `review`. A reviewer never reuses the worker's session, because an agent process started with full permissions keeps them. A review starts only after the worker's run has finished. The card moves to In review, and the task's pull request link is included in the reviewer's brief. In **Integration branch** mode, reviewers check the task diff against the integration branch using a three-dot merge-base diff (`git diff <integration>...HEAD`) so concurrent landings on the integration branch do not pollute the task's diff.
+
+### Fix rounds
+
+When a review requests changes, the lead starts a fix round on the worker's run with the blocking findings. If the worker's session is still open and idle, the findings go into that session. Otherwise a new `Fix · <task>` session (`Fix · <task> · Codex` when the role lists more than one agent) in the same workspace gets the resume brief with the findings. If the workspace was archived, the fix round restores it first (the same workspace on the same branch, without running the setup script again) and a new session there gets the resume brief. A worktree that was still on disk, because it had uncommitted or untracked files when it was archived, is taken back as it is. If the workspace cannot be restored, because it or its branch was deleted or something else is where its worktree goes, the fix round is refused with `workspace_unrecoverable` and nothing is started from the base branch; the message says whether the earlier work is lost and how to start the task over. A review or an implement run of a task whose workspace was archived restores it, or is refused, in the same way. The fix round keeps the worker's backend and model, and the card moves back to In flight.
+
+### Starting a task over
+
+A task keeps its workspace, so every later run continues the earlier work. When that work cannot be continued (its branch is gone and a run was refused with `workspace_unrecoverable`), or is not worth continuing, the task can be started over: the lead calls `task_restart` with a reason, or you run
+
+```bash
+claudette factory task restart <factory> <task> --reason "<why>"
+```
+
+In one step the task's link to its workspace is cleared, the task returns to Backlog (an open approval request for it is closed, as when a task is moved out of Awaiting approval), and a numbered decision records the reason, the old workspace and its branch. The decision shows in the task's side panel and in the factory's decisions. The task's next implement run then gets a fresh workspace from the base branch, under a name of its own.
+
+**Nothing is deleted.** No git command runs. What happens to the old workspace depends on how it was:
+
+| Old workspace | After the restart |
+|---|---|
+| Active | Archived the way you archive a workspace: its agents are stopped and its worktree is removed (a worktree with uncommitted or untracked files stays on disk); the workspace and its branch are kept, whatever "delete branch on archive" says, and the repository's archive script runs only if it is set to run without asking. If archiving fails, the restart still stands, the workspace stays active, and an owner action names it and says why. |
+| Archived | Left exactly as it is, with its branch. |
+| Archived, with a worktree still on disk (it had uncommitted or untracked files) | Left exactly as it is; the files stay on disk. |
+| Already deleted | Nothing to keep. The task returns to Backlog. |
+
+Restarting a task whose old workspace is active archives that workspace, and archiving stops every agent and chat running in it, including a chat of your own that you left open there. A run of the task itself cannot be among them, because a restart is refused while one is unfinished. If another run has taken the workspace up in the meantime, it is left active and not archived.
+
+The old workspace is an ordinary workspace afterwards: restore it to look at the work, or delete it, as you like.
+
+A restart is refused, changing nothing:
+
+- while any run on the task has not finished (`task_has_active_run`): stop it first;
+- while the task's review round is still open, that is, its reviewers' reports are being merged (`task_restart_refused`);
+- for a task that is Done (`task_restart_refused`);
+- for a task in Backlog that has no workspace, since there is nothing to start over (`task_restart_refused`);
+- unless the factory is active (`factory_not_active`);
+- for a task of another factory (`not_found`);
+- from an agent, for a task you have approved (`task_restart_refused`). Only you can start an approved task over, from your own terminal.
+
+The message of a `task_restart_refused` error says which of these it was.
+
+The lead is told to use it only when work cannot be used, never to get away from review findings. There is no limit on how often a task is started over; each time is a decision in the log.
+
+### Reports and the reminder
+
+Every worker and reviewer finishes by calling the `report_submit` tool with a structured report. A report that does not match the expected shape is refused with the reason, and the run stays open so the agent can correct it and call again. A worker's pull request URL is linked to the task.
+
+If an agent's turn ends without a report, Claudette sends it one reminder in the same session, at the same permission. If the next turn also ends without a report, the run is recorded as failed (missing report). The reminder is recorded in the factory's log, so a restart never sends it twice.
+
+### Stops, errors and questions
+
+- **Stop.** Pressing Stop in a worker's or reviewer's session records its run as stopped. Stopping the lead's session does not end the lead's run. A Stop pressed while Claudette is still sending a run's first message waits for that send (up to two minutes) and then stops the agent; meanwhile the Stop button shows a spinner. For the first three seconds of the spinner further presses are ignored; after that each press sends the stop again.
+- **Errors.** A turn that ends in an error records the run as failed.
+- **Questions and approvals.** You interact only with the lead. When a worker or reviewer raises a question, plan, or approval request, the run is marked as needing attention and the lead is woken with the prompt's request id and summary so it can inspect (`run_pending_requests`) and answer (`run_respond`) on your behalf, escalating to you via `owner_action_add` only for genuine owner decisions. Reviewers stay strictly read-only: the lead can answer a reviewer's questions or deny with guidance, never approve file edits or arbitrary commands (`review_permission_ceiling`). Answering the last pending prompt immediately returns the run to running. While the factory is active with a healthy lead, routine subagent prompts stay out of your **Needs you** list; they only escalate to **Needs you** when the lead cannot answer (the factory is paused, held by budget, lead-stopped, or the lead session is missing). A prompt the lead leaves unanswered for 5 minutes also moves to **Needs you** (see [Prompts the lead leaves unanswered](#prompts-the-lead-leaves-unanswered)), and a few requests the lead may never approve go there at once (see [What the lead may not approve](#what-the-lead-may-not-approve)).
+- **Deadlines.** Each role has a time limit: 45 minutes for implement and fix runs and 20 minutes for reviews in the default recipe, and none for the lead. Claudette checks every 30 seconds. An overdue run is recorded as timed out and its agent is stopped.
+
+### Notifications
+
+Factory subagents (workers, fixers, reviewers, and review mergers) stay quiet by default: spinning up worker workspaces, completing turns, running `notification_command`, raising subagent prompts handled by the lead, updating the tray attention indicator, and marking worker workspaces unread are all suppressed while the factory runs. Routine autonomous lead wakes also skip the completion sound when they succeed.
+
+Instead, Claudette notifies you on high-signal factory milestones — new owner actions (approval requests, review-loop cap decisions, budget holds, setup or brief failures, missing lead session), factory completion, lead errors, and replies to messages you send the lead directly — and clicking a factory notification focuses the lead workspace. To opt back into per-subagent sounds, notifications, tray indicators, and unread badges, enable **Factory subagent notifications** in **Settings → Notifications and sounds**. Two cases notify you even with that setting off: a member prompt the lead left unanswered past the escalation time, and a request the lead may not approve. Each fires one notification.
+
+### Prompts the lead leaves unanswered
+
+While the lead can answer prompts, a question, plan or approval request from a worker or reviewer goes to the lead and not to you. If the lead leaves one unanswered for 5 minutes, Claudette escalates it:
+
+- The run shows under **Needs you** on the Overview.
+- One notification fires, even with **Factory subagent notifications** off.
+- The factory's timeline records it (`claudette factory events`).
+
+It happens once per request, including across restarts of Claudette. Escalating changes nothing else: the lead can still answer, and so can you, in the run's chat. The wait is the app setting `factory_prompt_escalation_seconds`, and it has no control in Settings. The values are under the silence threshold on [Watching a factory](/claudette/features/factory-oversight/#stalled-work).
+
+### What the lead may not approve
+
+For implement and fix runs the lead answers approval requests itself, so you are not asked about every command. A short list of requests still belongs to you, whatever the lead says:
+
+- A push, pull request, ready-for-review or merge that the factory's standing permissions do not cover.
+- A force-push, a deletion of a remote branch, or a push to the default branch, the repository's base branch or the factory's integration branch, even when push permission is on.
+- Deleting or overwriting something outside the task's worktree. A temporary directory counts as outside for a plain command such as `rm /tmp/x`; only the code of an interpreter one-liner (`python3 -c`, `node -e`) may name `/tmp`, `/var/folders` or `/dev`.
+- Running as another user with `sudo`.
+- Reading credentials: `~/.ssh`, `~/.aws`, `~/.config/gh`, `gh auth token`, or `env` or `printenv` with no filter.
+- A command Claudette cannot read with confidence (a pipe into a shell, `eval`, command substitution) that also touches any of the above.
+- A file write or edit outside the worktree. A Codex file-change approval is always on the list, because the request does not name the files.
+- An "always allow" grant, or a request for more permissions than the session has.
+
+When the lead tries to approve one of these, nothing is sent to the worker and the request stays pending. It shows under **Needs you** at once, with one notification, and the lead is told to deny it or leave it to you. The lead can still deny it.
+
+This limits what the lead can approve. It is not a sandbox: a worker that runs a command without asking is not limited by it. Workers at the default `full` level raise no approval requests at all, so the list only matters for a worker role set to a lower level.
+
+### Stalled work
+
+Claudette tells you when work has stopped moving, why, since when, and what you can do about it: on the Overview, on board cards, and in `claudette factory show`. The causes, the silence threshold, nudging a silent run and the stall lines are on [Watching a factory](/claudette/features/factory-oversight/#stalled-work).
+
+### Restarts
+
+Agent processes do not survive Claudette quitting. When Claudette starts, every worker and reviewer run that was in progress is recorded as failed (session gone), its claims are released, and the lead is told, so it can start the task again. The lead's own run is kept. A run that was still being set up when the app quit is cleaned up five minutes after it started.
+
+### From other devices
+
+- **Claude Remote Control.** A turn typed through Remote Control in a worker's or reviewer's session counts like one sent from the app: it gets the report reminder, can settle the run, and wakes the lead.
+- **Paired devices.** A device paired through **Share this machine** drives this app's own sessions, so its turns count the same way. The mobile app and remote desktops show no factory views.
+- **Standalone `claudette-server`.** It runs its own agents, which the app cannot see. Its turns never reach the factory. A factory run whose agent is not live in the app is recorded as failed (session gone) within 30 seconds; if the app's agent for that session is still running, the run stays open until it reports, ends a turn in the app, or reaches its deadline. When it shares the app's data directory, it still sends into a reviewer's session at `review`, as the app does. Drive factory sessions from the app, from Remote Control, or from a device paired through **Share this machine**.
+
+### Environment
+
+Agent sessions get `CLAUDETTE_SESSION_ID`, and factory runs also get `CLAUDETTE_FACTORY_ID`, `CLAUDETTE_FACTORY_RUN_ID` and `CLAUDETTE_FACTORY_ROLE`. See [Environment variables](/claudette/features/settings/#environment-variables).
+
+### Review permission
+
+Reviewer roles normally run with the `review` permission. It lets an agent read the repository and run a few read-only commands, but not edit files or run arbitrary commands. A review role's permission is always shown as fixed in the recipe editor. A reviewer's session tab shows a fixed **Review** marker in the composer toolbar, because every message sent into it runs at `review`. A recipe role or the `--permission review` CLI flag assigns it. Each backend enforces it differently:
+
+- **Claude Code:** the `readonly` tools, the factory report tool, and a short list of read-only shell commands: `git diff`, `git log`, `git show`, `git status`, `git merge-base`, `git rev-parse`, `git ls-files`, `git blame`, `git branch --show-current`, `gh pr view`, `gh pr diff`, `gh pr checks` and `gh issue view`. Every shell command goes to Claudette, which allows one of these only as one plain command (no chaining, pipes, redirects, quotes, `$` or braces, no leading variable assignments or git options such as `-c` or `-C`) and only with flags on its list of print-only flags, such as `--stat`, `--name-only`, `--oneline`, `-n`, `-p`, `--format=%H` and `--json`. A `gh` command takes only a pull request or issue number of this repository: URLs, branch names and `--repo` are refused, so cross-repository `gh` reads are not available to reviewers. Flags that write a file, run a program or open a browser (`--output`, `--ext-diff`, `--textconv`, `--no-index`, `--web`, `--jq`, `--template`) are refused, and so is everything else, including `ls`, `cat` and `rg`: a reviewer reads files with Read, Grep and Glob. The repository's own git configuration and hooks are trusted, as in every other session: `git diff` can run an external diff driver, clean filters and an fsmonitor hook, `git status` an fsmonitor hook and the `post-index-change` hook, `git blame` textconv and clean filters and fsmonitor, and `git log -p` and `git show` textconv filters. On a standalone `claudette-server`, a shell command is neither denied nor approvable and the turn waits; `readonly` behaves the same way there. Every Claude Code session starts in an explicit permission mode (`default` for reviewers, or `plan` in plan mode), so a `defaultMode` such as `auto` in your Claude settings does not widen it. Review sessions ignore all extra Claude flags you set under **Settings → Claude flags**, globally or for a repository. Allow rules in your user settings or in the repository's `.claude/settings.json` cannot widen a reviewer's shell or file-edit tools (for example `Bash(gh:*)` no longer applies). Known limit: such allow rules still apply to other tools, such as an MCP server's tools.
+- **Codex:** the same read-only sandbox as `readonly`. Read-only commands run, but the sandbox blocks file writes and network access, so `gh` cannot reach GitHub and a Codex reviewer reads the change with git only. Claudette answers the reviewer's approval requests itself: it may read and search files, run the read-only `git` and `gh` commands and submit its report, and nothing else is allowed, so it never waits for you.
+- **Antigravity:** the same mode as `readonly`. Claudette answers the reviewer's approval requests itself with the same rule as for Codex, so it never waits for you, and it never passes `--dangerously-skip-permissions`.
+
+On every backend, a reviewer's session cannot use the scheduling tools (`ScheduleWakeup`, `CronCreate`, `CronList`, `CronDelete`): a call gets an error telling the agent to finish the review and report. This holds for the session after the review ends too.
+
+Nobody can approve anything in a review or merge-review session: not you, not the lead, and not a paired device or a standalone `claudette-server` that shares the app's data directory. That includes a permission request that arrives as a question with allow and reject options. Rejecting still works, and genuine questions can still be answered.
+
+## Reviews with several agents
+
+A review role can list several agents, for example one Codex and one Antigravity reviewer. Each review round then starts one reviewer per agent, each in its own new tab named for its agent (`Review · Codex`, `Review · Antigravity`; a model or slash command the recipe sets is added, as in `Review · Claude (/security-review)`), all at the `review` permission. The reviewers work independently and do not block each other. If one cannot start, the others carry on and its run is recorded as failed. A task has one review round open at a time, with one reviewer or several: asking for another while a round (or its merge) is still running is refused with `review_in_progress`.
+
+When every reviewer of the round has finished:
+
+- **Two or more valid reports:** Claudette starts one more run, the **merge**, in a new `Review · merge` tab with the role's `merge` agent (or its first agent when none is set), also at `review`. Its brief holds only the reviewers' submitted reports, each labelled with the reviewer's backend and model (for example `codex/gpt-5`), never their transcripts. It combines them into one deduplicated list (see [The merged report](#the-merged-report)). Its report is the round's result. The merge brief carries every valid report, whatever the number of reviewers (each report is at most 64 KiB).
+- **One valid report:** no merge runs; that report is the result.
+- **None:** the review failed.
+
+### The merged report
+
+The merge does not review the change again and adds no findings of its own. It works only from what the reviewers reported:
+
+- **Priorities and categories.** Every reviewer gives each blocking finding a priority (`P0` to `P3`, `P0` the most severe) and a category (`security`, `regression`, `correctness`, `platform`, `performance`, `design`, `reliability` or `convention`). When unsure between two priorities, a reviewer takes the lower one and says what would raise it.
+- **One defect, one finding.** The same defect worded differently, or pointed a few lines apart, becomes one finding with the clearest text. It takes the highest priority any reviewer gave it; when their priorities differ by more than one level, the finding says so. The findings are listed highest priority first.
+- **Raised by.** Each merged finding records which reviewers raised it (`raisedBy`, for example 2 of 3) and which of their findings it stands for (`sources`). A finding only one reviewer raised is kept at that reviewer's priority.
+- **Dropped findings stay on the record.** The merge may leave a finding out only when the finding's own text names no concrete failure. It is then listed under `dropped` with the reason, and the lead does not send it to the worker.
+- **Nothing is lost silently.** Claudette gives every reviewer finding an id (`<backend>/<model>-<n>`) and refuses a merged report unless each id appears exactly once, either in a merged finding or under `dropped`. The refusal names the ids at fault so the merge can correct its report. A merge that ends without a complete report is recorded as failed, and the lead is pointed at the reviewers' own reports.
+- **A reviewer that failed.** The merge brief lists every reviewer of the round with its outcome: how many findings it reported, that it reported none, that it failed or was skipped, and any fallback it ran on. The merged summary starts with the verdict and `N of M reviewers reported`. A failed reviewer is not started again; with only one valid report there is no merge.
+
+The lead passes the merged blocking findings, with their priorities, to the worker for the one fix round.
+
+The merge starts exactly once, even when the last two reviewers finish together or Claudette restarts in between (it is then started at the next launch). It does not start while a fix or implement run is working on the task; the round then resolves without it.
+
+**What the lead receives.** One wake line per round, not one per reviewer. With a completed merge, the line names the merge run, its verdict and the number of blocking findings; the lead reads the merged report with `run_report`. If the merge did not complete, the line says so and names the reviewers' runs to read instead. With one valid report, the line names that run and the reviewers that failed. With none, it says the review failed. Every round's line also lists each reviewer's own result (verdict and blocking count, or why it did not report, and any fallback used), and how many findings the merge dropped (`(2 dropped)`), so a dropped finding is still visible. The board's latest verdict for the task is the round's result: the completed merge report's; without one, the worst verdict among the reviewers' valid reports, so one reviewer's approval never hides another's requested changes.
+
+**Fallback.** Before a reviewer or the merge starts, Claudette checks that its agent's backend is configured, enabled and knows the model. A backend other than Anthropic also counts as not available while alternative backends are off in **Settings → Models**, rather than running the reviewer on the default Claude backend instead (earlier versions ran it there silently). If not, it uses the role's first usable `fallback` agent and records that on the run (the lead sees it in the round's line and the run's events). With no usable fallback, that run is recorded as failed with `backend_unavailable`. Any other error while checking (for example the model list could not be fetched) fails that reviewer with the error; Claudette never silently switches it to another model. Two reviewers never fall back to the same model: the second is recorded as skipped. If sending the first message fails (sign-in or quota), the reviewer or merge is retried once on the first usable fallback in a fresh tab, still at `review`; otherwise it is recorded as failed. Sign-in or quota problems that only show once the agent is working end that reviewer's turn in an error, and the round resolves without it.
+
+**No round waits forever.** A reviewer that never reports gets the one reminder and is then recorded as failed; one that runs past the role's time limit (20 minutes by default) is timed out. Both count as failed reviewers. A merge that cannot start or does not finish is recorded as failed, and the lead is told. If the budget is reached before the merge starts, the round resolves without it and the lead is pointed at the reviewers' reports; a paused factory starts the merge when it resumes.
+
+Unattended reviewers have limits on some backends. A Codex reviewer has no network access, so it reads the change with git only. Claudette answers a Codex or Antigravity reviewer's approval requests itself, so neither waits for you.
+
+## Approvals
+
+When the lead finishes a task it moves it to **Awaiting approval** and asks you through an owner action linked to that task. The card, and the task's side panel, then show **Awaiting your approval** with two buttons:
+
+- **Approve** completes that owner action and wakes the lead with `Owner approved <task>` (plus your note, if you added one in the owner-actions strip). The lead may then move the task to Done (it cannot before). If the lead asked more than once since the task last reached Awaiting approval, Approve answers the oldest request; the next one then shows.
+- **Request changes** asks for a note (up to 2,000 characters), closes the lead's open approval request for that task, and wakes the lead with `Owner requested changes on <task>: <note>` (the lead reads the full note in the factory status). It also withdraws an approval you already gave in that round. The card then shows **Changes requested by you** with your note, and no Approve button, until the lead asks again or moves the task. The lead normally sends the task back to work and asks for approval anew; if it asks again without moving it, approving that new request approves the task.
+
+Completing any other owner action that is linked to a task wakes the lead with `Owner completed action <id> on <task>`, which is not an approval; actions not linked to a task do not wake it. In the owner-actions strip, an approval request says which task completing it approves, and other actions name their task.
+
+A task in Awaiting approval without an open request from the lead shows no buttons. You can still answer any owner action from the strip above the columns.
+
+Moving a task out of awaiting approval (back to work, or straight to done) closes its open approval requests, with a note in the factory log, so the owner actions list keeps no stale requests.
+
+**Only you finish a task.** The lead can move a task to Done only after you have completed an owner action it opened for that task since the task last reached Awaiting approval, and while no other such action is still open. A task sent back for more work needs your approval again. Otherwise the move is refused with `approval_required`, and the lead is told to ask you and wait. An approval you completed for a different task does not count. Cards do not move by hand on the board; moving a task with the CLI (`claudette factory task move`, owner-only for `done`) is not gated by this check. The approval is checked again at the moment the task moves: if you click **Request changes** just as the lead finishes the task, either your request arrives first and the move is refused, or the task is already Done and your request is refused, never both. Merging after your approval is a standing permission; it does not let the lead skip the approval.
+
+## Recipes
+
+A factory carries a **recipe**: a list of roles (lead, implement, review, and so on), each naming which backends and models do that kind of work, how they are briefed, what permission they run with, and a plain-language note telling the lead when to use it. The recipe's overall guidance on choosing between roles goes into the lead's first brief and is returned by the lead's `roles` tool. A review role can name several agents to fan out to, plus one that merges their findings into a single list.
+
+The **lead always runs with the `full` permission**. It drives the factory unattended: its factory tools are not pre-approved at lower levels, and it runs git and, if you allow it, merges. A recipe whose lead role names any other permission is reported as a problem: a new factory is not created from it, a settings change with it is refused, and a `factory.recipe` in `.claudette.json` with it is ignored with a warning. Leave the lead's permission unset or set it to `full`.
+
+### Editing a recipe
+
+Click **Recipe** in the factory's header to open the recipe editor in a drawer. You can edit the recipe while the factory is active, paused or completed. An archived factory shows its recipe read-only. Changes apply to runs planned after you save; agents that are already running keep their settings. The same editor is behind **Customize recipe** in the Set up factory sheet.
+
+At the top is **Guidance for the lead**, standing advice the lead reads along with the recipe. Below it, each role has:
+
+| Field | What it does |
+|-------|--------------|
+| Name | The label shown on the board and in the sidebar. The role's id is fixed once the role exists. |
+| Use when | One sentence the lead reads to decide whether to pick this role. The lead role has none. |
+| Agents | Which backend and model does the work, and its effort. The choices are the models the chat composer's model picker offers, including the backends you have enabled, and **App default** uses the app's default backend and model. A role other than a review role has exactly one agent. A review role can have several; they all review the same change (see [A review panel in one step](#a-review-panel-in-one-step)). |
+| Fallback agents | Tried in order when the agent above is not available. |
+| Merge step | Only for review roles. With more than one reviewer, a merge agent and a merge prompt combine their reviews into the one report the lead sees. Several reviewers without a merge step is a problem the editor reports. |
+| Permission level | **Read-only**, **Standard** or **Full**, or the default for the kind of role. A review role is fixed at **Review** (see [Review permission](#review-permission)). The lead is fixed at **Full access**: it creates worktrees, starts the other agents and runs git, and a recipe that gives it another level is refused. If a stored recipe has the lead at another level, the editor shows the problem with a **Set to Full access** button. |
+| Timeout | Minutes before a run is stopped as timed out. Leave it empty for the default. |
+| Prompt | Where the brief comes from: the role's built-in default, a named built-in brief, a skill, a slash command, or text you write. **Append** adds text after it; `builtin:name` appends a built-in brief. In a review role each reviewer can also have its own prompt, and the role can have a review loop (see [Review loops](/claudette/features/factory-review-loops/)). |
+
+Skill and command names are suggested from the project's discovered skills and commands, project skills included. A name the project does not have is an error. **Preview prompt** shows what an agent in that role would be sent for a sample task, and lists any `{{names}}` in the prompt that are not variables. Review roles with a merge step also have **Preview merge prompt**. **Add role** adds an implement, review or fix role; the lead role cannot be removed.
+
+A recipe saved another way (`claudette factory settings --recipe-file`, or a `.claudette.json`) is not checked for skill and command names when it is saved; an unknown one fails when the run is spawned, and that error is shown to the lead.
+
+Unsaved edits are kept if you switch to another factory and are offered again when you reopen this factory's recipe. If the recipe changes elsewhere while the drawer is open (for example from the CLI), the drawer says so and turns Save off until you **Reload**, so a save never silently overwrites it. A backend with no model picked uses that backend's default model.
+
+Claudette checks the recipe as you edit it, and each problem appears next to the field it concerns. **Save recipe** stays disabled while the recipe is being checked or has problems. Saving sends the recipe as edited; the factory refuses a recipe that fails the same checks as at creation.
+
+Under **Templates and sharing**:
+
+- **Save as template** stores the recipe under a name in your app settings; saving under an existing name replaces that template. The first template is the recipe new factories start from in a project that has none of its own, and **Settings → Factories** lists, edits and deletes them. Skill and command names are not checked in a template, because it belongs to no project; a factory checks them against its own project.
+- **Apply** puts a template into the editor, and **Reset to default** puts in the built-in recipe. Neither changes the factory until you save.
+- **Copy as .claudette.json** copies the recipe as the `factory` key of a `.claudette.json`, ready to commit so every new factory in the project starts from it. See [Per-repo settings](/claudette/features/per-repo-settings/#factory). From the command line, `claudette factory settings --recipe-file` sets a factory's recipe from a JSON file.
+- The editor says where the recipe came from when it still matches what a new factory in the project would get.
+
+#### Review loops
+
+A review role can give each reviewer its own prompt (a skill, a command such as `/security-review`, or text) and can carry a **review loop**: how many rounds run without asking you, what happens after, which findings make another round needed, and who fixes them. You can write it with **Describe it**, with the loop controls in the recipe editor, or as `factory.review` in `.claudette.json`. The built-in **Three-reviewer loop** template sets up a review panel with a loop in one step. When a task is reviewed, the loop runs the rounds, keeps a ledger of the findings, and asks you once at the cap. See [Factory review loops](/claudette/features/factory-review-loops/).
+
+#### A review panel in one step
+
+In a review role, **Add a reviewer for each agent harness** fills the role with one reviewer per agent harness your enabled backends offer (Claude Code, Codex, Antigravity), so the same change is read by different agents. It works like this:
+
+- Several backends can run on one harness; every backend that runs through Claude Code counts as Claude Code. The harness gets one reviewer, on the first current model the model picker lists for it.
+- Reviewers already in the role are kept as they are, and a harness that already has a reviewer gets no second one. An **App default** reviewer counts for the harness of the app's default backend.
+- The merge step is added if the role has none. Pick its agent and prompt as for any merge step.
+- With only one harness available the button is disabled and says so; enable another backend in Settings to use it.
+
+Each reviewer row says which harness it runs on. Under the list, one line sums up the panel, for example "3 reviewers on 3 harnesses; their reports are consolidated by Claude Code · Opus 5.5". If two reviewers use the same backend and model, a hint says they are not independent reads of the change; it does not block saving.
+
+## Tracks
+
+The **Tracks** tab shows the tasks on a shared time axis, by worker or by task. See [Tracks](/claudette/features/factory-oversight/#tracks).
+
+## Dashboard
+
+The **Dashboard** tab sums the factory up without watching cards move. It refreshes when the factory changes and every 30 seconds while it is open.
+
+- **Tiles:** workers running out of the worker limit (the lead is not counted), tasks done out of total, total spend with its estimated part, tokens with the share of input read from cache, mean fix rounds per task that has run, median cycle time, and the first-pass review rate.
+- **Progress:** a chart of how many tasks were in each stage over time (the legend gives today's counts), and a table with each task's stage, cycle time, fix rounds, first review result and cost. *Cycle time* runs from a task's first move out of the backlog to its first arrival in Awaiting approval (or Done). A task *passes first time* when its first review round, every review before its first fix round, approved: the merge review's verdict when reviewers fanned out, otherwise every reviewer's.
+- **Agents:** runs grouped by role, backend and model, with how many completed, failed or timed out and the median run time.
+- **Spend:** the total, with how much of it is an estimate; a cumulative spend chart with your budget as a dashed line when one is set; and spend by role, by model and harness, and for the costliest tasks. Estimated amounts carry "est.", and anything with no known price shows a dash rather than $0.00.
+- **Tokens:** input, output and cache reads.
+
+Usage stays with the factory after a worker's workspace is archived or deleted: it is recorded per chat session and read through the factory's runs.
+
+## From the command line
+
+The [`claudette` CLI](/claudette/features/cli-client/#factories) can do everything the board does, plus the moves the lead makes, against the running app:
+
+```sh
+claudette factory create --repo my-repo --name "Login" --goal "Ship email login" \
+  --task "Add the form" --task "Add the API"
+claudette factory create --repo my-repo --name "Login" --goal "Ship email login" \
+  --delivery integration-branch --integration-branch feat/email-login
+claudette factory create --repo my-repo --name "Login" --goal "Ship email login" \
+  --draft --permission open_prs --permission push_branches   # Paused; nothing runs until you resume it
+claudette factory link Login --pr 42 --pr-url https://github.com/org/repo/pull/42
+claudette factory resume Login                     # Starts a draft; resumes any other paused factory
+claudette factory show Login                       # The board, active runs, owner actions and spend
+claudette factory run spawn Login <task-id> implement-routine
+claudette factory run nudge <run-id>               # Check in on a silent run
+claudette factory owner-action list Login
+claudette factory task request-changes Login <task-id> --note "Use the shared code list"
+claudette factory complete Login
+```
+
+`<factory>` takes an id or a name. Refusals print the reason and exit with status 1; add `--json` to get the `{"code", "message"}` object the app returned. The same `factory_*` methods are listed by `claudette capabilities` and can be called with `claudette rpc`.
+
+`--draft` creates the factory paused, as **Save as draft** does, `--delivery` sets `per-task-pr` (default) or `integration-branch` (with optional `--integration-branch <branch>`), and `--permission` grants a standing permission (`push_branches`, `open_prs`, `mark_ready` or `merge_after_approval`; repeat the flag for more, and all are off unless granted). `factory link` attaches the single integration pull request (`--pr` and/or `--pr-url`) to the factory. `factory resume` on a draft is its first start: the lead gets its brief. `--draft` and `--delivery` / `--integration-branch` check that the running app supports them: against an older running app the CLI refuses with `app_too_old` instead of sending the call, because an older app would ignore the flag. `factory show` marks stalled tasks and silent runs and has a `Health:` line (see [Stalled work](/claudette/features/factory-oversight/#stalled-work)) plus `Delivery:` and `Pull request:` lines in integration-branch mode; `factory overview --text` prints one sentence per factory; its `--json` output also says whether a factory is a draft that was never started.
+
+Agents propose and people start. Run from an agent session, the CLI refuses the owner's commands (`owner-action done`, moving a task to `done`, `complete`, `archive`, changing the budget, worker limit, standing permissions or recipe through `settings`, and answering or changing a [review loop](/claudette/features/factory-review-loops/#when-the-loop-asks-you)) with `owner_only`, and the app refuses the same calls when the CLI marks them as coming from an agent. Creating a factory and starting a draft belong to the owner too, but that refusal comes from the app, not the CLI: the call goes through and the app answers `agent_cannot_start_factory`, which points the agent at `propose_factory`. This is a guardrail against a lead approving its own work, not a security boundary. See [Owner-only commands](/claudette/features/cli-client/#owner-only-commands).
+
+## Limits and what is not supported yet
+
+- **Other devices.** A device paired with this machine (Share this machine, or the mobile app) can call the same methods: pairing is the only check, as it is for creating workspaces or sending messages. A paired client gets the same `{code, message}` error the CLI gets (in the error's `data`) and receives `factory-updated` events. See [From other devices](#from-other-devices) and [Remote workspaces](/claudette/features/remote-workspaces/).
+- **Mobile app and remote desktops.** They show no factory views. They can still call the factory methods like any paired client.
+- **Standalone server.** Turns on a standalone `claudette-server` never reach the factory (see [From other devices](#from-other-devices)), and there a reviewer's request for a tool outside the `review` profile is neither denied nor approvable, so the turn waits (see [Review permission](#review-permission)).
+- **Required inputs.** Repositories that declare required workspace inputs cannot host a factory or get worker workspaces yet.
+- **Windows and Linux.** Factories have been checked on macOS only; Windows and Linux are untested.

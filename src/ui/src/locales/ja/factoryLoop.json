@@ -1,0 +1,95 @@
+{
+  "title": "レビューループ",
+  "section": {
+    "title": "レビューループ"
+  },
+  "switch": {
+    "label": "レビューループを使う",
+    "on_hint": "レビュアーは並列で動き、指摘は統合され、修正は下のラウンド数まで再レビューされます。",
+    "off_hint": "オフ: レビュー1回と修正1回のみ(レビューループ導入前と同じ)。"
+  },
+  "described_as": "記述: {{text}}",
+  "loop": {
+    "title": "ループ"
+  },
+  "fix": {
+    "label": "修正の担当",
+    "same_session": "実装したセッション",
+    "fresh": "新しい「指摘への対応」実行",
+    "hint": "各ラウンドの統合された指摘を誰が対応するか。"
+  },
+  "rounds": {
+    "label": "確認なしのラウンド数",
+    "fewer": "ラウンドを減らす",
+    "more": "ラウンドを増やす"
+  },
+  "then": {
+    "label": "その後",
+    "ask": "毎ラウンド確認する",
+    "stop": "停止して一度だけ確認する",
+    "continue": "受け入れて先へ進む"
+  },
+  "blocking": {
+    "label": "ラウンドが必要になる条件",
+    "p0p1": "P0 と P1",
+    "any": "すべての指摘",
+    "none": "優先度なし"
+  },
+  "rereview": {
+    "label": "以降のラウンドの対象",
+    "delta": "修正のみ",
+    "full": "ブランチ全体"
+  },
+  "stop": {
+    "label": "早めに止めて確認する条件",
+    "fix_outgrows_change": "修正が変更より大きくなる",
+    "findings_on_fix_code": "指摘の大半が修正コードにある",
+    "preexisting_p0": "変更前から P0 が存在する"
+  },
+  "scope": {
+    "label": "適用対象",
+    "every_task": "すべてのタスク",
+    "risky_only": "リスクの高いタスクのみ",
+    "hint": "通常のタスクはレビュー1回のままにできます。"
+  },
+  "unknown_value": "そのまま保持: {{values}}。",
+  "describe": {
+    "title": "文章で指定",
+    "label": "レビューを自分の言葉で説明してください",
+    "placeholder": "実装後、Codex と Claude でレビュー。確認なしで3回繰り返し、その後は確認する。",
+    "read": "読み取る",
+    "reading": "読み取り中",
+    "hint": "Claudette が下の手順に変換します。保存するまで何も変わりません。",
+    "read_as": "解釈結果",
+    "added": "プロジェクトのレビュールールから追加",
+    "apply": "適用",
+    "applied": "下書きに適用しました。保持するにはレシピを保存してください。",
+    "no_patch": "何も適用されませんでした。指摘された点を直して、もう一度読み取ってください。",
+    "error": "読み取れませんでした: {{message}}"
+  },
+  "copy": {
+    "label": ".claudette.json としてコピー",
+    "hint": "コミットすると、プロジェクトのすべてのファクトリーがこのレビュー設定で始まります。",
+    "done": "レビューブロックをコピーしました。",
+    "failed": "コピーできませんでした: {{message}}"
+  },
+  "issue": {
+    "review_loop_on_non_review_role": "ロール {{role}} にレビューループがありますが、レビューロールではありません。",
+    "auto_rounds_out_of_range": "ロール {{role}}: 確認なしのラウンド数は 1 から {{max}} の間でなければなりません(指定値 {{value}})。",
+    "empty_blocking": "ロール {{role}}: ラウンドが必要になる優先度を1つ以上選んでください。",
+    "unknown_loop_value": "ロール {{role}}: {{value}} は {{field}} の既知の値ではありません。",
+    "reviewer_prompt_on_non_review_role": "ロール {{role}} はレビュアーに専用プロンプトを設定していますが、レビューロールではありません。",
+    "prompt_on_fallback_or_merge_agent": "ロール {{role}}: 専用プロンプトを持てるのはレビュアーのみです。フォールバックと統合のエージェントはロールのプロンプトを使います。",
+    "unknown_reviewer_builtin": "ロール {{role}}、レビュアー {{n}}: 不明な組み込みブリーフ {{name}}。",
+    "unknown_reviewer_skill": "ロール {{role}}、レビュアー {{n}}: このプロジェクトに {{name}} というスキルはありません。",
+    "unknown_reviewer_command": "ロール {{role}}、レビュアー {{n}}: このプロジェクトに {{name}} というコマンドはありません。",
+    "unknown_key": "{{path}} の不明なキー {{key}} は無視されました。",
+    "review_overrides_recipe": "リポジトリのレビュー設定が、レシピのレビューロールの次の部分を置き換えます: {{fields}}。",
+    "fix_without_loop": "「修正の担当」はレビューループにのみ適用されます。使うにはループをオンにしてください。",
+    "unknown_agent_name": "{{name}} は Claudette が知っているエージェントではありません。",
+    "command_without_agent": "{{name}} はコマンドですが、実行するエージェントが指定されていません。",
+    "nothing_understood": "レビューを説明する内容が見つかりません。エージェントとラウンド数を指定してください。",
+    "command_prompt_not_native": "ロール {{role}} のレビュアー {{n}} は /{{name}} を実行しますが、そのエージェントはスラッシュコマンドを実行できません。/{{name}} がコマンドファイルならその本文を、そうでなければ /{{name}} を重点としたレビュアー向け指示を受け取ります。",
+    "command_prompt_not_native_merge": "ロール {{role}}：統合は /{{name}} を実行しますが、そのエージェントはスラッシュコマンドを実行できません。/{{name}} がコマンドファイルならその本文を、そうでなければ /{{name}} を重点とした統合向け指示を受け取ります。"
+  }
+}

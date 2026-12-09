@@ -390,7 +390,7 @@ pub fn rebuild_tray(app: &AppHandle) {
     };
     let _ = tray.set_menu(Some(menu));
 
-    let tray_state = compute_tray_state(state.inner());
+    let tray_state = compute_tray_state(state.inner(), db.as_ref());
     // Re-read the user's icon-style preference each rebuild so runtime
     // changes (via the settings panel) propagate without an app restart.
     let style = match &db {
@@ -492,6 +492,7 @@ pub fn notify_attention(app: &AppHandle, workspace_id: &str, kind: AttentionKind
                 root_path: String::new(),
                 default_branch: "main".into(),
                 branch_name: String::new(),
+                session_vars: Vec::new(),
             }
         };
         if let Some(mut command) =
@@ -526,12 +527,16 @@ pub fn destroy_tray(app: &AppHandle) {
 }
 
 /// Determine the overall tray state from all agent sessions.
-fn compute_tray_state(state: &AppState) -> TrayState {
+fn compute_tray_state(state: &AppState, db: Option<&Database>) -> TrayState {
     let agents = match state.agents.try_read() {
         Ok(guard) => guard,
         Err(_) => return TrayState::Idle,
     };
-    compute_tray_state_from_agents(&agents)
+    compute_tray_state_from_agents_with(&agents, |session_id| {
+        db.is_some_and(|db| {
+            crate::commands::factory::notifications::should_suppress_tray_attention(db, session_id)
+        })
+    })
 }
 
 /// Check whether any agent is actively running (has a PID).
@@ -565,13 +570,27 @@ pub(crate) fn clear_workspace_attention_in(
 }
 
 /// Pure logic for tray state — testable without AppState.
+#[cfg(test)]
 fn compute_tray_state_from_agents(
     agents: &std::collections::HashMap<String, crate::state::AgentSessionState>,
+) -> TrayState {
+    compute_tray_state_from_agents_with(agents, |_| false)
+}
+
+/// Pure logic for tray state with a predicate identifying sessions whose
+/// `needs_attention` is handled quietly (e.g. factory subagents managed by
+/// the lead).
+fn compute_tray_state_from_agents_with(
+    agents: &std::collections::HashMap<String, crate::state::AgentSessionState>,
+    is_quiet_attention: impl Fn(&str) -> bool,
 ) -> TrayState {
     // Count sessions needing attention regardless of active_pid — the CLI
     // exits immediately after emitting AskUserQuestion/ExitPlanMode, so
     // the process is already gone while the user still needs to respond.
-    let attention_count = agents.values().filter(|s| s.needs_attention).count();
+    let attention_count = agents
+        .iter()
+        .filter(|(session_id, s)| s.needs_attention && !is_quiet_attention(session_id))
+        .count();
     if attention_count > 0 {
         return TrayState::NeedsAttention(attention_count);
     }
@@ -643,15 +662,18 @@ fn build_tray_menu_with_db(app: &AppHandle, db: &Database) -> Result<Menu<tauri:
         for ws in ws_list {
             // Aggregate across all sessions in this workspace.
             let ws_sessions: Vec<_> = agents
-                .values()
-                .filter(|s| s.workspace_id == ws.id)
-                .collect();
-            let is_running = ws_sessions.iter().any(|s| s.active_pid.is_some());
-            let needs_input = ws_sessions.iter().any(|s| s.needs_attention);
-            let attention_kind = ws_sessions
                 .iter()
-                .find(|s| s.needs_attention)
-                .and_then(|s| s.attention_kind);
+                .filter(|(_, s)| s.workspace_id == ws.id)
+                .collect();
+            let is_running = ws_sessions.iter().any(|(_, s)| s.active_pid.is_some());
+            let needs_input_session = ws_sessions.iter().find(|(session_id, s)| {
+                s.needs_attention
+                    && !crate::commands::factory::notifications::should_suppress_tray_attention(
+                        db, session_id,
+                    )
+            });
+            let needs_input = needs_input_session.is_some();
+            let attention_kind = needs_input_session.and_then(|(_, s)| s.attention_kind);
             let status = if needs_input {
                 match attention_kind {
                     Some(crate::state::AttentionKind::Plan) => t(locale, "status_needs_input_plan"),
@@ -744,8 +766,16 @@ pub(crate) fn show_and_focus(app: &AppHandle) {
 /// Emit a workspace selection event for the first session needing attention.
 pub fn navigate_to_attention(app: &AppHandle) {
     let state = app.state::<AppState>();
+    let db = Database::open(&state.db_path).ok();
     if let Ok(agents) = state.agents.try_read()
-        && let Some(session) = agents.values().find(|s| s.needs_attention)
+        && let Some((_, session)) = agents.iter().find(|(session_id, s)| {
+            s.needs_attention
+                && !db.as_ref().is_some_and(|db| {
+                    crate::commands::factory::notifications::should_suppress_tray_attention(
+                        db, session_id,
+                    )
+                })
+        })
     {
         let _ = app.emit("tray-select-workspace", session.workspace_id.clone());
     }
@@ -875,6 +905,34 @@ mod tests {
             compute_tray_state_from_agents(&agents),
             TrayState::NeedsAttention(3)
         ));
+    }
+
+    #[test]
+    fn test_tray_state_ignores_quiet_factory_subagent_attention() {
+        let mut agents = HashMap::new();
+        agents.insert("subagent-1".to_string(), session(Some(1234), true));
+        agents.insert("standalone-1".to_string(), session(Some(5678), false));
+
+        // When subagent-1 is quiet, tray stays Running (not NeedsAttention).
+        assert_eq!(
+            compute_tray_state_from_agents_with(&agents, |sid| sid == "subagent-1"),
+            TrayState::Running(2)
+        );
+
+        // If subagent-1 exited while waiting quietly and nothing else runs, tray is Idle.
+        agents.insert("subagent-1".to_string(), session(None, true));
+        agents.remove("standalone-1");
+        assert_eq!(
+            compute_tray_state_from_agents_with(&agents, |sid| sid == "subagent-1"),
+            TrayState::Idle
+        );
+
+        // If a non-quiet session (e.g. lead or standalone) needs attention, tray flips to NeedsAttention(1).
+        agents.insert("lead-1".to_string(), session(None, true));
+        assert_eq!(
+            compute_tray_state_from_agents_with(&agents, |sid| sid == "subagent-1"),
+            TrayState::NeedsAttention(1)
+        );
     }
 
     // --- clear_workspace_attention_in tests ---

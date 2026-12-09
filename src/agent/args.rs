@@ -147,7 +147,9 @@ pub fn build_claude_args(
     // added in `build_persistent_args` instead, where the Tauri bridge owns
     // the stdin and handles control_request → control_response.
 
-    let bypass_permissions = crate::permissions::is_bypass_tools(allowed_tools);
+    let review_session = is_review_session(settings, allowed_tools);
+    // A review session never runs in bypass mode, whatever its tool list.
+    let bypass_permissions = !review_session && crate::permissions::is_bypass_tools(allowed_tools);
 
     // The Claude CLI accepts --model during --resume startup and applies it
     // before loading the transcript. Keep passing the UI-selected model so
@@ -197,7 +199,9 @@ pub fn build_claude_args(
 
     // Add --allowedTools (only for non-bypass modes — bypassPermissions already
     // skips all permission checks, and a redundant --allowedTools can interfere).
-    if !bypass_permissions && !allowed_tools.is_empty() {
+    // Never pass the `*` sentinel as an allowlist (a review session with it
+    // gets default mode and no pre-approved tools).
+    if !crate::permissions::is_bypass_tools(allowed_tools) && !allowed_tools.is_empty() {
         args.push("--allowedTools".to_string());
         args.push(allowed_tools.join(","));
     }
@@ -230,7 +234,10 @@ pub fn build_claude_args(
     // User-toggled extra flags (from the Claude flags settings UI). Inserted
     // before --resume/--session-id and the trailing prompt so the prompt
     // remains the last positional arg.
-    for (name, value) in &settings.extra_claude_flags {
+    // A review session takes no user extra flags (fail closed).
+    for (name, value) in
+        crate::permissions::extra_flags_for_session(review_session, &settings.extra_claude_flags)
+    {
         args.push(name.clone());
         if let Some(v) = value {
             args.push(v.clone());
@@ -296,16 +303,29 @@ pub(super) fn native_scheduling_disallow(mcp_config: Option<&str>) -> Option<Str
     Some(NATIVE_SCHEDULING_TOOLS.join(","))
 }
 
+/// Whether a Claude Code spawn is a `review` session. Keyed on the explicit
+/// `AgentSettings::review_session` that callers set from the level; the exact
+/// review tool list counts too, so either signal alone is enough (fail
+/// closed). A review session never runs in bypass mode, so
+/// [`permission_mode`] gives it `default` (or `plan`).
+pub(super) fn is_review_session(settings: &AgentSettings, allowed_tools: &[String]) -> bool {
+    settings.review_session || crate::permissions::is_review_tools(allowed_tools)
+}
+
 /// `allowed_tools` is the spawn's permission level; its
-/// [`crate::permissions::ask_rules_for`] rules go in `permissions.ask` so the
-/// user's saved `allow` rules can't widen a restricted session.
+/// [`crate::permissions::ask_rules_for_session`] rules go in `permissions.ask`
+/// so the user's saved `allow` rules can't widen a restricted session. A
+/// review session asks for every gated tool, even with a `["*"]` list.
 pub(super) fn build_settings_json(
     settings: &AgentSettings,
     allowed_tools: &[String],
 ) -> Option<String> {
     let mut obj = serde_json::Map::new();
     let mut permissions = serde_json::Map::new();
-    let ask = crate::permissions::ask_rules_for(allowed_tools);
+    let ask = crate::permissions::ask_rules_for_session(
+        is_review_session(settings, allowed_tools),
+        allowed_tools,
+    );
     if !ask.is_empty() {
         permissions.insert("ask".into(), serde_json::json!(ask));
     }
@@ -319,11 +339,16 @@ pub(super) fn build_settings_json(
         );
     }
     if let Some(ref hook_bridge) = settings.hook_bridge {
-        use crate::agent_mcp::tools::progress;
+        use crate::agent_mcp::tools::{factory, progress};
         if progress::has_trusted_claude_entry(settings.mcp_config.as_deref(), hook_bridge) {
+            // The report tools are safe to pre-approve: the app decides from
+            // the calling session what a call may do (D33 for report_submit).
             permissions.insert(
                 "allow".into(),
-                serde_json::json!([progress::CLAUDE_TOOL_NAME]),
+                serde_json::json!([
+                    progress::CLAUDE_TOOL_NAME,
+                    factory::REPORT_SUBMIT_CLAUDE_TOOL,
+                ]),
             );
         }
         let hook = serde_json::json!({
@@ -522,9 +547,13 @@ mod tests {
         let readonly = crate::permissions::tools_for_level("readonly");
         let json: serde_json::Value =
             serde_json::from_str(&build_settings_json(&settings, &readonly).unwrap()).unwrap();
+        // Both report tools stay pre-approved next to the ask rules (D33).
         assert_eq!(
             json["permissions"]["allow"],
-            serde_json::json!(["mcp__claudette__report_agent_progress"])
+            serde_json::json!([
+                "mcp__claudette__report_agent_progress",
+                "mcp__claudette__report_submit",
+            ])
         );
         assert!(
             json["permissions"]["ask"]
@@ -532,6 +561,31 @@ mod tests {
                 .unwrap()
                 .contains(&"Bash".into())
         );
+
+        // A review session: every gated tool asks, both report tools allowed.
+        let review_settings = AgentSettings {
+            review_session: true,
+            ..settings.clone()
+        };
+        for tools in [
+            crate::permissions::tools_for_level("review"),
+            vec!["*".to_string()],
+        ] {
+            let json: serde_json::Value =
+                serde_json::from_str(&build_settings_json(&review_settings, &tools).unwrap())
+                    .unwrap();
+            assert_eq!(
+                json["permissions"],
+                serde_json::json!({
+                    "ask": ["Bash", "PowerShell", "Write", "Edit", "MultiEdit", "NotebookEdit"],
+                    "allow": [
+                        "mcp__claudette__report_agent_progress",
+                        "mcp__claudette__report_submit",
+                    ],
+                }),
+                "{tools:?}"
+            );
+        }
     }
 
     #[test]
@@ -560,7 +614,10 @@ mod tests {
         settings.mcp_config = config(server.clone());
         assert_eq!(
             grants(&settings),
-            serde_json::json!({"allow":["mcp__claudette__report_agent_progress"]})
+            serde_json::json!({"allow":[
+                "mcp__claudette__report_agent_progress",
+                "mcp__claudette__report_submit",
+            ]})
         );
 
         // An entry carrying the hook-only credential is not Claudette's own.
@@ -586,6 +643,181 @@ mod tests {
             native_scheduling_disallow(Some(r#"{"mcpServers":{"claudette":{}}}"#)).as_deref(),
             Some("ScheduleWakeup,CronCreate,CronList,CronDelete")
         );
+    }
+
+    fn level_args(level: &str, plan_mode: bool) -> String {
+        let settings = AgentSettings {
+            plan_mode,
+            review_session: level == "review",
+            ..AgentSettings::default()
+        };
+        build_claude_args(
+            "sid",
+            "hi",
+            false,
+            &crate::permissions::tools_for_level(level),
+            None,
+            &settings,
+            false,
+        )
+        .join(" ")
+    }
+
+    /// `--settings` of a spawn that asks for every gated tool (readonly,
+    /// review) and of `standard`, which pre-approves Write and Edit.
+    const ASK_ALL: &str = r#"{"permissions":{"ask":["Bash","PowerShell","Write","Edit","MultiEdit","NotebookEdit"]}}"#;
+    const ASK_STANDARD: &str =
+        r#"{"permissions":{"ask":["Bash","PowerShell","MultiEdit","NotebookEdit"]}}"#;
+
+    /// Pins the one-shot argv of the three shipped levels: the pre-`review`
+    /// argv plus the factory report tool (D33), an explicit permission mode
+    /// for every level (#1049) and the ask rules of restricted levels (#1050).
+    #[test]
+    fn existing_levels_argv_is_unchanged() {
+        assert_eq!(
+            level_args("readonly", false),
+            format!(
+                "--print --output-format stream-json --verbose --include-partial-messages \
+                 --permission-mode default --settings {ASK_ALL} \
+                 --allowedTools Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
+                 mcp__claudette__report_submit --session-id sid hi"
+            )
+        );
+        assert_eq!(
+            level_args("standard", false),
+            format!(
+                "--print --output-format stream-json --verbose --include-partial-messages \
+                 --permission-mode default --settings {ASK_STANDARD} \
+                 --allowedTools Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,\
+                 ExitPlanMode,mcp__claudette__report_submit --session-id sid hi"
+            )
+        );
+        assert_eq!(
+            level_args("full", false),
+            "--print --output-format stream-json --verbose --include-partial-messages \
+             --permission-mode bypassPermissions --session-id sid hi"
+        );
+    }
+
+    #[test]
+    fn review_argv_pins_default_permission_mode() {
+        assert_eq!(level_args("review", false), review_one_shot_argv());
+        // Plan mode wins: it is stricter than default, the flag is never
+        // emitted twice, and nothing else in the argv changes.
+        let plan = level_args("review", true);
+        assert_eq!(
+            plan,
+            review_one_shot_argv().replace("--permission-mode default", "--permission-mode plan")
+        );
+        for argv in [level_args("review", false), plan] {
+            assert_eq!(argv.matches("--permission-mode").count(), 1, "{argv}");
+            assert!(!argv.contains("bypassPermissions"), "{argv}");
+        }
+    }
+
+    /// User extra flags as the store holds them, including a blocked flag
+    /// smuggled in as the value of an optional-value flag (`--debug`), which
+    /// the builders push as its own argv token.
+    fn user_extra_flags() -> Vec<(String, Option<String>)> {
+        vec![
+            (
+                "--debug".into(),
+                Some(crate::permissions::SKIP_PERMISSIONS_FLAG.into()),
+            ),
+            ("--permission-mode".into(), Some("bypassPermissions".into())),
+            ("--add-dir".into(), Some("/x".into())),
+        ]
+    }
+
+    fn review_one_shot_argv() -> String {
+        format!(
+            "--print --output-format stream-json --verbose --include-partial-messages \
+             --permission-mode default --settings {ASK_ALL} --allowedTools \
+             Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
+             Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),\
+             Bash(gh issue view:*),mcp__claudette__report_submit --session-id sid hi"
+        )
+    }
+
+    /// A review session takes no user extra flags at all (fail closed);
+    /// `full` keeps every one of them.
+    #[test]
+    fn review_argv_takes_no_extra_flags() {
+        let build = |level: &str| {
+            let settings = AgentSettings {
+                extra_claude_flags: user_extra_flags(),
+                review_session: level == "review",
+                ..AgentSettings::default()
+            };
+            build_claude_args(
+                "sid",
+                "hi",
+                false,
+                &crate::permissions::tools_for_level(level),
+                None,
+                &settings,
+                false,
+            )
+        };
+        let review = build("review");
+        assert_eq!(review.join(" "), review_one_shot_argv());
+        assert!(
+            !review
+                .iter()
+                .any(|a| a == crate::permissions::SKIP_PERMISSIONS_FLAG)
+        );
+
+        let full = build("full");
+        for kept in [
+            "--debug",
+            crate::permissions::SKIP_PERMISSIONS_FLAG,
+            "bypassPermissions",
+            "--add-dir",
+            "/x",
+        ] {
+            assert!(full.iter().any(|a| a == kept), "{kept} missing in {full:?}");
+        }
+    }
+
+    /// The explicit `review_session` flag alone protects a review spawn's argv
+    /// even when its tool list is not the review list, including the bypass
+    /// sentinel: default mode, no bypass, no `*` allowlist, no extra flags.
+    /// Argv only: with a `["*"]` list, `chat::build_permission_response`
+    /// would still allow the tool requests that reach Claudette. That is
+    /// unreachable today, because every caller derives the tools and
+    /// `review_session` from the same level.
+    #[test]
+    fn review_session_flag_alone_keeps_protections() {
+        for tools in [
+            vec!["Read".to_string(), "mcp__claudette__extra".to_string()],
+            vec!["*".to_string()],
+        ] {
+            let settings = AgentSettings {
+                extra_claude_flags: user_extra_flags(),
+                review_session: true,
+                ..AgentSettings::default()
+            };
+            let argv = build_claude_args("sid", "hi", false, &tools, None, &settings, false);
+            let joined = argv.join(" ");
+            assert!(joined.contains("--permission-mode default"), "{joined}");
+            assert_eq!(joined.matches("--permission-mode").count(), 1, "{joined}");
+            assert!(!joined.contains("bypassPermissions"), "{joined}");
+            assert!(!argv.iter().any(|a| a == "*"), "{joined}");
+            assert!(!argv.iter().any(|a| a == "--debug"), "{joined}");
+            // Every gated tool asks, even with the bypass sentinel.
+            assert_eq!(
+                ask_rules(&argv),
+                [
+                    "Bash",
+                    "PowerShell",
+                    "Write",
+                    "Edit",
+                    "MultiEdit",
+                    "NotebookEdit"
+                ],
+                "{joined}"
+            );
+        }
     }
 
     #[test]

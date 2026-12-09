@@ -297,6 +297,49 @@ fn moved_methods_sit_at_their_new_roles() {
     assert_eq!(methods::required_role("read_plan_file"), Some(Role::Owner));
 }
 
+/// Factory reads are Viewer; every factory write, setup helper and
+/// proposal action is Owner, since a factory runs agents at its own
+/// permission level and a remote call acts as the owner (D34).
+#[test]
+fn factory_methods_sit_at_their_roles() {
+    for method in [
+        "factory_list",
+        "factory_status",
+        "factory_usage",
+        "factory_portfolio",
+    ] {
+        assert_eq!(
+            methods::required_role(method),
+            Some(Role::Viewer),
+            "{method}"
+        );
+        assert!(authorize(&caller(Role::Viewer), method, json!({})).is_ok());
+    }
+    for method in [
+        "factory_create",
+        "factory_resume",
+        "factory_run_spawn",
+        "factory_review_spawn",
+        "factory_task_move",
+        "factory_update_settings",
+        "factory_owner_action_complete",
+        "factory_run_stop",
+        "factory_proposal_dismiss",
+        "factory_validate_setup",
+    ] {
+        assert_eq!(
+            methods::required_role(method),
+            Some(Role::Owner),
+            "{method}"
+        );
+        assert!(matches!(
+            denied(Role::Operator, method, json!({})),
+            AccessDenied::RoleTooLow { .. }
+        ));
+    }
+    assert_eq!(events::required_role("factory-updated"), Role::Viewer);
+}
+
 #[test]
 fn role_management_is_never_remote_callable() {
     for method in methods::LOCAL_ONLY_METHODS {
@@ -494,6 +537,35 @@ mod scoping {
             "path": "/etc",
             "id": "x",
         })
+    }
+
+    /// No factory method or event reaches a scoped guest, whatever its
+    /// role: a factory spans workspaces and chats no grant names (D65).
+    #[test]
+    fn factories_are_whole_machine_only() {
+        let f = fixture();
+        for (method, _) in REMOTE_METHODS
+            .iter()
+            .filter(|(m, _)| m.starts_with("factory_"))
+        {
+            assert_eq!(
+                scope::method_scope(method),
+                Some(MethodScope::MachineOnly),
+                "{method}"
+            );
+            assert!(
+                check(&f, workspace_a(), method, json!({"workspace_id": "wa"})).is_err(),
+                "{method} reached a scoped guest"
+            );
+        }
+        let ev = json!({"event": "factory-updated", "payload": {"factory_id": "f1"}});
+        let mut lookup = &f.db;
+        assert!(!scope::event_in_scope(
+            &workspace_a(),
+            &mut lookup,
+            &owns_7,
+            &ev
+        ));
     }
 
     #[test]

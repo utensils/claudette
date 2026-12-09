@@ -119,20 +119,22 @@ pub(super) fn build_codex_app_server_runtime(
 
 pub(super) fn build_antigravity_acp_runtime(
     backend: &AgentBackendConfig,
-    model: Option<&str>,
+    _model: Option<&str>,
 ) -> AgentBackendRuntime {
+    // Model and effort changes are applied live via ACP `session/set_config_option`,
+    // so omit the model from the respawn hash to avoid tearing down `agy acp`.
     AgentBackendRuntime {
         backend_id: Some(backend.id.clone()),
         harness: AgentBackendRuntimeHarness::AntigravityAcp,
         env: Vec::new(),
-        hash: runtime_hash(backend, None, model),
+        hash: runtime_hash(backend, None, None),
         ..Default::default()
     }
 }
 
 pub(super) fn build_acp_runtime(
     backend: &AgentBackendConfig,
-    model: Option<&str>,
+    _model: Option<&str>,
 ) -> Result<AgentBackendRuntime, String> {
     let command = backend
         .command
@@ -149,7 +151,7 @@ pub(super) fn build_acp_runtime(
         backend_id: Some(backend.id.clone()),
         harness: AgentBackendRuntimeHarness::Acp,
         env: Vec::new(),
-        hash: runtime_hash(backend, None, model),
+        hash: runtime_hash(backend, None, None),
         acp_command: Some(command.to_string()),
         acp_args: backend.args.clone(),
         acp_label: Some(backend.label.clone()),
@@ -288,6 +290,17 @@ pub(super) fn build_claude_code_direct_runtime(
         hash: runtime_hash(backend, secret.as_deref(), model),
         ..Default::default()
     }
+}
+
+/// The kind of the configured backend `backend_id` (as carried on a resolved
+/// [`AgentBackendRuntime`]), for usage attribution. `None` when it is not
+/// configured or the settings cannot be read.
+pub fn backend_kind_for_id(db: &Database, backend_id: &str) -> Option<AgentBackendKind> {
+    load_backend_configs(db)
+        .ok()?
+        .into_iter()
+        .find(|backend| backend.id == backend_id)
+        .map(|backend| backend.kind)
 }
 
 pub fn resolve_backend_request_defaults(

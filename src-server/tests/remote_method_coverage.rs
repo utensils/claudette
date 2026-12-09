@@ -117,6 +117,76 @@ fn every_desktop_ipc_method_has_a_role() {
     );
 }
 
+/// The string entries of `const {name}: &[&str] = &[ ... ];` in `source`,
+/// whether the list spans lines or sits on one.
+fn const_str_list(source: &str, name: &str) -> Vec<String> {
+    let decl = format!("const {name}: &[&str] = &[");
+    let from = source
+        .find(&decl)
+        .unwrap_or_else(|| panic!("{decl} not found"))
+        + decl.len();
+    let body = &source[from..];
+    let body = &body[..body.find("];").expect("list end")];
+    body.split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect()
+}
+
+/// The desktop host answers factory methods before its own `match` and
+/// before `ipc::dispatch_method`'s (`factory::ipc::dispatch`), from lists
+/// the scans above never read. Each needs a row, and a scope rule, or it
+/// is refused for everyone.
+#[test]
+fn every_desktop_factory_method_has_a_role_and_a_scope() {
+    let factory = const_str_list(
+        include_str!("../../src-tauri/src/commands/factory/ipc.rs"),
+        "METHODS",
+    );
+    assert_all_listed(
+        "src-tauri factory/ipc.rs METHODS",
+        &factory,
+        "factory_create",
+        40,
+    );
+    let start = const_str_list(
+        include_str!("../../src-tauri/src/commands/factory/start.rs"),
+        "IPC_METHODS",
+    );
+    assert_all_listed(
+        "src-tauri factory/start.rs",
+        &start,
+        "factory_validate_setup",
+        2,
+    );
+    let proposals = const_str_list(
+        include_str!("../../src-tauri/src/commands/factory/proposals.rs"),
+        "IPC_METHODS",
+    );
+    assert_all_listed(
+        "src-tauri factory/proposals.rs",
+        &proposals,
+        "factory_proposal_dismiss",
+        4,
+    );
+    for m in factory.iter().chain(&start).chain(&proposals) {
+        assert_eq!(
+            claudette::remote_access::scope::method_scope(m),
+            Some(claudette::remote_access::scope::MethodScope::MachineOnly),
+            "{m}: factory data cannot be confined to a person grant"
+        );
+    }
+}
+
+#[test]
+fn the_list_scanner_reads_one_line_and_many() {
+    let src =
+        "pub(crate) const A: &[&str] = &[\"x\", \"y\"];\nconst B: &[&str] = &[\n    \"z\",\n];\n";
+    assert_eq!(const_str_list(src, "A"), ["x", "y"]);
+    assert_eq!(const_str_list(src, "B"), ["z"]);
+}
+
 #[test]
 fn the_scanner_skips_nested_matches() {
     let source = r#"

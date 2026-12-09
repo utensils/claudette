@@ -357,6 +357,45 @@
   cursor: not-allowed;
 }
 
+.approveRow {
+  display: flex;
+  gap: 8px;
+}
+
+.approveRow .approveBtn {
+  flex: 1;
+}
+
+.approveSecondaryBtn {
+  flex: 1;
+  padding: 10px 14px;
+  background: var(--hover-bg-subtle);
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.approveSecondaryBtn:hover {
+  background: var(--hover-bg);
+  border-color: var(--border-subtle);
+}
+
+.warningBox {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--accent-warning-bg);
+  border: 1px solid var(--accent-warning-border);
+  border-left: 3px solid var(--accent-warning);
+  color: var(--accent-warning-fg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .denyBtn {
   display: block;
   width: 100%;

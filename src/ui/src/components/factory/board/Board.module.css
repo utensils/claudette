@@ -1,0 +1,366 @@
+/* Board columns and task cards. Card anatomy: glyph + title (+ risk mark),
+   one line, exception lines, a muted mono footer. */
+
+.columns {
+  display: grid;
+  /* Four stage columns and a narrow Done list. Below the minimum the board
+     scrolls horizontally (the recipe drawer narrows it) instead of clipping. */
+  grid-template-columns: repeat(4, minmax(200px, 1fr)) minmax(150px, 180px);
+  gap: var(--space-3);
+  align-items: start;
+  min-width: 1000px;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-lg);
+  background: var(--hover-bg-subtle);
+  min-width: 0;
+}
+
+.columnHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+}
+
+.columnTitle {
+  margin: 0;
+  font-size: var(--type-body-size);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+}
+
+.count,
+.workers {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-caption-size);
+  color: var(--text-dim);
+}
+
+.columnAction {
+  margin-left: auto;
+}
+
+.cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.columnNote {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  color: var(--text-dim);
+}
+
+/* Done: a narrow list, glyph and title. */
+.doneList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.doneRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-1) 2px;
+}
+
+.doneTitle {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--type-caption-size);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.doneTitle:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+.doneToggle {
+  align-self: flex-start;
+  border: 0;
+  padding: var(--space-1) 2px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--type-caption-size);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* Cards */
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  background: var(--app-bg);
+  min-width: 0;
+}
+
+.cardAsk {
+  border-color: var(--badge-ask);
+}
+
+.cardDraggable {
+  cursor: grab;
+}
+
+.cardDragging {
+  opacity: 0.5;
+}
+
+.cardDropBefore {
+  box-shadow: 0 -2px 0 var(--accent-primary);
+}
+
+.titleRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+/* Centre the 9px glyph on the title's first line. */
+.titleRow > :first-child {
+  margin-top: 5px;
+  flex: none;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--type-body-size);
+  line-height: 18px;
+  font-weight: var(--type-body-strong-weight);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.title:hover {
+  text-decoration: underline;
+}
+
+.risk {
+  display: inline-flex;
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent-warning-fg);
+}
+
+.line {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: 17px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.lineButton {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--type-caption-size);
+  line-height: 17px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lineButton:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+.exception {
+  font-size: var(--type-caption-size);
+  line-height: 17px;
+}
+
+.exception[data-tone="warn"] {
+  color: var(--accent-warning-fg);
+}
+
+.exception[data-tone="ask"] {
+  color: var(--badge-ask);
+}
+
+.exceptionLine,
+.exceptionNote {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.exceptionNote {
+  color: var(--text-muted);
+}
+
+.inlineError {
+  margin: 0;
+  color: var(--accent-error-fg);
+  overflow-wrap: anywhere;
+}
+
+/* An action inside a line: text with an underline, never a filled button. */
+.linkAction {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.linkAction:hover:not(:disabled) {
+  color: var(--text-muted);
+}
+
+.linkAction:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.linkAction:focus-visible,
+.lineButton:focus-visible,
+.title:focus-visible,
+.footerLink:focus-visible,
+.doneTitle:focus-visible,
+.doneToggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.approvalLinks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--type-caption-size);
+  line-height: 17px;
+  color: var(--badge-ask);
+}
+
+.approvalRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.approvalNote {
+  margin: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  /* Up to 2,000 characters: the card shows the first lines. */
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.runLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--type-caption-size);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  color: var(--text-dim);
+}
+
+.footer:empty {
+  display: none;
+}
+
+.acceptance {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.meter {
+  width: 40px;
+}
+
+.footerLink {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.footerLink:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+.reorder {
+  margin-left: auto;
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.iconBtn:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.iconBtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}

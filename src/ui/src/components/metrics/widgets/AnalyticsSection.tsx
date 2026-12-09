@@ -8,6 +8,7 @@ import { RepoLeaderboard } from "./RepoLeaderboard";
 import { SessionHeatmap } from "./SessionHeatmap";
 import { TurnHistogram } from "./TurnHistogram";
 import { SlashCommandTop } from "./SlashCommandTop";
+import { UsageBreakdown } from "./UsageBreakdown";
 
 export function AnalyticsSection() {
   const { t } = useTranslation();
@@ -36,6 +37,7 @@ export function AnalyticsSection() {
           <SessionHeatmap />
           <TurnHistogram />
           <SlashCommandTop />
+          <UsageBreakdown />
         </div>
       ) : null}
     </section>

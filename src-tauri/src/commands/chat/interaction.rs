@@ -1,15 +1,70 @@
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use claudette::agent::{
-    AgentSession, build_antigravity_approval_response_payload,
+    AgentSession, acp_approval_option_mismatch, acp_approval_response_allows,
+    acp_user_input_response_allows, build_antigravity_approval_response_payload_with_option,
     build_antigravity_user_input_response_payload, build_codex_approval_response_payload,
     build_codex_user_input_response_payload, is_antigravity_acp_control_input,
     is_codex_approval_tool_name,
 };
 
 use crate::state::{AgentSessionState, AppState, PendingPermission};
+
+/// Notify the tray and (optionally) the factory orchestrator when a session's
+/// attention flag has cleared (no pending prompts remain). Factory callers that
+/// synchronously update `NeedsAttention -> Running` pass `notify_factory = false`
+/// to avoid racing with an async `on_attention_cleared` task.
+fn notify_attention_cleared(app: Option<&AppHandle>, chat_session_id: &str, notify_factory: bool) {
+    let Some(app) = app else {
+        return;
+    };
+    crate::tray::rebuild_tray(app);
+    if notify_factory {
+        crate::commands::factory::orchestrator::on_attention_cleared(app, chat_session_id);
+    }
+}
+
+/// Enforce the read-only permission ceiling for factory review and merge-review
+/// sessions on every approval path (GUI, CLI IPC, remote, and factory lead).
+/// Runs before touching `mcp_pending_replies` or `pending_permissions` so a
+/// refused approval leaves the pending prompt intact.
+fn check_review_approval_ceiling(state: &AppState, session_id: &str) -> Result<(), String> {
+    if !crate::commands::factory::orchestrator::may_have_factory_session(session_id) {
+        return Ok(());
+    }
+    let db = claudette::db::Database::open(&state.db_path)
+        .map_err(|e| format!("Failed to check factory review ceiling: {e}"))?;
+    match claudette::factory::orchestration::review_approval_refusal(&db, session_id)
+        .map_err(|e| format!("Failed to check factory review ceiling: {e}"))?
+    {
+        Some(refusal) => Err(refusal.to_string()),
+        None => Ok(()),
+    }
+}
+
+pub(crate) async fn clear_attention_inner(
+    app: &AppHandle,
+    state: &AppState,
+    chat_session_id: &str,
+) -> Result<(), String> {
+    let mut agents = state.agents.write().await;
+    if let Some(session) = agents.get_mut(chat_session_id)
+        && session.needs_attention
+    {
+        // Full reset (not just `needs_attention = false`) so the next
+        // attention cycle on this session can fire its notification —
+        // see AgentSessionState::reset_attention.
+        session.reset_attention();
+        drop(agents);
+        notify_attention_cleared(Some(app), chat_session_id, true);
+        return Ok(());
+    }
+    drop(agents);
+    crate::commands::factory::orchestrator::on_attention_cleared(app, chat_session_id);
+    Ok(())
+}
 
 #[tauri::command]
 #[tracing::instrument(
@@ -19,66 +74,83 @@ use crate::state::{AgentSessionState, AppState, PendingPermission};
 )]
 pub async fn clear_attention(
     session_id: String,
-    app: tauri::AppHandle,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let chat_session_id = session_id;
-
-    let mut agents = state.agents.write().await;
-    if let Some(session) = agents.get_mut(&chat_session_id)
-        && session.needs_attention
-    {
-        // Full reset (not just `needs_attention = false`) so the next
-        // attention cycle on this session can fire its notification —
-        // see AgentSessionState::reset_attention.
-        session.reset_attention();
-        drop(agents);
-        crate::tray::rebuild_tray(&app);
-    }
-    Ok(())
+    clear_attention_inner(&app, state.inner(), &session_id).await
 }
 
 /// Resolve a pending AskUserQuestion `can_use_tool` request with the user's
-/// answers. `answers` is keyed by question text (matching the CLI's
-/// `mapToolResultToToolResultBlockParam` expectation) and layered onto the
-/// original tool input as `updatedInput`. The CLI then runs the tool's
-/// `call(updatedInput)` which produces the real tool_result.
-#[tauri::command]
-#[tracing::instrument(
-    target = "claudette::chat",
-    skip(answers, annotations, state),
-    fields(chat_session_id = %session_id, tool_use_id = %tool_use_id),
-)]
-pub async fn submit_agent_answer(
-    session_id: String,
-    tool_use_id: String,
+/// (or factory lead's) answers. Callable from internal callers with `&AppHandle`
+/// and `&AppState` without a `tauri::State` wrapper.
+pub(crate) async fn submit_agent_answer_inner(
+    app: &AppHandle,
+    state: &AppState,
+    session_id: &str,
+    tool_use_id: &str,
     answers: std::collections::HashMap<String, String>,
     annotations: Option<serde_json::Value>,
-    state: State<'_, AppState>,
+    notify_factory: bool,
+) -> Result<(), String> {
+    submit_agent_answer_core(
+        Some(app),
+        state,
+        session_id,
+        tool_use_id,
+        answers,
+        annotations,
+        notify_factory,
+    )
+    .await
+}
+
+async fn submit_agent_answer_core(
+    app: Option<&AppHandle>,
+    state: &AppState,
+    session_id: &str,
+    tool_use_id: &str,
+    answers: std::collections::HashMap<String, String>,
+    annotations: Option<serde_json::Value>,
+    notify_factory: bool,
 ) -> Result<(), String> {
     // MCP-origin branch: when the question came from the `ask_user` MCP tool
     // the agent is suspended inside its tool call (not on the CLI's stdin), so
     // the answer must be routed to the awaiting oneshot, not a control_response.
-    if state.is_mcp_pending(&tool_use_id).await {
+    if state.is_mcp_pending(tool_use_id).await {
         // Return the answers map directly (keyed by question text), matching the
         // `ask_user` tool's documented contract. `annotations` is always null on
         // the MCP path (the card never sends it), so there's nothing to carry.
         return submit_mcp_answer(
-            state.inner(),
-            &session_id,
-            &tool_use_id,
+            app,
+            state,
+            session_id,
+            tool_use_id,
             "AskUserQuestion",
             serde_json::to_value(&answers).unwrap_or(serde_json::Value::Null),
+            notify_factory,
         )
         .await;
     }
 
+    // An ACP `interaction_*` "question" is a permission request: an answer
+    // that selects a granting option is an approval, so it meets the review
+    // ceiling like one. Read the ceiling before any lock (no SQLite under the
+    // `agents` write lock); it fails only when the answer grants.
+    let ceiling = check_review_approval_ceiling(state, session_id);
+
     // Validate everything BEFORE removing the pending entry: if the session
     // has been torn down or the entry maps to the wrong tool, the entry must
     // stay so the user (or the correct submit_* command) can still see it.
-    let (pending, ps) = {
+    let (pending, ps, cleared) = {
         let mut agents = state.agents.write().await;
-        let session = agents.get_mut(&session_id).ok_or("Session not found")?;
+        let session = agents.get_mut(session_id).ok_or("Session not found")?;
+        if session
+            .pending_permissions
+            .get(tool_use_id)
+            .is_some_and(|p| acp_user_input_response_allows(&p.original_input, &answers))
+        {
+            ceiling?;
+        }
         // 1. Persistent session must be alive — otherwise nobody is reading
         //    stdin and the response would be discarded.
         let ps = session
@@ -86,7 +158,7 @@ pub async fn submit_agent_answer(
             .clone()
             .ok_or("Agent session is not active")?;
         // 2. Tool kind must match — peek by reference.
-        match session.pending_permissions.get(&tool_use_id) {
+        match session.pending_permissions.get(tool_use_id) {
             None => {
                 let pending_ids: Vec<String> =
                     session.pending_permissions.keys().cloned().collect();
@@ -105,10 +177,11 @@ pub async fn submit_agent_answer(
         // 3. All checks passed — now it is safe to remove.
         let pending = session
             .pending_permissions
-            .remove(&tool_use_id)
+            .remove(tool_use_id)
             .expect("checked above");
         session.refresh_pending_attention();
-        (pending, ps)
+        let cleared = !session.needs_attention;
+        (pending, ps, cleared)
     };
 
     // Layer answers (and annotations, if any) onto the original input.
@@ -141,7 +214,42 @@ pub async fn submit_agent_answer(
         })
     };
     ps.send_control_response(&pending.request_id, response)
-        .await
+        .await?;
+    if cleared {
+        notify_attention_cleared(app, session_id, notify_factory);
+    }
+    Ok(())
+}
+
+/// Resolve a pending AskUserQuestion `can_use_tool` request with the user's
+/// answers. `answers` is keyed by question text (matching the CLI's
+/// `mapToolResultToToolResultBlockParam` expectation) and layered onto the
+/// original tool input as `updatedInput`. The CLI then runs the tool's
+/// `call(updatedInput)` which produces the real tool_result.
+#[tauri::command]
+#[tracing::instrument(
+    target = "claudette::chat",
+    skip(answers, annotations, app, state),
+    fields(chat_session_id = %session_id, tool_use_id = %tool_use_id),
+)]
+pub async fn submit_agent_answer(
+    session_id: String,
+    tool_use_id: String,
+    answers: std::collections::HashMap<String, String>,
+    annotations: Option<serde_json::Value>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    submit_agent_answer_inner(
+        &app,
+        state.inner(),
+        &session_id,
+        &tool_use_id,
+        answers,
+        annotations,
+        true,
+    )
+    .await
 }
 
 /// Resolve a pending control that originated from a Claudette MCP tool
@@ -149,12 +257,14 @@ pub async fn submit_agent_answer(
 /// handler's oneshot. Mirrors the validate-before-remove discipline of the CLI
 /// path, but there is no `persistent_session` to reply to — the agent is
 /// suspended inside its MCP tool call.
-async fn submit_mcp_answer(
+pub(crate) async fn submit_mcp_answer(
+    app: Option<&AppHandle>,
     state: &AppState,
     session_id: &str,
     tool_use_id: &str,
     expected_tool: &str,
     answer: serde_json::Value,
+    notify_factory: bool,
 ) -> Result<(), String> {
     // Validate before removing anything, against the session the caller
     // named: the pending control must be in that session, be the expected
@@ -162,7 +272,7 @@ async fn submit_mcp_answer(
     // `tool_use_id` is broadcast to every paired device, so without these a
     // caller could name another (or a bogus) session and resolve a prompt
     // of a kind it isn't allowed to answer.
-    let pending = {
+    let (pending, cleared) = {
         let mut agents = state.agents.write().await;
         let session = agents.get_mut(session_id).ok_or("Session not found")?;
         match session.pending_permissions.get(tool_use_id) {
@@ -189,7 +299,7 @@ async fn submit_mcp_answer(
         };
         session.pending_permissions.remove(tool_use_id);
         session.refresh_pending_attention();
-        pending
+        (pending, !session.needs_attention)
     };
     tracing::info!(
         target: "claudette::agent_mcp",
@@ -200,6 +310,9 @@ async fn submit_mcp_answer(
     // Send failing means the agent's tool call already returned (e.g. the
     // session was torn down and the receiver dropped) — nothing left to do.
     let _ = pending.reply.send(answer);
+    if cleared {
+        notify_attention_cleared(app, session_id, notify_factory);
+    }
     Ok(())
 }
 
@@ -207,9 +320,14 @@ fn build_attention_response(
     pending: &PendingPermission,
     approved: bool,
     reason: Option<String>,
+    option_id: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     if is_antigravity_acp_control_input(&pending.original_input) {
-        return build_antigravity_approval_response_payload(&pending.original_input, approved);
+        return build_antigravity_approval_response_payload_with_option(
+            &pending.original_input,
+            approved,
+            option_id,
+        );
     }
     if is_codex_approval_tool_name(&pending.tool_name) {
         return build_codex_approval_response_payload(
@@ -236,8 +354,33 @@ fn build_attention_response(
     }
 }
 
-fn is_user_approval_tool(tool_name: &str) -> bool {
-    tool_name == "ExitPlanMode" || is_codex_approval_tool_name(tool_name)
+/// Judge an ACP prompt's explicit `option_id` by what it will send, before the
+/// pending entry is removed. A denial (`approved = false`) that names an
+/// option granting the request is checked against the review ceiling (the
+/// `approved = true` case already was), then refused as a mismatch for every
+/// session. Other prompt kinds ignore `option_id`, so they pass unchanged.
+fn check_explicit_option(
+    ceiling: &Result<(), String>,
+    pending: &PendingPermission,
+    approved: bool,
+    option_id: Option<&str>,
+) -> Result<(), String> {
+    if approved || !is_antigravity_acp_control_input(&pending.original_input) {
+        return Ok(());
+    }
+    if acp_approval_response_allows(&pending.original_input, approved, option_id) {
+        ceiling.clone()?;
+    }
+    match acp_approval_option_mismatch(&pending.original_input, approved, option_id) {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
+
+fn is_user_approval_tool(pending: &PendingPermission) -> bool {
+    pending.tool_name == "ExitPlanMode"
+        || is_codex_approval_tool_name(&pending.tool_name)
+        || is_antigravity_acp_control_input(&pending.original_input)
 }
 
 fn is_synthetic_codex_plan_approval(pending: &PendingPermission) -> bool {
@@ -254,20 +397,58 @@ fn is_synthetic_codex_plan_approval(pending: &PendingPermission) -> bool {
 /// `call()` will save the plan and emit the real tool_result for Claude plan
 /// approvals, while Codex receives an app-server protocol response).
 /// `approved=false` → deny with the given reason (or a sensible default).
-async fn submit_approval_response(
-    session_id: String,
-    tool_use_id: String,
+pub(crate) async fn submit_approval_response_inner(
+    app: &AppHandle,
+    state: &AppState,
+    session_id: &str,
+    tool_use_id: &str,
     approved: bool,
     reason: Option<String>,
-    state: State<'_, AppState>,
+    option_id: Option<String>,
+    notify_factory: bool,
 ) -> Result<(), String> {
+    submit_approval_response_core(
+        Some(app),
+        state,
+        session_id,
+        tool_use_id,
+        approved,
+        reason,
+        option_id,
+        notify_factory,
+    )
+    .await
+}
+
+async fn submit_approval_response_core(
+    app: Option<&AppHandle>,
+    state: &AppState,
+    session_id: &str,
+    tool_use_id: &str,
+    approved: bool,
+    reason: Option<String>,
+    option_id: Option<String>,
+    notify_factory: bool,
+) -> Result<(), String> {
+    // Review ceiling: factory review and merge-review sessions stay read-only
+    // and can never be approved for write, command, or plan escalation, even
+    // via raw IPC or MCP prompts. Check BEFORE touching pending state. A
+    // denial whose explicit ACP option grants is caught by
+    // `check_explicit_option` once the pending entry is in hand. The
+    // ceiling is read here, before any lock, so SQLite is never opened
+    // while the `agents` write lock is held; it fails only when it applies.
+    let ceiling = check_review_approval_ceiling(state, session_id);
+    if approved {
+        ceiling.clone()?;
+    }
+
     // MCP-origin branch: a `request_review` verdict routes to the awaiting
     // oneshot. The existing plan card surfaces "Approve" or a feedback textarea;
     // that feedback path is semantically "suggest changes", so map
     // approved=false WITH a non-empty note to `suggest` and reserve `deny` for
     // an explicit deny-without-note (not reachable from today's card, but kept
     // for completeness so the agent can tell the two apart).
-    if state.is_mcp_pending(&tool_use_id).await {
+    if state.is_mcp_pending(tool_use_id).await {
         let has_note = reason.as_deref().is_some_and(|r| !r.trim().is_empty());
         let verdict = match (approved, has_note) {
             (true, _) => "approve",
@@ -275,21 +456,23 @@ async fn submit_approval_response(
             (false, false) => "deny",
         };
         return submit_mcp_answer(
-            state.inner(),
-            &session_id,
-            &tool_use_id,
+            app,
+            state,
+            session_id,
+            tool_use_id,
             "ExitPlanMode",
             serde_json::json!({ "verdict": verdict, "note": reason }),
+            notify_factory,
         )
         .await;
     }
 
     // Same validate-before-remove pattern as submit_agent_answer — see that
     // function for the rationale.
-    let (pending, ps) = {
+    let (pending, ps, cleared) = {
         let mut agents = state.agents.write().await;
-        let session = agents.get_mut(&session_id).ok_or("Session not found")?;
-        match session.pending_permissions.get(&tool_use_id) {
+        let session = agents.get_mut(session_id).ok_or("Session not found")?;
+        let is_synthetic = match session.pending_permissions.get(tool_use_id) {
             None => {
                 let pending_ids: Vec<String> =
                     session.pending_permissions.keys().cloned().collect();
@@ -297,20 +480,18 @@ async fn submit_approval_response(
                     "No pending permission request for tool_use_id {tool_use_id} (pending: {pending_ids:?})"
                 ));
             }
-            Some(p) if !is_user_approval_tool(&p.tool_name) => {
+            Some(p) if !is_user_approval_tool(p) => {
                 return Err(format!(
                     "Pending tool for {tool_use_id} is {}, not an approval request",
                     p.tool_name
                 ));
             }
-            _ => {}
-        }
-        let pending = session
-            .pending_permissions
-            .remove(&tool_use_id)
-            .expect("checked above");
-        session.refresh_pending_attention();
-        let ps = if is_synthetic_codex_plan_approval(&pending) {
+            Some(p) => {
+                check_explicit_option(&ceiling, p, approved, option_id.as_deref())?;
+                is_synthetic_codex_plan_approval(p)
+            }
+        };
+        let ps = if is_synthetic {
             None
         } else {
             Some(
@@ -320,23 +501,36 @@ async fn submit_approval_response(
                     .ok_or("Agent session is not active")?,
             )
         };
-        (pending, ps)
+        let pending = session
+            .pending_permissions
+            .remove(tool_use_id)
+            .expect("checked above");
+        session.refresh_pending_attention();
+        let cleared = !session.needs_attention;
+        (pending, ps, cleared)
     };
 
     if is_synthetic_codex_plan_approval(&pending) {
+        if cleared {
+            notify_attention_cleared(app, session_id, notify_factory);
+        }
         return Ok(());
     }
 
-    let response = build_attention_response(&pending, approved, reason)?;
+    let response = build_attention_response(&pending, approved, reason, option_id.as_deref())?;
     ps.expect("non-synthetic approvals require a persistent session")
         .send_control_response(&pending.request_id, response)
-        .await
+        .await?;
+    if cleared {
+        notify_attention_cleared(app, session_id, notify_factory);
+    }
+    Ok(())
 }
 
 #[tauri::command]
 #[tracing::instrument(
     target = "claudette::chat",
-    skip(reason, state),
+    skip(reason, app, state),
     fields(chat_session_id = %session_id, tool_use_id = %tool_use_id, approved),
 )]
 pub async fn submit_plan_approval(
@@ -344,15 +538,26 @@ pub async fn submit_plan_approval(
     tool_use_id: String,
     approved: bool,
     reason: Option<String>,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    submit_approval_response(session_id, tool_use_id, approved, reason, state).await
+    submit_approval_response_inner(
+        &app,
+        state.inner(),
+        &session_id,
+        &tool_use_id,
+        approved,
+        reason,
+        None,
+        true,
+    )
+    .await
 }
 
 #[tauri::command]
 #[tracing::instrument(
     target = "claudette::chat",
-    skip(reason, state),
+    skip(reason, option_id, app, state),
     fields(chat_session_id = %session_id, tool_use_id = %tool_use_id, approved),
 )]
 pub async fn submit_agent_approval(
@@ -360,61 +565,103 @@ pub async fn submit_agent_approval(
     tool_use_id: String,
     approved: bool,
     reason: Option<String>,
+    option_id: Option<String>,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    submit_approval_response(session_id, tool_use_id, approved, reason, state).await
+    submit_approval_response_inner(
+        &app,
+        state.inner(),
+        &session_id,
+        &tool_use_id,
+        approved,
+        reason,
+        option_id,
+        true,
+    )
+    .await
+}
+
+/// Pending permission entries drained from a session while holding the agents
+/// write lock, paired with the optional persistent `AgentSession` handle.
+///
+/// Keeping `ps` optional (and retaining each entry's `tool_use_id` key) ensures
+/// MCP-origin prompts (`ask_user` / `request_review`) are still cancelled via
+/// `AppState::take_mcp_reply` even when there is no persistent session, and
+/// never send bogus `control_response` JSON to the CLI's stdin.
+pub(crate) struct DrainedPermissions {
+    pub(crate) ps: Option<Arc<AgentSession>>,
+    pub(crate) items: Vec<(String, PendingPermission)>,
 }
 
 /// A new parent prompt does not cancel concurrently running child work.
 pub(super) fn drain_parent_permissions(
     session: &mut AgentSessionState,
-) -> Option<(Arc<AgentSession>, Vec<PendingPermission>)> {
-    let drained: Vec<_> = session
+) -> Option<DrainedPermissions> {
+    let items: Vec<(String, PendingPermission)> = session
         .pending_permissions
         .extract_if(|_, p| !p.child_owned)
-        .map(|(_, p)| p)
         .collect();
-    if drained.is_empty() {
+    if items.is_empty() {
         return None;
     }
-    Some((session.persistent_session.clone()?, drained))
+    session.refresh_pending_attention();
+    Some(DrainedPermissions {
+        ps: session.persistent_session.clone(),
+        items,
+    })
 }
 
 /// Synchronously drain any pending permission requests from `session` and
-/// snapshot the [`AgentSession`] needed to deny them. Designed to be
-/// called while holding the agents write lock — does no async work itself.
-///
-/// Returns `None` when there is nothing to do (no pending entries) or when
-/// there is no live `AgentSession` to receive the denies (entries are
-/// dropped in that case, since nobody could read the response anyway).
+/// snapshot the optional [`AgentSession`] needed to deny CLI-origin entries.
+/// Designed to be called while holding the agents write lock — does no async
+/// work itself.
 pub(crate) fn drain_pending_permissions(
     session: &mut AgentSessionState,
-) -> Option<(Arc<AgentSession>, Vec<PendingPermission>)> {
+) -> Option<DrainedPermissions> {
     if session.pending_permissions.is_empty() {
         return None;
     }
-    let Some(ps) = session.persistent_session.clone() else {
-        session.pending_permissions.clear();
-        return None;
-    };
-    let drained: Vec<PendingPermission> = session
-        .pending_permissions
-        .drain()
-        .map(|(_, p)| p)
-        .collect();
-    Some((ps, drained))
+    let items: Vec<(String, PendingPermission)> = session.pending_permissions.drain().collect();
+    Some(DrainedPermissions {
+        ps: session.persistent_session.clone(),
+        items,
+    })
 }
 
-/// Send a deny `control_response` for each drained permission. Caller must
-/// have already released the agents lock — this performs async I/O against
-/// the CLI's stdin and would otherwise serialize all other agent-state ops.
+/// Resolve every drained permission on cleanup/cancellation:
+/// - MCP-origin prompts are cancelled by taking and dropping their reply
+///   oneshot in `state.mcp_pending_replies` BEFORE touching CLI stdin (so
+///   `block_on_interactive` wakes up cleanly and never hangs, and no bogus
+///   `control_response` is ever written to `ps`).
+/// - CLI-origin prompts receive a deny `control_response` via `ps`.
+///
+/// `chat_session_id` is the agents-map key the permissions were drained
+/// from: only that session's MCP reply channels are taken, so a stale entry
+/// under the same `tool_use_id` in another session can't cancel this one's.
+///
+/// Caller must have already released the agents lock.
 pub(crate) async fn deny_drained_permissions(
-    drained: Vec<PendingPermission>,
-    ps: &AgentSession,
+    state: &AppState,
+    chat_session_id: &str,
+    drained: DrainedPermissions,
     reason: &str,
 ) {
-    for pending in drained {
-        let deny = build_attention_response(&pending, false, Some(reason.to_string()))
+    for (tool_use_id, pending) in drained.items {
+        if let Some(mcp_reply) = state
+            .take_mcp_reply_for_session(chat_session_id, &tool_use_id)
+            .await
+        {
+            drop(mcp_reply);
+            continue;
+        }
+        if is_synthetic_codex_plan_approval(&pending) {
+            continue;
+        }
+        let Some(ref ps) = drained.ps else {
+            continue;
+        };
+        let deny = build_attention_response(&pending, false, Some(reason.to_string()), None)
             .unwrap_or_else(|_| {
                 serde_json::json!({
                     "behavior": "deny",
@@ -436,8 +683,464 @@ pub(crate) async fn deny_drained_permissions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::tests::fresh_agent_state;
-    use crate::state::PendingPermission;
+    use crate::state::AttentionKind;
+
+    fn test_session(session_id: &str) -> AgentSessionState {
+        AgentSessionState {
+            workspace_id: String::new(),
+            session_id: session_id.to_string(),
+            turn_count: 1,
+            active_pid: None,
+            custom_instructions: None,
+            needs_attention: false,
+            attention_kind: None,
+            attention_notification_sent: false,
+            persistent_session: None,
+            claude_remote_control: crate::state::ClaudeRemoteControlStatus::disabled(),
+            claude_remote_control_monitor_pid: None,
+            local_user_message_uuids: Default::default(),
+            mcp_config_dirty: false,
+            session_plan_mode: false,
+            session_allowed_tools: Vec::new(),
+            session_fast_mode: false,
+            session_disable_1m_context: false,
+            session_backend_hash: String::new(),
+            session_additional_dirs: Vec::new(),
+            pending_permissions: std::collections::HashMap::new(),
+            running_background_tasks: Default::default(),
+            background_wake_active: false,
+            background_task_output_paths: std::collections::HashMap::new(),
+            session_exited_plan: false,
+            session_resolved_env: Default::default(),
+            session_resolved_env_signature: String::new(),
+            mcp_bridge: None,
+            last_user_msg_id: None,
+            posted_env_trust_warning: false,
+            pending_history_prelude: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn deny_drained_permissions_cancels_mcp_prompt_without_hanging() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = claudette::plugin_runtime::PluginRegistry::discover(dir.path());
+        let state = AppState::new(
+            dir.path().join("test.db"),
+            dir.path().join("worktrees"),
+            registry,
+        );
+        let rx = state
+            .register_mcp_reply("mcp-tu-1".to_string(), "sess-1".to_string())
+            .await;
+
+        let mut session = test_session("sess-1");
+        session.needs_attention = true;
+        session.attention_kind = Some(AttentionKind::Ask);
+        session.pending_permissions.insert(
+            "mcp-tu-1".to_string(),
+            PendingPermission {
+                child_owned: false,
+                request_id: "mcp-tu-1".to_string(),
+                tool_name: "AskUserQuestion".to_string(),
+                original_input: serde_json::json!({ "questions": [{ "question": "Proceed?" }] }),
+            },
+        );
+
+        let drained = drain_parent_permissions(&mut session).expect("drained MCP prompt");
+        assert!(session.pending_permissions.is_empty());
+        assert!(!session.needs_attention);
+        assert!(drained.ps.is_none());
+
+        deny_drained_permissions(
+            &state,
+            "sess-1",
+            drained,
+            "User sent a new message instead of answering.",
+        )
+        .await;
+        assert!(!state.is_mcp_pending("mcp-tu-1").await);
+        // The awaiting bridge receiver must unblock immediately with RecvError.
+        assert!(rx.await.is_err());
+    }
+
+    /// An app state whose database has a factory with a running review run
+    /// in chat session `review-s`. Keep `dir` alive while `state` is used.
+    fn review_session_state() -> (tempfile::TempDir, AppState) {
+        use claudette::db::Database;
+        use claudette::factory::lead::{NewLeadRun, create_factory_with_lead};
+        use claudette::factory::recipe::default_recipe;
+        use claudette::factory::runs::{PlanRun, mark_running, plan_run};
+        use claudette::factory::state::{NewFactory, NewTask, create_task, move_task};
+        use claudette::model::{
+            AgentStatus, Repository, RoleKind, TaskStage, Workspace, WorkspaceStatus,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let db = Database::open(&db_path).unwrap();
+        db.insert_repository(&Repository {
+            id: "r1".into(),
+            path: dir.path().to_string_lossy().into_owned(),
+            name: "r1".into(),
+            path_slug: "r1".into(),
+            icon: None,
+            created_at: String::new(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: Some("main".into()),
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        })
+        .unwrap();
+        for ws in ["lead-ws", "rev-ws"] {
+            db.insert_workspace(&Workspace {
+                id: ws.into(),
+                repository_id: "r1".into(),
+                name: ws.into(),
+                branch_name: format!("b/{ws}"),
+                worktree_path: Some(format!("/tmp/{ws}")),
+                status: WorkspaceStatus::Active,
+                agent_status: AgentStatus::Idle,
+                status_line: String::new(),
+                created_at: String::new(),
+                sort_order: 0,
+                input_values: None,
+                sleeping: false,
+            })
+            .unwrap();
+        }
+        let (f, _) = create_factory_with_lead(
+            &db,
+            NewFactory {
+                repository_id: "r1".into(),
+                lead_workspace_id: "lead-ws".into(),
+                lead_session_id: None,
+                name: "F".into(),
+                goal: "G".into(),
+                recipe: default_recipe(),
+                permissions: Default::default(),
+                max_workers: 2,
+                budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
+            },
+            Vec::new(),
+            NewLeadRun {
+                role_id: "lead".into(),
+                agent: Default::default(),
+                permission: "full".into(),
+                chat_session_id: "lead-s".into(),
+                choice_reason: None,
+            },
+        )
+        .unwrap();
+        let t = create_task(
+            &db,
+            NewTask {
+                factory_id: f.id.clone(),
+                title: "t".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        move_task(&db, &t.id, TaskStage::InFlight, None).unwrap();
+        move_task(&db, &t.id, TaskStage::InReview, None).unwrap();
+        let rev_session = "review-s";
+        let rev_run = plan_run(
+            &db,
+            PlanRun {
+                factory_id: f.id.clone(),
+                task_id: Some(t.id.clone()),
+                role_kind: RoleKind::Review,
+                role_id: "review".into(),
+                agent: Default::default(),
+                permission: Some("review".into()),
+                deadline_at: None,
+                choice_reason: None,
+                parent_run_id: None,
+                case_insensitive_paths: false,
+            },
+        )
+        .unwrap();
+        mark_running(&db, &rev_run.id, "rev-ws", rev_session).unwrap();
+        drop(db);
+
+        let registry = claudette::plugin_runtime::PluginRegistry::discover(dir.path());
+        let state = AppState::new(db_path, dir.path().join("worktrees"), registry);
+        (dir, state)
+    }
+
+    #[tokio::test]
+    async fn submit_approval_response_enforces_review_permission_ceiling() {
+        let (_dir, state) = review_session_state();
+        let rev_session = "review-s";
+
+        // Seed both an MCP request_review prompt and a synthetic plan prompt on the review session.
+        let mcp_rx = state
+            .register_mcp_reply("rev-mcp-1".to_string(), rev_session.to_string())
+            .await;
+        {
+            let mut session = test_session(rev_session);
+            session.needs_attention = true;
+            session.attention_kind = Some(AttentionKind::Plan);
+            session.pending_permissions.insert(
+                "rev-mcp-1".to_string(),
+                PendingPermission {
+                    child_owned: false,
+                    request_id: "rev-mcp-1".to_string(),
+                    tool_name: "ExitPlanMode".to_string(),
+                    original_input: serde_json::json!({ "plan": "edit files" }),
+                },
+            );
+            session.pending_permissions.insert(
+                "rev-syn-1".to_string(),
+                PendingPermission {
+                    child_owned: false,
+                    request_id: "synthetic-codex-plan-rev-syn-1".to_string(),
+                    tool_name: "ExitPlanMode".to_string(),
+                    original_input: serde_json::json!({
+                        "codexSyntheticPlan": true,
+                        "codexPlanContent": "write changes",
+                    }),
+                },
+            );
+            state
+                .agents
+                .write()
+                .await
+                .insert(rev_session.to_string(), session);
+        }
+
+        // Approving EITHER prompt on a review session must be refused with
+        // review_permission_ceiling and keep the pending prompts intact.
+        for id in ["rev-mcp-1", "rev-syn-1"] {
+            let err = submit_approval_response_core(
+                None,
+                &state,
+                rev_session,
+                id,
+                true,
+                None,
+                None,
+                true,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                err.contains("review_permission_ceiling"),
+                "expected review_permission_ceiling for {id}, got: {err}"
+            );
+        }
+        assert!(state.is_mcp_pending("rev-mcp-1").await);
+        {
+            let agents = state.agents.read().await;
+            let session = agents.get(rev_session).unwrap();
+            assert_eq!(session.pending_permissions.len(), 2);
+            assert!(session.needs_attention);
+        }
+
+        // Denying (approved = false) still works on both prompts.
+        submit_approval_response_core(
+            None,
+            &state,
+            rev_session,
+            "rev-mcp-1",
+            false,
+            Some("Stay read-only.".into()),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+        let mcp_val = mcp_rx.await.unwrap();
+        assert_eq!(mcp_val["verdict"], "suggest");
+        assert_eq!(mcp_val["note"], "Stay read-only.");
+
+        submit_approval_response_core(
+            None,
+            &state,
+            rev_session,
+            "rev-syn-1",
+            false,
+            Some("Stay read-only.".into()),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+        let agents = state.agents.read().await;
+        let session = agents.get(rev_session).unwrap();
+        assert!(session.pending_permissions.is_empty());
+        assert!(!session.needs_attention);
+        drop(agents);
+
+        // An ACP prompt's explicit option id is judged by what it sends, not
+        // by `approved`. These sessions have no live agent, so a response
+        // that clears every check stops at "Agent session is not active"
+        // with the prompt still pending; a refusal names its check.
+        let plain_session = "plain-s";
+        let acp_input = serde_json::json!({
+            "acpMethod": "session/request_permission",
+            "acpOptions": [
+                { "optionId": "allow-1", "kind": "allow_once" },
+                { "optionId": "always-1", "kind": "allow_always" },
+                { "optionId": "reject-1", "kind": "reject_once" },
+            ],
+        });
+        for sid in [rev_session, plain_session] {
+            let mut session = test_session(sid);
+            session.needs_attention = true;
+            session.pending_permissions.insert(
+                "acp-1".to_string(),
+                PendingPermission {
+                    child_owned: false,
+                    request_id: "acp-req-1".to_string(),
+                    tool_name: "Bash".to_string(),
+                    original_input: acp_input.clone(),
+                },
+            );
+            state.agents.write().await.insert(sid.to_string(), session);
+        }
+        let respond = |sid: &'static str, approved: bool, option: Option<&'static str>| {
+            submit_approval_response_core(
+                None,
+                &state,
+                sid,
+                "acp-1",
+                approved,
+                None,
+                option.map(String::from),
+                true,
+            )
+        };
+        let not_active = "Agent session is not active";
+        for (sid, approved, option, expected) in [
+            // Review session: a denial naming an allow option is an approval.
+            (
+                rev_session,
+                false,
+                Some("allow-1"),
+                "review_permission_ceiling",
+            ),
+            (
+                rev_session,
+                false,
+                Some("always-1"),
+                "review_permission_ceiling",
+            ),
+            // Review session: rejecting by id, or an unknown id, still denies.
+            (rev_session, false, Some("reject-1"), not_active),
+            (rev_session, false, Some("missing"), not_active),
+            // Review session: `approved = true` stays refused whatever the option.
+            (
+                rev_session,
+                true,
+                Some("reject-1"),
+                "review_permission_ceiling",
+            ),
+            // Other sessions: the allow buttons work as before.
+            (plain_session, true, Some("allow-1"), not_active),
+            (plain_session, true, Some("always-1"), not_active),
+            (plain_session, true, Some("missing"), not_active),
+            // Other sessions: `approved` and the option must agree.
+            (
+                plain_session,
+                false,
+                Some("allow-1"),
+                "approval_option_mismatch",
+            ),
+            (plain_session, false, Some("reject-1"), not_active),
+            (plain_session, false, Some("missing"), not_active),
+        ] {
+            let err = respond(sid, approved, option).await.unwrap_err();
+            assert!(
+                err.contains(expected),
+                "{sid} approved={approved} option={option:?}: expected {expected}, got: {err}"
+            );
+        }
+        let agents = state.agents.read().await;
+        for sid in [rev_session, plain_session] {
+            assert!(
+                agents[sid].pending_permissions.contains_key("acp-1"),
+                "{sid} prompt must stay pending"
+            );
+        }
+    }
+
+    /// An ACP `interaction_*` question is a permission request: on a review
+    /// session an answer selecting a granting option is refused by the
+    /// ceiling with the prompt kept, while reject answers, unmatched answers
+    /// and genuine questions still go through. Sessions have no live agent,
+    /// so an answer past every check stops at "Agent session is not active".
+    #[tokio::test]
+    async fn submit_agent_answer_enforces_review_permission_ceiling_on_acp_permissions() {
+        let (_dir, state) = review_session_state();
+        let rev_session = "review-s";
+        let plain_session = "plain-s";
+        let acp_question = serde_json::json!({
+            "acpMethod": "session/request_permission",
+            "acpOptions": [
+                { "optionId": "allow-1", "name": "Allow", "kind": "allow_once" },
+                { "optionId": "always-1", "name": "Always", "kind": "allow_always" },
+                { "optionId": "reject-1", "name": "Deny", "kind": "reject_once" },
+            ],
+            "questions": [{ "id": "interaction", "question": "Proceed?" }],
+        });
+        let genuine_question = serde_json::json!({
+            "questions": [{ "question": "Which file?", "options": [{ "label": "a.rs" }] }],
+        });
+        for sid in [rev_session, plain_session] {
+            let mut session = test_session(sid);
+            session.needs_attention = true;
+            for (id, input) in [("acp-q", &acp_question), ("plain-q", &genuine_question)] {
+                session.pending_permissions.insert(
+                    id.to_string(),
+                    PendingPermission {
+                        child_owned: false,
+                        request_id: format!("{id}-req"),
+                        tool_name: "AskUserQuestion".to_string(),
+                        original_input: input.clone(),
+                    },
+                );
+            }
+            state.agents.write().await.insert(sid.to_string(), session);
+        }
+        let not_active = "Agent session is not active";
+        for (sid, id, answer, expected) in [
+            (rev_session, "acp-q", "Allow", "review_permission_ceiling"),
+            (
+                rev_session,
+                "acp-q",
+                "always-1",
+                "review_permission_ceiling",
+            ),
+            (rev_session, "acp-q", "Deny", not_active),
+            (rev_session, "acp-q", "something else", not_active),
+            (rev_session, "plain-q", "a.rs", not_active),
+            (plain_session, "acp-q", "Allow", not_active),
+            (plain_session, "plain-q", "a.rs", not_active),
+        ] {
+            let answers =
+                std::collections::HashMap::from([("Proceed?".to_string(), answer.to_string())]);
+            let err = submit_agent_answer_core(None, &state, sid, id, answers, None, true)
+                .await
+                .unwrap_err();
+            assert!(
+                err.contains(expected),
+                "{sid} {id} answer={answer}: expected {expected}, got: {err}"
+            );
+        }
+        let agents = state.agents.read().await;
+        for sid in [rev_session, plain_session] {
+            assert_eq!(agents[sid].pending_permissions.len(), 2, "{sid}");
+        }
+    }
 
     /// `victim` has a pending MCP plan review (`tu-plan`). `bystander` is
     /// another live session carrying a stale entry under the same id, so
@@ -447,6 +1150,7 @@ mod tests {
         tokio::sync::oneshot::Receiver<serde_json::Value>,
         tempfile::TempDir,
     ) {
+        use crate::ipc::tests::fresh_agent_state;
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::new(
             dir.path().join("claudette.db"),
@@ -486,18 +1190,34 @@ mod tests {
 
         // Another session, or one that doesn't exist, can't resolve it.
         for session in ["bystander", "no-such-session"] {
-            let err = submit_mcp_answer(&state, session, "tu-plan", "ExitPlanMode", approve())
-                .await
-                .unwrap_err();
+            let err = submit_mcp_answer(
+                None,
+                &state,
+                session,
+                "tu-plan",
+                "ExitPlanMode",
+                approve(),
+                false,
+            )
+            .await
+            .unwrap_err();
             assert!(
                 err.contains("tu-plan") || err.contains("not found"),
                 "{err}"
             );
         }
         // The right session but the wrong kind (an answer, not an approval).
-        let err = submit_mcp_answer(&state, "victim", "tu-plan", "AskUserQuestion", approve())
-            .await
-            .unwrap_err();
+        let err = submit_mcp_answer(
+            None,
+            &state,
+            "victim",
+            "tu-plan",
+            "AskUserQuestion",
+            approve(),
+            false,
+        )
+        .await
+        .unwrap_err();
         assert!(err.contains("not AskUserQuestion"), "{err}");
 
         // Nothing was consumed by the refused attempts.
@@ -509,10 +1229,41 @@ mod tests {
                 .contains_key("tu-plan")
         );
 
-        submit_mcp_answer(&state, "victim", "tu-plan", "ExitPlanMode", approve())
-            .await
-            .unwrap();
+        submit_mcp_answer(
+            None,
+            &state,
+            "victim",
+            "tu-plan",
+            "ExitPlanMode",
+            approve(),
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(rx.await.unwrap(), approve());
         assert!(!state.is_mcp_pending("tu-plan").await);
+    }
+
+    /// Cleanup cancels only the drained session's own MCP reply channels:
+    /// a stale entry under the same id in another session leaves the real
+    /// owner's prompt waiting.
+    #[tokio::test]
+    async fn draining_one_session_does_not_cancel_another_sessions_mcp_prompt() {
+        let (state, mut rx, _dir) = state_with_pending_plan().await;
+        let drained = {
+            let mut agents = state.agents.write().await;
+            drain_pending_permissions(agents.get_mut("bystander").unwrap()).unwrap()
+        };
+        deny_drained_permissions(&state, "bystander", drained, "Session reset.").await;
+        assert!(state.is_mcp_pending("tu-plan").await);
+        assert!(rx.try_recv().is_err());
+
+        let drained = {
+            let mut agents = state.agents.write().await;
+            drain_pending_permissions(agents.get_mut("victim").unwrap()).unwrap()
+        };
+        deny_drained_permissions(&state, "victim", drained, "Session reset.").await;
+        assert!(!state.is_mcp_pending("tu-plan").await);
+        assert!(rx.await.is_err());
     }
 }

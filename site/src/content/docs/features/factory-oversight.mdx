@@ -1,0 +1,190 @@
+---
+title: Watching a factory
+description: The factory's Overview, board cards, Tracks, all-factories table, the glyphs they use, health, and stalled work.
+---
+
+A factory can run for hours without you. These pages of the app answer three questions at a glance: is it moving, what is waiting on you, and what is it costing. They read the same facts as `claudette factory show` and `claudette factory overview`. The rest of the factory is described in [Factories](/claudette/features/factories/).
+
+## The tabs
+
+Selecting a factory's lead workspace opens its view. The header has five tabs, in this order: **Overview** (the default), **Board**, **Tracks**, **Dashboard** (see [Dashboard](/claudette/features/factories/#dashboard)) and **Lead chat**, which is the ordinary chat with the lead. Use the Left and Right arrow keys to move between tabs. Switching tabs keeps the chat running, and a tab you have opened keeps its place (zoom, scroll, open panels) while you look at another; the choice is not remembered after a restart.
+
+When something waits on you, the Board carries a link, "N things need you. See them in Overview".
+
+## Overview
+
+The Overview is the page to open first. It reads one summary of the factory from the app, which refreshes whenever the factory changes and every 30 seconds while the tab is open.
+
+**Header line.** Workers busy out of the limit (the lead is not counted), the lead's state, tasks done out of total, and spend against the budget. The lead's state is one of working, waiting for a run to settle, stopped by you with its wakes held, budget reached with wakes held, silent for some time, not running, and for a factory that is not active, not started, paused or ended.
+
+**Health sentence.** One sentence on how the factory is doing (see [Health](#health)), for example "Moving, but you are the bottleneck.", "Something looks stuck." or "On track.", with an estimate of when the backlog clears at the current pace when there is enough history.
+
+**Tiles.**
+
+- **Workers**: busy out of the limit. When every slot has been busy, **Full since** says when, and how many tasks are queued for a slot; otherwise how many slots are free.
+- **Done**: tasks done out of total, with a bar of tasks finished per day over the last week, how many finished today, and the median time to ready.
+- **Spend**: the total, a by-the-hour chart, and the budget. When the pace would pass the budget, it says "On pace for about $X, over the $Y budget".
+- **Waiting on you**: how many things wait on you, the oldest, and how many tasks they hold up.
+
+**Needs you.** Each thing waiting on you is a row, sorted by what it unblocks. A task's approval has **Approve** (or **Approve and merge**, with a note that the merge runs right after), **Request changes** with a box for what should change, and **Open PR**. A worker's question has **Open session**. Other owner actions have **Mark done** and **Add a note**. A review that ran shows how many agents reviewed it and how many blocking findings they left. An owner action of an [asking review loop](/claudette/features/factory-review-loops/#when-the-loop-asks-you) is answered, not marked done. Tasks that wait outside the factory (for a person or a change elsewhere) are summed up in one line.
+
+**Lead.** What the lead is doing, its recent decisions (`D-12`), and a box to message it. If the lead has no session, or is stopped, the box says so; sending a message wakes a stopped lead.
+
+**Working now.** One row per busy slot with the task, who is on it, its acceptance criteria met out of total, and cost so far. A slot shows "Review · round 2" during a review round, and "Paused · asked: …" or "Paused · waiting on you" when a worker waits on you. Free slots say **Free**, and a queued task says it is queued for the next free slot.
+
+**Stall lines.** A task that is stuck, or waiting, has a line under it (see [Stall lines](#stall-lines)).
+
+**Up next.** The backlog in the order the lead will start it, each with why it has not started: a free slot, a dependency, a file another task holds, you, or a block from outside.
+
+**Finished.** Tasks that merged or wait for you, with their cycle time, fix rounds and cost.
+
+## Task detail
+
+Click a card on the **Board** (or a title in **Done**), or a task title on the **Overview**, to open the task's drawer on the Board. It reads the stored records, so a done task whose workspace is archived still opens, and it refreshes while open. Escape closes it. Under the title it shows the stage (with "round 2" in review), the risk, the pull request, cost and elapsed time, and the buttons **Open PR**, **Open session** (**Open review session** when a review is running), **Edit task** (backlog only) and **Stop**, which asks first. Sections follow, most urgent first.
+
+- **Right now.** What the task is doing: each active run with its agent and age, and during a review round the reviewers, each as "reading", "approve, 0 blocking · done" or "no report". A stalled task has its stall line here with the same actions as on the Overview, such as **Nudge**, **Open session** and **Stop** (see [Stall lines](#stall-lines)). With nothing running it says what the task waits for, for example "Waiting for a free worker slot or a file another task holds." or "Waiting for your approval."
+- **Acceptance criteria.** The task's criteria as a checklist, with the count in the heading ("Acceptance criteria · 2 of 5 met"). Criteria not met yet are muted.
+- **Story.** One timeline of stage moves, runs, review rounds, decisions and what you were asked and answered, ending with a line starting "Next:" that says what happens next. When it is long, only the newest entries are shown and a line says so.
+- **Cost by run.** A bar and the cost for each run, with a review round as one line. The section is left out when nothing was priced.
+- **Review rounds.** One row per round, one column per reviewer, then **Merged**, which says how many blocking findings the merge kept and what became of them (open, fixed, declined, deferred or carried over). Click a round for its findings: id, priority, location, outcome, who raised it and who filed it lower or dropped it, the lead's take, and the cost of the round. It appears once the task has round records. Below it is "Round 2 of 3" while a loop applies, and a note, "Overridden for this task", when the task has its own loop.
+- **Spec** and **All runs and decisions** are collapsed. **Spec** holds the spec, **Out of scope**, **Depends on** and **Hot files**. **All runs and decisions** holds the **Run history** with the run reports and the **Decisions** that touch the task.
+
+### When the loop asks you
+
+When a [review loop](/claudette/features/factory-review-loops/#when-the-loop-asks-you) stops and asks you, its card sits at the top of **Right now** and, as a need, under **Needs you** on the Overview. It is the same card in both places. It gives the reason, the open findings, the size of the original change against the fixes so far, how many findings are on code a fix wrote, the cost of the rounds and the lead's take. It offers only the answers that apply, as buttons: **Run round 3**, **Accept with the finding open** and **Stop and take it over**. A task's loop question has no **Mark done**: it is answered with these. Each extra round is its own click, and a refusal appears on the card.
+
+### Changing the loop for one task
+
+**Change the loop for this task** (in **Review rounds**) opens the loop editor in a dialog. **Save** keeps that loop for this task only, and the recipe's loop stays as it is for every other task. **Use the recipe's loop** clears it. This does not answer a pending question: use the card's buttons for that. The card's own **Change the loop** opens the same dialog.
+
+## Board cards
+
+The **Board** tab has the same five stage columns (Backlog, In flight, In review, **Awaiting you**, Done). Each card carries:
+
+- **One glyph** at the start: the task's state (see [Glyphs](#glyphs)).
+- **One line** saying what is going on, such as "Impl · Claude Code · 12m", "Review round 2", "Review queued · waiting for a slot", "Ready · next", "Waits on t-4", "Waits for src/db.rs, held by t-7", "Waits for a free worker slot", "Reviewers approved · waiting for your approval", "Fixing your requested changes", or "Blocked: reason". A worker's question shows as "Worker asks: …".
+- **A stall line and its action**, when the task is stalled (see below).
+- **Cost** so far, and the number of fix rounds, the review verdict, the pull request and how long ago the task changed.
+
+Click a card to open its details. **Awaiting you** holds the tasks that need your approval, each with the approval buttons. **Done** is collapsed to a list of titles, each with the done glyph; **Show all** expands it to full cards and **Show fewer** collapses it again.
+
+## Stall lines
+
+Every stall is a plain line on its task, naming the cause and how long. The Overview and the board show it differently.
+
+**On the Overview**, the line sits under the task with every action the cause suggests, in the order the app gives them. An action with a command behind it is a button, and one without is text, "Suggested: restart the task".
+
+| Cause | Line | Actions |
+|---|---|---|
+| Run silent | "Looks stalled: no output for 12m" (with the timeout, when the role has one) | **Nudge** (once per silence; "This silence was already nudged" after), **Open session**, **Stop** (asks first) |
+| No run | "Not running for 12m: the last run failed" (or finished, timed out, was stopped, ended without a report, or its workspace is gone) | **Resume** when there is a run to continue; "Suggested: reassign the task" and "Suggested: restart the task" as text |
+| Waiting on a lease | "Waiting for src/db.rs, held by …" | **Open session**; "Suggested: wait for the file to free up" as text |
+| Waiting on you | "Waiting for your approval" or "Waiting on you" | **Open session** for a worker's question; "Suggested: approve it" or "answer the open action" as text, and the approval buttons in **Needs you** |
+
+**On a board card**, the line has one link-button after it: the first suggested action that has a command (nudge, stop, resume, open session, or **Answer** for a worker's question, which opens its session, or the task when it has none). Reassign, restart, wait and approve have no button on a card. A refusal, such as a nudge for a run that cannot be steered, is shown under the line. A card shows the word **Stalled** only for data from an older app that has no stall record; otherwise the glyph and the line say it: a task with no run gets the Stopped glyph, and a silent run keeps the Running glyph.
+
+Do the actions that have no button with the commands in [Starting a task over](/claudette/features/factories/#starting-a-task-over) or from the lead. Nothing in the app says a factory was paused by you: a paused factory reads "Paused", with how long.
+
+## Tracks
+
+The **Tracks** tab shows the same tasks on a shared time axis, so you can see how work moved, not only where it is now.
+
+- **One row per task**, one bar per run from its start to its end. A run still going reaches the "now" line, with a dotted right edge; a queued run is drawn faded from when it was queued. Gaps between bars are time nobody was working on the task.
+- **Bars are labelled and coloured by role**: Impl (implement), Rev (review, dashed outline), Merge (merge review, dashed outline) and Fix (fix round, numbered), with the agent's backend and model. The legend names each one. Reviewers working at the same time get their own lane in the row.
+- **Markers:** a thin line where the task changed stage, ✓ or ✗ where a review finished with a verdict, a red band with "!" while a run needed attention, and an amber band marked "you" while an owner action on that task is waiting on you.
+- **Hover or focus a bar** for its role, agent, model, how long it ran, what it cost (a dash when nothing was priced, "est." when estimated) and how it ended. **Click a bar** to open that run's session. A run whose workspace has since been deleted can still be hovered but not opened.
+- **Zoom:** 1 h, 6 h (the default), 24 h, or All since the factory's first run.
+- Tasks that have run come first, in the order they started; tasks that never ran follow in backlog order. The first 50 rows are shown; **Show more** adds 50 at a time.
+
+
+**By worker or by task.** A switch at the top picks the layout, **By worker** (the default) or **By task**.
+
+- **By worker** draws a row per worker slot, then the lead, then you. Each bar is a run, outlined by state: amber when the run looks stalled, pink while it waits on you. The row **You** shows how long things waited on you. Dashed sketches after the "now" line show the task each slot starts next. A strip above shows how many slots were busy over time, and a line counts the tasks with no runs in the window. If the live lane data cannot be loaded, the stall outlines and the sketches are left out, and the tab says so.
+- **By task** is the layout described above: a row per task.
+
+## All factories
+
+Every factory in one table, as the **Factories** tile on the app's Dashboard (shown while any factory is active or paused) and as a page of its own for one project. Click a project's group header in the sidebar to open that project's page. The header click no longer selects the lead workspace: its chevron and pills still work as before, and the lead is reached from a row of the page, from the attention pill, and from the sidebar's other routes to a workspace.
+
+Each row has the factory's status glyph, name, health sentence, workers busy out of the limit with what they are working on, how many things need you, tasks done, spend against the budget, and tasks done per day. Click the **Factory**, **Health**, **Needs you** or **Spend** heading to sort (the others do not sort), or use the **Needs you** filter to show only the factories with something waiting. The default order puts the factory with the most things waiting on you first, then the most urgent health. Below the table, one line says how many things wait on you across all factories and which factories hold them, with **Review them** opening the factory with the most things waiting (the oldest wait breaks a tie). **New factory** starts the setup sheet.
+
+Opening a row opens that factory's Overview.
+
+## Glyphs
+
+One small glyph says what a task, run, worker or factory is doing. They are the same glyphs the sidebar uses, read like this:
+
+| Glyph | In a factory |
+|---|---|
+| Running | A run is running or queued. A silent run still shows as running: its stall line says it is silent. |
+| Needs you | A run is waiting on a question or approval, or the task's approval is pending. |
+| Done | A completed run, a task in Done, or a completed factory. |
+| Stopped | A failed, stopped or timed-out run, or a blocked task. |
+| Idle | A task with nothing running, such as one in the backlog, or a factory with no run. |
+| Sleeping | A paused factory, or a lead whose wakes are held (stopped by you, or at the budget). |
+
+## Health
+
+Health is one reading of the factory, as a kind and a sentence. A factory that has ended, or a draft that never started, is read first, because neither is expected to move. Then, when several apply, the first of these wins:
+
+| Kind | Sentence |
+|---|---|
+| Done (ended) | "All tasks done", for a completed or archived factory. |
+| Not started | "Not started yet", for a draft. |
+| Waiting on you | "Waiting on you: 3 things", with the oldest and how many tasks they hold up. |
+| Budget | "Budget reached: $60.00 of $60.00", and that the lead's wakes are held when they are. |
+| Stalled | "Stalled: no worker progress for 14 min", or the lead has been silent. |
+| Capacity | "All workers busy", with how many tasks are queued. Only for an active factory. |
+| Paused | "Paused", with how long. |
+| Done | "All tasks done", when every task is done. |
+| On track | "On track", with when the backlog clears at the current pace. |
+
+The same reading is the `Health:` line of `claudette factory show`, and one line per factory in `claudette factory overview --text`.
+
+## Stalled work
+
+Claudette tells you when work has stopped moving, why, since when, and what you can do about it. A task has at most one stall, with one of four causes. When several apply, the first in this list wins:
+
+| Cause | When it applies | Suggested action |
+|---|---|---|
+| **Waiting on the owner** | An open owner action is linked to the task (its approval request or any other), or one of its runs is waiting on a question, plan or approval. | **Approve** when the action is the task's approval request, otherwise **answer the owner action**. |
+| **Run silent** | A run that is running has produced no output for at least the silence threshold. | **Nudge** the run, if its session can be steered (see below). Otherwise open its session, or stop the run. The lead's own run is never stopped. |
+| **No run** | The task is in flight or in review and no run is working on it, unless its review round is being merged. It counts from the end of the last run or the task's last stage move. | **Resume** (only when there is an implement or fix run to continue), **reassign** the task, or **restart** it. When the workspace is gone only restart is offered. When the last run failed, timed out or ended without a report, restart is offered next to the other two. |
+| **Waiting on a lease** | A task in the backlog, ready to start (no unfinished dependencies, not blocked), needs a lease on a hot file or another resource that a run of another task holds. | **Wait** for the lease to be released, or open the session of the run that holds it. |
+
+A paused, completed or archived factory reports only waiting on the owner, because nothing else is expected to move. The lead can stall too: its run is silent only while a turn is in progress, because between wakes it is idle by design.
+
+**Silence.** A run counts as silent when the factory is active, the run is running, and its session has produced no output for at least the threshold. A turn starting counts as output. A run that is queued, or waiting on you, is not silent. A run whose agent has started a background task of its own, and is waiting for it to finish, is not silent either: it is waiting on its own work, and it stays that way until the background task and the turn that reports it are done.
+
+The threshold is 600 seconds (10 minutes) by default. Set it in **Settings → Factories**, under **Silence threshold (seconds)**: a whole number from 30 to 86400 (one day). A value outside that range is refused and the saved one is kept. The app setting behind it is `factory_silence_threshold_seconds`.
+
+**Escalation time.** When the lead leaves a worker's or reviewer's question, plan or approval request unanswered, the prompt moves to **Needs you** after 300 seconds (5 minutes) by default. The app setting is `factory_prompt_escalation_seconds`. It has no control in Settings. `0` turns escalation off, a value from 1 to 29 is raised to 30, and a value that is not a whole number or is negative uses the default. When it fires, you get one notification even with per-subagent notifications off, and `claudette factory events` records it. It fires once per request, including across restarts. See [Prompts the lead leaves unanswered](/claudette/features/factories/#prompts-the-lead-leaves-unanswered).
+
+**Where it shows.**
+
+- **Overview and board.** A stall line on the task, with its actions (see [Stall lines](#stall-lines)). A board card has the line and one action button (see [Stall lines](#stall-lines)). The `[stalled]` mark of `claudette factory show` is only for the no-run and silent causes: a task that waits on you or on a lease shows the line without it, because it is waiting, not stuck.
+- **`claudette factory show`** (see [From the command line](/claudette/features/factories/#from-the-command-line)): a task with the no-run or silent cause is marked `[stalled]`. Every stall, of any cause, has a line under its task giving the cause, how long, and the suggested action. A silent run is marked `[silent 14m]` in the list of active runs, and a silent lead has a `Lead:` line. A `Health:` line sums the factory up (see [Health](#health)).
+- **`--json`** carries the same facts: each stall with its cause, since when, detail and actions, and the threshold used.
+
+**The lead is told once.** The first time a run other than the lead's own is seen silent in a stretch of silence, the lead gets a wake line such as `has had no output for 12 min; deadline in 8 min` (the deadline part only when the role has one), once for that stretch (see [Waking the lead](/claudette/features/factories/#waking-the-lead)). A silent lead is shown to you, not woken.
+
+**Nudging a silent run.** `claudette factory run nudge <run>` steers a short check-in into the run's running turn. It asks an implement, fix, review or merge run to say what it is doing and to submit its report with `report_submit` if it is done or stuck, and asks the lead where things stand. The command is not owner-only, so the lead can use it too. A run is nudged at most once per stretch of silence; asking again returns `sent: false` and sends nothing.
+
+A nudge is refused, and does not use up the one nudge, when:
+
+- the run cannot be steered (`run_not_steerable`): only a turn in progress in a persistent Claude Code or Codex session can take a steered message. Antigravity and other ACP sessions cannot be nudged, and neither can a run with no session yet or no turn running.
+- the run is not silent (`run_not_silent`): it produced output within the threshold, it is waiting on its own background task, or its factory is not active. The message gives how long it has been silent and the threshold.
+- the run is not running at all.
+
+If the check-in is claimed but cannot be delivered, the error says so, and the run's session can still be opened.
+
+
+## From the command line
+
+```sh
+claudette factory overview --text      # One sentence per factory, then the total waiting on you
+claudette factory overview --since 2026-12-01T00:00:00Z   # Spend since a time; the default is today
+claudette factory show Login           # Includes the Health: line and the stall lines
+```
+
+`overview` prints JSON unless `--text` is given, and `--json` wins when both are. The text form is, for each active or paused factory, `Login (active): waiting on you: 2 things, the oldest for 14m, holding up 1 task · 2 need you`, and then `2 things waiting on you across every factory`.

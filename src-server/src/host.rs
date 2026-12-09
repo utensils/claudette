@@ -33,6 +33,25 @@ pub trait RpcHost: Send + Sync + 'static {
     /// JSON-RPC error response.
     async fn dispatch(&self, call: AuthorizedCall) -> Result<serde_json::Value, String>;
 
+    /// As [`Self::dispatch`], with an error that can carry structured
+    /// `data` (the desktop's factory methods return `{code, message}`
+    /// there). The transports call this one for a caller's request; like
+    /// [`Self::dispatch`] it only takes a call that passed the role and
+    /// scope checks. The default wraps [`Self::dispatch`]'s message with no
+    /// `data`.
+    async fn dispatch_rpc(
+        &self,
+        call: AuthorizedCall,
+    ) -> Result<serde_json::Value, claudette::rpc::RpcError> {
+        self.dispatch(call)
+            .await
+            .map_err(|message| claudette::rpc::RpcError {
+                code: -1,
+                message,
+                data: None,
+            })
+    }
+
     /// Subscribe to `{"event", "payload"}` envelopes to push to a client.
     fn subscribe(&self) -> broadcast::Receiver<serde_json::Value>;
 

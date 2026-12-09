@@ -22,6 +22,8 @@ interface ModalProps {
    * short confirmation dialogs but loses the title once the user scrolls.
    */
   bodyScroll?: boolean;
+  /** Extra class on the card, for a modal that needs its own size. */
+  cardClassName?: string;
 }
 
 let nextModalId = 1;
@@ -37,6 +39,7 @@ export function Modal({
   children,
   wide,
   bodyScroll,
+  cardClassName,
 }: ModalProps) {
   const titleId = useId();
   const modalId = useRef<number | null>(null);
@@ -45,6 +48,7 @@ export function Modal({
     styles.card,
     wide && styles.cardWide,
     bodyScroll && styles.cardScrollable,
+    cardClassName,
   ]
     .filter(Boolean)
     .join(" ");

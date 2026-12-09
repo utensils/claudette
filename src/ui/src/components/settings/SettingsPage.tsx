@@ -58,6 +58,9 @@ const StorageSettings = lazy(() =>
 const GitSettings = lazy(() =>
   import("./sections/GitSettings").then((m) => ({ default: m.GitSettings })),
 );
+const FactoriesSettings = lazy(() =>
+  import("./sections/FactoriesSettings").then((m) => ({ default: m.FactoriesSettings })),
+);
 const RepoSettings = lazy(() =>
   import("./sections/RepoSettings").then((m) => ({ default: m.RepoSettings })),
 );
@@ -127,6 +130,7 @@ function SectionContent({
   if (section === "diagnostics") return <DiagnosticsSettings />;
   if (section === "storage") return <StorageSettings />;
   if (section === "git") return <GitSettings />;
+  if (section === "factories") return <FactoriesSettings />;
   if (section === "keyboard") return <KeyboardSettings />;
   if (section === "cli") return <CliSettings />;
   if (section === "relay") return <RelaySettings />;

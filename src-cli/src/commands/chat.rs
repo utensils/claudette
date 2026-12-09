@@ -13,6 +13,12 @@ use clap::Subcommand;
 
 use crate::{discovery, ipc, output};
 
+/// The D34 caller hint, when this CLI runs in an agent's shell.
+pub(crate) fn agent_hint(params: serde_json::Value) -> serde_json::Value {
+    let caller = super::factory::caller_from_env();
+    super::factory::with_agent_hint(params, caller.as_deref())
+}
+
 #[derive(Subcommand)]
 pub enum Action {
     /// List chat sessions for a workspace.
@@ -129,6 +135,12 @@ pub enum Action {
         /// Override the model for this turn (e.g. `opus`, `sonnet`).
         #[arg(long)]
         model: Option<String>,
+        /// Agent backend id for this turn (e.g. `anthropic`, `codex`,
+        /// `ollama`; Settings > Models lists them). Without `--model`, the
+        /// backend's default model is used. Omit to use the app's default
+        /// backend.
+        #[arg(long)]
+        backend: Option<String>,
         /// Run the agent in plan mode (read-only, must approve plan
         /// before any tool use). Pair: `--no-plan` forces off, useful
         /// when the workspace's GUI default is on.
@@ -169,8 +181,8 @@ pub enum Action {
             hide = true
         )]
         no_disable_1m_context: bool,
-        /// Override the permission level (`default`, `acceptEdits`,
-        /// `bypassPermissions`).
+        /// Override the permission level (`readonly`, `standard`, `full`,
+        /// `review`).
         #[arg(long)]
         permission: Option<String>,
     },
@@ -265,7 +277,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(
                 &info,
                 "stop_agent",
-                serde_json::json!({ "session_id": session }),
+                agent_hint(serde_json::json!({ "session_id": session })),
             )
             .await?;
             output::print_json(&value)?;
@@ -283,7 +295,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(
                 &info,
                 "clear_attention",
-                serde_json::json!({ "session_id": session }),
+                agent_hint(serde_json::json!({ "session_id": session })),
             )
             .await?;
             output::print_json(&value)?;
@@ -296,7 +308,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(
                 &info,
                 "submit_agent_answer",
-                build_answer_params(&session, &tool_use_id, &answers_json)?,
+                agent_hint(build_answer_params(&session, &tool_use_id, &answers_json)?),
             )
             .await?;
             output::print_json(&value)?;
@@ -308,11 +320,11 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(
                 &info,
                 "submit_plan_approval",
-                serde_json::json!({
+                agent_hint(serde_json::json!({
                     "session_id": session,
                     "tool_use_id": tool_use_id,
                     "approved": true,
-                }),
+                })),
             )
             .await?;
             output::print_json(&value)?;
@@ -325,12 +337,12 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(
                 &info,
                 "submit_plan_approval",
-                serde_json::json!({
+                agent_hint(serde_json::json!({
                     "session_id": session,
                     "tool_use_id": tool_use_id,
                     "approved": false,
                     "reason": reason,
-                }),
+                })),
             )
             .await?;
             output::print_json(&value)?;
@@ -352,6 +364,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             session,
             prompt,
             model,
+            backend,
             plan,
             no_plan,
             thinking,
@@ -370,6 +383,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                 session: &session,
                 content,
                 model,
+                backend,
                 plan,
                 no_plan,
                 thinking,
@@ -383,7 +397,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                 no_disable_1m_context,
                 permission,
             });
-            let value = ipc::call(&info, "send_chat_message", params).await?;
+            let value = ipc::call(&info, "send_chat_message", agent_hint(params)).await?;
             if json {
                 output::print_json(&value)?;
             } else {
@@ -398,6 +412,7 @@ struct SendParamInput<'a> {
     session: &'a str,
     content: String,
     model: Option<String>,
+    backend: Option<String>,
     plan: bool,
     no_plan: bool,
     thinking: bool,
@@ -452,6 +467,9 @@ fn build_send_params(input: SendParamInput<'_>) -> serde_json::Value {
     });
     if let Some(m) = input.model {
         params["model"] = serde_json::json!(m);
+    }
+    if let Some(b) = input.backend {
+        params["backend_id"] = serde_json::json!(b);
     }
     // Tri-state booleans. `--plan` → Some(true), `--no-plan` →
     // Some(false), neither → None (omitted from the params object).
@@ -567,6 +585,7 @@ mod tests {
             session: "s1",
             content: "hello".into(),
             model: Some("sonnet".into()),
+            backend: Some("codex".into()),
             plan: true,
             no_plan: false,
             thinking: false,
@@ -583,6 +602,7 @@ mod tests {
         assert_eq!(params["session_id"], "s1");
         assert_eq!(params["content"], "hello");
         assert_eq!(params["model"], "sonnet");
+        assert_eq!(params["backend_id"], "codex");
         assert_eq!(params["plan_mode"], true);
         assert_eq!(params["thinking_enabled"], false);
         assert!(params.get("fast_mode").is_none());

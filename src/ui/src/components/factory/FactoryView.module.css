@@ -1,0 +1,599 @@
+/* CSS rule for the oversight wave: a new component gets its own CSS module.
+   Change rules in this file only for the component that owns them. */
+
+/* ── Frame: chat slot, header, breadcrumb ───────────────────────── */
+
+/* The chat slot never changes the layout of an ordinary workspace: the
+   wrapper is layout-transparent. When the board is showing, the chat stays
+   laid out (display: none would collapse it to 0x0 and lose its scroll
+   position) and is only made invisible and inert, like the hidden panels in
+   AppLayout. */
+.body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* An ordinary workspace: no box, so the chat lays out as a direct child of
+   the pane, as it did before factories. Keep it `display: contents` only. */
+.bodyPlain {
+  display: contents;
+}
+
+.chatSlot {
+  display: contents;
+}
+
+.chatSlotHidden {
+  display: contents;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* The board sits over the chat area; hidden the same way on the chat tab so
+   an open drawer or a half-typed task survives a tab switch. */
+.boardLayer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--app-bg);
+  z-index: 1;
+}
+
+.boardLayerHidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.header {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) 0;
+  border-bottom: 1px solid var(--divider);
+  background: var(--chat-header-bg);
+}
+
+.headerTop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.factoryName {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40ch;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.statusPill_active {
+  border-color: var(--accent-success-border);
+  background: var(--accent-success-bg);
+  color: var(--accent-success-fg);
+}
+
+.statusPill_paused {
+  border-color: var(--accent-warning-border);
+  background: var(--accent-warning-bg);
+  color: var(--accent-warning-fg);
+}
+
+.statusPill_completed {
+  border-color: var(--accent-info-border);
+  background: var(--accent-info-bg);
+  color: var(--accent-info-fg);
+}
+
+.branchPill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  max-width: 28ch;
+}
+
+.branchName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prPill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  background: var(--selected-bg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.prPill:hover {
+  background: var(--hover-bg);
+}
+
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.stat strong {
+  font-family: var(--font-mono);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+}
+
+.headerActions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.blockedNote {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--accent-warning-fg);
+}
+
+.budgetCommand {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  user-select: all;
+}
+
+.inlineError {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--status-stopped);
+}
+
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.tab {
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-base);
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text-primary);
+}
+
+.tab[aria-selected="true"] {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent-primary);
+}
+
+.breadcrumb {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-5);
+  border-bottom: 1px solid var(--divider);
+  background: var(--chat-header-bg);
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.breadcrumbLink {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent-primary);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.breadcrumbLink:hover {
+  text-decoration: underline;
+}
+
+.breadcrumbTask {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+/* ── Buttons ─────────────────────────────────────────────────────── */
+
+.btn {
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  background: var(--selected-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--hover-bg);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.btnPrimary {
+  background: var(--accent-bg);
+}
+
+.linkBtn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.linkBtn:hover {
+  text-decoration: underline;
+}
+
+.header :focus-visible,
+.boardPane :focus-visible,
+.breadcrumb :focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+/* ── Board ───────────────────────────────────────────────────────── */
+
+.boardPane {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.boardScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-4) var(--space-5) var(--space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.notice {
+  padding: var(--space-3) var(--space-4);
+  border: 1px dashed var(--divider);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.errorBox {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--accent-error-border);
+  border-radius: var(--radius-md);
+  background: var(--accent-error-bg);
+  color: var(--accent-error-fg);
+  font-size: var(--fs-sm);
+}
+
+.markers,
+.chips,
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.marker {
+  display: inline-flex;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.marker_blocked,
+.marker_stalled {
+  border-color: var(--accent-warning-border);
+  background: var(--accent-warning-bg);
+  color: var(--accent-warning-fg);
+}
+
+.marker_risky {
+  border-color: var(--accent-error-border);
+  background: var(--accent-error-bg);
+  color: var(--accent-error-fg);
+}
+
+.marker_changes {
+  border-color: var(--accent-warning-border);
+  background: var(--accent-warning-bg);
+  color: var(--accent-warning-fg);
+}
+
+.meta {
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.iconBtn:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.iconBtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* ── Forms ───────────────────────────────────────────────────────── */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  background: var(--app-bg);
+}
+
+.fieldLabel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.input {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  /* Not the shorthand: it would wipe the global select chevron (theme.css). */
+  background-color: var(--chat-input-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  resize: vertical;
+}
+
+select.input {
+  padding-right: 26px;
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 0;
+}
+
+.formActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* ── Drawer ──────────────────────────────────────────────────────── */
+
+.drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--divider);
+  background: var(--app-bg);
+  box-shadow: var(--shadow-lg);
+  z-index: 2;
+}
+
+.drawerHead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--divider);
+}
+
+.drawerTitle {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.drawerBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-5) var(--space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.section h4 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.section p,
+.section ul,
+.section ol {
+  margin: 0;
+  font-size: var(--fs-base);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.section ul,
+.section ol {
+  padding-left: var(--space-6);
+}
+
+.prose {
+  white-space: pre-wrap;
+}
+
+.muted {
+  color: var(--text-dim);
+}
+
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.historyItem {
+  padding: var(--space-3);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--fs-sm);
+}
+
+.historyHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  color: var(--text-primary);
+}
+
+.historyOutcome {
+  color: var(--text-muted);
+}
+
+.historySummary {
+  margin: 0;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── Approval on the card and in the drawer (D32) ───────────────── */
+
+.approval {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.approvalActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.approvalForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.marker_awaiting {
+  color: var(--accent-warning-fg);
+  background: var(--accent-warning-bg);
+  border-color: var(--accent-warning-border);
+  font-weight: var(--fw-semibold);
+}
+
+.approvalNote {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  /* Up to 2,000 characters: the card shows the first lines. */
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+

@@ -1,7 +1,11 @@
 use std::collections::HashMap;
 
 use claudette::metrics::{self, MetricsRange, WorkspaceUsageTotals};
-use claudette::model::{AnalyticsMetrics, DashboardMetrics, WorkspaceMetrics};
+use claudette::model::usage_breakdown::{UsageBreakdown, UsageRange};
+use claudette::model::{
+    AnalyticsMetrics, DashboardMetrics, MetricDetail, MetricKind, MetricSplit, WorkspaceMetrics,
+};
+use claudette::usage::turn_usage_metrics;
 use tauri::State;
 
 use crate::state::AppState;
@@ -38,4 +42,23 @@ pub async fn get_workspace_usage_totals(
 ) -> Result<HashMap<String, WorkspaceUsageTotals>, String> {
     metrics::workspace_usage_totals(&state.db_path, &workspace_ids, range)
         .map_err(|e| e.to_string())
+}
+
+/// Drill-down for one dashboard metric. `range: None` is all time.
+#[tauri::command]
+pub async fn get_metric_detail(
+    metric: MetricKind,
+    range: Option<MetricsRange>,
+    split_by: Option<MetricSplit>,
+    state: State<'_, AppState>,
+) -> Result<MetricDetail, String> {
+    metrics::metric_detail(&state.db_path, metric, range, split_by).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_usage_breakdown(
+    range: UsageRange,
+    state: State<'_, AppState>,
+) -> Result<UsageBreakdown, String> {
+    turn_usage_metrics::usage_breakdown(&state.db_path, range).map_err(|e| e.to_string())
 }

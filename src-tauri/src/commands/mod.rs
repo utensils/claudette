@@ -20,6 +20,7 @@ pub mod diagnostics;
 pub mod dialog;
 pub mod diff;
 pub mod env;
+pub mod factory;
 pub mod files;
 pub mod grammars;
 pub mod mcp;

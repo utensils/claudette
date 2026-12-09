@@ -6,6 +6,7 @@ import {
 import { selectTerminalViewActive } from "../../stores/slices/terminalSlice";
 import { Sidebar } from "../sidebar/Sidebar";
 import { ChatPanel } from "../chat/ChatPanel";
+import { FactoryWorkspaceFrame } from "../factory/FactoryWorkspaceFrame";
 import { DiffViewer } from "../diff/DiffViewer";
 import { FileViewer } from "../file-viewer/FileViewer";
 import { TerminalView } from "../terminal/TerminalView";
@@ -14,6 +15,7 @@ import { TitleBarSidebarToggle } from "../shared/PanelToggles";
 import { FuzzyFinder } from "../fuzzy-finder/FuzzyFinder";
 import { CommandPalette } from "../command-palette/CommandPalette";
 import { Dashboard } from "./Dashboard";
+import { PortfolioPage } from "../factory/portfolio/PortfolioPage";
 import { ModalRouter } from "../modals/ModalRouter";
 import { SettingsPage } from "../settings/SettingsPage";
 import { SchedulerPage } from "../scheduler/SchedulerPage";
@@ -21,6 +23,7 @@ import { ResizeHandle } from "./ResizeHandle";
 import { ToastContainer } from "./Toast";
 import { AppTooltip } from "../shared/AppTooltip";
 import { useSubagentRunSync } from "../../hooks/useSubagentRunSync";
+import { useFactorySync } from "../../hooks/useFactorySync";
 import { useAgentStream } from "../../hooks/useAgentStream";
 import { useWorkflowActivityStatus } from "../../hooks/useWorkflowActivityStatus";
 import { useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
@@ -47,11 +50,13 @@ export function AppLayout() {
   );
   const settingsOpen = useAppStore((s) => s.settingsOpen);
   const schedulerOpen = useAppStore((s) => s.schedulerOpen);
+  const factoryPortfolioRepoId = useAppStore((s) => s.factoryPortfolioRepoId);
   const fuzzyFinderOpen = useAppStore((s) => s.fuzzyFinderOpen);
   const commandPaletteOpen = useAppStore((s) => s.commandPaletteOpen);
 
   useAgentStream();
   useSubagentRunSync();
+  useFactorySync();
   useWorkflowActivityStatus();
   useKeyboardShortcuts();
   useBranchRefresh();
@@ -172,9 +177,13 @@ export function AppLayout() {
                     }`}
                     aria-hidden={showFileViewer || showDiff || showTerminal}
                   >
-                    <ChatPanel />
+                    <FactoryWorkspaceFrame>
+                      <ChatPanel />
+                    </FactoryWorkspaceFrame>
                   </div>
                 </>
+              ) : factoryPortfolioRepoId ? (
+                <PortfolioPage repositoryId={factoryPortfolioRepoId} />
               ) : (
                 <Dashboard />
               )}

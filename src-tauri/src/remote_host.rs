@@ -23,6 +23,7 @@ use tokio::sync::broadcast;
 
 use claudette::db::Database;
 use claudette::remote_access::AuthorizedCall;
+use claudette::rpc::RpcError;
 use claudette_server::RpcHost;
 
 use crate::state::AppState;
@@ -55,6 +56,8 @@ const FORWARDED_EVENTS: &[&str] = &[
     "workflow-activity-status",
     "pty-output",
     "pty-exit",
+    // The factory board's refresh signal; `{factory_id}`.
+    "factory-updated",
 ];
 
 /// Capacity of the outbound event bus. Matches the standalone server.
@@ -247,6 +250,12 @@ impl RpcHost for TauriRpcHost {
                         .get("reason")
                         .and_then(|v| v.as_str())
                         .map(String::from),
+                    params
+                        .get("option_id")
+                        .or_else(|| params.get("optionId"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                    app.clone(),
                     self.state(),
                 )
                 .await?;
@@ -305,6 +314,23 @@ impl RpcHost for TauriRpcHost {
                 crate::ipc::dispatch_method(app, method, &params).await
             }
         }
+    }
+
+    /// Factory methods keep their `{code, message}` error, as over the
+    /// local IPC; everything else is [`Self::dispatch`].
+    /// Takes the [`AuthorizedCall`] like [`Self::dispatch`]: the role and
+    /// scope checks already ran, and the factory branch reads the checked
+    /// (possibly rewritten) method and params, never the raw request.
+    async fn dispatch_rpc(&self, call: AuthorizedCall) -> Result<Value, RpcError> {
+        use crate::commands::factory::ipc as factory_ipc;
+        if let Some(result) = factory_ipc::dispatch(&self.app, call.method(), call.params()).await {
+            return result.map_err(factory_ipc::rpc_error);
+        }
+        self.dispatch(call).await.map_err(|message| RpcError {
+            code: -1,
+            message,
+            data: None,
+        })
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Value> {
@@ -457,6 +483,49 @@ mod tests {
     }
 
     #[test]
+    fn paired_clients_get_factory_updates() {
+        assert!(FORWARDED_EVENTS.contains(&"factory-updated"));
+        let env = outbound_envelope("factory-updated", r#"{"factory_id":"f1"}"#).unwrap();
+        assert_eq!(
+            env,
+            json!({"event": "factory-updated", "payload": {"factory_id": "f1"}})
+        );
+    }
+
+    /// A factory refusal reaches a paired client as the IPC shape: the
+    /// message, plus `{code, message}` in `data`.
+    #[test]
+    fn factory_errors_keep_their_code_for_paired_clients() {
+        let err = crate::commands::factory::manage::CommandError::new("not_found", "no factory");
+        let wire = claudette_server::handler::rpc_envelope_with_data(
+            json!(7),
+            Err(crate::commands::factory::ipc::rpc_error(err)),
+        );
+        assert_eq!(
+            wire,
+            json!({"id": 7, "error": {
+                "code": -1,
+                "message": "no factory",
+                "data": {"code": "not_found", "message": "no factory"},
+            }})
+        );
+    }
+
+    /// `dispatch_rpc` sends factory methods to the factory module before
+    /// anything else, so their errors are never flattened to a string.
+    #[test]
+    fn factory_methods_are_dispatched_with_their_error_shape() {
+        let src = include_str!("remote_host.rs");
+        let body = &src[src.find("async fn dispatch_rpc(").unwrap()..];
+        let factory = body
+            .find("factory_ipc::dispatch(&self.app, call.method(), call.params())")
+            .unwrap();
+        let mapped = body.find("result.map_err(factory_ipc::rpc_error)").unwrap();
+        let rest = body.find("self.dispatch(call)").unwrap();
+        assert!(factory < mapped && mapped < rest);
+    }
+
+    #[test]
     fn outbound_envelope_strips_child_process_argv() {
         let env = outbound_envelope(
             claudette::process_watch::EVENT_NAME,
@@ -497,6 +566,8 @@ mod tests {
     fn every_ipc_method_has_a_remote_role() {
         let missing: Vec<&str> = crate::ipc::METHODS
             .iter()
+            .chain(crate::commands::factory::ipc::METHODS)
+            .chain(crate::commands::factory::start::ipc_methods())
             .copied()
             .filter(|m| claudette::remote_access::methods::required_role(m).is_none())
             .collect();

@@ -494,6 +494,99 @@
   font-weight: 600;
 }
 
+/* Factory groups: the lead workspace is the parent row, its workers nest
+   under it. The parent sits at the workspace level but pulls its chevron
+   left so the group reads as a tree node. */
+.factoryHeader {
+  padding-left: 12px;
+  gap: 6px;
+}
+
+/* The factory's name keeps a floor of its own; the pills give way first. */
+.factoryHeader .wsInfo {
+  min-width: 8ch;
+}
+
+.wsChild {
+  padding-left: 40px;
+}
+
+.wsRoleChip {
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.factoryPill {
+  flex-shrink: 0;
+  font-size: var(--type-micro-size);
+  font-weight: var(--type-micro-weight);
+  line-height: var(--type-micro-lh);
+  padding: 0 6px;
+  border-radius: 8px;
+  border: none;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* A count, so never coral (accent budget); the rows' glyphs show running. */
+.factoryPillRunning {
+  color: var(--text-muted);
+  background: var(--hover-bg);
+}
+
+.factoryPillAttention {
+  color: var(--badge-ask);
+  background: var(--hover-bg);
+  cursor: pointer;
+}
+
+.factoryPillAttention:hover {
+  background: var(--selected-bg);
+}
+
+.factoryPillAttention:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.factoryPillDone {
+  color: var(--badge-done);
+  background: var(--hover-bg);
+  cursor: pointer;
+}
+
+.factoryPillDone:hover {
+  background: var(--selected-bg);
+}
+
+.factoryPillDone:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Truncating text inside .wsName, which is a flex container: the ellipsis
+   needs the text in its own block-level item. */
+.wsNameText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.factoryPillCount {
+  color: var(--text-dim);
+  font-weight: 500;
+  /* The "N workspaces" count is the first to shrink away when space is short. */
+  flex-shrink: 1000;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .wsBranch {
   font-size: var(--type-meta-size);
   line-height: var(--type-meta-lh);

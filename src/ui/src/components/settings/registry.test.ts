@@ -47,6 +47,7 @@ const LEGACY_SECTION_IDS = [
   "claude-code-plugins",
   "help",
   "experimental",
+  "factories",
 ];
 
 function effects(): ResetEffects {
@@ -59,6 +60,7 @@ function effects(): ResetEffects {
     setToolDisplayMode: vi.fn(),
     setExtendedToolCallOutput: vi.fn(),
     setRichBlocksEnabled: vi.fn(),
+    setFactorySubagentNotifications: vi.fn(),
     setShowSidebarRunningCommands: vi.fn(),
     setEditorGitGutterBase: vi.fn(),
     setEditorMinimapEnabled: vi.fn(),
@@ -95,7 +97,7 @@ describe("sections", () => {
       "automation",
       "experimental",
     ]);
-    expect(placed("workspaces")).toEqual(["git", "storage", "environment"]);
+    expect(placed("workspaces")).toEqual(["git", "factories", "storage", "environment"]);
     expect(placed("interface")).toEqual(["appearance", "editor", "keyboard", "notifications"]);
     expect(placed("system")).toEqual([
       "general",

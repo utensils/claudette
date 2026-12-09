@@ -80,6 +80,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     keywords: ["branch", "prefix", "ci", "auto-fix", "archive", "pull request", "scm"],
   },
   {
+    id: "factories",
+    group: "workspaces",
+    labelKey: "nav_factories",
+    keywords: ["factory", "recipe", "templates", "roles", "lead", "workers", "reviewers"],
+  },
+  {
     id: "storage",
     group: "workspaces",
     labelKey: "nav_storage_worktrees",
@@ -211,6 +217,7 @@ export interface ResetEffects {
   setToolDisplayMode(mode: "grouped" | "inline"): void;
   setExtendedToolCallOutput(enabled: boolean): void;
   setRichBlocksEnabled(enabled: boolean): void;
+  setFactorySubagentNotifications(enabled: boolean): void;
   setShowSidebarRunningCommands(enabled: boolean): void;
   setEditorGitGutterBase(base: "head" | "merge_base"): void;
   setEditorMinimapEnabled(enabled: boolean): void;
@@ -577,6 +584,16 @@ export const SETTINGS: readonly SettingDef[] = [
     descKey: "notifications_mute_desc",
     kind: "bool",
     keys: bool("cesp_muted", "false"),
+  },
+  {
+    id: "factory-subagent-notifications",
+    section: "notifications",
+    labelKey: "notifications_factory_subagent",
+    descKey: "notifications_factory_subagent_desc",
+    keywords: ["factory", "subagent", "worker", "reviewer", "sound", "quiet", "mute"],
+    kind: "bool",
+    keys: bool("factory_subagent_notifications", "false"),
+    afterReset: (fx) => fx.setFactorySubagentNotifications(false),
   },
   {
     id: "notification-command",
