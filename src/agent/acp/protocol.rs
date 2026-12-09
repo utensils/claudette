@@ -950,6 +950,15 @@ pub fn build_acp_approval_response_payload(
 /// including a missing or unknown one, grants it.
 const ACP_REJECT_OPTION_KINDS: &[&str] = &["reject_once", "reject_always"];
 
+/// Whether selecting this permission option grants the request: every kind
+/// but a reject kind does, including a missing or unknown one.
+fn acp_option_grants(option: &Value) -> bool {
+    !option
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| ACP_REJECT_OPTION_KINDS.contains(&kind))
+}
+
 /// The request option an explicit `optionId` names, or `None` when the id is
 /// blank or not one of the request's `acpOptions` (the response then falls
 /// back to choosing by `approved`).
@@ -978,10 +987,7 @@ pub fn acp_approval_response_allows(
     explicit_option_id: Option<&str>,
 ) -> bool {
     match find_explicit_acp_option(original_input, explicit_option_id) {
-        Some(opt) => !opt
-            .get("kind")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| ACP_REJECT_OPTION_KINDS.contains(&kind)),
+        Some(opt) => acp_option_grants(opt),
         None => approved,
     }
 }
@@ -1074,6 +1080,44 @@ pub fn build_acp_approval_response_payload_with_option(
     }))
 }
 
+/// The permission option an answer to an `interaction_*` question selects:
+/// the first answer, matched against each option's name, then its id. `None`
+/// for any other input or an answer that matches no option (the response is
+/// then `cancelled`).
+fn find_answered_acp_option<'a>(
+    original_input: &'a Value,
+    answers: &HashMap<String, String>,
+) -> Option<&'a Value> {
+    if original_input.get("acpMethod").and_then(Value::as_str) != Some("session/request_permission")
+    {
+        return None;
+    }
+    let answer = answers.values().next().map(|s| s.trim())?;
+    original_input
+        .get("acpOptions")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|opt| {
+            let Some(oid) = opt.get("optionId").and_then(Value::as_str) else {
+                return false;
+            };
+            let name = opt.get("name").and_then(Value::as_str).unwrap_or(oid);
+            name == answer || oid == answer
+        })
+}
+
+/// Whether answering this ACP question grants a permission: the answer
+/// selects one of the request's permission options and its kind is not a
+/// reject kind. Questions without permission options (forms, Claude
+/// `AskUserQuestion`) and unmatched answers never grant. The factory review
+/// ceiling uses this on every answer path.
+pub fn acp_user_input_response_allows(
+    original_input: &Value,
+    answers: &HashMap<String, String>,
+) -> bool {
+    find_answered_acp_option(original_input, answers).is_some_and(acp_option_grants)
+}
+
 /// Build the `send_control_response` payload for an ACP question
 /// (`elicitation/create` form or `interaction_*` permission request).
 pub fn build_acp_user_input_response_payload(
@@ -1086,19 +1130,9 @@ pub fn build_acp_user_input_response_payload(
         .ok_or_else(|| "ACP user-input payload is missing acpMethod".to_string())?;
     match method {
         "session/request_permission" => {
-            let options = original_input
-                .get("acpOptions")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let chosen = answers.values().next().map(|s| s.trim());
-            let option_id = chosen.and_then(|answer| {
-                options.iter().find_map(|opt| {
-                    let oid = opt.get("optionId").and_then(Value::as_str)?;
-                    let name = opt.get("name").and_then(Value::as_str).unwrap_or(oid);
-                    (name == answer || oid == answer).then(|| oid.to_string())
-                })
-            });
+            let option_id = find_answered_acp_option(original_input, answers)
+                .and_then(|opt| opt.get("optionId"))
+                .and_then(Value::as_str);
             let outcome = match option_id {
                 Some(id) => json!({ "outcome": "selected", "optionId": id }),
                 None => json!({ "outcome": "cancelled" }),
@@ -1279,5 +1313,45 @@ mod tests {
         assert_eq!(selected(&build(true, Some("missing"))), "allow-1");
         assert_eq!(selected(&build(false, Some("missing"))), "reject-1");
         assert_eq!(selected(&build(false, None)), "reject-1");
+    }
+
+    /// An answer to an `interaction_*` question grants exactly when it
+    /// selects a non-reject permission option (by name or id); the payload
+    /// builder selects that same option.
+    #[test]
+    fn acp_user_input_response_allows_follows_the_answered_option_kind() {
+        let input = json!({
+            "acpMethod": "session/request_permission",
+            "acpOptions": [
+                { "optionId": "allow-1", "name": "Allow", "kind": "allow_once" },
+                { "optionId": "reject-1", "name": "Deny", "kind": "reject_once" },
+                { "optionId": "odd-1", "name": "Maybe", "kind": "something_new" },
+            ],
+        });
+        let answer = |a: &str| HashMap::from([("q".to_string(), a.to_string())]);
+        for (given, allows) in [
+            ("Allow", true),
+            ("allow-1", true),
+            (" Maybe ", true),
+            ("Deny", false),
+            ("reject-1", false),
+            ("unrelated", false),
+        ] {
+            assert_eq!(
+                acp_user_input_response_allows(&input, &answer(given)),
+                allows,
+                "{given}"
+            );
+        }
+        assert!(!acp_user_input_response_allows(&input, &HashMap::new()));
+        let payload = build_acp_user_input_response_payload(&input, &answer("Allow")).unwrap();
+        assert_eq!(selected(&payload), "allow-1");
+        let payload = build_acp_user_input_response_payload(&input, &answer("x")).unwrap();
+        assert_eq!(payload["response"]["outcome"]["outcome"], "cancelled");
+        // Genuine questions carry no permission options and never grant.
+        let form = json!({ "acpMethod": "elicitation/create", "acpOptions": input["acpOptions"] });
+        assert!(!acp_user_input_response_allows(&form, &answer("Allow")));
+        let claude = json!({ "questions": [{ "question": "q" }] });
+        assert!(!acp_user_input_response_allows(&claude, &answer("Allow")));
     }
 }

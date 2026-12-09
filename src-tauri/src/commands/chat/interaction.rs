@@ -4,7 +4,7 @@ use tauri::{AppHandle, State};
 
 use claudette::agent::{
     AgentSession, acp_approval_option_mismatch, acp_approval_response_allows,
-    build_antigravity_approval_response_payload_with_option,
+    acp_user_input_response_allows, build_antigravity_approval_response_payload_with_option,
     build_antigravity_user_input_response_payload, build_codex_approval_response_payload,
     build_codex_user_input_response_payload, is_antigravity_acp_control_input,
     is_codex_approval_tool_name,
@@ -36,23 +36,12 @@ fn check_review_approval_ceiling(state: &AppState, session_id: &str) -> Result<(
     }
     let db = claudette::db::Database::open(&state.db_path)
         .map_err(|e| format!("Failed to check factory review ceiling: {e}"))?;
-    let info = claudette::factory::orchestration::session_info(&db, session_id)
-        .map_err(|e| format!("Failed to check factory review ceiling: {e}"))?;
-    let is_review_session = info.reviewer
-        || info.active_run.as_ref().is_some_and(|run| {
-            matches!(
-                run.role_kind,
-                claudette::model::RoleKind::Review | claudette::model::RoleKind::MergeReview
-            )
-        });
-    if is_review_session {
-        return Err(
-            "review_permission_ceiling: review sessions stay read-only and cannot be approved \
-             for write, command, or plan escalation"
-                .to_string(),
-        );
+    match claudette::factory::orchestration::review_approval_refusal(&db, session_id)
+        .map_err(|e| format!("Failed to check factory review ceiling: {e}"))?
+    {
+        Some(refusal) => Err(refusal.to_string()),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 pub(crate) async fn clear_attention_inner(
@@ -103,6 +92,27 @@ pub(crate) async fn submit_agent_answer_inner(
     annotations: Option<serde_json::Value>,
     notify_factory: bool,
 ) -> Result<(), String> {
+    submit_agent_answer_core(
+        Some(app),
+        state,
+        session_id,
+        tool_use_id,
+        answers,
+        annotations,
+        notify_factory,
+    )
+    .await
+}
+
+async fn submit_agent_answer_core(
+    app: Option<&AppHandle>,
+    state: &AppState,
+    session_id: &str,
+    tool_use_id: &str,
+    answers: std::collections::HashMap<String, String>,
+    annotations: Option<serde_json::Value>,
+    notify_factory: bool,
+) -> Result<(), String> {
     // MCP-origin branch: when the question came from the `ask_user` MCP tool
     // the agent is suspended inside its tool call (not on the CLI's stdin), so
     // the answer must be routed to the awaiting oneshot, not a control_response.
@@ -111,7 +121,7 @@ pub(crate) async fn submit_agent_answer_inner(
         // `ask_user` tool's documented contract. `annotations` is always null on
         // the MCP path (the card never sends it), so there's nothing to carry.
         return submit_mcp_answer(
-            Some(app),
+            app,
             state,
             session_id,
             tool_use_id,
@@ -122,12 +132,25 @@ pub(crate) async fn submit_agent_answer_inner(
         .await;
     }
 
+    // An ACP `interaction_*` "question" is a permission request: an answer
+    // that selects a granting option is an approval, so it meets the review
+    // ceiling like one. Read the ceiling before any lock (no SQLite under the
+    // `agents` write lock); it fails only when the answer grants.
+    let ceiling = check_review_approval_ceiling(state, session_id);
+
     // Validate everything BEFORE removing the pending entry: if the session
     // has been torn down or the entry maps to the wrong tool, the entry must
     // stay so the user (or the correct submit_* command) can still see it.
     let (pending, ps, cleared) = {
         let mut agents = state.agents.write().await;
         let session = agents.get_mut(session_id).ok_or("Session not found")?;
+        if session
+            .pending_permissions
+            .get(tool_use_id)
+            .is_some_and(|p| acp_user_input_response_allows(&p.original_input, &answers))
+        {
+            ceiling?;
+        }
         // 1. Persistent session must be alive — otherwise nobody is reading
         //    stdin and the response would be discarded.
         let ps = session
@@ -193,7 +216,7 @@ pub(crate) async fn submit_agent_answer_inner(
     ps.send_control_response(&pending.request_id, response)
         .await?;
     if cleared {
-        notify_attention_cleared(Some(app), session_id, notify_factory);
+        notify_attention_cleared(app, session_id, notify_factory);
     }
     Ok(())
 }
@@ -325,8 +348,7 @@ fn build_attention_response(
 /// `approved = true` case already was), then refused as a mismatch for every
 /// session. Other prompt kinds ignore `option_id`, so they pass unchanged.
 fn check_explicit_option(
-    state: &AppState,
-    session_id: &str,
+    ceiling: &Result<(), String>,
     pending: &PendingPermission,
     approved: bool,
     option_id: Option<&str>,
@@ -335,7 +357,7 @@ fn check_explicit_option(
         return Ok(());
     }
     if acp_approval_response_allows(&pending.original_input, approved, option_id) {
-        check_review_approval_ceiling(state, session_id)?;
+        ceiling.clone()?;
     }
     match acp_approval_option_mismatch(&pending.original_input, approved, option_id) {
         Some(err) => Err(err),
@@ -400,9 +422,12 @@ async fn submit_approval_response_core(
     // and can never be approved for write, command, or plan escalation, even
     // via raw IPC or MCP prompts. Check BEFORE touching pending state. A
     // denial whose explicit ACP option grants is caught by
-    // `check_explicit_option` once the pending entry is in hand.
+    // `check_explicit_option` once the pending entry is in hand. The
+    // ceiling is read here, before any lock, so SQLite is never opened
+    // while the `agents` write lock is held; it fails only when it applies.
+    let ceiling = check_review_approval_ceiling(state, session_id);
     if approved {
-        check_review_approval_ceiling(state, session_id)?;
+        ceiling.clone()?;
     }
 
     // MCP-origin branch: a `request_review` verdict routes to the awaiting
@@ -450,7 +475,7 @@ async fn submit_approval_response_core(
                 ));
             }
             Some(p) => {
-                check_explicit_option(state, session_id, p, approved, option_id.as_deref())?;
+                check_explicit_option(&ceiling, p, approved, option_id.as_deref())?;
                 is_synthetic_codex_plan_approval(p)
             }
         };
@@ -717,8 +742,9 @@ mod tests {
         assert!(rx.await.is_err());
     }
 
-    #[tokio::test]
-    async fn submit_approval_response_enforces_review_permission_ceiling() {
+    /// An app state whose database has a factory with a running review run
+    /// in chat session `review-s`. Keep `dir` alive while `state` is used.
+    fn review_session_state() -> (tempfile::TempDir, AppState) {
         use claudette::db::Database;
         use claudette::factory::lead::{NewLeadRun, create_factory_with_lead};
         use claudette::factory::recipe::default_recipe;
@@ -826,6 +852,13 @@ mod tests {
 
         let registry = claudette::plugin_runtime::PluginRegistry::discover(dir.path());
         let state = AppState::new(db_path, dir.path().join("worktrees"), registry);
+        (dir, state)
+    }
+
+    #[tokio::test]
+    async fn submit_approval_response_enforces_review_permission_ceiling() {
+        let (_dir, state) = review_session_state();
+        let rev_session = "review-s";
 
         // Seed both an MCP request_review prompt and a synthetic plan prompt on the review session.
         let mcp_rx = state
@@ -1016,6 +1049,75 @@ mod tests {
                 agents[sid].pending_permissions.contains_key("acp-1"),
                 "{sid} prompt must stay pending"
             );
+        }
+    }
+
+    /// An ACP `interaction_*` question is a permission request: on a review
+    /// session an answer selecting a granting option is refused by the
+    /// ceiling with the prompt kept, while reject answers, unmatched answers
+    /// and genuine questions still go through. Sessions have no live agent,
+    /// so an answer past every check stops at "Agent session is not active".
+    #[tokio::test]
+    async fn submit_agent_answer_enforces_review_permission_ceiling_on_acp_permissions() {
+        let (_dir, state) = review_session_state();
+        let rev_session = "review-s";
+        let plain_session = "plain-s";
+        let acp_question = serde_json::json!({
+            "acpMethod": "session/request_permission",
+            "acpOptions": [
+                { "optionId": "allow-1", "name": "Allow", "kind": "allow_once" },
+                { "optionId": "always-1", "name": "Always", "kind": "allow_always" },
+                { "optionId": "reject-1", "name": "Deny", "kind": "reject_once" },
+            ],
+            "questions": [{ "id": "interaction", "question": "Proceed?" }],
+        });
+        let genuine_question = serde_json::json!({
+            "questions": [{ "question": "Which file?", "options": [{ "label": "a.rs" }] }],
+        });
+        for sid in [rev_session, plain_session] {
+            let mut session = test_session(sid);
+            session.needs_attention = true;
+            for (id, input) in [("acp-q", &acp_question), ("plain-q", &genuine_question)] {
+                session.pending_permissions.insert(
+                    id.to_string(),
+                    PendingPermission {
+                        child_owned: false,
+                        request_id: format!("{id}-req"),
+                        tool_name: "AskUserQuestion".to_string(),
+                        original_input: input.clone(),
+                    },
+                );
+            }
+            state.agents.write().await.insert(sid.to_string(), session);
+        }
+        let not_active = "Agent session is not active";
+        for (sid, id, answer, expected) in [
+            (rev_session, "acp-q", "Allow", "review_permission_ceiling"),
+            (
+                rev_session,
+                "acp-q",
+                "always-1",
+                "review_permission_ceiling",
+            ),
+            (rev_session, "acp-q", "Deny", not_active),
+            (rev_session, "acp-q", "something else", not_active),
+            (rev_session, "plain-q", "a.rs", not_active),
+            (plain_session, "acp-q", "Allow", not_active),
+            (plain_session, "plain-q", "a.rs", not_active),
+        ] {
+            let answers =
+                std::collections::HashMap::from([("Proceed?".to_string(), answer.to_string())]);
+            let err = submit_agent_answer_core(None, &state, sid, id, answers, None, true)
+                .await
+                .unwrap_err();
+            assert!(
+                err.contains(expected),
+                "{sid} {id} answer={answer}: expected {expected}, got: {err}"
+            );
+        }
+        let agents = state.agents.read().await;
+        for sid in [rev_session, plain_session] {
+            assert_eq!(agents[sid].pending_permissions.len(), 2, "{sid}");
         }
     }
 }
