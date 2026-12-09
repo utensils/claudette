@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { readWorkspaceFile } from "../../../services/tauri";
 import { useAppStore } from "../../../stores/useAppStore";
-import { SpecError } from "./fields";
-import { rowsFromSource } from "./tableData";
-import type { TableSpec, TableRow } from "./types";
+import { SpecError } from "../../blocks/fields";
+import { rowsFromSource } from "../../blocks/tableData";
+import type { TableSpec, TableRow } from "../../blocks/types";
 
 export type SourceRowsState =
   | { status: "inline" }

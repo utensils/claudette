@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon, type IconName } from "../../ui";
-import { CopyButton } from "../../shared/CopyButton";
-import { CodeBlockCollapsibleContext } from "../codeBlockCollapse";
+import { Icon, type IconName } from "../ui";
+import { CopyButton } from "../shared/CopyButton";
+import { CodeBlockCollapsibleContext } from "../chat/codeBlockCollapse";
 import type { RichBlockKind } from "./types";
 import styles from "./RichBlock.module.css";
 

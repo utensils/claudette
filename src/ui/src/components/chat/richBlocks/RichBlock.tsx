@@ -1,12 +1,12 @@
 import { useContext, useMemo, type ReactNode } from "react";
 import { StreamingContext } from "../StreamingContext";
-import { ChartBlock } from "./ChartBlock";
-import { MetricsBlock } from "./MetricsBlock";
-import { RichBlockError, RichBlockSkeleton } from "./RichBlockFrame";
-import { StatusBlock } from "./StatusBlock";
-import { TableBlock } from "./TableBlock";
-import { parseRichBlock } from "./parse";
-import type { RichBlockKind } from "./types";
+import { ChartBlock } from "../../blocks/ChartBlock";
+import { MetricsBlock } from "../../blocks/MetricsBlock";
+import { RichBlockError, RichBlockSkeleton } from "../../blocks/RichBlockFrame";
+import { StatusBlock } from "../../blocks/StatusBlock";
+import { TableBlock } from "../../blocks/TableBlock";
+import { parseRichBlock } from "../../blocks/parse";
+import type { RichBlockKind } from "../../blocks/types";
 import { useRichBlocksEnabled } from "./useRichBlocksEnabled";
 
 interface Props {

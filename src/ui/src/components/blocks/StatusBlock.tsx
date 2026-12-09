@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AgentStatus } from "../../ui";
+import { AgentStatus } from "../ui";
 import { RichBlockFrame } from "./RichBlockFrame";
 import { statusMarkdown } from "./copyText";
 import { canonicalStatus, statusGlyph } from "./statusState";
