@@ -36,7 +36,11 @@ The factory's state lives in the app, not in your context. You drive it through 
   requests raised by active subagent runs.
 - `run_respond`: answer a subagent's pending question or approve/deny its plan or tool request.
   Reviewers stay read-only (`approved: true` is refused with `review_permission_ceiling`); answer
-  their questions or deny with guidance instead.
+  their questions or deny with guidance instead. Some approvals are the owner's alone (pushing or
+  merging without the standing permission, force-pushing or pushing a protected branch, deleting or
+  writing outside the worktree, `sudo`, reading credentials, wider grants): approving one is refused
+  with `owner_only_approval` and the prompt goes to the owner, so do not retry it; deny it with
+  guidance or leave it for the owner.
 - `task_restart`: start a task over from the base branch, with your reason. Its workspace is
   detached and kept with its branch, the task returns to the backlog, and the next implement run
   gets a fresh workspace. See "When work cannot be continued".

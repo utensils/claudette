@@ -278,7 +278,12 @@ pub fn definitions() -> Vec<ToolDef> {
                           optional `note` for feedback or rationale. Review and merge-review \
                           runs are read-only: approving their permission/plan/command prompts \
                           is refused with review_permission_ceiling; answer their questions or \
-                          deny with guidance instead.",
+                          deny with guidance instead. A few approvals are the owner's alone \
+                          (pushing or merging without the standing permission, force-pushing or \
+                          pushing a protected branch, deleting or writing outside the worktree, \
+                          sudo, reading credentials, wider grants): approving one is refused \
+                          with owner_only_approval and it goes to the owner, so do not retry; \
+                          deny with guidance or leave it.",
             input_schema: object(
                 json!({
                     "run_id": { "type": "string", "description": "Subagent run id from factory_status or run_pending_requests." },
