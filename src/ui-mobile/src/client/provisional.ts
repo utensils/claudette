@@ -378,6 +378,7 @@ export interface BackendEntry {
   reasoning: string;
 }
 
+/** Only the backends the desktop's provider switches currently allow. */
 export interface ModelList {
   backends: BackendEntry[];
   default_backend_id: string;
@@ -393,7 +394,12 @@ export const PHOTO_LIMITS = {
 export interface SendChatPhotosParams {
   chat_session_id: string;
   content: string;
-  /** Required: a retry with the same id is answered `duplicate: true`. */
+  /**
+   * Required. A retry after a successful send is answered
+   * `duplicate: true` and not sent again; after a failed send it really
+   * sends; while the first is still in flight it fails with "still in
+   * progress" and should be retried shortly.
+   */
   message_id: string;
   /** Base64 image bytes; the host ignores any name or type sent with them. */
   photos: { data_base64: string }[];

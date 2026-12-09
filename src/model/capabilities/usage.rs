@@ -131,6 +131,23 @@ mod tests {
         assert_eq!(method_scope("send_chat_photos"), Some(MethodScope::Chat));
     }
 
+    /// A Viewer can't list models (it can't start a chat); a Collaborator
+    /// can. Checked through `authorize`, the gate every host call passes.
+    #[test]
+    fn a_viewer_is_refused_the_model_list() {
+        use crate::remote_access::{CallerContext, authorize};
+        let caller = |role| CallerContext::paired_session("s", "phone", role);
+        assert!(authorize(&caller(Role::Viewer), "list_models", serde_json::json!({})).is_err());
+        assert!(
+            authorize(
+                &caller(Role::Collaborator),
+                "list_models",
+                serde_json::json!({})
+            )
+            .is_ok()
+        );
+    }
+
     /// The headless server advertises only what it serves (D4).
     #[test]
     fn the_server_leaves_out_desktop_only_features() {

@@ -98,7 +98,8 @@ The phone app can't attach photos yet. When it can, the desktop will check each 
 - Only PNG, JPEG, GIF and WebP images are accepted, judged by the image data itself, not by the file's name or the type the phone reports. Other files, including SVG and HEIC, are refused with an error.
 - Each photo can be at most 3.75 MB, with at most 4 photos and 9 MB in total per message. Larger photos are refused rather than split, so the phone shrinks them before sending.
 - The desktop names the photos itself (`photo-1.jpg`, ...) and keeps them with the chat message in its database, like an image pasted on the desktop. They are deleted along with the message.
-- If the connection drops while a message is sending and the phone sends it again, the desktop recognizes the repeat and doesn't send the message twice.
+- Photo metadata is not removed: EXIF data, including the GPS location a camera may record, is stored with the message and sent to the model provider along with the image.
+- If the connection drops while a message is sending and the phone sends it again, the desktop recognizes the repeat and doesn't send the message twice. If the first send failed, the repeat sends it for real; if the first is still in progress, the repeat is asked to try again in a moment.
 
 Only the desktop app accepts photos for now. A headless server doesn't, and the phone hides the option when connected to one.
 

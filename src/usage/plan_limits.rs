@@ -4,10 +4,11 @@
 //!
 //! Built from the same sources and caches as the desktop panel
 //! (`get_claude_code_usage` and `get_account_usage`), with one rule the
-//! panel does not need: nothing here spawns a CLI, reads the keychain or
-//! starts a sign-in. Claude is fetched with
-//! [`CredentialRead::CacheOnly`](super::anthropic_oauth::CredentialRead)
-//! (a network call with a token the desktop already loaded); Codex and
+//! panel does not need: no credential read, no sign-in, no CLI spawned.
+//! It is not network-free: Claude is fetched with
+//! [`CredentialRead::CacheOnly`](super::anthropic_oauth::CredentialRead),
+//! which calls the usage API with the token the desktop already cached
+//! when its cached usage is older than five minutes; Codex and
 //! Antigravity are read from the caches the desktop fills when its panel
 //! or a chat turn probes them. A provider with nothing cached is reported
 //! `unavailable` (`not_loaded`) rather than probed.

@@ -16,9 +16,10 @@
 //!   only as a row in the `attachments` table (SQLite blob), which
 //!   `ON DELETE CASCADE`s with its chat message; nothing is written to
 //!   disk under any name.
-//! - **Retries:** a send names its `message_id`; [`SendOnce`] makes a
-//!   repeat of the same id (a retry after reconnect, or two racing copies)
-//!   a no-op instead of a second message.
+//! - **Retries:** a send names its `message_id`; [`send_once`] answers a
+//!   repeat of a send that succeeded as already sent, removes what a failed
+//!   send persisted so its retry really sends, and tells a copy that
+//!   arrives mid-send to retry ([`SEND_IN_PROGRESS`]).
 //!
 //! Desktop-host follow-up #1201 can reuse [`validate_photos`] for the plain
 //! `send_chat_message` path.
@@ -128,12 +129,18 @@ fn too_large(n: usize) -> OpsError {
     ))
 }
 
+/// The error a send gets while another copy of the same `message_id` is
+/// still running. Retryable: once that copy finishes, a retry is answered
+/// as sent (it reached the agent) or really sends (it failed).
+pub const SEND_IN_PROGRESS: &str =
+    "A send with this message_id is still in progress; retry in a moment";
+
 /// What [`SendOnce::begin`] decided.
 #[derive(Debug)]
 pub enum Begin<'a> {
-    /// Send it; the id is reserved until the guard drops.
+    /// Send it; the id is reserved until the guard is finished or dropped.
     Proceed(SendGuard<'a>),
-    /// This chat already has the message, or a copy is being sent now.
+    /// An earlier send of this message reached the agent.
     AlreadySent,
 }
 
@@ -141,7 +148,36 @@ pub enum Begin<'a> {
 #[derive(Debug)]
 pub struct SendGuard<'a> {
     owner: &'a SendOnce,
+    chat_session_id: String,
     message_id: String,
+}
+
+impl SendGuard<'_> {
+    /// The send failed: remove the message (and, by cascade, its photos)
+    /// if this send persisted it, so a retry sends again rather than
+    /// being answered as already sent. [`SendOnce::begin`] proved the row
+    /// absent before this send began, so a row now is this send's.
+    pub fn discard_failed(self, db: &Database) {
+        match db.chat_session_of_message(&self.message_id) {
+            Ok(Some(chat)) if chat == self.chat_session_id => {
+                if let Err(e) = db.delete_chat_message(&self.message_id) {
+                    tracing::warn!(
+                        target: "claudette::chat",
+                        message_id = %self.message_id,
+                        error = %e,
+                        "failed to remove the message of a failed photo send"
+                    );
+                }
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(
+                target: "claudette::chat",
+                message_id = %self.message_id,
+                error = %e,
+                "failed to look up the message of a failed photo send"
+            ),
+        }
+    }
 }
 
 impl Drop for SendGuard<'_> {
@@ -153,10 +189,26 @@ impl Drop for SendGuard<'_> {
 }
 
 /// Exactly-once sends keyed by the client's `message_id`.
+///
+/// A message is answered "already sent" only once a send of it returned
+/// success (the core send returns after handing the prompt to the agent).
+/// A failed send removes what it persisted, and a copy that arrives while
+/// another is running gets [`SEND_IN_PROGRESS`].
 #[derive(Debug, Default)]
 pub struct SendOnce {
     /// message id -> chat id, for sends in progress.
     in_flight: Mutex<HashMap<String, String>>,
+}
+
+/// Check a client's `message_id` before anything else is done with the
+/// request.
+pub fn check_message_id(message_id: &str) -> Result<(), OpsError> {
+    if message_id.trim().is_empty() || message_id.len() > MAX_MESSAGE_ID_LEN {
+        return Err(OpsError::Validation(
+            "message_id is required (at most 128 characters)".into(),
+        ));
+    }
+    Ok(())
 }
 
 impl SendOnce {
@@ -164,20 +216,16 @@ impl SendOnce {
         Self::default()
     }
 
-    /// Reserve `message_id` for a send to `chat_session_id`, unless the
-    /// chat already holds that message or another send of it is running.
-    /// An id that belongs to a different chat is refused.
+    /// Reserve `message_id` for a send to `chat_session_id`. The same
+    /// text refuses an id used by any other chat, so a caller learns
+    /// nothing about chats outside its scope beyond "taken".
     pub fn begin(
         &self,
         db: &Database,
         chat_session_id: &str,
         message_id: &str,
     ) -> Result<Begin<'_>, OpsError> {
-        if message_id.trim().is_empty() || message_id.len() > MAX_MESSAGE_ID_LEN {
-            return Err(OpsError::Validation(
-                "message_id is required (at most 128 characters)".into(),
-            ));
-        }
+        check_message_id(message_id)?;
         let in_use = || OpsError::Validation("message_id is already in use".into());
         let mut map = self
             .in_flight
@@ -185,19 +233,19 @@ impl SendOnce {
             .map_err(|_| OpsError::Other("send guard poisoned".into()))?;
         if let Some(chat) = map.get(message_id) {
             return if chat == chat_session_id {
-                Ok(Begin::AlreadySent)
+                Err(OpsError::Other(SEND_IN_PROGRESS.into()))
             } else {
                 Err(in_use())
             };
         }
-        let existing = db.chat_session_of_message(message_id)?;
-        match existing {
+        match db.chat_session_of_message(message_id)? {
             Some(chat) if chat == chat_session_id => Ok(Begin::AlreadySent),
             Some(_) => Err(in_use()),
             None => {
                 map.insert(message_id.to_string(), chat_session_id.to_string());
                 Ok(Begin::Proceed(SendGuard {
                     owner: self,
+                    chat_session_id: chat_session_id.to_string(),
                     message_id: message_id.to_string(),
                 }))
             }
@@ -205,10 +253,58 @@ impl SendOnce {
     }
 }
 
+/// How [`send_once`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendOutcome {
+    /// `send` ran and succeeded.
+    Sent,
+    /// An earlier send of this message succeeded; `send` did not run.
+    AlreadySent,
+}
+
+/// Run `send` at most once per (`chat_session_id`, `message_id`): a repeat
+/// of a successful send is [`SendOutcome::AlreadySent`]; a failed send
+/// leaves nothing behind, so a retry runs `send` again.
+pub async fn send_once<F, Fut>(
+    once: &SendOnce,
+    db_path: &std::path::Path,
+    chat_session_id: &str,
+    message_id: &str,
+    send: F,
+) -> Result<SendOutcome, OpsError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let guard = {
+        let db = Database::open(db_path)?;
+        match once.begin(&db, chat_session_id, message_id)? {
+            Begin::AlreadySent => return Ok(SendOutcome::AlreadySent),
+            Begin::Proceed(guard) => guard,
+        }
+    };
+    match send().await {
+        Ok(()) => Ok(SendOutcome::Sent),
+        Err(e) => {
+            match Database::open(db_path) {
+                Ok(db) => guard.discard_failed(&db),
+                Err(err) => tracing::warn!(
+                    target: "claudette::chat",
+                    error = %err,
+                    "failed to open the database to clean up a failed photo send"
+                ),
+            }
+            Err(OpsError::Other(e))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::test_support::{make_chat_msg, setup_db_with_workspace};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::db::test_support::{make_chat_msg, make_repo, make_workspace};
     use crate::model::ChatRole;
 
     fn b64(bytes: &[u8]) -> PhotoInput {
@@ -304,30 +400,119 @@ mod tests {
         assert!(encoded + 64 * 1024 < crate::relay::session::frame::MAX_MESSAGE);
     }
 
-    #[test]
-    fn a_sent_message_is_not_sent_again() {
-        let db = setup_db_with_workspace();
-        let msg = make_chat_msg(&db, "m1", "w1", ChatRole::User, "hi");
-        db.insert_chat_message(&msg).unwrap();
-        let once = SendOnce::new();
-        assert!(matches!(
-            once.begin(&db, &msg.chat_session_id, "m1").unwrap(),
-            Begin::AlreadySent
-        ));
-        // The same id in another chat is refused, not reported as sent.
-        assert!(once.begin(&db, "other-chat", "m1").is_err());
-        assert!(once.begin(&db, &msg.chat_session_id, "").is_err());
+    fn chat_db() -> (tempfile::TempDir, std::path::PathBuf, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let db = Database::open(&path).unwrap();
+        db.insert_repository(&make_repo("r1", "/tmp/r1", "r1"))
+            .unwrap();
+        db.insert_workspace(&make_workspace("w1", "r1", "w1"))
+            .unwrap();
+        let chat = db.default_session_id_for_workspace("w1").unwrap().unwrap();
+        (dir, path, chat)
     }
 
-    /// Racing copies of one send: exactly one proceeds; the id frees once
-    /// that send finishes.
+    /// A fake core send: persists the message (as `send_chat_message`
+    /// does before it starts the agent), then succeeds or fails.
+    fn persist(path: &std::path::Path, id: &str) {
+        let db = Database::open(path).unwrap();
+        db.insert_chat_message(&make_chat_msg(&db, id, "w1", ChatRole::User, "hi"))
+            .unwrap();
+    }
+
+    /// A send that succeeded is answered "already sent" and runs once.
+    #[tokio::test]
+    async fn a_successful_send_is_not_sent_again() {
+        let (_d, path, chat) = chat_db();
+        let once = SendOnce::new();
+        let runs = AtomicUsize::new(0);
+        for expected in [SendOutcome::Sent, SendOutcome::AlreadySent] {
+            let out = send_once(&once, &path, &chat, "m1", || async {
+                runs.fetch_add(1, Ordering::SeqCst);
+                persist(&path, "m1");
+                Ok(())
+            })
+            .await
+            .unwrap();
+            assert_eq!(out, expected);
+        }
+        assert_eq!(runs.into_inner(), 1);
+        // The same id in another chat is refused, not reported as sent.
+        let db = Database::open(&path).unwrap();
+        assert!(once.begin(&db, "other-chat", "m1").is_err());
+        assert!(once.begin(&db, &chat, "").is_err());
+    }
+
+    /// A send that failed after persisting leaves nothing, so the retry
+    /// really sends.
+    #[tokio::test]
+    async fn a_retry_after_a_failure_past_persisting_sends_again() {
+        let (_d, path, chat) = chat_db();
+        let once = SendOnce::new();
+        let err = send_once(&once, &path, &chat, "m1", || async {
+            persist(&path, "m1");
+            Err("Session lost".to_string())
+        })
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("Session lost"));
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.chat_session_of_message("m1").unwrap(), None);
+
+        let runs = AtomicUsize::new(0);
+        let out = send_once(&once, &path, &chat, "m1", || async {
+            runs.fetch_add(1, Ordering::SeqCst);
+            persist(&path, "m1");
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(out, SendOutcome::Sent);
+        assert_eq!(runs.into_inner(), 1);
+    }
+
+    /// A copy arriving while the first runs is told to retry, never
+    /// "already sent"; after the first fails, the retry sends.
+    #[tokio::test]
+    async fn an_in_flight_copy_is_told_to_retry_and_then_sends() {
+        let (_d, path, chat) = chat_db();
+        let once = SendOnce::new();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let first = send_once(&once, &path, &chat, "m1", || async {
+            persist(&path, "m1");
+            started_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+            Err("spawn failed".to_string())
+        });
+        let second = async {
+            started_rx.await.unwrap();
+            let err = send_once(&once, &path, &chat, "m1", || async {
+                panic!("a copy ran while the first was in flight")
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(err.to_string(), SEND_IN_PROGRESS);
+            release_tx.send(()).unwrap();
+        };
+        let (first, ()) = tokio::join!(first, second);
+        assert!(first.is_err());
+        let out = send_once(&once, &path, &chat, "m1", || async {
+            persist(&path, "m1");
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(out, SendOutcome::Sent);
+    }
+
+    /// Racing copies of one send: exactly one runs.
     #[test]
     fn concurrent_copies_send_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.db");
         Database::open(&path).unwrap();
         let once = SendOnce::new();
-        use std::sync::atomic::{AtomicUsize, Ordering};
         const COPIES: usize = 8;
         let proceeded = AtomicUsize::new(0);
         let asked = AtomicUsize::new(0);
@@ -337,9 +522,9 @@ mod tests {
                 s.spawn(|| {
                     let db = Database::open(&path).unwrap();
                     barrier.wait();
-                    let begin = once.begin(&db, "chat", "m1").unwrap();
+                    let begin = once.begin(&db, "chat", "m1");
                     asked.fetch_add(1, Ordering::SeqCst);
-                    if let Begin::Proceed(guard) = begin {
+                    if let Ok(Begin::Proceed(guard)) = begin {
                         proceeded.fetch_add(1, Ordering::SeqCst);
                         // Hold the reservation until every copy has asked.
                         while asked.load(Ordering::SeqCst) < COPIES {
@@ -351,10 +536,5 @@ mod tests {
             }
         });
         assert_eq!(proceeded.into_inner(), 1);
-        let db = Database::open(&path).unwrap();
-        assert!(matches!(
-            once.begin(&db, "chat", "m1").unwrap(),
-            Begin::Proceed(_)
-        ));
     }
 }

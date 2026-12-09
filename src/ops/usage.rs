@@ -110,12 +110,46 @@ fn reasoning_variant(backend: &AgentBackendConfig) -> &'static str {
     }
 }
 
+/// The desktop's provider switches (Settings > Models), as the backend
+/// enforces them when a chat is sent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProviderGates {
+    /// "Agent providers": Ollama, OpenAI API and custom providers.
+    pub alternative_backends: bool,
+    pub codex: bool,
+    pub antigravity: bool,
+}
+
+/// Whether the desktop's model picker offers `backend`: the desktop's
+/// `shouldExposeBackendModels` (`modelRegistry.ts`), except that the
+/// built-in Claude Code backend is listed (with its curated models
+/// client-side) rather than skipped.
+pub fn backend_is_offered(backend: &AgentBackendConfig, gates: ProviderGates) -> bool {
+    if !backend.enabled {
+        return false;
+    }
+    if backend.id == "anthropic" {
+        return true;
+    }
+    match backend.kind {
+        AgentBackendKind::CodexSubscription => false,
+        AgentBackendKind::CodexNative => gates.codex,
+        AgentBackendKind::Antigravity => gates.antigravity,
+        _ => gates.alternative_backends,
+    }
+}
+
 /// Project the desktop's `list_agent_backends` reply to what a new chat
-/// needs: enabled backends only, and no host details.
-pub fn model_list(backends: &[AgentBackendConfig], default_backend_id: &str) -> ModelList {
+/// needs: the backends the desktop's picker offers under `gates`, and no
+/// host details.
+pub fn model_list(
+    backends: &[AgentBackendConfig],
+    default_backend_id: &str,
+    gates: ProviderGates,
+) -> ModelList {
     let backends = backends
         .iter()
-        .filter(|b| b.enabled)
+        .filter(|b| backend_is_offered(b, gates))
         .map(|b| {
             let hidden: HashSet<&str> = b.hidden_models.iter().map(String::as_str).collect();
             let mut seen = HashSet::new();
@@ -237,9 +271,15 @@ mod tests {
         disabled.id = "off".into();
         disabled.enabled = false;
 
+        let all = ProviderGates {
+            alternative_backends: true,
+            codex: true,
+            antigravity: true,
+        };
         let list = model_list(
             &[AgentBackendConfig::builtin_anthropic(), ollama, disabled],
             "anthropic",
+            all,
         );
         let ids: Vec<_> = list.backends.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(ids, ["anthropic", "ollama"]);
@@ -257,5 +297,59 @@ mod tests {
         for leaked in ["base_url", "localhost", "auth_ref", "has_secret", "command"] {
             assert!(!wire.contains(leaked), "{leaked} leaked: {wire}");
         }
+    }
+    /// Each provider switch hides its backends, as in the desktop picker;
+    /// Claude Code is always offered and Codex Subscription never.
+    #[test]
+    fn provider_switches_hide_their_backends() {
+        let backend = |id: &str, kind: AgentBackendKind| {
+            let mut b = AgentBackendConfig::builtin_ollama();
+            b.id = id.into();
+            b.kind = kind;
+            b.enabled = true;
+            b
+        };
+        let backends = [
+            AgentBackendConfig::builtin_anthropic(),
+            backend("ollama", AgentBackendKind::Ollama),
+            backend("codex", AgentBackendKind::CodexNative),
+            backend("antigravity", AgentBackendKind::Antigravity),
+            backend("codex-subscription", AgentBackendKind::CodexSubscription),
+        ];
+        let ids = |gates| {
+            model_list(&backends, "anthropic", gates)
+                .backends
+                .into_iter()
+                .map(|b| b.id)
+                .collect::<Vec<_>>()
+        };
+        let all = ProviderGates {
+            alternative_backends: true,
+            codex: true,
+            antigravity: true,
+        };
+        assert_eq!(ids(all), ["anthropic", "ollama", "codex", "antigravity"]);
+        assert_eq!(
+            ids(ProviderGates {
+                alternative_backends: false,
+                ..all
+            }),
+            ["anthropic", "codex", "antigravity"]
+        );
+        assert_eq!(
+            ids(ProviderGates {
+                codex: false,
+                ..all
+            }),
+            ["anthropic", "ollama", "antigravity"]
+        );
+        assert_eq!(
+            ids(ProviderGates {
+                antigravity: false,
+                ..all
+            }),
+            ["anthropic", "ollama", "codex"]
+        );
+        assert_eq!(ids(ProviderGates::default()), ["anthropic"]);
     }
 }

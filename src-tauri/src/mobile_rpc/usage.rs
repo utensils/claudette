@@ -11,11 +11,11 @@
 use std::sync::LazyLock;
 use std::sync::atomic::Ordering;
 
-use claudette::db::Database;
-use claudette::ops::photos::{self, Begin, PhotoInput, SendOnce};
+use claudette::ops::photos::{self, PhotoInput, SendOnce, SendOutcome};
 use claudette::ops::usage as ops_usage;
 use claudette::usage::anthropic_oauth::{self, CredentialRead};
 use claudette::usage::plan_limits::{self, PlanLimitSources};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
@@ -52,8 +52,9 @@ fn usage_summary(app: &AppHandle) -> Result<Value, String> {
     to_value(ops_usage::usage_summary(&state.db_path).map_err(|e| e.to_string())?)
 }
 
-/// The Usage panel's providers, from its caches only: no keychain read,
-/// no CLI probe, no sign-in (see `claudette::usage::plan_limits`).
+/// The Usage panel's providers: no credential read, no CLI probe, no
+/// sign-in. Claude's may call the usage API with the cached token (see
+/// `claudette::usage::plan_limits`).
 async fn plan_limits(app: &AppHandle) -> Result<Value, String> {
     let state = state(app)?;
     let claude =
@@ -70,33 +71,73 @@ async fn plan_limits(app: &AppHandle) -> Result<Value, String> {
 }
 
 async fn list_models(app: &AppHandle) -> Result<Value, String> {
-    let list = crate::commands::agent_backends::list_agent_backends(state(app)?).await?;
+    let state = state(app)?;
+    let gates = provider_gates(&state.db_path)?;
+    let list = crate::commands::agent_backends::list_agent_backends(state).await?;
     to_value(ops_usage::model_list(
         &list.backends,
         &list.default_backend_id,
+        gates,
     ))
+}
+
+/// The provider switches the desktop's picker applies, read the way the
+/// backend enforces them at send time.
+#[cfg(feature = "alternative-backends")]
+fn provider_gates(db_path: &std::path::Path) -> Result<ops_usage::ProviderGates, String> {
+    let db = claudette::db::Database::open(db_path).map_err(|e| e.to_string())?;
+    crate::commands::agent_backends::provider_gates(&db)
+}
+
+/// Without alternative backends compiled in, every switch reads as off,
+/// as the desktop's picker reads them.
+#[cfg(not(feature = "alternative-backends"))]
+fn provider_gates(_db_path: &std::path::Path) -> Result<ops_usage::ProviderGates, String> {
+    Ok(ops_usage::ProviderGates::default())
 }
 
 /// `send_chat_message`'s params with the checked photos as its
 /// attachments. Refuses raw `attachments`: this method carries only
-/// photos the host has inspected.
+/// photos the host has inspected. Cheap checks (ids, photo count) run
+/// before any photo is decoded.
 fn parse_photo_send(params: &Value) -> Result<crate::ipc::SendChatParams, String> {
     if params.get("attachments").is_some() {
         return Err("send_chat_photos takes `photos`, not `attachments`".into());
     }
-    // The chat is read as `session_id`, else `chat_session_id`, while the
-    // relay records the prompted chat the other way round; two spellings
-    // naming different chats could check one and prompt the other.
-    let spelled = |key: &str| params.get(key).filter(|v| !v.is_null());
-    if let (Some(a), Some(b)) = (spelled("session_id"), spelled("chat_session_id"))
-        && a != b
-    {
-        return Err("session_id and chat_session_id name different chats".into());
+    // The desktop reads the chat as `session_id`, else `chat_session_id`;
+    // the relay records the prompted chat as `chat_session_id`, else
+    // `session_id`, and a present null stops it there. So every spelling
+    // present must be a non-empty string, and two must agree, or the chat
+    // prompted and the chat recorded (and stopped on revoke) could differ.
+    let mut chat = None;
+    for key in ["session_id", "chat_session_id"] {
+        match params.get(key) {
+            None => {}
+            Some(Value::String(id)) if !id.is_empty() => {
+                if chat.is_some_and(|c: &String| c != id) {
+                    return Err("session_id and chat_session_id name different chats".into());
+                }
+                chat = Some(id);
+            }
+            Some(_) => return Err(format!("{key} must be a chat id")),
+        }
     }
+    let message_id = params
+        .get("message_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    photos::check_message_id(message_id).map_err(|e| e.to_string())?;
     let inputs: Vec<PhotoInput> = match params.get("photos") {
         None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(list)) if list.len() > photos::MAX_PHOTOS => {
+            return Err(format!(
+                "Too many photos: {} (at most {} per message)",
+                list.len(),
+                photos::MAX_PHOTOS
+            ));
+        }
         // A fixed message: serde's would echo the offending value (bytes).
-        Some(v) => serde_json::from_value(v.clone())
+        Some(v) => Vec::<PhotoInput>::deserialize(v)
             .map_err(|_| "photos must be a list of {data_base64} objects".to_string())?,
     };
     let photos = photos::validate_photos(&inputs).map_err(|e| e.to_string())?;
@@ -120,47 +161,60 @@ static SEND_ONCE: LazyLock<SendOnce> = LazyLock::new(SendOnce::new);
 
 /// `send_chat_message` with photos checked on the host
 /// (`claudette::ops::photos`). Takes `send_chat_message`'s params plus
-/// `photos: [{data_base64}]`; `message_id` is required, and a repeat of
-/// one already sent answers `{"ok": true, "duplicate": true}` without
-/// sending again.
+/// `photos: [{data_base64}]`; `message_id` is required. A repeat of a send
+/// that reached the agent answers `{"ok": true, "duplicate": true}`; a
+/// repeat while the first is still running gets
+/// [`photos::SEND_IN_PROGRESS`]; a failed send leaves nothing behind.
 async fn send_chat_photos(app: &AppHandle, params: &Value) -> Result<Value, String> {
     let parsed = parse_photo_send(params)?;
-    let message_id = parsed.message_id.clone().unwrap_or_default();
     let state = state(app)?;
+    let db_path = state.db_path.clone();
+    run_photo_send(&SEND_ONCE, &db_path, parsed, |parsed| {
+        crate::commands::chat::send::send_chat_message(
+            parsed.session_id,
+            parsed.message_id,
+            parsed.content,
+            parsed.mentioned_files,
+            parsed.permission_level,
+            parsed.model,
+            parsed.fast_mode,
+            parsed.thinking_enabled,
+            parsed.plan_mode,
+            parsed.effort,
+            parsed.chrome_enabled,
+            parsed.disable_1m_context,
+            parsed.backend_id,
+            parsed.attachments,
+            // A remote send is user-driven, never scheduler-fired.
+            None,
+            app.clone(),
+            state,
+        )
+    })
+    .await
+}
 
-    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    let guard = match SEND_ONCE
-        .begin(&db, &parsed.session_id, &message_id)
+/// The send, run through the exactly-once guard. `send` is the core send
+/// (injected so tests can stand in for it).
+async fn run_photo_send<F, Fut>(
+    once: &SendOnce,
+    db_path: &std::path::Path,
+    parsed: crate::ipc::SendChatParams,
+    send: F,
+) -> Result<Value, String>
+where
+    F: FnOnce(crate::ipc::SendChatParams) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let chat = parsed.session_id.clone();
+    let message_id = parsed.message_id.clone().unwrap_or_default();
+    match photos::send_once(once, db_path, &chat, &message_id, || send(parsed))
+        .await
         .map_err(|e| e.to_string())?
     {
-        Begin::AlreadySent => return Ok(json!({ "ok": true, "duplicate": true })),
-        Begin::Proceed(guard) => guard,
-    };
-    drop(db);
-
-    let result = crate::commands::chat::send::send_chat_message(
-        parsed.session_id,
-        parsed.message_id,
-        parsed.content,
-        parsed.mentioned_files,
-        parsed.permission_level,
-        parsed.model,
-        parsed.fast_mode,
-        parsed.thinking_enabled,
-        parsed.plan_mode,
-        parsed.effort,
-        parsed.chrome_enabled,
-        parsed.disable_1m_context,
-        parsed.backend_id,
-        parsed.attachments,
-        // A remote send is user-driven, never scheduler-fired.
-        None,
-        app.clone(),
-        state,
-    )
-    .await;
-    drop(guard);
-    result.map(|()| json!({ "ok": true }))
+        SendOutcome::Sent => Ok(json!({ "ok": true })),
+        SendOutcome::AlreadySent => Ok(json!({ "ok": true, "duplicate": true })),
+    }
 }
 
 #[cfg(test)]
@@ -237,5 +291,123 @@ mod tests {
             "message_id": "m1", "content": "x", "photos": photo,
         });
         assert!(parse_photo_send(&same).is_ok());
+    }
+
+    /// The handler's send runs through the guard: a repeat of a sent
+    /// message is a duplicate and the core send runs once.
+    #[tokio::test]
+    async fn the_handler_sends_through_the_guard() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let db = claudette::db::Database::open(&path).unwrap();
+        db.insert_repository(&claudette::model::Repository {
+            id: "r1".into(),
+            path: "/tmp/r1".into(),
+            name: "r1".into(),
+            path_slug: "r1".into(),
+            icon: None,
+            created_at: String::new(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: None,
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        })
+        .unwrap();
+        db.insert_workspace(&claudette::model::Workspace {
+            id: "w1".into(),
+            repository_id: "r1".into(),
+            name: "w1".into(),
+            branch_name: "b".into(),
+            worktree_path: None,
+            status: claudette::model::WorkspaceStatus::Active,
+            agent_status: claudette::model::AgentStatus::Idle,
+            status_line: String::new(),
+            created_at: String::new(),
+            sort_order: 0,
+            input_values: None,
+            sleeping: false,
+        })
+        .unwrap();
+        let chat = db.default_session_id_for_workspace("w1").unwrap().unwrap();
+        drop(db);
+
+        let once = SendOnce::new();
+        let runs = AtomicUsize::new(0);
+        let (runs_ref, path_ref) = (&runs, path.as_path());
+        let params = json!({"chat_session_id": chat, "message_id": "m1", "content": "hi"});
+        let mut replies = Vec::new();
+        for _ in 0..2 {
+            let parsed = parse_photo_send(&params).unwrap();
+            let reply = run_photo_send(&once, &path, parsed, |p| async move {
+                runs_ref.fetch_add(1, Ordering::SeqCst);
+                // What the core send does first: persist the message.
+                let db = claudette::db::Database::open(path_ref).unwrap();
+                db.insert_chat_message(&claudette::model::ChatMessage {
+                    id: p.message_id.clone().unwrap(),
+                    workspace_id: "w1".into(),
+                    chat_session_id: p.session_id.clone(),
+                    role: claudette::model::ChatRole::User,
+                    content: p.content.clone(),
+                    cost_usd: None,
+                    duration_ms: None,
+                    created_at: String::new(),
+                    thinking: None,
+                    input_tokens: None,
+                    output_tokens: None,
+                    cache_read_tokens: None,
+                    cache_creation_tokens: None,
+                    scheduled_task_id: None,
+                })
+                .map_err(|e| e.to_string())
+            })
+            .await
+            .unwrap();
+            replies.push(reply);
+        }
+        assert_eq!(replies[0], json!({"ok": true}));
+        assert_eq!(replies[1], json!({"ok": true, "duplicate": true}));
+        assert_eq!(runs.into_inner(), 1);
+    }
+
+    /// A present null, or a non-string, under either spelling is refused:
+    /// the relay would record no chat and could not stop it on revoke.
+    #[test]
+    fn a_null_or_non_string_chat_id_is_refused() {
+        for ids in [
+            json!({"chat_session_id": null, "session_id": "b"}),
+            json!({"session_id": null, "chat_session_id": "b"}),
+            json!({"chat_session_id": 7}),
+            json!({"chat_session_id": ""}),
+        ] {
+            let mut params = ids.clone();
+            params["message_id"] = json!("m1");
+            params["content"] = json!("x");
+            assert!(parse_photo_send(&params).is_err(), "{ids}");
+        }
+    }
+
+    #[test]
+    fn message_id_and_count_are_checked_before_decoding() {
+        let five: Vec<_> = (0..5).map(|_| json!({"data_base64": "!!"})).collect();
+        let err = parse_photo_send(&json!({
+            "chat_session_id": "c1", "message_id": "m1", "content": "x", "photos": five,
+        }))
+        .err()
+        .unwrap();
+        assert!(err.contains("Too many"), "{err}");
+        let err = parse_photo_send(&json!({
+            "chat_session_id": "c1", "content": "x", "photos": [{"data_base64": "!!"}],
+        }))
+        .err()
+        .unwrap();
+        assert!(err.contains("message_id"), "{err}");
     }
 }

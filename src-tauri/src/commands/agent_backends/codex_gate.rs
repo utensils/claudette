@@ -114,6 +114,18 @@ pub(super) fn alternative_backends_enabled(db: &Database) -> Result<bool, String
         .map(|setting| setting.as_deref() != Some("false"))
 }
 
+/// The three provider switches, read as the backend enforces them at send
+/// time (and as the desktop's picker reads them after promotion).
+pub(crate) fn provider_gates(
+    db: &Database,
+) -> Result<claudette::ops::usage::ProviderGates, String> {
+    Ok(claudette::ops::usage::ProviderGates {
+        alternative_backends: alternative_backends_enabled(db)?,
+        codex: native_codex_enabled(db)?,
+        antigravity: super::antigravity_gate::antigravity_enabled(db)?,
+    })
+}
+
 pub(super) fn promote_first_class_backend_gates(db: &Database) -> Result<(), String> {
     migrate_legacy_codex_backend_settings(db)?;
     if db
