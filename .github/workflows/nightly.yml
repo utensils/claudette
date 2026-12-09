@@ -185,9 +185,7 @@ jobs:
           # area). Keep the JSON regex anchored on the `"version"` key so it
           # only rewrites that line.
           perl -i -pe 's/^version\s*=\s*"[^"]+"/version = "$ENV{NIGHTLY_VERSION}"/' src-mobile/Cargo.toml
-          perl -i -pe 's/("version"\s*:\s*)"[^"]+"/$1"$ENV{NIGHTLY_VERSION}"/' src-mobile/tauri.conf.json
           grep '^version' Cargo.toml src-tauri/Cargo.toml src-server/Cargo.toml src-cli/Cargo.toml src-mobile/Cargo.toml
-          grep '"version"' src-mobile/tauri.conf.json
 
       # Held at 1.99.1 to match the Desktop Tauri Check pin in ci.yml:
       # tauri-build 2.5.6 mis-resolves the target dir under Rust 1.100's

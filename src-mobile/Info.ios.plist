@@ -14,6 +14,13 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Claudette connects to Claudette on your computer over your local network.</string>
 	<!--
+	  The UI is dark only (color-scheme: dark in src/ui-mobile/src/design/theme.css).
+	  Without this, the web view paints white between the launch screen and
+	  the first frame of the page.
+	-->
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
+	<!--
 	  Export compliance. AWAITING THE OWNER'S ANSWER (#1183, #1179).
 	  true is the conservative reading: besides TLS, the app bundles its own
 	  standard encryption (rustls with aws-lc-rs, and Noise_KK_25519_ChaChaPoly

@@ -27,7 +27,7 @@ make ios-sim-build   # generates gen/apple if missing, builds the frontend and a
 make ios-sim-run     # boots a simulator, installs and launches the app
 ```
 
-- `make ios-init` regenerates `gen/apple` from scratch; run it after changing `tauri.conf.json`, `Info.ios.plist` or the Tauri CLI version. Running it twice gives an identical project.
+- `make ios-init` regenerates `gen/apple` from scratch; run it after changing `tauri.conf.json`, `Info.ios.plist`, `ios/LaunchScreen.storyboard`, `assets/logo.png` or the Tauri CLI version. Running it twice gives an identical project.
 - `make ios-sim-run` uses the first iPhone on the newest installed iOS runtime; `make ios-sim-run IOS_SIM_DEVICE="iPhone SE (3rd generation)"` picks another (the newest runtime with that name). If the device was not already booted, it prints the `xcrun simctl shutdown` command to stop it.
 - The build artifact is `gen/apple/build/arm64-sim/Claudette.app`, ad-hoc signed with no team.
 - `package.json` here exists only so the scripts can start the CLI as `bun run tauri`: `tauri ios init` writes the command that started it into the Xcode build phase, which then records `bun tauri` (resolvable from `gen/apple`). A bare npm `tauri` is recorded as a relative `node` path that Xcode cannot resolve.
@@ -42,10 +42,25 @@ Settings that must survive regeneration live in tracked files:
 
 | File | What |
 |---|---|
-| `tauri.conf.json` | Bundle identifier, version, `bundle.iOS.minimumSystemVersion`. No `developmentTeam`: signing is not needed for the simulator, and a team ID is never committed. |
-| `Info.ios.plist` | Merged by the Tauri CLI into the generated `Info.plist`: camera and local-network usage descriptions, `ITSAppUsesNonExemptEncryption`. |
+| `tauri.conf.json` | Bundle identifier, `bundle.iOS.minimumSystemVersion`. No `version` (see "Version and build number") and no `developmentTeam`: signing is not needed for the simulator, and a team ID is never committed. |
+| `Info.ios.plist` | Merged by the Tauri CLI into the generated `Info.plist`: camera and local-network usage descriptions, `ITSAppUsesNonExemptEncryption`, and `UIUserInterfaceStyle` `Dark` (the UI is dark only; without it the web view paints white between the launch screen and the first frame). |
+| `../assets/logo.png` | The icon source (1024 px, the same artwork as the desktop icon). `make ios-init` runs `tauri icon` on it with the app background `#1c1815` behind it, flattens the result to drop the alpha channel App Store Connect rejects (`scripts/ios-flatten-png.swift`), and copies the iOS sizes into `gen/apple/Assets.xcassets/AppIcon.appiconset`. |
+| `ios/LaunchScreen.storyboard` | The launch screen: the generated one with its white background replaced by `#1c1815` (`--app-bg` in `src/ui-mobile/src/design/theme.css`). `make ios-init` copies it over `gen/apple/LaunchScreen.storyboard`; the Tauri CLI has no setting for it. |
 
 The CLI warns `No code signing certificates found` on every run; that is expected for simulator builds.
+
+## Version and build number
+
+- **Marketing version** (`CFBundleShortVersionString`): the `version` in `src-mobile/Cargo.toml`, which release-please bumps with the rest of the workspace, the nightly build stamps, and `scripts/check-cargo-version-sync.sh` checks. `tauri.conf.json` has no `version` (without one the CLI would put `1.0.0` in the Xcode project), so `scripts/ios-sim.sh` passes it to every `tauri ios init` and `tauri ios build` with `--config`. A pre-release suffix such as a nightly's `0.31.0-dev.5.gabc1234` is dropped by the CLI (`0.31.0`), since Apple wants three integers.
+- **Build number** (`CFBundleVersion`): `IOS_BUILD_NUMBER`, a positive integer that must be higher than any build already uploaded for that version. It is passed as `bundle.iOS.bundleVersion`, not with `tauri ios build --build-number`, which appends it to the version (`0.30.0.7`), a form App Store Connect does not accept. Optional for simulator builds (`make ios-sim-build IOS_BUILD_NUMBER=7`); without it the build number is the version.
+
+## Signed archive for App Store Connect
+
+```bash
+make ios-archive APPLE_DEVELOPMENT_TEAM=<team id> IOS_BUILD_NUMBER=<n>
+```
+
+Builds a signed release IPA for an iPhone (`tauri ios build --target aarch64 --export-method app-store-connect`) into `gen/apple/build/arm64/`. It needs an Apple account with access to that team signed in to Xcode (Settings > Accounts), so Xcode's automatic signing can create the certificate and profile. The team ID (10 characters, developer.apple.com > Membership) comes only from the environment: the target stops before building if it is unset, and it is written only into the gitignored `gen/apple`. The next `make ios-sim-build` regenerates the project without it. Upload the IPA with `xcrun altool` or Transporter.
 
 ## Running
 
@@ -78,11 +93,12 @@ The desktop fallback boots the same webview in a 390×844 window so you can iter
 | `src/relay.rs`, `src/relay_commands.rs` | Relay guest (#1122): enrolment, sign-in, the account's machines and relayed sessions, all through `claudette::relay`. Injects the iOS Keychain (Protected Data store) as the secret store; Android reports the relay as unavailable. Keeps pins and the relay address in `relay/relay.sqlite` in the app data dir; the `relay/` directory is excluded from backups. |
 | `src/commands.rs` | Tauri-invokable commands — `version`, `pair_with_connection_string`, `list_saved_connections`, `connect_saved`, `send_rpc`, `forget_connection`, `connection_states`, `resume_connections`, plus the per-connection event forwarder. |
 | `package.json` | Only a `tauri` script, so the iOS build phase can call the CLI as `bun tauri` (see "Build for the iOS simulator"). No dependencies. |
-| `tauri.conf.json` | Tauri config — bundle identifier `dev.claudette.mobile`, iOS minimum version 16.0. Frontend dist is `../src/ui-mobile/dist`, dev server on port 14254. |
+| `tauri.conf.json` | Tauri config — bundle identifier `dev.claudette.mobile`, iOS minimum version 16.0. Frontend dist is `../src/ui-mobile/dist`, dev server on port 14254. No `version`: it comes from `Cargo.toml`. |
 | `capabilities/default.json` | Core webview permission manifest — grants `core:default`. |
 | `capabilities/mobile.json` | Mobile-only (iOS / Android) permissions — grants `barcode-scanner:default` for QR pairing. Split out so the desktop-fallback build still compiles without the mobile-only plugin. |
-| `icons/` | App icon. Seeded from the desktop `src-tauri/icons/icon.png`; replace with mobile-specific art when ready. |
-| `Info.ios.plist` | iOS `Info.plist` keys merged into the generated project (camera, local network, export compliance). |
+| `icons/` | Icon for the desktop-fallback build, a copy of `src-tauri/icons/icon.png`. The iOS icons are generated from `assets/logo.png` (see "Build for the iOS simulator"). |
+| `Info.ios.plist` | iOS `Info.plist` keys merged into the generated project (camera, local network, export compliance, dark appearance). |
+| `ios/LaunchScreen.storyboard` | The iOS launch screen, copied into `gen/apple` by `make ios-init`. |
 | `gen/apple/` | **Not in git** (`gen/` is gitignored). Generated by `make ios-init` (`tauri ios init`); regenerate locally on each machine. |
 
 The mobile webview frontend is a separate Vite project at `src/ui-mobile/` (React/TypeScript), built into `src/ui-mobile/dist/` and loaded by the Tauri config above.

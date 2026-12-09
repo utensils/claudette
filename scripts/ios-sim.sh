@@ -1,29 +1,48 @@
 #!/usr/bin/env bash
 # Build and run the iOS app (src-mobile) in the simulator, from a clean
-# checkout, with no signing identity. The Makefile's ios-* targets call this.
+# checkout, with no signing identity; and build a signed App Store archive
+# when the developer has signing set up. The Makefile's ios-* targets call this.
 #
 # Usage:
-#   scripts/ios-sim.sh setup   # iOS Rust targets + src/ui-mobile deps; checks Apple tools
-#   scripts/ios-sim.sh init    # regenerate src-mobile/gen/apple from tauri.conf.json
-#   scripts/ios-sim.sh build   # debug simulator build (runs init first if gen/apple is missing)
-#   scripts/ios-sim.sh run     # install and launch the last build on a simulator
+#   scripts/ios-sim.sh setup    # iOS Rust targets + src/ui-mobile deps; checks Apple tools
+#   scripts/ios-sim.sh init     # regenerate src-mobile/gen/apple from tracked config
+#   scripts/ios-sim.sh build    # debug simulator build (runs init first if gen/apple is missing)
+#   scripts/ios-sim.sh run      # install and launch the last build on a simulator
+#   scripts/ios-sim.sh archive  # signed release IPA for App Store Connect (device, arm64)
 #
 # Environment:
-#   IOS_SIM_DEVICE   simulator name for `run`, e.g. "iPhone SE (3rd generation)";
-#                    the newest runtime with that name is used. Default: the
-#                    first iPhone on the newest installed iOS runtime.
+#   IOS_SIM_DEVICE          simulator name for `run`, e.g. "iPhone SE (3rd generation)";
+#                           the newest runtime with that name is used. Default: the
+#                           first iPhone on the newest installed iOS runtime.
+#   IOS_BUILD_NUMBER        CFBundleVersion, an integer unique per upload (CI passes
+#                           its run number). Required by `archive`; optional for
+#                           `build`, which otherwise uses the marketing version.
+#   APPLE_DEVELOPMENT_TEAM  the Apple team ID to sign with. Required by `archive`,
+#                           never stored in the repo.
+#
+# The marketing version (CFBundleShortVersionString) is src-mobile/Cargo.toml's
+# `version`, which release-please and the nightly stamp keep equal to the
+# workspace version. tauri.conf.json has no `version`: the CLI would otherwise
+# use 1.0.0 for the Xcode project, so this script passes it with --config.
 #
 # src-mobile/gen/ is generated and gitignored. Everything the project needs
 # lives in tracked files: tauri.conf.json (bundle.iOS) and Info.ios.plist,
-# which the Tauri CLI merges into the generated Info.plist.
+# which the Tauri CLI merges into the generated Info.plist; assets/logo.png,
+# from which init generates the app icons; and ios/LaunchScreen.storyboard,
+# which init copies over the generated one.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 mobile="$repo_root/src-mobile"
 apple="$mobile/gen/apple"
 
+# The app's dark background, --app-bg in src/ui-mobile/src/design/theme.css.
+# The icon is drawn on it, and ios/LaunchScreen.storyboard uses it too.
+app_bg="#1c1815"
+icon_source="$repo_root/assets/logo.png"
+
 die() { echo "ios-sim: $*" >&2; exit 1; }
-usage() { sed -n '2,17p' "$0" >&2; }
+usage() { sed -n '2,22p' "$0" >&2; }
 
 [ "$(uname -s)" = Darwin ] || die "iOS builds need macOS with Xcode"
 
@@ -84,31 +103,121 @@ cmd_setup() {
   (cd "$repo_root/src/ui-mobile" && bun install --frozen-lockfile)
 }
 
+# The marketing version: src-mobile/Cargo.toml's `version` line, the line
+# nightly.yml stamps and scripts/check-cargo-version-sync.sh checks.
+mobile_version() {
+  local v
+  v="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$mobile/Cargo.toml" | head -1)"
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] \
+    || die "no semver \`version\` in src-mobile/Cargo.toml (found \"$v\")"
+  echo "$v"
+}
+
+# Configuration merged over tauri.conf.json for init and build. A pre-release
+# suffix (a nightly's 0.31.0-dev.5.gabc1234) is dropped by the CLI from
+# CFBundleShortVersionString, which Apple wants as three integers.
+# CFBundleVersion is IOS_BUILD_NUMBER when set; otherwise the CLI uses the
+# version. Not `--build-number`: that appends to the version (0.30.0.7), and
+# App Store Connect takes at most three integers.
+tauri_config() {
+  local json
+  json="{\"version\":\"$(mobile_version)\""
+  if [ -n "${IOS_BUILD_NUMBER:-}" ]; then
+    [[ "$IOS_BUILD_NUMBER" =~ ^[1-9][0-9]{0,17}$ ]] \
+      || die "IOS_BUILD_NUMBER must be a positive integer (got \"$IOS_BUILD_NUMBER\")"
+    json+=",\"bundle\":{\"iOS\":{\"bundleVersion\":\"$IOS_BUILD_NUMBER\"}}"
+  fi
+  echo "$json}"
+}
+
+# Icons and launch screen. `tauri ios init` writes Tauri's own logo into the
+# asset catalog and a white launch screen, and no setting changes either.
+# `tauri icon -o` writes the iOS set under <out>/ios with the asset catalog's
+# file names; its desktop and Android output stays in gen/, unused. Both
+# steps overwrite, so running them again changes nothing.
+apply_branding() {
+  local out="$mobile/gen/icons" iconset="$apple/Assets.xcassets/AppIcon.appiconset"
+  [ -d "$iconset" ] || die "$iconset is missing; run \`make ios-init\`"
+  rm -rf "$out"
+  local log
+  log="$(cd "$mobile" && run_tauri icon "$icon_source" --ios-color "$app_bg" -o "$out" 2>&1)" \
+    || { echo "$log" >&2; die "tauri icon failed"; }
+  # The CLI's file names must match the catalog's Contents.json exactly, or
+  # some sizes would keep Tauri's logo. A CLI bump that renames them fails here.
+  diff <(cd "$iconset" && ls -1 ./*.png) <(cd "$out/ios" && ls -1 ./*.png) >/dev/null \
+    || die "tauri icon's iOS file names no longer match $iconset; update apply_branding"
+  # `tauri icon` draws on --ios-color but still writes an alpha channel, and
+  # App Store Connect rejects an icon with one.
+  xcrun swift "$repo_root/scripts/ios-flatten-png.swift" "$app_bg" "$out/ios/"*.png
+  [ "$(sips -g hasAlpha "$out/ios/AppIcon-512@2x.png" | awk '/hasAlpha/ {print $2}')" = no ] \
+    || die "the generated App Store icon still has an alpha channel"
+  cp "$out/ios/"*.png "$iconset/"
+  echo "ios-sim: app icons generated from ${icon_source#"$repo_root"/} on $app_bg"
+  cp "$mobile/ios/LaunchScreen.storyboard" "$apple/LaunchScreen.storyboard"
+}
+
 # Regenerate from scratch so the project only ever reflects tracked config.
-# --ci never prompts; with no signing certificate the CLI warns and leaves
-# the development team empty, which a simulator build does not need.
+# --ci never prompts. Without APPLE_DEVELOPMENT_TEAM the CLI warns and leaves
+# the development team empty, which a simulator build does not need; with it
+# set (only `archive` sets it) the team is written into the project.
 cmd_init() {
   check_apple_tools
+  local config
+  config="$(tauri_config)"
   rm -rf "$apple"
-  (cd "$mobile" && run_tauri ios init --ci --skip-targets-install)
+  (cd "$mobile" && run_tauri ios init --ci --skip-targets-install --config "$config")
+  apply_branding
+}
+
+# The CLI hands xcodebuild only PATH, TMPDIR, CARGO_*, RUST_* and TAURI_*
+# (tauri-cli src/mobile/mod.rs `env_vars`), so RUSTUP_HOME and
+# RUSTUP_TOOLCHAIN (how mise selects its pinned Rust) never reach the
+# "Build Rust Code" phase, and the rustup proxy there falls back to
+# ~/.rustup. Put the selected toolchain's real binaries first on PATH.
+use_selected_rust() {
+  if command -v rustup >/dev/null 2>&1; then
+    PATH="$(dirname "$(rustup which cargo)"):$PATH"
+    export PATH
+  fi
 }
 
 cmd_build() {
   check_apple_tools
   check_sim_runtime "$(xcrun --sdk iphonesimulator --show-sdk-version)"
-  [ -f "$apple/project.yml" ] || cmd_init
-  # The CLI hands xcodebuild only PATH, TMPDIR, CARGO_*, RUST_* and TAURI_*
-  # (tauri-cli src/mobile/mod.rs `env_vars`), so RUSTUP_HOME and
-  # RUSTUP_TOOLCHAIN (how mise selects its pinned Rust) never reach the
-  # "Build Rust Code" phase, and the rustup proxy there falls back to
-  # ~/.rustup. Put the selected toolchain's real binaries first on PATH.
-  if command -v rustup >/dev/null 2>&1; then
-    PATH="$(dirname "$(rustup which cargo)"):$PATH"
-    export PATH
+  local config
+  config="$(tauri_config)"
+  # A project left signed for a team by `archive` would make this unsigned
+  # simulator build try that team's signing; regenerate it without one.
+  if [ ! -f "$apple/project.yml" ] || grep -q 'DEVELOPMENT_TEAM' "$apple/project.yml"; then
+    (unset APPLE_DEVELOPMENT_TEAM; cmd_init)
   fi
+  use_selected_rust
   # --debug: a simulator build is for development, and debug skips the
   # archive and IPA export, which a simulator build cannot sign anyway.
-  (cd "$mobile" && run_tauri ios build --ci --debug --target aarch64-sim)
+  (cd "$mobile" && unset APPLE_DEVELOPMENT_TEAM && run_tauri ios build --ci --debug --target aarch64-sim --config "$config")
+}
+
+# A signed release build for App Store Connect / TestFlight. Needs an Apple
+# account signed in to Xcode (Settings > Accounts) with access to the team,
+# which lets Xcode's automatic signing create the certificate and profile.
+# The team comes only from the environment and is never written to a tracked
+# file; gen/apple, which holds it afterwards, is gitignored.
+cmd_archive() {
+  [ -n "${APPLE_DEVELOPMENT_TEAM:-}" ] \
+    || die "set APPLE_DEVELOPMENT_TEAM to your Apple team ID (developer.apple.com > Membership); it is never stored in the repo"
+  [[ "$APPLE_DEVELOPMENT_TEAM" =~ ^[A-Z0-9]{10}$ ]] \
+    || die "APPLE_DEVELOPMENT_TEAM must be a 10-character team ID (got \"$APPLE_DEVELOPMENT_TEAM\")"
+  [ -n "${IOS_BUILD_NUMBER:-}" ] \
+    || die "set IOS_BUILD_NUMBER to a build number higher than any already uploaded for this version"
+  check_apple_tools
+  local config
+  config="$(tauri_config)"
+  # Regenerate so the team is in the whole project, not only the build
+  # settings `ios build` refreshes from the environment.
+  cmd_init
+  use_selected_rust
+  (cd "$mobile" && run_tauri ios build --ci --target aarch64 --export-method app-store-connect --config "$config")
+  echo "ios-sim: IPA in $apple/build/arm64/ (upload it with xcrun altool or Transporter)"
 }
 
 # Where `tauri ios build --target aarch64-sim` leaves the app.
@@ -155,5 +264,6 @@ case "${1:-}" in
   init) cmd_init ;;
   build) cmd_build ;;
   run) cmd_run ;;
+  archive) cmd_archive ;;
   *) usage; exit 2 ;;
 esac
