@@ -1076,7 +1076,7 @@
   "documents_unavailable_platform": "Les documents ne sont pas encore disponibles sur cette plateforme.",
   "documents_unavailable_webview": "Les documents sont indisponibles car la webview de l'application n'a pas pu être durcie.",
   "documents_cdn": "CDN autorisés",
-  "documents_cdn_desc": "Les scripts, styles et polices d'un document ne peuvent être chargés que depuis ces hôtes.",
+  "documents_cdn_desc": "Les scripts, styles, polices et images d'un document ne peuvent être chargés que depuis ces hôtes.",
   "documents_cdn_placeholder": "cdn.exemple.com",
   "documents_cdn_add_label": "Ajouter un hôte CDN",
   "documents_cdn_add": "Ajouter",

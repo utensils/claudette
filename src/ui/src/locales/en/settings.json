@@ -1076,7 +1076,7 @@
   "documents_unavailable_platform": "Documents are not available on this platform yet.",
   "documents_unavailable_webview": "Documents are unavailable because the app webview could not be hardened.",
   "documents_cdn": "Allowed CDNs",
-  "documents_cdn_desc": "Scripts, styles and fonts in a document may load only from these hosts.",
+  "documents_cdn_desc": "Scripts, styles, fonts and images in a document may load only from these hosts.",
   "documents_cdn_placeholder": "cdn.example.com",
   "documents_cdn_add_label": "Add a CDN host",
   "documents_cdn_add": "Add",

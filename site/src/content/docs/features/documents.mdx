@@ -1,0 +1,223 @@
+---
+title: Documents
+description: Agents publish self-contained HTML pages you can read beside the chat, search, revise, compare and restore.
+---
+
+A document is one self-contained HTML page that an agent saves in Claudette. It appears as a card in the chat, opens in a pane beside the conversation, and stays in a searchable library after the chat is over. Every change is saved as a new version, so you can compare versions and restore an old one.
+
+## Availability
+
+- **macOS**: available.
+- **Linux**: available. The protections that keep a document away from the app and the network are written from reading the platform's webview source and have not yet been verified on a Linux build.
+- **Windows**: not available in this release. The Settings toggle is disabled with a one-line reason, and the Documents button does not appear in the sidebar.
+
+If Claudette cannot apply its webview protections when it starts, documents are unavailable for that run and **Settings → Agents → Documents** says so.
+
+## When an agent uses a document
+
+Claudette tells every agent about documents when they are on. The note is short: use a document for a report, explainer, plan or dashboard worth keeping, a data block for a few numbers, and `send_to_user` for a file that already exists. Only the last row below involves Claude artifacts, and Claude Code is told about them only in the default "prefer documents" mode (see [Claude artifacts](#claude-artifacts)).
+
+| What the agent wants to hand over | What it uses |
+|---|---|
+| A few numbers inside its reply | A [data block](/claudette/features/agent-configuration/#data-blocks-in-chat) |
+| A file that already exists on disk | `send_to_user` |
+| A page you will want to reopen, search and ask it to revise | A document |
+| A page on claude.ai (Claude Code only, if you allow it) | A Claude artifact |
+
+The agent searches for an existing document before it creates one, reads a writing guide once per session, and revises with small find-and-replace edits instead of rewriting the page.
+
+### Which agents can publish
+
+Claude Code, Codex and Antigravity sessions get the document tools through Claudette's built-in MCP server. The CLI covers anything else that can run a shell (see [From the command line](#from-the-command-line)). Claude Code does not ask before using the tools. Other harnesses apply their own approval policy.
+
+Turn the feature off with **Settings → Agents → Documents → Let agents publish documents**. See [Settings](/claudette/features/settings/#documents) for every control.
+
+## The eight tools
+
+Agents see these as `mcp__claudette__doc_*`.
+
+| Tool | What it does | Arguments |
+|---|---|---|
+| `doc_search` | Finds documents by words in the title, description, tags or visible text. With no query, lists the most recently updated. | `query`, `tags` (all must match), `scope`: `session`, `workspace`, `repo` (default) or `all` |
+| `doc_guide` | Returns the writing guide, the theme stylesheet to inline and the allowed CDN hosts. Called once per session. | none |
+| `doc_create` | Publishes a new document as version 1. | `title`, `html`, optional `description`, `tags` |
+| `doc_edit` | Revises a document with exact find-and-replace edits, saved as a new version. The preferred way to change a document. | `id`, `base_version`, `edits` (each `old_string` and `new_string`), `change_summary` |
+| `doc_replace` | Replaces the whole HTML as a new version. | `id`, `base_version`, `html`, `change_summary` |
+| `doc_get` | Reads a document's details and HTML, current or a given version, in pages. | `id`, optional `version`, `offset`, `max_bytes` |
+| `doc_versions` | Lists a document's versions, newest first: number, author, how it was made, summary and time. | `id` |
+| `doc_update_meta` | Changes the title, description or tags without making a version. `tags` replaces the whole list. | `id`, optional `title`, `description`, `tags` |
+
+Every write returns the document id, the new version, its `claudette-doc://<id>/v<n>` address and a `warnings` list (see [Warnings](#warnings)).
+
+### Edit rules
+
+- `base_version` must be the document's current version. If someone saved a newer one first (you, the CLI, or another agent), nothing is saved. The error lists the versions saved since and a `+N −M` line count, and the agent reads the current version and retries.
+- Each `old_string` must match exactly once, byte for byte, in the document as it stands after the previous edit. If any edit fails, nothing is saved, and the error names the edit's position (counting from 0) and how many matches it found.
+- A `doc_edit` call takes 1 to 200 edits.
+- `doc_get` returns the HTML in pages of 30,000 bytes. While `next_offset` is set, the agent calls again with that offset and the same version until it has read every page. A later page without a version is refused, so pages never mix two versions.
+
+## In the chat
+
+A `doc_create`, `doc_edit` or `doc_replace` call shows as a card instead of a tool row.
+
+| Card | What it shows | Buttons |
+|---|---|---|
+| **Writing a document** | The title and how much has been written so far, while the agent works | **Stop** ends that session's turn |
+| **Published** | A small live preview, title, description, version, size and the script libraries the page loads | **Open**, **Versions** |
+| **Revision** | `v1 → v2`, the number of lines added and removed (`+N −M`), and the agent's change summary | **Open v2**, **Compare** |
+| **Conflict** | **v2 is stale**: someone saved a newer version first, so the edit was not saved. When the agent retries and succeeds, the card adds the comparison. | **Compare v2 → v3** |
+
+A **Published** or **Revision** card whose version has warnings is in a blocked-host state: it lists the warnings, **Open** becomes **Open anyway**, and **Allow host** appears for each host that is not on the allowlist.
+
+**Document not saved** appears when a call fails with a documented error, and **This document is no longer available** appears if the document can no longer be read. The other five tools, such as `doc_search` and `doc_get`, appear as ordinary tool rows with a one-line summary.
+
+Previews on cards and in the library are the document itself, shown small and not clickable, and they load as they scroll into view. Nothing is saved as an image.
+
+## Reading beside the chat
+
+**Open** on a card shows the document in a pane to the right of the chat. The document fills the pane and scrolls inside it. Drag the handle to resize the pane. When the window is too narrow for both, the pane covers the chat and **Back to chat** replaces the close button.
+
+The pane header has:
+
+- the title and a version chip. Choose a version from the chip to look at an older one.
+- **History**, which opens the document's [review view](#reviewing-versions).
+- **View source**, which shows the stored HTML as plain text.
+- **Open in browser**.
+- **More actions**: **Export HTML…**, **Pin** or **Unpin**, **Archive** or **Unarchive**.
+- **Close**.
+
+The pane belongs to the workspace you opened it in: it disappears when you switch to another workspace and returns when you come back.
+
+If the agent saves a new version while you are looking at the latest one in that chat, the pane moves to it. If you are looking at an older version, or the new version came from another chat or the CLI, the pane stays where it is and shows **Newer version available (vN)**.
+
+Documents follow the app's theme. When the theme is light or dark, a document that uses Claudette's document theme shows the matching colours. See [Settings](/claudette/features/settings/#appearance).
+
+### Links inside a document
+
+Clicking a link in a document never opens it straight away. A dialog titled **Open this link?** shows the full address, and the page opens in your browser only when you choose **Open in browser**.
+
+### Ask about this and @-mentions
+
+Select text in the document and a bar appears along the bottom of the pane with **Ask about this** and **Copy**.
+
+- **Ask about this** adds a pill to the composer of the chat session selected in that workspace and moves focus there. The pill shows the document title, version and the quote. Ask about several passages and each gets its own pill. **Copy** puts the selected text on the clipboard.
+- The bar appears only while text is selected in the version on screen, and goes away when the selection clears or you switch version.
+- Each pill has a remove button. Click a pill to open its document. Pills stay with their chat session when you switch sessions or workspaces.
+- When you send, the agent receives the document id, version and quote. The transcript shows the pills and what you typed, not the raw text the agent receives. Pills also show on messages waiting in the queue (as a count of document references), and recalling an earlier message with Shift+Up brings its pills back with its text.
+
+To refer to a whole document, type `@` and part of its title in the composer. Files are listed first as before, then up to five documents from any workspace whose title matches, each marked with a `doc · vN` badge. Only the title is matched, so a word found only inside a document does not open the list. Choosing one adds a pill with no quote.
+
+- A message carries at most 10 document pills, and the same document, version and quote can be attached to a message only once. A quote is at most 2,000 characters.
+- Documents are not sent with a slash command (a built-in one or one from the workspace's command list), `@add-dir`, or in shell mode. The pills stay in the composer for your next message, and a note says so.
+- In a remote workspace only **Copy** is offered, and documents are not listed in the `@` picker, because that workspace's agent cannot read documents on this machine. The `@` picker also leaves documents out where they are unavailable on the platform.
+
+## The library
+
+The **Documents** button in the sidebar header (a document icon with a count badge, shown as 99+ above 99) opens the library in place of the chat. Click it again to go back.
+
+- **Search** covers title, description, tags and the document's visible text, and highlights matches. Results are ordered by best match while you search, otherwise by most recently updated.
+- **Filters**: **Repository**, **Workspace**, **Made by** (the agent, including **CLI**), **Tag**, **Updated** (**Any time**, **Past 24 hours**, **Past 7 days**, **Past 30 days**), **Pinned** and **Archived**. The choices list only values that documents actually have. **Clear filters** resets them.
+- **Grid view** and **List view**, with live previews on cards.
+- **Pin** marks a document and counts it in the header. Pinned documents are not moved to the top.
+- **Archive** hides a document from the library. Turn on the **Archived** filter to see archived documents, and **Unarchive** to bring one back.
+- Each card has a menu with **Pin**, **Archive** and **Open in browser**. Click a card to open its review view.
+
+Names in the library and the review view come from what was recorded when each version was saved, so a document keeps its repository and workspace names after the workspace is gone.
+
+## Reviewing versions
+
+Opening a document from the library, **Versions** on a card, or **History** in the pane opens the review view: a version history on the left, the document in the middle, and details on the right.
+
+- **History** lists versions newest first, with the number, change summary, author and time. A version made by a restore reads **Restored v1** and shows **You** as the author. Press Enter on a version to show it. Press Space, or Shift-click, on a second version to compare the two.
+- **Comparing** shows the line changes as `+N −M` in one of three modes: **Visible text** (the default), **HTML** or **Side by side**. Unchanged lines are collapsed. A very large comparison shows only the counts, and you can export both versions to compare them elsewhere.
+- **Restore** adds a new version with the content of the one you chose. Nothing is overwritten: the version that was current stays in the history. In a comparison, **Restore** targets the newer version.
+- **Made in** shows the repository, workspace and chat session the version came from. **Open chat** goes there, and is disabled with the reason when the workspace or session no longer exists, was archived, or the version came from the CLI or a restore.
+- **Tags** can be added and removed here. **Loads** lists the hosts the document loads from, and **Size** shows bytes and words.
+- **Export HTML** saves the version shown to a file. **Open in browser** opens a copy in your default browser. **Archive** and **Unarchive** work as in the library.
+
+### Export and Open in browser
+
+Both write the stored version with a Content-Security-Policy tag added, so a copy opened outside Claudette can still only load from the hosts on your allowlist. The stored document is not changed. **Open in browser** writes a temporary file in Claudette's data folder, which Claudette clears the next time it starts.
+
+## Isolation
+
+A document is a web page written by an agent, so Claudette treats it as untrusted.
+
+- It runs in a sandboxed frame. It cannot reach the app, your files or your sessions, and it has no cookies or storage.
+- It cannot make network requests, load frames or submit forms.
+- Scripts, styles, fonts and images load only from the allowed CDN hosts, plus Google Fonts for styles and fonts. Images can also be inline `data:` images or inline SVG.
+- Links open only after you confirm the destination.
+
+The default CDN hosts are `cdn.jsdelivr.net`, `cdnjs.cloudflare.com` and `unpkg.com`. Add or remove hosts in **Settings → Agents → Documents → Allowed CDNs**. A change applies the next time a document is opened.
+
+### Warnings
+
+When a version is saved, Claudette scans it and returns a list of warnings to the agent. The document is saved anyway, and a warning means something in it will not load. Warnings are raised for:
+
+- a script, stylesheet, font or image from a host that is not on the allowlist (a **blocked-host warning**);
+- a script, stylesheet, font or image loaded over `http://`, which never loads;
+- a resource loaded from a relative address;
+- a `data:` or `blob:` address used for a script or stylesheet;
+- an absolute-address `import` inside an inline module script.
+
+A blocked-host warning means the document tried to load from a host that is not on the list, so that part of the page will be missing or unstyled. The card names the host. Choose **Allow host** to add it to the allowlist for every document (a dialog confirms first), then reopen the document. The agent also sees the warning and normally fixes the page.
+
+## From the command line
+
+`claudette doc` publishes and searches documents from any script or terminal. It needs the Claudette app running.
+
+```sh
+claudette doc publish report.html --title "Nightly flake report" --tag ci
+claudette doc publish report.html --id <id> --summary "Tuesday run"
+claudette doc publish report.html --id <id> --base-version 3
+claudette doc search flake --tag ci
+claudette doc search --json
+```
+
+**`doc publish <file>`** reads a UTF-8 HTML file of at most 5,000,000 bytes.
+
+| Flag | Meaning |
+|---|---|
+| `--id <id>` | Publish a new version of this document. Without it, a new document is created. |
+| `--title`, `--description`, `--tag` | For a new document only. The title defaults to the page's `<title>`. Repeat `--tag` for several. They cannot be combined with `--id`. |
+| `--summary` | The change summary for this version. |
+| `--base-version <N>` | With `--id`, save only if `N` is still the current version. Otherwise nothing is saved, the versions written since are listed, and the command exits with an error. |
+
+It prints `published <id> v<n> · claudette-doc://<id>/v<n>` followed by one `warning:` line per warning. Documents published from a terminal record the workspace whose worktree contains the current directory, when there is one.
+
+**`doc search [query]`** searches across every repository and workspace and prints one line per document: id, current version, title and tags. `--tag` keeps only documents with every tag given. It works while publishing is switched off.
+
+Add `--json` to either command to print the result object. Publishing fails with a message while documents are switched off in Settings or unavailable on the platform. The `doc` commands are local only: they run on the machine where Claudette is running, and a paired remote device that calls them is refused. See the [CLI client](/claudette/features/cli-client/#documents) page for the rest of the CLI.
+
+## Claude artifacts
+
+Claude Code can also publish artifacts to claude.ai. When both are possible, **Settings → Agents → Documents → When Claude Code can also publish artifacts** chooses what happens: **Prefer Claudette documents** (the default) tells Claude Code to publish a document, **Let the agent choose** adds no guidance, and **Turn Claude artifacts off** stops Claudette from enabling Claude Code's artifact tools. See [Claude Artifacts](/claudette/features/agent-configuration/#claude-artifacts).
+
+## Where documents are stored
+
+Each version's HTML is a file at `documents/<document-id>/<number>.html` inside Claudette's data folder (`~/Library/Application Support/claudette/` on macOS and `$XDG_DATA_HOME/claudette/` on Linux, or the folder named by `CLAUDETTE_DATA_DIR`). Titles, descriptions, tags, versions, who made each one and the search index are in `claudette.db`. See [Diagnostics](/claudette/features/diagnostics/) for the data folder.
+
+Documents belong to Claudette, not to a workspace. Deleting a workspace, a repository or a chat session does not delete its documents. Each version keeps the names it was made under. There is no way to delete a document in this release: archive it to hide it.
+
+## Limits
+
+| What | Limit |
+|---|---|
+| HTML | 5,000,000 bytes |
+| Title | 200 characters, trimmed |
+| Description | 2,000 characters |
+| Change summary | 255 characters |
+| Tag | 40 characters, trimmed. Tags that differ only in case are one tag. |
+| Edits in one `doc_edit` | 1 to 200 |
+| `doc_get` page | 30,000 bytes by default, up to 5,000,000 with `max_bytes` |
+| Allowed CDN hosts | 50. A bare lowercase host name such as `cdn.example.com`, with no `https://`, port or path. |
+| Document pills in one message | 10 |
+| Quote in a pill | 2,000 characters |
+
+## Other clients
+
+The pills exist only in the desktop app. A message that carries a document reference is stored as ordinary text, so message text from `claudette chat show` and paired remote or mobile clients show the reference as a readable block of text (a sentence and one line holding the document id, version, title and any quote) instead of a pill. Documents themselves cannot be opened from those clients.
+
+## Not in this release
+
+Importing HTML files, share links, comments, presence, folders, a theme editor, editing a document inside Claudette, and browsing documents from a paired remote device or the mobile app are not available. Documents are reached from the desktop app on the machine where they were made.

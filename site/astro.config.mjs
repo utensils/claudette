@@ -106,6 +106,7 @@ export default defineConfig({
             { slug: 'features/plan-mode' },
             { slug: 'features/workflows' },
             { slug: 'features/agent-scheduling' },
+            { slug: 'features/documents' },
             { slug: 'features/slash-commands' },
             { slug: 'features/pinned-prompts' },
             { slug: 'features/authentication' },
