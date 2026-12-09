@@ -98,6 +98,9 @@ windows-sys = { version = "0.61", features = [
     # can be replaced (Windows holds an exclusive lock on the running
     # `.exe`). Probe via OpenProcess + GetExitCodeProcess.
     "Win32_System_Threading",
+    # `SHELLEXECUTEINFOW` / `ShellExecuteExW` (the opener in
+    # `commands/shell/opener.rs`) are gated on this feature.
+    "Win32_System_Registry",
 ] }
 # COM-aware bindings for the SAPI 5.4 in-process recognizer used by the
 # Windows native voice provider. `windows-sys` would force us to manage

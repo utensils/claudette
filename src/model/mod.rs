@@ -10,6 +10,8 @@ mod chat_session;
 mod checkpoint;
 pub mod diff;
 mod document;
+mod end_reason;
+mod metric_detail;
 mod metrics;
 mod pinned_prompt;
 mod remote_connection;
@@ -34,6 +36,12 @@ pub use document::{
     DocumentVersion, DocumentVersionContent, DocumentWarning, DocumentWriteResult,
     DocumentsUnavailableReason, GuideBundle, MatchRange, NewDocument, SearchScope, SearchSnippet,
     WarningCode, WriteOrigin, WriteSource,
+};
+pub use end_reason::EndReason;
+pub use metric_detail::{
+    ChurnCounts, ChurnDetail, CommitRow, CommitsDetail, CostDetail, CostSource, DailyPoint,
+    EndReasonCount, FailedSessionRow, MetricDetail, MetricKind, MetricSplit, RepoSplit, RowList,
+    SessionRow, SessionsDetail, SuccessCounts, SuccessDetail, TokensDetail, UsageSessionRow,
 };
 pub use metrics::{
     AgentCommit, AgentSession, AnalyticsMetrics, DashboardMetrics, DeletedWorkspaceSummary,

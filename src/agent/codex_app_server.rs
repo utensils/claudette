@@ -2828,6 +2828,7 @@ fn map_notification_to_agent_events_with_context(
                 duration_ms,
                 usage: None,
                 model_usage: None,
+                is_error: None,
             })]
         }
         CodexNotificationEvent::TurnFailed { message, .. } => {
@@ -2838,6 +2839,7 @@ fn map_notification_to_agent_events_with_context(
                 duration_ms: None,
                 usage: None,
                 model_usage: None,
+                is_error: None,
             })]
         }
         CodexNotificationEvent::TurnPlanUpdated {
@@ -3171,6 +3173,7 @@ fn codex_compaction_finish_event() -> AgentEvent {
         duration_ms: None,
         usage: None,
         model_usage: None,
+        is_error: None,
     })
 }
 

@@ -1,7 +1,12 @@
 import { Icon } from "../ui";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
-import { liveSessionId, summarize, taskStatus } from "../scheduler/schedulerModel";
+import {
+  liveSessionId,
+  liveWorkspaceId,
+  summarize,
+  taskStatus,
+} from "../scheduler/schedulerModel";
 import sidebarStyles from "./Sidebar.module.css";
 import styles from "./SchedulerButton.module.css";
 
@@ -17,11 +22,12 @@ export function SchedulerButton() {
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
 
   const summary = summarize(tasks, (task) => {
+    const wsId = liveWorkspaceId(task);
     const sid = liveSessionId(task);
     const running =
+      !!wsId &&
       !!sid &&
-      sessionsByWorkspace[task.workspace_id]?.find((s) => s.id === sid)?.agent_status ===
-        "Running";
+      sessionsByWorkspace[wsId]?.find((s) => s.id === sid)?.agent_status === "Running";
     return taskStatus(task, running);
   });
   const armed = summary.looping + summary.scheduled;

@@ -19,6 +19,8 @@ import { EnvTrustModal } from "./EnvTrustModal";
 import { RequiredInputsModal } from "./RequiredInputsModal";
 import { CreateScheduledTaskModal } from "./CreateScheduledTaskModal";
 import { UsageModal } from "../usage/UsageModal";
+import { MetricDetailModal } from "../metrics/detail/MetricDetailModal";
+import { METRIC_DETAIL_MODAL } from "../metrics/detail/types";
 
 export function ModalRouter() {
   const activeModal = useAppStore((s) => s.activeModal);
@@ -64,6 +66,8 @@ export function ModalRouter() {
       return <RequiredInputsModal />;
     case "createScheduledTask":
       return <CreateScheduledTaskModal />;
+    case METRIC_DETAIL_MODAL:
+      return <MetricDetailModal />;
     default:
       return null;
   }

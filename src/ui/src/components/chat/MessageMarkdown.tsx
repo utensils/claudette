@@ -9,6 +9,7 @@ import {
   REMARK_PLUGINS,
   safeUrlTransform,
 } from "../../utils/markdown";
+import { CodeBlockCollapsibleContext } from "./codeBlockCollapse";
 import { MarkdownImage, MarkdownPictureSource } from "./MarkdownImage";
 import styles from "./MessageMarkdown.module.css";
 
@@ -40,13 +41,15 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   content,
   onOpenFile,
   resolveFilePath,
+  collapsibleCodeBlocks = false,
 }: {
   content: string;
   onOpenFile?: (path: string) => boolean;
   resolveFilePath?: (path: string) => string | null;
+  collapsibleCodeBlocks?: boolean;
 }) {
   const preprocessed = useMemo(() => preprocessContent(content), [content]);
-  const body = (
+  let tree = (
     <div className={styles.body}>
       <Markdown
         remarkPlugins={REMARK_PLUGINS}
@@ -58,7 +61,14 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       </Markdown>
     </div>
   );
-  if (!onOpenFile && !resolveFilePath) return body;
+  if (collapsibleCodeBlocks) {
+    tree = (
+      <CodeBlockCollapsibleContext.Provider value={true}>
+        {tree}
+      </CodeBlockCollapsibleContext.Provider>
+    );
+  }
+  if (!onOpenFile && !resolveFilePath) return tree;
   return (
     <MarkdownFileOpenContext.Provider
       value={{
@@ -66,7 +76,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
         resolveFilePath,
       }}
     >
-      {body}
+      {tree}
     </MarkdownFileOpenContext.Provider>
   );
 });

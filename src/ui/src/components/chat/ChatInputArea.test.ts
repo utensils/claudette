@@ -53,4 +53,16 @@ describe("shouldSteerQueuedTopOnImmediateSend", () => {
       }),
     ).toBe(false);
   });
+
+  it("does not steer queued messages when the harness does not support mid-turn steering", () => {
+    expect(
+      shouldSteerQueuedTopOnImmediateSend({
+        isRunning: true,
+        isRemote: false,
+        supportsMidTurnSteer: false,
+        hasQueuedMessages: true,
+        hasComposerPayload: false,
+      }),
+    ).toBe(false);
+  });
 });

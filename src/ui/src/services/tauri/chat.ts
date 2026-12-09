@@ -222,17 +222,24 @@ export function submitAgentApproval(
   approved: boolean,
   reason?: string,
   connectionId?: string | null,
+  optionId?: string,
 ): Promise<void> {
   return viaSession(
     sessionId,
     "submit_agent_approval",
-    { tool_use_id: toolUseId, approved, reason: reason ?? null },
+    {
+      tool_use_id: toolUseId,
+      approved,
+      reason: reason ?? null,
+      ...(optionId ? { option_id: optionId } : {}),
+    },
     () =>
       invoke("submit_agent_approval", {
         sessionId,
         toolUseId,
         approved,
         reason: reason ?? null,
+        ...(optionId ? { optionId } : {}),
       }),
     connectionId,
   );

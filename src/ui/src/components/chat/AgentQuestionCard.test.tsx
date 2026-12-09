@@ -108,4 +108,59 @@ describe("AgentQuestionCard", () => {
     await click(lint);
     expect(lint.getAttribute("aria-pressed")).toBe("false");
   });
+
+  it("allows submitting empty answer for an optional single free-text question", async () => {
+    const onRespond = vi.fn();
+    const question: AgentQuestion = {
+      sessionId: "s1",
+      toolUseId: "tool1",
+      questions: [
+        {
+          question: "Any additional notes?",
+          options: [],
+          optional: true,
+        },
+      ],
+    };
+
+    const container = await render(
+      <AgentQuestionCard question={question} onRespond={onRespond} />,
+    );
+    const skipBtn = buttonNamed(container, "agent_question_skip");
+    expect(skipBtn.disabled).toBe(false);
+    await click(skipBtn);
+    expect(onRespond).toHaveBeenCalledWith({ "Any additional notes?": "" });
+  });
+
+  it("allows submitting multi-question wizard when optional follow-up is left blank", async () => {
+    const onRespond = vi.fn();
+    const question: AgentQuestion = {
+      sessionId: "s1",
+      toolUseId: "tool1",
+      questions: [
+        {
+          question: "Choose a mode",
+          options: [{ label: "Fast" }, { label: "Thorough" }],
+        },
+        {
+          question: "Extra instructions?",
+          options: [],
+          optional: true,
+        },
+      ],
+    };
+
+    const container = await render(
+      <AgentQuestionCard question={question} onRespond={onRespond} />,
+    );
+    await click(buttonNamed(container, "Fast"));
+
+    const submitBtn = buttonNamed(container, "agent_question_submit");
+    expect(submitBtn.disabled).toBe(false);
+    await click(submitBtn);
+    expect(onRespond).toHaveBeenCalledWith({
+      "Choose a mode": "Fast",
+      "Extra instructions?": "",
+    });
+  });
 });

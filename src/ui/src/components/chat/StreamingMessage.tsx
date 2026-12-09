@@ -97,6 +97,7 @@ export const StreamingMessage = memo(function StreamingMessage({
             query={searchQuery}
             onOpenFile={openFileInMonaco}
             resolveFilePath={fileIndex.resolve}
+            collapsibleCodeBlocks
           />
         </StreamingContext.Provider>
         {showCaret && <span className={caretStyles.caret} aria-hidden="true" />}

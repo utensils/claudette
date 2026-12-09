@@ -8,6 +8,7 @@ export interface AgentQuestionItem {
   question: string;
   options: Array<{ label: string; description?: string }>;
   multiSelect?: boolean;
+  optional?: boolean;
 }
 
 export interface AgentQuestion {
@@ -46,6 +47,12 @@ export interface AgentApprovalDetail {
   value: string;
 }
 
+export interface AgentApprovalOption {
+  optionId: string;
+  label: string;
+  kind: string;
+}
+
 export interface AgentApproval {
   sessionId: string;
   toolUseId: string;
@@ -58,6 +65,11 @@ export interface AgentApproval {
   // to `Pi`; Codex's own approvals leave it absent and the card falls
   // back to `Codex` for the existing wording.
   agentLabel?: string;
+  /** Native ACP permission options when the server offers finer-grained choices
+   *  such as `allow_once` vs `allow_always`. */
+  options?: AgentApprovalOption[];
+  /** Security warning surfaced by Antigravity (`agy.security.warning`). */
+  securityWarning?: string;
 }
 
 /**

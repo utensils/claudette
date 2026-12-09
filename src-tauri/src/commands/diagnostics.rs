@@ -156,7 +156,7 @@ pub fn get_log_dir() -> Option<String> {
 
 /// Reveal the log directory in the host file manager. Reuses the same
 /// opener helper as `commands::shell::open_in_editor` to keep one
-/// cross-platform path through `open` / `xdg-open` / `start`.
+/// cross-platform path through `open` / `xdg-open` / `ShellExecuteExW`.
 #[tauri::command]
 pub fn open_log_dir() -> Result<(), String> {
     let path = claudette::logging::log_dir()

@@ -57,6 +57,7 @@
   "missing_worktree_recreate_failed": "Échec de la recréation du worktree : {{error}}",
   "missing_worktree_archive_failed": "Échec de l'archivage de l'espace de travail : {{error}}",
   "agent_question_next": "Suivant",
+  "agent_question_skip": "Passer",
   "change_model": "Changer de modèle",
   "change_model_extra_usage": "Changer de modèle (usage supplémentaire : contexte 1M facturé au tarif de l'API)",
   "fast_mode_enable": "Activer le mode rapide (sortie plus rapide, même modèle)",
@@ -192,6 +193,10 @@
 
   "code_block_copy": "Copier le code",
   "code_block_copied": "Copié",
+  "code_block_expand": "Développer",
+  "code_block_collapse": "Réduire",
+  "code_block_lines_one": "{{count}} ligne",
+  "code_block_lines_other": "{{count}} lignes",
   "message_copy": "Copier le message",
   "message_copied": "Copié",
   "attachment_close_lightbox": "Fermer l'aperçu de l'image",

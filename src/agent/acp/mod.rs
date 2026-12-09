@@ -8,8 +8,10 @@
 //! retry notices, and Cloud Code Assist error envelopes) are isolated behind
 //! [`AcpDialect`] so the core protocol implementation stays provider-neutral.
 
+mod elicitation;
 pub mod protocol;
 mod subagents;
+pub mod tools;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -32,9 +34,9 @@ use crate::agent::antigravity_acp::{
 use crate::agent::environment::build_agent_command;
 use crate::agent::provider_subagents::ChildApprovals;
 use crate::agent::{
-    AgentEvent, AssistantMessage, ContentBlock, Delta, FileAttachment, InnerStreamEvent,
-    StartContentBlock, StreamEvent, TokenUsage, TurnHandle, UserContentBlock, UserEventMessage,
-    UserMessageContent,
+    AgentEvent, AssistantMessage, ContentBlock, ControlRequestInner, Delta, FileAttachment,
+    InnerStreamEvent, StartContentBlock, StreamEvent, TokenUsage, TurnHandle, UserContentBlock,
+    UserEventMessage, UserMessageContent,
 };
 
 pub use protocol::{
@@ -43,7 +45,8 @@ pub use protocol::{
     AcpRpcRequest, AcpRpcResponse, AcpRpcServerResponse, AcpSlashCommand,
     acp_mcp_servers_from_claude_config, acp_server_request_to_control_event,
     acp_server_request_to_control_event_with_label, build_acp_approval_response_payload,
-    build_acp_initialize_request, build_acp_prompt_blocks, build_acp_prompt_blocks_with_context,
+    build_acp_approval_response_payload_with_option, build_acp_initialize_request,
+    build_acp_prompt_blocks, build_acp_prompt_blocks_with_context,
     build_acp_server_response_from_control_response, build_acp_user_input_response_payload,
     extract_acp_session_models, extract_acp_tool_output, is_acp_control_input,
     normalize_acp_reasoning_effort, normalize_acp_tool_input, parse_acp_capabilities,
@@ -52,9 +55,13 @@ pub use protocol::{
 
 use protocol::{
     desired_acp_mode_candidates, extract_acp_exit_code, json_rpc_notification_value,
-    json_rpc_request_value, read_acp_message, resolve_acp_tool_name, resolve_effort_config_option,
-    resolve_legacy_mode_id, resolve_mode_config_option, resolve_model_config_option,
-    token_usage_from_prompt_result, write_acp_message,
+    json_rpc_request_value, read_acp_message, resolve_effort_config_option, resolve_legacy_mode_id,
+    resolve_mode_config_option, resolve_model_config_option, token_usage_from_prompt_result,
+    write_acp_message,
+};
+use tools::{
+    has_complete_tool_input, mcp_server_names_from_claude_config,
+    normalize_acp_tool_input_for_tool, resolve_acp_tool_name_with_mcp,
 };
 
 type AcpStdin = Arc<tokio::sync::Mutex<ChildStdin>>;
@@ -159,8 +166,12 @@ impl Default for AcpSessionOptions {
 #[derive(Debug, Default)]
 struct AcpTurnState {
     text: String,
+    last_assistant_text: String,
     thinking: String,
+    text_block_open: bool,
+    thinking_block_open: bool,
     started_tools: HashSet<String>,
+    emitted_input_tools: HashSet<String>,
     tool_names: HashMap<String, String>,
     tool_inputs: HashMap<String, Value>,
     last_context_window: Option<u64>,
@@ -170,14 +181,31 @@ struct AcpTurnState {
 impl AcpTurnState {
     fn reset_for_turn(&mut self) {
         self.text.clear();
+        self.last_assistant_text.clear();
         self.thinking.clear();
+        self.text_block_open = false;
+        self.thinking_block_open = false;
         self.started_tools.clear();
+        self.emitted_input_tools.clear();
         self.tool_names.clear();
         self.tool_inputs.clear();
         self.turn_failure_notice = None;
     }
 
     fn drain_text_and_thinking(&mut self) -> Vec<AgentEvent> {
+        let mut events = Vec::new();
+        if self.thinking_block_open {
+            self.thinking_block_open = false;
+            events.push(AgentEvent::Stream(StreamEvent::Stream {
+                event: InnerStreamEvent::ContentBlockStop { index: 1 },
+            }));
+        }
+        if self.text_block_open {
+            self.text_block_open = false;
+            events.push(AgentEvent::Stream(StreamEvent::Stream {
+                event: InnerStreamEvent::ContentBlockStop { index: 0 },
+            }));
+        }
         let mut blocks = Vec::new();
         if !self.thinking.is_empty() {
             blocks.push(ContentBlock::Thinking {
@@ -185,21 +213,22 @@ impl AcpTurnState {
             });
         }
         if !self.text.is_empty() {
-            blocks.push(ContentBlock::Text {
-                text: std::mem::take(&mut self.text),
-            });
+            let drained_text = std::mem::take(&mut self.text);
+            if !drained_text.trim().is_empty() {
+                self.last_assistant_text = drained_text.clone();
+            }
+            blocks.push(ContentBlock::Text { text: drained_text });
         }
-        if blocks.is_empty() {
-            Vec::new()
-        } else {
-            vec![AgentEvent::Stream(StreamEvent::Assistant {
+        if !blocks.is_empty() {
+            events.push(AgentEvent::Stream(StreamEvent::Assistant {
                 message: AssistantMessage {
                     content: blocks,
                     model: None,
                 },
                 parent_tool_use_id: None,
-            })]
+            }));
         }
+        events
     }
 }
 
@@ -214,18 +243,21 @@ pub struct AcpSession {
     pending: PendingAcpRequests,
     next_request_id: AtomicI64,
     working_dir: PathBuf,
-    model: Option<String>,
-    permission_level: AcpPermissionLevel,
-    plan_mode: bool,
-    reasoning_effort: Option<String>,
+    model: Arc<tokio::sync::Mutex<Option<String>>>,
+    permission_level: Arc<tokio::sync::Mutex<AcpPermissionLevel>>,
+    plan_mode: Arc<tokio::sync::Mutex<bool>>,
+    reasoning_effort: Arc<tokio::sync::Mutex<Option<String>>>,
     resume_session_id: Option<String>,
     custom_instructions: Option<String>,
     mcp_config: Option<String>,
+    known_mcp_servers: Arc<Vec<String>>,
     /// This session's child-run credential, used only to scrub stderr and
     /// RPC error messages; `None` for probes.
     child_auth: Option<String>,
     capabilities: Arc<tokio::sync::Mutex<AcpCapabilities>>,
     acp_session_id: Arc<tokio::sync::Mutex<Option<String>>>,
+    config_options: Arc<tokio::sync::Mutex<Vec<Value>>>,
+    current_mode: Arc<tokio::sync::Mutex<Option<String>>>,
     available_commands: Arc<tokio::sync::Mutex<Vec<AcpSlashCommand>>>,
     turn_state: Arc<tokio::sync::Mutex<AcpTurnState>>,
 }
@@ -335,6 +367,9 @@ impl AcpSession {
             .take()
             .ok_or_else(|| format!("Failed to capture {agent_label} ACP stderr"))?;
 
+        let known_mcp_servers = Arc::new(mcp_server_names_from_claude_config(
+            options.mcp_config.as_deref(),
+        ));
         let (event_tx, _) = broadcast::channel(2048);
         let session = Self {
             pid,
@@ -347,19 +382,24 @@ impl AcpSession {
             pending: Arc::new(tokio::sync::Mutex::new(BTreeMap::new())),
             next_request_id: AtomicI64::new(1),
             working_dir: working_dir.to_path_buf(),
-            model: options.model,
-            permission_level: options.permission_level,
-            plan_mode: options.plan_mode,
-            reasoning_effort: normalize_acp_reasoning_effort(options.reasoning_effort.as_deref()),
+            model: Arc::new(tokio::sync::Mutex::new(options.model)),
+            permission_level: Arc::new(tokio::sync::Mutex::new(options.permission_level)),
+            plan_mode: Arc::new(tokio::sync::Mutex::new(options.plan_mode)),
+            reasoning_effort: Arc::new(tokio::sync::Mutex::new(normalize_acp_reasoning_effort(
+                options.reasoning_effort.as_deref(),
+            ))),
             resume_session_id: options.resume_session_id,
             custom_instructions: crate::session_dirs::append_additional_dirs_instructions(
                 options.custom_instructions.as_deref(),
                 &options.additional_dirs,
             ),
             mcp_config: options.mcp_config,
+            known_mcp_servers,
             child_auth: child_auth.clone(),
             capabilities: Arc::new(tokio::sync::Mutex::new(AcpCapabilities::default())),
             acp_session_id: Arc::new(tokio::sync::Mutex::new(None)),
+            config_options: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            current_mode: Arc::new(tokio::sync::Mutex::new(None)),
             available_commands: Arc::new(tokio::sync::Mutex::new(Vec::new())),
             turn_state: Arc::new(tokio::sync::Mutex::new(AcpTurnState::default())),
         };
@@ -410,16 +450,19 @@ impl AcpSession {
             pending: Arc::new(tokio::sync::Mutex::new(BTreeMap::new())),
             next_request_id: AtomicI64::new(1),
             working_dir: PathBuf::from("/tmp"),
-            model: None,
-            permission_level: AcpPermissionLevel::Readonly,
-            plan_mode: false,
-            reasoning_effort: None,
+            model: Arc::new(tokio::sync::Mutex::new(None)),
+            permission_level: Arc::new(tokio::sync::Mutex::new(AcpPermissionLevel::Readonly)),
+            plan_mode: Arc::new(tokio::sync::Mutex::new(false)),
+            reasoning_effort: Arc::new(tokio::sync::Mutex::new(None)),
             resume_session_id: None,
             custom_instructions: None,
             mcp_config: None,
+            known_mcp_servers: Arc::new(Vec::new()),
             child_auth: None,
             capabilities: Arc::new(tokio::sync::Mutex::new(AcpCapabilities::default())),
             acp_session_id: Arc::new(tokio::sync::Mutex::new(None)),
+            config_options: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            current_mode: Arc::new(tokio::sync::Mutex::new(None)),
             available_commands: Arc::new(tokio::sync::Mutex::new(Vec::new())),
             turn_state: Arc::new(tokio::sync::Mutex::new(AcpTurnState::default())),
         }
@@ -616,6 +659,8 @@ impl AcpSession {
         let pending = self.pending.clone();
         let event_tx = self.event_tx.clone();
         let turn_state = self.turn_state.clone();
+        let plan_mode_flag = self.plan_mode.clone();
+        let current_mode_flag = self.current_mode.clone();
         let child_auth = self.child_auth.clone();
         let dialect = self.dialect;
         let agent_label = self.agent_label.clone();
@@ -644,16 +689,19 @@ impl AcpSession {
         tokio::spawn(async move {
             let outcome = rx.await;
             let duration_ms = Some(started_at.elapsed().as_millis() as i64);
-            let (drained, failure_notice, last_window) = {
+            let (drained, failure_notice, last_window, last_assistant_text) = {
                 let mut state = turn_state.lock().await;
                 let drained = state.drain_text_and_thinking();
                 let notice = state.turn_failure_notice.take();
                 let window = state.last_context_window;
-                (drained, notice, window)
+                let last_text = std::mem::take(&mut state.last_assistant_text);
+                (drained, notice, window, last_text)
             };
             for ev in drained {
                 let _ = event_tx.send(ev);
             }
+            let in_plan_mode = *plan_mode_flag.lock().await
+                || current_mode_flag.lock().await.as_deref() == Some("plan");
             let result_event = match outcome {
                 Ok(Ok(response)) => {
                     let stop_reason = response
@@ -670,6 +718,7 @@ impl AcpSession {
                             duration_ms,
                             usage,
                             model_usage: None,
+                            is_error: None,
                         })
                     } else if stop_reason == "refusal" {
                         AgentEvent::Stream(StreamEvent::Result {
@@ -679,8 +728,29 @@ impl AcpSession {
                             duration_ms,
                             usage,
                             model_usage: None,
+                            is_error: None,
                         })
                     } else {
+                        if in_plan_mode
+                            && stop_reason == "end_turn"
+                            && !last_assistant_text.trim().is_empty()
+                        {
+                            let tool_use_id = format!("acp-plan-approval-{}", uuid::Uuid::new_v4());
+                            let _ =
+                                event_tx.send(AgentEvent::Stream(StreamEvent::ControlRequest {
+                                    request_id: format!("synthetic-acp-plan-{tool_use_id}"),
+                                    request: ControlRequestInner::CanUseTool {
+                                        tool_name: "ExitPlanMode".to_string(),
+                                        tool_use_id,
+                                        input: json!({
+                                            "codexSyntheticPlan": true,
+                                            "acpSyntheticPlan": true,
+                                            "codexPlanContent": last_assistant_text,
+                                            "allowedPrompts": [],
+                                        }),
+                                    },
+                                }));
+                        }
                         AgentEvent::Stream(StreamEvent::Result {
                             subtype: "success".to_string(),
                             result: None,
@@ -688,6 +758,7 @@ impl AcpSession {
                             duration_ms,
                             usage,
                             model_usage: None,
+                            is_error: None,
                         })
                     }
                 }
@@ -709,6 +780,7 @@ impl AcpSession {
                     duration_ms,
                     usage: None,
                     model_usage: None,
+                    is_error: None,
                 }),
                 Err(_) => AgentEvent::Stream(StreamEvent::Result {
                     subtype: "error".to_string(),
@@ -719,6 +791,7 @@ impl AcpSession {
                     duration_ms,
                     usage: None,
                     model_usage: None,
+                    is_error: None,
                 }),
             };
             let _ = event_tx.send(result_event);
@@ -912,6 +985,30 @@ impl AcpSession {
         Ok(session_id)
     }
 
+    /// Apply model, reasoning effort, and mode changes live on the running ACP
+    /// session via `session/set_config_option`, avoiding a subprocess restart.
+    pub async fn update_session_config(
+        &self,
+        model: Option<&str>,
+        effort: Option<&str>,
+        permission_level: AcpPermissionLevel,
+        plan_mode: bool,
+    ) -> Result<(), String> {
+        *self.model.lock().await = model.map(str::to_string);
+        *self.reasoning_effort.lock().await = normalize_acp_reasoning_effort(effort);
+        *self.permission_level.lock().await = permission_level;
+        *self.plan_mode.lock().await = plan_mode;
+
+        let Some(session_id) = self.acp_session_id.lock().await.clone() else {
+            return Ok(());
+        };
+        let cached = self.config_options.lock().await.clone();
+        let synthetic_result = json!({ "configOptions": cached });
+        self.apply_session_options(&session_id, &synthetic_result)
+            .await;
+        Ok(())
+    }
+
     async fn apply_session_options(&self, session_id: &str, session_result: &Value) {
         let mut config_options = session_result
             .get("configOptions")
@@ -920,9 +1017,9 @@ impl AcpSession {
             .unwrap_or_default();
 
         // 1. Model selection (with optional leveled-ID decomposition).
-        let mut effective_effort = self.reasoning_effort.clone();
-        if let Some(requested_model) = self
-            .model
+        let requested_model = self.model.lock().await.clone();
+        let mut effective_effort = self.reasoning_effort.lock().await.clone();
+        if let Some(requested_model) = requested_model
             .as_deref()
             .map(str::trim)
             .filter(|m| !m.is_empty())
@@ -965,13 +1062,19 @@ impl AcpSession {
         }
 
         // 3. Session mode (`plan`, `accept-edits`, `auto`, `default`).
-        let desired_modes = desired_acp_mode_candidates(self.permission_level, self.plan_mode);
+        let permission_level = *self.permission_level.lock().await;
+        let plan_mode = *self.plan_mode.lock().await;
+        let desired_modes = desired_acp_mode_candidates(permission_level, plan_mode);
         if let Some((config_id, mode_value)) =
             resolve_mode_config_option(&config_options, &desired_modes)
         {
-            let _ = self
+            if let Some(updated) = self
                 .set_config_option(session_id, &config_id, &mode_value)
-                .await;
+                .await
+            {
+                config_options = updated;
+            }
+            *self.current_mode.lock().await = Some(mode_value);
         } else if let Some(mode_id) = resolve_legacy_mode_id(session_result, &desired_modes) {
             let _ = self
                 .send_request(
@@ -986,6 +1089,11 @@ impl AcpSession {
                     Some(ACP_CONTROL_TIMEOUT),
                 )
                 .await;
+            *self.current_mode.lock().await = Some(mode_id);
+        }
+
+        if !config_options.is_empty() {
+            *self.config_options.lock().await = config_options;
         }
     }
 
@@ -1113,6 +1221,10 @@ impl AcpSession {
         let stdin = self.stdin.clone();
         let turn_state = self.turn_state.clone();
         let available_commands = self.available_commands.clone();
+        let config_options = self.config_options.clone();
+        let current_mode = self.current_mode.clone();
+        let plan_mode = self.plan_mode.clone();
+        let known_mcp_servers = self.known_mcp_servers.clone();
         let root_session = self.acp_session_id.clone();
         let resume_session = self.resume_session_id.clone();
         let dialect = self.dialect;
@@ -1150,6 +1262,10 @@ impl AcpSession {
                             stdin.as_ref(),
                             &turn_state,
                             &available_commands,
+                            &config_options,
+                            &current_mode,
+                            &plan_mode,
+                            &known_mcp_servers,
                             message,
                         )
                         .await;
@@ -1305,6 +1421,10 @@ async fn route_acp_message(
     stdin: Option<&AcpStdin>,
     turn_state: &Arc<tokio::sync::Mutex<AcpTurnState>>,
     available_commands: &Arc<tokio::sync::Mutex<Vec<AcpSlashCommand>>>,
+    config_options: &Arc<tokio::sync::Mutex<Vec<Value>>>,
+    current_mode: &Arc<tokio::sync::Mutex<Option<String>>>,
+    plan_mode: &Arc<tokio::sync::Mutex<bool>>,
+    known_mcp_servers: &[String],
     message: AcpRpcMessage,
 ) {
     match message {
@@ -1331,9 +1451,17 @@ async fn route_acp_message(
                 && let Some(params) = notification.params.as_ref()
                 && let Some(update) = params.get("update")
             {
-                let events =
-                    handle_acp_session_update(dialect, turn_state, available_commands, update)
-                        .await;
+                let events = handle_acp_session_update(
+                    dialect,
+                    turn_state,
+                    available_commands,
+                    config_options,
+                    current_mode,
+                    plan_mode,
+                    known_mcp_servers,
+                    update,
+                )
+                .await;
                 for event in events {
                     let _ = event_tx.send(event);
                 }
@@ -1385,10 +1513,15 @@ async fn route_acp_message(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_acp_session_update(
     dialect: AcpDialect,
     turn_state: &Arc<tokio::sync::Mutex<AcpTurnState>>,
     available_commands: &Arc<tokio::sync::Mutex<Vec<AcpSlashCommand>>>,
+    config_options: &Arc<tokio::sync::Mutex<Vec<Value>>>,
+    current_mode: &Arc<tokio::sync::Mutex<Option<String>>>,
+    plan_mode: &Arc<tokio::sync::Mutex<bool>>,
+    known_mcp_servers: &[String],
     update: &Value,
 ) -> Vec<AgentEvent> {
     let kind = update
@@ -1418,15 +1551,32 @@ async fn handle_acp_session_update(
                 return Vec::new();
             }
             let mut state = turn_state.lock().await;
+            let mut events = Vec::new();
+            if state.thinking_block_open {
+                state.thinking_block_open = false;
+                events.push(AgentEvent::Stream(StreamEvent::Stream {
+                    event: InnerStreamEvent::ContentBlockStop { index: 1 },
+                }));
+            }
+            if !state.text_block_open {
+                state.text_block_open = true;
+                events.push(AgentEvent::Stream(StreamEvent::Stream {
+                    event: InnerStreamEvent::ContentBlockStart {
+                        index: 0,
+                        content_block: Some(StartContentBlock::Text {}),
+                    },
+                }));
+            }
             state.text.push_str(text);
-            vec![AgentEvent::Stream(StreamEvent::Stream {
+            events.push(AgentEvent::Stream(StreamEvent::Stream {
                 event: InnerStreamEvent::ContentBlockDelta {
                     index: 0,
                     delta: Delta::Text {
                         text: text.to_string(),
                     },
                 },
-            })]
+            }));
+            events
         }
         "agent_thought_chunk" => {
             let Some(thinking) = update
@@ -1439,15 +1589,26 @@ async fn handle_acp_session_update(
                 return Vec::new();
             };
             let mut state = turn_state.lock().await;
+            let mut events = Vec::new();
+            if !state.thinking_block_open {
+                state.thinking_block_open = true;
+                events.push(AgentEvent::Stream(StreamEvent::Stream {
+                    event: InnerStreamEvent::ContentBlockStart {
+                        index: 1,
+                        content_block: Some(StartContentBlock::Thinking {}),
+                    },
+                }));
+            }
             state.thinking.push_str(thinking);
-            vec![AgentEvent::Stream(StreamEvent::Stream {
+            events.push(AgentEvent::Stream(StreamEvent::Stream {
                 event: InnerStreamEvent::ContentBlockDelta {
                     index: 1,
                     delta: Delta::Thinking {
                         thinking: thinking.to_string(),
                     },
                 },
-            })]
+            }));
+            events
         }
         "tool_call" | "tool_call_update" => {
             let Some(tool_call_id) = update
@@ -1459,37 +1620,44 @@ async fn handle_acp_session_update(
             };
             let mut events = Vec::new();
             let mut state = turn_state.lock().await;
-            let tool_name = resolve_acp_tool_name(
+            let tool_name = resolve_acp_tool_name_with_mcp(
                 update,
                 state.tool_names.get(tool_call_id).map(String::as_str),
+                known_mcp_servers,
             );
             state
                 .tool_names
                 .insert(tool_call_id.to_string(), tool_name.clone());
 
-            let normalized_input = normalize_acp_tool_input(update);
+            let normalized_input = normalize_acp_tool_input_for_tool(update, &tool_name);
             if let Some(input) = normalized_input {
                 state.tool_inputs.insert(tool_call_id.to_string(), input);
             }
 
+            let status = update.get("status").and_then(Value::as_str);
+            let is_terminal = matches!(status, Some("completed" | "failed"));
+            let index = acp_tool_block_index(tool_call_id);
+
             if state.started_tools.insert(tool_call_id.to_string()) {
                 events.extend(state.drain_text_and_thinking());
-                let input = state
-                    .tool_inputs
-                    .get(tool_call_id)
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
-                let index = acp_tool_block_index(tool_call_id);
                 events.push(AgentEvent::Stream(StreamEvent::Stream {
                     event: InnerStreamEvent::ContentBlockStart {
                         index,
                         content_block: Some(StartContentBlock::ToolUse {
                             id: tool_call_id.to_string(),
-                            name: tool_name,
+                            name: tool_name.clone(),
                             input: None,
                         }),
                     },
                 }));
+            }
+
+            let latest_input = state.tool_inputs.get(tool_call_id).cloned();
+            let should_emit_input = !state.emitted_input_tools.contains(tool_call_id)
+                && (is_terminal || has_complete_tool_input(&tool_name, latest_input.as_ref()));
+            if should_emit_input {
+                state.emitted_input_tools.insert(tool_call_id.to_string());
+                let input = latest_input.unwrap_or_else(|| json!({}));
                 events.push(AgentEvent::Stream(StreamEvent::Stream {
                     event: InnerStreamEvent::ContentBlockDelta {
                         index,
@@ -1503,8 +1671,7 @@ async fn handle_acp_session_update(
                 }));
             }
 
-            let status = update.get("status").and_then(Value::as_str);
-            if matches!(status, Some("completed" | "failed")) {
+            if is_terminal {
                 let output = extract_acp_tool_output(update).unwrap_or_default();
                 let is_error = status == Some("failed")
                     || extract_acp_exit_code(update).is_some_and(|code| code != 0);
@@ -1571,7 +1738,7 @@ async fn handle_acp_session_update(
                 return Vec::new();
             }
             let input = json!({ "todos": todos });
-            let tool_use_id = "acp-plan".to_string();
+            let tool_use_id = format!("acp-plan-{}", uuid::Uuid::new_v4());
             let index = acp_tool_block_index(&tool_use_id);
             vec![
                 AgentEvent::Stream(StreamEvent::Stream {
@@ -1613,10 +1780,67 @@ async fn handle_acp_session_update(
         "available_commands_update" => {
             let commands = parse_available_commands(update);
             *available_commands.lock().await = commands;
+            vec![acp_system_event("acp_commands_updated", None)]
+        }
+        "current_mode_update" => {
+            let mode_id = update
+                .get("currentModeId")
+                .or_else(|| update.get("modeId"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if let Some(mode) = mode_id {
+                *current_mode.lock().await = Some(mode.clone());
+                *plan_mode.lock().await = mode == "plan";
+                vec![acp_system_event("acp_mode_changed", Some(mode))]
+            } else {
+                Vec::new()
+            }
+        }
+        "config_option_update" => {
+            if let Some(opts) = update.get("configOptions").and_then(Value::as_array) {
+                *config_options.lock().await = opts.clone();
+                if let Some(mode_val) = opts
+                    .iter()
+                    .find(|o| {
+                        o.get("category").and_then(Value::as_str) == Some("mode")
+                            || o.get("id").and_then(Value::as_str) == Some("mode")
+                    })
+                    .and_then(|o| o.get("currentValue"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                {
+                    *current_mode.lock().await = Some(mode_val.clone());
+                    *plan_mode.lock().await = mode_val == "plan";
+                    return vec![acp_system_event("acp_mode_changed", Some(mode_val))];
+                }
+            }
             Vec::new()
         }
         _ => Vec::new(),
     }
+}
+
+fn acp_system_event(subtype: &str, state: Option<String>) -> AgentEvent {
+    AgentEvent::Stream(StreamEvent::System {
+        subtype: subtype.to_string(),
+        session_id: None,
+        state,
+        detail: None,
+        task_id: None,
+        tool_use_id: None,
+        output_file: None,
+        summary: None,
+        description: None,
+        last_tool_name: None,
+        usage: None,
+        workflow_progress: None,
+        status: None,
+        compact_result: None,
+        compact_metadata: None,
+        command_line: None,
+    })
 }
 
 fn acp_tool_block_index(tool_call_id: &str) -> usize {
