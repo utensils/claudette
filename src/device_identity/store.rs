@@ -46,8 +46,13 @@ pub trait SecretStore: Send + Sync {
     /// Added for relay tokens (#1118), which must be discarded after a
     /// failed refresh. The default overwrites the item with zero bytes,
     /// a tombstone that readers of such items treat as "none"; the
-    /// keychain and memory stores delete for real. Never call this on the
-    /// device identity's own item.
+    /// keychain and memory stores delete for real.
+    ///
+    /// Never call this on a device identity item that is still in use.
+    /// The one exception is retiring an install for good: the mobile app's
+    /// "Remove relay from this phone" (#1122) deletes the identity item of
+    /// an install whose id it rotates at the same time, so nothing reads
+    /// that item again and the next identity lives under a new account.
     fn delete(&self, account: &str) -> Result<(), IdentityError> {
         self.set(account, &[])
     }

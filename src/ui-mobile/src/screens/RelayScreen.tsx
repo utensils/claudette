@@ -91,21 +91,40 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
     [checkRemoved],
   );
 
+  // Resolves to whether the enrolment started.
   const begin = useCallback(
-    async (linkOrUrl: string, typedCode?: string, replace = false) => {
+    async (
+      linkOrUrl: string,
+      typedCode?: string,
+      replace = false,
+    ): Promise<boolean> => {
       setError(null);
       setBusy(true);
       try {
         const started = await relayBeginEnrol(linkOrUrl, typedCode, replace);
         setPhase({ kind: "waiting", started });
+        return true;
       } catch (e) {
         setError(String(e));
+        return false;
       } finally {
         setBusy(false);
       }
     },
     [],
   );
+
+  // "Remove and add again": the old enrolment may be gone even if the
+  // redeem failed, so re-read the status and offer a fresh start.
+  const handleReplace = async (link: string) => {
+    if (await begin(link, undefined, true)) return;
+    try {
+      setStatus(await relayStatus());
+    } catch {
+      // Keep the redeem error on screen.
+    }
+    setPhase({ kind: "choose" });
+  };
 
   const enrolled = useCallback(() => {
     setError(null);
@@ -469,7 +488,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
             <button
               className="primary"
               disabled={busy}
-              onClick={() => void begin(phase.link, undefined, true)}
+              onClick={() => void handleReplace(phase.link)}
             >
               Remove relay from this phone and add it again
             </button>

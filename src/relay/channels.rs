@@ -104,7 +104,54 @@ pub enum ConnectionState {
     Connecting,
     Connected,
     Reconnecting { attempt: u32, delay_ms: u64 },
-    Stopped(String),
+    Stopped(StopReason),
+}
+
+/// Why the socket task stopped for good. Typed so callers can tell their
+/// own shutdown from a relay that refuses this device.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum StopReason {
+    /// [`ChannelsClient::shutdown`] or the client was dropped.
+    ShutDown,
+    /// The relay revoked this device (`device_revoked`).
+    DeviceRevoked,
+    /// The device is not enrolled.
+    NotEnrolled,
+    /// No usable tokens and no way to renew them.
+    SignInRequired,
+    /// The relay speaks no protocol version this client does.
+    Incompatible,
+    /// Any other fatal socket-auth failure.
+    Other { message: String },
+}
+
+impl StopReason {
+    /// The stop reason for a fatal socket-auth error.
+    pub fn from_error(e: &RelayError) -> Self {
+        match e {
+            RelayError::DeviceRevoked => Self::DeviceRevoked,
+            RelayError::NotEnrolled => Self::NotEnrolled,
+            RelayError::SignInRequired => Self::SignInRequired,
+            RelayError::Incompatible { .. } => Self::Incompatible,
+            other => Self::Other {
+                message: other.to_string(),
+            },
+        }
+    }
+}
+
+impl std::fmt::Display for StopReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ShutDown => f.write_str("shut down"),
+            Self::DeviceRevoked => f.write_str("this device was revoked from its account"),
+            Self::NotEnrolled => f.write_str("this device is not enrolled with the relay"),
+            Self::SignInRequired => f.write_str("the relay needs a new sign-in"),
+            Self::Incompatible => f.write_str("the relay speaks a newer protocol"),
+            Self::Other { message } => f.write_str(message),
+        }
+    }
 }
 
 /// What the socket task reports.
@@ -366,7 +413,7 @@ struct Runner {
     topics: HashMap<String, Topic>,
     pending: HashMap<String, Pending>,
     next_ref: u64,
-    stop: Option<String>,
+    stop: Option<StopReason>,
 }
 
 /// Why `serve` returned.
@@ -414,7 +461,7 @@ impl Runner {
             let target = match self.auth.prepare(attempt).await {
                 Ok(t) => Some(t),
                 Err(AuthFailure::Fatal(e)) => {
-                    self.stop = Some(e.to_string());
+                    self.stop = Some(StopReason::from_error(&e));
                     None
                 }
                 Err(AuthFailure::Retry(why)) => {
@@ -453,7 +500,7 @@ impl Runner {
                     Some(Err(ConnectError::Rejected { status, body })) => {
                         let code = rejection_code(body.as_deref());
                         match self.auth.rejected(status, code, &target.token).await {
-                            AuthFailure::Fatal(e) => self.stop = Some(e.to_string()),
+                            AuthFailure::Fatal(e) => self.stop = Some(StopReason::from_error(&e)),
                             AuthFailure::Retry(why) => {
                                 tracing::info!(target: "claudette::relay", status, %why, "relay refused socket");
                             }
@@ -481,12 +528,12 @@ impl Runner {
                 tokio::select! {
                     _ = &mut sleep => break,
                     cmd = self.cmd_rx.recv() => {
-                        if !self.offline_cmd(cmd) { self.stop.get_or_insert_with(|| "shut down".into()); break; }
+                        if !self.offline_cmd(cmd) { self.stop.get_or_insert(StopReason::ShutDown); break; }
                     }
                 }
             }
         }
-        let reason = self.stop.clone().unwrap_or_else(|| "shut down".into());
+        let reason = self.stop.clone().unwrap_or(StopReason::ShutDown);
         self.fail_all(|| RelayError::Closed);
         let _ = self.state.send(ConnectionState::Stopped(reason));
     }
@@ -495,7 +542,7 @@ impl Runner {
     fn offline_cmd(&mut self, cmd: Option<Cmd>) -> bool {
         match cmd {
             None | Some(Cmd::Shutdown) => {
-                self.stop.get_or_insert_with(|| "shut down".into());
+                self.stop.get_or_insert(StopReason::ShutDown);
                 false
             }
             Some(Cmd::Join {
@@ -623,7 +670,7 @@ impl Runner {
                 cmd = self.cmd_rx.recv() => match cmd {
                     None | Some(Cmd::Shutdown) => {
                         let _ = sink.send(Message::Close(None)).await;
-                        self.stop.get_or_insert_with(|| "shut down".into());
+                        self.stop.get_or_insert(StopReason::ShutDown);
                         return Ended::Shutdown;
                     }
                     Some(Cmd::Join { topic, payload, reply }) => {

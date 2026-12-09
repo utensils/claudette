@@ -38,7 +38,7 @@ use claudette::db::Database;
 use claudette::device_identity::{DeviceIdentity, IdentityError, SecretStore, install_account};
 use claudette::relay::api::{OidcLogin, OidcPoll};
 use claudette::relay::channels::ChannelsConfig;
-use claudette::relay::channels::ConnectionState;
+use claudette::relay::channels::{ConnectionState, StopReason};
 use claudette::relay::device_log::DeviceKind;
 use claudette::relay::encoding::{RelayOrigin, b64_decode_fixed};
 use claudette::relay::enrol::{EnrolQr, UserConfirmed};
@@ -595,23 +595,56 @@ impl RelayState {
         Ok(Some(client))
     }
 
-    /// Wait for the control socket; a socket the relay refused for good
-    /// (revoked device, tokens it will not renew) marks the enrolment
-    /// removed with the relay's reason instead of timing out.
-    async fn wait_ready(&self, client: &RelayClient) -> Result<(), String> {
-        let ready = client.wait_ready(READY_TIMEOUT).await;
-        if let Some(state) = client.connection_state().await
-            && let ConnectionState::Stopped(reason) = state.borrow().clone()
-        {
-            let reason = format!(
-                "The relay refused this phone ({reason}). Remove the relay from this phone and add it again."
-            );
-            self.set_removed(Some(reason.clone()));
-            return Err(reason);
+    /// Wait for the control socket. A socket that stops meanwhile ends the
+    /// wait at once: a relay that refuses this device for good (revoked,
+    /// not enrolled, no way to renew tokens) marks the enrolment removed;
+    /// a stop this state caused itself (turn off, remove, switching relay)
+    /// or any other stop does not.
+    async fn wait_ready(&self, client: &Arc<RelayClient>) -> Result<(), String> {
+        let state = client.connection_state().await;
+        let stopped = async move {
+            let Some(mut rx) = state else {
+                return std::future::pending().await;
+            };
+            // The watch guard is not `Send`: take the reason out at once.
+            let reason = rx
+                .wait_for(|s| matches!(s, ConnectionState::Stopped(_)))
+                .await
+                .ok()
+                .map(|s| match &*s {
+                    ConnectionState::Stopped(reason) => reason.clone(),
+                    _ => StopReason::ShutDown,
+                });
+            match reason {
+                Some(reason) => reason,
+                // The socket task is gone without a state: wait for ready.
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            ready = client.wait_ready(READY_TIMEOUT) => ready.map_err(|e| {
+                format!("Could not reach the relay ({e}). Check your connection and try again.")
+            }),
+            reason = stopped => Err(self.on_stop(client, reason).await),
         }
-        ready.map_err(|e| {
-            format!("Could not reach the relay ({e}). Check your connection and try again.")
-        })
+    }
+
+    /// What a stopped socket means for the user, marking the enrolment
+    /// removed only when the relay refused this device.
+    async fn on_stop(&self, client: &Arc<RelayClient>, reason: StopReason) -> String {
+        let current = self
+            .client
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|c| Arc::ptr_eq(c, client));
+        match stop_outcome(current, &reason) {
+            StopOutcome::Removed(msg) => {
+                self.set_removed(Some(msg.clone()));
+                msg
+            }
+            StopOutcome::Error(msg) => msg,
+        }
     }
 
     /// Redeem an enrolment link or code. The phone then waits for the
@@ -965,6 +998,7 @@ impl RelayState {
     /// the phone from the account is a revoke from another device.
     pub async fn turn_off(&self, db_path: &Path) -> Result<(), String> {
         *self.flow.lock().await = None;
+        self.set_removed(None);
         if let Some(c) = self.client.lock().await.take() {
             c.close().await;
         }
@@ -978,6 +1012,7 @@ impl RelayState {
         if !db_path.exists() || enrolled_relay(db_path).map_err(err)?.is_none() {
             return Err("This phone is not enrolled with a relay".into());
         }
+        self.set_removed(None);
         let db = Database::open(db_path).map_err(err)?;
         db.set_app_setting(SETTING_ENABLED, "true").map_err(err)
     }
@@ -1053,6 +1088,41 @@ impl RelayState {
         Ok(())
     }
 }
+
+/// What a stopped control socket means.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopOutcome {
+    /// The relay refused this device for good; offer removing the relay.
+    Removed(String),
+    /// Show this and leave the enrolment as it is.
+    Error(String),
+}
+
+/// What text to show for the
+/// [`StopReason`] of the client this state currently runs (`current`) or
+/// of one it already closed.
+pub fn stop_outcome(current: bool, reason: &StopReason) -> StopOutcome {
+    if !current || *reason == StopReason::ShutDown {
+        return StopOutcome::Error("The relay connection was closed.".into());
+    }
+    match reason {
+        StopReason::DeviceRevoked | StopReason::NotEnrolled => {
+            StopOutcome::Removed(NOT_IN_ACCOUNT.into())
+        }
+        StopReason::SignInRequired => StopOutcome::Removed(
+            "The relay no longer accepts this phone's sign-in. Remove the relay from this phone and add it again.".into(),
+        ),
+        StopReason::Incompatible => StopOutcome::Error(UPDATE_APP.into()),
+        StopReason::ShutDown => unreachable!("handled above"),
+        StopReason::Other { message } => StopOutcome::Error(format!(
+            "The relay refused this phone ({message}). Try again later."
+        )),
+    }
+}
+
+/// The relay speaks a newer protocol than this app.
+pub const UPDATE_APP: &str =
+    "This relay needs a newer version of Claudette. Update the app to use it.";
 
 /// How long the machine list waits for the first presence state after
 /// the socket is ready.

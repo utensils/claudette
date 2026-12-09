@@ -703,11 +703,27 @@ async fn reset_deletes_the_old_key_and_tokens() {
         claudette::relay::tokens::token_account(&account, &RelayOrigin::parse(ORIGIN).unwrap());
     store.set(&account, b"key").unwrap();
     store.set(&tokens, b"tokens").unwrap();
+    // Items reset must not touch: a desktop instance's identity on the same
+    // keychain (desktop fallback) and another install's key and tokens.
+    let desktop = claudette::device_identity::keychain_account(dir.path()).unwrap();
+    let other = install_account(&Uuid::new_v4());
+    let other_tokens =
+        claudette::relay::tokens::token_account(&other, &RelayOrigin::parse(ORIGIN).unwrap());
+    for item in [&desktop, &other, &other_tokens] {
+        store.set(item, b"keep").unwrap();
+    }
 
     relay.reset(&path).await.unwrap();
 
     assert!(store.get(&account).unwrap().is_none());
     assert!(store.get(&tokens).unwrap().is_none());
+    for item in [&desktop, &other, &other_tokens] {
+        assert_eq!(
+            store.get(item).unwrap().as_deref().map(Vec::as_slice),
+            Some(&b"keep"[..]),
+            "{item}"
+        );
+    }
 }
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -719,4 +735,103 @@ fn the_relay_directory_is_excluded_from_backups() {
     assert!(!is_excluded_from_backup(&relay_dir).unwrap());
     exclude_from_backup(&relay_dir).unwrap();
     assert!(is_excluded_from_backup(&relay_dir).unwrap());
+}
+
+// ---- A stopped control socket ----
+
+use claudette::relay::channels::StopReason;
+
+#[test]
+fn only_a_refusing_relay_marks_the_enrolment_removed() {
+    use StopReason as R;
+    let removed = |r: &R| matches!(stop_outcome(true, r), StopOutcome::Removed(_));
+    assert!(removed(&R::DeviceRevoked));
+    assert!(removed(&R::NotEnrolled));
+    assert!(removed(&R::SignInRequired));
+    assert!(!removed(&R::ShutDown));
+    assert!(!removed(&R::Other {
+        message: "x".into()
+    }));
+    assert_eq!(
+        stop_outcome(true, &R::Incompatible),
+        StopOutcome::Error(UPDATE_APP.into())
+    );
+    // A client this state already closed never marks anything.
+    assert!(!matches!(
+        stop_outcome(false, &R::DeviceRevoked),
+        StopOutcome::Removed(_)
+    ));
+}
+
+/// Enrol this install for real: its own key is the root of a pinned own
+/// log, so the client starts and opens its socket.
+fn enrolled_with_key(path: &Path, store: &MemoryStore) {
+    let identity =
+        DeviceIdentity::load_or_create_in(store, &install_account(&install_id(path).unwrap()))
+            .unwrap();
+    let account = Uuid::new_v4();
+    let entry = root_entry(&identity, account, DeviceKind::Mobile, "Phone", 1).unwrap();
+    let log = VerifiedLog::verify(account, &[entry]).unwrap();
+    PinStore::new(path.to_path_buf(), RelayOrigin::parse(ORIGIN).unwrap())
+        .pin_first(&log, true, None)
+        .unwrap();
+    save_settings(path, &RelayOrigin::parse(ORIGIN).unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn turning_off_during_the_machine_list_is_not_a_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(dir.path());
+    let (relay, http, store) = scripted();
+    enrolled_with_key(&path, &store);
+    // The socket keeps retrying: tokens cannot be fetched (offline).
+    http.on("/api/v1/tokens/nonce", vec![Err("offline".into())]);
+    let relay = Arc::new(relay);
+
+    let r = Arc::clone(&relay);
+    let p = path.clone();
+    let listing = tokio::spawn(async move { r.devices(&p).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    relay.turn_off(&path).await.unwrap();
+
+    let result = tokio::time::timeout(Duration::from_secs(5), listing)
+        .await
+        .expect("the list ends when the client closes, not after the ready timeout")
+        .unwrap();
+    assert!(result.is_err());
+    assert!(relay.status(&path).unwrap().removed.is_none());
+}
+
+#[tokio::test]
+async fn a_revoked_phone_is_reported_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(dir.path());
+    let (relay, http, store) = scripted();
+    enrolled_with_key(&path, &store);
+    http.on(
+        "/api/v1/tokens/nonce",
+        vec![ok(json!({"nonce": b64(&[7u8; 32])}))],
+    );
+    http.on(
+        "/api/v1/tokens/device",
+        vec![Ok((
+            403,
+            json!({"error": {"code": "device_revoked", "message": "revoked"}}),
+        ))],
+    );
+
+    let e = tokio::time::timeout(Duration::from_secs(5), relay.devices(&path))
+        .await
+        .expect("a revoked phone must not wait for the ready timeout")
+        .unwrap_err();
+    assert_eq!(e, NOT_IN_ACCOUNT);
+    assert_eq!(
+        relay.status(&path).unwrap().removed.as_deref(),
+        Some(NOT_IN_ACCOUNT)
+    );
+
+    // Turning off and on clears it.
+    relay.turn_off(&path).await.unwrap();
+    relay.turn_on(&path).unwrap();
+    assert!(relay.status(&path).unwrap().removed.is_none());
 }
