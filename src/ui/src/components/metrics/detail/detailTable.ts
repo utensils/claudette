@@ -18,6 +18,11 @@ export function rowsForDay(rows: readonly DetailRow[], day: string | null): read
   return day ? rows.filter((r) => r.date === day) : rows;
 }
 
+/** Rows matching a filter chip's value, or all rows when none is picked. */
+export function rowsForFilter(rows: readonly DetailRow[], filter: string | null): readonly DetailRow[] {
+  return filter ? rows.filter((r) => r.filter === filter) : rows;
+}
+
 /** A cell's plain text; empty cells are "" (the table draws a dash). */
 export function cellText(column: DetailColumn, value: CellValue): string {
   if (isEmptyCell(value)) return "";

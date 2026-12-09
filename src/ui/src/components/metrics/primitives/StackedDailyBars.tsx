@@ -31,6 +31,9 @@ export interface StackedDailyBarsProps {
   formatValue?: (n: number) => string;
   /** Formats a `YYYY-MM-DD` date for the axis and day labels. */
   formatDate?: (date: string) => string;
+  /** Legend figure per series key, in place of the formatted sum (a
+   *  rate's total isn't the sum of its days). */
+  legendTotals?: Readonly<Record<string, string>>;
 }
 
 const HEIGHT = 100;
@@ -55,6 +58,7 @@ export function StackedDailyBars({
   selectedDate,
   formatValue = (n) => String(n),
   formatDate = (d) => d,
+  legendTotals,
 }: StackedDailyBarsProps) {
   const max = chartMax(series, days, average?.value);
   const width = Math.max(1, days.length);
@@ -168,7 +172,7 @@ export function StackedDailyBars({
           <li key={s.key} className={styles.legendItem} data-series={s.key}>
             <span className={cx(styles.swatch, swatchClass(i))} aria-hidden="true" />
             <span className={styles.legendLabel}>{s.label}</span>
-            <span className={styles.legendTotal}>{formatValue(totals[i])}</span>
+            <span className={styles.legendTotal}>{legendTotals?.[s.key] ?? formatValue(totals[i])}</span>
           </li>
         ))}
       </ul>

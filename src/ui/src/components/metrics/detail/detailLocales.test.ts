@@ -24,7 +24,7 @@ describe("metric detail strings", () => {
   it("has every key the configs use in English", () => {
     const used = Object.values(METRIC_DETAIL_CONFIGS).flatMap((c) => [
       c.titleKey,
-      ...c.split.map((s) => `detail_split_${s}`),
+      ...c.split.map((s) => (s === "none" ? (c.noneLabelKey ?? "detail_split_none") : `detail_split_${s}`)),
       ...c.columns.map((col) => `detail_col_${col.key}`),
     ]);
     for (const key of used) expect(NEW_KEYS).toContain(key);

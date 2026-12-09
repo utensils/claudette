@@ -5,6 +5,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const writeText = vi.fn((_text: string) => Promise.resolve());
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: (t: string) => writeText(t) }));
 
+// The real loaders call get_metric_detail; no Tauri here.
+const getMetricDetail = vi.fn((metric: string, ..._rest: unknown[]): Promise<unknown> =>
+  metric === "cost"
+    ? Promise.reject("metric detail not available yet for 'cost'")
+    : Promise.resolve({
+        metric,
+        average: { completedOk: 0, ended: 0, rate: 0 },
+        runningCount: 0,
+        daily: [],
+        repositories: [],
+        reasons: [],
+        failedSessions: { rows: [], total: 0 },
+      }),
+);
+vi.mock("../../../services/tauri/metrics", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../services/tauri/metrics")>()),
+  getMetricDetail: (metric: string, ...rest: unknown[]) => getMetricDetail(metric, ...rest),
+}));
+
 import "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { DashboardMetrics } from "../../../types/metrics";

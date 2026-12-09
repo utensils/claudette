@@ -21,6 +21,13 @@ export interface DetailRow {
   sessionId: string;
   date?: string;
   cells: Readonly<Record<string, CellValue>>;
+  /** `false` when the row's session can't be opened (deleted workspace or
+   *  chat): shown, but not clickable. Defaults to openable. */
+  openable?: boolean;
+  /** Why an unopenable row can't be opened, shown under its first cell. */
+  hint?: string;
+  /** The row's value for `MetricDetailData.filters`. */
+  filter?: string;
 }
 
 export interface DetailColumn {
@@ -53,6 +60,27 @@ export interface MetricDetailData {
   marker?: { date: string; label: string };
   average?: { value: number; label: string };
   rows: readonly DetailRow[];
+  /** Legend figure per series key, in place of the summed daily values
+   *  (a rate's total is not the sum of its days). */
+  legendTotals?: Readonly<Record<string, string>>;
+  /** Title over the list; defaults to "Sessions". */
+  tableTitle?: string;
+  /** Filter chips over the list, matched against `DetailRow.filter`. */
+  filters?: DetailFilters;
+  /** Extra sections between the chart and the list, and after the list. */
+  beforeTable?: ReactNode;
+  afterTable?: ReactNode;
+  /** Set when the metric has no data source yet: the chart slot shows this
+   *  message and no list is drawn. */
+  unavailable?: ReactNode;
+}
+
+export interface DetailFilters {
+  /** Accessible name for the chip group. */
+  label: string;
+  /** The chip that clears the filter. */
+  allLabel: string;
+  options: readonly { value: string; label: string; count?: number }[];
 }
 
 export type MetricDetailLoader = (query: MetricDetailQuery) => Promise<MetricDetailData>;

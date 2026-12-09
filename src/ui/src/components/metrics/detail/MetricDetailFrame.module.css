@@ -151,6 +151,17 @@
   background: var(--hover-bg);
 }
 
+.rowStatic td {
+  color: var(--text-muted);
+}
+
+.rowHint {
+  display: block;
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--text-muted);
+}
+
 .row:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;

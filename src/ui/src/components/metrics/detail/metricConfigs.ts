@@ -2,11 +2,12 @@ import type { TFunction } from "i18next";
 import type { DashboardMetrics } from "../../../types/metrics";
 import { formatTokens } from "../../chat/formatTokens";
 import { formatChurn, formatCost, formatCount } from "../../../utils/format";
+import { formatPercent } from "./successDetail";
 import type { DetailColumn, MetricKey, SplitOption } from "./types";
 
 /** What each tile's modal shows before per-metric data exists: its title,
  *  "split by" choices and table columns. Later tasks give each a loader. */
-type SplitKey = "repository" | "backend" | "model" | "outcome" | "workspace" | "effort";
+type SplitKey = "none" | "repository" | "backend" | "model" | "outcome" | "workspace" | "effort";
 type ColumnKey =
   | "session"
   | "repository"
@@ -28,6 +29,8 @@ type ColumnKey =
 export interface MetricDetailConfig {
   titleKey: `metric_${MetricKey}`;
   split: readonly SplitKey[];
+  /** Label for the "none" split, when `split` offers it. */
+  noneLabelKey?: "detail_success_split_none";
   columns: readonly { key: ColumnKey; numeric?: boolean; format?: (v: string | number) => string }[];
   formatValue: (n: number) => string;
 }
@@ -50,7 +53,9 @@ export const METRIC_DETAIL_CONFIGS: Readonly<Record<MetricKey, MetricDetailConfi
   },
   success: {
     titleKey: "metric_success",
-    split: ["repository", "backend", "outcome"],
+    // What get_metric_detail accepts for success.
+    split: ["none", "repository"],
+    noneLabelKey: "detail_success_split_none",
     columns: [
       { key: "session" },
       { key: "repository" },
@@ -59,7 +64,8 @@ export const METRIC_DETAIL_CONFIGS: Readonly<Record<MetricKey, MetricDetailConfi
       { key: "length", numeric: true },
       { key: "ended" },
     ],
-    formatValue: formatCount,
+    // Daily values are clean-finish rates in percent.
+    formatValue: formatPercent,
   },
   commits: {
     titleKey: "metric_commits",
@@ -110,7 +116,10 @@ export const METRIC_DETAIL_CONFIGS: Readonly<Record<MetricKey, MetricDetailConfi
 };
 
 export function splitOptions(config: MetricDetailConfig, t: TFunction<"dashboard">): SplitOption[] {
-  return config.split.map((value) => ({ value, label: t(`detail_split_${value}`) }));
+  return config.split.map((value) => ({
+    value,
+    label: value === "none" ? t(config.noneLabelKey ?? "detail_success_split_none") : t(`detail_split_${value}`),
+  }));
 }
 
 export function detailColumns(config: MetricDetailConfig, t: TFunction<"dashboard">): DetailColumn[] {

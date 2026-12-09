@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import { Modal } from "../../modals/Modal";
 import { MetricDetailFrame } from "./MetricDetailFrame";
 import { detailColumns, METRIC_DETAIL_CONFIGS, metricHeadline, splitOptions } from "./metricConfigs";
+import { metricDetailLoader } from "./metricLoaders";
 import {
   DETAIL_RANGES,
   EMPTY_DETAIL,
@@ -23,13 +24,13 @@ function readRange(value: unknown): DetailRange | null {
   return DETAIL_RANGES.find((r) => r === value) ?? null;
 }
 
-/** Placeholder until per-metric data lands: an empty chart and table. */
+/** For a metric with no loader yet: an empty chart and table. */
 const placeholderLoad: MetricDetailLoader = () => Promise.resolve(EMPTY_DETAIL);
 
 /** A dashboard tile's detail modal: the shared frame with that tile's
  *  title, split choices, columns and current number. */
-export function MetricDetailModal({ load = placeholderLoad }: { load?: MetricDetailLoader } = {}) {
-  const { t } = useTranslation("dashboard");
+export function MetricDetailModal({ load }: { load?: MetricDetailLoader } = {}) {
+  const { t, i18n } = useTranslation("dashboard");
   const modalData = useAppStore((s) => s.modalData);
   const dashboardRange = useAppStore((s) => s.dashboardRange);
   const metrics = useAppStore((s) => s.dashboardMetrics);
@@ -38,6 +39,12 @@ export function MetricDetailModal({ load = placeholderLoad }: { load?: MetricDet
   const selectSession = useAppStore((s) => s.selectSession);
   const metric = readMetric(modalData.metric);
   const navigated = useRef(false);
+  // Stable per metric and language, so the frame refetches only on range
+  // or split changes.
+  const resolvedLoad = useMemo(
+    () => load ?? (metric && metricDetailLoader(metric, t, i18n.language)) ?? placeholderLoad,
+    [load, metric, t, i18n.language],
+  );
   // Fixed at open: the modal's own range moves independently afterwards.
   const [initialRange] = useState<DetailRange>(() => readRange(modalData.range) ?? dashboardRange);
 
@@ -74,7 +81,7 @@ export function MetricDetailModal({ load = placeholderLoad }: { load?: MetricDet
         context={headline.context}
         initialRange={initialRange}
         splitOptions={splitOptions(config, t)}
-        load={load}
+        load={resolvedLoad}
         columns={detailColumns(config, t)}
         chartTitle={t("detail_chart_title", { metric: title })}
         formatValue={config.formatValue}
