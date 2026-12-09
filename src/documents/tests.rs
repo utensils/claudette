@@ -1039,9 +1039,9 @@ fn agent_writes_are_refused_on_windows() {
 }
 
 /// Generous bound for one pass over a ~1 MB pathological input. Linear code
-/// takes milliseconds even in a debug build; the old quadratic passes took
-/// several seconds.
-const PASS_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
+/// takes about 100 ms in a debug build on a quiet machine and up to 1.8 s
+/// under heavy load; the old quadratic passes took 9 s or more unloaded.
+const PASS_BOUND: std::time::Duration = std::time::Duration::from_secs(6);
 
 fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
     let start = std::time::Instant::now();

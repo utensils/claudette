@@ -117,6 +117,12 @@ libc = "0.2"
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
+# Launches its own binary as the `--agent-mcp` stdio server, so `main`
+# dispatches that flag before running the tests.
+[[test]]
+name = "agent_mcp_harness_reach"
+harness = false
+
 [build-dependencies]
 # Probes PATH for direnv/mise/nix so env-provider integration tests
 # can compile-out when the tool isn't installed on the build host.

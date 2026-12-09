@@ -826,6 +826,37 @@ mod tests {
         ));
     }
 
+    /// The doc tools reach Claude Code through `--mcp-config` (#1089): the
+    /// one-shot and persistent launch paths hand over the same value.
+    #[test]
+    fn both_claude_launch_paths_pass_the_same_mcp_config() {
+        use crate::agent_mcp::bridge::BridgeHandle;
+        use crate::agent_mcp::launch::{ServerFeatures, merge_into_mcp_config, server_entry};
+        let handle = BridgeHandle {
+            socket_addr: "/tmp/s.sock".into(),
+            token: "t".into(),
+            hook_token: "h".into(),
+        };
+        let features = ServerFeatures {
+            interaction: false,
+            documents: true,
+        };
+        let config = merge_into_mcp_config(None, server_entry("/app", &handle, features)).unwrap();
+        let settings = AgentSettings {
+            mcp_config: Some(config.clone()),
+            ..Default::default()
+        };
+        let value_after = |args: Vec<String>| {
+            let at = args.iter().position(|a| a == "--mcp-config").unwrap();
+            args[at + 1].clone()
+        };
+        let one_shot =
+            crate::agent::build_claude_args("s", "hi", false, &[], None, &settings, false);
+        let persistent = build_persistent_args("s", false, &[], None, &settings);
+        assert_eq!(value_after(one_shot), config);
+        assert_eq!(value_after(persistent), config);
+    }
+
     #[test]
     fn persistent_args_hide_native_scheduling_only_with_claudette_server() {
         let with_server = AgentSettings {
