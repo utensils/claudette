@@ -46,6 +46,29 @@ export interface HeldCall {
   reject(error: unknown): void;
 }
 
+/** A `SavedConnection` as the native side sends it (no token or fingerprint a screen needs). */
+export interface SavedConnectionWire {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  session_token: string;
+  fingerprint: string;
+  created_at: string;
+}
+
+export const MOCK_SAVED: SavedConnectionWire[] = [
+  {
+    id: "saved-1",
+    name: "Studio",
+    host: "192.168.1.20",
+    port: 7683,
+    session_token: "x",
+    fingerprint: "aa:bb",
+    created_at: "2026-12-01T00:00:00Z",
+  },
+];
+
 export interface InboxWire {
   needs_you: Json[];
   running: Json[];
@@ -161,6 +184,18 @@ export class MockHost implements Transport {
   private readonly heldCommands = new Map<string, (() => void)[]>();
   private foregroundHandlers = new Set<() => void>();
   private inbox: InboxWire = { needs_you: [], running: [] };
+  /** What `list_saved_connections` returns; see `setSaved`. */
+  private saved: SavedConnectionWire[] = [];
+  /** What `relay_status` returns. */
+  relay: Json = {
+    supported: true,
+    unsupported_reason: null,
+    relay_url: null,
+    enrolled: false,
+    turned_off: false,
+    removed: null,
+    store_name: "the iOS Keychain",
+  };
   /** What `resume_connections` does; nothing by default. */
   onResume: () => void = () => {};
 
@@ -223,6 +258,11 @@ export class MockHost implements Transport {
         connectionId: str(c.args, "connectionId") ?? "",
       }))
       .filter((c) => method === undefined || c.method === method);
+  }
+
+  /** The machines `list_saved_connections` returns. */
+  setSaved(connections: SavedConnectionWire[]): void {
+    this.saved = connections;
   }
 
   setInbox(feed: InboxWire): void {
@@ -290,12 +330,32 @@ export class MockHost implements Transport {
       case "resume_connections":
         this.onResume();
         return Promise.resolve(null);
+      case "list_saved_connections":
+        return Promise.resolve(this.saved.map((c) => ({ ...c })));
+      case "pair_with_connection_string": {
+        const text = str(args, "connectionString") ?? "";
+        if (!/^claudette:\/\//.test(text)) return Promise.reject("That is not a Claudette pairing code.");
+        const connection = { ...MOCK_SAVED[0], id: `paired-${this.saved.length + 1}`, name: "Paired desktop" };
+        this.saved.push(connection);
+        return Promise.resolve({ connection });
+      }
+      case "forget_connection": {
+        const id = str(args, "id") ?? "";
+        this.saved = this.saved.filter((c) => c.id !== id);
+        return Promise.resolve(null);
+      }
+      case "classify_scan":
+        return Promise.resolve(/^claudette:\/\//.test(str(args, "content") ?? "") ? "pairing" : "unknown");
+      case "relay_status":
+        return Promise.resolve(this.relay);
+      case "disconnect":
+        return Promise.resolve(null);
       case "connect_saved": {
         const id = str(args, "id") ?? "";
         if (!this.states.has(id)) this.states.set(id, { connection_id: id, state: "connected", last_data_at: null });
         return Promise.resolve({
           id,
-          name: "Mock desktop",
+          name: this.saved.find((c) => c.id === id)?.name ?? "Mock desktop",
           host: "127.0.0.1",
           port: 7683,
           created_at: "2026-12-09T00:00:00Z",
