@@ -112,6 +112,19 @@ const LEAD_MAY: &[(&str, bool, bool)] = &[
     ),
     ("gh pr merge 12", false, true),
     ("gh pr view 12 --json title", false, false),
+    ("set -e && cargo test", false, false),
+    ("set -x; cargo build", false, false),
+    ("export RUST_LOG=debug && cargo test", false, false),
+    ("git commit -m \"merge the two parsers\"", false, false),
+    ("git checkout main", false, false),
+    ("git branch -d old-feature", false, false),
+    ("git config user.email dev@example.com", false, false),
+    ("git worktree list", false, false),
+    ("cp build/app dist/app", false, false),
+    ("find . -name *.o -delete", false, false),
+    ("find . -name *.rs -exec rustfmt {} +", false, false),
+    ("cargo test | tee out.txt", false, false),
+    ("for f in a b; do cargo test -p $f; done", false, false),
 ];
 
 /// `(command, push permission, merge permission)` only the owner may approve.
@@ -162,6 +175,49 @@ const OWNER_ONLY: &[(&str, bool, bool)] = &[
     ("eval $(cat creds.txt) && rm -rf build", false, false),
     ("echo 127.0.0.1 evil > /etc/hosts", false, false),
     ("cargo test > ../log.txt", false, false),
+    ("if [ -d ~/x ]; then rm -rf ~/x; fi", false, false),
+    (
+        "for b in a; do git push --force origin $b; done",
+        true,
+        true,
+    ),
+    ("{ sudo ls; }", false, false),
+    ("! git push origin main", true, true),
+    ("find . -exec rm -rf ~/x +", false, false),
+    ("find .. -name x -delete", false, false),
+    (
+        "git checkout main && git merge factory/task-1",
+        false,
+        false,
+    ),
+    ("git branch -D main", false, false),
+    ("git config --global user.email x@example.com", false, false),
+    ("git credential fill", false, false),
+    ("git clone https://github.com/o/r ../r", false, false),
+    ("git worktree add ../wt2", false, false),
+    ("gh repo delete o/r --yes", false, false),
+    ("gh api repos/o/r/pulls/1/merge -X PUT", false, false),
+    ("gh auth status -t", false, false),
+    ("echo x | tee ../x", false, false),
+    ("dd if=/dev/zero of=../disk.img", false, false),
+    ("cp build/app /usr/local/bin/app", false, false),
+    (
+        "aws ssm get-parameter --name x --with-decryption",
+        false,
+        false,
+    ),
+    (
+        "gcloud secrets versions access latest --secret=x",
+        false,
+        false,
+    ),
+    ("vault kv get secret/x", false, false),
+    ("op read op://vault/item/field", false, false),
+    ("export", false, false),
+    ("export -p", false, false),
+    ("set", false, false),
+    ("declare -x", false, false),
+    ("echo rm -rf ~/x | sh", false, false),
 ];
 
 #[test]
@@ -430,6 +486,61 @@ fn codex_argument_arrays_are_read_as_one_command() {
         "command": ["git", "push", "--force"],
     });
     assert!(lead_may_approve(CODEX_COMMAND_APPROVAL_TOOL, &input, &scope(true, true)).is_err());
+}
+
+#[test]
+fn powershell_cmdlets_are_judged_like_their_shell_twins() {
+    let s = scope(false, false);
+    let ps = |c: &str| lead_may_approve("PowerShell", &json!({ "command": c }), &s);
+    for command in [
+        "Remove-Item -Recurse -Force ../other",
+        "Copy-Item a.txt -Destination ../x",
+        "Set-Content -Path ../x -Value y",
+        "Get-ChildItem env:",
+    ] {
+        assert!(ps(command).is_err(), "{command}");
+    }
+    for command in ["Remove-Item -Recurse build", "Get-ChildItem src"] {
+        assert_eq!(ps(command), Ok(()), "{command}");
+    }
+}
+
+#[test]
+fn a_verb_inside_a_message_is_not_a_mention() {
+    let s = scope(false, false);
+    // A Codex wrapper whose script has its own quotes cannot be unwrapped.
+    let codex = json!({
+        "codexMethod": "item/commandExecution/requestApproval",
+        "command": "/bin/zsh -lc \"git commit -m 'merge the two parsers'\"",
+        "cwd": ROOT,
+    });
+    assert_eq!(
+        lead_may_approve(CODEX_COMMAND_APPROVAL_TOOL, &codex, &s),
+        Ok(())
+    );
+    let acp = json!({
+        "acpMethod": "session/request_permission",
+        "acpOptions": acp_options(),
+        "codexApprovalKind": "commandExecution",
+        "command": "git commit -m \"$(printf 'fix env parsing')\"",
+        "cwd": ROOT,
+    });
+    assert_eq!(
+        lead_may_approve(CODEX_COMMAND_APPROVAL_TOOL, &acp, &s),
+        Ok(())
+    );
+}
+
+#[test]
+fn an_acp_call_of_another_kind_is_judged_by_its_command() {
+    let s = scope(true, true);
+    let other = json!({
+        "acpMethod": "session/request_permission",
+        "acpOptions": acp_options(),
+        "codexApprovalKind": "permissions",
+        "command": "git push --force",
+    });
+    assert!(lead_may_approve(CODEX_PERMISSIONS_APPROVAL_TOOL, &other, &s).is_err());
 }
 
 #[test]

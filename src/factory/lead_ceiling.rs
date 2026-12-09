@@ -256,7 +256,14 @@ fn acp_request(input: &Value) -> Request {
         Some("fileChange") => Request::FileWrite {
             path: text(input, "path"),
         },
-        _ => Request::Other,
+        // Any other kind that carries a command line is judged by it.
+        _ => match command_text(input) {
+            Some(command) => Request::Command {
+                command,
+                cwd: text(input, "cwd"),
+            },
+            None => Request::Other,
+        },
     }
 }
 

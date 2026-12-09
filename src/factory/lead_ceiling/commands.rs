@@ -114,6 +114,12 @@ fn strip_prefixes<'w, 'a>(mut words: &'w [&'a str]) -> Result<&'w [&'a str], Own
                     ));
                 }
             }
+            // Shell keywords and groups lead the command they guard; `eval`
+            // runs its arguments as one.
+            "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "{" | "!" | "eval"
+            | "invoke-expression" | "iex" => {
+                words = &words[1..];
+            }
             "command" | "builtin" | "exec" | "nohup" | "time" | "nice" | "stdbuf"
             | "caffeinate" => {
                 words = skip_flags(&words[1..], &["-n"]);
@@ -222,9 +228,9 @@ fn judge_words(words: &[&str], state: &mut State, scope: &ApprovalScope) -> Verd
         }
         "find" => find(args, state, scope),
         "printenv" => printenv(&pos),
-        "export" | "set" | "declare" | "typeset" if pos.is_empty() => Err(OwnerOnly::new(
-            "it prints every environment variable, secrets included",
-        )),
+        "export" | "set" | "declare" | "typeset" if lists_variables(&name, args) => Err(
+            OwnerOnly::new("it prints every environment variable, secrets included"),
+        ),
         "get-childitem" | "gci" | "ls" | "dir" | "get-item" | "gi"
             if args.iter().any(|a| {
                 let a = a.to_ascii_lowercase();
@@ -266,13 +272,41 @@ fn destination<'a>(args: &[&'a str], pos: &[&'a str]) -> Vec<&'a str> {
     pos.last().map(|p| vec![*p]).unwrap_or_default()
 }
 
-/// `find` that deletes or runs a command is judged by its start paths.
-fn find(args: &[&str], state: &State, scope: &ApprovalScope) -> Verdict {
-    let acts = args
-        .iter()
-        .any(|a| matches!(*a, "-delete" | "-exec" | "-execdir" | "-ok" | "-okdir"));
+/// `export`, `set`, `declare` or `typeset` that lists the variables: no
+/// arguments, `export -p`, or `declare`/`typeset` with only `-x`/`-p`
+/// style flags. `set -e` and `export X=1` set, they do not list.
+fn lists_variables(name: &str, args: &[&str]) -> bool {
+    if args.is_empty() {
+        return true;
+    }
+    let flags_only = args.iter().all(|a| a.starts_with('-'));
+    match name {
+        "export" => args.iter().all(|a| *a == "-p"),
+        "declare" | "typeset" => {
+            flags_only && args.iter().any(|a| a.contains('x') || a.contains('p'))
+        }
+        _ => false,
+    }
+}
+
+/// `find` that deletes or runs a command is judged by its start paths, and
+/// each command it runs (`-exec … ;`) like any other.
+fn find(args: &[&str], state: &mut State, scope: &ApprovalScope) -> Verdict {
+    let runs = |a: &&str| matches!(*a, "-exec" | "-execdir" | "-ok" | "-okdir");
+    let acts = args.iter().any(|a| *a == "-delete" || runs(a));
     if !acts {
         return Ok(());
+    }
+    let mut rest = args;
+    while let Some(at) = rest.iter().position(runs) {
+        let command = &rest[at + 1..];
+        let end = command
+            .iter()
+            .position(|w| matches!(*w, ";" | "\\;" | "+"))
+            .unwrap_or(command.len());
+        let mut inner = State::new(state.base.clone());
+        judge_words(&command[..end], &mut inner, scope)?;
+        rest = &command[end..];
     }
     let mut roots: Vec<&str> = args
         .iter()
@@ -784,21 +818,43 @@ const SENSITIVE_WORDS: &[&str] = &[
     "del",
 ];
 
-/// What sensitive thing an opaque command mentions, if any.
+/// What sensitive thing an opaque command mentions, if any. A verb counts
+/// where it would run: as a segment's command, or anywhere in a segment
+/// whose output a shell runs (`echo … | sh`) or that `source`s a file. A
+/// verb inside a message (`git commit -m "merge …"`) does not. Paths count
+/// anywhere.
 fn sensitive_mention(segments: &[Segment], base: &Base, scope: &ApprovalScope) -> Option<String> {
-    let words = segments
-        .iter()
-        .flat_map(|s| s.words.iter().chain(&s.writes).chain(&s.reads));
-    for word in words {
-        if SENSITIVE_WORDS.contains(&command_name(word).as_str()) {
-            return Some(format!("`{word}`"));
+    for (i, segment) in segments.iter().enumerate() {
+        let words: Vec<&str> = segment.words.iter().map(String::as_str).collect();
+        let command = strip_prefixes(&words).ok().and_then(|w| w.first().copied());
+        let feeds_shell = segments
+            .get(i + 1)
+            .is_some_and(|next| next.piped && runs_hidden_text(next));
+        let sources = command.is_some_and(|c| matches!(command_name(c).as_str(), "source" | "."));
+        let verbs: Vec<&str> = if feeds_shell || sources {
+            words.clone()
+        } else {
+            command.into_iter().collect()
+        };
+        if let Some(verb) = verbs
+            .iter()
+            .find(|v| SENSITIVE_WORDS.contains(&command_name(v).as_str()))
+        {
+            return Some(format!("`{verb}`"));
         }
-        if let Some(what) = credential_path(word, base, scope) {
-            return Some(what);
-        }
-        let escapes = word.split(['/', '\\']).any(|p| p == "..");
-        if (word.starts_with('~') || escapes) && place(word, base, scope) != Place::Inside {
-            return Some(format!("`{word}`, outside the run's worktree"));
+        let all = words
+            .iter()
+            .copied()
+            .chain(segment.writes.iter().map(String::as_str))
+            .chain(segment.reads.iter().map(String::as_str));
+        for word in all {
+            if let Some(what) = credential_path(word, base, scope) {
+                return Some(what);
+            }
+            let escapes = word.split(['/', '\\']).any(|p| p == "..");
+            if (word.starts_with('~') || escapes) && place(word, base, scope) != Place::Inside {
+                return Some(format!("`{word}`, outside the run's worktree"));
+            }
         }
     }
     None
