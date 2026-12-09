@@ -30,7 +30,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -565,24 +565,30 @@ fn loopback_allowed() -> bool {
     }
 }
 
-/// The candidates a guest probes. An IP literal that cannot be another
-/// machine on the network (loopback, link-local, unspecified, multicast)
-/// is dropped, so a host cannot point its guest at the guest's own
-/// services. `allow_loopback` admits `127.0.0.1` only (tests).
+/// The candidates a guest probes. An address that cannot be another
+/// machine on the network (loopback, link-local, unspecified, multicast
+/// IP literals, IPv4-mapped forms included, and `localhost` names) is
+/// dropped, so a host cannot point its guest at the guest's own services.
+/// `allow_loopback` admits `127.0.0.1` only (tests).
 pub fn probe_targets(candidates: &[Candidate], allow_loopback: bool) -> Vec<Candidate> {
     candidates
         .iter()
-        .filter(|c| match c.host.parse::<IpAddr>() {
-            Ok(ip) if allow_loopback && ip == IpAddr::V4(Ipv4Addr::LOCALHOST) => true,
-            Ok(ip) => {
-                let link_local = match ip {
-                    IpAddr::V4(v4) => v4.is_link_local(),
-                    IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
-                };
-                !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || link_local)
-            }
-            Err(_) => true,
-        })
+        .filter(
+            |c| match c.host.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+                Ok(_) if allow_loopback && c.host == "127.0.0.1" => true,
+                Ok(ip) => {
+                    let link_local = match ip {
+                        IpAddr::V4(v4) => v4.is_link_local(),
+                        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+                    };
+                    !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || link_local)
+                }
+                Err(_) => {
+                    let name = c.host.trim_end_matches('.').to_ascii_lowercase();
+                    name != "localhost" && !name.ends_with(".localhost")
+                }
+            },
+        )
         .cloned()
         .collect()
 }

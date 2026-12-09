@@ -1097,7 +1097,7 @@ If the host offers direct connections, it sends this after both hellos, if both 
 
 - Candidates travel **inside Noise**, not through the relay. The relay learns no LAN addresses, and cannot substitute an address or certificate fingerprint to send the guest, and its upgrade token, to a listener it controls.
 - There are at most 8 candidates, in the host's preference order. `host` is an IP literal or a DNS name. The current host offers only IPv4 LAN literals, private ranges first, with no loopback or link-local addresses.
-- The guest drops any IP-literal candidate that cannot be another machine (loopback, link-local, unspecified, multicast) before probing, so a host cannot point its guest at the guest's own services.
+- The guest drops any candidate that cannot be another machine before probing (loopback, link-local, unspecified and multicast IP literals, IPv4-mapped forms included, and `localhost` names), so a host cannot point its guest at the guest's own services.
 - `upgrade_token` is 32 random bytes, single use, valid for `expires_in` seconds (120), and bound by the host to (`session_id`, `guest_device_id`). The host keeps only its SHA-256. Sending a new `direct_candidates` message invalidates the previous token. The host sends one offer per pipe attachment (each connect or resume); re-offering after a network change is not implemented yet (11.4).
 
 ### 11.2 Upgrade authentication on the WSS listener

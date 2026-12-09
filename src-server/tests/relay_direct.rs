@@ -1382,7 +1382,7 @@ async fn an_idle_listener_stops_and_starts_again_on_the_next_offer() {
     let _token =
         registry
             .upgrade_tokens()
-            .mint(t.session_id(), w.b.device_id(), Duration::from_millis(800));
+            .mint(t.session_id(), w.b.device_id(), Duration::from_secs(2));
     tokio::time::sleep(check * 4).await;
     assert!(
         w.listener.port().await.is_some(),

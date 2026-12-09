@@ -25,7 +25,7 @@ How it stays safe:
 
 Direct connections need the relay to allow them: whoever runs the relay sets `RELAY_FEATURE_DIRECT_WSS=true` (see the relay's [README](https://github.com/utensils/claudette/blob/main/relay/README.md#environment)). A relay without it keeps every session on its pipe.
 
-The machine starts listening for direct connections only when a session through the relay asks for one, never when Claudette launches. It listens only on the local addresses it offered, each on a free port, does not advertise itself on the network, and accepts nothing but these upgrades; pairing and "Share this machine" are unaffected. It stops listening again once no session is upgrading or connected directly. Your device never tries loopback or link-local addresses, even if the machine sends them. On macOS, the first direct connection may ask for Local Network access on either side.
+The machine starts listening for direct connections only when a session through the relay asks for one, never when Claudette launches. It listens only on the local addresses it offered, each on a free port, does not advertise itself on the network, and accepts nothing but these upgrades; pairing and "Share this machine" are unaffected. It stops listening again once no session is upgrading or connected directly. Your device never tries loopback or link-local IP addresses, or `localhost`, even if the machine sends them. On macOS, the first direct connection may ask for Local Network access on either side.
 
 Sessions opened from the mobile app stay on the relay for now.
 
