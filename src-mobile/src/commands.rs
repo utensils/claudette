@@ -17,8 +17,8 @@ use serde::Serialize;
 use tauri::Emitter;
 
 use crate::link::{
-    AuthFailure, Clock, ConnectError, ConnectionStatus, LinkEnv, LinkSink, LinkSpec, LinkState,
-    RESUMED_EVENT, STATE_EVENT, SystemClock,
+    AuthFailure, Clock, ConnectError, ConnectionStatus, Connector, LinkEnv, LinkSink, LinkSpec,
+    LinkState, RESUMED_EVENT, STATE_EVENT, SystemClock,
 };
 use crate::state::{ConnectionManager, Route};
 use crate::storage::{ConnectionInfo, SavedConnection, Secrets, Storage};
@@ -273,19 +273,39 @@ pub async fn list_saved_connections(app: tauri::AppHandle) -> Result<Vec<Connect
     blocking(move || storage.list()).await
 }
 
+/// What `connect_saved` returns: the saved server (the same fields as
+/// before #1181) plus `status`, its connection state once this call has
+/// settled. Only `status.state == "connected"` means the link is live; a
+/// screen opened on `reconnecting` or `offline` should show that and wait
+/// for `connection-state` / `connection-resumed`.
+#[derive(Debug, Clone, Serialize)]
+pub struct ConnectResult {
+    #[serde(flatten)]
+    pub connection: ConnectionInfo,
+    pub status: ConnectionStatus,
+}
+
 /// Re-open a WSS connection to a previously-paired server using the
-/// stored session token, and supervise it. The fingerprint is compared
-/// against the server's current cert. An id that is already supervised is
-/// not replaced: a connected link is kept, and one between retries retries
-/// now ([`ConnectionManager::ensure_supervised`]). If the first connect of
-/// a new supervisor fails, the error is returned, no further state event
-/// follows and nothing retries in the background.
+/// stored session token, and supervise it until it is disconnected or
+/// forgotten. The fingerprint is compared against the server's current
+/// cert.
+///
+/// - A network failure (no network, host asleep, timeout) is not an error:
+///   the connection is supervised like a dropped one (reconnecting, then
+///   offline, retrying with backoff and on `resume_connections`), and
+///   `status` says so.
+/// - An auth failure (session rejected, certificate changed, credentials
+///   missing) is an error; it is also reported as `auth_failed` in
+///   `connection-state` and `connection_states`, and nothing retries.
+/// - An id that is already supervised is not replaced: a connected link is
+///   kept, and one between retries retries now
+///   ([`ConnectionManager::ensure_supervised`]); `status` is its state.
 #[tauri::command]
 pub async fn connect_saved(
     app: tauri::AppHandle,
     manager: tauri::State<'_, ConnectionManager>,
     id: String,
-) -> Result<ConnectionInfo, String> {
+) -> Result<ConnectResult, String> {
     let storage = Storage::for_app(&app)?;
     let (saved, secrets) = {
         let id = id.clone();
@@ -297,23 +317,38 @@ pub async fn connect_saved(
         .await?
     };
     let saved = saved.ok_or_else(|| format!("No saved connection with id {id}"))?;
-    let secrets = secrets.ok_or_else(|| {
-        ConnectError::Auth(AuthFailure::CredentialsMissing)
-            .message()
-            .to_string()
-    })?;
-
-    let spec = direct_spec(&saved, &secrets.fingerprint);
-    let connector = Arc::new(DirectConnector::new(
-        saved.host.clone(),
-        saved.port,
-        secrets,
-    ));
-    manager
-        .ensure_supervised(spec, connector, link_env(&app))
+    // Without its secrets the connection still goes through the supervisor,
+    // so the UI sees `auth_failed` / `credentials_missing` like any other
+    // auth failure.
+    let (fingerprint, connector): (String, Arc<dyn Connector>) = match secrets {
+        Some(secrets) => (
+            secrets.fingerprint.clone(),
+            Arc::new(DirectConnector::new(
+                saved.host.clone(),
+                saved.port,
+                secrets,
+            )),
+        ),
+        None => (String::new(), Arc::new(MissingCredentials)),
+    };
+    let status = manager
+        .ensure_supervised(direct_spec(&saved, &fingerprint), connector, link_env(&app))
         .await
-        .map_err(|e| e.message().to_string())?;
-    Ok(saved.info())
+        .map_err(|reason| reason.message().to_string())?;
+    Ok(ConnectResult {
+        connection: saved.info(),
+        status,
+    })
+}
+
+/// The connector of a saved server whose secrets are gone.
+struct MissingCredentials;
+
+#[async_trait::async_trait]
+impl Connector for MissingCredentials {
+    async fn connect(&self) -> Result<Arc<dyn Transport>, ConnectError> {
+        Err(ConnectError::Auth(AuthFailure::CredentialsMissing))
+    }
 }
 
 /// The state of every supervised connection, for a cold UI start. Later
@@ -588,12 +623,14 @@ mod tests {
         }
 
         #[tokio::test(start_paused = true)]
-        async fn an_unsupervised_connection_has_no_state() {
+        async fn an_auth_failed_connection_is_offline() {
             let manager = ConnectionManager::default();
             let result = manager
                 .supervise(
                     spec("c"),
-                    FakeConnector::new([Outcome::Fail(ConnectError::Unreachable)]),
+                    FakeConnector::new([Outcome::Fail(ConnectError::Auth(
+                        crate::link::AuthFailure::Rejected,
+                    ))]),
                     env(Arc::new(Recorder::default())),
                     None,
                 )
@@ -608,7 +645,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-            assert!(matches!(err, RpcError::Message(_)));
+            assert!(is_offline(&err), "{err:?}");
         }
     }
 

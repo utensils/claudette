@@ -171,6 +171,10 @@ pub struct Backoff {
     pub base: Duration,
     /// No delay is longer than this.
     pub cap: Duration,
+    /// A link must stay up this long before the schedule resets. One that
+    /// drops sooner (a server that authenticates and then closes) counts as
+    /// a failed attempt, so it cannot cause a tight reconnect loop.
+    pub stable_after: Duration,
 }
 
 impl Default for Backoff {
@@ -178,6 +182,7 @@ impl Default for Backoff {
         Self {
             base: Duration::from_secs(1),
             cap: Duration::from_secs(30),
+            stable_after: Duration::from_secs(10),
         }
     }
 }
@@ -253,9 +258,10 @@ pub(crate) struct Supervisor {
     /// This supervisor's claim on the id (see `ConnectionManager`).
     pub generation: u64,
     pub kick: Arc<Notify>,
-    /// Told the outcome of the first connect. A first connect that fails
-    /// ends the supervisor (the caller reports the error, as before #1181).
-    pub first: Option<oneshot::Sender<Result<(), ConnectError>>>,
+    /// Told once the first connect has settled: `Ok` with the state it left
+    /// (connected, or reconnecting after a network failure, which keeps
+    /// retrying), or the auth failure that ended it.
+    pub first: Option<oneshot::Sender<Result<ConnectionStatus, AuthFailure>>>,
     /// An already-authenticated transport to start from (a fresh pairing).
     pub initial: Option<Arc<dyn Transport>>,
 }
@@ -270,10 +276,29 @@ impl Supervisor {
         }
     }
 
+    /// Tell the caller of [`ConnectionManager::supervise`] how the first
+    /// connect settled, once.
+    fn settle_first(&mut self, outcome: Result<(), AuthFailure>) {
+        if let Some(tx) = self.first.take() {
+            let status = self
+                .manager
+                .link_status(&self.spec.id)
+                .unwrap_or(ConnectionStatus {
+                    connection_id: self.spec.id.clone(),
+                    state: LinkState::Connecting,
+                    last_data_at: None,
+                });
+            let _ = tx.send(outcome.map(|()| status));
+        }
+    }
+
     pub(crate) async fn run(mut self) {
+        // Failed attempts since the link was last stable.
         let mut failures: u32 = 0;
         let mut down_since: Option<i64> = None;
-        let mut has_connected = false;
+        // Any attempt before this one (failed or not): a later success is a
+        // reconnect and emits `connection-resumed`.
+        let mut attempted = false;
         let mut next = self.initial.take();
         if next.is_none() {
             self.set(LinkState::Connecting);
@@ -283,69 +308,76 @@ impl Supervisor {
                 Some(t) => Ok(t),
                 None => self.connector.connect().await,
             };
+            let was_attempted = std::mem::replace(&mut attempted, true);
             match result {
                 Ok(transport) => {
-                    failures = 0;
                     self.install(Arc::clone(&transport)).await;
                     self.set(LinkState::Connected);
-                    if has_connected {
+                    if was_attempted {
                         self.env.sink.resumed(&self.spec.id);
                     }
-                    has_connected = true;
-                    if let Some(tx) = self.first.take() {
-                        let _ = tx.send(Ok(()));
-                    }
+                    self.settle_first(Ok(()));
+                    let up_at = tokio::time::Instant::now();
                     self.wait_until_lost(&transport).await;
                     // Stop forwarding before anything else, so the dead
                     // transport can never deliver an event after the next
                     // one is installed.
                     self.manager.detach(&self.spec.id, self.generation).await;
                     close_within(transport.as_ref()).await;
-                    down_since = Some(self.env.clock.now_ms());
                     tracing::info!(target: "claudette::mobile", connection_id = %self.spec.id, "connection lost; reconnecting");
-                    self.set(LinkState::Reconnecting {
-                        attempt: 1,
-                        next_retry_at: self.env.clock.now_ms(),
-                    });
-                }
-                Err(e) => {
-                    if let Some(tx) = self.first.take() {
-                        // Never connected: the caller reports it and nothing
-                        // retries in the background.
-                        let _ = tx.send(Err(e));
-                        self.manager.forget_link(&self.spec.id, self.generation);
-                        return;
-                    }
-                    if let ConnectError::Auth(reason) = e {
-                        tracing::warn!(target: "claudette::mobile", connection_id = %self.spec.id, ?reason, "reconnect refused; not retrying");
-                        self.set(LinkState::AuthFailed { reason });
-                        return;
-                    }
-                    failures += 1;
-                    let attempt = failures + 1;
-                    let delay = self.env.backoff.delay(attempt, (self.env.jitter)());
-                    let now = self.env.clock.now_ms();
-                    let next_retry_at = now + delay.as_millis() as i64;
-                    let since = *down_since.get_or_insert(now);
-                    self.set(if self.env.backoff.at_cap(attempt) {
-                        LinkState::Offline {
-                            since,
-                            attempt,
-                            next_retry_at,
-                        }
+                    if up_at.elapsed() >= self.env.backoff.stable_after {
+                        failures = 0;
+                        down_since = Some(self.env.clock.now_ms());
+                        self.set(LinkState::Reconnecting {
+                            attempt: 1,
+                            next_retry_at: self.env.clock.now_ms(),
+                        });
                     } else {
-                        LinkState::Reconnecting {
-                            attempt,
-                            next_retry_at,
-                        }
-                    });
-                    // A foreground resume skips the rest of the wait.
-                    tokio::select! {
-                        _ = tokio::time::sleep(delay) => {}
-                        _ = self.kick.notified() => {}
+                        // Up too briefly to count: back off as for a failure.
+                        self.back_off(&mut failures, &mut down_since).await;
                     }
+                }
+                Err(ConnectError::Auth(reason)) => {
+                    tracing::warn!(target: "claudette::mobile", connection_id = %self.spec.id, ?reason, "connect refused; not retrying");
+                    self.set(LinkState::AuthFailed { reason });
+                    self.settle_first(Err(reason));
+                    return;
+                }
+                Err(ConnectError::Unreachable) => {
+                    self.back_off(&mut failures, &mut down_since).await;
                 }
             }
+        }
+    }
+
+    /// Record one more failure, report reconnecting (or offline once the
+    /// backoff is capped), and wait until the next attempt is due or a
+    /// foreground resume cuts the wait short.
+    async fn back_off(&mut self, failures: &mut u32, down_since: &mut Option<i64>) {
+        *failures += 1;
+        let attempt = *failures + 1;
+        let delay = self.env.backoff.delay(attempt, (self.env.jitter)());
+        let now = self.env.clock.now_ms();
+        let next_retry_at = now + delay.as_millis() as i64;
+        let since = *down_since.get_or_insert(now);
+        self.set(if self.env.backoff.at_cap(attempt) {
+            LinkState::Offline {
+                since,
+                attempt,
+                next_retry_at,
+            }
+        } else {
+            LinkState::Reconnecting {
+                attempt,
+                next_retry_at,
+            }
+        });
+        // A first connect that failed for a network reason is supervised
+        // like a dropped link; its caller learns it is reconnecting.
+        self.settle_first(Ok(()));
+        tokio::select! {
+            _ = tokio::time::sleep(delay) => {}
+            _ = self.kick.notified() => {}
         }
     }
 

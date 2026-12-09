@@ -336,7 +336,13 @@ async fn connecting_again_during_an_outage_keeps_the_reconnect_loop() {
     let result = manager
         .ensure_supervised(spec("c"), fresh.clone(), env(sink.clone()))
         .await;
-    assert_eq!(result, Ok(()));
+    assert!(
+        matches!(
+            result.map(|s| s.state),
+            Ok(LinkState::Reconnecting { attempt: 2, .. })
+        ),
+        "reports the dead link as reconnecting, not connected"
+    );
     settle().await;
     assert_eq!(fresh.count(), 0, "the running supervisor was kept");
     assert_eq!(connector.count(), 3, "and retried at once");
@@ -376,7 +382,6 @@ async fn a_replaced_supervisor_can_change_nothing() {
             .set_link_state("c", stale, LinkState::Connecting)
             .is_none()
     );
-    manager.forget_link("c", stale);
 
     let live = manager.get("c").await.expect("still installed");
     assert!(Arc::ptr_eq(&live.transport, &(t as Arc<dyn Transport>)));
@@ -384,17 +389,118 @@ async fn a_replaced_supervisor_can_change_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_failed_first_connect_is_reported_and_not_retried() {
+async fn a_first_connect_that_cannot_authenticate_ends_in_auth_failed_and_never_retries() {
+    for reason in [
+        AuthFailure::Rejected,
+        AuthFailure::CertificateChanged,
+        AuthFailure::CredentialsMissing,
+    ] {
+        let manager = ConnectionManager::default();
+        let connector = FakeConnector::new([Outcome::Fail(ConnectError::Auth(reason))]);
+        let sink = Arc::new(Recorder::default());
+        let result = manager
+            .supervise(spec("c"), connector.clone(), env(sink.clone()), None)
+            .await;
+        assert_eq!(result, Err(reason));
+        let terminal = LinkState::AuthFailed { reason };
+        assert_eq!(sink.last_state().unwrap().state, terminal, "terminal event");
+        assert_eq!(
+            manager.statuses()[0].state,
+            terminal,
+            "listed for a cold UI"
+        );
+
+        manager.resume_all();
+        tokio::time::sleep(secs(600)).await;
+        assert_eq!(connector.count(), 1, "{reason:?} retried");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cold_start_without_network_recovers_on_its_own_and_on_resume() {
+    // On its own: offline, then the network returns at a retry.
     let manager = ConnectionManager::default();
-    let connector = FakeConnector::new([Outcome::Fail(ConnectError::Unreachable)]);
+    let t = FakeTransport::new();
+    let unreachable = || Outcome::Fail(ConnectError::Unreachable);
+    let connector = FakeConnector::new([
+        unreachable(),
+        unreachable(),
+        unreachable(),
+        Outcome::Connect(t.clone()),
+    ]);
     let sink = Arc::new(Recorder::default());
-    let result = manager
-        .supervise(spec("c"), connector.clone(), env(sink), None)
-        .await;
-    assert_eq!(result, Err(ConnectError::Unreachable));
-    tokio::time::sleep(secs(600)).await;
-    assert_eq!(connector.count(), 1);
-    assert!(manager.statuses().is_empty());
+    let first = manager
+        .supervise(spec("c"), connector.clone(), env(sink.clone()), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        first.state,
+        LinkState::Reconnecting {
+            attempt: 2,
+            next_retry_at: EPOCH_MS + 1_000
+        },
+        "a network failure is supervised, not returned as an error"
+    );
+    assert_eq!(
+        sink.last_state().unwrap().state,
+        first.state,
+        "terminal event"
+    );
+    assert_eq!(manager.statuses().len(), 1);
+    tokio::time::sleep(secs(60)).await;
+    assert_eq!(connector.count(), 4);
+    assert_eq!(manager.link_state("c"), Some(LinkState::Connected));
+    assert_eq!(sink.resumed.lock().unwrap().as_slice(), ["c"]);
+
+    // On resume: a long wait is cut short.
+    let manager = ConnectionManager::default();
+    let t = FakeTransport::new();
+    let connector = FakeConnector::new((0..6).map(|_| unreachable()));
+    let sink = Arc::new(Recorder::default());
+    manager
+        .supervise(spec("c"), connector.clone(), env(sink.clone()), None)
+        .await
+        .unwrap();
+    tokio::time::sleep(secs(32)).await;
+    assert!(matches!(
+        manager.link_state("c"),
+        Some(LinkState::Offline { .. })
+    ));
+    let before = connector.count();
+    connector.push(Outcome::Connect(t));
+    manager.resume_all();
+    settle().await;
+    assert_eq!(connector.count(), before + 1);
+    assert_eq!(manager.link_state("c"), Some(LinkState::Connected));
+    assert_eq!(sink.resumed_count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_closes_right_after_authenticating_is_backed_off() {
+    let manager = ConnectionManager::default();
+    let sink = Arc::new(Recorder::default());
+    let mut e = env(sink.clone());
+    e.backoff = Backoff::default(); // stable after 10 s
+    // Each link is gone as soon as it is installed.
+    let flapping: Vec<_> = (0..6)
+        .map(|_| {
+            let t = FakeTransport::new();
+            t.drop_link();
+            t
+        })
+        .collect();
+    let connector = FakeConnector::new(flapping.iter().map(|t| Outcome::Connect(t.clone())));
+    manager
+        .supervise(spec("c"), connector.clone(), e, None)
+        .await
+        .unwrap();
+    tokio::time::sleep(secs(50)).await;
+    assert_eq!(
+        gaps(&connector),
+        [secs(1), secs(2), secs(4), secs(8), secs(16)],
+        "each brief link counts as a failure"
+    );
+    assert_eq!(sink.resumed_count(), 5);
 }
 
 #[tokio::test(start_paused = true)]

@@ -27,7 +27,7 @@ The mobile app is being built incrementally. The iOS foundation — pair, browse
 
 ### Staying connected
 
-The phone keeps each paired server connected on its own. If the connection drops (the server restarts, the network changes, or iOS suspends the app), the app reconnects at once, then waits a little longer between each failed try, up to 30 seconds, and keeps trying. When you bring the app back to the foreground it checks every connection straight away rather than waiting for the next try, and refreshes what it shows after reconnecting. A request made while a server is not connected fails at once instead of being queued and sent later.
+The phone keeps each paired server connected on its own. If the connection drops (the server restarts, the network changes, or iOS suspends the app), or the server can't be reached when you open it (no network, or the computer is asleep), the app reconnects at once, then waits a little longer between each failed try, up to 30 seconds, and keeps trying. A connection that drops again right after connecting is treated as a failed try, so it doesn't reconnect in a tight loop. When you bring the app back to the foreground it checks every connection straight away rather than waiting for the next try, and refreshes what it shows after reconnecting. A request made while a server is not connected fails at once instead of being queued and sent later.
 
 If the server refuses the phone (it was revoked, the pairing was reset, or the server's certificate changed), the app stops trying and asks you to pair again.
 

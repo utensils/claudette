@@ -15,7 +15,7 @@ use tokio::sync::{Notify, RwLock, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::link::{
-    ConnectError, ConnectionStatus, Connector, LinkEnv, LinkSpec, LinkState, Supervisor,
+    AuthFailure, ConnectionStatus, Connector, LinkEnv, LinkSpec, LinkState, Supervisor,
 };
 
 /// One live remote connection on the phone — either to a desktop GUI's
@@ -133,14 +133,16 @@ impl ConnectionManager {
     /// Supervise connection `spec.id`: replace whatever ran under that id,
     /// connect (or start from `initial`, an already-authenticated
     /// transport), and keep it connected until [`Self::remove`]. Returns the
-    /// outcome of the first connect; if that fails nothing keeps retrying.
+    /// state once the first connect has settled: connected, or reconnecting
+    /// after a network failure (it keeps retrying), or the auth failure that
+    /// stopped it (also reported as `auth_failed`; nothing retries).
     pub async fn supervise(
         &self,
         spec: LinkSpec,
         connector: Arc<dyn Connector>,
         env: LinkEnv,
         initial: Option<Arc<dyn Transport>>,
-    ) -> Result<(), ConnectError> {
+    ) -> Result<ConnectionStatus, AuthFailure> {
         if let Some(old) = self.remove(&spec.id).await {
             let _ = old.transport.close().await;
         }
@@ -148,6 +150,7 @@ impl ConnectionManager {
         let kick = Arc::new(Notify::new());
         let (tx, rx) = oneshot::channel();
         let id = spec.id.clone();
+        let id_for_status = id.clone();
         let supervisor = Supervisor {
             spec,
             connector,
@@ -181,21 +184,38 @@ impl ConnectionManager {
             task.abort();
             let _ = task.await;
         }
-        rx.await.unwrap_or(Err(ConnectError::Unreachable))
+        // Only a supervisor replaced before settling drops `tx`: report what
+        // its replacement (or nobody) now says.
+        match rx.await {
+            Ok(outcome) => outcome,
+            Err(_) => Ok(self
+                .link_status(&id_for_status)
+                .unwrap_or_else(|| ConnectionStatus {
+                    connection_id: id_for_status.clone(),
+                    state: LinkState::Connecting,
+                    last_data_at: None,
+                })),
+        }
+    }
+
+    /// The status of `id` if it is supervised.
+    pub fn link_status(&self, id: &str) -> Option<ConnectionStatus> {
+        self.links().get(id).map(|l| l.status.clone())
     }
 
     /// Connect `spec.id` unless a supervisor is already keeping it
-    /// connected: then a connected link is left alone and one between
-    /// retries retries now (its state events tell the UI how that goes). A
-    /// connection that failed authentication, or has no supervisor, is
+    /// connected: then a connected link is left alone (and checked), and
+    /// one between retries retries now; the returned status is its state at
+    /// that moment, so a caller never mistakes a dead link for a live one.
+    /// A connection that failed authentication, or has no supervisor, is
     /// supervised afresh. So tapping a server again never replaces a live
-    /// link, and never ends a reconnect loop with a one-shot first connect.
+    /// link or a running reconnect loop.
     pub async fn ensure_supervised(
         &self,
         spec: LinkSpec,
         connector: Arc<dyn Connector>,
         env: LinkEnv,
-    ) -> Result<(), ConnectError> {
+    ) -> Result<ConnectionStatus, AuthFailure> {
         {
             let links = self.links();
             if let Some(link) = links.get(&spec.id)
@@ -205,7 +225,7 @@ impl ConnectionManager {
                 )
             {
                 link.kick.notify_one();
-                return Ok(());
+                return Ok(link.status.clone());
             }
         }
         self.supervise(spec, connector, env, None).await
@@ -248,14 +268,6 @@ impl ConnectionManager {
             .is_some_and(|l| l.generation == generation);
         if current {
             map.remove(id);
-        }
-    }
-
-    /// Forget the link of a supervisor that is ending on its own.
-    pub(crate) fn forget_link(&self, id: &str, generation: u64) {
-        let mut links = self.links();
-        if links.get(id).is_some_and(|l| l.generation == generation) {
-            links.remove(id);
         }
     }
 

@@ -46,7 +46,7 @@ impl FakeTransport {
     /// The socket dropped.
     pub fn drop_link(&self) {
         self.connected.store(false, Ordering::SeqCst);
-        let _ = self.closed.send(true);
+        self.closed.send_replace(true);
     }
 
     /// The socket is gone but `closed()` has not fired yet.
@@ -211,7 +211,12 @@ pub fn env(sink: Arc<Recorder>) -> LinkEnv {
         sink,
         clock: Arc::new(TestClock::new()),
         jitter: Arc::new(|| 1.0),
-        backoff: Backoff::default(),
+        // Every drop counts as after a stable link unless a test says
+        // otherwise (the flap test uses the default).
+        backoff: Backoff {
+            stable_after: std::time::Duration::ZERO,
+            ..Backoff::default()
+        },
         probe_timeout: std::time::Duration::from_secs(1),
     }
 }
