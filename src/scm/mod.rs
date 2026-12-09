@@ -13,3 +13,4 @@ pub mod detect;
 #[cfg(test)]
 mod plugin_tests;
 pub mod types;
+pub mod workspace_pr;
