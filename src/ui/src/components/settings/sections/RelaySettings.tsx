@@ -5,7 +5,9 @@ import { clearRelayError, startRelay } from "../../../services/tauri";
 import { useRelayStatus } from "../../../hooks/useRelayStatus";
 import { relayErrorText } from "../../relay/relayModel";
 import type { RelayUiError } from "../../../types/relay";
+import { SettingGroup } from "../SettingRow";
 import { RelayAccount } from "./relay/RelayAccount";
+import { RelayRemoveHere } from "./relay/RelayRemoveHere";
 import { RelayConnectionGroup } from "./relay/RelayConnectionGroup";
 import { RelaySignIn } from "./relay/RelaySignIn";
 import { RelayStatusGroup } from "./relay/RelayStatusGroup";
@@ -37,6 +39,10 @@ export function RelaySettings() {
     clear();
     void clearRelayError();
   };
+  const enrolled = status.enabled && status.phase === "enrolled";
+  // The Account group carries the removal row; without it (relay off,
+  // client not running, pin not loaded) own data still gets one.
+  const accountShown = enrolled && status.account !== null;
   const signingIn = ["signed_out", "signing_in", "awaiting_approval", "confirm_account"].includes(status.phase);
 
   return (
@@ -70,8 +76,11 @@ export function RelaySettings() {
         />
       )}
       {status.enabled && signingIn && <RelaySignIn status={status} run={run} busy={busy} />}
-      {status.enabled && status.phase === "enrolled" && (
-        <RelayAccount status={status} run={run} busy={busy} />
+      {enrolled && <RelayAccount status={status} run={run} busy={busy} />}
+      {status.local_account && !accountShown && (
+        <SettingGroup title={t("relay_this_device_group")}>
+          <RelayRemoveHere run={run} busy={busy} />
+        </SettingGroup>
       )}
     </div>
   );

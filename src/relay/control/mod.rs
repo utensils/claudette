@@ -114,6 +114,9 @@ struct State {
     requests: Vec<Request>,
     ticket: Option<TicketView>,
     account_name: Option<String>,
+    /// See [`RelayStatus::local_account`]. Re-read from the database on
+    /// every publish.
+    local_account: bool,
     error: Option<RelayUiError>,
     log_problem: Option<RelayUiError>,
 }
@@ -159,6 +162,7 @@ impl RelayControl {
         let url = get(SETTING_URL)?.unwrap_or_default();
         // Parsed exactly as the host and guest paths do (#1150).
         let direct = direct_connections_enabled(&db);
+        let local_account = !db.relay_own_pins().map_err(db_error)?.is_empty();
         Ok(Arc::new(Self {
             db_path,
             device_name,
@@ -181,6 +185,7 @@ impl RelayControl {
                 requests: Vec::new(),
                 ticket: None,
                 account_name: None,
+                local_account,
                 error: None,
                 log_problem: None,
             }),
@@ -199,6 +204,11 @@ impl RelayControl {
     }
 
     fn publish(&self) {
+        // Database only; a failed read keeps the last value.
+        if let Ok(own) = open_db(&self.db_path).and_then(|db| db.relay_own_pins().map_err(db_error))
+        {
+            self.lock().local_account = !own.is_empty();
+        }
         let status = self.status();
         self.hooks.status_changed(&status);
     }
@@ -436,10 +446,31 @@ impl RelayControl {
         Ok(())
     }
 
-    pub fn set_direct_connections(&self, on: bool) -> Result<(), RelayUiError> {
-        self.write_setting(SETTING_DIRECT, if on { "true" } else { "false" })?;
-        self.lock().direct = on;
+    /// Save Direct connections. The host reads the setting when it
+    /// starts, so a live host restarts (ending relayed sessions) to open
+    /// or close its direct listener now; guest connects read it each time.
+    pub async fn set_direct_connections(self: &Arc<Self>, on: bool) -> Result<(), RelayUiError> {
+        let restart = {
+            let _guard = self.lifecycle.lock().await;
+            if self.lock().direct == on {
+                false
+            } else {
+                self.write_setting(SETTING_DIRECT, if on { "true" } else { "false" })?;
+                let live = {
+                    let mut st = self.lock();
+                    st.direct = on;
+                    st.live
+                };
+                if live {
+                    self.teardown().await;
+                }
+                live
+            }
+        };
         self.publish();
+        if restart && self.lock().enabled {
+            self.start().await?;
+        }
         Ok(())
     }
 
@@ -871,42 +902,50 @@ impl RelayControl {
         self.wipe_here(true).await
     }
 
-    /// Stop everything, then delete the key, the tokens and the own pin
-    /// for the current relay; with `reset_settings`, also the relay
-    /// settings. The keychain goes first: if it fails, nothing else is
+    /// Stop everything, then delete the key, and the tokens and own pins
+    /// for every relay this instance used (they share the key); with
+    /// `reset_settings`, also the relay settings. The keychain goes first: if it fails, nothing else is
     /// deleted, so a retry finds the same state (keeping the old key would
     /// leave a device that can never enrol again).
     async fn wipe_here(self: &Arc<Self>, reset_settings: bool) -> Result<(), RelayUiError> {
         let restart = {
             let _guard = self.lifecycle.lock().await;
             self.teardown().await;
-            let origin = RelayOrigin::parse(&self.lock().url).ok();
-            if let Some(origin) = &origin {
-                let deps = (self.deps)().map_err(|e| self.fail(e))?;
-                let store = Arc::clone(&deps.store);
-                let identity = deps.identity_account.clone();
-                let tokens = token_account(&identity, origin);
-                tokio::task::spawn_blocking(move || {
-                    store.delete(&tokens)?;
-                    // Deleting an identity item is otherwise never done:
-                    // the client using it was just stopped, and the next
-                    // start creates a new key.
-                    store.delete(&identity)
-                })
-                .await
-                .map_err(|e| self.fail(RelayUiError::new(code::KEYCHAIN, e.to_string())))?
-                .map_err(|e| self.fail(RelayError::from(e)))?;
-                let db = open_db(&self.db_path)?;
-                for account in db.relay_pin_accounts(origin.as_str()).map_err(db_error)? {
-                    let own = db
-                        .relay_pin_load(origin.as_str(), &account)
-                        .map_err(db_error)?
-                        .is_some_and(|row| row.is_own);
-                    if own {
-                        db.relay_pin_delete(origin.as_str(), &account)
-                            .map_err(db_error)?;
-                    }
+            // The key is one per instance and shared by every relay this
+            // instance used, so every origin's tokens and own pins go.
+            let db = open_db(&self.db_path)?;
+            let mut origins: Vec<RelayOrigin> = db
+                .relay_pin_origins()
+                .map_err(db_error)?
+                .iter()
+                .filter_map(|o| RelayOrigin::parse(o).ok())
+                .collect();
+            if let Ok(current) = RelayOrigin::parse(&self.lock().url)
+                && !origins.contains(&current)
+            {
+                origins.push(current);
+            }
+            let deps = (self.deps)().map_err(|e| self.fail(e))?;
+            let store = Arc::clone(&deps.store);
+            let identity = deps.identity_account.clone();
+            let tokens: Vec<String> = origins
+                .iter()
+                .map(|o| token_account(&identity, o))
+                .collect();
+            tokio::task::spawn_blocking(move || {
+                for t in &tokens {
+                    store.delete(t)?;
                 }
+                // Deleting an identity item is otherwise never done: the
+                // client using it was just stopped, and the next start
+                // creates a new key.
+                store.delete(&identity)
+            })
+            .await
+            .map_err(|e| self.fail(RelayUiError::new(code::KEYCHAIN, e.to_string())))?
+            .map_err(|e| self.fail(RelayError::from(e)))?;
+            for (origin, account) in db.relay_own_pins().map_err(db_error)? {
+                db.relay_pin_delete(&origin, &account).map_err(db_error)?;
             }
             if reset_settings {
                 let db = open_db(&self.db_path)?;
@@ -1196,6 +1235,7 @@ fn build_status(st: &State) -> RelayStatus {
         enabled: st.enabled,
         url: st.url.clone(),
         direct_connections: st.direct,
+        local_account: st.local_account,
         phase,
         relay: client.and_then(|c| c.discovery()),
         device_id: client.map(|c| c.device_id()),

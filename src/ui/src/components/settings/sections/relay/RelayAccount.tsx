@@ -5,7 +5,6 @@ import { SettingGroup, SettingRow } from "../../SettingRow";
 import {
   relayApproveRequest,
   relayDenyRequest,
-  relayRemoveHere,
   relayRevokeDevice,
   relaySignOut,
 } from "../../../../services/tauri";
@@ -14,6 +13,7 @@ import type { RelayOwnDevice, RelayStatus } from "../../../../types/relay";
 import { ConfirmButton } from "./ConfirmButton";
 import { Fingerprint } from "./Fingerprint";
 import { RelayAddDevice } from "./RelayAddDevice";
+import { RelayRemoveHere } from "./RelayRemoveHere";
 import styles from "./RelaySettings.module.css";
 
 type Run = (name: string, action: () => Promise<unknown>) => Promise<boolean>;
@@ -120,22 +120,7 @@ export function RelayAccount({ status, run, busy }: { status: RelayStatus; run: 
               onConfirm={signOut}
             />
           </SettingRow>
-          <SettingRow
-            label={t("relay_remove_here")}
-            description={offerRemove > 0 ? t("relay_remove_here_offer") : t("relay_remove_here_desc")}
-          >
-            <span data-testid="relay-remove-here">
-              <ConfirmButton
-                key={offerRemove}
-                variant="destructive"
-                label={t("relay_remove_here")}
-                question={t("relay_remove_here_confirm")}
-                askFirst={offerRemove > 0}
-                disabled={busy !== null}
-                onConfirm={() => void run("remove-here", relayRemoveHere)}
-              />
-            </span>
-          </SettingRow>
+<RelayRemoveHere run={run} busy={busy} offer={offerRemove} />
         </SettingGroup>
       )}
 

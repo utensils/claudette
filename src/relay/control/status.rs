@@ -117,6 +117,10 @@ pub struct RelayStatus {
     /// The saved relay URL (canonical origin), empty when unset.
     pub url: String,
     pub direct_connections: bool,
+    /// This device holds own-account data (an own pin on any relay), so
+    /// "Remove relay from this device" applies, even with the relay off
+    /// or its client not running.
+    pub local_account: bool,
     pub phase: RelayPhase,
     /// The relay's capability document; `None` before the client started
     /// or while the relay is unreachable.

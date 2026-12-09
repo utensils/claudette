@@ -54,7 +54,7 @@ pub async fn relay_set_url(app: AppHandle, url: String) -> R<RelayStatus> {
 #[tauri::command]
 pub async fn relay_set_direct_connections(app: AppHandle, enabled: bool) -> R<RelayStatus> {
     let c = control(&app)?;
-    c.set_direct_connections(enabled)?;
+    c.set_direct_connections(enabled).await?;
     Ok(c.status())
 }
 

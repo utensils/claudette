@@ -64,7 +64,7 @@ The machine starts listening for direct connections only when a session through 
 
 Sessions opened from the mobile app stay on the relay for now.
 
-Direct connections are on by default. To keep every session on the relay, turn off **Settings > Relay > Direct connections**. Connections this device opens follow the setting at once; whether this machine accepts direct connections changes the next time it connects to the relay.
+Direct connections are on by default. To keep every session on the relay, turn off **Settings > Relay > Direct connections**. The change takes effect at once. If this machine is serving through the relay, it reconnects to the relay to open or close its direct listener, which ends any sessions open to it.
 
 ## Your devices, removing one, and signing out
 
@@ -72,9 +72,9 @@ Direct connections are on by default. To keep every session on the relay, turn o
 
 **Sign out** removes this device from the account and replaces this device's relay key. Adding it back needs another device's approval.
 
-**Remove relay from this device** works offline and needs no relay. It asks first, then:
+**Remove relay from this device** works offline and needs no relay. It's shown whenever this device holds account data from a relay, even with the relay turned off. It asks first, then:
 - stops the relay here;
-- deletes this device's relay key and tokens, and its copy of the account's device list;
+- deletes this device's relay key, its tokens and its copy of the account's device list, for every relay this device used (they share the key);
 - turns the relay off and clears the relay URL and Direct connections.
 
 The device stays listed in your account until you remove it from another device. Adding it back makes a new key. Use it when the relay no longer accepts this device, for example after another device removed it. If **Sign out** fails because the relay refuses this device, Claudette offers this instead, with the same confirmation.

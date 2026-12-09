@@ -205,6 +205,27 @@ describe("RelaySettings", () => {
     expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
   });
 
+  it("offers the removal with the relay off while this device holds account data", async () => {
+    const c = await render(
+      makeStatus({ enabled: false, phase: "off", account: null, devices: [], local_account: true }),
+    );
+    expect(c.textContent).toContain("relay_this_device_group");
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    await confirmIn(row, "relay_remove_here");
+    expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no removal when this device holds no account data", async () => {
+    const c = await render(makeStatus({ enabled: false, phase: "off", account: null, devices: [], local_account: false }));
+    expect(c.querySelector("[data-testid='relay-remove-here']")).toBeNull();
+  });
+
+  it("shows one removal row when enrolled", async () => {
+    const c = await render(enrolled());
+    expect(c.querySelectorAll("[data-testid='relay-remove-here']")).toHaveLength(1);
+    expect(c.textContent).not.toContain("relay_this_device_group");
+  });
+
   it("offers the local removal, with its confirm, when the relay refuses Sign out", async () => {
     services.relaySignOut.mockRejectedValueOnce({ code: "not_connected", message: "not connected" });
     const c = await render(enrolled());

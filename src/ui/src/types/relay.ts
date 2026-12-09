@@ -104,6 +104,8 @@ export interface RelayStatus {
   enabled: boolean;
   url: string;
   direct_connections: boolean;
+  /** This device holds own-account data on some relay (Remove relay from this device applies). */
+  local_account: boolean;
   phase: RelayPhase;
   relay: RelayDiscovery | null;
   device_id: string | null;

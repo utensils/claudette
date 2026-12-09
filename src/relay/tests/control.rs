@@ -20,6 +20,7 @@ use crate::relay::control::{
 use crate::relay::device_log::{RevokeReason, VerifiedLog};
 use crate::relay::encoding::{b64, b64_decode_fixed};
 use crate::relay::enrol::UserConfirmed;
+use crate::relay::tokens::token_account;
 
 #[derive(Default)]
 struct Hooks {
@@ -172,7 +173,7 @@ async fn settings_are_validated_and_saved() {
     assert_eq!(err.code, code::INVALID_URL);
     // Disabled: saving the URL starts nothing.
     control.set_url("https://Relay.Example.com/").await.unwrap();
-    control.set_direct_connections(false).unwrap();
+    control.set_direct_connections(false).await.unwrap();
     let db = Database::open(&path).unwrap();
     assert_eq!(
         db.get_app_setting(SETTING_URL).unwrap().as_deref(),
@@ -481,6 +482,51 @@ async fn a_refused_device_removes_the_relay_locally() {
     let b_id = device_bytes(&before);
     let old_key = b.store.get(&b.identity_account).unwrap().unwrap().to_vec();
 
+    // The key is shared by every relay this instance used: give B an own
+    // pin and tokens on a second relay too. Another account's pin, and
+    // another instance's key and tokens in the same keychain, must stay.
+    let origin = phoenix.relay.origin.clone();
+    let second =
+        crate::relay::encoding::RelayOrigin::parse("https://second-relay.example.com").unwrap();
+    let other_instance = "relay-device-identity:another-data-dir";
+    let tokens_here = token_account(&b.identity_account, &origin);
+    let tokens_second = token_account(&b.identity_account, &second);
+    let tokens_other = token_account(other_instance, &origin);
+    // A real pin of another account: a third device signs in on its own.
+    let other = root(&phoenix, "8888888888888888").await;
+    let other_account = other.control.status().account.unwrap().account_id;
+    let other_pin = Database::open(&other.db_path)
+        .unwrap()
+        .relay_pin_load(origin.as_str(), &other_account)
+        .unwrap()
+        .unwrap();
+    other.control.shutdown().await;
+    {
+        let db = Database::open(&b.db_path).unwrap();
+        let own_account = before.account.as_ref().unwrap().account_id.clone();
+        let own = db
+            .relay_pin_load(origin.as_str(), &own_account)
+            .unwrap()
+            .unwrap();
+        db.relay_pin_insert(&crate::db::RelayPinRow {
+            relay_origin: second.as_str().into(),
+            ..own.clone()
+        })
+        .unwrap();
+        db.relay_pin_insert(&crate::db::RelayPinRow {
+            is_own: false,
+            ..other_pin
+        })
+        .unwrap();
+    }
+    assert!(
+        b.store.get(&tokens_here).unwrap().is_some(),
+        "B holds tokens"
+    );
+    b.store.set(&tokens_second, b"second-relay-tokens").unwrap();
+    b.store.set(other_instance, b"another-key").unwrap();
+    b.store.set(&tokens_other, b"another-tokens").unwrap();
+
     a.control
         .revoke_device(&b64(&b_id), RevokeReason::Retired)
         .await
@@ -522,6 +568,13 @@ async fn a_refused_device_removes_the_relay_locally() {
         "a failed sign-out forgets nothing"
     );
     assert!(s.account.is_some());
+    assert!(s.local_account);
+
+    // The removal stays available with the relay off (no client at all).
+    b.control.set_enabled(false).await.unwrap();
+    let s = b.control.status();
+    assert_eq!(s.phase, RelayPhase::Off);
+    assert!(s.local_account, "own data is still here");
 
     b.control.remove_here().await.unwrap();
     let s = b.control.status();
@@ -536,11 +589,32 @@ async fn a_refused_device_removes_the_relay_locally() {
     assert_eq!(db.get_app_setting(SETTING_URL).unwrap(), None);
     assert_eq!(db.get_app_setting(SETTING_ENABLED).unwrap(), None);
     assert!(
-        db.relay_pin_accounts(phoenix.relay.origin.as_str())
-            .unwrap()
-            .is_empty(),
-        "the own pin is gone"
+        db.relay_own_pins().unwrap().is_empty(),
+        "own pins on every relay are gone"
     );
+    assert_eq!(
+        db.relay_pin_accounts(origin.as_str()).unwrap(),
+        vec![other_account.clone()],
+        "another account's pin stays"
+    );
+    assert!(
+        b.store.get(&tokens_here).unwrap().is_none(),
+        "tokens deleted"
+    );
+    assert!(
+        b.store.get(&tokens_second).unwrap().is_none(),
+        "on every relay"
+    );
+    assert_eq!(
+        b.store.get(other_instance).unwrap().unwrap().to_vec(),
+        b"another-key".to_vec(),
+        "another instance's key stays"
+    );
+    assert!(
+        b.store.get(&tokens_other).unwrap().is_some(),
+        "and its tokens"
+    );
+    assert!(!s.local_account);
 
     // Enabling the relay again starts a client with a new key.
     b.control
@@ -753,11 +827,21 @@ async fn settings_stop_and_restart_the_client() {
     wait_for(&a.control, "live again", |s| s.ready).await;
     assert_eq!(*a.hooks.started.lock().unwrap(), 2);
 
+    // Direct connections restart the live host so its listener follows
+    // the setting now; saving the same value does nothing.
+    a.control.set_direct_connections(false).await.unwrap();
+    assert_eq!(*a.hooks.stopped.lock().unwrap(), 2, "the host stopped");
+    wait_for(&a.control, "live after the toggle", |s| s.ready).await;
+    assert_eq!(*a.hooks.started.lock().unwrap(), 3, "and started again");
+    assert!(!a.control.status().direct_connections);
+    a.control.set_direct_connections(false).await.unwrap();
+    assert_eq!(*a.hooks.stopped.lock().unwrap(), 2);
+
     let origin = phoenix.relay.origin.as_str().to_string();
     let _ = a.control.set_url("https://other-relay.example.com").await;
     assert_eq!(
         *a.hooks.stopped.lock().unwrap(),
-        2,
+        3,
         "the old client stopped"
     );
     let s = a.control.status();
@@ -768,7 +852,7 @@ async fn settings_stop_and_restart_the_client() {
         s.phase == RelayPhase::Enrolled && s.ready
     })
     .await;
-    assert_eq!(*a.hooks.started.lock().unwrap(), 3);
+    assert_eq!(*a.hooks.started.lock().unwrap(), 4);
     a.control.shutdown().await;
 }
 
