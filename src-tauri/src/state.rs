@@ -359,18 +359,24 @@ pub struct AgentTaskTailHandle {
 
 /// The in-process share server ("Share this machine").
 pub struct LocalServerState {
-    /// `claudette://host:port/token` shown in the Share modal.
-    pub connection_string: String,
+    /// The connection string shown in the Share modal comes from
+    /// `handle.connection_string()`: pairing tokens are single use, so it
+    /// changes after every pairing.
     #[cfg(feature = "server")]
     pub handle: claudette_server::ServerHandle,
     #[cfg(feature = "server")]
     pub host: std::sync::Arc<crate::remote_host::TauriRpcHost>,
+    /// Forwards pairing changes to the webview
+    /// (`commands::share::PAIRING_CHANGED_EVENT`). Aborted on drop.
+    #[cfg(feature = "server")]
+    pub pairing_events: tauri::async_runtime::JoinHandle<()>,
 }
 
 impl Drop for LocalServerState {
     fn drop(&mut self) {
         #[cfg(feature = "server")]
         {
+            self.pairing_events.abort();
             self.handle.stop();
             self.host.detach();
         }

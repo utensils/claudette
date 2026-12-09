@@ -56,7 +56,7 @@
   "remove_repo_confirm": "Remover",
   "share_title": "Compartilhar esta máquina",
   "share_conn_label": "String de conexão",
-  "share_conn_hint": "Cole isto no Claudette nos seus outros dispositivos para trabalhar nos workspaces desta máquina. Quem tiver esta string pode executar agentes aqui com a sua conta — compartilhe apenas com seus próprios dispositivos.",
+  "share_conn_hint": "Cole isto no Claudette em outro dispositivo para pareá-lo. A string pareia um único dispositivo e depois é substituída por uma nova. Compartilhe apenas com seus próprios dispositivos.",
   "share_stop": "Parar de compartilhar",
   "share_done": "Concluído",
   "setup_script_title": "Revisar script de configuração",
