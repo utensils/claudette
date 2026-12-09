@@ -209,7 +209,10 @@ mod tests {
         assert!(out.starts_with(r#"<html data-x="a>b"><head data-y=">"><meta http-equiv="#));
         // A comment after `<html>` stops the walk there; the meta still
         // precedes everything the parser would treat as content.
-        let out = with_meta_csp("<!doctype html><html><!-- <head> --><head></head>", DEFAULT_CDN_ALLOWLIST);
+        let out = with_meta_csp(
+            "<!doctype html><html><!-- <head> --><head></head>",
+            DEFAULT_CDN_ALLOWLIST,
+        );
         assert!(out.starts_with("<!doctype html><html><meta http-equiv="));
         // Uppercase tags and a byte order mark.
         let out = with_meta_csp("\u{feff}<HTML><HEAD></HEAD>", DEFAULT_CDN_ALLOWLIST);

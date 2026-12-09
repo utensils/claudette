@@ -25,9 +25,7 @@ use crate::state::AppState;
 async fn with_store<T, F>(state: &State<'_, AppState>, f: F) -> Result<T, String>
 where
     T: Send + 'static,
-    F: FnOnce(&DocumentStore<'_>) -> Result<T, DocumentError>
-        + Send
-        + 'static,
+    F: FnOnce(&DocumentStore<'_>) -> Result<T, DocumentError> + Send + 'static,
 {
     let db_path = state.db_path.clone();
     tokio::task::spawn_blocking(move || {
@@ -129,8 +127,10 @@ pub async fn documents_restore(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<DocumentWriteResult, String> {
-    let (r, change) =
-        with_store(&state, move |s| restore_outcome(s, &id, number, base_version)).await?;
+    let (r, change) = with_store(&state, move |s| {
+        restore_outcome(s, &id, number, base_version)
+    })
+    .await?;
     emit_document_changed(&app, &DocumentChangedPayload::from_user(change));
     Ok(r)
 }
