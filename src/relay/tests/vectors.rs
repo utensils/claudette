@@ -9,8 +9,9 @@ use crate::relay::device_log::{
 use crate::relay::encoding::{b64, b64_decode};
 use crate::relay::enrol::code_ticket_hash;
 use crate::relay::layouts::{
-    ConnectDecision, ConnectRequest, ConnectResponse, EnrolRequest, TokenOpKind, direct_upgrade,
-    noise_prologue, socket_auth, token_op, verify_device_signature,
+    ConnectDecision, ConnectRequest, ConnectResponse, EnrolRequest, InviteAudience,
+    TeamInviteRecord, TokenOpKind, direct_upgrade, noise_prologue, socket_auth, token_op,
+    verify_device_signature,
 };
 
 fn h(hex_str: &str) -> Vec<u8> {
@@ -377,4 +378,95 @@ fn vector_signatures_verify_strictly_and_a_flipped_bit_fails() {
         .unwrap(),
         sig.to_vec()
     );
+}
+
+/// The `team-invite` vector (§12.3) that the relay pins in
+/// `relay/test/claudette_relay/protocol/team_invite_test.exs` (#1166): a
+/// link invite by device A whose secret is 32 bytes of `0xcc`, 194 bytes.
+/// §19 has no vector of its own yet, so this one keeps the two sides on
+/// the same bytes.
+#[test]
+fn vector_team_invite_link_record_and_signature() {
+    use sha2::{Digest, Sha256};
+    let a = device_a();
+    let secret_hash: [u8; 32] = Sha256::digest([0xcc; 32]).into();
+    assert_eq!(
+        hex::encode(secret_hash),
+        "c2f480d4dda9f4522b9f6d590011636d904accfe59f12f9d66a0221c2558e3a2"
+    );
+    let record = TeamInviteRecord {
+        relay_origin: origin().as_str().to_string(),
+        invite_id: uuid("0190f5a6-0000-7000-8000-000000000004"),
+        team_id: uuid("0190f5a6-0000-7000-8000-000000000001"),
+        inviter_account_id: account(),
+        inviter_device_id: a.public_identity().ed25519_public,
+        audience: InviteAudience::Link { secret_hash },
+        expires_at: 1_765_904_920_000,
+    };
+    let bytes = record.to_bytes();
+    assert_eq!(
+        bytes,
+        h("636c617564657474652d72656c6179007465616d2d696e7669746500763100
+           001968747470733a2f2f72656c61792e6578616d706c652e636f6d
+           0190f5a6000070008000000000000004 0190f5a6000070008000000000000001
+           0190f5a27c3e7b1a9d2e3f4a5b6c7d8e
+           03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8
+           00000000000000000000000000000000
+           c2f480d4dda9f4522b9f6d590011636d904accfe59f12f9d66a0221c2558e3a2
+           0000019b2822adc0")
+    );
+    assert_eq!(bytes.len(), 194);
+    let sig = a.sign(&bytes);
+    assert_eq!(
+        hex::encode(sig),
+        "93d56a9044e90ed96bf12d6b9381792b7679d773fbb7e10bda4dcca0b74e0abc\
+         6e4249f940dd613a3fa45c1605089847a853c3ad81ccf27075061a84f0f6ee0d"
+    );
+    verify_device_signature(&a.public_identity().ed25519_public, &bytes, &sig).unwrap();
+    assert_eq!(TeamInviteRecord::parse(&bytes).unwrap(), record);
+}
+
+/// Parsing is exact, and exactly one of target and secret hash is set.
+#[test]
+fn team_invite_parsing_is_exact() {
+    let a = device_a();
+    let link = TeamInviteRecord {
+        relay_origin: origin().as_str().to_string(),
+        invite_id: uuid("0190f5a6-0000-7000-8000-000000000004"),
+        team_id: uuid("0190f5a6-0000-7000-8000-000000000001"),
+        inviter_account_id: account(),
+        inviter_device_id: a.public_identity().ed25519_public,
+        audience: InviteAudience::Link {
+            secret_hash: [7; 32],
+        },
+        expires_at: 1,
+    };
+    let bytes = link.to_bytes();
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(TeamInviteRecord::parse(&longer).is_err());
+    assert!(TeamInviteRecord::parse(&bytes[..bytes.len() - 1]).is_err());
+
+    let target = uuid("0190f5a7-0000-7000-8000-000000000009");
+    let targeted = TeamInviteRecord {
+        audience: InviteAudience::Account(target),
+        ..link.clone()
+    };
+    assert_eq!(
+        TeamInviteRecord::parse(&targeted.to_bytes()).unwrap(),
+        targeted
+    );
+    // Neither set: a link whose secret hash is zero.
+    let neither = TeamInviteRecord {
+        audience: InviteAudience::Link {
+            secret_hash: [0; 32],
+        },
+        ..link.clone()
+    };
+    assert!(TeamInviteRecord::parse(&neither.to_bytes()).is_err());
+    // Both set: patch the zero target of a link record.
+    let mut both = bytes.clone();
+    let target_at = 31 + 2 + origin().as_str().len() + 16 * 3 + 32;
+    both[target_at..target_at + 16].copy_from_slice(target.as_bytes());
+    assert!(TeamInviteRecord::parse(&both).is_err());
 }

@@ -253,6 +253,10 @@ pub enum RelayEvent {
         account_id: String,
         head: WireHead,
     },
+    /// A `team_*` push (§12.2). The client has already applied it to its
+    /// teams state ([`super::RelayClient::teams`]); this is for callers
+    /// that react to the event itself (a new invite, someone joining).
+    Team(super::teams::TeamEvent),
     Other {
         topic: String,
         event: String,
@@ -301,6 +305,13 @@ impl RelayEvent {
             "device_log_updated" => Self::DeviceLogUpdated {
                 account_id: s("account_id"),
                 head: de(event, payload.get("head").unwrap_or(&Value::Null))?,
+            },
+            ev if ev.starts_with("team_") => match super::teams::TeamEvent::parse(ev, payload)? {
+                Some(t) => Self::Team(t),
+                None => Self::Other {
+                    topic: topic.to_string(),
+                    event: event.to_string(),
+                },
             },
             _ => Self::Other {
                 topic: topic.to_string(),

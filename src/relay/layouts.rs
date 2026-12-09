@@ -1,8 +1,8 @@
 //! Signed binary layouts of protocol v1 other than device-log records
 //! (those live in [`super::device_log`]): socket auth (§7.2), token
 //! operations (§5.4), enrolment requests (§6.4), connect request and
-//! response (§8.2, §8.3), the Noise prologue (§10.2) and the direct
-//! upgrade proof (§11.2).
+//! response (§8.2, §8.3), the Noise prologue (§10.2), the direct
+//! upgrade proof (§11.2) and the team invite record (§12.3).
 //!
 //! Every layout is built with [`LayoutWriter`] and parsed with
 //! [`LayoutReader`]; the section 19 test vectors pin each one byte for
@@ -22,6 +22,7 @@ pub const CONNECT_REQUEST_LABEL: &str = "connect-request";
 pub const CONNECT_RESPONSE_LABEL: &str = "connect-response";
 pub const NOISE_PROLOGUE_LABEL: &str = "noise-prologue";
 pub const DIRECT_UPGRADE_LABEL: &str = "direct-upgrade";
+pub const TEAM_INVITE_LABEL: &str = "team-invite";
 
 /// Why a device signature was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,4 +337,80 @@ pub fn direct_upgrade(
         .bytes(host_device_id)
         .bytes(cert_fingerprint)
         .finish()
+}
+
+/// Who may redeem a team invite (§12.3). On the wire, exactly one of
+/// `target_account_id` (16 zero bytes for a link) and `secret_hash` (32
+/// zero bytes for a targeted invite) is set; a record with neither or both
+/// does not parse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InviteAudience {
+    /// A link invite: whoever holds the secret whose SHA-256 this is.
+    Link { secret_hash: [u8; 32] },
+    /// A targeted invite: this account only, redeemed without a secret.
+    Account(Uuid),
+}
+
+/// `team_invite` (§12.3), signed by the inviter's device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamInviteRecord {
+    pub relay_origin: String,
+    pub invite_id: Uuid,
+    pub team_id: Uuid,
+    pub inviter_account_id: Uuid,
+    pub inviter_device_id: [u8; 32],
+    pub audience: InviteAudience,
+    pub expires_at: u64,
+}
+
+impl TeamInviteRecord {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let (target, secret_hash) = match self.audience {
+            InviteAudience::Link { secret_hash } => (Uuid::nil(), secret_hash),
+            InviteAudience::Account(a) => (a, [0; 32]),
+        };
+        LayoutWriter::new(TEAM_INVITE_LABEL)
+            .str16(&self.relay_origin)
+            .uuid(&self.invite_id)
+            .uuid(&self.team_id)
+            .uuid(&self.inviter_account_id)
+            .bytes(&self.inviter_device_id)
+            .uuid(&target)
+            .bytes(&secret_hash)
+            .u64(self.expires_at)
+            .finish()
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self, EncodingError> {
+        let mut r = LayoutReader::new(bytes, TEAM_INVITE_LABEL)?;
+        let relay_origin = r.str16("relay_origin", 1, MAX_ORIGIN_LEN)?;
+        let invite_id = r.uuid("invite_id")?;
+        let team_id = r.uuid("team_id")?;
+        let inviter_account_id = r.uuid("inviter_account_id")?;
+        let inviter_device_id = r.array("inviter_device_id")?;
+        let target = r.uuid("target_account_id")?;
+        let secret_hash: [u8; 32] = r.array("secret_hash")?;
+        let expires_at = r.u64("expires_at")?;
+        r.finish()?;
+        let audience = match (target.is_nil(), secret_hash == [0; 32]) {
+            (true, false) => InviteAudience::Link { secret_hash },
+            (false, true) => InviteAudience::Account(target),
+            // Neither or both: the relay refuses these too.
+            _ => {
+                return Err(EncodingError::UnknownValue {
+                    field: "target_account_id",
+                    value: 0,
+                });
+            }
+        };
+        Ok(Self {
+            relay_origin,
+            invite_id,
+            team_id,
+            inviter_account_id,
+            inviter_device_id,
+            audience,
+            expires_at,
+        })
+    }
 }
