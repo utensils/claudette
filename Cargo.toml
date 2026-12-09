@@ -87,6 +87,10 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "j
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 x25519-dalek = { version = "3", default-features = false, features = ["precomputed-tables", "zeroize", "static_secrets"] }
 zeroize = "1"
+# Noise_KK_25519_ChaChaPoly_BLAKE2s for relayed sessions
+# (`src/relay/session/`, relay/PROTOCOL.md §10). Only the primitives that
+# pattern needs; curve25519-dalek is the one x25519-dalek already uses.
+snow = { version = "0.10", default-features = false, features = ["std", "use-curve25519", "use-chacha20poly1305", "use-blake2", "use-getrandom"] }
 # Platform-independent keychain API. Each OS's store crate is a
 # target-specific dependency below, so a build carries only its own.
 keyring-core = "1"
@@ -139,6 +143,11 @@ zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-cr
 # build helpers) don't survive the kill of the immediate `sh -c` parent.
 # Also `process_tree`'s libproc / sysctl reads on macOS.
 libc = "0.2"
+
+[features]
+# The in-process relay (`relay::session::loopback`) for tests in other
+# crates. Never enabled in a shipped build.
+relay-test-support = []
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

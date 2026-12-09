@@ -336,6 +336,12 @@ impl RelayClient {
         self.inner.identity.public_identity().device_id()
     }
 
+    /// This device's identity: its X25519 secret is the Noise static of
+    /// relayed sessions (`session`, §10.1). Crate-only, like the keys.
+    pub(crate) fn identity(&self) -> Arc<DeviceIdentity> {
+        Arc::clone(&self.inner.identity)
+    }
+
     /// This device's fingerprint, for the user to compare during
     /// enrolment.
     pub fn device_fingerprint(&self) -> String {
@@ -345,6 +351,11 @@ impl RelayClient {
     /// The account this device is enrolled in, if any.
     pub fn own_account(&self) -> Option<Uuid> {
         *self.inner.own_account.read().expect("own account lock")
+    }
+
+    /// The pin for `account_id` (own or another account), if pinned.
+    pub fn pin(&self, account_id: Uuid) -> Result<Option<Pin>, RelayError> {
+        self.inner.pins.load(account_id)
     }
 
     /// The own account's pin (verified log).
@@ -1035,6 +1046,13 @@ impl RelayClient {
 
     /// Close the control socket and stop the event task.
     pub async fn shutdown(self) {
+        self.close().await;
+    }
+
+    /// [`Self::shutdown`] through a shared handle: close the control
+    /// socket and stop the event task. Later calls reconnect only through
+    /// [`Self::connect`].
+    pub async fn close(&self) {
         if let Some(ch) = self.channels.lock().await.take() {
             match Arc::try_unwrap(ch) {
                 Ok(ch) => ch.shutdown().await,

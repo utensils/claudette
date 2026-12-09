@@ -5,7 +5,6 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{RwLock, broadcast};
 
 use claudette::transport::Transport;
-use claudette::transport::ws::WebSocketTransport;
 
 use crate::remote_pty::PtyAliases;
 
@@ -22,10 +21,11 @@ pub struct RemoteConnectionInfo {
     pub created_at: String,
 }
 
-/// An active connection to a remote claudette-server.
+/// An active connection to a remote claudette-server: direct WSS, or a
+/// relayed session (`claudette::relay::session::RelayTransport`).
 pub struct RemoteConnection {
     pub info: RemoteConnectionInfo,
-    pub transport: Arc<WebSocketTransport>,
+    pub transport: Arc<dyn Transport>,
     _event_task: tokio::task::JoinHandle<()>,
 }
 
@@ -57,7 +57,7 @@ impl RemoteConnectionManager {
     pub async fn add(
         &self,
         info: RemoteConnectionInfo,
-        transport: WebSocketTransport,
+        transport: Arc<dyn Transport>,
         app: AppHandle,
     ) {
         // Close and remove any existing connection with the same ID.
@@ -67,7 +67,6 @@ impl RemoteConnectionManager {
             let _ = old.transport.close().await;
         }
 
-        let transport = Arc::new(transport);
         let event_rx = transport.event_stream();
         let closed_rx = transport.closed();
         let event_task = tokio::spawn(forward_remote_events(
@@ -155,11 +154,7 @@ impl RemoteConnectionManager {
     /// reconnect replaces the entry under the same ID, and the old
     /// connection's forwarder must not evict its replacement.
     /// Returns whether an entry was removed.
-    async fn remove_if_same(
-        &self,
-        connection_id: &str,
-        transport: &Arc<WebSocketTransport>,
-    ) -> bool {
+    async fn remove_if_same(&self, connection_id: &str, transport: &Arc<dyn Transport>) -> bool {
         let mut connections = self.connections.write().await;
         if let Some(idx) = connections
             .iter()
@@ -175,7 +170,7 @@ impl RemoteConnectionManager {
     /// Remove a connection without closing its socket, handing the
     /// transport to the caller. Its forwarder then sees the socket close as
     /// an explicit disconnect (no `remote-connection-lost`).
-    pub async fn take(&self, connection_id: &str) -> Option<Arc<WebSocketTransport>> {
+    pub async fn take(&self, connection_id: &str) -> Option<Arc<dyn Transport>> {
         let mut connections = self.connections.write().await;
         let idx = connections
             .iter()
@@ -252,7 +247,7 @@ pub const REMOTE_CONNECTION_LOST_EVENT: &str = "remote-connection-lost";
 async fn forward_remote_events(
     app: AppHandle,
     connection_id: String,
-    transport: Arc<WebSocketTransport>,
+    transport: Arc<dyn Transport>,
     mut event_rx: broadcast::Receiver<claudette::transport::ServerEvent>,
     mut closed_rx: tokio::sync::watch::Receiver<bool>,
 ) {

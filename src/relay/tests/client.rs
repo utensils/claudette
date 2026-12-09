@@ -898,3 +898,50 @@ async fn oidc_browser_url_must_be_on_the_relay_origin() {
     }
     d.client.shutdown().await;
 }
+
+/// The `hello` head check through the real client (§6.6, §10.5): a head
+/// at the pin is current; a newer head the relay withholds is a rollback
+/// and leaves the pin alone; once the relay serves it, the pin advances;
+/// an account with no pin is refused.
+#[tokio::test]
+async fn the_client_checks_a_hello_head_against_its_pin() {
+    use crate::relay::session::{PeerHead, Signaling};
+    let phoenix = FakePhoenix::start().await;
+    let (a, account) = ready_host_a(&phoenix, "h1h1h1h1h1h1h1h1").await;
+    let pin = a.client.own_pin().unwrap().unwrap();
+    let (seq0, hash0) = pin.head();
+    assert_eq!(
+        Signaling::check_peer_head(&a.client, account, seq0, hash0).await,
+        PeerHead::Current
+    );
+
+    let e1 = add_record(account, &device_a(), &device_c(), 1, hash0, "C");
+    relay_append(&phoenix, account, e1.clone());
+    // The relay withholds the new entry from this device.
+    let e0 = pin.log().entries()[0].clone();
+    phoenix.relay.lock().served_logs.insert(account, vec![e0]);
+    let r = Signaling::check_peer_head(&a.client, account, 1, e1.hash()).await;
+    assert!(matches!(r, PeerHead::Rollback(_)), "{r:?}");
+    assert_eq!(
+        Signaling::pinned_head(&a.client, account),
+        Some((seq0, hash0))
+    );
+
+    // Served again: the pin advances to the reported head.
+    phoenix.relay.lock().served_logs.remove(&account);
+    assert_eq!(
+        Signaling::check_peer_head(&a.client, account, 1, e1.hash()).await,
+        PeerHead::Advanced
+    );
+    assert_eq!(
+        Signaling::pinned_head(&a.client, account),
+        Some((1, e1.hash()))
+    );
+
+    let stranger = uuid::Uuid::new_v4();
+    assert!(matches!(
+        Signaling::check_peer_head(&a.client, stranger, 0, [0; 32]).await,
+        PeerHead::IdentityChanged(_)
+    ));
+    a.client.shutdown().await;
+}
