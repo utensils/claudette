@@ -239,6 +239,11 @@ export class MockHost implements Transport {
     this.emit(CONNECTION_RESUMED_EVENT, { connection_id: id });
   }
 
+  /** What B1's `resume_connections` does for `id`: a link that is down reconnects now; a live one stays as it is. */
+  resumeIfDown(id: string): void {
+    if (this.states.get(id)?.state !== "connected") this.reconnect(id);
+  }
+
   /** The Inbox change event for `id`. */
   inboxChanged(id: string): void {
     this.emit(INBOX_CHANGED_EVENT, { connection_id: id, payload: {} });
@@ -312,7 +317,7 @@ export class MockHost implements Transport {
   }
 
   /** Remove an answered item from the feed and announce it, as A1's host does. */
-  private answer(params: Json, kind: string): null {
+  private answer(params: Json, kind: string, connectionId: string): null {
     const toolUseId = str(params, "tool_use_id");
     const chatId = str(params, "chat_session_id");
     const index = this.inbox.needs_you.findIndex(
@@ -320,6 +325,7 @@ export class MockHost implements Transport {
     );
     if (index < 0) throw "This item is no longer pending.";
     this.inbox = { ...this.inbox, needs_you: this.inbox.needs_you.filter((_, i) => i !== index) };
+    queueMicrotask(() => this.inboxChanged(connectionId));
     return null;
   }
 
@@ -360,9 +366,9 @@ export class MockHost implements Transport {
       }),
       send_chat_message: () => null,
       stop_agent: () => null,
-      submit_agent_answer: (p) => this.answer(p, "question"),
-      submit_plan_approval: (p) => this.answer(p, "plan"),
-      submit_agent_approval: (p) => this.answer(p, "permission"),
+      submit_agent_answer: (p, c) => this.answer(p, "question", c),
+      submit_plan_approval: (p, c) => this.answer(p, "plan", c),
+      submit_agent_approval: (p, c) => this.answer(p, "permission", c),
       load_diff_files: () => ({ files: [], merge_base: "abc123", staged_files: null }),
       load_file_diff: (p) => ({ path: str(p, "file_path"), hunks: [], is_binary: false }),
       load_commit_file_diff: (p) => ({ path: str(p, "file_path"), hunks: [], is_binary: false }),
@@ -383,6 +389,11 @@ export class MockHost implements Transport {
       get_usage_summary: () => ({ cost_usd: 0, sessions: 0, success_rate: null, tokens: 0, by_model: [] }),
       get_plan_limits: () => [],
       list_models: () => [],
+      factory_portfolio: () => ({ factories: [] }),
+      factory_overview: () => ({ lanes: { queued: 0, in_flight: 0, review: 0, done: 0 } }),
+      factory_runs: () => [],
+      factory_owner_action_complete: () => null,
+      factory_review_loop_answer: () => null,
     };
   }
 }

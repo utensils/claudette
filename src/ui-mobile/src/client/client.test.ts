@@ -129,13 +129,58 @@ describe("reconnect and resume", () => {
   it("foreground calls resume_connections and joins a reconnect's sync", async () => {
     const { host } = await connected();
     host.drop(C);
-    host.onResume = () => host.reconnect(C);
+    host.onResume = () => host.resumeIfDown(C);
     host.comeToForeground();
     host.comeToForeground();
     await settle();
     expect(host.calls.filter((c) => c.command === "resume_connections")).toHaveLength(2);
     expect(host.rpcCalls("capabilities")).toHaveLength(2);
     expect(host.rpcCalls(INBOX_METHOD)).toHaveLength(2);
+  });
+
+  it("syncs on `connection-resumed` when the webview missed the drop", async () => {
+    const { host, client } = await connected();
+    // Suspended: `reconnecting` and `connected` never reached the webview.
+    host.emit("connection-resumed", { connection_id: C });
+    await settle();
+    expect(client.connections.get(C)?.state).toBe("connected");
+    expect(host.rpcCalls("capabilities")).toHaveLength(2);
+    expect(host.rpcCalls(INBOX_METHOD)).toHaveLength(2);
+  });
+
+  it("bumps the screens' link-up signal once per reconnect", async () => {
+    const { host, session } = await connected();
+    expect(session.linkUps.get()).toBe(1);
+    host.drop(C);
+    host.reconnect(C);
+    await settle();
+    expect(session.linkUps.get()).toBe(2);
+  });
+
+  it("does not re-send a message that failed offline", async () => {
+    const { host, session } = await connected();
+    host.drop(C);
+    await session.rpc
+      .call("send_chat_message", { chat_session_id: "c", content: "hi", message_id: "m1" })
+      .catch(() => {});
+    host.reconnect(C);
+    await settle(10_000);
+    expect(host.rpcCalls("send_chat_message")).toHaveLength(1);
+  });
+
+  it("retries failed capabilities on the next connect while the link stays up", async () => {
+    const { host, client, session } = await connected();
+    host.reply("capabilities", () => {
+      throw "Must authenticate first";
+    });
+    host.drop(C);
+    host.reconnect(C);
+    await settle();
+    expect(session.capabilities.get().status).toBe("failed");
+    host.reply("capabilities", () => ({ features: ["chat"] }));
+    await client.connect(C);
+    await settle();
+    expect(session.supports(FEATURE.chat)).toBe(true);
   });
 
   it("drops a capabilities reply from an earlier up-period that arrives last", async () => {

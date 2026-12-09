@@ -65,6 +65,8 @@ export class MobileClient {
   private readonly changeDebounceMs: number;
   private readonly sessions = new Map<string, ConnectionSession>();
   private readonly changeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Connections whose `connected` already synced for the `connection-resumed` that follows. */
+  private readonly expectResumed = new Set<string>();
   private unlisteners: Unlisten[] = [];
   private started: Promise<void> | null = null;
 
@@ -136,6 +138,7 @@ export class MobileClient {
     this.sessions.get(connectionId)?.inbox.reset();
     this.sessions.delete(connectionId);
     this.connections.remove(connectionId);
+    this.expectResumed.delete(connectionId);
     const t = this.changeTimers.get(connectionId);
     if (t) clearTimeout(t);
     this.changeTimers.delete(connectionId);
@@ -160,7 +163,7 @@ export class MobileClient {
       }),
       this.transport.listen(CONNECTION_RESUMED_EVENT, (p) => {
         const id = eventConnectionId(p);
-        if (id && this.connections.markResumed(id)) this.session(id).linkUp();
+        if (id) this.onResumed(id);
       }),
       this.transport.listen(INBOX_CHANGED_EVENT, (p) => {
         const id = eventConnectionId(p);
@@ -182,15 +185,36 @@ export class MobileClient {
     for (const id of this.connections.applySnapshot(statuses, mark)) this.session(id).linkUp();
   }
 
+  // B1 reports `reconnecting` or `offline` between a lost link and the next
+  // `connected`, and follows that `connected` with `connection-resumed`
+  // (`Supervisor::run` in src-mobile/src/link.rs). So a `connected` after
+  // either of those syncs and expects one `connection-resumed`, which is
+  // then skipped. A `connection-resumed` nobody expected (the webview
+  // missed the state events while suspended, or they came the other way
+  // round) syncs.
   private applyStatus(status: ConnectionStatus): void {
-    if (this.connections.apply(status)) this.session(status.connection_id).linkUp();
+    const id = status.connection_id;
+    const prev = this.connections.get(id)?.state;
+    if (this.connections.apply(status)) {
+      if (prev === "reconnecting" || prev === "offline") this.expectResumed.add(id);
+      this.session(id).linkUp();
+    } else if (status.state !== "connected") {
+      this.expectResumed.delete(id);
+    }
   }
 
-  /** Sync a connected connection that has never synced (first connect returned `connected`). */
+  private onResumed(id: string): void {
+    if (this.expectResumed.delete(id)) return;
+    this.connections.markResumed(id);
+    this.session(id).linkUp();
+  }
+
+  /** Sync a connected connection whose capabilities aren't known (first connect, or a failed ask). */
   private ensureSynced(id: string): void {
     if (!this.connections.isConnected(id)) return;
     const s = this.session(id);
-    if (!s.isSyncing && s.capabilities.get().status === "unknown") s.linkUp();
+    const status = s.capabilities.get().status;
+    if (!s.isSyncing && (status === "unknown" || status === "failed")) s.linkUp();
   }
 
   private onInboxChanged(id: string): void {

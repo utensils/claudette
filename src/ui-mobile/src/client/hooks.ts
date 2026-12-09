@@ -48,6 +48,15 @@ export function useCan(connectionId: string, feature: string, method?: string): 
   return session.can(feature, method);
 }
 
+/**
+ * Changes each time the link comes up (connect, every reconnect). Put it in
+ * the dependencies of the effect that loads a screen's own data, so the
+ * screen refetches once per reconnect.
+ */
+export function useLinkUps(connectionId: string): number {
+  return useStore(useSession(connectionId).linkUps);
+}
+
 export function useInbox(connectionId: string): InboxState {
   return useStore(useSession(connectionId).inbox.store);
 }

@@ -40,6 +40,13 @@ export class ConnectionSession {
   /** This phone's role on the host; `null` until a refusal says (see ./access.ts). */
   readonly role: Store<Role | null> = createStore<Role | null>(null);
   readonly inbox: InboxStore;
+  /**
+   * How many times the client has synced this connection: the first
+   * connect, each reconnect, and a retry after capabilities failed.
+   * Screens holding their own data (a chat, a diff) refetch when it
+   * changes; see `useLinkUps`.
+   */
+  readonly linkUps: Store<number> = createStore(0);
 
   /** Bumped each time the link comes up; a sync for an older one is dropped. */
   private upPeriod = 0;
@@ -76,6 +83,7 @@ export class ConnectionSession {
   linkUp(): Promise<void> {
     this.upPeriod += 1;
     const period = this.upPeriod;
+    this.linkUps.set(period);
     const run = this.sync(period).finally(() => {
       if (this.syncing === run) this.syncing = null;
     });
