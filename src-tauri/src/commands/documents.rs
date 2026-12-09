@@ -10,6 +10,7 @@ use tauri::{AppHandle, State};
 
 use claudette::agent_mcp::documents::{DocumentChange, DocumentChangeKind};
 use claudette::db::Database;
+use claudette::documents::error::DocumentError;
 use claudette::documents::export::{ExportedDocument, clear_temp_dir};
 use claudette::documents::store::DocumentStore;
 use claudette::model::{
