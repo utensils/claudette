@@ -16,7 +16,7 @@
   justify-content: space-between;
   gap: 8px;
   color: var(--text-primary);
-  font-weight: 600;
+  font-weight: var(--type-title-weight);
 }
 
 .close {
@@ -36,7 +36,7 @@
 .id {
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-meta-size);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

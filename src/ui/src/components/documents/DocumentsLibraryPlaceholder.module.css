@@ -12,11 +12,12 @@
 
 .title {
   color: var(--text-primary);
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--type-title-size);
+  font-weight: var(--type-title-weight);
 }
 
 .count {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--type-caption-size);
+  font-variant-numeric: tabular-nums;
 }

@@ -25,7 +25,7 @@ use crate::state::AppState;
 async fn with_store<T, F>(state: &State<'_, AppState>, f: F) -> Result<T, String>
 where
     T: Send + 'static,
-    F: FnOnce(&DocumentStore<'_>) -> Result<T, claudette::documents::error::DocumentError>
+    F: FnOnce(&DocumentStore<'_>) -> Result<T, DocumentError>
         + Send
         + 'static,
 {
@@ -101,6 +101,23 @@ pub async fn documents_diff(
     with_store(&state, move |s| s.diff(&id, from, to, kind)).await
 }
 
+/// What a restore wrote, and the event it owes: one `restored` change at the
+/// new version.
+fn restore_outcome(
+    store: &DocumentStore<'_>,
+    id: &str,
+    number: u32,
+    base_version: u32,
+) -> Result<(DocumentWriteResult, DocumentChange), DocumentError> {
+    let r = store.restore(id, number, base_version)?;
+    let change = DocumentChange {
+        document_id: r.document.id.clone(),
+        version: r.version.number,
+        kind: DocumentChangeKind::Restored,
+    };
+    Ok((r, change))
+}
+
 /// Copy version `number` into a new current version (source `restore`,
 /// authored by the user). `base_version` is the version the user saw as
 /// current; a stale one fails with a conflict.
@@ -112,13 +129,9 @@ pub async fn documents_restore(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<DocumentWriteResult, String> {
-    let r = with_store(&state, move |s| s.restore(&id, number, base_version)).await?;
-    changed(
-        &app,
-        &r.document.id,
-        r.version.number,
-        DocumentChangeKind::Restored,
-    );
+    let (r, change) =
+        with_store(&state, move |s| restore_outcome(s, &id, number, base_version)).await?;
+    emit_document_changed(&app, &DocumentChangedPayload::from_user(change));
     Ok(r)
 }
 
@@ -245,4 +258,73 @@ pub fn spawn_startup_sweep(db_path: PathBuf) {
             tracing::warn!(target: "claudette::documents", error = %e, "could not clear exported temp files");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use claudette::model::{
+        DocumentAuthor, DocumentEdit, DocumentSource, NewDocument, WriteOrigin, WriteSource,
+    };
+
+    fn agent() -> WriteOrigin {
+        WriteOrigin {
+            source: WriteSource::Mcp,
+            author: DocumentAuthor {
+                harness: Some("claude_code".into()),
+                chat_session_id: Some("s1".into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn restore_is_a_user_authored_restore_version_with_one_restored_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("claudette.db")).unwrap();
+        let store = DocumentStore::new(&db, dir.path().join("documents"));
+        let created = store
+            .create(
+                &NewDocument {
+                    title: Some("Report".into()),
+                    html: "<p>one</p>".into(),
+                    ..Default::default()
+                },
+                &agent(),
+            )
+            .unwrap();
+        let id = created.document.id;
+        store
+            .edit(
+                &id,
+                1,
+                &[DocumentEdit {
+                    old_string: "one".into(),
+                    new_string: "two".into(),
+                }],
+                None,
+                &agent(),
+            )
+            .unwrap();
+
+        let (r, change) = restore_outcome(&store, &id, 1, 2).unwrap();
+
+        assert_eq!(r.version.number, 3);
+        assert_eq!(r.version.source, DocumentSource::Restore);
+        assert_eq!(r.version.restored_from, Some(1));
+        // Authored by the user: no harness, workspace or chat link.
+        assert_eq!(r.version.author.harness, None);
+        assert_eq!(r.version.author.chat_session_id, None);
+        assert_eq!(store.get_version(&id, None).unwrap().html, "<p>one</p>");
+        assert_eq!(
+            change,
+            DocumentChange {
+                document_id: id.clone(),
+                version: 3,
+                kind: DocumentChangeKind::Restored,
+            }
+        );
+        // A stale base is refused and owes no event.
+        assert!(restore_outcome(&store, &id, 1, 2).is_err());
+    }
 }

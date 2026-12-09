@@ -185,18 +185,32 @@ mod tests {
 
     #[test]
     fn markup_in_comments_and_attributes_cannot_capture_the_insert() {
-        // A `<head>` inside a comment is not the head.
-        let out = with_meta_csp("<!-- <head> --><head></head>", DEFAULT_CDN_ALLOWLIST);
-        assert!(out.starts_with("<!-- <head> --><head><meta http-equiv="));
+        // Comments are never skipped, so no comment form can swallow the meta:
+        // `<!-->` ends a comment at once, and the script after it must come
+        // after the policy.
+        for html in [
+            "<!--><script src=\"https://evil.example/x.js\"></script><!-- -->",
+            "<!---><script>x()</script>",
+            "<!-- a --!><script>x()</script>",
+            "<!-- <head> --><head></head>",
+            "<!-- unterminated <head>",
+        ] {
+            let out = with_meta_csp(html, DEFAULT_CDN_ALLOWLIST);
+            let at = out.find("<meta http-equiv").unwrap();
+            let script = out.find("<script").unwrap_or(usize::MAX);
+            assert!(at <= script, "meta after script in {out}");
+            assert!(out.starts_with("<meta http-equiv="), "{out}");
+        }
         // A `>` inside a quoted attribute does not end the tag early.
         let out = with_meta_csp(
             r#"<html data-x="a>b"><head data-y=">"><title>t</title>"#,
             DEFAULT_CDN_ALLOWLIST,
         );
         assert!(out.starts_with(r#"<html data-x="a>b"><head data-y=">"><meta http-equiv="#));
-        // An unterminated comment swallows the rest, so the meta goes first.
-        let out = with_meta_csp("<!-- <head>", DEFAULT_CDN_ALLOWLIST);
-        assert!(out.starts_with("<meta http-equiv="));
+        // A comment after `<html>` stops the walk there; the meta still
+        // precedes everything the parser would treat as content.
+        let out = with_meta_csp("<!doctype html><html><!-- <head> --><head></head>", DEFAULT_CDN_ALLOWLIST);
+        assert!(out.starts_with("<!doctype html><html><meta http-equiv="));
         // Uppercase tags and a byte order mark.
         let out = with_meta_csp("\u{feff}<HTML><HEAD></HEAD>", DEFAULT_CDN_ALLOWLIST);
         assert!(out.starts_with("\u{feff}<HTML><HEAD><meta http-equiv="));

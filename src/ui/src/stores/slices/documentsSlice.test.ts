@@ -12,6 +12,8 @@ import type { DocumentRecord, DocumentSearchHit } from "../../types/documents";
 import { useAppStore } from "../useAppStore";
 import {
   DEFAULT_DOCUMENTS_FILTERS,
+  DOCUMENTS_AVAILABILITY_RETRIES,
+  DOCUMENTS_AVAILABILITY_RETRY_MS,
   DOCUMENTS_REFRESH_DELAY_MS,
   documentsFiltersToSearch,
 } from "./documentsSlice";
@@ -197,6 +199,44 @@ describe("documentsSlice", () => {
     mocks.getDocumentsAvailability.mockRejectedValue(new Error("no command"));
     await useAppStore.getState().loadDocumentsAvailability();
     expect(useAppStore.getState().documentsAvailability?.available).toBe(false);
+    expect(mocks.searchDocuments).not.toHaveBeenCalled();
+  });
+
+  it("asks again while documents are still being set up, then loads the list", async () => {
+    vi.useFakeTimers();
+    useAppStore.setState({ documentsAvailability: null });
+    mocks.getDocumentsAvailability
+      .mockResolvedValueOnce({ available: false, reason: "not_initialized" })
+      .mockResolvedValueOnce({ available: false, reason: "not_initialized" })
+      .mockResolvedValueOnce({ available: true, reason: null });
+
+    const loading = useAppStore.getState().loadDocumentsAvailability();
+    await vi.advanceTimersByTimeAsync(DOCUMENTS_AVAILABILITY_RETRY_MS * 2);
+    await loading;
+
+    expect(mocks.getDocumentsAvailability).toHaveBeenCalledTimes(3);
+    expect(useAppStore.getState().documentsAvailability?.available).toBe(true);
+    expect(mocks.searchDocuments).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask again for a refusal that will not change, or forever", async () => {
+    vi.useFakeTimers();
+    mocks.getDocumentsAvailability.mockResolvedValue({
+      available: false,
+      reason: "unsupported_platform",
+    });
+    await useAppStore.getState().loadDocumentsAvailability();
+    expect(mocks.getDocumentsAvailability).toHaveBeenCalledTimes(1);
+
+    mocks.getDocumentsAvailability
+      .mockReset()
+      .mockResolvedValue({ available: false, reason: "not_initialized" });
+    const loading = useAppStore.getState().loadDocumentsAvailability();
+    await vi.advanceTimersByTimeAsync(
+      DOCUMENTS_AVAILABILITY_RETRY_MS * (DOCUMENTS_AVAILABILITY_RETRIES + 1),
+    );
+    await loading;
+    expect(mocks.getDocumentsAvailability).toHaveBeenCalledTimes(DOCUMENTS_AVAILABILITY_RETRIES + 1);
     expect(mocks.searchDocuments).not.toHaveBeenCalled();
   });
 

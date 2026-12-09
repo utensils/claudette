@@ -52,6 +52,12 @@ export const DOCUMENTS_PAGE_SIZE = 200;
  *  refresh. */
 export const DOCUMENTS_REFRESH_DELAY_MS = 150;
 
+/** Documents are decided once, asynchronously, during app setup (the Linux
+ *  content filter compiles in a callback), so the first answer can be
+ *  `not_initialized`. Ask again for up to `RETRIES * DELAY` ms. */
+export const DOCUMENTS_AVAILABILITY_RETRY_MS = 500;
+export const DOCUMENTS_AVAILABILITY_RETRIES = 20;
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const UPDATED_WINDOW_MS: Record<Exclude<DocumentsUpdatedFilter, "any">, number> = {
   day: DAY_MS,
@@ -130,13 +136,27 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
     openDocument: null,
 
     loadDocumentsAvailability: async () => {
-      try {
-        const availability = await getDocumentsAvailability();
+      for (let attempt = 0; ; attempt++) {
+        let availability: DocumentsAvailability;
+        try {
+          availability = await getDocumentsAvailability();
+        } catch (err) {
+          console.debug("Documents availability unavailable", err);
+          set({ documentsAvailability: { available: false, reason: "not_initialized" } });
+          return;
+        }
         set({ documentsAvailability: availability });
-        if (availability.available) await get().refreshDocuments();
-      } catch (err) {
-        console.debug("Documents availability unavailable", err);
-        set({ documentsAvailability: { available: false, reason: "not_initialized" } });
+        if (availability.available) {
+          await get().refreshDocuments();
+          return;
+        }
+        if (
+          availability.reason !== "not_initialized" ||
+          attempt >= DOCUMENTS_AVAILABILITY_RETRIES
+        ) {
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, DOCUMENTS_AVAILABILITY_RETRY_MS));
       }
     },
 

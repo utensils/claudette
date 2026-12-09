@@ -189,29 +189,30 @@ pub(crate) fn tokenize<'a>(html: &'a str, mut f: impl FnMut(Token<'a>)) {
 }
 
 /// Where a `<meta>` must go to land in the document's `<head>` as the HTML
-/// parser sees it: after any leading doctype, comments and whitespace, then
-/// after an `<html>` and a `<head>` start tag if those come next. Anything
-/// else starts the implicit head, so the offset is just before it. Uses the
-/// same tokenizer rules as everything else here (quoted `>` in attributes,
-/// comments), so markup hidden in a comment cannot capture the insert.
+/// parser sees it: after a leading doctype, then after an `<html>` and a
+/// `<head>` start tag if those come next. Comments are never skipped: where
+/// one ends differs between `-->`, `--!>` and the `<!-->` forms, so the
+/// offset stops at the first comment and the parser puts a meta placed before
+/// it in the head. Anything else also starts the implicit head, so the offset
+/// is just before it. Start tags are read with the same rules as everywhere
+/// else here (a quoted `>` does not end a tag).
 pub(crate) fn head_insert_offset(html: &str) -> usize {
     let bytes = html.as_bytes();
     let mut i = if html.starts_with('\u{feff}') { 3 } else { 0 };
     let mut at = i;
     let mut seen_html = false;
+    let mut seen_doctype = false;
     loop {
         while i < bytes.len() && is_space(bytes[i]) {
             i += 1;
         }
-        if html[i..].starts_with("<!--") {
-            match html[i + 4..].find("-->") {
-                Some(p) => i += 4 + p + 3,
-                // Unterminated: the rest is a comment; insert where it starts.
-                None => return i,
-            }
-            continue;
-        }
-        if html[i..].starts_with("<!") || html[i..].starts_with("<?") {
+        if !seen_html
+            && !seen_doctype
+            && bytes
+                .get(i..i + 9)
+                .is_some_and(|d| d.eq_ignore_ascii_case(b"<!doctype"))
+        {
+            seen_doctype = true;
             i = skip_past(bytes, i + 2, b'>');
             at = i;
             continue;
