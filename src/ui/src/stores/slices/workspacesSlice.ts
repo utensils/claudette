@@ -581,8 +581,10 @@ export const createWorkspacesSlice: StateCreator<
       const newDiffSelection = { ...s.diffSelectionByWorkspace };
       delete newDiffSelection[id];
       const newChatDrafts = { ...s.chatDrafts };
+      const newDocRefs = { ...s.composerDocRefs };
       for (const session of s.sessionsByWorkspace[id] ?? []) {
         delete newChatDrafts[session.id];
+        delete newDocRefs[session.id];
       }
       // Drop the unified workspace-tab order so a workspace id reused
       // later (e.g. restore-from-archive collision) starts from default
@@ -619,6 +621,7 @@ export const createWorkspacesSlice: StateCreator<
         diffTabsByWorkspace: newDiffTabs,
         diffSelectionByWorkspace: newDiffSelection,
         chatDrafts: newChatDrafts,
+        composerDocRefs: newDocRefs,
         tabOrderByWorkspace: newTabOrder,
         workspaceEnvironment: newWorkspaceEnvironment,
         scmSummary: newScmSummary,

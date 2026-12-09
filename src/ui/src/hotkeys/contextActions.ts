@@ -282,8 +282,10 @@ export function executeCloseTab(overrides?: Partial<ContextActionDeps>): void {
     // an unsent prompt typed into the composer still trips the confirm
     // dialog instead of being silently archived.
     draft: store.chatDrafts[sessionId] ?? null,
+    // Document pills count as unsent work too.
     pendingAttachmentsCount:
-      (store.pendingAttachmentsBySession[sessionId] ?? []).length,
+      (store.pendingAttachmentsBySession[sessionId] ?? []).length +
+      (store.composerDocRefs[sessionId] ?? []).length,
   });
 
   // The whole flow is async because Tauri's native ask() returns a

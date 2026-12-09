@@ -32,6 +32,8 @@ import { StreamingThinkingBlock } from "./StreamingThinkingBlock";
 import { PendingControlCards } from "./PendingControlCards";
 import { ProcessingIndicator } from "./ProcessingIndicator";
 import { extractMentionPaths } from "./queuedMessageEditing";
+import { DocRefCountChip } from "./documents/DocRefPill";
+import { splitQueuedContent } from "./documents/queuedDocRefs";
 import { usePendingChatPrompt } from "./usePendingChatPrompt";
 import styles from "./ChatPanel.module.css";
 import type { useChatPanelStore } from "./useChatPanelStore";
@@ -181,6 +183,9 @@ export function ChatPanelSessionView({
 }: ChatPanelSessionViewProps) {
   const { t } = useTranslation("chat");
   const cliInvocation = activeChatSessionRecord?.cli_invocation ?? null;
+  // Steering text may carry document blocks: show typed text plus a chip.
+  const steerShown =
+    pendingSteerContent == null ? null : splitQueuedContent(pendingSteerContent);
 
   // Built once per relevant input change rather than inline in JSX:
   // `MessagesWithTurns` is memoized, and fresh element props on every
@@ -356,7 +361,10 @@ export function ChatPanelSessionView({
                       {t("steer_pending_label")}
                     </span>
                     <span className={styles.pendingSteerContent}>
-                      {pendingSteerContent ?? t("steer_pending_attachment")}
+                      {steerShown
+                        ? steerShown.text
+                        : t("steer_pending_attachment")}
+                      <DocRefCountChip count={steerShown?.refCount ?? 0} />
                     </span>
                   </div>
                 )}
