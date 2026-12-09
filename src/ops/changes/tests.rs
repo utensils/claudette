@@ -292,6 +292,9 @@ fn every_pull_request_field_is_required_and_checked() {
         ("base", json!("--force")),
         ("base", json!("main branch")),
         ("base", json!("")),
+        ("base", json!("main\u{7}")),
+        ("base", json!("main\u{0}x")),
+        ("base", json!("b".repeat(256))),
         ("draft", json!("true")),
     ] {
         let mut v = ok.clone();
@@ -317,6 +320,11 @@ fn a_lookup_error_means_could_not_tell_unless_an_open_pr_is_known() {
             .map(|p| p.number),
         Some(2)
     );
+}
+
+/// A workspace as [`active_workspace`] would vouch for it.
+fn active(id: &str) -> ActiveWorkspace {
+    ActiveWorkspace { id: id.into() }
 }
 
 fn request() -> NewPullRequest {
@@ -395,9 +403,14 @@ impl PullRequestHost for FakeHost {
 #[tokio::test]
 async fn creating_calls_the_host_once_with_the_request() {
     let host = FakeHost::new(None);
-    let out = create_pull_request_once(&host, &PullRequestGates::default(), "w1", &request())
-        .await
-        .unwrap();
+    let out = create_pull_request_once(
+        &host,
+        &PullRequestGates::default(),
+        &active("w1"),
+        &request(),
+    )
+    .await
+    .unwrap();
     assert!(out.created);
     assert_eq!(out.pull_request.number, 101);
     assert_eq!(host.opened(), [("w1".to_string(), request())]);
@@ -406,9 +419,14 @@ async fn creating_calls_the_host_once_with_the_request() {
 #[tokio::test]
 async fn an_open_pull_request_is_returned_instead_of_opening_another() {
     let host = FakeHost::new(Some(pr(7, PrState::Open)));
-    let out = create_pull_request_once(&host, &PullRequestGates::default(), "w1", &request())
-        .await
-        .unwrap();
+    let out = create_pull_request_once(
+        &host,
+        &PullRequestGates::default(),
+        &active("w1"),
+        &request(),
+    )
+    .await
+    .unwrap();
     assert!(!out.created);
     assert_eq!(out.pull_request.number, 7);
     assert!(host.opened().is_empty());
@@ -418,9 +436,14 @@ async fn an_open_pull_request_is_returned_instead_of_opening_another() {
 async fn a_merged_or_closed_pull_request_does_not_block_a_new_one() {
     for state in [PrState::Merged, PrState::Closed] {
         let host = FakeHost::new(Some(pr(7, state)));
-        let out = create_pull_request_once(&host, &PullRequestGates::default(), "w1", &request())
-            .await
-            .unwrap();
+        let out = create_pull_request_once(
+            &host,
+            &PullRequestGates::default(),
+            &active("w1"),
+            &request(),
+        )
+        .await
+        .unwrap();
         assert!(out.created);
         assert_eq!(host.opened().len(), 1);
     }
@@ -430,9 +453,14 @@ async fn a_merged_or_closed_pull_request_does_not_block_a_new_one() {
 async fn nothing_is_opened_when_the_lookup_fails() {
     let mut host = FakeHost::new(None);
     host.lookup_fails = true;
-    let err = create_pull_request_once(&host, &PullRequestGates::default(), "w1", &request())
-        .await
-        .unwrap_err();
+    let err = create_pull_request_once(
+        &host,
+        &PullRequestGates::default(),
+        &active("w1"),
+        &request(),
+    )
+    .await
+    .unwrap_err();
     assert!(err.to_string().contains("none was opened"), "{err}");
     assert!(host.opened().is_empty());
 }
@@ -444,9 +472,10 @@ async fn concurrent_creates_for_one_workspace_open_exactly_one() {
     let host = FakeHost::new(None);
     let gates = PullRequestGates::default();
     let req = request();
+    let w1 = active("w1");
     let (a, b) = tokio::join!(
-        create_pull_request_once(&host, &gates, "w1", &req),
-        create_pull_request_once(&host, &gates, "w1", &req),
+        create_pull_request_once(&host, &gates, &w1, &req),
+        create_pull_request_once(&host, &gates, &w1, &req),
     );
     let (a, b) = (a.unwrap(), b.unwrap());
     assert_eq!(host.opened().len(), 1);
@@ -463,10 +492,10 @@ async fn a_retry_finds_what_was_opened_even_if_the_listing_lags() {
     let mut host = FakeHost::new(None);
     host.lagging = true;
     let gates = PullRequestGates::default();
-    let first = create_pull_request_once(&host, &gates, "w1", &request())
+    let first = create_pull_request_once(&host, &gates, &active("w1"), &request())
         .await
         .unwrap();
-    let retry = create_pull_request_once(&host, &gates, "w1", &request())
+    let retry = create_pull_request_once(&host, &gates, &active("w1"), &request())
         .await
         .unwrap();
     assert!(first.created && !retry.created);
@@ -475,7 +504,7 @@ async fn a_retry_finds_what_was_opened_even_if_the_listing_lags() {
 
     // Once the listing shows that pull request closed, a new one may open.
     *host.existing.lock().unwrap() = Some(pr(first.pull_request.number, PrState::Closed));
-    let again = create_pull_request_once(&host, &gates, "w1", &request())
+    let again = create_pull_request_once(&host, &gates, &active("w1"), &request())
         .await
         .unwrap();
     assert!(again.created);
@@ -491,11 +520,71 @@ async fn gates_are_per_workspace() {
     // w2 is not held up by w1's gate.
     tokio::time::timeout(
         Duration::from_secs(5),
-        create_pull_request_once(&host, &gates, "w2", &request()),
+        create_pull_request_once(&host, &gates, &active("w2"), &request()),
     )
     .await
     .expect("w2 not blocked by w1")
     .unwrap();
+}
+
+#[tokio::test]
+async fn the_remembered_pull_request_is_forgotten_after_the_window() {
+    let mut host = FakeHost::new(None);
+    host.lagging = true;
+    let gates = PullRequestGates::default();
+    create_pull_request_once(&host, &gates, &active("w1"), &request())
+        .await
+        .unwrap();
+    // Age the memory past the window.
+    {
+        let gate = gates.gate("w1");
+        let mut last = gate.lock().await;
+        last.as_mut().unwrap().at = Instant::now() - REMEMBER_CREATED - Duration::from_secs(1);
+    }
+    let again = create_pull_request_once(&host, &gates, &active("w1"), &request())
+        .await
+        .unwrap();
+    assert!(
+        again.created,
+        "an old memory no longer stands in for the listing"
+    );
+    assert_eq!(host.opened().len(), 2);
+}
+
+/// An archived workspace has no worktree; the desktop's flow would run the
+/// provider in the repository's main checkout, on another branch.
+#[test]
+fn only_an_active_workspace_with_a_worktree_may_get_a_pull_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_in_memory().unwrap();
+    db.insert_repository(&make_repo("r1", "/tmp/r1", "repo"))
+        .unwrap();
+    let mut live = make_workspace("live", "r1", "live");
+    live.worktree_path = Some(dir.path().to_string_lossy().into_owned());
+    db.insert_workspace(&live).unwrap();
+    let mut archived = make_workspace("archived", "r1", "archived");
+    archived.status = crate::model::WorkspaceStatus::Archived;
+    // Even with a directory on disk, an archived workspace is refused.
+    archived.worktree_path = live.worktree_path.clone();
+    db.insert_workspace(&archived).unwrap();
+    let mut gone = make_workspace("gone", "r1", "gone");
+    gone.worktree_path = Some(dir.path().join("deleted").to_string_lossy().into_owned());
+    db.insert_workspace(&gone).unwrap();
+    // Active, but its worktree column was cleared.
+    db.insert_workspace(&make_workspace("bare", "r1", "bare"))
+        .unwrap();
+
+    assert_eq!(active_workspace(&db, "live").unwrap().id(), "live");
+    for id in ["archived", "gone", "bare"] {
+        assert!(
+            matches!(active_workspace(&db, id), Err(OpsError::Validation(_))),
+            "{id}"
+        );
+    }
+    assert!(matches!(
+        active_workspace(&db, "nope"),
+        Err(OpsError::NotFound(_))
+    ));
 }
 
 // --- Who may call ------------------------------------------------------------
@@ -582,6 +671,7 @@ mod access {
         ] {
             for params in [
                 json!({"workspace_id": "wb"}),
+                json!({"workspace_id": "does-not-exist"}),
                 // A second spelling cannot smuggle B past a check of A.
                 json!({"workspace_id": "wa", "workspaceId": "wb"}),
                 json!({}),

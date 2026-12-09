@@ -3,8 +3,11 @@
 //! hosts. Only this area's work edits this file.
 //!
 //! Pull request status and creation go through the desktop's own SCM
-//! commands (`commands::scm`), so a phone sees the same cache, provider
-//! resolution, cache invalidation and missing-CLI events as the desktop UI.
+//! commands (`commands::scm`): `load_scm_detail` (what the desktop's SCM
+//! panel reads), `scm_refresh`, and the `scm_create_pr` Tauri command. No
+//! desktop UI calls `scm_create_pr` yet, so this RPC is its first caller;
+//! it gets that command's provider resolution, cache invalidation and
+//! missing-CLI events.
 
 #![cfg_attr(not(feature = "server"), allow(dead_code))]
 
@@ -75,8 +78,12 @@ async fn get_pr_status(app: &AppHandle, params: &Value) -> Result<Value, String>
 async fn create_pull_request(app: &AppHandle, params: &Value) -> Result<Value, String> {
     let workspace_id = changes::workspace_id(params).map_err(|e| e.to_string())?;
     let request = changes::new_pull_request(params).map_err(|e| e.to_string())?;
+    let workspace = {
+        let db = Database::open(&app.state::<AppState>().db_path).map_err(|e| e.to_string())?;
+        changes::active_workspace(&db, &workspace_id).map_err(|e| e.to_string())?
+    };
     let host = DesktopScm { app };
-    let out = changes::create_pull_request_once(&host, &PR_GATES, &workspace_id, &request)
+    let out = changes::create_pull_request_once(&host, &PR_GATES, &workspace, &request)
         .await
         .map_err(|e| e.to_string())?;
     serde_json::to_value(out).map_err(|e| e.to_string())
@@ -103,7 +110,7 @@ impl PullRequestHost for DesktopScm<'_> {
         }
     }
 
-    /// `scm_create_pr`, exactly as the desktop's "Create PR" calls it.
+    /// The `scm_create_pr` Tauri command, called as the webview would.
     fn open_pull_request(
         &self,
         workspace_id: &str,
@@ -124,5 +131,62 @@ impl PullRequestHost for DesktopScm<'_> {
             )
             .await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// This file's code, without this test module.
+    fn source() -> &'static str {
+        let all = include_str!("changes.rs");
+        &all[..all.find("#[cfg(test)]").unwrap()]
+    }
+
+    /// The body of `fn name(` up to the next `fn ` in [`source`].
+    fn body(name: &str) -> &'static str {
+        let src = source();
+        let start = src
+            .find(&format!("fn {name}("))
+            .unwrap_or_else(|| panic!("fn {name} not found"));
+        let rest = &src[start + 3..];
+        &rest[..rest.find("fn ").unwrap_or(rest.len())]
+    }
+
+    /// A remote create goes through the desktop's own command, so it emits
+    /// what that command emits (the missing-CLI and missing-worktree events
+    /// from `missing_cli::handle_err`) and invalidates the same cache.
+    #[test]
+    fn a_remote_create_goes_through_the_desktop_command() {
+        let open = body("open_pull_request");
+        assert!(open.contains("scm::scm_create_pr("), "{open}");
+    }
+
+    /// The pre-check reads fresh (`scm_refresh`, not the 10 s cache) and
+    /// reports a missing CLI the way `scm_create_pr` does.
+    #[test]
+    fn the_pre_check_is_fresh_and_reports_a_missing_cli() {
+        let lookup = body("current_pull_request");
+        assert!(lookup.contains("scm::scm_refresh("), "{lookup}");
+        assert!(lookup.contains("changes::pr_lookup("), "{lookup}");
+        assert!(
+            lookup.contains("crate::missing_cli::handle_err("),
+            "{lookup}"
+        );
+    }
+
+    /// The workspace is checked (Active, worktree on disk) before the gate.
+    #[test]
+    fn a_create_checks_the_workspace_before_the_gate() {
+        let create = body("create_pull_request");
+        let checked = create
+            .find("changes::active_workspace(")
+            .expect("active check");
+        let gated = create.find("create_pull_request_once(").expect("gate");
+        assert!(checked < gated, "{create}");
+    }
+
+    #[test]
+    fn status_is_the_desktop_scm_panels_read() {
+        assert!(body("get_pr_status").contains("scm::load_scm_detail("));
     }
 }

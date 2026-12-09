@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use super::OpsError;
 use crate::db::Database;
+use crate::model::WorkspaceStatus;
 use crate::scm::types::{CiCheck, CiOverallStatus, PrState, PullRequest, derive_overall_ci_status};
 use crate::scm::workspace_pr::NewPullRequest;
 
@@ -103,6 +104,9 @@ pub fn workspace_commits(
     }
 }
 
+/// `git log` is killed after this long (the child dies with its future).
+const GIT_LOG_TIMEOUT: Duration = Duration::from_secs(30);
+
 const RECORD: char = '\x1e';
 const FIELD: char = '\x1f';
 
@@ -111,14 +115,15 @@ async fn git_log_numstat(worktree: &str, merge_base: &str, max: usize) -> Result
     let max = format!("--max-count={max}");
     let mut cmd = crate::process::command(crate::git::resolve_git_path_blocking());
     crate::env::enriched_env().apply(&mut cmd);
-    let output = cmd
-        .args(["-C", worktree, "log", "--no-color", "--numstat"])
+    cmd.args(["-C", worktree, "log", "--no-color", "--numstat"])
         .arg("--format=%x1e%H%x1f%h%x1f%s%x1f%an%x1f%cI")
         .arg(&max)
         .arg(&range)
         .arg("--")
-        .output()
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(GIT_LOG_TIMEOUT, cmd.output())
         .await
+        .map_err(|_| OpsError::Other("git log took too long".into()))?
         .map_err(|e| OpsError::Other(format!("git log failed to start: {e}")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -319,6 +324,44 @@ pub fn pr_lookup(
     }
 }
 
+/// A workspace a pull request may be opened for: it exists, is Active,
+/// and its worktree is on disk. Only [`active_workspace`] makes one, so
+/// [`create_pull_request_once`] cannot run (or create a gate) for an id
+/// that was not checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveWorkspace {
+    id: String,
+}
+
+impl ActiveWorkspace {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+/// Check `workspace_id` may have a pull request opened for it. An archived
+/// workspace has no worktree, and the desktop's SCM flow would then run
+/// the provider in the repository's main checkout, whose branch is not the
+/// workspace's: refused, fail closed.
+pub fn active_workspace(db: &Database, workspace_id: &str) -> Result<ActiveWorkspace, OpsError> {
+    let ws = db
+        .list_workspaces()?
+        .into_iter()
+        .find(|w| w.id == workspace_id)
+        .ok_or_else(|| OpsError::NotFound("Workspace not found".into()))?;
+    let has_worktree = ws
+        .worktree_path
+        .as_deref()
+        .is_some_and(|p| Path::new(p).is_dir());
+    if ws.status != WorkspaceStatus::Active || !has_worktree {
+        return Err(OpsError::Validation(
+            "Workspace is archived or has no worktree, so no pull request can be opened for it"
+                .into(),
+        ));
+    }
+    Ok(ActiveWorkspace { id: ws.id })
+}
+
 /// The host's SCM flow, as [`create_pull_request_once`] needs it.
 pub trait PullRequestHost: Sync {
     /// The workspace branch's pull request, looked up fresh (not from a
@@ -381,9 +424,10 @@ impl PullRequestGates {
 pub async fn create_pull_request_once<H: PullRequestHost>(
     host: &H,
     gates: &PullRequestGates,
-    workspace_id: &str,
+    workspace: &ActiveWorkspace,
     request: &NewPullRequest,
 ) -> Result<CreatedPullRequest, OpsError> {
+    let workspace_id = workspace.id();
     let gate = gates.gate(workspace_id);
     let mut last = gate.lock().await;
     let current = host
