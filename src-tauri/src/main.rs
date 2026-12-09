@@ -1188,6 +1188,11 @@ fn main() {
             commands::session_dirs::add_session_additional_dir,
             commands::session_dirs::remove_session_additional_dir,
             commands::session_dirs::clear_session_additional_dirs,
+            // Documents settings
+            commands::documents_settings::documents_settings_get,
+            commands::documents_settings::documents_set_enabled,
+            commands::documents_settings::documents_set_cdn_allowlist,
+            commands::documents_settings::documents_set_claude_artifacts_mode,
             // Pinned prompts
             commands::pinned_prompts::get_pinned_prompts,
             commands::pinned_prompts::list_pinned_prompts_in_scope,
