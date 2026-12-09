@@ -133,6 +133,7 @@ macOS attributes a permission (TCC) prompt to whatever triggered it, so an unpro
 - **Voice status** uses the prompt-safe `PlatformSpeechEngine::availability()`. The prompting `prepare()` runs only inside `start_recording_locked`, when the user clicks the mic.
 - **No prewarm:** there is no startup prewarm and no cpal device enumeration at launch.
 - **mDNS exception:** mDNS discovery starts at launch on purpose, to keep the Nearby list populated. Changing that changes when the Local Network prompt appears, so it needs a deliberate replacement UX.
+- **Relay keychain:** the relay host reads the keychain (device identity, tokens) at launch only when the relay is enabled *and* the database holds an own-account pin for its origin (`relay_enabled_and_enrolled`). Every other launch reads only the database.
 
 ## Documentation discipline
 

@@ -1,0 +1,491 @@
+//! The host's logical sessions (`relay/PROTOCOL.md` §11.3 to §11.5).
+//!
+//! A [`LogicalSession`] outlives any one transport. It owns the caller's
+//! identity, a role that can change while it is live (D24: every request
+//! and event reads the current role), and the terminals it opened. Its
+//! state machine, under one lock, is:
+//!
+//! ```text
+//!   Detached(g) --attach--> Attached(g+1) --detach(g+1)--> Detached(g+1)
+//!       |  grace expires with no attach                         |
+//!       v                                                       v
+//!     Ended  <------------------- end (revoked, removed) ---- any state
+//! ```
+//!
+//! so a resume racing the grace timer has exactly one winner, and a
+//! revocation leaves nothing to resume. A session ending hands its
+//! terminals to the registry's cleanup channel, whose owner closes them.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use tokio::sync::{mpsc, watch};
+use uuid::Uuid;
+
+use super::SessionTimings;
+use crate::relay::encoding::b64;
+use crate::remote_access::{CallerContext, Role};
+
+/// What an attached transport is told about its place in the session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachSignal {
+    Live,
+    /// A newer transport (a resume) took over; this one just closes.
+    Replaced,
+    /// The session ended; send `session_ended` with this reason and close.
+    Ended(&'static str),
+}
+
+/// One transport's hold on a session.
+#[derive(Debug)]
+pub struct Attachment {
+    pub generation: u64,
+    pub signal: watch::Receiver<AttachSignal>,
+    /// The session had a transport before (a resume).
+    pub resumed: bool,
+}
+
+/// Terminals a session left behind when it ended.
+#[derive(Debug)]
+pub struct Cleanup {
+    pub session: Arc<LogicalSession>,
+    pub ptys: Vec<u64>,
+}
+
+#[derive(Debug)]
+enum State {
+    Attached {
+        generation: u64,
+        signal: watch::Sender<AttachSignal>,
+    },
+    Detached {
+        generation: u64,
+    },
+    /// Ended, and why (an `end_reason`, or [`GRACE_EXPIRED`]).
+    Ended(&'static str),
+}
+
+/// Why a session ended when its grace period ran out (internal; never sent
+/// in `session_ended`, since no transport is attached then).
+pub const GRACE_EXPIRED: &str = "grace_expired";
+
+/// How long an ended session's reason is kept to answer a late resume.
+const TOMBSTONE_TTL: Duration = Duration::from_secs(10 * 60);
+/// Most ended sessions remembered at once.
+const MAX_TOMBSTONES: usize = 4096;
+
+/// Why [`SessionRegistry::reserve_resume`] refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeRefusal {
+    /// No session with that id for this guest device and account.
+    Unknown,
+    /// The guest's session ended recently, for this reason.
+    Ended(&'static str),
+}
+
+#[derive(Debug)]
+struct Tombstone {
+    device_id: [u8; 32],
+    account_id: Uuid,
+    reason: &'static str,
+    at: Instant,
+}
+
+#[derive(Debug)]
+struct Inner {
+    state: State,
+    ever_attached: bool,
+    next_generation: u64,
+}
+
+/// Who a session's guest is, from the verified offer.
+#[derive(Debug, Clone)]
+pub struct GuestIdentity {
+    pub device_id: [u8; 32],
+    pub account_id: Uuid,
+    /// The guest is a device of the host's own account.
+    pub own_account: bool,
+    /// The device name from the verified log.
+    pub device_name: String,
+    pub device_fingerprint: String,
+    pub account_fingerprint: String,
+}
+
+/// A logical session (§11.3).
+#[derive(Debug)]
+pub struct LogicalSession {
+    pub id: Uuid,
+    pub guest: GuestIdentity,
+    pub started_at_ms: u64,
+    role: watch::Sender<Role>,
+    inner: Mutex<Inner>,
+    ptys: Mutex<HashSet<u64>>,
+}
+
+/// A live session as a host UI lists it (§11.5).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SessionSummary {
+    pub session_id: String,
+    pub guest_device_id: String,
+    pub guest_account_id: String,
+    pub device_name: String,
+    pub device_fingerprint: String,
+    pub account_fingerprint: String,
+    pub role: Role,
+    pub attached: bool,
+    pub started_at_ms: u64,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+impl LogicalSession {
+    /// The caller every request is checked as: the identity fixed at
+    /// connect, with the role as it is now.
+    pub fn caller(&self) -> CallerContext {
+        self.caller_with_role(self.role())
+    }
+
+    /// [`Self::caller`] with another role (closing terminals at the end of
+    /// a session whose role was lowered meanwhile).
+    pub fn caller_with_role(&self, role: Role) -> CallerContext {
+        CallerContext::relay_session(
+            self.id.to_string(),
+            self.guest.device_name.clone(),
+            role,
+            b64(&self.guest.device_id),
+            self.guest.account_id.to_string(),
+        )
+    }
+
+    pub fn role(&self) -> Role {
+        *self.role.borrow()
+    }
+
+    /// Follow role changes (each attached transport sends `role_changed`).
+    pub fn subscribe_role(&self) -> watch::Receiver<Role> {
+        self.role.subscribe()
+    }
+
+    /// Change the role from the next request on (§11.5). Requests already
+    /// running finish under the old one.
+    pub fn set_role(&self, role: Role) {
+        self.role
+            .send_if_modified(|r| std::mem::replace(r, role) != role);
+    }
+
+    /// Record a terminal the session opened. `false` when the session has
+    /// already ended: the caller closes it at once, since nothing else
+    /// will.
+    pub fn track_pty(&self, pty_id: u64) -> bool {
+        let inner = lock(&self.inner);
+        if matches!(inner.state, State::Ended(_)) {
+            return false;
+        }
+        lock(&self.ptys).insert(pty_id);
+        true
+    }
+
+    pub fn untrack_pty(&self, pty_id: u64) {
+        lock(&self.ptys).remove(&pty_id);
+    }
+
+    /// Terminals the session holds open.
+    pub fn ptys(&self) -> Vec<u64> {
+        let mut v: Vec<u64> = lock(&self.ptys).iter().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    pub fn is_ended(&self) -> bool {
+        matches!(lock(&self.inner).state, State::Ended(_))
+    }
+
+    /// Why the session ended, once it has.
+    pub fn end_reason(&self) -> Option<&'static str> {
+        match lock(&self.inner).state {
+            State::Ended(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    pub fn is_attached(&self) -> bool {
+        matches!(lock(&self.inner).state, State::Attached { .. })
+    }
+
+    fn summary(&self) -> SessionSummary {
+        SessionSummary {
+            session_id: self.id.to_string(),
+            guest_device_id: b64(&self.guest.device_id),
+            guest_account_id: self.guest.account_id.to_string(),
+            device_name: self.guest.device_name.clone(),
+            device_fingerprint: self.guest.device_fingerprint.clone(),
+            account_fingerprint: self.guest.account_fingerprint.clone(),
+            role: self.role(),
+            attached: self.is_attached(),
+            started_at_ms: self.started_at_ms,
+        }
+    }
+}
+
+/// Every logical session on this host.
+#[derive(Debug)]
+pub struct SessionRegistry {
+    sessions: Mutex<HashMap<Uuid, Arc<LogicalSession>>>,
+    ended: Mutex<HashMap<Uuid, Tombstone>>,
+    timings: SessionTimings,
+    cleanup: mpsc::UnboundedSender<Cleanup>,
+}
+
+impl SessionRegistry {
+    /// A registry and the channel its ended sessions' terminals arrive on.
+    pub fn new(timings: SessionTimings) -> (Arc<Self>, mpsc::UnboundedReceiver<Cleanup>) {
+        let (cleanup, rx) = mpsc::unbounded_channel();
+        (
+            Arc::new(Self {
+                sessions: Mutex::new(HashMap::new()),
+                ended: Mutex::new(HashMap::new()),
+                timings,
+                cleanup,
+            }),
+            rx,
+        )
+    }
+
+    pub fn timings(&self) -> SessionTimings {
+        self.timings
+    }
+
+    /// A new session, detached until its first transport attaches; it
+    /// ends if none does within the grace period.
+    pub fn create(self: &Arc<Self>, guest: GuestIdentity, role: Role) -> Arc<LogicalSession> {
+        let session = Arc::new(LogicalSession {
+            id: Uuid::new_v4(),
+            guest,
+            started_at_ms: crate::relay::encoding::now_ms(),
+            role: watch::channel(role).0,
+            inner: Mutex::new(Inner {
+                state: State::Detached { generation: 0 },
+                ever_attached: false,
+                next_generation: 1,
+            }),
+            ptys: Mutex::new(HashSet::new()),
+        });
+        lock(&self.sessions).insert(session.id, Arc::clone(&session));
+        self.start_grace(&session, 0);
+        session
+    }
+
+    pub fn get(&self, id: &Uuid) -> Option<Arc<LogicalSession>> {
+        lock(&self.sessions).get(id).cloned()
+    }
+
+    /// Live sessions of guest accounts other than the host's own, for
+    /// `account_id` (the §8.2 step 5 budget).
+    pub fn other_account_sessions(&self, account_id: &Uuid) -> usize {
+        lock(&self.sessions)
+            .values()
+            .filter(|s| !s.guest.own_account && s.guest.account_id == *account_id)
+            .count()
+    }
+
+    /// The session `id` if it is still held for this guest device and
+    /// account, with its grace period restarted so the resumed transport
+    /// has time to arrive (§11.4). A session that ended recently is
+    /// refused with its reason, but only to the guest it belonged to.
+    pub fn reserve_resume(
+        self: &Arc<Self>,
+        id: &Uuid,
+        guest_device_id: &[u8; 32],
+        guest_account_id: &Uuid,
+    ) -> Result<Arc<LogicalSession>, ResumeRefusal> {
+        let Some(session) = self.get(id) else {
+            return Err(self.tombstone(id, guest_device_id, guest_account_id));
+        };
+        if session.guest.device_id != *guest_device_id
+            || session.guest.account_id != *guest_account_id
+        {
+            return Err(ResumeRefusal::Unknown);
+        }
+        let restart = {
+            let mut inner = lock(&session.inner);
+            match inner.state {
+                State::Ended(r) => return Err(ResumeRefusal::Ended(r)),
+                State::Attached { .. } => None,
+                State::Detached { .. } => {
+                    let g = inner.next_generation;
+                    inner.next_generation += 1;
+                    inner.state = State::Detached { generation: g };
+                    Some(g)
+                }
+            }
+        };
+        if let Some(g) = restart {
+            self.start_grace(&session, g);
+        }
+        Ok(session)
+    }
+
+    fn tombstone(&self, id: &Uuid, device_id: &[u8; 32], account_id: &Uuid) -> ResumeRefusal {
+        match lock(&self.ended).get(id) {
+            Some(t)
+                if t.device_id == *device_id
+                    && t.account_id == *account_id
+                    && t.at.elapsed() < TOMBSTONE_TTL =>
+            {
+                ResumeRefusal::Ended(t.reason)
+            }
+            _ => ResumeRefusal::Unknown,
+        }
+    }
+
+    /// Attach a transport. A transport already attached is told it was
+    /// replaced (the guest usually notices a drop before the host does).
+    /// `None` once the session ended.
+    pub fn attach(&self, session: &Arc<LogicalSession>) -> Option<Attachment> {
+        let mut inner = lock(&session.inner);
+        if let State::Attached { signal, .. } = &inner.state {
+            let _ = signal.send(AttachSignal::Replaced);
+        }
+        if matches!(inner.state, State::Ended(_)) {
+            return None;
+        }
+        let generation = inner.next_generation;
+        inner.next_generation += 1;
+        let (signal, rx) = watch::channel(AttachSignal::Live);
+        inner.state = State::Attached { generation, signal };
+        let resumed = std::mem::replace(&mut inner.ever_attached, true);
+        Some(Attachment {
+            generation,
+            signal: rx,
+            resumed,
+        })
+    }
+
+    /// The transport of `generation` is gone. Starts the grace period
+    /// unless a newer transport took over or the session ended.
+    pub fn detach(self: &Arc<Self>, session: &Arc<LogicalSession>, generation: u64) {
+        {
+            let mut inner = lock(&session.inner);
+            match inner.state {
+                State::Attached { generation: g, .. } if g == generation => {
+                    inner.state = State::Detached { generation };
+                }
+                _ => return,
+            }
+        }
+        self.start_grace(session, generation);
+    }
+
+    fn start_grace(self: &Arc<Self>, session: &Arc<LogicalSession>, generation: u64) {
+        let registry = Arc::downgrade(self);
+        let session = Arc::clone(session);
+        let grace = self.timings.grace;
+        tokio::spawn(async move {
+            tokio::time::sleep(grace).await;
+            let expired = {
+                let mut inner = lock(&session.inner);
+                match inner.state {
+                    State::Detached { generation: g } if g == generation => {
+                        inner.state = State::Ended(GRACE_EXPIRED);
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if expired && let Some(registry) = registry.upgrade() {
+                tracing::info!(
+                    target: "claudette::relay",
+                    session = %session.id,
+                    "relayed session grace period over; closing its terminals"
+                );
+                registry.finish(&session);
+            }
+        });
+    }
+
+    /// End a session now: its transport is told why (`session_ended`),
+    /// its terminals close without grace, and it can't be resumed.
+    /// Returns whether it was live.
+    pub fn end(&self, session: &Arc<LogicalSession>, reason: &'static str) -> bool {
+        {
+            let mut inner = lock(&session.inner);
+            if let State::Attached { signal, .. } = &inner.state {
+                let _ = signal.send(AttachSignal::Ended(reason));
+            }
+            if matches!(inner.state, State::Ended(_)) {
+                return false;
+            }
+            inner.state = State::Ended(reason);
+        }
+        self.finish(session);
+        true
+    }
+
+    /// End the session `id` from the host's session list
+    /// (`ended_by_host`).
+    pub fn end_by_host(&self, id: &Uuid) -> bool {
+        match self.get(id) {
+            Some(s) => self.end(&s, super::end_reason::ENDED_BY_HOST),
+            None => false,
+        }
+    }
+
+    fn finish(&self, session: &Arc<LogicalSession>) {
+        lock(&self.sessions).remove(&session.id);
+        {
+            let mut ended = lock(&self.ended);
+            ended.retain(|_, t| t.at.elapsed() < TOMBSTONE_TTL);
+            if ended.len() >= MAX_TOMBSTONES
+                && let Some(oldest) = ended.iter().min_by_key(|(_, t)| t.at).map(|(k, _)| *k)
+            {
+                ended.remove(&oldest);
+            }
+            ended.insert(
+                session.id,
+                Tombstone {
+                    device_id: session.guest.device_id,
+                    account_id: session.guest.account_id,
+                    reason: session.end_reason().unwrap_or(GRACE_EXPIRED),
+                    at: Instant::now(),
+                },
+            );
+        }
+        let ptys: Vec<u64> = lock(&session.ptys).drain().collect();
+        let _ = self.cleanup.send(Cleanup {
+            session: Arc::clone(session),
+            ptys,
+        });
+    }
+
+    /// Live sessions, for the host's session list.
+    pub fn list(&self) -> Vec<SessionSummary> {
+        let mut v: Vec<SessionSummary> =
+            lock(&self.sessions).values().map(|s| s.summary()).collect();
+        v.sort_by_key(|s| s.started_at_ms);
+        v
+    }
+
+    /// Live sessions of one guest account.
+    pub fn sessions_of_account(&self, account_id: &Uuid) -> Vec<Arc<LogicalSession>> {
+        lock(&self.sessions)
+            .values()
+            .filter(|s| s.guest.account_id == *account_id)
+            .cloned()
+            .collect()
+    }
+
+    /// Every live session.
+    pub fn all(&self) -> Vec<Arc<LogicalSession>> {
+        lock(&self.sessions).values().cloned().collect()
+    }
+
+    /// End every session (the host stops serving the relay).
+    pub fn end_all(&self, reason: &'static str) {
+        for s in self.all() {
+            self.end(&s, reason);
+        }
+    }
+}

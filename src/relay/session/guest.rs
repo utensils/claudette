@@ -1,0 +1,179 @@
+//! The guest side of a relayed session (`relay/PROTOCOL.md` §8, §10,
+//! §11.4): ask an own device for a session (or to resume one), open the
+//! pipe, run the Noise initiator against the host's key from the verified
+//! own log, exchange hellos, check the host's log head, and return a
+//! [`RelayTransport`].
+//!
+//! The host's `hello` carries the own account's log head as the host has
+//! it (§10.5). A newer head than this device's pin makes it fetch the own
+//! log; a head the relay will not serve fails the connect with
+//! `device_log_rollback` (§6.6), and a host the newer log no longer lists
+//! is refused.
+
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::engine::SecureChannel;
+use super::noise::{SessionBinding, Side, handshake};
+use super::signaling::PeerHead;
+use super::signaling::Signaling;
+use super::transport::RelayTransport;
+use super::{SessionError, SessionTimings, exchange_hello, hello_head, verify_peer_head};
+use crate::relay::encoding::parse_uuid;
+use crate::relay::signaling::{ConnectOutcome, PendingConnect, PipeReady, RelayEvent};
+
+/// Connect to `host_device_id`, an active device of the own account.
+/// `resume_session_id` resumes a session the host still holds (§11.4);
+/// a host that no longer holds it denies with `resume_unknown`, and the
+/// caller starts a new one.
+pub async fn connect(
+    signaling: &dyn Signaling,
+    host_device_id: [u8; 32],
+    resume_session_id: Option<Uuid>,
+    client_name: &str,
+    app_version: &str,
+    timings: SessionTimings,
+) -> Result<RelayTransport, SessionError> {
+    // Subscribe before asking, or the answer can slip past.
+    let mut events = signaling.events();
+    let pending = signaling
+        .send_connect_request(host_device_id, resume_session_id)
+        .await?;
+    // The host's X25519 key comes from the verified own log (just
+    // refreshed by the request), never from the relay's messages.
+    let host = signaling.host_device(&host_device_id)?;
+    let waited = tokio::time::timeout(
+        timings.connect,
+        wait_for_session(signaling, &mut events, &pending),
+    )
+    .await;
+    let (session_id, ready) = match waited {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => return Err(e),
+        Err(_) => {
+            let _ = signaling.cancel_connect(&pending).await;
+            return Err(SessionError::Timeout("the host's answer"));
+        }
+    };
+    let pipe_id = parse_uuid("pipe_id", &ready.pipe_id).map_err(crate::relay::RelayError::from)?;
+    let mut pipe = signaling.open_pipe(&ready).await?;
+    let identity = signaling.identity();
+    let binding = SessionBinding {
+        pipe_id,
+        request_id: pending.request.request_id,
+        session_id,
+        guest_device_id: identity.public_identity().ed25519_public,
+        host_device_id,
+    };
+    let transport = handshake(
+        &mut pipe,
+        &identity,
+        &host.x25519_pub,
+        &binding,
+        Side::Initiator,
+        timings.handshake,
+    )
+    .await?;
+    let (channel, mut inbound) = SecureChannel::start(pipe, transport, timings);
+    let hello = json!({
+        "type": "hello",
+        "v": 1,
+        "app_version": app_version,
+        "client_name": client_name,
+        "head": hello_head(signaling.own_pin().as_ref()),
+        "features": [],
+    });
+    let host_hello = match exchange_hello(&channel, &mut inbound, hello, timings.hello).await {
+        Ok(h) => h,
+        Err(e) => {
+            channel.close().await;
+            return Err(e);
+        }
+    };
+    // The hello must name the session the signed answer accepted.
+    if host_hello.get("session_id").and_then(Value::as_str) != Some(session_id.to_string().as_str())
+    {
+        channel.close().await;
+        return Err(SessionError::Protocol("hello names another session".into()));
+    }
+    // The host is a device of the own account, so its head is the own
+    // log's.
+    let checked = match signaling.own_pin() {
+        Some(pin) => verify_peer_head(signaling, pin.account_id(), &host_hello).await,
+        None => Err(SessionError::Relay(crate::relay::RelayError::NotEnrolled)),
+    };
+    let refused = match checked {
+        Ok(PeerHead::Current) => None,
+        // The newer log must still list the host.
+        Ok(PeerHead::Advanced) => signaling
+            .host_device(&host_device_id)
+            .err()
+            .map(SessionError::from),
+        Ok(other) => Some(SessionError::PeerLog {
+            reason: other
+                .refusal_reason()
+                .unwrap_or(super::end_reason::DEVICE_LOG_ROLLBACK),
+            detail: format!("{other:?}"),
+        }),
+        Err(e) => Some(e),
+    };
+    if let Some(e) = refused {
+        channel.close().await;
+        return Err(e);
+    }
+    Ok(RelayTransport::new(
+        channel,
+        inbound,
+        &host_hello,
+        session_id,
+        timings.request,
+    ))
+}
+
+/// Wait for the verified answer and this side's pipe ticket, in whichever
+/// order the relay delivers them.
+async fn wait_for_session(
+    signaling: &dyn Signaling,
+    events: &mut tokio::sync::broadcast::Receiver<RelayEvent>,
+    pending: &PendingConnect,
+) -> Result<(Uuid, PipeReady), SessionError> {
+    let request_id = pending.request.request_id;
+    let mut accepted: Option<Uuid> = None;
+    let mut ticket: Option<PipeReady> = None;
+    loop {
+        if let (Some(s), Some(_)) = (accepted, ticket.as_ref()) {
+            return Ok((s, ticket.take().expect("checked")));
+        }
+        let event = match events.recv().await {
+            Ok(e) => e,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                return Err(SessionError::Closed);
+            }
+        };
+        let ours = |id: &str| parse_uuid("request_id", id).ok() == Some(request_id);
+        match event {
+            RelayEvent::ConnectAnswer(answer) if ours(&answer.request_id) => {
+                match signaling.verify_connect_answer(&answer, pending)? {
+                    ConnectOutcome::Accepted { session_id } => accepted = Some(session_id),
+                    ConnectOutcome::Denied(reason) => return Err(SessionError::Denied(reason)),
+                }
+            }
+            RelayEvent::PipeReady(ready) if ours(&ready.request_id) => {
+                if ready.role != "initiator" {
+                    return Err(SessionError::Protocol(
+                        "pipe ticket for the wrong role".into(),
+                    ));
+                }
+                ticket = Some(ready);
+            }
+            RelayEvent::ConnectCancelled {
+                request_id: id,
+                reason,
+            } if ours(&id) => {
+                return Err(SessionError::Cancelled(reason));
+            }
+            _ => {}
+        }
+    }
+}

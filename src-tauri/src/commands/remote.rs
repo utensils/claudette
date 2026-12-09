@@ -163,7 +163,9 @@ pub async fn pair_with_server(
         .and_then(crate::remote::rpc_result)
         .ok();
 
-    manager.add(info.clone(), transport, app).await;
+    manager
+        .add(info.clone(), std::sync::Arc::new(transport), app)
+        .await;
 
     Ok(PairResult {
         connection: info,
@@ -216,7 +218,7 @@ pub async fn connect_remote(
     )?;
 
     // Add to active connections.
-    manager.add(info, transport, app).await;
+    manager.add(info, std::sync::Arc::new(transport), app).await;
 
     Ok(remote_data)
 }
@@ -243,8 +245,7 @@ pub struct RemoveResult {
 }
 
 /// Ask the server to forget the session `transport` authenticated with.
-async fn revoke_over(transport: &WebSocketTransport) -> Result<(), String> {
-    use claudette::transport::Transport;
+async fn revoke_over(transport: &dyn claudette::transport::Transport) -> Result<(), String> {
     let response = transport
         .send(serde_json::json!({ "method": "revoke_session", "params": {} }))
         .await?;
@@ -296,10 +297,10 @@ async fn revoke_saved_session(
                 let _ = transport.close().await;
                 return Err(e);
             }
-            transport
+            transport as std::sync::Arc<dyn Transport>
         }
     };
-    let result = tokio::time::timeout_at(deadline, revoke_over(&transport))
+    let result = tokio::time::timeout_at(deadline, revoke_over(transport.as_ref()))
         .await
         .unwrap_or_else(|_| Err(timed_out()));
     let _ = transport.close().await;

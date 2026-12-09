@@ -16,6 +16,8 @@ mod ops_hooks;
 mod platform_speech;
 mod pty;
 mod pty_tracker;
+#[cfg(feature = "server")]
+mod relay_host;
 mod remote;
 #[cfg(feature = "server")]
 mod remote_host;
@@ -665,6 +667,10 @@ fn main() {
         .manage(remote_manager)
         .manage(mcp_supervisor)
         .manage(claudette::process_watch::ChildProcessWatch::default());
+    #[cfg(feature = "server")]
+    {
+        builder = builder.manage(relay_host::RelayHostState::default());
+    }
 
     // Custom app menu (macOS only): replace the default Quit item (which
     // calls NSApp.terminate() immediately) with one we can intercept to
@@ -775,6 +781,9 @@ fn main() {
             if let Err(e) = mdns::start_mdns_browser(app.handle()) {
                 tracing::warn!(target: "claudette::mdns", error = %e, "failed to start browser");
             }
+            // Relayed sessions: only when the relay is enabled (#1119).
+            #[cfg(feature = "server")]
+            relay_host::spawn_if_enabled(app.handle().clone());
 
             // Discover `claude --help` flags BEFORE the first turn can fire,
             // so user-toggled flags from Settings are honoured even on a
@@ -1601,6 +1610,11 @@ fn shutdown_runtime_handler(_app: &tauri::AppHandle, _event: tauri::RunEvent) {
         tauri::RunEvent::Exit => {
             let app_state = _app.state::<state::AppState>();
             state::APP_SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+
+            // Tell relayed guests the session ended before their
+            // terminals are killed below.
+            #[cfg(feature = "server")]
+            relay_host::stop_on_exit(_app);
 
             // Kill all spawned children (PTY shells + Claude CLI agent
             // subprocesses) before our process dies, otherwise they

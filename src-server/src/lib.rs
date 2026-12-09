@@ -3,6 +3,7 @@ pub mod handler;
 pub mod host;
 pub mod mdns;
 pub mod pairing;
+pub mod relay;
 pub mod snapshot;
 pub mod tls;
 pub mod ws;
@@ -313,7 +314,8 @@ pub fn standalone_host() -> Arc<StandaloneHost> {
 /// Prints the connection string to stdout once the listener is bound.
 pub async fn run(options: ServerOptions) -> Result<(), Box<dyn std::error::Error>> {
     let no_mdns = options.no_mdns;
-    let handle = start(options, standalone_host()).await?;
+    let host = standalone_host();
+    let handle = start(options, host.clone()).await?;
 
     if !no_mdns {
         println!(
@@ -359,7 +361,33 @@ pub async fn run(options: ServerOptions) -> Result<(), Box<dyn std::error::Error
         }
     });
 
+    // Relayed sessions, only when the relay is enabled for this data
+    // directory and the server is enrolled.
+    let relay = match relay::start_relay_host_if_enabled(
+        &db_path(),
+        host,
+        handle.server_name.clone(),
+        env!("CARGO_PKG_VERSION"),
+    )
+    .await
+    {
+        Ok(relay) => relay,
+        Err(e) => {
+            eprintln!("Relay: not accepting relayed sessions: {e}");
+            None
+        }
+    };
+    if let Some(relay) = &relay {
+        println!(
+            "Relay: accepting sessions through {}",
+            relay.client().origin().as_str()
+        );
+    }
+
     handle.wait().await;
+    if let Some(relay) = relay {
+        relay.stop().await;
+    }
     Ok(())
 }
 

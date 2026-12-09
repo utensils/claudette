@@ -101,9 +101,9 @@ impl fmt::Display for Role {
 /// The authenticated identity behind one remote connection.
 ///
 /// Built by the acceptor from what it authenticated (today: a paired
-/// session in `server.toml`). `#[non_exhaustive]` so relay sessions can add
-/// a device key id and a person id without touching every construct site;
-/// build one with [`CallerContext::paired_session`].
+/// session in `server.toml`, or a relayed session). `#[non_exhaustive]`;
+/// build one with [`CallerContext::paired_session`] or
+/// [`CallerContext::relay_session`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CallerContext {
@@ -112,6 +112,10 @@ pub struct CallerContext {
     /// The name the client gave when it paired.
     pub client_name: String,
     pub role: Role,
+    /// Relayed sessions: the guest's device id (base64url Ed25519 key).
+    pub device_id: Option<String>,
+    /// Relayed sessions: the guest's relay account id.
+    pub account_id: Option<String>,
 }
 
 impl CallerContext {
@@ -125,6 +129,30 @@ impl CallerContext {
             session_id: session_id.into(),
             client_name: client_name.into(),
             role,
+            device_id: None,
+            account_id: None,
+        }
+    }
+
+    /// A caller authenticated by a relayed session's Noise handshake
+    /// (`relay/PROTOCOL.md` §10). `session_id` is the logical session id,
+    /// `client_name` the device name from the verified device log. The
+    /// role can change while the session is live, so hosts build a fresh
+    /// context per request from the session's current role
+    /// ([`crate::relay::session::LogicalSession::caller`]).
+    pub fn relay_session(
+        session_id: impl Into<String>,
+        client_name: impl Into<String>,
+        role: Role,
+        device_id: impl Into<String>,
+        account_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            session_id: session_id.into(),
+            client_name: client_name.into(),
+            role,
+            device_id: Some(device_id.into()),
+            account_id: Some(account_id.into()),
         }
     }
 }

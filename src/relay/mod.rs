@@ -16,6 +16,8 @@
 //! - [`signaling`]: presence and connect request / response
 //!   verification.
 //! - [`client`]: [`RelayClient`], which ties them together for one relay.
+//! - [`session`]: relayed sessions over the blind pipe (Noise, the
+//!   guest transport, the host's logical sessions).
 //!
 //! Nothing here runs unless the relay is enabled: see
 //! [`RelayClient::start_if_enabled`].
@@ -31,6 +33,7 @@ pub mod error;
 pub mod http;
 pub mod layouts;
 pub mod pins;
+pub mod session;
 pub mod signaling;
 pub mod tokens;
 
