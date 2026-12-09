@@ -235,6 +235,7 @@
     "held_for_command": "Les documents ne sont pas envoyés avec les commandes. Ils restent ici pour votre prochain message.",
     "already_attached": "Ce document est déjà dans ce message.",
     "refs_count_one": "{{count}} référence de document",
+    "refs_count_many": "{{count}} de références de documents",
     "refs_count_other": "{{count}} références de documents"
   }
 }

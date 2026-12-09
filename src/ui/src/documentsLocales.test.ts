@@ -53,6 +53,10 @@ const IDENTICAL_IN_FRENCH = new Set([
   "{{count}} documents",
   "{{count}} version",
   "{{count}} versions",
+  // "version" is the same word in French.
+  "{{title}}, version {{version}}",
+  // "doc" is the usual French abbreviation of "document" too.
+  "doc · v{{version}}",
 ]);
 
 function needsTranslation(value: string): boolean {
@@ -61,8 +65,18 @@ function needsTranslation(value: string): boolean {
 }
 
 describe.each(namespaces)("$name: Documents strings in en and fr", ({ en, fr }) => {
-  const enBases = new Set(Object.keys(en).map((k) => k.replace(PLURAL, "")));
-  const pluralBases = new Set(Object.keys(en).filter((k) => PLURAL.test(k)).map((k) => k.replace(PLURAL, "")));
+  // en only has _one and _other. A key like `ask.too_many` is not a plural
+  // form: a base counts as plural only when en has its _one or _other form.
+  const pluralBases = new Set(
+    Object.keys(en)
+      .filter((k) => /_(one|other)$/.test(k))
+      .map((k) => k.replace(PLURAL, "")),
+  );
+  const baseOf = (key: string) => {
+    const base = key.replace(PLURAL, "");
+    return pluralBases.has(base) ? base : key;
+  };
+  const enBases = new Set(Object.keys(en).map(baseOf));
 
   it("has every en key in fr, with every plural form fr needs", () => {
     const missing: string[] = [];
@@ -79,8 +93,8 @@ describe.each(namespaces)("$name: Documents strings in en and fr", ({ en, fr }) 
 
   it("has no fr key that en lacks", () => {
     const extra = Object.keys(fr).filter((k) => {
-      const base = k.replace(PLURAL, "");
-      return pluralBases.has(base) ? !PLURAL.test(k) : !(k in en);
+      const base = baseOf(k);
+      return base !== k ? !PLURAL.test(k) : !(k in en);
     });
     expect(extra).toEqual([]);
   });
@@ -88,8 +102,8 @@ describe.each(namespaces)("$name: Documents strings in en and fr", ({ en, fr }) 
   it("uses the same placeholders in every value", () => {
     const mismatched: string[] = [];
     for (const [key, value] of Object.entries(fr)) {
-      const base = key.replace(PLURAL, "");
-      const source = pluralBases.has(base) ? en[`${base}_other`] : en[key];
+      const base = baseOf(key);
+      const source = base !== key ? en[`${base}_other`] : en[key];
       if (source === undefined) continue;
       if (placeholders(value).join() !== placeholders(source).join()) mismatched.push(key);
     }
@@ -99,8 +113,8 @@ describe.each(namespaces)("$name: Documents strings in en and fr", ({ en, fr }) 
   it("leaves no English in fr", () => {
     const untranslated = Object.entries(fr)
       .filter(([key, value]) => {
-        const base = key.replace(PLURAL, "");
-        const source = pluralBases.has(base) ? en[`${base}_${key.slice(base.length + 1)}`] : en[key];
+        const base = baseOf(key);
+        const source = base !== key ? en[`${base}_${key.slice(base.length + 1)}`] : en[key];
         return source !== undefined && value === source && needsTranslation(value);
       })
       .map(([key]) => key);

@@ -99,14 +99,15 @@ Clicking a link in a document never opens it straight away. A dialog titled **Op
 
 Select text in the document and a bar appears along the bottom of the pane with **Ask about this** and **Copy**.
 
-- **Ask about this** adds a pill to the composer of the chat session selected in that workspace and moves focus there. The pill shows the document title, version and the quote. Add more than one if you want to ask about several passages.
-- Each pill has a remove button. Click a pill to open its document.
-- When you send, the agent receives the document id, version and quote. The transcript shows the pills and what you typed, not the raw text the agent receives.
+- **Ask about this** adds a pill to the composer of the chat session selected in that workspace and moves focus there. The pill shows the document title, version and the quote. Ask about several passages and each gets its own pill. **Copy** puts the selected text on the clipboard.
+- The bar appears only while text is selected in the version on screen, and goes away when the selection clears or you switch version.
+- Each pill has a remove button. Click a pill to open its document. Pills stay with their chat session when you switch sessions or workspaces.
+- When you send, the agent receives the document id, version and quote. The transcript shows the pills and what you typed, not the raw text the agent receives. Pills also show on messages waiting in the queue (as a count of document references), and recalling an earlier message with Shift+Up brings its pills back with its text.
 
-To refer to a whole document, type `@` and part of its title in the composer. Files are listed first as before, then up to five documents from any workspace whose title matches. Choosing one adds a pill with no quote.
+To refer to a whole document, type `@` and part of its title in the composer. Files are listed first as before, then up to five documents from any workspace whose title matches, each marked with a `doc · vN` badge. Only the title is matched, so a word found only inside a document does not open the list. Choosing one adds a pill with no quote.
 
-- A message carries at most 10 document pills; a quote is at most 2,000 characters.
-- Documents are not sent with slash commands, `@add-dir` or shell-mode input. The pills stay in the composer for your next message, and a note says so.
+- A message carries at most 10 document pills, and a document can be attached to a message once. A quote is at most 2,000 characters.
+- Documents are not sent with a native slash command, `/add-dir` or `@add-dir`, or in shell mode. The pills stay in the composer for your next message, and a note says so.
 - In a remote workspace only **Copy** is offered, and documents are not listed in the `@` picker, because that workspace's agent cannot read documents on this machine. The `@` picker also leaves documents out where they are unavailable on the platform.
 
 ## The library
@@ -185,7 +186,7 @@ It prints `published <id> v<n> · claudette-doc://<id>/v<n>` followed by one `wa
 
 **`doc search [query]`** searches across every repository and workspace and prints one line per document: id, current version, title and tags. `--tag` keeps only documents with every tag given. It works while publishing is switched off.
 
-Add `--json` to either command to print the result object. Publishing fails with a message while documents are switched off in Settings or unavailable on the platform. The `doc` commands run only on the machine where Claudette is running, and a paired remote device cannot use them. See the [CLI client](/claudette/features/cli-client/#documents) page for the rest of the CLI.
+Add `--json` to either command to print the result object. Publishing fails with a message while documents are switched off in Settings or unavailable on the platform. The `doc` commands are local only: they run on the machine where Claudette is running, and a paired remote device that calls them is refused. See the [CLI client](/claudette/features/cli-client/#documents) page for the rest of the CLI.
 
 ## Claude artifacts
 
@@ -210,6 +211,11 @@ Documents belong to Claudette, not to a workspace. Deleting a workspace, a repos
 | `doc_get` page | 30,000 bytes by default, up to 5,000,000 with `max_bytes` |
 | Allowed CDN hosts | 50. A bare lowercase host name such as `cdn.example.com`, with no `https://`, port or path. |
 | Document pills in one message | 10 |
+| Quote in a pill | 2,000 characters |
+
+## Other clients
+
+The pills exist only in the desktop app. A message that carries a document reference is stored as ordinary text, so message text from `claudette chat show` and paired remote or mobile clients show the reference as a readable block of text (a sentence and one line holding the document id, version, title and any quote) instead of a pill. Documents themselves cannot be opened from those clients.
 
 ## Not in this release
 
