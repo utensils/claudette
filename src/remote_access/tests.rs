@@ -117,7 +117,12 @@ fn owner_may_call_every_listed_method() {
 
 #[test]
 fn no_role_may_write_relay_or_role_grant_settings() {
-    for key in ["relay_url", "RELAY_url", "remote_access_grants"] {
+    for key in [
+        "relay_url",
+        "RELAY_url",
+        "relay_direct_connections",
+        "remote_access_grants",
+    ] {
         let err = denied(
             Role::Owner,
             "set_app_setting",

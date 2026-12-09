@@ -5,6 +5,7 @@
 
 mod acceptor;
 mod channel;
+mod direct;
 mod head;
 mod registry;
 mod ws_pipe;

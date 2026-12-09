@@ -130,6 +130,7 @@ async fn serve_session(
 /// relay pipe ([`PipeLink`]) or a direct WSS socket
 /// ([`crate::relay_direct`]). Session notices are controls on the pipe
 /// and events on a direct socket (§11.5).
+#[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
 pub(crate) trait SessionLink: Clone + Send + Sync + 'static {
     /// Send a response, waiting for room.
@@ -152,6 +153,7 @@ pub(crate) trait SessionLink: Clone + Send + Sync + 'static {
 }
 
 /// Requests arriving on a transport.
+#[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
 pub(crate) trait RequestSource: Send {
     /// The next request, `None` once the transport is gone. Cancel safe.
