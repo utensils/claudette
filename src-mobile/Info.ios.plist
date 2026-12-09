@@ -21,14 +21,12 @@
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
 	<!--
-	  Export compliance. AWAITING THE OWNER'S ANSWER (#1183, #1179).
-	  true is the conservative reading: besides TLS, the app bundles its own
-	  standard encryption (rustls with aws-lc-rs, and Noise_KK_25519_ChaChaPoly
-	  for relayed sessions via snow) rather than only using the operating
-	  system's encryption, so App Store Connect will ask the export questions
-	  for each build instead of the app declaring itself exempt.
+	  Export compliance: exempt (owner's decision D10, #1179). The app's
+	  encryption is standard TLS (rustls) and Noise (snow) used only to
+	  secure its own connections and authenticate devices, so App Store
+	  Connect does not ask the export questions for each build.
 	-->
 	<key>ITSAppUsesNonExemptEncryption</key>
-	<true/>
+	<false/>
 </dict>
 </plist>

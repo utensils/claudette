@@ -9,6 +9,13 @@
 #   scripts/ios-sim.sh build    # debug simulator build (runs init first if gen/apple is missing)
 #   scripts/ios-sim.sh run      # install and launch the last build on a simulator
 #   scripts/ios-sim.sh archive  # signed release IPA for App Store Connect (device, arm64)
+#   scripts/ios-sim.sh verify [PATH]   # check an .ipa or .app's version, build number,
+#                                      # bundle ID and export-compliance key; an .ipa's
+#                                      # profile must be an App Store one. Default: the
+#                                      # IPA `archive` left.
+#   scripts/ios-sim.sh upload [IPA]    # verify, then upload to App Store Connect / TestFlight
+#   scripts/ios-sim.sh redact-log FILE # replace signing values in a build log with ***
+#                                      # and fail if any remains (CI, before attaching it)
 #
 # Environment:
 #   IOS_SIM_DEVICE          simulator name for `run`, e.g. "iPhone SE (3rd generation)";
@@ -19,6 +26,15 @@
 #                           `build`, which otherwise uses the marketing version.
 #   APPLE_DEVELOPMENT_TEAM  the Apple team ID to sign with. Required by `archive`,
 #                           never stored in the repo.
+#   APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH
+#                           an App Store Connect API key: its key ID, issuer ID and
+#                           the path of its .p8 file, named AuthKey_<key ID>.p8.
+#                           Required by `upload`. For `archive` they are optional
+#                           and all-or-nothing: set, the Tauri CLI signs with the key
+#                           (how CI signs, .github/workflows/testflight.yml); unset,
+#                           with the Apple account signed in to Xcode.
+#
+# Nothing here prints the value of any of these variables.
 #
 # The marketing version (CFBundleShortVersionString) is src-mobile/Cargo.toml's
 # `version`, which release-please and the nightly stamp keep equal to the
@@ -42,7 +58,7 @@ app_bg="#1c1815"
 icon_source="$repo_root/assets/logo.png"
 
 die() { echo "ios-sim: $*" >&2; exit 1; }
-usage() { sed -n '2,22p' "$0" >&2; }
+usage() { sed -n '2,40p' "$0" >&2; }
 
 [ "$(uname -s)" = Darwin ] || die "iOS builds need macOS with Xcode"
 
@@ -212,7 +228,7 @@ cmd_archive() {
   [ -n "${APPLE_DEVELOPMENT_TEAM:-}" ] \
     || die "set APPLE_DEVELOPMENT_TEAM to your Apple team ID (developer.apple.com > Membership); it is never stored in the repo"
   [[ "$APPLE_DEVELOPMENT_TEAM" =~ ^[A-Z0-9]{10}$ ]] \
-    || die "APPLE_DEVELOPMENT_TEAM must be a 10-character team ID (got \"$APPLE_DEVELOPMENT_TEAM\")"
+    || die "APPLE_DEVELOPMENT_TEAM must be a 10-character team ID of capital letters and digits (value not shown)"
   [ -n "${IOS_BUILD_NUMBER:-}" ] \
     || die "set IOS_BUILD_NUMBER to a build number higher than any already uploaded for this version"
   check_apple_tools
@@ -222,8 +238,154 @@ cmd_archive() {
   # settings `ios build` refreshes from the environment.
   cmd_init
   use_selected_rust
+  # The CLI merges --export-method into a temporary copy of
+  # gen/apple/ExportOptions.plist for `xcodebuild -exportArchive`, so the
+  # generated file keeps saying `debugging`; `verify` checks the exported IPA.
   (cd "$mobile" && run_tauri ios build --ci --target aarch64 --export-method app-store-connect --config "$config")
-  echo "ios-sim: IPA in $apple/build/arm64/ (upload it with xcrun altool or Transporter)"
+  cmd_verify "$(built_ipa)"
+  echo "ios-sim: upload it with \`make ios-upload\` (an App Store Connect API key), xcrun altool or Transporter"
+}
+
+# Where `archive` leaves the IPA: exactly one, or nothing.
+built_ipa() {
+  local ipas=()
+  if [ -d "$apple/build/arm64" ]; then
+    while IFS= read -r f; do ipas+=("$f"); done \
+      < <(find "$apple/build/arm64" -maxdepth 1 -type f -name '*.ipa')
+  fi
+  [ "${#ipas[@]}" -le 1 ] || die "more than one IPA in $apple/build/arm64; remove the stale ones"
+  if [ "${#ipas[@]}" -eq 1 ]; then echo "${ipas[0]}"; fi
+}
+
+plist_get() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null; }
+
+# Checks a built .app or .ipa against tracked config: the marketing version
+# (src-mobile/Cargo.toml without a pre-release suffix), the build number
+# (IOS_BUILD_NUMBER, when set), the bundle ID (tauri.conf.json) and
+# ITSAppUsesNonExemptEncryption = false. For an .ipa, also that it was
+# exported for App Store Connect: its embedded profile provisions no
+# devices and does not allow debugging (a development or ad hoc export
+# would). Prints only these non-secret values; never the profile.
+cmd_verify() {
+  local path="${1:-}" app work="" plist expect_version expect_id got failed=0
+  [ -n "$path" ] || path="$(built_ipa)"
+  [ -n "$path" ] || die "nothing to verify: pass an .ipa or .app, or run \`make ios-archive\` first"
+  [ -e "$path" ] || die "$path does not exist"
+  case "$path" in
+    *.ipa)
+      work="$(mktemp -d)"
+      # shellcheck disable=SC2064 # expand now: $work is local to this function
+      trap "rm -rf '$work'" EXIT
+      unzip -q "$path" -d "$work" || die "$path is not a readable IPA"
+      app="$(find "$work/Payload" -maxdepth 1 -type d -name '*.app' | head -1)"
+      [ -n "$app" ] || die "$path has no Payload/*.app"
+      ;;
+    *.app) app="$path" ;;
+    *) die "verify takes an .ipa or an .app (got $path)" ;;
+  esac
+  plist="$app/Info.plist"
+  [ -f "$plist" ] || die "$app has no Info.plist"
+
+  expect_version="$(mobile_version)" || exit 1
+  expect_version="${expect_version%%[-+]*}"
+  expect_id="$(plutil -extract identifier raw -o - "$mobile/tauri.conf.json")" \
+    || die "no identifier in src-mobile/tauri.conf.json"
+
+  check() { # name, expected, actual
+    if [ "$2" = "$3" ]; then
+      echo "ios-sim: $1 = $3"
+    else
+      echo "ios-sim: $1 is \"$3\", expected \"$2\"" >&2
+      failed=1
+    fi
+  }
+  check CFBundleShortVersionString "$expect_version" "$(plist_get "$plist" CFBundleShortVersionString)"
+  got="$(plist_get "$plist" CFBundleVersion || true)"
+  if [ -n "${IOS_BUILD_NUMBER:-}" ]; then
+    check CFBundleVersion "$IOS_BUILD_NUMBER" "$got"
+  else
+    echo "ios-sim: CFBundleVersion = $got (IOS_BUILD_NUMBER unset, not checked)"
+  fi
+  check CFBundleIdentifier "$expect_id" "$(plist_get "$plist" CFBundleIdentifier)"
+  check ITSAppUsesNonExemptEncryption false "$(plist_get "$plist" ITSAppUsesNonExemptEncryption)"
+
+  if [ -n "$work" ]; then
+    local profile="$app/embedded.mobileprovision" decoded="$work/profile.plist"
+    if [ ! -f "$profile" ]; then
+      echo "ios-sim: the IPA has no embedded provisioning profile, so it is not signed for distribution" >&2
+      failed=1
+    elif ! security cms -D -i "$profile" -o "$decoded" 2>/dev/null; then
+      echo "ios-sim: could not decode the IPA's provisioning profile" >&2
+      failed=1
+    elif plist_get "$decoded" ProvisionedDevices >/dev/null \
+      || [ "$(plist_get "$decoded" ProvisionsAllDevices)" = true ] \
+      || [ "$(plist_get "$decoded" Entitlements:get-task-allow)" = true ]; then
+      echo "ios-sim: the IPA's profile is a development, ad hoc or enterprise one, not App Store Connect" >&2
+      failed=1
+    else
+      echo "ios-sim: provisioning profile = App Store distribution (no devices, get-task-allow false)"
+    fi
+  fi
+  [ "$failed" -eq 0 ] || die "$path does not match the tracked configuration"
+  echo "ios-sim: verified ${path#"$repo_root"/}"
+}
+
+# The API key variables Tauri reads, checked without printing their values.
+require_api_key() {
+  local v missing=()
+  for v in APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH; do
+    [ -n "${!v:-}" ] || missing+=("$v")
+  done
+  [ "${#missing[@]}" -eq 0 ] || die "set ${missing[*]} (an App Store Connect API key; see src-mobile/README.md)"
+  [ -f "$APPLE_API_KEY_PATH" ] || die "APPLE_API_KEY_PATH does not name a file"
+  # altool finds the key by file name in $API_PRIVATE_KEYS_DIR.
+  [ "$(basename "$APPLE_API_KEY_PATH")" = "AuthKey_${APPLE_API_KEY}.p8" ] \
+    || die "the file at APPLE_API_KEY_PATH must be named AuthKey_<APPLE_API_KEY>.p8 (altool finds it by that name)"
+}
+
+# Uploads to App Store Connect, where it appears in TestFlight once Apple
+# has processed it. The build number must be higher than any already
+# uploaded for this version.
+cmd_upload() {
+  local ipa="${1:-}"
+  require_api_key
+  [ -n "$ipa" ] || ipa="$(built_ipa)"
+  [ -n "$ipa" ] || die "no IPA to upload; run \`make ios-archive\` first"
+  cmd_verify "$ipa"
+  API_PRIVATE_KEYS_DIR="$(dirname "$APPLE_API_KEY_PATH")" xcrun altool --upload-app \
+    -f "$ipa" -t ios --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER" \
+    || die "altool could not upload ${ipa#"$repo_root"/} (its errors are above)"
+  echo "ios-sim: uploaded ${ipa#"$repo_root"/} to App Store Connect"
+}
+
+# A signed build's log holds the team ID (DEVELOPMENT_TEAM in every
+# xcodebuild invocation), the key ID and issuer (xcodebuild's
+# -authenticationKey* arguments) and the key's path. GitHub masks secrets in
+# its own log view but not in an uploaded file, so CI runs this before
+# attaching the log. Replaces each value with *** in place, then fails if any
+# value, or any line of the key file's body, is still there. Never prints a
+# value. Variables that are unset are skipped.
+cmd_redact_log() {
+  local log="${1:-}" v found=0
+  [ -n "$log" ] && [ -f "$log" ] || die "redact-log needs the path of a log file"
+  # The path first: it contains the key ID.
+  for v in APPLE_API_KEY_PATH APPLE_DEVELOPMENT_TEAM APPLE_API_KEY APPLE_API_ISSUER; do
+    [ -n "${!v:-}" ] || continue
+    REDACT="${!v}" perl -pi -e 's/\Q$ENV{REDACT}\E/***/g' "$log"
+  done
+  for v in APPLE_DEVELOPMENT_TEAM APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH; do
+    [ -n "${!v:-}" ] || continue
+    if grep -qF -- "${!v}" "$log"; then echo "ios-sim: $v is still in the log" >&2; found=1; fi
+  done
+  if [ -n "${APPLE_API_KEY_PATH:-}" ] && [ -f "$APPLE_API_KEY_PATH" ]; then
+    # The key body: every line but the BEGIN/END armour, ignoring blanks.
+    if tr -d '\r' <"$APPLE_API_KEY_PATH" | grep -vE '^-----|^[[:space:]]*$' | grep -qF -f - "$log"; then
+      echo "ios-sim: part of the private key is in the log" >&2
+      found=1
+    fi
+  fi
+  [ "$found" -eq 0 ] || die "$log still holds a signing value; do not attach it"
+  echo "ios-sim: ${log#"$repo_root"/} holds no signing values"
 }
 
 # Where `tauri ios build --target aarch64-sim` leaves the app.
@@ -271,5 +433,8 @@ case "${1:-}" in
   build) cmd_build ;;
   run) cmd_run ;;
   archive) cmd_archive ;;
+  verify) cmd_verify "${2:-}" ;;
+  upload) cmd_upload "${2:-}" ;;
+  redact-log) cmd_redact_log "${2:-}" ;;
   *) usage; exit 2 ;;
 esac

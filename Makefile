@@ -176,7 +176,7 @@ relay-e2e: ## End-to-end: a real relay on a throwaway DB, the Rust client and a 
 # ios-archive signs with the team in APPLE_DEVELOPMENT_TEAM. src-mobile/gen/ is
 # generated (gitignored); see src-mobile/README.md "Build for the iOS simulator".
 
-.PHONY: ios-setup ios-init ios-sim-build ios-sim-run ios-archive
+.PHONY: ios-setup ios-init ios-sim-build ios-sim-run ios-archive ios-upload
 
 ios-setup: ## iOS Rust targets + src/ui-mobile deps; checks xcodegen, cocoapods, libimobiledevice
 	$(RUN) scripts/ios-sim.sh setup
@@ -192,3 +192,6 @@ ios-sim-run: ## Install and launch the last simulator build (IOS_SIM_DEVICE="<si
 
 ios-archive: ## Signed App Store Connect IPA (APPLE_DEVELOPMENT_TEAM=<team id> IOS_BUILD_NUMBER=<n>)
 	$(RUN) scripts/ios-sim.sh archive
+
+ios-upload: ## Upload the ios-archive IPA to TestFlight (APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH)
+	$(RUN) scripts/ios-sim.sh upload
