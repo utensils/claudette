@@ -117,8 +117,7 @@ impl InboxTracker {
                 if block.and_then(|b| b.get("type")).and_then(Value::as_str) != Some("tool_use") {
                     return;
                 }
-                let Some(name) = block.and_then(|b| b.get("name")).and_then(Value::as_str)
-                else {
+                let Some(name) = block.and_then(|b| b.get("name")).and_then(Value::as_str) else {
                     return;
                 };
                 let target = block.and_then(|b| b.get("input")).and_then(tool_target);
@@ -162,10 +161,13 @@ impl InboxTracker {
                     );
                 }
             }
-            Some("content_block_stop") => {
-                if inner.streaming.get(chat).is_some_and(|t| Some(t.index) == index) {
-                    inner.streaming.remove(chat);
-                }
+            Some("content_block_stop")
+                if inner
+                    .streaming
+                    .get(chat)
+                    .is_some_and(|t| Some(t.index) == index) =>
+            {
+                inner.streaming.remove(chat);
             }
             _ => {}
         }

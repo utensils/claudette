@@ -201,8 +201,13 @@ mod tests {
         let agents = HashMap::from([(chat_id.clone(), agent)]);
 
         let tracker = InboxTracker::new();
-        let feed = inbox::get_inbox(&db_path, &live_sessions(&agents, true), &tracker, &json!({}))
-            .unwrap();
+        let feed = inbox::get_inbox(
+            &db_path,
+            &live_sessions(&agents, true),
+            &tracker,
+            &json!({}),
+        )
+        .unwrap();
         let items = feed["needs_you"].as_array().unwrap();
         assert_eq!(items.len(), 2, "{feed}");
         let ask = items.iter().find(|i| i["tool_use_id"] == "tu-ask").unwrap();
@@ -211,7 +216,10 @@ mod tests {
         assert_eq!(ask["chat_session_id"], chat_id);
         assert_eq!(ask["workspace_name"], "fix-bug");
         assert_eq!(ask["questions"][0]["question"], "Ship it?");
-        let codex = items.iter().find(|i| i["tool_use_id"] == "tu-codex").unwrap();
+        let codex = items
+            .iter()
+            .find(|i| i["tool_use_id"] == "tu-codex")
+            .unwrap();
         assert_eq!(codex["kind"], "permission");
         assert_eq!(codex["answer_method"], "submit_agent_approval");
         assert_eq!(codex["target"], "rm -rf build");
@@ -254,7 +262,11 @@ mod tests {
         };
         let (a, b) = tokio::join!(answer(1), answer(2));
         let results = [a.unwrap(), b.unwrap()];
-        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1, "{results:?}");
+        assert_eq!(
+            results.iter().filter(|r| r.is_ok()).count(),
+            1,
+            "{results:?}"
+        );
         let err = results.iter().find_map(|r| r.clone().err()).unwrap();
         assert!(inbox::is_no_longer_pending(&err), "{err}");
         assert!(reply.try_recv().is_ok(), "the agent got no answer");

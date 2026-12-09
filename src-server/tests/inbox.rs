@@ -117,7 +117,14 @@ fn agent(workspace_id: &str, running: bool) -> AgentSessionState {
 }
 
 /// Seed a waiting prompt, as the server's turn bridge records one.
-async fn ask(f: &Fixture, chat: &str, workspace: &str, tool_use_id: &str, tool: &str, input: Value) {
+async fn ask(
+    f: &Fixture,
+    chat: &str,
+    workspace: &str,
+    tool_use_id: &str,
+    tool: &str,
+    input: Value,
+) {
     let mut agents = f.state.agents.write().await;
     agents
         .entry(chat.to_string())
@@ -163,8 +170,24 @@ async fn each_item_kind_appears_and_disappears() {
         {"question": "Which?", "header": "H", "options": [{"label": "A", "description": "first"}]}
     ]}))
     .await;
-    ask(&f, &c, w, "p", "ExitPlanMode", json!({"plan": "1. a\n2. b\n3. c"})).await;
-    ask(&f, &c, w, "x", "codex_request_command_approval", json!({"command": "make deploy"})).await;
+    ask(
+        &f,
+        &c,
+        w,
+        "p",
+        "ExitPlanMode",
+        json!({"plan": "1. a\n2. b\n3. c"}),
+    )
+    .await;
+    ask(
+        &f,
+        &c,
+        w,
+        "x",
+        "codex_request_command_approval",
+        json!({"command": "make deploy"}),
+    )
+    .await;
 
     let got = feed(&f).await;
     let item = |id: &str| -> Value {
@@ -209,10 +232,26 @@ async fn each_item_kind_appears_and_disappears() {
 #[tokio::test]
 async fn items_are_newest_first_and_stable_across_refetches() {
     let f = setup();
-    ask(&f, &f.chat_in, "w-in", "first", "AskUserQuestion", json!({})).await;
+    ask(
+        &f,
+        &f.chat_in,
+        "w-in",
+        "first",
+        "AskUserQuestion",
+        json!({}),
+    )
+    .await;
     feed(&f).await;
     tokio::time::sleep(Duration::from_millis(20)).await;
-    ask(&f, &f.chat_out, "w-out", "second", "ExitPlanMode", json!({})).await;
+    ask(
+        &f,
+        &f.chat_out,
+        "w-out",
+        "second",
+        "ExitPlanMode",
+        json!({}),
+    )
+    .await;
     let one = feed(&f).await;
     assert_eq!(ids(&one), ["second", "first"]);
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -285,10 +324,24 @@ async fn answering_a_prompt_that_is_gone_is_no_longer_pending() {
 
     let errors = [
         handle_submit_agent_answer(&f.state, &f.chat_in, "q", HashMap::new(), None).await,
-        handle_submit_approval(&f.state, &f.chat_in, "q", true, None, ApprovalKind::PlanModeOnly)
-            .await,
-        handle_submit_approval(&f.state, &f.chat_in, "q", true, None, ApprovalKind::AnyApprovalTool)
-            .await,
+        handle_submit_approval(
+            &f.state,
+            &f.chat_in,
+            "q",
+            true,
+            None,
+            ApprovalKind::PlanModeOnly,
+        )
+        .await,
+        handle_submit_approval(
+            &f.state,
+            &f.chat_in,
+            "q",
+            true,
+            None,
+            ApprovalKind::AnyApprovalTool,
+        )
+        .await,
     ];
     for e in errors {
         let e = e.unwrap_err();
@@ -322,8 +375,15 @@ async fn feed_as(f: &Fixture, caller: &CallerContext) -> Result<Value, String> {
 
 async fn seed_both_workspaces(f: &Fixture) {
     ask(f, &f.chat_in, "w-in", "mine", "AskUserQuestion", json!({})).await;
-    ask(f, &f.chat_out, "w-out", "theirs", "ExitPlanMode",
-        json!({"plan": "see /h/.claude/plans/p.md"})).await;
+    ask(
+        f,
+        &f.chat_out,
+        "w-out",
+        "theirs",
+        "ExitPlanMode",
+        json!({"plan": "see /h/.claude/plans/p.md"}),
+    )
+    .await;
     f.state
         .agents
         .write()
@@ -360,12 +420,16 @@ async fn a_scoped_caller_sees_only_its_workspaces() {
     assert_eq!(got["summary"]["running"], 1);
 
     // Granted nothing: an empty feed, not an error and not `null`.
-    let got = feed_as(&f, &scoped(Role::Viewer, Scope::Nothing)).await.unwrap();
+    let got = feed_as(&f, &scoped(Role::Viewer, Scope::Nothing))
+        .await
+        .unwrap();
     assert_eq!(ids(&got), Vec::<String>::new());
     assert_eq!(got["summary"]["needs_you"], 0);
 
     // The whole machine sees both, host path included.
-    let got = feed_as(&f, &scoped(Role::Viewer, Scope::Machine)).await.unwrap();
+    let got = feed_as(&f, &scoped(Role::Viewer, Scope::Machine))
+        .await
+        .unwrap();
     assert_eq!(ids(&got).len(), 2);
     assert!(got.to_string().contains("/h/.claude/plans/p.md"));
 }
@@ -419,16 +483,36 @@ async fn a_scoped_caller_never_receives_change_events_for_other_workspaces() {
     let scope = granted_workspace("w-in");
     let mut lookup = CachedLookup::new(Some(f.state.db_path.clone()));
     let owns_pty = |_| false;
-    assert!(event_in_scope(&scope, &mut lookup, &owns_pty, &changed("w-in")));
-    assert!(!event_in_scope(&scope, &mut lookup, &owns_pty, &changed("w-out")));
-    assert!(!event_in_scope(&scope, &mut lookup, &owns_pty, &changed("unknown")));
+    assert!(event_in_scope(
+        &scope,
+        &mut lookup,
+        &owns_pty,
+        &changed("w-in")
+    ));
+    assert!(!event_in_scope(
+        &scope,
+        &mut lookup,
+        &owns_pty,
+        &changed("w-out")
+    ));
+    assert!(!event_in_scope(
+        &scope,
+        &mut lookup,
+        &owns_pty,
+        &changed("unknown")
+    ));
     assert!(!event_in_scope(
         &scope,
         &mut lookup,
         &owns_pty,
         &json!({"event": INBOX_CHANGED_EVENT, "payload": {}})
     ));
-    assert!(!event_in_scope(&Scope::Nothing, &mut lookup, &owns_pty, &changed("w-in")));
+    assert!(!event_in_scope(
+        &Scope::Nothing,
+        &mut lookup,
+        &owns_pty,
+        &changed("w-in")
+    ));
     assert!(may_receive(Role::Viewer, &changed("w-in")));
 }
 
@@ -475,7 +559,15 @@ async fn a_burst_of_changes_is_one_event() {
     tokio::time::sleep(Duration::from_millis(600)).await;
 
     for i in 0..5 {
-        ask(&f, &f.chat_in, "w-in", &format!("q{i}"), "AskUserQuestion", json!({})).await;
+        ask(
+            &f,
+            &f.chat_in,
+            "w-in",
+            &format!("q{i}"),
+            "AskUserQuestion",
+            json!({}),
+        )
+        .await;
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
 
@@ -502,10 +594,8 @@ async fn a_burst_of_changes_is_one_event() {
 #[tokio::test]
 async fn the_feature_is_absent_on_older_hosts_and_ignorable_by_older_phones() {
     // Both legacy answers mean the frozen baseline, which lacks `inbox`.
-    let legacy_server = capabilities::features_from_reply(Err(
-        capabilities::LEGACY_UNKNOWN_METHOD,
-    ))
-    .unwrap();
+    let legacy_server =
+        capabilities::features_from_reply(Err(capabilities::LEGACY_UNKNOWN_METHOD)).unwrap();
     let legacy_desktop = capabilities::features_from_reply(Ok(&json!({
         "protocol": "claudette-ipc", "version": 1, "app_version": "0.30.0", "methods": []
     })))

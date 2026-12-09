@@ -93,7 +93,12 @@ fn targets_prefer_the_command_and_truncate() {
 #[test]
 fn summary_counts_per_workspace_and_skips_idle_sessions() {
     let live = vec![
-        session("c1", "w1", true, vec![pending("t1", "AskUserQuestion", json!({}))]),
+        session(
+            "c1",
+            "w1",
+            true,
+            vec![pending("t1", "AskUserQuestion", json!({}))],
+        ),
         session(
             "c2",
             "w1",
@@ -128,7 +133,12 @@ fn summary_counts_per_workspace_and_skips_idle_sessions() {
 #[test]
 fn waits_are_stamped_once_and_forgotten_when_answered() {
     let t = InboxTracker::new();
-    let live = vec![session("c", "w", false, vec![pending("t", "X", Value::Null)])];
+    let live = vec![session(
+        "c",
+        "w",
+        false,
+        vec![pending("t", "X", Value::Null)],
+    )];
     t.observe(&live, 100);
     t.observe(&live, 200);
     assert_eq!(t.waiting_since("c", "t"), Some(100));
@@ -190,7 +200,12 @@ fn string_field_for_test(s: &str) -> Option<String> {
 use super::tracker::string_field as tracker_string_field;
 
 fn ask(chat: &str, ws: &str, id: &str) -> LiveSession {
-    session(chat, ws, false, vec![pending(id, "AskUserQuestion", Value::Null)])
+    session(
+        chat,
+        ws,
+        false,
+        vec![pending(id, "AskUserQuestion", Value::Null)],
+    )
 }
 
 /// A burst of changes, sampled on consecutive ticks, is announced once
@@ -248,7 +263,10 @@ fn each_workspace_is_announced_on_its_own() {
     // A running agent's tool use changes nothing.
     let mut running = session("b", "w2", true, vec![]);
     d.sample(std::slice::from_ref(&running));
-    assert_eq!(d.sample(std::slice::from_ref(&running)), vec!["w2".to_string()]);
+    assert_eq!(
+        d.sample(std::slice::from_ref(&running)),
+        vec!["w2".to_string()]
+    );
     running.pending.clear();
     assert!(d.sample(std::slice::from_ref(&running)).is_empty());
 }
@@ -334,7 +352,12 @@ fn the_feed_names_orders_and_classifies_items() {
             ],
         ),
         // A session the database does not know: kept, with empty names.
-        session("ghost", "gone", false, vec![pending("p", "Bash", json!({"command": "ls"}))]),
+        session(
+            "ghost",
+            "gone",
+            false,
+            vec![pending("p", "Bash", json!({"command": "ls"}))],
+        ),
     ];
     // `old` (and the run) were seen at 10; `plan` and `p` at 20.
     let mut old_only = live[..1].to_vec();
