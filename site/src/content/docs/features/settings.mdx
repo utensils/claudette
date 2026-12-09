@@ -320,7 +320,7 @@ See [CLI Client](/claudette/features/cli-client/) for what the `claudette` comma
 |---------|-------------|---------|
 | Use a relay | Turns the optional [relay](/claudette/features/relay/) on. When off, nothing relay-related runs at launch or later. Turning it off ends relayed sessions and disconnects from the relay. | Off |
 | Relay URL | The relay's origin, for example `https://relay.example.com` (`http://` only for `localhost`). Saved in canonical form; changing it reconnects to the new relay. | Empty |
-| Direct connections | Lets a relayed session move to a direct connection when both machines can reach each other. Takes effect on relays and app versions that support it. | On |
+| Direct connections | Lets a relayed session move to a direct connection when both machines can reach each other. Works on relays and app versions that support it. Connections this device opens follow the setting at once; whether this machine accepts direct connections takes effect the next time the relay connects. | On |
 | Status | The relay's version, protocol, offered features (invite codes, single sign-on, relayed sessions, direct connections, teams) and this device's connection. | — |
 | Sign in | Invite code (with your name) or single sign-on in the browser, shown only when the relay offers them; or **Add to an existing account** with a code from another of your devices. Shows this device's fingerprint. | — |
 | Account | Account name and fingerprint, this device's fingerprint, and **Sign out**, which removes this device from the account. | — |

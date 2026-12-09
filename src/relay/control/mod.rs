@@ -39,15 +39,11 @@ use super::enrol::{EnrolQr, UserConfirmed};
 use super::signaling::RelayEvent;
 use super::{
     ApprovedEnrolment, EnrolmentStatus, EnrolmentWaiter, OwnDevice, RelayClient, RelayDeps,
-    RelayError, RelaySettings, SETTING_ENABLED, SETTING_URL, TicketInput,
+    RelayError, RelaySettings, SETTING_DIRECT, SETTING_ENABLED, SETTING_URL, TicketInput,
+    direct_connections_enabled,
 };
 use crate::db::Database;
-use crate::relay::session::{RelayTransport, SessionTimings};
-
-/// `app_settings` key: whether relayed sessions may move to a direct
-/// connection when both devices can reach each other (`"true"` by
-/// default; read by the direct-upgrade path, #1120).
-pub const SETTING_DIRECT_CONNECTIONS: &str = "relay_direct_connections";
+use crate::relay::session::{ConnectOptions, RelayTransport, SessionTimings};
 
 /// How often an enrolment is polled (the relay does not dictate it).
 const ENROL_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -151,7 +147,8 @@ impl RelayControl {
         let get = |k: &str| db.get_app_setting(k).map_err(db_error);
         let enabled = is_true(get(SETTING_ENABLED)?, false);
         let url = get(SETTING_URL)?.unwrap_or_default();
-        let direct = is_true(get(SETTING_DIRECT_CONNECTIONS)?, true);
+        // Parsed exactly as the host and guest paths do (#1150).
+        let direct = direct_connections_enabled(&db);
         Ok(Arc::new(Self {
             db_path,
             device_name,
@@ -424,10 +421,7 @@ impl RelayControl {
     }
 
     pub fn set_direct_connections(&self, on: bool) -> Result<(), RelayUiError> {
-        self.write_setting(
-            SETTING_DIRECT_CONNECTIONS,
-            if on { "true" } else { "false" },
-        )?;
+        self.write_setting(SETTING_DIRECT, if on { "true" } else { "false" })?;
         self.lock().direct = on;
         self.publish();
         Ok(())
@@ -943,13 +937,16 @@ impl RelayControl {
             .ok_or_else(|| {
                 RelayUiError::new(code::UNKNOWN_DEVICE, "that device is not in your account")
             })?;
-        let transport = crate::relay::session::connect(
+        // Read per connection, so the toggle applies to the next one.
+        let direct_wss = direct_connections_enabled(&open_db(&self.db_path)?);
+        let transport = crate::relay::session::connect_with(
             client.as_ref(),
             id,
             None,
             &self.device_name,
             &client_app_version(),
             SessionTimings::default(),
+            ConnectOptions { direct_wss },
         )
         .await?;
         Ok((transport, name))

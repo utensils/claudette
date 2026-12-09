@@ -14,8 +14,8 @@ use crate::relay::RelayClient;
 use crate::relay::channels::ChannelsConfig;
 use crate::relay::client::{RelayDeps, SETTING_ENABLED, SETTING_URL};
 use crate::relay::control::{
-    ConnectionView, DepsFactory, RelayControl, RelayControlHooks, RelayPhase, RelayStatus,
-    SETTING_DIRECT_CONNECTIONS, code, parse_revoke_reason,
+    ConnectionView, DepsFactory, RelayControl, RelayControlHooks, RelayPhase, RelayStatus, code,
+    parse_revoke_reason,
 };
 use crate::relay::device_log::{RevokeReason, VerifiedLog};
 use crate::relay::encoding::{b64, b64_decode_fixed};
@@ -170,12 +170,46 @@ async fn settings_are_validated_and_saved() {
         Some("https://relay.example.com")
     );
     assert_eq!(
-        db.get_app_setting(SETTING_DIRECT_CONNECTIONS)
+        db.get_app_setting(crate::relay::SETTING_DIRECT)
             .unwrap()
             .as_deref(),
         Some("false")
     );
     assert_eq!(control.status().phase, RelayPhase::Off);
+}
+
+/// Settings shows direct connections exactly as the host and guest paths
+/// read them: only `false` or `0` turns them off.
+#[test]
+fn the_direct_toggle_reads_the_setting_like_the_runtime() {
+    for (value, on) in [
+        ("false", false),
+        ("0", false),
+        (" FALSE ", false),
+        ("true", true),
+        ("1", true),
+        ("yes", true),
+        ("", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db_with(dir.path(), None, "");
+        let db = Database::open(&path).unwrap();
+        db.set_app_setting(crate::relay::SETTING_DIRECT, value)
+            .unwrap();
+        let control = RelayControl::new(
+            path.clone(),
+            "Mac".into(),
+            panicking_deps(),
+            Arc::new(Hooks::default()),
+        )
+        .unwrap();
+        assert_eq!(control.status().direct_connections, on, "{value:?}");
+        assert_eq!(
+            crate::relay::direct_connections_enabled(&db),
+            on,
+            "{value:?}"
+        );
+    }
 }
 
 /// A signs in with an invite and becomes the root; B enrols with A's

@@ -1079,7 +1079,7 @@
   "relay_url_placeholder": "https://relay.example.com",
   "relay_url_save": "Save",
   "relay_direct": "Direct connections",
-  "relay_direct_desc": "Let a relayed session move to a direct connection when both machines can reach each other. Takes effect on relays and app versions that support it.",
+  "relay_direct_desc": "Let a relayed session move to a direct connection when both machines can reach each other. Works on relays and app versions that support it. Whether this machine accepts direct connections changes the next time the relay connects.",
   "relay_status_group": "Status",
   "relay_status_server": "Relay",
   "relay_status_server_value": "Version {{version}}, protocol {{protocol}}",
