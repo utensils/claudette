@@ -118,3 +118,22 @@ button.open:hover .title {
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-lh);
 }
+
+.heldNote {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.countChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  white-space: nowrap;
+  vertical-align: middle;
+}

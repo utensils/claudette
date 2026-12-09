@@ -217,7 +217,11 @@ export function ChatInputArea({
     handlePaste,
     handleAttachClick,
   } = useComposerAttachments({ sessionId, isRemote });
-  const docRefs = useComposerDocRefs(sessionId);
+  const docRefs = useComposerDocRefs(sessionId, {
+    text: chatInput,
+    mode: composerMode,
+    commands: slashCommands,
+  });
   const restoreDocRefs = docRefs.restore;
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
@@ -442,9 +446,19 @@ export function ChatInputArea({
     () => (mentionQuery === null ? [] : matchFiles(workspaceFiles, mentionQuery)),
     [workspaceFiles, mentionQuery],
   );
-  const docMentions = useDocumentMentionPicker({ sessionId, mentionQuery, isRemote, chatInput, cursorPos, setChatInput, setCursorPos, textareaRef });
-  const totalMentionItems =
-    (filesLoaded ? mentionResults.length : 0) + (showAddDirMention ? 1 : 0) + docMentions.count;
+  const docMentions = useDocumentMentionPicker({
+    sessionId,
+    mentionQuery,
+    isRemote,
+    chatInput,
+    cursorPos,
+    setChatInput,
+    setCursorPos,
+    textareaRef,
+  });
+  const firstDocMention =
+    (filesLoaded ? mentionResults.length : 0) + (showAddDirMention ? 1 : 0);
+  const totalMentionItems = firstDocMention + docMentions.count;
   const showFilePicker =
     mentionQuery !== null && totalMentionItems > 0 && !filePickerDismissed;
 
@@ -561,8 +575,8 @@ export function ChatInputArea({
             text_content: a.text_content ?? undefined,
           }))
         : undefined;
-    // Pills stay in the composer for shell and slash commands.
-    const content = composerMode === "shell" || chatInput.trimStart().startsWith("/") ? chatInput : docRefs.consume(chatInput);
+    // Document pills become blocks; commands leave them for the next message.
+    const content = docRefs.consume(chatInput);
     setComposerMode("prompt");
     setChatInput("");
     // Revoke blob URLs to free memory (data: URLs don't need cleanup).
@@ -607,7 +621,8 @@ export function ChatInputArea({
       isRemote,
       supportsMidTurnSteer,
       hasQueuedMessages,
-      hasComposerPayload: !!chatInput.trim() || pendingAttachments.length > 0 || docRefs.count > 0,
+      hasComposerPayload:
+        !!chatInput.trim() || pendingAttachments.length > 0 || docRefs.count > 0,
     }) && onSteerQueuedTop) {
       void onSteerQueuedTop();
       return;
@@ -620,7 +635,9 @@ export function ChatInputArea({
       handleSend();
       return;
     }
-    if (!chatInput.trim() && pendingAttachments.length === 0 && docRefs.count === 0) return;
+    if (!chatInput.trim() && pendingAttachments.length === 0 && docRefs.count === 0) {
+      return;
+    }
     const { content, files, attachmentPayload } = consumeComposer();
     void onSendSteer(content, files, attachmentPayload);
   };
@@ -742,7 +759,7 @@ export function ChatInputArea({
       } else if (historyIndexRef.current > 0) {
         historyIndexRef.current -= 1;
       }
-      const next = parseComposerDraft(history[historyIndexRef.current]);
+      const next = parseComposerDraft(docRefs.recall(history[historyIndexRef.current]));
       setComposerMode(next.mode);
       setChatInput(next.text);
     } else if (e.key === "ArrowDown" && e.shiftKey) {
@@ -750,12 +767,12 @@ export function ChatInputArea({
       if (historyIndexRef.current === -1) return;
       if (historyIndexRef.current < history.length - 1) {
         historyIndexRef.current += 1;
-        const next = parseComposerDraft(history[historyIndexRef.current]);
+        const next = parseComposerDraft(docRefs.recall(history[historyIndexRef.current]));
         setComposerMode(next.mode);
         setChatInput(next.text);
       } else {
         historyIndexRef.current = -1;
-        const next = parseComposerDraft(draftRef.current);
+        const next = parseComposerDraft(docRefs.returnToDraft(draftRef.current));
         setComposerMode(next.mode);
         setChatInput(next.text);
       }
@@ -792,7 +809,11 @@ export function ChatInputArea({
           onHover={setFilePickerIndex}
           showAddDirAction={showAddDirMention}
           onSelectAddDir={() => handleSelectAddDirMention("execute")}
-          extraOptions={docMentions.renderOptions((filesLoaded ? mentionResults.length : 0) + (showAddDirMention ? 1 : 0), filePickerIndex, setFilePickerIndex)}
+          extraOptions={docMentions.renderOptions(
+            firstDocMention,
+            filePickerIndex,
+            setFilePickerIndex,
+          )}
         />
       )}
       {slashPicker.showSlashPicker && (
@@ -804,7 +825,7 @@ export function ChatInputArea({
         />
       )}
       <SessionDirsStrip sessionId={sessionId} />
-      <ComposerDocRefStrip sessionId={sessionId} />
+      <ComposerDocRefStrip sessionId={sessionId} heldBack={docRefs.heldBack} />
       <ComposerAttachmentStrip
         attachments={pendingAttachments}
         onRemove={removeAttachment}
@@ -928,7 +949,9 @@ export function ChatInputArea({
             openVoiceSettings={() => openSettings("plugins")}
             isRunning={isRunning}
             workspaceEnvironmentPreparing={workspaceEnvironmentPreparing}
-            hasContent={!!chatInput.trim() || pendingAttachments.length > 0 || docRefs.count > 0}
+            hasContent={
+              !!chatInput.trim() || pendingAttachments.length > 0 || docRefs.count > 0
+            }
             onSend={handleSend}
             onStop={onStop}
             sendButtonLabel={sendButtonLabel}

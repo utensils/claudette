@@ -1,4 +1,5 @@
 import { useCallback, type RefObject } from "react";
+import i18n from "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { DocumentSearchHit } from "../../../types/documents";
 import { DocumentMentionOptions } from "./DocumentMentionOptions";
@@ -43,12 +44,19 @@ export function useDocumentMentionPicker({
 
   const select = useCallback(
     (hit: DocumentSearchHit) => {
-      useAppStore.getState().addComposerDocRef(sessionId, {
+      const store = useAppStore.getState();
+      const result = store.addComposerDocRef(sessionId, {
         documentId: hit.document.id,
         title: hit.document.title,
         version: hit.document.current_version,
         quote: null,
       });
+      if (result !== "added") {
+        // Keep the typed `@query` and say why nothing was added.
+        if (result === "full") store.addToast(i18n.t("documents:ask.too_many"));
+        else if (result === "duplicate") store.addToast(i18n.t("documents:ask.already_attached"));
+        return;
+      }
       const next = removeMentionToken(chatInput, cursorPos);
       setChatInput(next.text);
       setCursorPos(next.cursor);

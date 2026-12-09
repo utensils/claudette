@@ -55,6 +55,26 @@ describe("useDocumentMentions", () => {
     expect(seenRef.current).toEqual(["Plan new"]);
   });
 
+  it("keeps the previous results while the current query is searching", async () => {
+    let resolveNext: (hits: DocumentSearchHit[]) => void = () => {};
+    mocks.searchDocuments
+      .mockImplementationOnce(async () => [titled("Plan alpha"), titled("Plan beta")])
+      .mockImplementationOnce(() => new Promise((r) => (resolveNext = r)));
+
+    const { rerender } = await renderUi(<Probe query="plan" />);
+    await act(async () => vi.advanceTimersByTime(DOCUMENT_MENTION_DEBOUNCE_MS + 1));
+    expect(seenRef.current).toEqual(["Plan alpha", "Plan beta"]);
+
+    // Typing on: the picker keeps what still matches instead of closing.
+    await rerender(<Probe query="plan b" />);
+    expect(seenRef.current).toEqual(["Plan beta"]);
+    await act(async () => vi.advanceTimersByTime(DOCUMENT_MENTION_DEBOUNCE_MS + 1));
+    expect(seenRef.current).toEqual(["Plan beta"]);
+
+    await act(async () => resolveNext([titled("Plan beta"), titled("Plan b2")]));
+    expect(seenRef.current).toEqual(["Plan beta", "Plan b2"]);
+  });
+
   it("does not search outside a mention", async () => {
     await renderUi(<Probe query={null} />);
     await act(async () => vi.advanceTimersByTime(DOCUMENT_MENTION_DEBOUNCE_MS * 4));

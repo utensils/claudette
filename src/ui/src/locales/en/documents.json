@@ -140,6 +140,10 @@
     "pill_mention_title": "{{title}}, version {{version}}",
     "pill_quote_title": "{{title}}, version {{version}}: “{{quote}}”",
     "pill_remove": "Remove {{title}}",
-    "mention_badge": "doc · v{{version}}"
+    "mention_badge": "doc · v{{version}}",
+    "held_for_command": "Documents aren't sent with commands. They stay here for your next message.",
+    "already_attached": "That document is already in this message.",
+    "refs_count_one": "{{count}} document reference",
+    "refs_count_other": "{{count}} document references"
   }
 }

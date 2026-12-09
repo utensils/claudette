@@ -8,6 +8,8 @@ import {
   isQueuedEditSaveShortcut,
   resolveQueuedMentionFiles,
 } from "./queuedMessageEditing";
+import { DocRefCountChip } from "./documents/DocRefPill";
+import { rejoinQueuedContent, splitQueuedContent } from "./documents/queuedDocRefs";
 import styles from "./ChatPanel.module.css";
 
 interface QueuedMessageUpdates {
@@ -77,7 +79,7 @@ export function QueuedMessagesPopover({
   const startQueuedMessageEdit = (message: QueuedMessage) => {
     onEditingChange(true);
     setEditingQueuedMessageId(message.id);
-    setQueuedEditDraft(message.content);
+    setQueuedEditDraft(splitQueuedContent(message.content).text);
   };
 
   const saveQueuedMessageEdit = () => {
@@ -91,10 +93,11 @@ export function QueuedMessagesPopover({
     }
 
     const hasAttachments = (queuedMessage.attachments?.length ?? 0) > 0;
-    if (queuedEditDraft.trim().length === 0 && !hasAttachments) return;
+    const hasDocRefs = splitQueuedContent(queuedMessage.content).refCount > 0;
+    if (queuedEditDraft.trim().length === 0 && !hasAttachments && !hasDocRefs) return;
 
     onUpdateMessage(queuedMessage.id, {
-      content: queuedEditDraft,
+      content: rejoinQueuedContent(queuedMessage.content, queuedEditDraft),
       mentionedFiles: resolveQueuedMentionFiles(
         queuedEditDraft,
         queuedMessage.mentionedFiles,
@@ -137,13 +140,16 @@ export function QueuedMessagesPopover({
       </div>
       <div className={styles.queuedList}>
         {queuedMessages.map((message) => {
-          const content = message.content.trim();
+          const { text: typed, refCount } = splitQueuedContent(message.content);
+          const content = typed.trim();
           const fallback = message.attachments?.length
             ? message.attachments.map((attachment) => attachment.filename).join(", ")
             : t("queued_attachment_fallback");
           const isEditing = editingQueuedMessageId === message.id;
           const canSaveEdit =
-            queuedEditDraft.trim().length > 0 || (message.attachments?.length ?? 0) > 0;
+            queuedEditDraft.trim().length > 0 ||
+            (message.attachments?.length ?? 0) > 0 ||
+            refCount > 0;
           return (
             <div
               className={`${styles.queuedMessage}${isEditing ? ` ${styles.queuedMessageEditing}` : ""}`}
@@ -165,6 +171,7 @@ export function QueuedMessagesPopover({
                     aria-label={t("edit_queued")}
                     spellCheck={false}
                   />
+                  <DocRefCountChip count={refCount} />
                   <div className={styles.queuedEditActions}>
                     <button
                       className={styles.queuedEditSave}
@@ -187,7 +194,10 @@ export function QueuedMessagesPopover({
                 </div>
               ) : (
                 <>
-                  <span className={styles.queuedContent}>{content || fallback}</span>
+                  <span className={styles.queuedContent}>
+                    {content || (refCount > 0 ? null : fallback)}
+                    <DocRefCountChip count={refCount} />
+                  </span>
                   <button
                     className={styles.queuedEdit}
                     onClick={() => startQueuedMessageEdit(message)}

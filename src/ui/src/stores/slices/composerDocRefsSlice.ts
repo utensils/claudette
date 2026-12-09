@@ -27,6 +27,9 @@ export interface ComposerDocRefsSlice {
   /** Returns the session's pills and clears them (on send). */
   takeComposerDocRefs: (sessionId: string) => DocRef[];
   setComposerDocRefs: (sessionId: string, refs: readonly DocRef[]) => void;
+  /** Adds references to the session's pills, skipping duplicates and stopping
+   *  at the cap. Returns how many were added. */
+  mergeComposerDocRefs: (sessionId: string, refs: readonly DocRef[]) => number;
 }
 
 let nextKey = 0;
@@ -84,6 +87,13 @@ export const createComposerDocRefsSlice: StateCreator<
       version,
       quote,
     }));
+  },
+  mergeComposerDocRefs: (sessionId, refs) => {
+    let added = 0;
+    for (const ref of refs) {
+      if (get().addComposerDocRef(sessionId, ref) === "added") added += 1;
+    }
+    return added;
   },
   setComposerDocRefs: (sessionId, refs) =>
     set((s) => {

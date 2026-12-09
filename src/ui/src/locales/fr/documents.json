@@ -148,6 +148,10 @@
     "pill_mention_title": "{{title}}, version {{version}}",
     "pill_quote_title": "{{title}}, version {{version}} : « {{quote}} »",
     "pill_remove": "Retirer {{title}}",
-    "mention_badge": "doc · v{{version}}"
+    "mention_badge": "doc · v{{version}}",
+    "held_for_command": "Les documents ne sont pas envoyés avec les commandes. Ils restent ici pour votre prochain message.",
+    "already_attached": "Ce document est déjà dans ce message.",
+    "refs_count_one": "{{count}} référence de document",
+    "refs_count_other": "{{count}} références de documents"
   }
 }

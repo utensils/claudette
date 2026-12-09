@@ -5,12 +5,17 @@
 
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { DocumentSearchHit } from "../../../types/documents";
 import { cleanupUi, renderUi } from "../../ui/test-render";
 import { ChatInputArea } from "../ChatInputArea";
-import { DOC_REF_OPEN, parseMessageDocRefs } from "./docRefBlock";
+import i18n from "../../../i18n";
+import {
+  composeMessageWithDocRefs,
+  DOC_REF_OPEN,
+  MAX_DOC_REFS_PER_MESSAGE,
+  parseMessageDocRefs,
+} from "./docRefBlock";
 import { DOCUMENT_MENTION_DEBOUNCE_MS } from "./useDocumentMentions";
 
 const DOC = "3f1c2a4e-9b7d-4c1a-8e2f-0a1b2c3d4e5f";
@@ -66,6 +71,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 
+const historyRef: { current: Record<string, string[]> } = { current: {} };
+const historyIndexRef = { current: -1 };
+const draftRef = { current: "" };
+
 function Composer({ sessionId, onSend }: { sessionId: string; onSend: (c: string) => Promise<void> }) {
   return (
     <ChatInputArea
@@ -80,9 +89,9 @@ function Composer({ sessionId, onSend }: { sessionId: string; onSend: (c: string
       sessionId={sessionId}
       repoId={undefined}
       projectPath={undefined}
-      historyRef={{ current: {} }}
-      historyIndexRef={{ current: -1 }}
-      draftRef={{ current: "" }}
+      historyRef={historyRef}
+      historyIndexRef={historyIndexRef}
+      draftRef={draftRef}
     />
   );
 }
@@ -100,9 +109,11 @@ async function type(el: HTMLTextAreaElement, value: string) {
   });
 }
 
-async function key(el: HTMLTextAreaElement, k: string) {
+async function key(el: HTMLTextAreaElement, k: string, init: KeyboardEventInit = {}) {
   await act(async () => {
-    el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    el.dispatchEvent(
+      new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }),
+    );
   });
 }
 
@@ -120,6 +131,9 @@ describe("composer document pills and mentions", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     mocks.searchHits = [];
+    historyRef.current = {};
+    historyIndexRef.current = -1;
+    draftRef.current = "";
     mocks.invoke.mockReset().mockImplementation(async (cmd) => {
       if (cmd === "list_workspace_files") return FILES;
       if (cmd === "documents_search") return mocks.searchHits;
@@ -131,6 +145,7 @@ describe("composer document pills and mentions", () => {
       composerDocRefs: {},
       chatDrafts: {},
       pendingAttachmentsBySession: {},
+      toasts: [],
       documentsAvailability: { available: true, reason: null },
     });
   });
@@ -273,7 +288,6 @@ describe("composer document pills and mentions", () => {
 
   it("turns a rolled-back message's blocks back into pills", async () => {
     const { container } = await renderUi(<Composer sessionId={A} onSend={vi.fn(async () => {})} />);
-    const { composeMessageWithDocRefs } = await import("./docRefBlock");
     const content = composeMessageWithDocRefs("again?", [
       { documentId: DOC, title: "Plan", version: 2, quote: "q" },
     ]);
@@ -283,5 +297,149 @@ describe("composer document pills and mentions", () => {
     });
     expect(textarea(container).value).toBe("again?");
     expect(useAppStore.getState().composerDocRefs[A]).toHaveLength(1);
+  });
+  it("sends pills with a prompt that starts with a path, not a command", async () => {
+    useAppStore
+      .getState()
+      .addComposerDocRef(A, { documentId: DOC, title: "Plan", version: 2, quote: "q" });
+    const onSend = vi.fn(async (_content: string) => {});
+    const { container } = await renderUi(<Composer sessionId={A} onSend={onSend} />);
+    const ta = textarea(container);
+    await type(ta, "/Users/me/a.ts why does this fail?");
+    expect(container.querySelector('[data-testid="doc-ref-held-note"]')).toBeNull();
+    await key(ta, "Escape");
+    await key(ta, "Enter");
+    expect(parseMessageDocRefs(onSend.mock.calls[0]![0])).toMatchObject({
+      text: "/Users/me/a.ts why does this fail?",
+      refs: [{ quote: "q" }],
+    });
+  });
+
+  it("says the pills wait while a command is typed and after it is sent", async () => {
+    useAppStore
+      .getState()
+      .addComposerDocRef(A, { documentId: DOC, title: "Plan", version: 2, quote: "q" });
+    const onSend = vi.fn(async (_content: string) => {});
+    const { container } = await renderUi(<Composer sessionId={A} onSend={onSend} />);
+    const ta = textarea(container);
+    const note = () => container.querySelector('[data-testid="doc-ref-held-note"]');
+    expect(note()).toBeNull();
+    await type(ta, "@add-dir ../other");
+    expect(note()).not.toBeNull();
+    await key(ta, "Escape");
+    await key(ta, "Enter");
+    expect(onSend.mock.calls.at(-1)?.[0]).toBe("@add-dir ../other");
+    expect(useAppStore.getState().composerDocRefs[A]).toHaveLength(1);
+    expect(note()).not.toBeNull();
+  });
+
+  it("keeps the typed @query and says why when the composer is full", async () => {
+    const s = useAppStore.getState();
+    for (let i = 0; i < MAX_DOC_REFS_PER_MESSAGE; i++) {
+      s.addComposerDocRef(A, { documentId: DOC, title: "Plan", version: 2, quote: `q${i}` });
+    }
+    mocks.searchHits = [hit("Release plan", 7)];
+    const { container } = await renderUi(<Composer sessionId={A} onSend={vi.fn(async () => {})} />);
+    const ta = textarea(container);
+    await type(ta, "see @Release");
+    await flushSearch();
+    await key(ta, "Enter");
+    expect(ta.value).toBe("see @Release");
+    expect(useAppStore.getState().composerDocRefs[A]).toHaveLength(MAX_DOC_REFS_PER_MESSAGE);
+    expect(useAppStore.getState().toasts.map((t) => t.message)).toEqual([
+      i18n.t("documents:ask.too_many"),
+    ]);
+  });
+
+  it("keeps the typed @query and says why when the document is already attached", async () => {
+    useAppStore
+      .getState()
+      .addComposerDocRef(A, { documentId: DOC, title: "Release plan", version: 7, quote: null });
+    mocks.searchHits = [hit("Release plan", 7)];
+    const { container } = await renderUi(<Composer sessionId={A} onSend={vi.fn(async () => {})} />);
+    const ta = textarea(container);
+    await type(ta, "see @Release");
+    await flushSearch();
+    await key(ta, "Enter");
+    expect(ta.value).toBe("see @Release");
+    expect(useAppStore.getState().composerDocRefs[A]).toHaveLength(1);
+    expect(useAppStore.getState().toasts.map((t) => t.message)).toEqual([
+      i18n.t("documents:ask.already_attached"),
+    ]);
+  });
+
+  it("shows bidi and invisible controls by name in the pill but sends them exactly", async () => {
+    const cp = (...points: number[]) => String.fromCodePoint(...points);
+    const title = `Plan${cp(0x202e)}fdp.exe`;
+    const quote = `a${cp(0x2066)}b${cp(0x2067)}c${cp(0x2068)}d${cp(0x2069)}e${cp(0x200e)}f${cp(0x200f)}g${cp(0x200b)}h`;
+    useAppStore.getState().addComposerDocRef(A, { documentId: DOC, title, version: 2, quote });
+    const onSend = vi.fn(async (_content: string) => {});
+    const { container } = await renderUi(<Composer sessionId={A} onSend={onSend} />);
+    const pill = container.querySelector('[data-testid="doc-ref-pill"]') as HTMLElement;
+    const shown = `${pill.textContent} ${pill.getAttribute("title")}`;
+    for (const name of ["202E", "2066", "2067", "2068", "2069", "200E", "200F", "200B"]) {
+      expect(shown).toContain(`U+${name}`);
+    }
+    for (const point of [0x202e, 0x2066, 0x2069, 0x200e, 0x200f, 0x200b]) {
+      expect(shown).not.toContain(cp(point));
+    }
+    expect(pill.querySelectorAll("bdi").length).toBeGreaterThan(0);
+
+    await key(textarea(container), "Enter");
+    expect(parseMessageDocRefs(onSend.mock.calls[0]![0]).refs).toEqual([
+      { documentId: DOC, title, version: 2, quote },
+    ]);
+  });
+
+  it("recalls a sent message as typed text plus pills, and returns to the draft's pills", async () => {
+    const s = useAppStore.getState();
+    s.addComposerDocRef(A, { documentId: DOC, title: "Plan", version: 2, quote: "sent" });
+    // As ChatPanel does: history keeps the composed message, blocks included.
+    const onSend = vi.fn(async (content: string) => {
+      (historyRef.current[A] ??= []).push(content);
+    });
+    const { container } = await renderUi(<Composer sessionId={A} onSend={onSend} />);
+    const ta = textarea(container);
+    await type(ta, "first");
+    await key(ta, "Enter");
+    expect(parseMessageDocRefs(onSend.mock.calls[0]![0]).refs).toHaveLength(1);
+
+    useAppStore
+      .getState()
+      .addComposerDocRef(A, { documentId: DOC, title: "Plan", version: 2, quote: "draft" });
+    await type(ta, "draft text");
+    await key(ta, "ArrowUp", { shiftKey: true });
+    expect(ta.value).toBe("first");
+    expect(ta.value).not.toContain(DOC_REF_OPEN);
+    expect(useAppStore.getState().composerDocRefs[A]?.map((r) => r.quote)).toEqual(["sent"]);
+
+    await key(ta, "ArrowDown", { shiftKey: true });
+    expect(ta.value).toBe("draft text");
+    expect(useAppStore.getState().composerDocRefs[A]?.map((r) => r.quote)).toEqual(["draft"]);
+  });
+
+  it("merges a rolled-back message's pills with the ones already in the composer", async () => {
+    const s = useAppStore.getState();
+    s.addComposerDocRef(A, { documentId: DOC, title: "Plan", version: 2, quote: "kept" });
+    for (let i = 0; i < MAX_DOC_REFS_PER_MESSAGE - 2; i++) {
+      s.addComposerDocRef(A, { documentId: DOC, title: "Plan", version: 2, quote: `w${i}` });
+    }
+    const { container } = await renderUi(<Composer sessionId={A} onSend={vi.fn(async () => {})} />);
+    const content = composeMessageWithDocRefs("again?", [
+      { documentId: DOC, title: "Plan", version: 2, quote: "kept" },
+      { documentId: DOC, title: "Plan", version: 2, quote: "new one" },
+      { documentId: DOC, title: "Plan", version: 2, quote: "over the cap" },
+    ]);
+    await act(async () => useAppStore.getState().setChatInputPrefill(content));
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+    });
+    expect(textarea(container).value).toBe("again?");
+    const quotes = useAppStore.getState().composerDocRefs[A]!.map((r) => r.quote);
+    expect(quotes).toHaveLength(MAX_DOC_REFS_PER_MESSAGE);
+    expect(quotes[0]).toBe("kept");
+    expect(quotes.filter((q) => q === "kept")).toHaveLength(1);
+    expect(quotes.at(-1)).toBe("new one");
+    expect(quotes).not.toContain("over the cap");
   });
 });

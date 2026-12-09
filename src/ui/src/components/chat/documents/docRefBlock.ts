@@ -183,3 +183,21 @@ export function truncateForDisplay(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length <= max ? flat : `${clipText(flat, max - 1)}…`;
 }
+
+/**
+ * Characters that change how text looks without showing themselves: bidi
+ * embeddings, overrides, isolates and marks, zero-width spaces and joiners
+ * (not U+200D, which builds emoji), soft hyphens, and C0/C1 controls other
+ * than tab and line breaks. A pill shows each as `⟨U+XXXX⟩` so a quote or
+ * title cannot visually misstate its content; the prompt keeps the exact
+ * text.
+ */
+const INVISIBLE =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/g;
+
+export function revealInvisible(text: string): string {
+  return text.replace(
+    INVISIBLE,
+    (ch) => `\u27e8U+${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}\u27e9`,
+  );
+}

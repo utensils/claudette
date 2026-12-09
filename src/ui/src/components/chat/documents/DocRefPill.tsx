@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../ui";
-import { truncateForDisplay, type DocRef } from "./docRefBlock";
+import { revealInvisible, truncateForDisplay, type DocRef } from "./docRefBlock";
 import styles from "./DocRefPill.module.css";
 
 /** Characters of the quote shown in a pill; the full quote is the tooltip. */
@@ -22,11 +22,13 @@ export function DocRefPill({
   onOpen?: () => void;
 }) {
   const { t } = useTranslation("documents");
-  const title = docRef.title.trim() === "" ? t("ask.untitled") : docRef.title;
+  // Shown text only: invisible and bidi controls appear as ⟨U+XXXX⟩.
+  const title = docRef.title.trim() === "" ? t("ask.untitled") : revealInvisible(docRef.title);
+  const quote = docRef.quote === null ? null : revealInvisible(docRef.quote);
   const tooltip =
-    docRef.quote === null
+    quote === null
       ? t("ask.pill_mention_title", { title, version: docRef.version })
-      : t("ask.pill_quote_title", { title, version: docRef.version, quote: docRef.quote });
+      : t("ask.pill_quote_title", { title, version: docRef.version, quote });
   const label = (
     <>
       <span className={styles.icon} aria-hidden="true">
@@ -34,9 +36,9 @@ export function DocRefPill({
       </span>
       <bdi className={styles.title}>{truncateForDisplay(title, TITLE_DISPLAY)}</bdi>
       <span className={styles.version}>{t("ask.pill_version", { version: docRef.version })}</span>
-      {docRef.quote !== null && (
+      {quote !== null && (
         <bdi className={styles.quote}>
-          {t("ask.pill_quote", { quote: truncateForDisplay(docRef.quote, QUOTE_DISPLAY) })}
+          {t("ask.pill_quote", { quote: truncateForDisplay(quote, QUOTE_DISPLAY) })}
         </bdi>
       )}
     </>
@@ -90,5 +92,17 @@ export function DocRefPillList({
         />
       ))}
     </div>
+  );
+}
+
+/** A compact "N document references" chip, where pills do not fit. */
+export function DocRefCountChip({ count }: { count: number }) {
+  const { t } = useTranslation("documents");
+  if (count === 0) return null;
+  return (
+    <span className={styles.countChip} data-testid="doc-ref-count">
+      <Icon name="docs" size={14} />
+      {t("ask.refs_count", { count })}
+    </span>
   );
 }

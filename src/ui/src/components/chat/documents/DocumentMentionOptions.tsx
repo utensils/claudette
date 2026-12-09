@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Icon } from "../../ui";
 import type { DocumentSearchHit } from "../../../types/documents";
 import pickerStyles from "../FileMentionPicker.module.css";
+import { revealInvisible } from "./docRefBlock";
 
 /**
  * Documents in the `@` picker, listed after the files so no file option moves.
@@ -39,9 +40,9 @@ export function DocumentMentionOptions({
             <span className={pickerStyles.atSign} aria-hidden="true">
               <Icon name="docs" size={14} />
             </span>
-            <span className={pickerStyles.pathText}>
-              {hit.document.title.trim() === "" ? t("ask.untitled") : hit.document.title}
-            </span>
+            <bdi className={pickerStyles.pathText}>
+              {hit.document.title.trim() === "" ? t("ask.untitled") : revealInvisible(hit.document.title)}
+            </bdi>
             <span className={pickerStyles.dirBadge}>
               {t("ask.mention_badge", { version: hit.document.current_version })}
             </span>
