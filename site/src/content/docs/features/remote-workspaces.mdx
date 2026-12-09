@@ -152,3 +152,4 @@ Each paired device has a role, and the machine being shared checks it on every r
 - **Terminal output needs Operator.** Output from every terminal on the shared machine, including ones opened there, is sent only to Operators and Owners.
 - **Diffs stay inside shared workspaces.** A diff request must name one of the machine's workspaces and a file inside it, whatever the device's role.
 - **Requests the machine doesn't list are refused.** A method that has no role is refused for every paired device.
+- **Factories: Viewers watch, Owners run them.** A Viewer can read a [factory](/claudette/features/factories/)'s board, runs, events, usage and insights. Creating, starting, pausing or changing a factory, its tasks and runs, answering for it, and acting on factory proposals need an Owner, because a factory runs agents at its own permission level.
