@@ -164,11 +164,17 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
 
     loadDocumentsAvailability: async () => {
       for (let attempt = 0; ; attempt++) {
-        let availability: DocumentsAvailability;
+        let availability: DocumentsAvailability | null | undefined;
         try {
           availability = await getDocumentsAvailability();
         } catch (err) {
           console.debug("Documents availability unavailable", err);
+          set({ documentsAvailability: { available: false, reason: "not_initialized" } });
+          return;
+        }
+        // A null, undefined or malformed reply fails closed: documents stay hidden.
+        if (!availability || typeof availability.available !== "boolean") {
+          console.debug("Documents availability malformed", availability);
           set({ documentsAvailability: { available: false, reason: "not_initialized" } });
           return;
         }
@@ -200,9 +206,9 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
         ]);
         if (seq !== refreshSeq) return;
         set({
-          documentsList: hits,
-          documentsCount: count,
-          documentsTotalCount: total,
+          documentsList: Array.isArray(hits) ? hits : [],
+          documentsCount: typeof count === "number" ? count : 0,
+          documentsTotalCount: typeof total === "number" ? total : 0,
           documentsLoading: false,
           documentsError: null,
         });
@@ -220,7 +226,9 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
       const seq = ++facetsSeq;
       try {
         const facets = await getDocumentFacets(get().documentsFilters.archived);
-        if (seq === facetsSeq) set({ documentsFacets: facets });
+        if (seq === facetsSeq && facets && typeof facets === "object") {
+          set({ documentsFacets: facets });
+        }
       } catch (err) {
         console.debug("Document facets unavailable", err);
       }

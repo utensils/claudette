@@ -270,6 +270,41 @@ describe("documentsSlice", () => {
     expect(mocks.searchDocuments).not.toHaveBeenCalled();
   });
 
+  it("a null or malformed availability reply hides documents without throwing", async () => {
+    for (const reply of [null, undefined, {}, "x"]) {
+      useAppStore.setState({ documentsAvailability: null });
+      mocks.searchDocuments.mockClear();
+      mocks.getDocumentsAvailability.mockResolvedValue(reply);
+      await expect(useAppStore.getState().loadDocumentsAvailability()).resolves.toBeUndefined();
+      expect(useAppStore.getState().documentsAvailability?.available).toBe(false);
+      expect(mocks.searchDocuments).not.toHaveBeenCalled();
+    }
+  });
+
+  it("null list, count and facet replies leave the library empty", async () => {
+    useAppStore.setState({ documentsAvailability: { available: true, reason: null } });
+    mocks.searchDocuments.mockResolvedValue(null);
+    mocks.countDocuments.mockResolvedValue(null);
+    mocks.getDocumentFacets.mockResolvedValue(null);
+    await useAppStore.getState().refreshDocuments();
+    await useAppStore.getState().refreshDocumentsFacets();
+    const state = useAppStore.getState();
+    expect(state.documentsList).toEqual([]);
+    expect(state.documentsCount).toBe(0);
+    expect(state.documentsTotalCount).toBe(0);
+    expect(state.documentsFacets).toEqual(EMPTY_DOCUMENT_FACETS);
+  });
+
+  it("rejected list and facet calls do not throw", async () => {
+    useAppStore.setState({ documentsAvailability: { available: true, reason: null } });
+    mocks.searchDocuments.mockRejectedValue(new Error("boom"));
+    mocks.countDocuments.mockRejectedValue(new Error("boom"));
+    mocks.getDocumentFacets.mockRejectedValue(new Error("boom"));
+    await expect(useAppStore.getState().refreshDocuments()).resolves.toBeUndefined();
+    await expect(useAppStore.getState().refreshDocumentsFacets()).resolves.toBeUndefined();
+    expect(useAppStore.getState().documentsList).toEqual([]);
+  });
+
   it("asks again while documents are still being set up, then loads the list", async () => {
     vi.useFakeTimers();
     useAppStore.setState({ documentsAvailability: null });
