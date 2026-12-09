@@ -1,0 +1,36 @@
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  padding: 8px 12px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--type-body-size);
+  font-weight: 600;
+  line-height: var(--type-body-lh);
+  cursor: pointer;
+}
+
+.name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.ok { background: var(--chip-ok); }
+.warn { background: var(--accent-warning); }
+.bad { background: var(--status-stopped); }
+.dim { background: var(--text-dim); }

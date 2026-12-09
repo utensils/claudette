@@ -35,6 +35,11 @@
   animation: sheetRise 220ms var(--ease-out-quick);
 }
 
+.sheet > * {
+  /* A scrolling sheet scrolls; it never squeezes a field below its text. */
+  flex-shrink: 0;
+}
+
 .sheet:focus-visible {
   outline-offset: -4px;
 }
@@ -51,4 +56,16 @@
 @keyframes sheetRise {
   from { transform: translateY(24px); opacity: 0; }
   to   { transform: none; opacity: 1; }
+}
+
+/* A close control for assistive tech: read in order after the content, not drawn. */
+.srClose {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

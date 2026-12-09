@@ -112,6 +112,20 @@ export class MobileClient {
     return s;
   }
 
+  /**
+   * A Tauri command that is not an RPC (saved connections, pairing, the relay
+   * status). Screens go through here, not `invoke`, so the mock host can
+   * stand in for the native side. Rejects with whatever the command rejected with.
+   */
+  command<T = unknown>(name: string, args?: Record<string, unknown>): Promise<T> {
+    return this.transport.invoke(name, args) as Promise<T>;
+  }
+
+  /** A Tauri event (the chat's agent stream, permission prompts). Resolves once installed. */
+  listen(event: string, handler: (payload: unknown) => void): Promise<Unlisten> {
+    return this.transport.listen(event, handler);
+  }
+
   /** `connect_saved`, then sync if the link is up. Rejects with `RpcFailure`. */
   async connect(id: string): Promise<ConnectResult> {
     // The reply's status is read before the reply travels back; a

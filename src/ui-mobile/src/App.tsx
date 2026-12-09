@@ -1,112 +1,139 @@
-import { useState } from "react";
-import { ChatListScreen } from "./screens/ChatListScreen";
+import { useReducer } from "react";
+import { useTranslation } from "react-i18next";
+import { NavBar, TabBar, type TabBarItem } from "./design";
+import { FEATURE, FACTORIES_FEATURE, USAGE_FEATURE, useInbox, useMobileClient } from "./client";
+import type { ActiveConnection } from "./types";
 import { ChatScreen } from "./screens/ChatScreen";
-import { ConnectScreen } from "./screens/ConnectScreen";
+import { InboxScreen } from "./screens/InboxScreen";
+import { PairScreen } from "./screens/PairScreen";
+import { PlanScreen } from "./screens/PlanScreen";
 import { RelayScreen } from "./screens/RelayScreen";
-import { WorkspacesScreen } from "./screens/WorkspacesScreen";
-import { disconnect } from "./services/rpc";
-import type { ActiveConnection, ChatSession, Workspace } from "./types";
-
-type View =
-  | { kind: "connect" }
-  | { kind: "relay"; enrolLink?: string }
-  | { kind: "workspaces"; connection: ActiveConnection }
-  | {
-      kind: "chat-list";
-      connection: ActiveConnection;
-      workspace: Workspace;
-    }
-  | {
-      kind: "chat";
-      connection: ActiveConnection;
-      workspace: Workspace;
-      session: ChatSession;
-    };
+import { MachinePill } from "./shell/MachinePill";
+import { FeatureTab } from "./shell/FeatureTab";
+import { navigate, type Route, type Tab } from "./shell/nav";
+import { Screen } from "./shell/Screen";
 
 // Relayed sessions are opened per visit (their ids start with `relay:`), so
-// leaving one closes it; direct pairings keep their existing behaviour.
+// leaving one closes it; direct pairings keep their connection.
 const isRelayed = (c: ActiveConnection) => c.id.startsWith("relay:");
 
-// Top-level navigation: connect (or relay) → workspaces → chat list → chat. The
-// chat view (streaming, composer, AskUserQuestion sheet, plan approval
-// card) routes through `ChatScreen` below.
+const START: Route = { kind: "pair" };
 
-export function App() {
-  const [view, setView] = useState<View>({ kind: "connect" });
+/** `initial` lets a dev build start past the Pair screen; production never passes it. */
+export function App({ initial = START }: { initial?: Route } = {}) {
+  const [route, dispatch] = useReducer(navigate, initial);
+  const client = useMobileClient();
 
-  switch (view.kind) {
-    case "connect":
+  switch (route.kind) {
+    case "pair":
       return (
-        <ConnectScreen
-          onConnected={(connection) =>
-            setView({ kind: "workspaces", connection })
-          }
-          onOpenRelay={(enrolLink) => setView({ kind: "relay", enrolLink })}
+        <PairScreen
+          onOpen={(machine) => dispatch({ type: "open", machine })}
+          onOpenRelay={(enrolLink) => dispatch({ type: "relay", enrolLink })}
         />
       );
     case "relay":
       return (
         <RelayScreen
-          initialLink={view.enrolLink}
-          onConnected={(connection) =>
-            setView({ kind: "workspaces", connection })
-          }
-          onBack={() => setView({ kind: "connect" })}
+          initialLink={route.enrolLink}
+          onConnected={(machine) => dispatch({ type: "open", machine })}
+          onBack={() => dispatch({ type: "pair" })}
         />
       );
-    case "workspaces":
+    case "main":
       return (
-        <WorkspacesScreen
-          connection={view.connection}
-          onOpenWorkspace={(workspace) =>
-            setView({
-              kind: "chat-list",
-              connection: view.connection,
-              workspace,
-            })
-          }
-          onDisconnect={() => {
-            if (isRelayed(view.connection)) {
-              void disconnect(view.connection.id).catch(() => undefined);
-              setView({ kind: "relay" });
-            } else {
-              setView({ kind: "connect" });
-            }
+        <Main
+          route={route}
+          dispatch={dispatch}
+          onSwitchMachine={() => {
+            if (isRelayed(route.machine)) void client.command("disconnect", { id: route.machine.id }).catch(() => undefined);
+            dispatch({ type: "pair" });
           }}
         />
       );
-    case "chat-list":
-      return (
-        <ChatListScreen
-          connection={view.connection}
-          workspace={view.workspace}
-          onOpenSession={(session) =>
-            setView({
-              kind: "chat",
-              connection: view.connection,
-              workspace: view.workspace,
-              session,
-            })
-          }
-          onBack={() =>
-            setView({ kind: "workspaces", connection: view.connection })
-          }
-        />
-      );
-    case "chat":
-      return (
-        <ChatScreen
-          connection={view.connection}
-          workspace={view.workspace}
-          session={view.session}
-          onBack={() =>
-            setView({
-              kind: "chat-list",
-              connection: view.connection,
-              workspace: view.workspace,
-            })
-          }
-        />
-      );
   }
+}
+
+interface MainProps {
+  route: Extract<Route, { kind: "main" }>;
+  dispatch: (action: Parameters<typeof navigate>[1]) => void;
+  onSwitchMachine: () => void;
+}
+
+function Main({ route, dispatch, onSwitchMachine }: MainProps) {
+  const { t } = useTranslation("shell");
+  const { machine, tab, stack } = route;
+  const needsYou = useInbox(machine.id).needsYou.length;
+  const top = stack[stack.length - 1];
+
+  if (top?.kind === "chat") {
+    return (
+      <ChatScreen
+        key={`${top.chatSessionId}`}
+        machine={machine}
+        chatSessionId={top.chatSessionId}
+        workspaceId={top.workspaceId}
+        title={top.title}
+        onBack={() => dispatch({ type: "pop" })}
+        onReviewPlan={(toolUseId) =>
+          dispatch({
+            type: "push",
+            screen: { kind: "plan", chatSessionId: top.chatSessionId, workspaceId: top.workspaceId, toolUseId, title: top.title },
+          })
+        }
+        onPairAgain={onSwitchMachine}
+      />
+    );
+  }
+  if (top?.kind === "plan") {
+    return (
+      <PlanScreen
+        machine={machine}
+        chatSessionId={top.chatSessionId}
+        toolUseId={top.toolUseId}
+        title={top.title}
+        onBack={() => dispatch({ type: "pop" })}
+        onPairAgain={onSwitchMachine}
+      />
+    );
+  }
+
+  const items: TabBarItem<Tab>[] = [
+    { id: "inbox", label: t("tab_inbox"), icon: "notify", badge: needsYou },
+    { id: "workspaces", label: t("tab_workspaces"), icon: "folder" },
+    { id: "factories", label: t("tab_factories"), icon: "workflow" },
+    { id: "usage", label: t("tab_usage"), icon: "usage" },
+  ];
+
+  return (
+    <Screen
+      header={
+        <NavBar
+          title={items.find((i) => i.id === tab)?.label ?? ""}
+          trailing={
+            <MachinePill machine={machine} onPress={onSwitchMachine} />
+          }
+        />
+      }
+      footer={<TabBar label={t("tabs_label")} items={items} value={tab} onChange={(id) => dispatch({ type: "tab", tab: id })} />}
+    >
+      {tab === "inbox" ? (
+        <InboxScreen
+          machine={machine}
+          onPairAgain={onSwitchMachine}
+          onOpenChat={(chat) => dispatch({ type: "push", screen: { kind: "chat", ...chat } })}
+          onReviewPlan={(plan) => dispatch({ type: "push", screen: { kind: "plan", ...plan } })}
+        />
+      ) : null}
+      {tab === "workspaces" ? (
+        <FeatureTab connectionId={machine.id} machine={machine.name} feature={FEATURE.chat} name={t("tab_workspaces")} />
+      ) : null}
+      {tab === "factories" ? (
+        <FeatureTab connectionId={machine.id} machine={machine.name} feature={FACTORIES_FEATURE} name={t("tab_factories")} />
+      ) : null}
+      {tab === "usage" ? (
+        <FeatureTab connectionId={machine.id} machine={machine.name} feature={USAGE_FEATURE.usage} name={t("tab_usage")} />
+      ) : null}
+    </Screen>
+  );
 }
