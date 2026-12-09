@@ -4,7 +4,9 @@
 
 use rusqlite::types::Value;
 
-use crate::model::{DocumentSearch, DocumentSearchHit, MatchRange, SearchScope, SearchSnippet};
+use crate::model::{
+    DocumentProvenance, DocumentSearch, DocumentSearchHit, MatchRange, SearchScope, SearchSnippet,
+};
 
 use super::error::DocumentError;
 use super::rows::{DOC_COLUMNS, read_document, with_tags};
@@ -13,6 +15,24 @@ use super::store::DocumentStore;
 /// Private-use characters FTS5 wraps matches in; stripped from indexed text.
 pub(crate) const MARK_START: char = '\u{E000}';
 pub(crate) const MARK_END: char = '\u{E001}';
+
+/// The current version's provenance, joined on to every result (columns
+/// 16 to 20, after the document columns and the snippet).
+const CURRENT_COLUMNS: &str =
+    "cv.harness, cv.repository_id, cv.repository_name, cv.workspace_id, cv.workspace_name";
+const CURRENT_JOIN: &str = "LEFT JOIN document_versions cv
+     ON cv.document_id = d.id AND cv.number = d.current_version";
+
+fn read_current(r: &rusqlite::Row<'_>) -> rusqlite::Result<DocumentProvenance> {
+    Ok(DocumentProvenance {
+        harness: r.get(16)?,
+        repository_id: r.get(17)?,
+        repository_name: r.get(18)?,
+        workspace_id: r.get(19)?,
+        workspace_name: r.get(20)?,
+        ..Default::default()
+    })
+}
 
 pub const DEFAULT_LIMIT: u32 = 20;
 pub const MAX_LIMIT: u32 = 200;
@@ -163,7 +183,8 @@ impl DocumentStore<'_> {
                 where_sql = "1".into();
             }
             format!(
-                "SELECT {DOC_COLUMNS}, NULL FROM documents d WHERE {where_sql}
+                "SELECT {DOC_COLUMNS}, NULL, {CURRENT_COLUMNS}
+                 FROM documents d {CURRENT_JOIN} WHERE {where_sql}
                  ORDER BY d.updated_at DESC, d.id DESC LIMIT {limit} OFFSET {offset}"
             )
         } else {
@@ -172,8 +193,10 @@ impl DocumentStore<'_> {
             // Weights per column: document_id, title, description, tags, body.
             format!(
                 "SELECT {DOC_COLUMNS},
-                     snippet(documents_fts, -1, char(57344), char(57345), '…', 24)
+                     snippet(documents_fts, -1, char(57344), char(57345), '…', 24),
+                     {CURRENT_COLUMNS}
                  FROM documents_fts JOIN documents d ON d.search_rowid = documents_fts.rowid
+                 {CURRENT_JOIN}
                  WHERE {where_sql}
                  ORDER BY bm25(documents_fts, 0.0, 10.0, 4.0, 4.0, 1.0), d.updated_at DESC
                  LIMIT {limit} OFFSET {offset}"
@@ -182,12 +205,17 @@ impl DocumentStore<'_> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(f.params.iter()), |r| {
-            Ok((read_document(r)?, r.get::<_, Option<String>>(15)?))
+            Ok((
+                read_document(r)?,
+                r.get::<_, Option<String>>(15)?,
+                read_current(r)?,
+            ))
         })?;
         let mut hits = Vec::new();
         for row in rows {
-            let (doc, snippet) = row?;
+            let (doc, snippet, current) = row?;
             hits.push(DocumentSearchHit {
+                current,
                 document: with_tags(conn, doc)?,
                 snippet: snippet.map(|s| parse_snippet(&s)),
             });

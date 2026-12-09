@@ -46,6 +46,14 @@ export interface DocumentFrameProps {
    * There is no way to skip the confirmation.
    */
   onOpenLink?: (url: string) => void;
+  /**
+   * `false` makes the frame a picture of the document: it reports its
+   * height, but selection and open-link messages are ignored (no
+   * confirmation, no callbacks), and the frame is out of the tab order.
+   * Used by `DocumentThumbnail`. Defaults to `true`. Validation and the
+   * sandbox are the same either way.
+   */
+  interactive?: boolean;
 }
 
 /**
@@ -63,6 +71,7 @@ export function DocumentFrame({
   autoHeight = false,
   onSelection,
   onOpenLink,
+  interactive = true,
 }: DocumentFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number | null>(null);
@@ -102,6 +111,7 @@ export function DocumentFrame({
           setHeight(message.height);
           break;
         case "selection":
+          if (!interactive) return;
           onSelectionRef.current?.({
             quote: message.quote,
             documentId: message.documentId,
@@ -109,6 +119,7 @@ export function DocumentFrame({
           });
           break;
         case "open-link": {
+          if (!interactive) return;
           // Only for a recent gesture while this frame has focus, i.e. the
           // user is interacting with this document right now.
           if (!linkAllowed || !hasUserActivation(navigator)) return;
@@ -124,7 +135,7 @@ export function DocumentFrame({
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [documentId, version]);
+  }, [documentId, version, interactive]);
 
   const closeLink = () => {
     pendingLinkRef.current = null;
@@ -150,6 +161,7 @@ export function DocumentFrame({
         ref={frameRef}
         src={src}
         title={title}
+        tabIndex={interactive ? undefined : -1}
         sandbox={DOCUMENT_FRAME_SANDBOX}
         referrerPolicy="no-referrer"
         className={[styles.frame, autoHeight ? styles.auto : styles.fill, className]

@@ -327,6 +327,11 @@ pub struct DocumentSearchHit {
     pub document: Document,
     /// Present when the search had a query.
     pub snippet: Option<SearchSnippet>,
+    /// Where the current version was written, with the names recorded then.
+    /// `document.provenance` is version 1's; the library shows this one, so
+    /// it agrees with the filter choices ([`DocumentFacets`]).
+    #[serde(default)]
+    pub current: DocumentProvenance,
 }
 
 /// Plain text (never HTML) with the ranges that matched the query.
@@ -399,6 +404,27 @@ pub struct GuideBundle {
     pub guide_markdown: String,
     pub theme_css: String,
     pub cdn_allowlist: Vec<String>,
+}
+
+/// A repository or workspace a document was written in, named as it was at
+/// the time (documents outlive both).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentFacetEntry {
+    pub id: String,
+    pub name: Option<String>,
+    /// For a workspace, the repository it was written in, when known.
+    pub repository_id: Option<String>,
+}
+
+/// The values the library's filters can take: only those some document has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentFacets {
+    pub repositories: Vec<DocumentFacetEntry>,
+    pub workspaces: Vec<DocumentFacetEntry>,
+    pub harnesses: Vec<String>,
+    pub tags: Vec<String>,
+    /// Pinned documents that are not archived.
+    pub pinned_count: u64,
 }
 
 #[cfg(test)]

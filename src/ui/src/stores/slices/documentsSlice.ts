@@ -1,10 +1,12 @@
 import type { StateCreator } from "zustand";
 import {
   countDocuments,
+  getDocumentFacets,
   getDocumentsAvailability,
   searchDocuments,
 } from "../../services/tauri/documents";
 import type {
+  DocumentFacets,
   DocumentSearch,
   DocumentSearchHit,
   DocumentsAvailability,
@@ -27,6 +29,14 @@ export interface DocumentsFilters {
   /** Show only pinned documents. */
   pinned: boolean;
 }
+
+export const EMPTY_DOCUMENT_FACETS: DocumentFacets = {
+  repositories: [],
+  workspaces: [],
+  harnesses: [],
+  tags: [],
+  pinned_count: 0,
+};
 
 export const DEFAULT_DOCUMENTS_FILTERS: DocumentsFilters = {
   query: "",
@@ -99,6 +109,9 @@ export interface DocumentsSlice {
   documentsCount: number;
   /** Every non-archived document: the sidebar badge. */
   documentsTotalCount: number;
+  /** What the filters can be set to, and the pinned count. Reloaded with the
+   *  list; kept as it was if that one call fails. */
+  documentsFacets: DocumentFacets;
   documentsFilters: DocumentsFilters;
   documentsViewMode: DocumentsViewMode;
   documentsLoading: boolean;
@@ -110,6 +123,11 @@ export interface DocumentsSlice {
   /** Reload the list and counts now. A reply that a newer call overtook is
    *  dropped. */
   refreshDocuments: () => Promise<void>;
+  /** Reload the filter choices and the pinned count. Not part of
+   *  `refreshDocuments`: typing in the search box must not reload them. Run
+   *  when the library opens, on `document-changed`, and when the archived
+   *  filter flips. A failure keeps the previous choices. */
+  refreshDocumentsFacets: () => Promise<void>;
   /** Reload soon: calls within `DOCUMENTS_REFRESH_DELAY_MS` share one
    *  refresh. What `document-changed` and filter edits use. */
   scheduleDocumentsRefresh: () => void;
@@ -129,6 +147,7 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
   get,
 ) => {
   let refreshSeq = 0;
+  let facetsSeq = 0;
   let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   return {
@@ -136,6 +155,7 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
     documentsList: [],
     documentsCount: 0,
     documentsTotalCount: 0,
+    documentsFacets: EMPTY_DOCUMENT_FACETS,
     documentsFilters: DEFAULT_DOCUMENTS_FILTERS,
     documentsViewMode: "grid",
     documentsLoading: false,
@@ -154,7 +174,7 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
         }
         set({ documentsAvailability: availability });
         if (availability.available) {
-          await get().refreshDocuments();
+          await Promise.all([get().refreshDocuments(), get().refreshDocumentsFacets()]);
           return;
         }
         if (
@@ -192,6 +212,17 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
           documentsLoading: false,
           documentsError: err instanceof Error ? err.message : String(err),
         });
+      }
+    },
+
+    refreshDocumentsFacets: async () => {
+      if (get().documentsAvailability?.available === false) return;
+      const seq = ++facetsSeq;
+      try {
+        const facets = await getDocumentFacets(get().documentsFilters.archived);
+        if (seq === facetsSeq) set({ documentsFacets: facets });
+      } catch (err) {
+        console.debug("Document facets unavailable", err);
       }
     },
 
