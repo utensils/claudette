@@ -13,7 +13,9 @@
 //!
 //! Content is read from git objects only, never the working tree, and a
 //! symlink or submodule entry is refused, so a path cannot follow a link out
-//! of the worktree.
+//! of the worktree. Every git spawn drops `GIT_DIR`-style overrides from the
+//! user's environment and sets `GIT_NO_LAZY_FETCH`, so a read never touches
+//! another repository or the network.
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -113,6 +115,10 @@ impl From<GitError> for CodeExcerptError {
 ///   or removed above the range leave it `false`. `head_lines` carries the
 ///   range as it is at HEAD, numbered as at HEAD, when it changed. A file
 ///   that exists on one side only counts as changed.
+/// - Lines that differ only in line ending (CRLF vs LF) compare equal, so a
+///   line-ending change alone reports unchanged.
+/// - `head_lines` holds at most [`MAX_EXCERPT_LINES`] lines, and `diff.lines`
+///   at most that many lines from each side, however large the change.
 /// - `diff_from` adds the diff from that commit to `commit`, limited to the
 ///   same range.
 pub async fn read_code_excerpt(
@@ -125,8 +131,10 @@ pub async fn read_code_excerpt(
     let commit_hex = req.commit.map(validate_commit_hex).transpose()?;
     let diff_from_hex = req.diff_from.map(validate_commit_hex).transpose()?;
 
-    git::validate_repo(worktree_path).await?;
-    let head_commit = git::head_commit(worktree_path).await?;
+    let head_commit = git_ok(worktree_path, &["rev-parse", "--verify", "HEAD^{commit}"])
+        .await?
+        .trim()
+        .to_string();
     let commit = match commit_hex {
         Some(hex) => resolve_commit(worktree_path, &hex).await?,
         None => head_commit.clone(),
@@ -174,6 +182,7 @@ pub async fn read_code_excerpt(
                     window
                         .iter()
                         .filter_map(|r| r.new.map(|n| line(&head_lines, n)))
+                        .take(MAX_EXCERPT_LINES as usize)
                         .collect()
                 });
                 (changed, head_lines, true)
@@ -347,36 +356,53 @@ enum Side {
 async fn read_side(worktree_path: &str, path: &str, sha: &str) -> Result<Side, CodeExcerptError> {
     let out = git_output(
         worktree_path,
-        &["ls-tree", "-z", "--full-tree", sha, "--", path],
+        &["ls-tree", "-z", "-l", "--full-tree", sha, "--", path],
     )
     .await?;
     if !out.status.success() {
         return Err(CodeExcerptError::Git(stderr_of(&out)));
     }
-    // `<mode> SP <type> SP <id> TAB <path>` per NUL-terminated entry. Match
-    // the path exactly: a path through a symlinked directory has no entry.
-    let mode = out
+    // `<mode> SP <type> SP <id> SP+ <size> TAB <path>` per NUL-terminated
+    // entry (size is `-` for trees and submodules). Match the path exactly:
+    // a path through a symlinked directory has no entry.
+    let entry = out
         .stdout
         .split(|b| *b == 0)
         .filter_map(|entry| {
             let entry = std::str::from_utf8(entry).ok()?;
             let (meta, entry_path) = entry.split_once('\t')?;
-            (entry_path == path).then(|| meta.split(' ').next().unwrap_or("").to_string())
+            if entry_path != path {
+                return None;
+            }
+            let mut fields = meta.split_whitespace();
+            let mode = fields.next()?.to_string();
+            let _kind = fields.next()?;
+            let id = fields.next()?.to_string();
+            let size = fields.next()?.parse::<u64>().ok();
+            Some((mode, id, size))
         })
         .next();
-    match mode.as_deref() {
-        None => return Ok(Side::Missing),
-        Some("100644" | "100755") => {}
-        Some("120000") => return Ok(Side::NotText("a symlink")),
-        Some("160000") => return Ok(Side::NotText("a submodule")),
-        Some(_) => return Ok(Side::NotText("a directory")),
+    let Some((mode, id, size)) = entry else {
+        return Ok(Side::Missing);
+    };
+    match mode.as_str() {
+        "100644" | "100755" => {}
+        "120000" => return Ok(Side::NotText("a symlink")),
+        "160000" => return Ok(Side::NotText("a submodule")),
+        _ => return Ok(Side::NotText("a directory")),
     }
-    let blob = git::read_blob_at_revision(worktree_path, path, sha).await?;
-    Ok(match (blob.exists_at_revision, blob.content) {
-        (false, _) => Side::Missing,
-        (true, None) => Side::NotText("binary or larger than 1 MiB"),
-        (true, Some(text)) => Side::Text(text),
-    })
+    if size.is_none_or(|size| size > git::MAX_BLOB_AT_REVISION_BYTES) {
+        return Ok(Side::NotText("binary or larger than 1 MiB"));
+    }
+    let out = git_output(worktree_path, &["cat-file", "blob", &id]).await?;
+    if !out.status.success() {
+        return Err(CodeExcerptError::Git(stderr_of(&out)));
+    }
+    let raw = out.stdout;
+    if raw[..raw.len().min(8192)].contains(&0) {
+        return Ok(Side::NotText("binary or larger than 1 MiB"));
+    }
+    Ok(Side::Text(String::from_utf8_lossy(&raw).into_owned()))
 }
 
 async fn git_output(
@@ -385,9 +411,23 @@ async fn git_output(
 ) -> Result<std::process::Output, CodeExcerptError> {
     let mut cmd = crate::process::command(git::resolve_git_path_blocking());
     crate::env::enriched_env().apply(&mut cmd);
-    // Stable English messages and literal paths, whatever the user's shell
-    // exports.
-    cmd.env("LC_ALL", "C")
+    // A value exported in the user's shell must not point git at another
+    // repository or object store: reads stay in this worktree's repo.
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+    ] {
+        cmd.env_remove(var);
+    }
+    // Never reach the network: a partial clone must not fetch a missing
+    // object from its promisor remote (git 2.44+; older git ignores it).
+    // Stable English messages and literal paths, whatever the user exports.
+    cmd.env("GIT_NO_LAZY_FETCH", "1")
+        .env("LC_ALL", "C")
         .env("GIT_LITERAL_PATHSPECS", "1")
         .args(["-C", worktree_path])
         .args(args);
@@ -436,8 +476,9 @@ enum Anchor {
     None,
     /// A pure insert or delete, between lines `pos` and `pos + 1`.
     Between(u32),
-    /// Part of a replacement of lines `lo..=hi`.
-    Replacing(u32, u32),
+    /// Line `offset` (0-based) of one side of a replacement of lines
+    /// `lo..=hi` on the other side.
+    Replacing { lo: u32, hi: u32, offset: u32 },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -496,19 +537,27 @@ fn diff_rows(old: &[&str], new: &[&str]) -> Vec<Row> {
                 new_index,
                 new_len,
             } => {
-                let new_span = Anchor::Replacing(n(new_index), count(new_index + new_len));
-                let old_span = Anchor::Replacing(n(old_index), count(old_index + old_len));
+                let (new_lo, new_hi) = (n(new_index), count(new_index + new_len));
+                let (old_lo, old_hi) = (n(old_index), count(old_index + old_len));
                 rows.extend((0..old_len).map(|i| Row {
                     kind: ExcerptDiffKind::Remove,
                     old: Some(n(old_index + i)),
                     new: None,
-                    anchor: new_span,
+                    anchor: Anchor::Replacing {
+                        lo: new_lo,
+                        hi: new_hi,
+                        offset: count(i),
+                    },
                 }));
                 rows.extend((0..new_len).map(|i| Row {
                     kind: ExcerptDiffKind::Add,
                     old: None,
                     new: Some(n(new_index + i)),
-                    anchor: old_span,
+                    anchor: Anchor::Replacing {
+                        lo: old_lo,
+                        hi: old_hi,
+                        offset: count(i),
+                    },
                 }));
             }
         }
@@ -522,21 +571,38 @@ enum RangeSide {
     New,
 }
 
-/// The rows that belong to lines `from..=to` on `side`: rows numbered inside
-/// the range, inserts or deletes strictly between two lines of the range,
-/// and every line of a replacement that touches the range.
+/// The rows that belong to lines `from..=to` on `side`:
+/// - rows numbered inside the range;
+/// - inserts or deletes strictly between two lines of the range;
+/// - lines of a replacement aligned with a cited line (same offset from the
+///   replacement's start), plus the surplus lines of the longer side when the
+///   range covers the replacement's last line.
+///
+/// Rows not numbered on `side` stop at [`MAX_EXCERPT_LINES`], so a
+/// whole-file rewrite or a large insert cannot grow the output past the cap.
 fn window(rows: &[Row], side: RangeSide, from: u32, to: u32) -> Vec<Row> {
+    let in_range = |n: u32| (from..=to).contains(&n);
+    let mut unnumbered = 0u32;
     rows.iter()
         .filter(|row| {
             let numbered = match side {
                 RangeSide::Old => row.old,
                 RangeSide::New => row.new,
             };
-            match (numbered, row.anchor) {
-                (Some(n), _) => (from..=to).contains(&n),
+            let keep = match (numbered, row.anchor) {
+                (Some(n), _) => return in_range(n),
                 (None, Anchor::Between(pos)) => from <= pos && pos < to,
-                (None, Anchor::Replacing(lo, hi)) => lo <= to && hi >= from,
+                (None, Anchor::Replacing { lo, hi, offset }) => match lo.checked_add(offset) {
+                    Some(aligned) if aligned <= hi => in_range(aligned),
+                    _ => in_range(hi),
+                },
                 (None, Anchor::None) => false,
+            };
+            if keep && unnumbered < MAX_EXCERPT_LINES {
+                unnumbered += 1;
+                true
+            } else {
+                false
             }
         })
         .copied()
@@ -874,6 +940,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn large_rewrite_or_insert_stays_within_the_line_cap() {
+        let tmp = tempdir().unwrap();
+        init(tmp.path());
+        let original = numbered(1, 5000);
+        let old = commit_file(tmp.path(), "a.txt", &original);
+        // Reindent every line: one replacement spanning the whole file.
+        let reindented: String = original.lines().map(|l| format!("    {l}\n")).collect();
+        let rewritten = commit_file(tmp.path(), "a.txt", &reindented);
+
+        let ex = read(tmp.path(), req("a.txt", Some(&old), 10, 12))
+            .await
+            .unwrap();
+        assert!(ex.changed_at_head);
+        let head_lines = ex.head_lines.unwrap();
+        assert!(
+            head_lines.len() <= MAX_EXCERPT_LINES as usize,
+            "{}",
+            head_lines.len()
+        );
+        assert_eq!(
+            texts(&head_lines),
+            vec![
+                (10, "    line 10"),
+                (11, "    line 11"),
+                (12, "    line 12")
+            ]
+        );
+
+        let ex = read_code_excerpt(
+            tmp.path().to_str().unwrap(),
+            &CodeExcerptRequest {
+                diff_from: Some(&old),
+                ..req("a.txt", Some(&rewritten), 10, 12)
+            },
+        )
+        .await
+        .unwrap();
+        let diff = ex.diff.unwrap().lines;
+        assert!(diff.len() <= MAX_EXCERPT_LINES as usize, "{}", diff.len());
+        assert_eq!(diff.len(), 6, "three removes and three adds: {diff:?}");
+
+        // 1,000 lines inserted between two cited lines.
+        let inserted =
+            numbered(1, 10).replace("line 5\n", &format!("line 5\n{}", "new\n".repeat(1000)));
+        let small = commit_file(tmp.path(), "b.txt", &numbered(1, 10));
+        commit_file(tmp.path(), "b.txt", &inserted);
+        let ex = read(tmp.path(), req("b.txt", Some(&small), 4, 6))
+            .await
+            .unwrap();
+        assert!(ex.changed_at_head);
+        assert!(ex.head_lines.unwrap().len() <= MAX_EXCERPT_LINES as usize);
+    }
+
+    #[tokio::test]
     async fn diff_from_returns_the_range_as_add_remove_context() {
         let tmp = tempdir().unwrap();
         init(tmp.path());
@@ -966,6 +1086,27 @@ mod tests {
             .unwrap();
         assert!(!ex.exists_at_commit && ex.lines.is_empty());
         let err = read(tmp.path(), req("out", None, 1, 1)).await.unwrap_err();
+        assert!(matches!(err, CodeExcerptError::NotText(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn submodule_entry_is_not_read() {
+        let tmp = tempdir().unwrap();
+        init(tmp.path());
+        let sha = commit_file(tmp.path(), "a.txt", "x\n");
+        // A gitlink entry, as a submodule leaves in the tree.
+        git(
+            tmp.path(),
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{sha},sub"),
+            ],
+        );
+        git(tmp.path(), &["commit", "-q", "-m", "add submodule"]);
+
+        let err = read(tmp.path(), req("sub", None, 1, 1)).await.unwrap_err();
         assert!(matches!(err, CodeExcerptError::NotText(_)), "{err:?}");
     }
 
