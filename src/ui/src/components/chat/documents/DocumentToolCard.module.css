@@ -198,6 +198,16 @@
   overflow-wrap: anywhere;
 }
 
+/* The shared DocumentThumbnail's box on a published card. */
+.thumbnailSlot {
+  flex: none;
+  width: 150px;
+  display: flex;
+  align-items: center;
+  padding: var(--space-2);
+  border-right: 1px solid var(--border-subtle);
+}
+
 /* Static thumbnail placeholder (CardThumbnail): a sketch of a page. */
 .thumbnail {
   flex: none;

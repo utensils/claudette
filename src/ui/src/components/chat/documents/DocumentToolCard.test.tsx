@@ -27,6 +27,15 @@ const mocks = vi.hoisted(() => ({
   setDocumentsCdnAllowlist: vi.fn(),
 }));
 
+// The shared thumbnail, recorded so the card's use of it can be checked.
+const thumbnails = vi.hoisted(() => ({ props: [] as Record<string, unknown>[] }));
+vi.mock("../../documents/DocumentThumbnail", () => ({
+  DocumentThumbnail: (props: Record<string, unknown>) => {
+    thumbnails.props.push(props);
+    return <div data-testid="document-thumbnail" />;
+  },
+}));
+
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock("../../../services/tauri", async (importOriginal) => {
@@ -84,6 +93,7 @@ async function click(el: HTMLElement) {
 }
 
 beforeEach(() => {
+  thumbnails.props.length = 0;
   resetDocumentLookups();
   mocks.getDocument.mockReset();
   mocks.getDocument.mockResolvedValue(record());
@@ -183,7 +193,11 @@ describe("published card", () => {
     expect(card?.textContent).toContain("Address lookups explain the p95 jump.");
     expect(card?.textContent).toContain("v1");
     expect(card?.textContent).toContain("chart.js");
-    expect(card?.querySelector('[data-testid="document-card-thumbnail"]')).toBeTruthy();
+    // The thumbnail is the shared lazy, non-interactive DocumentThumbnail,
+    // given the document and version and nothing else (no handlers).
+    expect(card?.querySelector('[data-testid="document-thumbnail"]')).toBeTruthy();
+    expect(thumbnails.props.at(-1)).toEqual({ documentId: DOC_ID, version: 1 });
+    // Nothing else on the card embeds a document.
     expect(container.querySelector("iframe")).toBeNull();
     expect(container.innerHTML).not.toContain("<h1>Checkout</h1>");
 
