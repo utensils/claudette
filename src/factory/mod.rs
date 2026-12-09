@@ -45,6 +45,8 @@
 //!   app dashboard's factory overview.
 //! - [`prompt_escalation`]: a member prompt the lead left unanswered too
 //!   long escalates to the owner, once.
+//! - [`lead_ceiling`]: the approvals the lead may never give a member; a
+//!   refused one escalates to the owner at once.
 
 pub mod approval;
 pub mod briefs;
@@ -58,6 +60,7 @@ pub mod estimate;
 pub mod insights;
 pub mod journal;
 pub mod lead;
+pub mod lead_ceiling;
 pub mod lead_hold;
 pub mod leases;
 pub mod membership;
