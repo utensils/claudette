@@ -1057,6 +1057,10 @@ fn main() {
                 }
             });
 
+            commands::documents::spawn_startup_sweep(
+                app.state::<state::AppState>().db_path.clone(),
+            );
+
             // Start the local IPC server the `claudette` CLI talks to.
             // Spawned async on the Tauri runtime; the resulting
             // `IpcServer` + discovery file are managed so they live for
@@ -1470,6 +1474,19 @@ fn main() {
             commands::remote::reset_local_server_pairing,
             commands::remote::get_local_server_status,
             doc_protocol::documents_availability,
+            commands::documents::documents_search,
+            commands::documents::documents_count,
+            commands::documents::documents_get,
+            commands::documents::documents_get_version,
+            commands::documents::documents_versions,
+            commands::documents::documents_diff,
+            commands::documents::documents_restore,
+            commands::documents::documents_set_pinned,
+            commands::documents::documents_set_archived,
+            commands::documents::documents_update_meta,
+            commands::documents::documents_export_file_name,
+            commands::documents::documents_export_html,
+            commands::documents::documents_open_in_browser,
             // Debug (dev builds only — cfg-gated in commands/debug.rs)
             #[cfg(debug_assertions)]
             commands::debug::debug_eval_js,

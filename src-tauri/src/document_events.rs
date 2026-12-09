@@ -16,7 +16,8 @@ pub struct DocumentChangedPayload {
     pub document_id: String,
     /// The current version after the write; unchanged for `meta`.
     pub version: u32,
-    /// `created`, `edited`, `replaced` or `meta`.
+    /// `created`, `edited`, `replaced`, `restored` or `meta`. Pin and archive
+    /// changes are `meta`.
     pub kind: DocumentChangeKind,
     /// The chat session that wrote it, when an agent did.
     pub chat_session_id: Option<String>,
@@ -28,6 +29,19 @@ pub struct DocumentChangedPayload {
 }
 
 impl DocumentChangedPayload {
+    /// A change made from the GUI or another non-agent surface: no chat
+    /// session, no tool call.
+    pub fn from_user(change: DocumentChange) -> Self {
+        Self {
+            document_id: change.document_id,
+            version: change.version,
+            kind: change.kind,
+            chat_session_id: None,
+            workspace_id: None,
+            tool_use_id: None,
+        }
+    }
+
     /// A change made by an agent tool in `chat_session_id`.
     pub fn from_agent(change: DocumentChange, workspace_id: &str, chat_session_id: &str) -> Self {
         Self {
@@ -91,5 +105,24 @@ mod tests {
             })
         );
         assert_eq!(DOCUMENT_CHANGED, "document-changed");
+    }
+
+    #[test]
+    fn user_changes_carry_no_chat_session() {
+        let p = DocumentChangedPayload::from_user(DocumentChange {
+            document_id: "d1".into(),
+            version: 4,
+            kind: DocumentChangeKind::Restored,
+        });
+        assert_eq!(
+            serde_json::to_value(&p).unwrap(),
+            serde_json::json!({
+                "document_id": "d1",
+                "version": 4,
+                "kind": "restored",
+                "chat_session_id": null,
+                "workspace_id": null,
+            })
+        );
     }
 }

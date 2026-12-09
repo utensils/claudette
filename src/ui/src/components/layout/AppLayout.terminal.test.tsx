@@ -16,6 +16,8 @@ const store = vi.hoisted(() => ({
   terminalViewByWorkspace: {} as Record<string, boolean>,
   activeTerminalTabId: {} as Record<string, number | null>,
   schedulerOpen: false,
+  documentsOpen: false,
+  documentPane: null as null,
   settingsOpen: false,
   fuzzyFinderOpen: false,
   commandPaletteOpen: false,
@@ -59,6 +61,7 @@ vi.mock("../../hooks/useWorkspaceFileWatcher", () => ({ useWorkspaceFileWatcher:
 vi.mock("../../hooks/useWorkspaceEnvironmentPreparation", () => ({
   useWorkspaceEnvironmentPreparation: vi.fn(),
 }));
+vi.mock("../../hooks/useDocumentsSync", () => ({ useDocumentsSync: vi.fn() }));
 vi.mock("../../hooks/useQueuedMessageAutoDispatch", () => ({
   useQueuedMessageAutoDispatch: vi.fn(),
 }));
@@ -91,6 +94,8 @@ describe("AppLayout terminal owner", () => {
     store.selectedWorkspaceId = null;
     store.terminalViewByWorkspace = {};
     store.activeTerminalTabId = {};
+    store.documentsOpen = false;
+    store.documentPane = null;
   });
 
   it("keeps TerminalPanel mounted when no workspace is selected", async () => {
@@ -119,5 +124,29 @@ describe("AppLayout terminal owner", () => {
     expect(view?.getAttribute("aria-hidden")).toBe("false");
     expect(view?.querySelector('[data-testid="session-tabs"]')).not.toBeNull();
     expect(view?.querySelector('[data-testid="terminal-panel"]')).not.toBeNull();
+  });
+
+  it("shows the documents library in the center, hiding the terminal view", async () => {
+    store.selectedWorkspaceId = "ws-1";
+    store.documentsOpen = true;
+    const container = await renderAppLayout();
+
+    expect(container.querySelector('[data-testid="documents-library"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="terminal-view"]')?.getAttribute("aria-hidden"),
+    ).toBe("true");
+    expect(container.querySelector('[data-testid="document-pane"]')).toBeNull();
+  });
+
+  it("shows the document pane beside the chat only with a workspace and a pane", async () => {
+    store.selectedWorkspaceId = "ws-1";
+    store.documentPane = { documentId: "d1", version: null, compareTo: null } as never;
+    let container = await renderAppLayout();
+    expect(container.querySelector('[data-testid="document-pane"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="documents-library"]')).toBeNull();
+
+    store.selectedWorkspaceId = null;
+    container = await renderAppLayout();
+    expect(container.querySelector('[data-testid="document-pane"]')).toBeNull();
   });
 });

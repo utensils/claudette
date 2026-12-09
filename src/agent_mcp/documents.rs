@@ -73,6 +73,9 @@ pub enum DocumentChangeKind {
     Replaced,
     /// Title, description or tags; no new version (D17).
     Meta,
+    /// A restore from the library: a new current version copied from an old
+    /// one (#1094).
+    Restored,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

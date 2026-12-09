@@ -87,3 +87,78 @@ describe("uiSlice.toggleRepoCollapsed", () => {
     expect("repo-a" in useAppStore.getState().repoCollapsed).toBe(false);
   });
 });
+
+describe("uiSlice documents library and pane", () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      documentsOpen: false,
+      documentPane: null,
+      settingsOpen: false,
+      schedulerOpen: false,
+      selectedWorkspaceId: null,
+      selectedRepositoryId: null,
+    });
+  });
+
+  it("opening the library closes Settings and the scheduler", () => {
+    useAppStore.setState({ settingsOpen: true, schedulerOpen: true });
+
+    useAppStore.getState().openDocuments();
+
+    const s = useAppStore.getState();
+    expect(s.documentsOpen).toBe(true);
+    expect(s.settingsOpen).toBe(false);
+    expect(s.schedulerOpen).toBe(false);
+  });
+
+  it("opening Settings or the scheduler closes the library", () => {
+    useAppStore.getState().openDocuments();
+    useAppStore.getState().openSettings();
+    expect(useAppStore.getState().documentsOpen).toBe(false);
+
+    useAppStore.getState().openDocuments();
+    useAppStore.getState().openScheduler();
+    expect(useAppStore.getState().documentsOpen).toBe(false);
+    expect(useAppStore.getState().schedulerOpen).toBe(true);
+  });
+
+  it("closeDocuments leaves everything else alone", () => {
+    useAppStore.getState().openDocuments();
+    useAppStore.getState().closeDocuments();
+    expect(useAppStore.getState().documentsOpen).toBe(false);
+  });
+
+  it("navigating to a workspace, project or the dashboard leaves the library", () => {
+    for (const leave of [
+      () => useAppStore.getState().selectWorkspace("w1"),
+      () => useAppStore.getState().selectRepository("r1"),
+      () => {
+        useAppStore.setState({ selectedWorkspaceId: "w1" });
+        useAppStore.getState().goToDashboard();
+      },
+    ]) {
+      useAppStore.getState().openDocuments();
+      leave();
+      expect(useAppStore.getState().documentsOpen).toBe(false);
+    }
+  });
+
+  it("opens and closes the pane beside the chat", () => {
+    useAppStore.getState().openDocumentPane("d1");
+    expect(useAppStore.getState().documentPane).toEqual({
+      documentId: "d1",
+      version: null,
+      compareTo: null,
+    });
+
+    useAppStore.getState().openDocumentPane("d1", 3, 2);
+    expect(useAppStore.getState().documentPane).toEqual({
+      documentId: "d1",
+      version: 3,
+      compareTo: 2,
+    });
+
+    useAppStore.getState().closeDocumentPane();
+    expect(useAppStore.getState().documentPane).toBeNull();
+  });
+});

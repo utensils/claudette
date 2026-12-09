@@ -1,0 +1,13 @@
+{
+  "sidebar_entry": "Documents",
+  "count_one": "{{count}} document",
+  "count_other": "{{count}} documents",
+  "library_title": "Documents",
+  "library_placeholder": "The documents library is coming soon.",
+  "pane_title": "Document",
+  "pane_close": "Close document",
+  "pane_placeholder": "The document pane is coming soon.",
+  "open_link_title": "Open this link?",
+  "open_link_body": "A document asked to open this address in your browser. Check where it goes before opening it.",
+  "open_link_confirm": "Open in browser"
+}

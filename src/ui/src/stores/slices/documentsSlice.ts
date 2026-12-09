@@ -1,0 +1,196 @@
+import type { StateCreator } from "zustand";
+import {
+  countDocuments,
+  getDocumentsAvailability,
+  searchDocuments,
+} from "../../services/tauri/documents";
+import type {
+  DocumentSearch,
+  DocumentSearchHit,
+  DocumentsAvailability,
+} from "../../types/documents";
+import type { AppState } from "../useAppStore";
+
+/** How far back "updated" reaches. */
+export type DocumentsUpdatedFilter = "any" | "day" | "week" | "month";
+export type DocumentsViewMode = "grid" | "list";
+
+export interface DocumentsFilters {
+  query: string;
+  repositoryId: string | null;
+  workspaceId: string | null;
+  harness: string | null;
+  tag: string | null;
+  updated: DocumentsUpdatedFilter;
+  /** Show only archived documents. */
+  archived: boolean;
+  /** Show only pinned documents. */
+  pinned: boolean;
+}
+
+export const DEFAULT_DOCUMENTS_FILTERS: DocumentsFilters = {
+  query: "",
+  repositoryId: null,
+  workspaceId: null,
+  harness: null,
+  tag: null,
+  updated: "any",
+  archived: false,
+  pinned: false,
+};
+
+/** A document open in the library's review view. `version: null` is the
+ *  current version. Not the pane beside the chat (`documentPane`, uiSlice). */
+export interface OpenDocument {
+  documentId: string;
+  version: number | null;
+}
+
+/** Rows loaded for the library: the most the core returns in one call. */
+export const DOCUMENTS_PAGE_SIZE = 200;
+/** `document-changed` events arriving closer together than this share one
+ *  refresh. */
+export const DOCUMENTS_REFRESH_DELAY_MS = 150;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const UPDATED_WINDOW_MS: Record<Exclude<DocumentsUpdatedFilter, "any">, number> = {
+  day: DAY_MS,
+  week: 7 * DAY_MS,
+  month: 30 * DAY_MS,
+};
+
+/** The core request for a set of library filters. */
+export function documentsFiltersToSearch(
+  filters: DocumentsFilters,
+  now: number = Date.now(),
+): DocumentSearch {
+  const search: DocumentSearch = { limit: DOCUMENTS_PAGE_SIZE };
+  const query = filters.query.trim();
+  if (query) search.query = query;
+  if (filters.repositoryId) search.repository_id = filters.repositoryId;
+  if (filters.workspaceId) search.workspace_id = filters.workspaceId;
+  if (filters.harness) search.harness = filters.harness;
+  if (filters.tag) search.tags = [filters.tag];
+  if (filters.updated !== "any") {
+    search.updated_after = new Date(now - UPDATED_WINDOW_MS[filters.updated]).toISOString();
+  }
+  if (filters.archived) search.archived = true;
+  if (filters.pinned) search.pinned = true;
+  return search;
+}
+
+export interface DocumentsSlice {
+  /** `null` until the first answer; the library entry stays hidden unless
+   *  `available`. */
+  documentsAvailability: DocumentsAvailability | null;
+  /** The library list for `documentsFilters`, newest first (best match first
+   *  with a query). A cache of the Rust store; never persisted. */
+  documentsList: DocumentSearchHit[];
+  /** Documents matching `documentsFilters`, past the page size included. */
+  documentsCount: number;
+  /** Every non-archived document: the sidebar badge. */
+  documentsTotalCount: number;
+  documentsFilters: DocumentsFilters;
+  documentsViewMode: DocumentsViewMode;
+  documentsLoading: boolean;
+  documentsError: string | null;
+  /** The document open in the library's review view. */
+  openDocument: OpenDocument | null;
+
+  loadDocumentsAvailability: () => Promise<void>;
+  /** Reload the list and counts now. A reply that a newer call overtook is
+   *  dropped. */
+  refreshDocuments: () => Promise<void>;
+  /** Reload soon: calls within `DOCUMENTS_REFRESH_DELAY_MS` share one
+   *  refresh. What `document-changed` and filter edits use. */
+  scheduleDocumentsRefresh: () => void;
+  setDocumentsFilters: (patch: Partial<DocumentsFilters>) => void;
+  resetDocumentsFilters: () => void;
+  setDocumentsViewMode: (mode: DocumentsViewMode) => void;
+  openDocumentInLibrary: (documentId: string, version?: number | null) => void;
+  closeDocumentInLibrary: () => void;
+}
+
+export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice> = (
+  set,
+  get,
+) => {
+  let refreshSeq = 0;
+  let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+  return {
+    documentsAvailability: null,
+    documentsList: [],
+    documentsCount: 0,
+    documentsTotalCount: 0,
+    documentsFilters: DEFAULT_DOCUMENTS_FILTERS,
+    documentsViewMode: "grid",
+    documentsLoading: false,
+    documentsError: null,
+    openDocument: null,
+
+    loadDocumentsAvailability: async () => {
+      try {
+        const availability = await getDocumentsAvailability();
+        set({ documentsAvailability: availability });
+        if (availability.available) await get().refreshDocuments();
+      } catch (err) {
+        console.debug("Documents availability unavailable", err);
+        set({ documentsAvailability: { available: false, reason: "not_initialized" } });
+      }
+    },
+
+    refreshDocuments: async () => {
+      if (get().documentsAvailability?.available === false) return;
+      const seq = ++refreshSeq;
+      const search = documentsFiltersToSearch(get().documentsFilters);
+      set({ documentsLoading: true });
+      try {
+        const [hits, count, total] = await Promise.all([
+          searchDocuments(search),
+          countDocuments({ ...search, limit: null, offset: null }),
+          countDocuments({}),
+        ]);
+        if (seq !== refreshSeq) return;
+        set({
+          documentsList: hits,
+          documentsCount: count,
+          documentsTotalCount: total,
+          documentsLoading: false,
+          documentsError: null,
+        });
+      } catch (err) {
+        if (seq !== refreshSeq) return;
+        set({
+          documentsLoading: false,
+          documentsError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    scheduleDocumentsRefresh: () => {
+      if (refreshTimer !== null) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        void get().refreshDocuments();
+      }, DOCUMENTS_REFRESH_DELAY_MS);
+    },
+
+    setDocumentsFilters: (patch) => {
+      set((state) => ({ documentsFilters: { ...state.documentsFilters, ...patch } }));
+      get().scheduleDocumentsRefresh();
+    },
+
+    resetDocumentsFilters: () => {
+      set({ documentsFilters: DEFAULT_DOCUMENTS_FILTERS });
+      get().scheduleDocumentsRefresh();
+    },
+
+    setDocumentsViewMode: (mode) => set({ documentsViewMode: mode }),
+
+    openDocumentInLibrary: (documentId, version = null) =>
+      set({ openDocument: { documentId, version } }),
+
+    closeDocumentInLibrary: () => set({ openDocument: null }),
+  };
+};

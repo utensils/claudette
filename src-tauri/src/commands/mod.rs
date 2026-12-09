@@ -19,6 +19,7 @@ pub mod devtools;
 pub mod diagnostics;
 pub mod dialog;
 pub mod diff;
+pub mod documents;
 pub mod env;
 pub mod files;
 pub mod grammars;

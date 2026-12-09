@@ -31,6 +31,15 @@ function readTool(payload: Record<string, unknown> | null | undefined): string |
   return typeof v === "string" && v.length > 0 ? v : null;
 }
 
+/** A document open beside the chat. */
+export interface DocumentPaneState {
+  documentId: string;
+  /** `null` is the current version. */
+  version: number | null;
+  /** A version to compare `version` against, or `null` for none. */
+  compareTo: number | null;
+}
+
 export interface UiSlice {
   metaKeyHeld: boolean;
   setMetaKeyHeld: (held: boolean) => void;
@@ -121,6 +130,22 @@ export interface UiSlice {
     mode?: "wakeup" | "cron";
   }) => void;
   closeScheduler: () => void;
+
+  // Documents library. Like the scheduler it replaces the center view, and
+  // opening it closes Settings and the scheduler (and the reverse). Never
+  // persisted.
+  documentsOpen: boolean;
+  openDocuments: () => void;
+  closeDocuments: () => void;
+  /** The document shown beside the chat. `version: null` is the current
+   *  version; `compareTo` is a version to compare it against. */
+  documentPane: DocumentPaneState | null;
+  openDocumentPane: (
+    documentId: string,
+    version?: number | null,
+    compareTo?: number | null,
+  ) => void;
+  closeDocumentPane: () => void;
   pushSettingsOverlay: () => void;
   popSettingsOverlay: () => void;
   claudeAuthFailure: ClaudeAuthFailureState | null;
@@ -353,6 +378,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
       return {
         settingsOpen: true,
         schedulerOpen: false,
+        documentsOpen: false,
         settingsSection: nextSection,
         settingsFocus: focus,
         pluginSettingsIntent: resetMarketplaceIntent
@@ -376,12 +402,23 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
     set({
       schedulerOpen: true,
       settingsOpen: false,
+      documentsOpen: false,
       ...(prefill !== undefined
         ? { activeModal: "createScheduledTask", modalData: { ...prefill } }
         : {}),
     });
   },
   closeScheduler: () => set({ schedulerOpen: false }),
+
+  // Documents library
+  documentsOpen: false,
+  openDocuments: () =>
+    set({ documentsOpen: true, settingsOpen: false, schedulerOpen: false }),
+  closeDocuments: () => set({ documentsOpen: false }),
+  documentPane: null,
+  openDocumentPane: (documentId, version = null, compareTo = null) =>
+    set({ documentPane: { documentId, version, compareTo } }),
+  closeDocumentPane: () => set({ documentPane: null }),
   closeSettings: () =>
     set({
       settingsOpen: false,
