@@ -4,7 +4,6 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "core:window:allow-set-theme",
     "dialog:default",
     "dialog:allow-open",
     "updater:default",
