@@ -1,5 +1,6 @@
 pub(crate) mod attachments;
 mod clipboard;
+pub(crate) mod code_excerpt;
 pub(crate) mod listing;
 mod platform;
 mod trash;

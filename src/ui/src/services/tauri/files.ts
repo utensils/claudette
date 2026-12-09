@@ -91,6 +91,87 @@ export function readWorkspaceFileAtRevision(
   });
 }
 
+/** One numbered line; `n` is 1-based. */
+export interface CodeExcerptLine {
+  n: number;
+  text: string;
+}
+
+export interface CodeExcerptDiffLine {
+  kind: "add" | "remove" | "context";
+  /** Line number at `diff.from`; absent for an add. */
+  old_n?: number;
+  /** Line number at the excerpt's commit; absent for a remove. */
+  new_n?: number;
+  text: string;
+}
+
+export interface CodeExcerpt {
+  /** Full 40-hex SHA the excerpt was read at. */
+  commit: string;
+  /** Full 40-hex SHA of HEAD when the excerpt was read. */
+  head_commit: string;
+  /** The range at `commit`, clamped to the end of the file. */
+  lines: CodeExcerptLine[];
+  /** Line count at `commit`; 0 when the file is missing there. */
+  total_lines: number;
+  /**
+   * Whether the cited lines differ at HEAD. Follows the lines, not their
+   * numbers: inserts or deletes above the range leave it false. A file that
+   * exists on one side only counts as changed.
+   */
+  changed_at_head: boolean;
+  /** The range as it is at HEAD, numbered as at HEAD. Only when changed. */
+  head_lines?: CodeExcerptLine[];
+  exists_at_commit: boolean;
+  exists_at_head: boolean;
+  /** Only when `diffFrom` was given: the range's diff from that commit. */
+  diff?: { from: string; lines: CodeExcerptDiffLine[] };
+}
+
+/**
+ * Prefixes of the typed failures `readWorkspaceCodeExcerpt` rejects with
+ * (`"<CODE>: <detail>"`). Other rejections are git or workspace errors.
+ */
+export const CODE_EXCERPT_ERROR_CODES = [
+  "CODE_EXCERPT_INVALID_PATH",
+  "CODE_EXCERPT_INVALID_COMMIT",
+  "CODE_EXCERPT_INVALID_RANGE",
+  "CODE_EXCERPT_UNKNOWN_COMMIT",
+  "CODE_EXCERPT_AMBIGUOUS_COMMIT",
+  "CODE_EXCERPT_NOT_TEXT",
+] as const;
+
+export type CodeExcerptErrorCode = (typeof CODE_EXCERPT_ERROR_CODES)[number];
+
+/** The typed code of a `readWorkspaceCodeExcerpt` rejection, if it has one. */
+export function codeExcerptErrorCode(error: unknown): CodeExcerptErrorCode | null {
+  const message = typeof error === "string" ? error : error instanceof Error ? error.message : "";
+  return CODE_EXCERPT_ERROR_CODES.find((code) => message.startsWith(`${code}:`)) ?? null;
+}
+
+/**
+ * Lines `from..to` (1-based, inclusive, at most 200) of a workspace file at
+ * `commit` (7-40 hex; HEAD when omitted), and whether they changed at HEAD.
+ * `diffFrom` (7-40 hex) adds the range's diff from that commit.
+ */
+export function readWorkspaceCodeExcerpt(
+  workspaceId: string,
+  relativePath: string,
+  from: number,
+  to: number,
+  options: { commit?: string; diffFrom?: string } = {},
+): Promise<CodeExcerpt> {
+  return invoke("read_workspace_code_excerpt", {
+    workspaceId,
+    relativePath,
+    commit: options.commit ?? null,
+    from,
+    to,
+    diffFrom: options.diffFrom ?? null,
+  });
+}
+
 export function writeWorkspaceFile(
   workspaceId: string,
   relativePath: string,
