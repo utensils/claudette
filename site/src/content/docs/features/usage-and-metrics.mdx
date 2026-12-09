@@ -77,6 +77,18 @@ A line under the title counts the agents running now and the workspaces waiting 
 | Cost | Spend in the range, with a 30-day sparkline and today's figure. |
 | Tokens | Input, output and cached tokens. |
 
+#### Tile details
+
+Each tile opens a detail view: click it, or focus it and press **Enter** or **Space**. A small arrow at the end of the tile's caption marks it as clickable. The detail view shows:
+
+- the tile's number, with a line or two of context;
+- its own range picker (**Today**, **7 days**, **30 days** or **All**), which starts at the dashboard's range. Changing it inside the detail view leaves the dashboard's range alone;
+- a **Split by** control (model, backend, repository and so on, depending on the tile) and a daily chart stacked by that split, with a legend of totals. Click a day to filter the list below it;
+- a list of sessions. Click a row to open that session. Columns that have no values for any session are left out;
+- **Copy CSV**, which copies the rows shown in the list.
+
+Press **Escape** or the close button to return to the tile you opened it from. The per-session chart and list are still being filled in: until they are, the detail view shows the tile's number and an empty chart and list.
+
 **New workspace** creates a workspace in the project you used most recently.
 
 ### Needs you

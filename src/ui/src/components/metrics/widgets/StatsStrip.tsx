@@ -8,6 +8,7 @@ import { Sparkline } from "../primitives/Sparkline";
 import { formatTokens } from "../../chat/formatTokens";
 import { rangeLabelKey } from "../../dashboard/format";
 import { formatChurn, formatCost, formatCount } from "../../../utils/format";
+import { METRIC_DETAIL_MODAL, metricDetailModalData, type MetricKey } from "../detail/types";
 
 const PENDING_CAPTIONS = [
   "tile_sessions",
@@ -28,6 +29,7 @@ export function StatsStrip({ range, loading = false }: { range: MetricsRange; lo
   const { t } = useTranslation("dashboard");
   const { t: tc } = useTranslation();
   const m = useAppStore((s) => s.dashboardMetrics);
+  const openModal = useAppStore((s) => s.openModal);
   const period = t(rangeLabelKey(range));
 
   // Until the first answer for a newly picked range lands, the store still
@@ -65,15 +67,22 @@ export function StatsStrip({ range, loading = false }: { range: MetricsRange; lo
   const tokenSeries = m?.tokensDaily30d ?? [];
   const cacheRate = m?.cacheHitRate30d ?? 0;
   const successPct = Math.round(Math.max(0, Math.min(1, success)) * 100);
+  // Each tile opens its detail modal at the dashboard's range.
+  const open = (metric: MetricKey) => ({
+    tileId: metric,
+    onOpen: () => openModal(METRIC_DETAIL_MODAL, metricDetailModalData(metric, range)),
+  });
 
   return (
     <section className={styles.statsStrip} aria-label={tc("metrics_analytics")}>
       <StatTile
+        {...open("sessions")}
         caption={t("tile_sessions", { range: period })}
         metric={formatCount(sessions)}
         context={<span className={styles.tileContext}>{t("tile_sessions_context", { count: active })}</span>}
       />
       <StatTile
+        {...open("success")}
         caption={t("tile_success", { range: period })}
         metric={`${successPct}%`}
         context={<span className={styles.tileContext}>{t("tile_success_context")}</span>}
@@ -87,6 +96,7 @@ export function StatsStrip({ range, loading = false }: { range: MetricsRange; lo
         </div>
       </StatTile>
       <StatTile
+        {...open("commits")}
         caption={t("tile_commits", { range: period })}
         metric={formatCount(commits)}
         context={
@@ -98,6 +108,7 @@ export function StatsStrip({ range, loading = false }: { range: MetricsRange; lo
         <Sparkline values={commitSeries} title={tc("metrics_commits_per_day")} />
       </StatTile>
       <StatTile
+        {...open("churn")}
         caption={t("tile_churn", { range: period })}
         metric={<span className={additions > 0 ? styles.churnAdd : undefined}>
             {formatChurn(additions, "added")}
@@ -109,6 +120,7 @@ export function StatsStrip({ range, loading = false }: { range: MetricsRange; lo
         }
       />
       <StatTile
+        {...open("cost")}
         caption={t("tile_cost", { range: period })}
         metric={formatCost(cost)}
         context={
@@ -120,6 +132,7 @@ export function StatsStrip({ range, loading = false }: { range: MetricsRange; lo
         <Sparkline values={costSeries} title={tc("metrics_daily_cost")} />
       </StatTile>
       <StatTile
+        {...open("tokens")}
         caption={t("tile_tokens", { range: period })}
         metric={formatTokens(input + output)}
         context={
