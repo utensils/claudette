@@ -9,6 +9,11 @@
 //! server (`src-server/src/handler.rs`), so a client behaves the same
 //! against a desktop host and a headless one. Methods not handled here fall
 //! through to the CLI's IPC dispatch (`ipc::dispatch_method`).
+//!
+//! Every call arrives already checked against the caller's role
+//! ([`claudette::remote_access`]): only methods in its table, at the
+//! caller's role, get here, so the IPC fall-through is not the full CLI
+//! surface.
 
 use std::sync::Mutex;
 
@@ -17,6 +22,7 @@ use tauri::{AppHandle, EventId, Listener, Manager};
 use tokio::sync::broadcast;
 
 use claudette::db::Database;
+use claudette::remote_access::AuthorizedCall;
 use claudette_server::RpcHost;
 
 use crate::state::AppState;
@@ -129,6 +135,17 @@ fn outbound_envelope(name: &str, raw_payload: &str) -> Option<Value> {
     Some(json!({ "event": name, "payload": payload }))
 }
 
+/// Whether a chat's live agent runs tools without asking. `None` when no
+/// agent process is running (the next turn spawns at the level it is sent
+/// with) or the level it was spawned with is unknown.
+fn live_agent_bypasses_approval(session: &crate::state::AgentSessionState) -> Option<bool> {
+    if session.persistent_session.is_none() && session.active_pid.is_none() {
+        return None;
+    }
+    let tools = &session.session_allowed_tools;
+    (!tools.is_empty()).then(|| claudette::permissions::is_bypass_tools(tools))
+}
+
 fn str_param(params: &Value, key: &str) -> Result<String, String> {
     params
         .get(key)
@@ -162,9 +179,11 @@ fn to_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
 
 #[async_trait::async_trait]
 impl RpcHost for TauriRpcHost {
-    async fn dispatch(&self, method: &str, mut params: Value) -> Result<Value, String> {
+    async fn dispatch(&self, call: AuthorizedCall) -> Result<Value, String> {
         use crate::commands;
 
+        let (_caller, method, mut params) = call.into_parts();
+        let method = method.as_str();
         let app = &self.app;
         match method {
             "load_initial_data" => to_value(commands::data::load_initial_data(self.state()).await?),
@@ -176,7 +195,8 @@ impl RpcHost for TauriRpcHost {
                 commands::diff::load_diff_files(str_param(&params, "workspace_id")?, self.state())
                     .await?,
             ),
-            "load_file_diff" => to_value(
+            "load_file_diff" => to_value({
+                self.confine_diff(&params, "merge_base")?;
                 commands::diff::load_file_diff(
                     str_param(&params, "worktree_path")?,
                     str_param(&params, "merge_base")?,
@@ -186,16 +206,17 @@ impl RpcHost for TauriRpcHost {
                         .and_then(|v| v.as_str())
                         .map(String::from),
                 )
-                .await?,
-            ),
-            "load_commit_file_diff" => to_value(
+                .await?
+            }),
+            "load_commit_file_diff" => to_value({
+                self.confine_diff(&params, "commit_hash")?;
                 commands::diff::load_commit_file_diff(
                     str_param(&params, "worktree_path")?,
                     str_param(&params, "commit_hash")?,
                     str_param(&params, "file_path")?,
                 )
-                .await?,
-            ),
+                .await?
+            }),
             "prepare_cross_harness_migration" => {
                 commands::chat::lifecycle::prepare_cross_harness_migration(
                     chat_session_param(&params)?,
@@ -289,9 +310,29 @@ impl RpcHost for TauriRpcHost {
     fn subscribe(&self) -> broadcast::Receiver<Value> {
         self.events.subscribe()
     }
+
+    async fn session_bypasses_approval(&self, chat_session_id: &str) -> Option<bool> {
+        let state = self.state();
+        let agents = state.agents.read().await;
+        live_agent_bypasses_approval(agents.get(chat_session_id)?)
+    }
 }
 
 impl TauriRpcHost {
+    /// Refuse a diff request whose caller-supplied worktree isn't one of
+    /// this machine's workspaces, whose file leaves it, or whose revision
+    /// (`rev_key`) would be read as a git option.
+    fn confine_diff(&self, params: &Value, rev_key: &str) -> Result<(), String> {
+        let db = Database::open(&self.state().db_path).map_err(|e| e.to_string())?;
+        claudette::remote_access::confine::diff_request(
+            &db,
+            &str_param(params, "worktree_path")?,
+            &str_param(params, "file_path")?,
+            &str_param(params, rev_key)?,
+        )
+        .map_err(|e| e.to_string())
+    }
+
     /// Open a shell in a workspace. Params: `workspace_id`, optional `cwd`
     /// (defaults to the worktree), `rows`, `cols`. Returns `{"pty_id"}`;
     /// output arrives as `pty-output` events.
@@ -408,6 +449,57 @@ mod tests {
         assert!(env["payload"].get("log_path").is_none());
         assert_eq!(env["payload"]["session_id"], "c");
         assert_eq!(env["payload"]["status"], "running");
+    }
+
+    /// The fall-through serves `ipc::METHODS` to paired devices; each needs
+    /// a row in the remote role table or it is refused for everyone.
+    /// (`src-server/tests/remote_method_coverage.rs` also checks this, and
+    /// this host's own arms, in CI.)
+    #[test]
+    fn every_ipc_method_has_a_remote_role() {
+        let missing: Vec<&str> = crate::ipc::METHODS
+            .iter()
+            .copied()
+            .filter(|m| claudette::remote_access::methods::required_role(m).is_none())
+            .collect();
+        assert!(missing.is_empty(), "no remote role for {missing:?}");
+    }
+
+    #[test]
+    fn a_live_agent_bypasses_approval_only_when_spawned_at_full() {
+        use crate::ipc::tests::fresh_agent_state;
+        let running = |tools: &[&str]| {
+            let mut s = fresh_agent_state("cli", Some(42));
+            s.session_allowed_tools = tools.iter().map(|t| t.to_string()).collect();
+            s
+        };
+        assert_eq!(live_agent_bypasses_approval(&running(&["*"])), Some(true));
+        assert_eq!(
+            live_agent_bypasses_approval(&running(&["Read", "Write", "Edit"])),
+            Some(false)
+        );
+        // Running, but its level is unknown.
+        assert_eq!(live_agent_bypasses_approval(&running(&[])), None);
+        // Nothing running: the next turn spawns at the level it is sent with.
+        let mut idle = running(&["*"]);
+        idle.active_pid = None;
+        assert_eq!(live_agent_bypasses_approval(&idle), None);
+    }
+
+    /// Every event this host forwards has a role: unlisted events reach
+    /// Owners only, which would silently hide them from every other role.
+    #[test]
+    fn every_forwarded_event_has_a_remote_role() {
+        let missing: Vec<&str> = FORWARDED_EVENTS
+            .iter()
+            .copied()
+            .filter(|e| {
+                !claudette::remote_access::events::REMOTE_EVENTS
+                    .iter()
+                    .any(|(name, _)| name == e)
+            })
+            .collect();
+        assert!(missing.is_empty(), "no remote role for events {missing:?}");
     }
 
     #[test]
