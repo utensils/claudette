@@ -802,6 +802,7 @@ mod tests {
                     walk(&path, hits);
                 } else if (name.ends_with(".ts") || name.ends_with(".tsx"))
                     && !name.contains(".test.")
+                    && !name.contains(".test-util.")
                 {
                     let text = std::fs::read_to_string(&path).unwrap();
                     let code: String = text
