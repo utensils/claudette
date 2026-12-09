@@ -196,6 +196,66 @@ pub fn compose_mcp_nudge(
     parts.join("\n\n")
 }
 
+/// Build the combined system-prompt nudge for a specific agent harness.
+/// Antigravity registers MCP tools with single underscores (`mcp_claudette_*`)
+/// rather than Claude's double underscores (`mcp__claudette__*`).
+#[must_use]
+pub fn compose_mcp_nudge_for_harness(
+    harness: crate::agent_backend::AgentBackendRuntimeHarness,
+    send_to_user_enabled: bool,
+    agent_interaction_enabled: bool,
+    rich_blocks_enabled: bool,
+) -> String {
+    let base = compose_mcp_nudge(
+        send_to_user_enabled,
+        agent_interaction_enabled,
+        rich_blocks_enabled,
+    );
+    if harness == crate::agent_backend::AgentBackendRuntimeHarness::AntigravityAcp {
+        base.replace("mcp__claudette__", "mcp_claudette_")
+    } else {
+        base
+    }
+}
+
+/// Harness-appropriate system-prompt rules:
+/// - Claude Code gets `claude_code_mcp_rules` (`AskUserQuestion` / `ExitPlanMode`
+///   or `mcp__claudette__*`).
+/// - Antigravity ACP gets `antigravity_mcp_rules` (`ask_question` / `update_steps`
+///   or `mcp_claudette_*`), without referencing non-existent Claude tools.
+/// - Other harnesses (Codex, generic ACP) get `None`.
+#[must_use]
+pub fn harness_mcp_rules(
+    harness: crate::agent_backend::AgentBackendRuntimeHarness,
+    agent_interaction_enabled: bool,
+) -> Option<String> {
+    match harness {
+        crate::agent_backend::AgentBackendRuntimeHarness::ClaudeCode => {
+            Some(claude_code_mcp_rules(agent_interaction_enabled))
+        }
+        crate::agent_backend::AgentBackendRuntimeHarness::AntigravityAcp => {
+            Some(antigravity_mcp_rules(agent_interaction_enabled))
+        }
+        crate::agent_backend::AgentBackendRuntimeHarness::CodexAppServer
+        | crate::agent_backend::AgentBackendRuntimeHarness::Acp => None,
+    }
+}
+
+/// Antigravity-specific prompt rules aligned with `agy`'s actual tool surface
+/// (`ask_question`, `update_steps`, and `mcp_claudette_*`).
+pub fn antigravity_mcp_rules(agent_interaction_enabled: bool) -> String {
+    let interaction_rules = if agent_interaction_enabled {
+        "- Whenever you need the user to answer a question or choose between options — no matter how minor — call `mcp_claudette_ask_user` and wait for the answer rather than asking in plain text.\n\
+- Before acting on a plan or any consequential, hard-to-reverse decision, call `mcp_claudette_request_review` and wait for the user's verdict (approve / deny / suggest).\n\
+- When you finish a unit of work, call `mcp_claudette_present_conclusion` with a concise summary so it is recorded for the user."
+    } else {
+        "- Whenever you have a clarifying question for the user, use the `ask_question` tool rather than asking in plain text."
+    };
+    format!(
+        "## Rules\n\n{interaction_rules}\n- For multi-step tasks, keep your progress visible using `update_steps` and share brief, one-sentence updates between major phases so the user can follow along in chat."
+    )
+}
+
 /// Claude-CLI-only prompt rules, appended for Claude Code sessions only (Codex
 /// passes `None` — they don't expose these tools, and pointing a qwen / GPT
 /// model at tools that aren't registered confuses its capability self-model).
@@ -417,5 +477,27 @@ mod builtin_tests {
             "nudge grew to {} chars",
             RICH_BLOCKS_NUDGE.len()
         );
+    }
+
+    #[test]
+    fn antigravity_rules_and_nudge_match_antigravity_tool_surface() {
+        use crate::agent_backend::AgentBackendRuntimeHarness;
+
+        let rules = harness_mcp_rules(AgentBackendRuntimeHarness::AntigravityAcp, false)
+            .expect("antigravity gets harness rules");
+        assert!(rules.contains("ask_question"));
+        assert!(rules.contains("update_steps"));
+        assert!(!rules.contains("AskUserQuestion"));
+        assert!(!rules.contains("ExitPlanMode"));
+
+        let nudge = compose_mcp_nudge_for_harness(
+            AgentBackendRuntimeHarness::AntigravityAcp,
+            true,
+            true,
+            true,
+        );
+        assert!(nudge.contains("mcp_claudette_send_to_user"));
+        assert!(nudge.contains("mcp_claudette_ask_user"));
+        assert!(!nudge.contains("mcp__claudette__"));
     }
 }

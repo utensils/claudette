@@ -10,9 +10,11 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+mod detail;
 mod range;
 mod usage;
 
+pub use detail::{LIST_LIMIT, MAX_ALL_SERIES_DAYS, MetricDetailError, metric_detail};
 pub use range::MetricsRange;
 pub use usage::{WorkspaceUsageTotals, workspace_usage_totals};
 
@@ -25,9 +27,17 @@ use crate::model::{
 /// 8 turn-count buckets: [1,2], [3,4], [5,8], [9,16], [17,32], [33,64], [65,128], [129+].
 const TURN_BUCKET_UPPER_BOUNDS: [i64; 7] = [2, 4, 8, 16, 32, 64, 128];
 
+/// Every agent session, live or from a deleted workspace. `source` is `live`
+/// (`agent_sessions`), `deleted` (row-level `deleted_agent_sessions`) or
+/// `summary` (a deleted workspace's frozen totals, used only when it has no
+/// row-level rows; `id` is NULL and one row stands for `session_count`
+/// sessions). Aggregate with `SUM(session_count)`, never `COUNT(*)`.
 const MERGED_SESSIONS_CTE: &str = r#"
 WITH merged_sessions AS (
-    SELECT started_at,
+    SELECT id,
+           repository_id,
+           'live' AS source,
+           started_at,
            ended_at,
            completed_ok,
            workspace_id,
@@ -36,7 +46,10 @@ WITH merged_sessions AS (
            CASE WHEN completed_ok THEN 1 ELSE 0 END AS success_count
     FROM agent_sessions
     UNION ALL
-    SELECT started_at,
+    SELECT id,
+           repository_id,
+           'deleted' AS source,
+           started_at,
            ended_at,
            completed_ok,
            workspace_id,
@@ -45,7 +58,10 @@ WITH merged_sessions AS (
            CASE WHEN completed_ok THEN 1 ELSE 0 END AS success_count
     FROM deleted_agent_sessions
     UNION ALL
-    SELECT COALESCE(first_message_at, workspace_created_at) AS started_at,
+    SELECT NULL AS id,
+           repository_id,
+           'summary' AS source,
+           COALESCE(first_message_at, workspace_created_at) AS started_at,
            last_message_at AS ended_at,
            CASE WHEN sessions_completed > 0 THEN 1 ELSE 0 END AS completed_ok,
            workspace_id,
@@ -769,6 +785,7 @@ mod tests {
     use crate::db::Database;
 
     fn setup_db() -> (tempfile::TempDir, std::path::PathBuf) {
+        assert_holds_local_tz_lock();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("claudette.db");
         let _db = Database::open(&path).unwrap();
@@ -804,6 +821,7 @@ mod tests {
 
     #[test]
     fn dashboard_empty_db_returns_zeros_with_correct_lengths() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let m = dashboard_metrics(&path).unwrap();
         assert_eq!(m.active_sessions, 0);
@@ -826,6 +844,7 @@ mod tests {
 
     #[test]
     fn dashboard_with_active_and_today_sessions_and_commits() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "repo1");
@@ -853,6 +872,7 @@ mod tests {
 
     #[test]
     fn dashboard_success_rate_computes_avg_of_completed_ok() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -875,6 +895,7 @@ mod tests {
 
     #[test]
     fn dashboard_cost_merges_live_messages_with_deleted_summaries() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -895,6 +916,7 @@ mod tests {
 
     #[test]
     fn dashboard_time_series_merge_deleted_summary_totals() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -917,6 +939,7 @@ mod tests {
 
     #[test]
     fn workspace_metrics_batch_aggregates_per_workspace() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -970,6 +993,7 @@ mod tests {
 
     #[test]
     fn analytics_leaderboard_merges_live_and_deleted_by_repo() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "repoA");
@@ -1028,6 +1052,7 @@ mod tests {
 
     #[test]
     fn analytics_leaderboard_excludes_deleted_repos() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "repoA");
@@ -1050,6 +1075,7 @@ mod tests {
 
     #[test]
     fn analytics_heatmap_has_91_cells_and_buckets_by_week() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -1076,6 +1102,7 @@ mod tests {
 
     #[test]
     fn analytics_turn_histogram_buckets_correctly() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -1107,6 +1134,7 @@ mod tests {
 
     #[test]
     fn analytics_top_slash_commands_sums_use_count() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -1128,6 +1156,7 @@ mod tests {
 
     #[test]
     fn metrics_survive_workspace_hard_delete_detail_tables() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -1180,6 +1209,7 @@ mod tests {
 
     #[test]
     fn metrics_use_deleted_summary_fallback_when_detail_rows_are_unavailable() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -1208,6 +1238,7 @@ mod tests {
 
     #[test]
     fn analytics_recent_sessions_24h_filters_and_orders() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -1228,6 +1259,7 @@ mod tests {
 
     #[test]
     fn dashboard_tokens_merges_live_and_deleted() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -1250,6 +1282,7 @@ mod tests {
 
     #[test]
     fn dashboard_cache_hit_rate_computes_correctly() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -1266,6 +1299,7 @@ mod tests {
 
     #[test]
     fn dashboard_cache_hit_rate_excludes_system_messages() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -1283,6 +1317,7 @@ mod tests {
 
     #[test]
     fn dashboard_tokens_daily_30d_has_30_entries() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -1303,21 +1338,59 @@ mod tests {
         fn tzset();
     }
 
-    // Serializes tests that mutate process-global TZ. Matches the pattern
-    // used in src/mcp.rs and src/plugin.rs for other env-mutating tests so
-    // a single shared lock would be straightforward to introduce later if
-    // multiple modules need it.
-    #[cfg(unix)]
-    static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // Serializes every test that reads the local time zone against the tests
+    // that override process-global TZ. Nearly every metrics query buckets by
+    // `'localtime'` (or derives "today" from it), so a test that runs while
+    // another one has TZ pointed at America/Los_Angeles can see its window
+    // shift mid-test. Every test in this module and `detail_tests` takes
+    // `local_tz_lock()` as its first statement; helpers never take it, so the
+    // lock is never nested.
+    pub(super) static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    thread_local! {
+        static HOLDS_TZ_LOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Proof that the current test thread holds [`ENV_MUTEX`]. Dropping it
+    /// clears the thread-local flag before the mutex is released.
+    pub(super) struct LocalTzLock {
+        _guard: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for LocalTzLock {
+        fn drop(&mut self) {
+            HOLDS_TZ_LOCK.with(|h| h.set(false));
+        }
+    }
+
+    /// Holds [`ENV_MUTEX`] for the rest of the calling test. Poisoning is
+    /// ignored: a panicking test must not cascade into every later one.
+    pub(super) fn local_tz_lock() -> LocalTzLock {
+        let guard = ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        HOLDS_TZ_LOCK.with(|h| h.set(true));
+        LocalTzLock { _guard: guard }
+    }
+
+    /// Fails the calling test unless it took [`local_tz_lock`] first. Every
+    /// test database is created through a `setup_db` that calls this, so a
+    /// test that forgets the lock fails on every run instead of racing the
+    /// TZ-override tests only when the scheduler happens to overlap them.
+    pub(super) fn assert_holds_local_tz_lock() {
+        assert!(
+            HOLDS_TZ_LOCK.with(|h| h.get()),
+            "metrics tests read the local time zone; take `local_tz_lock()` \
+             as the test's first statement"
+        );
+    }
 
     #[cfg(unix)]
-    struct TzEnvGuard {
+    pub(super) struct TzEnvGuard {
         prev: Option<std::ffi::OsString>,
     }
 
     #[cfg(unix)]
     impl TzEnvGuard {
-        fn override_with(tz: &str) -> Self {
+        pub(super) fn override_with(tz: &str) -> Self {
             let prev = std::env::var_os("TZ");
             unsafe {
                 std::env::set_var("TZ", tz);
@@ -1351,7 +1424,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn dashboard_buckets_commits_by_local_date_under_non_utc_tz() {
-        let _env_lock = ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _tz_lock = local_tz_lock();
         let _tz_guard = TzEnvGuard::override_with("America/Los_Angeles");
 
         // Confirm the TZ override actually produced a non-UTC offset for
@@ -1446,6 +1519,7 @@ mod tests {
 
     #[test]
     fn dashboard_range_omitted_pins_historical_windows() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         seed_all_aged(&conn);
@@ -1473,6 +1547,7 @@ mod tests {
 
     #[test]
     fn analytics_range_omitted_pins_lifetime_output() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         seed_all_aged(&conn);
@@ -1511,6 +1586,7 @@ mod tests {
     /// start-of-day.
     #[test]
     fn range_boundaries_are_local_start_of_day() {
+        let _tz_lock = local_tz_lock();
         for (range, back) in [
             (MetricsRange::Today, 0),
             (MetricsRange::SevenDays, 6),
@@ -1571,6 +1647,7 @@ mod tests {
 
     #[test]
     fn dashboard_range_windows_each_figure() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         seed_all_aged(&conn);
@@ -1607,6 +1684,7 @@ mod tests {
 
     #[test]
     fn dashboard_range_includes_deleted_summaries_by_last_message() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");
@@ -1628,6 +1706,7 @@ mod tests {
 
     #[test]
     fn analytics_range_windows_leaderboard_histogram_and_commands() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         seed_all_aged(&conn);
@@ -1674,6 +1753,7 @@ mod tests {
 
     #[test]
     fn analytics_range_drops_repos_without_window_activity() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "old");
@@ -1701,6 +1781,7 @@ mod tests {
 
     #[test]
     fn usage_totals_one_many_and_unknown_ids() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         seed_aged_messages(&conn);
@@ -1737,6 +1818,7 @@ mod tests {
 
     #[test]
     fn usage_totals_respect_range() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         seed_aged_messages(&conn);
@@ -1766,6 +1848,7 @@ mod tests {
 
     #[test]
     fn usage_totals_include_deleted_workspace_summaries() {
+        let _tz_lock = local_tz_lock();
         let (_dir, path) = setup_db();
         let conn = Connection::open(&path).unwrap();
         insert_repo(&conn, "r");

@@ -53,6 +53,7 @@
   "missing_worktree_recreate_failed": "重建 worktree 失败：{{error}}",
   "missing_worktree_archive_failed": "归档工作区失败：{{error}}",
   "agent_question_next": "下一个",
+  "agent_question_skip": "跳过",
   "change_model": "切换模型",
   "change_model_extra_usage": "切换模型（额外用量：1M 上下文按 API 费率计费）",
   "fast_mode_enable": "启用快速模式（更快输出，相同模型）",
@@ -185,6 +186,9 @@
 
   "code_block_copy": "复制代码",
   "code_block_copied": "已复制",
+  "code_block_expand": "展开",
+  "code_block_collapse": "收起",
+  "code_block_lines_other": "{{count}} 行",
   "attachment_close_lightbox": "关闭图片预览",
 
   "cli_invocation_expand": "显示完整 claude 命令",

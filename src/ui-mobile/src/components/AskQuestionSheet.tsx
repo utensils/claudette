@@ -9,6 +9,8 @@ interface Question {
   options?: QuestionOption[];
   /** When true, the user may pick more than one option. */
   multiSelect?: boolean;
+  /** When true, submitting an empty string is allowed. */
+  optional?: boolean;
 }
 
 export interface AskQuestionInput {
@@ -51,7 +53,7 @@ export function AskQuestionSheet({ input, onSubmit, onDismiss }: Props) {
   const [error, setError] = useState<string | null>(null);
 
   const allAnswered = input.questions.every(
-    (_, i) => (answersByIndex[i] ?? "").trim().length > 0,
+    (q, i) => q.optional === true || (answersByIndex[i] ?? "").trim().length > 0,
   );
 
   const handleSubmit = async () => {

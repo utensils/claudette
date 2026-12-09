@@ -10,10 +10,11 @@ use crate::{discovery, ipc, output};
 pub enum Action {
     /// List scheduled wakeups and routines.
     List,
-    /// Create a cron-style routine for a chat session.
+    /// Create a cron-style routine for a chat session, workspace, or repository.
     Create {
-        /// Chat session ID.
-        session: String,
+        /// Target ID: a chat session ID by default, a workspace ID with
+        /// `--new-session`, or a repository ID with `--new-workspace`.
+        target: String,
         /// Standard 5-field cron expression in local time.
         cron: String,
         /// Prompt to send when the routine fires. Supports @file or - for stdin.
@@ -24,6 +25,18 @@ pub enum Action {
         /// Fire once at the next matching time, then disable.
         #[arg(long)]
         once: bool,
+        /// Create a fresh chat session in the target workspace on each run.
+        #[arg(long, conflicts_with = "new_workspace")]
+        new_session: bool,
+        /// Create a fresh workspace (worktree + session) in the target repository on each run.
+        #[arg(long, conflicts_with = "new_session")]
+        new_workspace: bool,
+        /// Optional backend/provider ID to pin on the routine (e.g. `anthropic`, `codex`).
+        #[arg(long)]
+        backend: Option<String>,
+        /// Optional model ID to pin on the routine (e.g. `opus`, `sonnet`).
+        #[arg(long)]
+        model: Option<String>,
     },
     /// Delete a routine by id or name.
     Delete {
@@ -55,25 +68,35 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             output::print_json(&value)?;
         }
         Action::Create {
-            session,
+            target,
             cron,
             prompt,
             name,
             once,
+            new_session,
+            new_workspace,
+            backend,
+            model,
         } => {
             let content = super::chat::resolve_prompt(&prompt)?;
-            let value = ipc::call(
-                &info,
-                "routine.create",
-                serde_json::json!({
-                    "session_id": session,
-                    "cron": cron,
-                    "prompt": content,
-                    "name": name,
-                    "recurring": !once,
-                }),
-            )
-            .await?;
+            let mut payload = serde_json::json!({
+                "cron": cron,
+                "prompt": content,
+                "name": name,
+                "recurring": !once,
+                "backend_id": backend,
+                "model": model,
+            });
+            if new_workspace {
+                payload["repository_id"] = serde_json::Value::String(target);
+                payload["create_new_workspace"] = serde_json::Value::Bool(true);
+            } else if new_session {
+                payload["workspace_id"] = serde_json::Value::String(target);
+                payload["create_new_session"] = serde_json::Value::Bool(true);
+            } else {
+                payload["session_id"] = serde_json::Value::String(target);
+            }
+            let value = ipc::call(&info, "routine.create", payload).await?;
             if json {
                 output::print_json(&value)?;
             } else {

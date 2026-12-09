@@ -189,8 +189,10 @@ mod tests {
         ScheduledTask {
             id: "t1".into(),
             chat_session_id: None,
-            workspace_id: "ws".into(),
+            workspace_id: Some("ws".into()),
+            repository_id: "repo".into(),
             create_new_session: true,
+            create_new_workspace: false,
             kind,
             name: None,
             prompt: "p".into(),
@@ -371,6 +373,7 @@ mod tests {
         let run = |id: &str, at: DateTime<Utc>| ScheduledTaskRun {
             id: id.into(),
             task_id: "done".into(),
+            workspace_id: Some("ws".into()),
             chat_session_id: None,
             source: "scheduled".into(),
             fired_at: at.to_rfc3339(),

@@ -378,32 +378,5 @@ pub async fn open_release_notes() -> Result<(), String> {
 }
 
 async fn open_external_url(url: &str) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        claudette::process::command("open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| format!("Failed to open URL: {e}"))?;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        // `start` treats its first quoted argument as a window title, so an
-        // unquoted target containing spaces or quotes can be misparsed as a
-        // title with no real target. The empty `""` slot neutralises that
-        // quirk — current callers pass controlled URLs, but the defensive
-        // form costs nothing and protects future callers.
-        claudette::process::command("cmd")
-            .args(["/C", "start", "", url])
-            .spawn()
-            .map_err(|e| format!("Failed to open URL: {e}"))?;
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        claudette::process::command("xdg-open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| format!("Failed to open URL: {e}"))?;
-    }
-
-    Ok(())
+    super::shell::opener::open(url).map_err(|e| format!("Failed to open URL: {e}"))
 }

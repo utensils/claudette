@@ -68,8 +68,13 @@ export const TOOL_METADATA: Readonly<Record<string, ToolDisplayMeta>> = {
   Agent: { contentField: "description" },
   Skill: { contentField: "skill" },
   AskUserQuestion: { contentField: "question" },
+  ask_question: { contentField: "questions" },
   TodoWrite: { contentField: "todos" }, // array; renderer falls back to count
   update_plan: { contentField: "plan" }, // array; renderer falls back to count
+  update_steps: { contentField: "steps" }, // array; renderer falls back to count
+  invoke_subagent: { contentField: "Role" },
+  run_workflow: { contentField: "Description" },
+  search_web: { contentField: "query" },
   ToolSearch: { contentField: "query" },
   CronCreate: { contentField: "schedule" },
 
@@ -276,7 +281,7 @@ function displayFromField(
   // Arrays/objects: special-case `todos` (count) and arrays-of-strings;
   // otherwise JSON-stringify so the summary is at least informative.
   if (Array.isArray(raw)) {
-    if (field === "todos") {
+    if (field === "todos" || field === "steps") {
       return {
         summary: i18n.t("chat:tool_todos_items", { count: raw.length }),
         lang: null,

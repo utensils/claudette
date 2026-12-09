@@ -2,19 +2,48 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore, selectActiveSessionId } from "../../stores/useAppStore";
 import {
+  type ScheduledTask,
   createCronRoutine,
   listChatSessions,
   scheduleWakeup,
+  updateScheduledRoutine,
 } from "../../services/tauri";
+import { findProviderQualifiedModel, type Model } from "../chat/modelRegistry";
+import { useModelRegistry } from "../chat/useModelRegistry";
 import { Modal } from "./Modal";
 import shared from "./shared.module.css";
 import styles from "./CreateScheduledTaskModal.module.css";
 
 type TaskType = "wakeup" | "cron";
 
+/** Sentinel for the workspace dropdown's "create a fresh workspace each run"
+ *  choice. Distinct from any real workspace id. */
+const NEW_WORKSPACE = "__new_workspace__";
+
 /** Sentinel for the session dropdown's "create a fresh session each run"
  *  choice. Distinct from any real session id. */
 const NEW_SESSION = "__new_session__";
+
+/** Sentinel for the model dropdown's "use global default provider/model" choice. */
+const DEFAULT_MODEL = "__default_model__";
+
+function modelOptionValue(model: string, provider: string | null): string {
+  return provider && provider !== "anthropic" ? `${provider}/${model}` : model;
+}
+
+function entryOptionValue(entry: Model): string {
+  return modelOptionValue(entry.id, entry.providerId ?? null);
+}
+
+function groupModels(registry: readonly Model[]): [string, Model[]][] {
+  const groups = new Map<string, Model[]>();
+  for (const entry of registry) {
+    const bucket = groups.get(entry.group);
+    if (bucket) bucket.push(entry);
+    else groups.set(entry.group, [entry]);
+  }
+  return [...groups.entries()];
+}
 
 /** `Date` -> value for `<input type="datetime-local">` (local time, no tz). */
 function toDatetimeLocalValue(d: Date): string {
@@ -42,19 +71,32 @@ export function CreateScheduledTaskModal() {
   const setSessionsForWorkspace = useAppStore((s) => s.setSessionsForWorkspace);
   const loadScheduledTasks = useAppStore((s) => s.loadScheduledTasks);
   const activeSessionId = useAppStore(selectActiveSessionId);
+  const disable1mContext = useAppStore((s) => s.disable1mContext);
+  const fullRegistry = useModelRegistry();
+
+  const editTask =
+    modalData.editTask &&
+    typeof modalData.editTask === "object" &&
+    "id" in modalData.editTask
+      ? (modalData.editTask as ScheduledTask)
+      : null;
 
   const prefillSessionId =
     typeof modalData.sessionId === "string" ? (modalData.sessionId as string) : null;
   const prefillPrompt =
-    typeof modalData.prompt === "string" ? (modalData.prompt as string) : "";
+    editTask?.prompt ??
+    (typeof modalData.prompt === "string" ? (modalData.prompt as string) : "");
   const prefillFireAt =
-    typeof modalData.fireAt === "string" ? (modalData.fireAt as string) : null;
+    editTask?.fire_at ??
+    (typeof modalData.fireAt === "string" ? (modalData.fireAt as string) : null);
   const prefillCron =
-    typeof modalData.cronExpr === "string" ? (modalData.cronExpr as string) : "";
+    editTask?.cron_expr ??
+    (typeof modalData.cronExpr === "string" ? (modalData.cronExpr as string) : "");
   const prefillMode =
-    modalData.mode === "cron" || modalData.mode === "wakeup"
+    editTask?.kind ??
+    (modalData.mode === "cron" || modalData.mode === "wakeup"
       ? (modalData.mode as TaskType)
-      : null;
+      : null);
 
   // Active (non-archived) workspaces for a repo, in sidebar order.
   const workspacesForRepo = (repoId: string) =>
@@ -62,10 +104,11 @@ export function CreateScheduledTaskModal() {
       .filter((w) => w.repository_id === repoId && w.status !== "Archived")
       .sort((a, b) => a.sort_order - b.sort_order);
 
-  // Resolve the initial repo/workspace once, at mount, from the prefilled
-  // session (a `/schedule` from a chat), then the currently open workspace,
-  // then the first available workspace.
+  // Resolve the initial repo/workspace once, at mount, from the task being
+  // edited, then the prefilled session (a `/schedule` from a chat), then the
+  // currently open workspace, then the first available workspace.
   const [repoId, setRepoId] = useState<string>(() => {
+    if (editTask) return editTask.repository_id;
     const s = useAppStore.getState();
     const seedWsId =
       (prefillSessionId &&
@@ -78,6 +121,11 @@ export function CreateScheduledTaskModal() {
     return s.workspaces.find((w) => w.id === seedWsId)?.repository_id ?? s.repositories[0]?.id ?? "";
   });
   const [workspaceId, setWorkspaceId] = useState<string>(() => {
+    if (editTask) {
+      return editTask.create_new_workspace
+        ? NEW_WORKSPACE
+        : (editTask.workspace_id ?? NEW_WORKSPACE);
+    }
     const s = useAppStore.getState();
     if (prefillSessionId) {
       const hit = Object.entries(s.sessionsByWorkspace).find(([, list]) =>
@@ -88,11 +136,22 @@ export function CreateScheduledTaskModal() {
     return (
       s.selectedWorkspaceId ||
       s.workspaces.find((w) => w.status !== "Archived")?.id ||
-      ""
+      NEW_WORKSPACE
     );
   });
-  const [sessionTarget, setSessionTarget] = useState<string>(
-    () => prefillSessionId ?? activeSessionId ?? NEW_SESSION,
+  const [sessionTarget, setSessionTarget] = useState<string>(() => {
+    if (editTask) {
+      return editTask.create_new_workspace || editTask.create_new_session
+        ? NEW_SESSION
+        : (editTask.chat_session_id ?? NEW_SESSION);
+    }
+    return prefillSessionId ?? activeSessionId ?? NEW_SESSION;
+  });
+  const [selectedModel, setSelectedModel] = useState<string | null>(
+    () => editTask?.model ?? null,
+  );
+  const [selectedBackendId, setSelectedBackendId] = useState<string | null>(
+    () => editTask?.backend_id ?? null,
   );
 
   const [type, setType] = useState<TaskType>(
@@ -106,17 +165,59 @@ export function CreateScheduledTaskModal() {
     return toDatetimeLocalValue(new Date(Date.now() + 60 * 60 * 1000));
   });
   const [cronExpr, setCronExpr] = useState<string>(prefillCron);
-  const [name, setName] = useState<string>("");
-  const [recurring, setRecurring] = useState<boolean>(true);
+  const [name, setName] = useState<string>(() => editTask?.name ?? "");
+  const [recurring, setRecurring] = useState<boolean>(() =>
+    editTask && editTask.kind === "cron" ? editTask.recurring : true,
+  );
   const [prompt, setPrompt] = useState<string>(prefillPrompt);
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const modelRegistry = useMemo(
+    () =>
+      disable1mContext
+        ? fullRegistry.filter((m) => m.contextWindowTokens < 1_000_000)
+        : fullRegistry,
+    [fullRegistry, disable1mContext],
+  );
+  const groupedModels = useMemo(() => groupModels(modelRegistry), [modelRegistry]);
+  const matchedModel = useMemo(
+    () => findProviderQualifiedModel(modelRegistry, selectedModel, selectedBackendId),
+    [modelRegistry, selectedModel, selectedBackendId],
+  );
+  const staleModelValue =
+    selectedModel && !matchedModel
+      ? modelOptionValue(selectedModel, selectedBackendId)
+      : null;
+  const modelSelectValue =
+    staleModelValue ?? (matchedModel ? entryOptionValue(matchedModel) : DEFAULT_MODEL);
+
+  const handleModelChange = (value: string) => {
+    if (value === DEFAULT_MODEL) {
+      setSelectedModel(null);
+      setSelectedBackendId(null);
+      return;
+    }
+    const entry = modelRegistry.find((m) => entryOptionValue(m) === value);
+    if (entry) {
+      setSelectedModel(entry.id);
+      setSelectedBackendId(entry.providerId ?? "anthropic");
+      return;
+    }
+    if (selectedModel && value === modelOptionValue(selectedModel, selectedBackendId)) {
+      return;
+    }
+    setSelectedModel(null);
+    setSelectedBackendId(null);
+  };
+
+  const usesNewWorkspace = workspaceId === NEW_WORKSPACE;
+
   // Lazy-load the chosen workspace's sessions. SessionTabs only loads the
   // open workspace, so unopened ones are blank until we fetch them here.
   useEffect(() => {
-    if (!workspaceId || sessionsLoadedByWorkspace[workspaceId]) return;
+    if (!workspaceId || usesNewWorkspace || sessionsLoadedByWorkspace[workspaceId]) return;
     let cancelled = false;
     setLoadingSessions(true);
     listChatSessions(workspaceId)
@@ -132,20 +233,24 @@ export function CreateScheduledTaskModal() {
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, sessionsLoadedByWorkspace, setSessionsForWorkspace]);
+  }, [workspaceId, usesNewWorkspace, sessionsLoadedByWorkspace, setSessionsForWorkspace]);
 
-  // Keep the workspace consistent with the selected repo.
+  // Keep the workspace consistent with the selected repo, while preserving an
+  // explicit "new workspace each run" choice across repo switches.
   useEffect(() => {
+    if (workspaceId === NEW_WORKSPACE) return;
     const list = workspacesForRepo(repoId);
     if (workspaceId && list.some((w) => w.id === workspaceId)) return;
-    setWorkspaceId(list[0]?.id ?? "");
+    setWorkspaceId(list[0]?.id ?? NEW_WORKSPACE);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repoId]);
 
   const workspaceSessions = useMemo(
     () =>
-      (sessionsByWorkspace[workspaceId] ?? []).filter((s) => s.status !== "Archived"),
-    [sessionsByWorkspace, workspaceId],
+      usesNewWorkspace
+        ? []
+        : (sessionsByWorkspace[workspaceId] ?? []).filter((s) => s.status !== "Archived"),
+    [sessionsByWorkspace, workspaceId, usesNewWorkspace],
   );
 
   // Once the workspace's sessions are known, drop a stale session target
@@ -153,35 +258,50 @@ export function CreateScheduledTaskModal() {
   // to "new session" if the workspace has none. Never clobbers an explicit
   // "new session" choice.
   useEffect(() => {
-    if (!workspaceId || !sessionsLoadedByWorkspace[workspaceId]) return;
+    if (!workspaceId || usesNewWorkspace || !sessionsLoadedByWorkspace[workspaceId]) return;
     setSessionTarget((prev) => {
       if (prev === NEW_SESSION) return prev;
       if (workspaceSessions.some((s) => s.id === prev)) return prev;
       return workspaceSessions[0]?.id ?? NEW_SESSION;
     });
-  }, [workspaceId, workspaceSessions, sessionsLoadedByWorkspace]);
+  }, [workspaceId, usesNewWorkspace, workspaceSessions, sessionsLoadedByWorkspace]);
 
   const repoWorkspaces = workspacesForRepo(repoId);
-  const usesNewSession = sessionTarget === NEW_SESSION;
-  const canSubmit = !submitting && !!workspaceId && (usesNewSession || !!sessionTarget);
+  const usesNewSession = usesNewWorkspace || sessionTarget === NEW_SESSION;
+  const canSubmit =
+    !submitting &&
+    (usesNewWorkspace ? !!repoId : !!workspaceId && (usesNewSession || !!sessionTarget));
 
   const handleSubmit = async () => {
     setError(null);
-    if (!workspaceId) {
-      setError(t("error_pick_workspace"));
-      return;
-    }
-    if (!usesNewSession && !sessionTarget) {
-      setError(t("error_pick_session"));
-      return;
+    if (usesNewWorkspace) {
+      if (!repoId) {
+        setError(t("error_pick_repo"));
+        return;
+      }
+    } else {
+      if (!workspaceId) {
+        setError(t("error_pick_workspace"));
+        return;
+      }
+      if (!usesNewSession && !sessionTarget) {
+        setError(t("error_pick_session"));
+        return;
+      }
     }
     if (!prompt.trim()) {
       setError(t("error_empty_prompt"));
       return;
     }
-    const targetArgs = usesNewSession
-      ? { workspaceId, createNewSession: true }
-      : { sessionId: sessionTarget };
+    const targetArgs = usesNewWorkspace
+      ? { repositoryId: repoId, createNewWorkspace: true }
+      : usesNewSession
+        ? { workspaceId, createNewSession: true }
+        : { sessionId: sessionTarget };
+    const modelArgs = {
+      backendId: selectedBackendId ?? undefined,
+      model: selectedModel ?? undefined,
+    };
     try {
       setSubmitting(true);
       if (type === "wakeup") {
@@ -191,24 +311,51 @@ export function CreateScheduledTaskModal() {
           setSubmitting(false);
           return;
         }
-        await scheduleWakeup({
-          ...targetArgs,
-          fireAt: when.toISOString(),
-          prompt: prompt.trim(),
-        });
+        if (editTask) {
+          await updateScheduledRoutine({
+            id: editTask.id,
+            kind: "wakeup",
+            ...targetArgs,
+            ...modelArgs,
+            fireAt: when.toISOString(),
+            prompt: prompt.trim(),
+            recurring: false,
+          });
+        } else {
+          await scheduleWakeup({
+            ...targetArgs,
+            ...modelArgs,
+            fireAt: when.toISOString(),
+            prompt: prompt.trim(),
+          });
+        }
       } else {
         if (!looksLikeCron(cronExpr)) {
           setError(t("error_bad_cron"));
           setSubmitting(false);
           return;
         }
-        await createCronRoutine({
-          ...targetArgs,
-          name: name.trim() || undefined,
-          cronExpr: cronExpr.trim(),
-          prompt: prompt.trim(),
-          recurring,
-        });
+        if (editTask) {
+          await updateScheduledRoutine({
+            id: editTask.id,
+            kind: "cron",
+            ...targetArgs,
+            ...modelArgs,
+            name: name.trim() || undefined,
+            cronExpr: cronExpr.trim(),
+            prompt: prompt.trim(),
+            recurring,
+          });
+        } else {
+          await createCronRoutine({
+            ...targetArgs,
+            ...modelArgs,
+            name: name.trim() || undefined,
+            cronExpr: cronExpr.trim(),
+            prompt: prompt.trim(),
+            recurring,
+          });
+        }
       }
       void loadScheduledTasks();
       closeModal();
@@ -220,7 +367,7 @@ export function CreateScheduledTaskModal() {
   };
 
   return (
-    <Modal title={t("modal_title")} onClose={closeModal} wide>
+    <Modal title={editTask ? t("modal_edit_title") : t("modal_title")} onClose={closeModal} wide>
       <div className={shared.field}>
         <label className={shared.label}>{t("type_label")}</label>
         <div className={styles.typeRow}>
@@ -272,11 +419,9 @@ export function CreateScheduledTaskModal() {
             className={shared.input}
             value={workspaceId}
             onChange={(e) => setWorkspaceId(e.target.value)}
-            disabled={repoWorkspaces.length === 0}
+            disabled={!repoId}
           >
-            {repoWorkspaces.length === 0 && (
-              <option value="">{t("no_workspaces")}</option>
-            )}
+            <option value={NEW_WORKSPACE}>{t("new_workspace_option")}</option>
             {repoWorkspaces.map((w) => (
               <option key={w.id} value={w.id}>
                 {w.name}
@@ -290,9 +435,9 @@ export function CreateScheduledTaskModal() {
         <label className={shared.label}>{t("target_session")}</label>
         <select
           className={shared.input}
-          value={sessionTarget}
+          value={usesNewWorkspace ? NEW_SESSION : sessionTarget}
           onChange={(e) => setSessionTarget(e.target.value)}
-          disabled={!workspaceId}
+          disabled={!workspaceId || usesNewWorkspace}
         >
           <option value={NEW_SESSION}>{t("new_session_option")}</option>
           {workspaceSessions.map((s) => (
@@ -302,11 +447,46 @@ export function CreateScheduledTaskModal() {
           ))}
         </select>
         <div className={shared.smallHint}>
-          {loadingSessions
-            ? t("loading_sessions")
-            : usesNewSession
-              ? t("new_session_hint")
-              : t("reuse_session_hint")}
+          {usesNewWorkspace
+            ? t("new_workspace_hint")
+            : loadingSessions
+              ? t("loading_sessions")
+              : usesNewSession
+                ? t("new_session_hint")
+                : t("reuse_session_hint")}
+        </div>
+      </div>
+
+      <div className={shared.field}>
+        <label className={shared.label}>{t("model_label")}</label>
+        <select
+          className={shared.input}
+          aria-label={t("model_label")}
+          value={modelSelectValue}
+          onChange={(e) => handleModelChange(e.target.value)}
+        >
+          <option value={DEFAULT_MODEL}>{t("model_default_option")}</option>
+          {staleModelValue && selectedModel && (
+            <option value={staleModelValue}>
+              {t("model_unavailable_option", { model: selectedModel })}
+            </option>
+          )}
+          {groupedModels.map(([group, models]) => (
+            <optgroup key={group} label={group}>
+              {models.map((entry) => (
+                <option key={entryOptionValue(entry)} value={entryOptionValue(entry)}>
+                  {entry.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        <div className={shared.smallHint}>
+          {staleModelValue
+            ? t("model_unavailable_hint")
+            : selectedModel
+              ? t("model_pinned_hint")
+              : t("model_default_hint")}
         </div>
       </div>
 
@@ -371,7 +551,13 @@ export function CreateScheduledTaskModal() {
           {tCommon("cancel")}
         </button>
         <button className={shared.btnPrimary} onClick={handleSubmit} disabled={!canSubmit}>
-          {submitting ? t("creating") : t("create_btn")}
+          {editTask
+            ? submitting
+              ? t("saving")
+              : t("save_btn")
+            : submitting
+              ? t("creating")
+              : t("create_btn")}
         </button>
       </div>
     </Modal>

@@ -26,7 +26,9 @@ function makeTask(overrides: Partial<ScheduledTask> = {}): ScheduledTask {
     id: "t1",
     chat_session_id: "s1",
     workspace_id: "w1",
+    repository_id: "r1",
     create_new_session: false,
+    create_new_workspace: false,
     kind: "cron",
     name: null,
     prompt: "run the tests",
@@ -63,6 +65,7 @@ function run(taskId: string, ms: number, error: string | null = null): Scheduled
   return {
     id: `r-${taskId}-${ms}`,
     task_id: taskId,
+    workspace_id: "w1",
     chat_session_id: null,
     source: "scheduled",
     fired_at: iso(ms),
