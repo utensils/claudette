@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "../../ui";
 import { CopyButton } from "../../shared/CopyButton";
+import { CodeBlockCollapsibleContext } from "../codeBlockCollapse";
 import type { RichBlockKind } from "./types";
 import styles from "./RichBlock.module.css";
 
@@ -56,7 +57,11 @@ export function RichBlockFrame({ kind, caption, fallback, copyText, footer, chil
         </span>
       </figcaption>
       {showSource ? (
-        <div className={styles.source}>{fallback}</div>
+        <div className={styles.source}>
+          <CodeBlockCollapsibleContext.Provider value={false}>
+            {fallback}
+          </CodeBlockCollapsibleContext.Provider>
+        </div>
       ) : (
         <>
           <div className={styles.body}>{children}</div>
@@ -88,7 +93,11 @@ export function RichBlockError({
       <div className={styles.error} role="alert">
         {error}
       </div>
-      <div className={styles.source}>{fallback}</div>
+      <div className={styles.source}>
+        <CodeBlockCollapsibleContext.Provider value={false}>
+          {fallback}
+        </CodeBlockCollapsibleContext.Provider>
+      </div>
     </figure>
   );
 }

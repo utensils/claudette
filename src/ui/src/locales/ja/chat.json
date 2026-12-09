@@ -185,6 +185,9 @@
 
   "code_block_copy": "コードをコピー",
   "code_block_copied": "コピーしました",
+  "code_block_expand": "展開",
+  "code_block_collapse": "折りたたむ",
+  "code_block_lines_other": "{{count}} 行",
   "attachment_close_lightbox": "画像プレビューを閉じる",
 
   "cli_invocation_expand": "claude コマンド全体を表示",

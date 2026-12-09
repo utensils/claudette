@@ -190,6 +190,10 @@
 
   "code_block_copy": "Code kopieren",
   "code_block_copied": "Kopiert",
+  "code_block_expand": "Aufklappen",
+  "code_block_collapse": "Einklappen",
+  "code_block_lines_one": "{{count}} Zeile",
+  "code_block_lines_other": "{{count}} Zeilen",
   "message_copy": "Nachricht kopieren",
   "message_copied": "Kopiert",
   "attachment_close_lightbox": "Bildvorschau schließen",
