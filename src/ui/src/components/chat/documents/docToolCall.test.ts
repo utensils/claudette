@@ -14,7 +14,7 @@ import {
   createdBody,
   docActivity,
   wrapResult,
-} from "./docToolFixtures.test-util";
+} from "./docToolShapes.test-util";
 
 describe("docToolName", () => {
   it("recognises the claudette server's tools in every harness spelling", () => {
@@ -104,6 +104,20 @@ describe("normalizeDocToolCall", () => {
     });
     const call = normalizeDocToolCall(docActivity("codex", "doc_edit", "{}", resultText));
     expect(call?.result.state).toBe("error");
+  });
+
+  it("reads a Codex error object whose message is the documented body", () => {
+    const call = normalizeDocToolCall(
+      docActivity("codex", "doc_edit", "{}", JSON.stringify({ message: conflictBody(1, 2) })),
+    );
+    expect(call?.result.state).toBe("error");
+  });
+
+  it("marks Codex's status-only result unreadable (codex_item_result_content's fallback)", () => {
+    const call = normalizeDocToolCall(
+      docActivity("codex", "doc_create", createInput(), JSON.stringify({ status: "completed" })),
+    );
+    expect(call?.result.state).toBe("unreadable");
   });
 
   it("keeps a call with no result pending, and an unknown result unreadable", () => {

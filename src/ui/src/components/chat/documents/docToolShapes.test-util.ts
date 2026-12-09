@@ -1,17 +1,28 @@
-// Test-only: document tool calls as each harness records them in a
-// `ToolActivity`. Bodies are the ones PR 1106 captured from a test run of the
-// MCP tools; the wrappings follow each harness's mapping code:
+// Test-only: document tool calls in the shape each harness leaves in a
+// `ToolActivity` (what is persisted and replayed on reopen).
 //
-// - Claude Code: `useAgentStream` stores `JSON.stringify(block.content)` of
-//   the CLI's `tool_result`, i.e. the MCP content array.
-// - Codex: `codex_item_result_content` (src/agent/codex_app_server.rs) sends
-//   the app server item's `result` (`{content, structuredContent}`) or its
-//   `error` (`{message}`), which `useAgentStream` stringifies.
-// - Antigravity: `extract_acp_tool_output` (src/agent/acp/protocol.rs) joins
-//   the text blocks with "\n". Rows written before ACP names were normalised
-//   kept `mcp_claudette_<tool>`.
+// DERIVED, NOT RECORDED. No harness CLI was signed in when these were
+// written, so every shape below is derived from Claudette's own mapping code,
+// with the bodies PR 1106 captured from the MCP tools' test run:
 //
-// None of these was recorded from a signed-in harness CLI.
+// - Claude Code: src/ui/src/hooks/useAgentStream.ts:1259 stores
+//   `JSON.stringify(block.content)` of the CLI's `tool_result`, i.e. the MCP
+//   content array (a string content is stored as is).
+// - Codex: src/agent/codex_app_server.rs:3244 names the tool
+//   `mcp__<server>__<tool>`; codex_item_result_content (:3262) sends the item's
+//   `result` (assumed `{content, structuredContent}`, the MCP result), else its
+//   `error` (assumed `{message}`), else `{"status": …}`; useAgentStream
+//   stringifies it.
+// - Antigravity (ACP): src/agent/acp/tools.rs normalises `mcp_claudette_<tool>`
+//   to `mcp__claudette__<tool>` (older rows kept the single-underscore name);
+//   src/agent/acp/mod.rs:1675 sends extract_acp_tool_output
+//   (src/agent/acp/protocol.rs:697), the text blocks joined with "\n", or ""
+//   when there is none, as a plain string.
+//
+// RECORDED: drop real recordings into `RECORDED` below (one entry per
+// harness: tool name, input JSON and result text copied from a real
+// `ToolActivity`); `recordedActivities()` turns them into activities so
+// tests can run them beside the derived shapes.
 
 import type { ToolActivity } from "../../../stores/useAppStore";
 
@@ -32,9 +43,8 @@ export function wrapResult(harness: Harness, blocks: string[], isError = false):
     case "claude_code":
       return JSON.stringify(content);
     case "codex":
-      return isError
-        ? JSON.stringify({ message: blocks[0] })
-        : JSON.stringify({ content, structuredContent: null });
+      // An MCP result with `isError: true` still carries its content.
+      return JSON.stringify({ content, structuredContent: null, ...(isError ? { isError } : {}) });
     case "antigravity":
       return blocks.join("\n");
   }
@@ -118,4 +128,32 @@ export function docActivity(
     collapsed: true,
     summary: "",
   };
+}
+
+/** A tool call copied from a real harness session. */
+export interface RecordedCall {
+  harness: Harness;
+  /** What the call is: "doc_create ok", "doc_edit conflict", … */
+  label: string;
+  toolName: string;
+  inputJson: string;
+  resultText: string;
+}
+
+/** Real recordings, added by whoever records them in the dev app. Empty
+ *  until then: nothing here was recorded. */
+export const RECORDED: RecordedCall[] = [];
+
+export function recordedActivities(): Array<{ call: RecordedCall; activity: ToolActivity }> {
+  return RECORDED.map((call, index) => ({
+    call,
+    activity: {
+      toolUseId: `recorded-${index}`,
+      toolName: call.toolName,
+      inputJson: call.inputJson,
+      resultText: call.resultText,
+      collapsed: true,
+      summary: "",
+    },
+  }));
 }

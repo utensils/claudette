@@ -19,7 +19,7 @@ import {
   editInput,
   editedBody,
   wrapResult,
-} from "./docToolFixtures.test-util";
+} from "./docToolShapes.test-util";
 
 describe("docCardModel", () => {
   it("is writing while a live call has no result, with bytes only while input streams", () => {
@@ -51,12 +51,22 @@ describe("docCardModel", () => {
     expect(docCardModel(activity, true)).toMatchObject({ kind: "writing", documentId: DOC_ID });
   });
 
-  it("is interrupted, not writing, for a call with no result outside the running turn", () => {
-    const activity = docActivity("codex", "doc_create", createInput(), "");
-    expect(docCardModel(activity, false)).toMatchObject({
-      kind: "interrupted",
-      title: "Checkout got slower in 2.4",
-    });
+  it("has no card for a call with no result once the turn has ended", () => {
+    // Antigravity sends "" for a completed call with no text
+    // (src/agent/acp/mod.rs:1675): writing while live, the ordinary row after.
+    const activity = docActivity("antigravity", "doc_create", createInput(), "");
+    expect(docCardModel(activity, true)).toMatchObject({ kind: "writing" });
+    expect(docCardModel(activity, false)).toBeNull();
+  });
+
+  it("has no card for a result that is not the documented shape", () => {
+    // Codex sends {"status":"completed"} for an item with neither result nor
+    // error (codex_item_result_content).
+    const status = docActivity("codex", "doc_create", createInput(), JSON.stringify({ status: "completed" }));
+    expect(docCardModel(status, true)).toBeNull();
+    expect(docCardModel(status, false)).toBeNull();
+    const text = docActivity("claude_code", "doc_edit", editInput(1), "Output too large; saved to a file.");
+    expect(docCardModel(text, false)).toBeNull();
   });
 
   for (const harness of HARNESSES) {
@@ -191,6 +201,36 @@ describe("docCompactSummary", () => {
   it("keeps the generic summary while the call is in flight", () => {
     const call = normalizeDocToolCall(docActivity("codex", "doc_search", '{"query":"x"}', ""));
     expect(call && docCompactSummary(call, t)).toBeNull();
+  });
+});
+
+describe("library scan", () => {
+  // Quadratic before the fix: a lazy `[^>]*?` per `<script` with no `>`.
+  // 1 MB took far longer than this bound; linear takes milliseconds.
+  const BOUND_MS = 1500;
+  for (const [label, html] of [
+    ["unclosed tags", "<script ".repeat(131072)],
+    ["unclosed quotes", '<script src="'.repeat(80660)],
+    ["unclosed src without quotes", "<script src=a ".repeat(74898)],
+  ] as const) {
+    it(`stays linear on 1 MB of ${label}`, () => {
+      const started = performance.now();
+      librariesFromHtml(html);
+      expect(performance.now() - started).toBeLessThan(BOUND_MS);
+    });
+  }
+
+  it("stays linear on 1 MB of unterminated title keys", () => {
+    const json = '{"title":"' + 'x'.repeat(10) + '","title":"'.repeat(80000);
+    const started = performance.now();
+    partialStringField(json, "title");
+    partialStringField(`{"title":"${"y".repeat(1_000_000)}`, "title");
+    expect(performance.now() - started).toBeLessThan(BOUND_MS);
+  });
+
+  it("ignores scripts past the scanned prefix", () => {
+    const html = `${" ".repeat(300 * 1024)}<script src="https://cdn.jsdelivr.net/npm/late@1"></script>`;
+    expect(librariesFromHtml(html)).toEqual([]);
   });
 });
 

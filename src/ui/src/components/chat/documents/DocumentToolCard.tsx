@@ -61,8 +61,6 @@ function CardBody({
   switch (model.kind) {
     case "writing":
       return <WritingCard model={model} sessionId={sessionId} />;
-    case "interrupted":
-      return <QuietCard model={model} />;
     case "failed":
       return <QuietCard model={model} />;
     case "published":
@@ -147,7 +145,7 @@ function WritingCard({
 function QuietCard({
   model,
 }: {
-  model: Extract<DocCardModel, { kind: "interrupted" | "failed" }>;
+  model: Extract<DocCardModel, { kind: "failed" }>;
 }) {
   const { t } = useTranslation("documents");
   const lookup = useDocumentRecord(model.title ? null : model.documentId);
@@ -156,12 +154,10 @@ function QuietCard({
     <div className={`${styles.card} ${styles.quiet}`}>
       <div className={styles.body}>
         <Header icon="docs">
-          <span className={styles.heading}>
-            {model.kind === "interrupted" ? t("chat.interrupted") : t("chat.not_saved")}
-          </span>
+          <span className={styles.heading}>{t("chat.not_saved")}</span>
           {title && <span className={styles.metaTitle}>{title}</span>}
         </Header>
-        {model.kind === "failed" && model.message && (
+        {model.message && (
           <div className={styles.detail}>{model.message}</div>
         )}
       </div>
@@ -352,27 +348,38 @@ function ConflictCard({
   );
 }
 
+/** At most this many warnings, and Allow host buttons, on one card. */
+export const MAX_SHOWN_WARNINGS = 5;
+
 function Warnings({ warnings }: { warnings: DocWarning[] }) {
+  const { t } = useTranslation("documents");
   if (warnings.length === 0) return null;
+  const shown = warnings.slice(0, MAX_SHOWN_WARNINGS);
+  const more = warnings.length - shown.length;
   return (
     <ul className={styles.warnings}>
-      {warnings.map((warning, index) => (
+      {shown.map((warning, index) => (
         <li key={`${warning.code}:${index}`} className={styles.warning}>
           {warning.message}
         </li>
       ))}
+      {more > 0 && <li className={styles.warning}>{t("chat.more_warnings", { count: more })}</li>}
     </ul>
   );
 }
 
-/** One "Allow host" per distinct host the warnings name. */
+/** One "Allow host" per distinct host the warnings name, up to the cap. */
 function WarningHostButtons({ warnings }: { warnings: DocWarning[] }) {
+  const { t } = useTranslation("documents");
   const hosts = [...new Set(warnings.map((w) => w.host).filter((h): h is string => !!h))];
+  const shown = hosts.slice(0, MAX_SHOWN_WARNINGS);
+  const more = hosts.length - shown.length;
   return (
     <>
-      {hosts.map((host) => (
+      {shown.map((host) => (
         <AllowHostButton key={host} host={host} named={hosts.length > 1} />
       ))}
+      {more > 0 && <span className={styles.inlineNote}>{t("chat.more_hosts", { count: more })}</span>}
     </>
   );
 }

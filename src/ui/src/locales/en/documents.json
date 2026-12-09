@@ -18,7 +18,6 @@
     "bytes_so_far": "{{size}} so far",
     "stop": "Stop",
     "stop_aria": "Stop this turn",
-    "interrupted": "Document not saved: the turn ended first",
     "not_saved": "Document not saved",
     "unavailable": "This document is no longer available.",
     "version": "v{{version}}",
@@ -50,6 +49,10 @@
     "row_guide": "Theme and allowlist",
     "row_versions_one": "{{count}} version",
     "row_versions_other": "{{count}} versions",
-    "row_meta_saved": "details saved"
+    "row_meta_saved": "details saved",
+    "more_warnings_one": "and {{count}} more warning",
+    "more_warnings_other": "and {{count}} more warnings",
+    "more_hosts_one": "and {{count}} more host",
+    "more_hosts_other": "and {{count}} more hosts"
   }
 }

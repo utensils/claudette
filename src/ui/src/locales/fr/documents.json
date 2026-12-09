@@ -20,7 +20,6 @@
     "bytes_so_far": "{{size}} pour l'instant",
     "stop": "Arrêter",
     "stop_aria": "Arrêter ce tour",
-    "interrupted": "Document non enregistré : le tour s'est terminé avant",
     "not_saved": "Document non enregistré",
     "unavailable": "Ce document n'est plus disponible.",
     "version": "v{{version}}",
@@ -54,6 +53,12 @@
     "row_versions_one": "{{count}} version",
     "row_versions_many": "{{count}} de versions",
     "row_versions_other": "{{count}} versions",
-    "row_meta_saved": "détails enregistrés"
+    "row_meta_saved": "détails enregistrés",
+    "more_warnings_one": "et {{count}} autre avertissement",
+    "more_warnings_many": "et {{count}} d'autres avertissements",
+    "more_warnings_other": "et {{count}} autres avertissements",
+    "more_hosts_one": "et {{count}} autre hôte",
+    "more_hosts_many": "et {{count}} d'autres hôtes",
+    "more_hosts_other": "et {{count}} autres hôtes"
   }
 }

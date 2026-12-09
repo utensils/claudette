@@ -7,7 +7,7 @@ import type { DocumentRecord } from "../../../types/documents";
 import { cleanupUi, renderUi } from "../../ui/test-render";
 import { ToolActivityRow } from "../ToolActivityRow";
 import { ToolActivitiesSection } from "../ToolActivitiesSection";
-import { resetDocumentLookups } from "./useDocumentRecord";
+import { invalidateDocumentLookup, resetDocumentLookups } from "./useDocumentRecord";
 import {
   DOC_ID,
   conflictBody,
@@ -17,7 +17,7 @@ import {
   editInput,
   editedBody,
   wrapResult,
-} from "./docToolFixtures.test-util";
+} from "./docToolShapes.test-util";
 import "../../../i18n";
 
 const mocks = vi.hoisted(() => ({
@@ -148,13 +148,27 @@ describe("writing card", () => {
     expect(container.textContent).not.toContain("so far");
   });
 
-  it("shows no Stop button once the turn has ended", async () => {
-    const activity = docActivity("codex", "doc_create", createInput(), "");
+  it("renders the ordinary row, without Stop, once the turn has ended with no result", async () => {
+    // Antigravity's empty result for a completed call, reopened.
+    const activity = docActivity("antigravity", "doc_create", createInput(), "");
     const { container } = await renderUi(
       <ToolActivityRow activity={activity} sessionId={SESSION_A} searchQuery="" />,
     );
-    expect(container.querySelector('[data-state="interrupted"]')).toBeTruthy();
-    expect(container.querySelector("button")).toBeNull();
+    expect(container.querySelector('[data-testid="document-card"]')).toBeNull();
+    expect(container.textContent).toContain("mcp__claudette__doc_create");
+    expect(container.textContent).not.toContain("Stop");
+  });
+
+  it("renders the ordinary row for Codex's status-only result, live or reopened", async () => {
+    const activity = docActivity("codex", "doc_create", createInput(), JSON.stringify({ status: "completed" }));
+    for (const live of [true, false]) {
+      const { container } = await renderUi(
+        <ToolActivityRow activity={activity} sessionId={SESSION_A} searchQuery="" live={live} />,
+      );
+      expect(container.querySelector('[data-testid="document-card"]')).toBeNull();
+      expect(container.textContent).toContain("mcp__claudette__doc_create");
+      await cleanupUi();
+    }
   });
 });
 
@@ -178,7 +192,7 @@ describe("published card", () => {
 
     await click(button(container, "Versions"));
     expect(useAppStore.getState().documentsOpen).toBe(true);
-    expect(useAppStore.getState().openDocument).toEqual({ documentId: DOC_ID, version: 1 });
+    expect(useAppStore.getState().openDocument).toEqual({ documentId: DOC_ID, version: 1, compareTo: null });
   });
 
   it("renders agent text as text", async () => {
@@ -219,6 +233,18 @@ describe("published card", () => {
     );
     await flush();
     expect(mocks.getDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it("looks again when the document changes", async () => {
+    mocks.getDocument.mockRejectedValueOnce("database is locked");
+    const activity = docActivity("codex", "doc_create", createInput(), wrapResult("codex", [createdBody()]));
+    const { container } = await renderUi(<ToolActivityRow activity={activity} searchQuery="" />);
+    await flush();
+    expect(container.textContent).toContain("no longer available");
+    await act(async () => invalidateDocumentLookup(DOC_ID));
+    await flush();
+    expect(mocks.getDocument).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("Versions");
   });
 
   it("retries a lookup that failed for another reason on the next mount", async () => {
@@ -298,6 +324,41 @@ describe("blocked host card", () => {
     await click(confirm as HTMLButtonElement);
     expect(mocks.setDocumentsCdnAllowlist).toHaveBeenCalledWith(["cdn.jsdelivr.net", "cdn.plot.ly"]);
     expect(container.textContent).toContain("Host allowed.");
+  });
+
+  it("treats an already allowed host as allowed without writing", async () => {
+    mocks.getDocumentsSettings.mockResolvedValue({ cdn_allowlist: ["cdn.jsdelivr.net", "cdn.plot.ly"] });
+    const { container } = await renderUi(<ToolActivityRow activity={warned("cdn.plot.ly")} searchQuery="" />);
+    await flush();
+    await click(button(container, "Allow host"));
+    const confirm = [...document.body.querySelectorAll('[role="dialog"] button')].find(
+      (b) => b.textContent === "Allow host",
+    ) as HTMLButtonElement;
+    await click(confirm);
+    expect(mocks.setDocumentsCdnAllowlist).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Host allowed.");
+  });
+
+  it("caps the warnings and hosts shown on one card", async () => {
+    const warnings = Array.from({ length: 8 }, (_, i) => ({
+      code: "blocked_script_host",
+      message: `cdn${i}.example.com is not on the allowlist`,
+      host: `cdn${i}.example.com`,
+    }));
+    const activity = docActivity(
+      "claude_code",
+      "doc_create",
+      createInput(),
+      wrapResult("claude_code", [createdBody({ warnings })]),
+    );
+    const { container } = await renderUi(<ToolActivityRow activity={activity} searchQuery="" />);
+    await flush();
+    expect(container.querySelectorAll("li")).toHaveLength(6);
+    expect(container.textContent).toContain("and 3 more warnings");
+    expect(container.textContent).toContain("and 3 more hosts");
+    expect(container.textContent).not.toContain("cdn5.example.com");
+    const allow = [...container.querySelectorAll("button")].filter((b) => b.textContent?.startsWith("Allow "));
+    expect(allow).toHaveLength(5);
   });
 
   it("shows the core's refusal inline", async () => {

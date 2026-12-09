@@ -20,10 +20,11 @@ import {
   createdBody,
   editInput,
   editedBody,
+  recordedActivities,
   toolName,
   wrapResult,
   type Harness,
-} from "./docToolFixtures.test-util";
+} from "./docToolShapes.test-util";
 import "../../../i18n";
 
 const mocks = vi.hoisted(() => ({
@@ -147,8 +148,11 @@ describe("document cards on reopen", () => {
           row(harness, 1, "doc_edit", editInput(1), wrapResult(harness, [editedBody()])),
           row(harness, 2, "doc_edit", editInput(1), wrapResult(harness, [conflictBody(1, 2)], true)),
           row(harness, 3, "doc_edit", editInput(2), wrapResult(harness, [editedBody({ version: 3 })])),
-          // A call cut off by a stopped turn: no result was ever stored.
+          // No result stored (a stopped turn, or ACP's empty result): the
+          // ordinary row, not a card.
           row(harness, 4, "doc_replace", JSON.stringify({ id: DOC_ID, base_version: 3, html: "<p>x</p>", change_summary: "s" }), ""),
+          // Codex's status-only result: the ordinary row too.
+          row(harness, 5, "doc_create", createInput(), JSON.stringify({ status: "completed" })),
         ],
       };
       useAppStore.setState({
@@ -172,12 +176,44 @@ describe("document cards on reopen", () => {
       const states = [...container.querySelectorAll('[data-testid="document-card"]')].map((card) =>
         card.getAttribute("data-state"),
       );
-      expect(states).toEqual(["published", "revision", "conflict", "revision", "interrupted"]);
+      expect(states).toEqual(["published", "revision", "conflict", "revision"]);
+      expect(container.textContent).toContain("doc_replace");
       expect(container.textContent).toContain("Compare v2 → v3");
       expect(container.querySelector("iframe")).toBeNull();
       // Nothing is "writing", and nothing offers to stop a turn that ended.
       expect(container.textContent).not.toContain("Writing a document");
       expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Stop")).toBe(false);
+    });
+  }
+});
+
+// Real recordings (see docToolShapes.test-util.ts): each must give a card or,
+// for a shape that is not the documented one, the ordinary row, never throw.
+const recorded = recordedActivities();
+// Registered only once a recording exists: vitest refuses an empty suite.
+if (recorded.length > 0) describe("recorded harness calls", () => {
+  for (const { call, activity } of recorded) {
+    it(`renders ${call.harness} ${call.label}`, async () => {
+      useAppStore.setState({
+        toolActivities: {},
+        completedTurns: {
+          [SESSION_ID]: [
+            { id: "recorded", activities: [activity], messageCount: 2, collapsed: false, afterMessageIndex: 2 },
+          ],
+        },
+      });
+      const { container } = await renderUi(
+        <MessagesWithTurns
+          messages={[message("user-1", "User", "x"), message("assistant-1", "Assistant", "y")]}
+          workspaceId={WORKSPACE_ID}
+          sessionId={SESSION_ID}
+          isRunning={false}
+          searchQuery=""
+          toolDisplayMode="grouped"
+        />,
+      );
+      const card = container.querySelector('[data-testid="document-card"]');
+      expect(card !== null || container.textContent?.includes("claudette")).toBe(true);
     });
   }
 });

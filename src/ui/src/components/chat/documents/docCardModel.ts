@@ -26,7 +26,6 @@ export type DocCardModel =
        *  whole never set it. */
       streamedBytes: number | null;
     }
-  | { kind: "interrupted"; tool: DocToolName; title: string | null; documentId: string | null }
   | {
       kind: "published";
       documentId: string | null;
@@ -59,15 +58,20 @@ export type DocCardModel =
       tool: DocToolName;
       documentId: string | null;
       title: string | null;
-      /** The tool's error message, or the raw text of an unreadable result. */
+      /** The tool's documented error message. */
       message: string;
     };
 
 type ActivityShape = Pick<ToolActivity, "toolName" | "inputJson" | "resultText">;
 
 /**
+ * The card for a document tool call, or `null` when the call should render as
+ * the ordinary tool row: not a card tool, a result that is not the documented
+ * `doc_*` result or error shape (Codex `{"status":"completed"}`, an empty ACP
+ * result), or no result once the turn has ended.
+ *
  * @param live the activity belongs to the running turn. A call with no result
- *   is being written while the turn runs, and was cut off once it ended.
+ *   is being written only while the turn runs.
  */
 export function docCardModel(activity: ActivityShape, live: boolean): DocCardModel | null {
   const call = normalizeDocToolCall(activity);
@@ -77,7 +81,7 @@ export function docCardModel(activity: ActivityShape, live: boolean): DocCardMod
   const inputTitle = stringField(input, "title") ?? partialStringField(activity.inputJson, "title");
 
   if (result.state === "pending") {
-    if (!live) return { kind: "interrupted", tool, title: inputTitle, documentId: inputId };
+    if (!live) return null;
     return {
       kind: "writing",
       tool,
@@ -87,9 +91,7 @@ export function docCardModel(activity: ActivityShape, live: boolean): DocCardMod
     };
   }
 
-  if (result.state === "unreadable") {
-    return { kind: "failed", tool, documentId: inputId, title: inputTitle, message: result.text };
-  }
+  if (result.state === "unreadable") return null;
 
   if (result.state === "error") {
     if (result.code === "version_conflict" && tool !== "doc_create") {
@@ -248,7 +250,11 @@ export function utf8Length(text: string): number {
  */
 export function partialStringField(json: string, key: string): string | null {
   if (!json) return null;
-  const match = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(json);
+  // Bounded: each candidate costs at most PARTIAL_FIELD_MAX characters, so a
+  // run of unterminated keys stays linear.
+  const match = new RegExp(
+    `"${key}"\\s{0,16}:\\s{0,16}"((?:[^"\\\\]|\\\\.){0,${PARTIAL_FIELD_MAX}})"`,
+  ).exec(json);
   if (!match) return null;
   try {
     const value: unknown = JSON.parse(`"${match[1]}"`);
@@ -258,8 +264,16 @@ export function partialStringField(json: string, key: string): string | null {
   }
 }
 
-const SCRIPT_SRC_RE = /<script\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+/** Longest title or id read from streaming input (titles are capped at 200). */
+const PARTIAL_FIELD_MAX = 400;
+
 const MAX_LIBRARIES = 4;
+/** Only the start of the HTML is scanned: scripts live in the head. */
+const LIBRARY_SCAN_BYTES = 256 * 1024;
+/** Longest `<script …>` tag read. */
+const MAX_TAG = 2000;
+/** Runs on one bounded tag only. */
+const SRC_ATTR_RE = /\bsrc\s{0,16}=\s{0,16}(?:"([^"]{0,2048})"|'([^']{0,2048})'|([^\s>"']{1,2048}))/i;
 
 /**
  * Display names of the scripts a document loads from the network, e.g.
@@ -267,11 +281,31 @@ const MAX_LIBRARIES = 4;
  * for display only: names come from the agent's HTML.
  */
 export function librariesFromHtml(html: string): string[] {
+  // One pass of indexOf over a bounded prefix. Each tag ends at the first
+  // `>` or `<` after it (or MAX_TAG), and the `>` / `<` positions are only
+  // searched forward, so the scan is linear even when nothing ever closes.
+  const text = html.slice(0, LIBRARY_SCAN_BYTES);
+  const lower = text.toLowerCase();
   const names: string[] = [];
-  for (const match of html.matchAll(SCRIPT_SRC_RE)) {
-    const name = libraryName(match[1] ?? match[2] ?? match[3] ?? "");
-    if (name && !names.includes(name)) names.push(name);
-    if (names.length >= MAX_LIBRARIES) break;
+  let nextGt = -1;
+  let nextLt = -1;
+  let at = lower.indexOf("<script");
+  while (at !== -1 && names.length < MAX_LIBRARIES) {
+    if (nextGt !== Infinity && nextGt <= at) {
+      const found = lower.indexOf(">", at);
+      nextGt = found === -1 ? Infinity : found;
+    }
+    if (nextLt !== Infinity && nextLt <= at) {
+      const found = lower.indexOf("<", at + 1);
+      nextLt = found === -1 ? Infinity : found;
+    }
+    const end = Math.min(nextGt, nextLt, at + MAX_TAG, text.length);
+    const match = SRC_ATTR_RE.exec(text.slice(at, end));
+    if (match) {
+      const name = libraryName(match[1] ?? match[2] ?? match[3] ?? "");
+      if (name && !names.includes(name)) names.push(name);
+    }
+    at = lower.indexOf("<script", at + 7);
   }
   return names;
 }
@@ -301,10 +335,16 @@ function libraryName(src: string): string | null {
     const file = parts[parts.length - 1];
     // `plotly-2.27.0.min.js` → `plotly`.
     name = file
-      ? file.replace(/(\.min)?\.m?js$/i, "").replace(/[-@.]v?\d+(\.\d+)*$/i, "") || file
+      ? stripFileVersion(file.slice(0, 200).replace(/(\.min)?\.m?js$/i, "")) || file.slice(0, 60)
       : url.hostname;
   }
   return name ? name.slice(0, 60) : null;
+}
+
+/** `plotly-2.27.0` → `plotly`. Anchored and on a bounded name. */
+function stripFileVersion(name: string): string {
+  const match = /^(.*?)[-@.]v?\d+(?:\.\d+){0,6}$/i.exec(name);
+  return match ? match[1] : name;
 }
 
 function stripVersion(name: string): string {

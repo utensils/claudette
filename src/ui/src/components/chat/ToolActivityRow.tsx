@@ -40,6 +40,7 @@ import type { DiffLayer } from "../../types/diff";
 import { parseAskUserQuestion } from "../../hooks/parseAgentQuestion";
 import { DocumentToolCard } from "./documents/DocumentToolCard";
 import { isDocCardActivity } from "./documents/docToolCall";
+import { docCardModel } from "./documents/docCardModel";
 import { documentRowSummary } from "./documents/docRowSummary";
 
 interface ToolActivityRowProps {
@@ -101,7 +102,9 @@ export const ToolActivityRow = memo(function ToolActivityRow(
       />
     );
   }
-  if (isDocCardActivity(props.activity)) {
+  // A document call whose result is not the documented shape (or that has
+  // none once the turn ended) falls through to the ordinary row.
+  if (isDocCardActivity(props.activity) && docCardModel(props.activity, !!props.live)) {
     return <DocumentToolCard {...props} />;
   }
   return <GenericToolActivityRow {...props} />;
