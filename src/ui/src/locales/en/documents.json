@@ -100,5 +100,31 @@
     "more_warnings_other": "and {{count}} more warnings",
     "more_hosts_one": "and {{count}} more host",
     "more_hosts_other": "and {{count}} more hosts"
+  },
+  "pane": {
+    "back": "Back to chat",
+    "version_chip": "v{{version}}",
+    "version_menu": "Version {{version}}. Choose a version",
+    "versions": "Versions",
+    "versions_loading": "Loading versions…",
+    "versions_error": "Couldn't load the versions",
+    "version_item": "v{{version}}",
+    "version_item_current": "v{{version}} (latest)",
+    "newer_available": "Newer version available (v{{version}})",
+    "history": "History",
+    "view_source": "View source",
+    "source_label": "HTML source of version {{version}}",
+    "source_error": "Couldn't load the source of this version.",
+    "open_in_browser": "Open in browser",
+    "open_in_browser_failed": "Couldn't open the document in your browser.",
+    "more": "More actions",
+    "export_html": "Export HTML…",
+    "export_failed": "Couldn't export the document.",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "archive": "Archive",
+    "unarchive": "Unarchive",
+    "update_failed": "Couldn't update the document.",
+    "load_error": "Couldn't load this document."
   }
 }

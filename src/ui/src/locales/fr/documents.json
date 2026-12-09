@@ -108,5 +108,31 @@
     "more_hosts_one": "et {{count}} autre hôte",
     "more_hosts_many": "et {{count}} d'autres hôtes",
     "more_hosts_other": "et {{count}} autres hôtes"
+  },
+  "pane": {
+    "back": "Retour à la conversation",
+    "version_chip": "v{{version}}",
+    "version_menu": "Version {{version}}. Choisir une version",
+    "versions": "Versions",
+    "versions_loading": "Chargement des versions…",
+    "versions_error": "Impossible de charger les versions",
+    "version_item": "v{{version}}",
+    "version_item_current": "v{{version}} (la plus récente)",
+    "newer_available": "Version plus récente disponible (v{{version}})",
+    "history": "Historique",
+    "view_source": "Voir la source",
+    "source_label": "Source HTML de la version {{version}}",
+    "source_error": "Impossible de charger la source de cette version.",
+    "open_in_browser": "Ouvrir dans le navigateur",
+    "open_in_browser_failed": "Impossible d'ouvrir le document dans votre navigateur.",
+    "more": "Plus d'actions",
+    "export_html": "Exporter le HTML…",
+    "export_failed": "Impossible d'exporter le document.",
+    "pin": "Épingler",
+    "unpin": "Désépingler",
+    "archive": "Archiver",
+    "unarchive": "Désarchiver",
+    "update_failed": "Impossible de mettre à jour le document.",
+    "load_error": "Impossible de charger ce document."
   }
 }

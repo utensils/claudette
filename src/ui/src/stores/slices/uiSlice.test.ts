@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { useAppStore } from "../useAppStore";
+import { selectVisibleDocumentPane } from "./uiSlice";
 
 describe("uiSlice.manualWorkspaceOrderByRepo", () => {
   beforeEach(() => {
@@ -160,5 +161,37 @@ describe("uiSlice documents library and pane", () => {
 
     useAppStore.getState().closeDocumentPane();
     expect(useAppStore.getState().documentPane).toBeNull();
+  });
+
+  it("shows the pane only in the workspace it was opened in, and again on return", () => {
+    useAppStore.setState({ selectedWorkspaceId: "ws-a", documentPaneWorkspaceId: null });
+    useAppStore.getState().openDocumentPane("d1", 2);
+    expect(useAppStore.getState().documentPaneWorkspaceId).toBe("ws-a");
+    expect(selectVisibleDocumentPane(useAppStore.getState())).toEqual({
+      documentId: "d1",
+      version: 2,
+      compareTo: null,
+    });
+
+    useAppStore.getState().selectWorkspace("ws-b");
+    expect(selectVisibleDocumentPane(useAppStore.getState())).toBeNull();
+
+    useAppStore.getState().selectWorkspace("ws-a");
+    expect(selectVisibleDocumentPane(useAppStore.getState())?.documentId).toBe("d1");
+
+    // Opening a document in another workspace moves the one pane there.
+    useAppStore.getState().selectWorkspace("ws-b");
+    useAppStore.getState().openDocumentPane("d2");
+    expect(selectVisibleDocumentPane(useAppStore.getState())?.documentId).toBe("d2");
+    useAppStore.getState().selectWorkspace("ws-a");
+    expect(selectVisibleDocumentPane(useAppStore.getState())).toBeNull();
+
+    useAppStore.getState().closeDocumentPane();
+    expect(useAppStore.getState().documentPaneWorkspaceId).toBeNull();
+  });
+
+  it("keeps the pane width as plain UI state", () => {
+    useAppStore.getState().setDocumentPaneWidth(640);
+    expect(useAppStore.getState().documentPaneWidth).toBe(640);
   });
 });

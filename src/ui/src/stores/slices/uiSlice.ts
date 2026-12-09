@@ -40,6 +40,20 @@ export interface DocumentPaneState {
   compareTo: number | null;
 }
 
+/** Starting width of the document pane beside the chat. */
+export const DEFAULT_DOCUMENT_PANE_WIDTH = 520;
+
+/** The document pane for the selected workspace, or `null`. A pane opened in
+ *  one workspace is never shown in another; switching back shows it again. */
+export function selectVisibleDocumentPane(s: {
+  documentPane: DocumentPaneState | null;
+  documentPaneWorkspaceId: string | null;
+  selectedWorkspaceId: string | null;
+}): DocumentPaneState | null {
+  if (s.documentPane === null || s.selectedWorkspaceId === null) return null;
+  return s.documentPaneWorkspaceId === s.selectedWorkspaceId ? s.documentPane : null;
+}
+
 export interface UiSlice {
   metaKeyHeld: boolean;
   setMetaKeyHeld: (held: boolean) => void;
@@ -146,6 +160,12 @@ export interface UiSlice {
     compareTo?: number | null,
   ) => void;
   closeDocumentPane: () => void;
+  /** The workspace that was selected when `documentPane` was opened. The
+   *  pane shows only in that workspace (see `selectVisibleDocumentPane`). */
+  documentPaneWorkspaceId: string | null;
+  /** Width of the pane beside the chat, in pixels. UI-only, never persisted. */
+  documentPaneWidth: number;
+  setDocumentPaneWidth: (width: number) => void;
   pushSettingsOverlay: () => void;
   popSettingsOverlay: () => void;
   claudeAuthFailure: ClaudeAuthFailureState | null;
@@ -417,8 +437,14 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   closeDocuments: () => set({ documentsOpen: false }),
   documentPane: null,
   openDocumentPane: (documentId, version = null, compareTo = null) =>
-    set({ documentPane: { documentId, version, compareTo } }),
-  closeDocumentPane: () => set({ documentPane: null }),
+    set((s) => ({
+      documentPane: { documentId, version, compareTo },
+      documentPaneWorkspaceId: s.selectedWorkspaceId,
+    })),
+  closeDocumentPane: () => set({ documentPane: null, documentPaneWorkspaceId: null }),
+  documentPaneWorkspaceId: null,
+  documentPaneWidth: DEFAULT_DOCUMENT_PANE_WIDTH,
+  setDocumentPaneWidth: (width) => set({ documentPaneWidth: width }),
   closeSettings: () =>
     set({
       settingsOpen: false,
