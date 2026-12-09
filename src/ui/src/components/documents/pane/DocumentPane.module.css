@@ -203,13 +203,17 @@
 
 .body {
   position: relative;
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
   overflow: auto;
 }
 
+/* Fill mode: the frame takes the body's height and scrolls inside itself. */
 .frame {
-  min-height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .status {
@@ -231,11 +235,16 @@
   overflow-wrap: anywhere;
 }
 
+/* A bar along the bottom of the document body ("Ask about this" renders into it). The
+   frame gives no selection position, so the bar is not anchored to text. */
 .selectionSlot {
-  position: sticky;
-  bottom: var(--space-3);
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: flex;
   justify-content: center;
+  padding: var(--space-3);
   pointer-events: none;
 }
 

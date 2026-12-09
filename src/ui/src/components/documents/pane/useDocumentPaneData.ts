@@ -4,7 +4,7 @@ import { DOCUMENT_CHANGED_EVENT, getDocument } from "../../../services/tauri/doc
 import { useAppStore } from "../../../stores/useAppStore";
 import type { DocumentPaneState } from "../../../stores/slices/uiSlice";
 import type { DocumentChangedPayload, DocumentRecord } from "../../../types/documents";
-import { planVersionChange } from "./paneVersion";
+import { planReload, planVersionChange, type PaneVersionState } from "./paneVersion";
 
 export interface DocumentPaneData {
   record: DocumentRecord | null;
@@ -17,11 +17,23 @@ export interface DocumentPaneData {
   reload: () => void;
 }
 
+/** Set the open pane's version without touching its workspace. */
+export function setDocumentPaneVersion(documentId: string, version: number | null): void {
+  useAppStore.setState((s) =>
+    s.documentPane !== null &&
+    s.documentPane.documentId === documentId &&
+    s.documentPane.version !== version
+      ? { documentPane: { ...s.documentPane, version } }
+      : {},
+  );
+}
+
 /**
  * The record for the open document, kept current by `document-changed`.
- * New versions follow `planVersionChange`: the pane moves only for a write
- * from the chat session selected in `workspaceId` while it shows the latest
- * version; otherwise it stays put and `latest` moves past `shown`.
+ * New versions follow `planVersionChange` and `planReload`: the pane moves
+ * only on its first load or for a write from the chat session selected in
+ * `workspaceId` while it shows the latest version; otherwise it stays put
+ * and `latest` moves past `shown`.
  */
 export function useDocumentPaneData(
   pane: DocumentPaneState,
@@ -33,14 +45,36 @@ export function useDocumentPaneData(
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
   const latestRef = useRef<number | null>(null);
+  const heldRef = useRef<number | null>(null);
   const sessionId = useAppStore((s) =>
     workspaceId ? (s.selectedSessionIdByWorkspaceId[workspaceId] ?? null) : null,
   );
   const sessionIdRef = useRef(sessionId);
   useEffect(() => {
-    latestRef.current = latest;
     sessionIdRef.current = sessionId;
   });
+
+  /** Apply a plan to the store, the refs and the state. */
+  const apply = useCallback(
+    (from: PaneVersionState, next: PaneVersionState) => {
+      if (next === from) return;
+      heldRef.current = next.held;
+      if (next.paneVersion !== from.paneVersion) {
+        setDocumentPaneVersion(documentId, next.paneVersion);
+      }
+      if (next.latest !== latestRef.current) {
+        latestRef.current = next.latest;
+        setLatest(next.latest);
+      }
+    },
+    [documentId],
+  );
+
+  const currentState = useCallback((): PaneVersionState | null => {
+    const current = useAppStore.getState().documentPane;
+    if (current === null || current.documentId !== documentId) return null;
+    return { paneVersion: current.version, latest: latestRef.current, held: heldRef.current };
+  }, [documentId]);
 
   const reload = useCallback(() => {
     const mine = ++seq.current;
@@ -49,19 +83,22 @@ export function useDocumentPaneData(
         if (mine !== seq.current) return;
         setRecord(doc);
         setError(null);
-        setLatest((prev) => (prev === null ? doc.current_version : Math.max(prev, doc.current_version)));
+        const state = currentState();
+        if (state !== null) apply(state, planReload(state, doc.current_version));
       },
       (err: unknown) => {
         if (mine !== seq.current) return;
         setError(String(err));
       },
     );
-  }, [documentId]);
+  }, [documentId, apply, currentState]);
 
   useEffect(() => {
     setRecord(null);
     setLatest(null);
     setError(null);
+    latestRef.current = null;
+    heldRef.current = null;
     reload();
   }, [reload]);
 
@@ -71,29 +108,16 @@ export function useDocumentPaneData(
       if (disposed) return;
       const payload = event.payload;
       if (payload.document_id !== documentId) return;
-      const store = useAppStore.getState();
-      const current = store.documentPane;
-      if (current === null || current.documentId !== documentId) return;
-      const next = planVersionChange(
-        { paneVersion: current.version, latest: latestRef.current },
-        payload,
-        documentId,
-        sessionIdRef.current,
-      );
-      if (next.paneVersion !== current.version) {
-        store.openDocumentPane(documentId, next.paneVersion, current.compareTo);
-      }
-      if (next.latest !== latestRef.current) {
-        latestRef.current = next.latest;
-        setLatest(next.latest);
-      }
+      const state = currentState();
+      if (state === null) return;
+      apply(state, planVersionChange(state, payload, documentId, sessionIdRef.current));
       reload();
     });
     return () => {
       disposed = true;
       void listener.then((unlisten) => unlisten());
     };
-  }, [documentId, reload]);
+  }, [documentId, reload, apply, currentState]);
 
   return { record, latest, shown: pane.version ?? latest, error, reload };
 }

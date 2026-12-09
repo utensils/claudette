@@ -31,6 +31,7 @@ import { DocumentPaneHeader } from "./DocumentPaneHeader";
 import { DocumentSourceView } from "./DocumentSourceView";
 import { computePaneLayout, DOCUMENT_PANE_MIN_WIDTH } from "./paneLayout";
 import { useDocumentPaneData } from "./useDocumentPaneData";
+import { focusChatPrompt } from "../../../utils/focusTargets";
 import styles from "./DocumentPane.module.css";
 
 /** What a selection overlay (issue #1097, "Ask about this") gets. */
@@ -47,7 +48,9 @@ export interface DocumentPaneProps {
   /** Every selection the frame reports, `""` included (cleared). The quote
    *  is written by the document: treat it as untrusted. */
   onSelection?: (selection: DocumentSelection) => void;
-  /** Rendered over the document body while a selection is active. */
+  /** A bar pinned to the bottom of the document body while a selection is
+   *  active. The frame reports no position for a selection, so this is not
+   *  anchored to the selected text. */
   renderSelectionActions?: (props: DocumentSelectionSlotProps) => ReactNode;
 }
 
@@ -140,8 +143,10 @@ function DocumentPaneView({
   // element that had focus before is where closing returns it.
   // Coming back to the workspace shows the pane again without taking focus.
   const paneRef = useRef(pane);
+  const shownRef = useRef(shown);
   useEffect(() => {
     paneRef.current = pane;
+    shownRef.current = shown;
   });
   useEffect(() => {
     const restored = hiddenPane !== null && hiddenPane === paneRef.current;
@@ -156,8 +161,17 @@ function DocumentPaneView({
   useEffect(
     () => () => {
       // Unmounted while the store still holds this pane: hidden, not closed.
+      // A following pane is pinned to what it showed, so events missed while
+      // hidden come back as the "newer version" control, not a silent jump.
       const current = useAppStore.getState().documentPane;
-      if (current !== null && current === paneRef.current) hiddenPane = current;
+      if (current === null || current !== paneRef.current) return;
+      if (current.version === null && shownRef.current !== null) {
+        const pinned = { ...current, version: shownRef.current };
+        useAppStore.setState({ documentPane: pinned });
+        hiddenPane = pinned;
+      } else {
+        hiddenPane = current;
+      }
     },
     [],
   );
@@ -185,8 +199,14 @@ function DocumentPaneView({
   const close = useCallback(() => {
     wrapperRef.current?.previousElementSibling?.removeAttribute("inert");
     closeDocumentPane();
+    // Back to the trigger; if it is gone (opened from the library, or shown
+    // again after a workspace switch), to the chat composer.
     const opener = openerRef.current;
-    if (opener?.isConnected) opener.focus();
+    if (opener?.isConnected && opener !== document.body) {
+      opener.focus();
+      if (document.activeElement === opener) return;
+    }
+    focusChatPrompt();
   }, [closeDocumentPane]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -255,11 +275,13 @@ function DocumentPaneView({
     body = <DocumentSourceView documentId={documentId} version={shown} />;
   } else {
     body = (
+      // Fill mode: the frame fills the pane body and the document scrolls
+      // inside it. Height messages are not used here: a document's reported
+      // height is never below the frame's own, so sizing from it only grows.
       <DocumentFrame
         documentId={documentId}
         version={shown}
         title={record?.title ?? t("pane_title")}
-        autoHeight
         className={styles.frame}
         onSelection={handleSelection}
       />
@@ -329,7 +351,7 @@ function DocumentPaneView({
         <div className={styles.body}>
           {body}
           {selection !== null && renderSelectionActions && (
-            <div className={styles.selectionSlot}>
+            <div className={styles.selectionSlot} data-testid="document-pane-selection-slot">
               {renderSelectionActions({ selection, dismiss: () => setSelection(null) })}
             </div>
           )}

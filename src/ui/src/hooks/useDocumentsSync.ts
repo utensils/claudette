@@ -3,11 +3,13 @@ import { listen } from "@tauri-apps/api/event";
 import { DOCUMENT_CHANGED_EVENT } from "../services/tauri/documents";
 import { useAppStore } from "../stores/useAppStore";
 import type { DocumentChangedPayload } from "../types/documents";
+import { watchDocumentPaneWorkspace } from "../components/documents/pane/paneWorkspaceGuard";
 
 /** Keeps the documents slice live: reads availability once, then refreshes
  *  the library list and counts on every `document-changed` event. Events
- *  that arrive close together share one refresh. One subscription, removed
- *  on unmount. Mounted once, by `AppLayout`. */
+ *  that arrive close together share one refresh. Also closes the document
+ *  pane when its workspace goes away. One subscription each, removed on
+ *  unmount. Mounted once, by `AppLayout`. */
 export function useDocumentsSync() {
   useEffect(() => {
     let disposed = false;
@@ -15,8 +17,10 @@ export function useDocumentsSync() {
     const listener = listen<DocumentChangedPayload>(DOCUMENT_CHANGED_EVENT, () => {
       if (!disposed) useAppStore.getState().scheduleDocumentsRefresh();
     });
+    const stopPaneGuard = watchDocumentPaneWorkspace();
     return () => {
       disposed = true;
+      stopPaneGuard();
       void listener.then((unlisten) => unlisten());
     };
   }, []);

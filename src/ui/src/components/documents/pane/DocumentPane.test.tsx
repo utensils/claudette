@@ -47,6 +47,22 @@ const happyDom = (window as unknown as { happyDOM?: { settings: { disableIframeP
   .happyDOM;
 if (happyDom) happyDom.settings.disableIframePageLoading = true;
 
+// With loading disabled happy-dom gives frames no window; give each frame
+// element a stand-in so a test can post as the frame (identity is all the
+// frame checks).
+const frameWindows = new WeakMap<HTMLIFrameElement, object>();
+Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
+  configurable: true,
+  get(this: HTMLIFrameElement) {
+    let w = frameWindows.get(this);
+    if (!w) {
+      w = { frame: true };
+      frameWindows.set(this, w);
+    }
+    return w;
+  },
+});
+
 const ID = "0b8f5c1e-3a2d-4c6b-9e7f-1a2b3c4d5e6f";
 
 function record(current: number, extra: Partial<DocumentRecord> = {}): DocumentRecord {
@@ -124,6 +140,7 @@ async function renderPane() {
         <button type="button" data-testid="trigger">
           Open
         </button>
+        <textarea data-chat-input data-testid="composer" />
       </div>
       <Slot />
     </div>,
@@ -348,7 +365,110 @@ describe("DocumentPane source view", () => {
   });
 });
 
+describe("DocumentPane reloads", () => {
+  it("does not advance a following pane when Pin's reload reports a newer version", async () => {
+    const container = await renderPane();
+    await openFromTrigger(container);
+    expect(frameSrc()).toMatch(new RegExp(`${ID}/v2$`));
+
+    current = 3; // another session wrote v3; its event has not arrived
+    await actUi(() => buttonByLabel("More actions").click());
+    const pin = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (i) => i.textContent === "Pin",
+    )!;
+    await actUi(() => pin.click());
+    await flush();
+
+    expect(frameSrc()).toMatch(new RegExp(`${ID}/v2$`));
+    expect(document.querySelector('[data-testid="document-pane-newer"]')?.textContent).toBe(
+      "Newer version available (v3)",
+    );
+  });
+
+  it("does not advance on a meta event whose reload reports a newer version", async () => {
+    const container = await renderPane();
+    await openFromTrigger(container);
+
+    await emit({ kind: "meta", version: 3, chat_session_id: null });
+
+    expect(frameSrc()).toMatch(new RegExp(`${ID}/v2$`));
+    expect(document.querySelector('[data-testid="document-pane-newer"]')).not.toBeNull();
+  });
+
+  it("ends on v4 after a this-session burst v3, v4 even when a reload runs ahead", async () => {
+    const container = await renderPane();
+    await openFromTrigger(container);
+    // Every reload from here on already sees v4.
+    docs.getDocument.mockImplementation(() => Promise.resolve(record(4)));
+
+    await emit({ version: 3 });
+    await emit({ version: 4 });
+
+    expect(useAppStore.getState().documentPane?.version).toBeNull();
+    expect(frameSrc()).toMatch(new RegExp(`${ID}/v4$`));
+    expect(document.querySelector('[data-testid="document-pane-newer"]')).toBeNull();
+  });
+});
+
+describe("DocumentPane frame sizing", () => {
+  it("fills the pane body and ignores the document's height messages", async () => {
+    const container = await renderPane();
+    await openFromTrigger(container);
+    const frame = document.querySelector("iframe")!;
+    expect(frame.className).not.toMatch(/auto/);
+
+    await actUi(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { claudetteDoc: 1, kind: "height", documentId: ID, version: 2, height: 5000 },
+          source: frame.contentWindow as MessageEventSource,
+          origin: "null",
+        }),
+      );
+    });
+    expect(frame.style.height).toBe("");
+  });
+});
+
+describe("DocumentPane focus fallback", () => {
+  it("focuses the chat composer when the trigger is gone", async () => {
+    const container = await renderPane();
+    const trigger = await openFromTrigger(container);
+    trigger.remove();
+
+    await actUi(() => buttonByLabel("Close document").click());
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="composer"]'));
+  });
+
+  it("focuses the chat composer when the pane had no trigger", async () => {
+    const container = await renderPane();
+    (document.activeElement as HTMLElement | null)?.blur();
+    await actUi(() => useAppStore.getState().openDocumentPane(ID));
+    await flush();
+
+    await actUi(() => buttonByLabel("Close document").click());
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="composer"]'));
+  });
+});
+
 describe("DocumentPane workspaces", () => {
+  it("offers a version written while hidden instead of jumping to it", async () => {
+    const container = await renderPane();
+    await openFromTrigger(container);
+    expect(frameSrc()).toMatch(new RegExp(`${ID}/v2$`));
+
+    await actUi(() => useAppStore.setState({ selectedWorkspaceId: "ws-b" }));
+    expect(pane()).toBeNull();
+    current = 3; // written while the pane was hidden; no event reached it
+
+    await actUi(() => useAppStore.setState({ selectedWorkspaceId: "ws-a" }));
+    await flush();
+    expect(frameSrc()).toMatch(new RegExp(`${ID}/v2$`));
+    expect(document.querySelector('[data-testid="document-pane-newer"]')?.textContent).toBe(
+      "Newer version available (v3)",
+    );
+  });
+
   it("never shows a pane opened in another workspace", async () => {
     const container = await renderPane();
     await openFromTrigger(container);
