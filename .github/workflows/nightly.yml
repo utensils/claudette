@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths-ignore:
       - "site/**"
+      - "relay/**"
       - "**/*.md"
       - ".github/workflows/deploy-site.yml"
       - ".github/workflows/conventional-commits.yml"

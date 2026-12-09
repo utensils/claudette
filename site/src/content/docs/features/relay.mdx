@@ -1,0 +1,14 @@
+---
+title: Relay
+description: An optional, self-hosted relay service for reaching your machines and your team's machines from anywhere. Experimental.
+---
+
+:::caution[Experimental]
+The relay is under construction. Nothing in the app uses it yet, and there is no hosted relay. A self-hosting guide will follow once there is something to connect to.
+:::
+
+The relay is an optional service you run yourself. With a relay configured, you will be able to sign in, see which of your machines are online, open them from anywhere, and share them with teammates whose access each machine controls. Session traffic is end-to-end encrypted between your devices; the relay forwards bytes it cannot read.
+
+Without a relay, Claudette works exactly as it does today: [remote workspaces](/claudette/features/remote-workspaces/) over direct WSS, nearby discovery and QR pairing are unchanged.
+
+The service lives in [`relay/`](https://github.com/utensils/claudette/tree/main/relay) in the Claudette repository. Its README covers building the Docker image and the environment it reads.

@@ -1,0 +1,9 @@
+# Toolchain for the relay (relay/, Phoenix). Kept out of the root mise.toml so
+# the app's `make` targets never install Erlang or Elixir. mise merges this
+# with the root file when run from relay/ (the relay-* make targets cd here).
+# Keep these in step with the Relay job in .github/workflows/ci.yml and the
+# ARGs in relay/Dockerfile.
+
+[tools]
+erlang = "29.1.2"
+elixir = "1.20.4-otp-29"

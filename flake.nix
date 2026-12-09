@@ -396,6 +396,15 @@
               # when bootstrapping a new key or auditing a published sig.
               pkgs.minisign
               pkgs.rsign2
+              # The relay service (relay/, Phoenix). relay/mise.toml and CI pin
+              # OTP 29.1.2 / Elixir 1.20.4; the locked nixpkgs has OTP 29 only
+              # as a release candidate, so the devshell uses the newest stable
+              # pair it has. Move to erlang_29 / elixir_1_20 on a lock bump.
+              # postgresql provides the client tools and a local server for
+              # `make relay-check`.
+              pkgs.beam.packages.erlang_28.erlang
+              pkgs.beam.packages.erlang_28.elixir_1_19
+              pkgs.postgresql
             ]
             ++ darwinBuildInputs
             ++ linuxBuildInputs

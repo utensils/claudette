@@ -11,6 +11,7 @@ Cross-platform desktop orchestrator for parallel Claude Code agents: Rust (Tauri
 - `src/migrations/AGENTS.md` — schema migrations
 - `src/plugin_runtime/AGENTS.md` — Lua plugin system
 - `scripts/AGENTS.md` — dev launcher and platform tooling
+- `relay/AGENTS.md` — the optional relay service (Phoenix, Postgres), its protocol and release line
 
 Each has a sibling `CLAUDE.md` containing only `@AGENTS.md`, so Claude Code loads the same text. Edit the `AGENTS.md` files, never the `CLAUDE.md` stubs. Keep this root file under 32 KiB (Codex's default `project_doc_max_bytes`); move area-specific detail into a nested file instead.
 
@@ -34,7 +35,10 @@ make test-rust T=<filter>   # e.g. T=migrations, or T='diff::tests::test_validat
 make test-ui T=<path>       # one vitest file or pattern
 make check-tauri            # clippy + tests for claudette-tauri, which CI never runs
 make build                  # release build
+make relay-check            # relay/ (Phoenix): format check, warnings-as-errors compile, tests; needs local Postgres
 ```
+
+`make check` covers the app only. The relay in `relay/` has its own targets (`relay-setup`, `relay-check`, `relay-dev`) and its own CI job.
 
 One integration test file: `cargo test -p claudette --test grants_enforcement`. CI sets `RUSTFLAGS=-Dwarnings`; the make targets pass `-D warnings` to clippy instead, so local builds keep their cache.
 
@@ -46,6 +50,7 @@ Run what applies to what you touched:
 - **`src-tauri/`:** also `make check-tauri`. CI neither lints that crate nor runs its tests.
 - **TypeScript or CSS:** `make typecheck lint-ui test-ui`. Run `make typecheck` after any TS change, tests included.
 - **Everything CI checks on a PR, minus the platform jobs:** `make check`.
+- **`relay/`:** `make relay-check` (not part of `make check`).
 - **User-visible change:** a docs update in the same PR (see Documentation discipline).
 - **Lockfiles:** CI runs `bun install --frozen-lockfile`; don't change `bun.lock` unless you meant to.
 
@@ -61,7 +66,7 @@ Run what applies to what you touched:
 
 ## Architecture
 
-Five crates in one Cargo workspace:
+Five crates in one Cargo workspace, plus the optional relay service in `relay/` (Elixir/Phoenix, its own toolchain, CI job and release line; see `relay/AGENTS.md`):
 
 | Crate | Path | Role |
 |---|---|---|
@@ -162,6 +167,8 @@ If a change is intentionally undocumented (a debug-only flag, an internal env va
 Only `Format` and `Test` are required, and the check is not strict (a PR need not be up to date with `main`). Treat every red check as blocking anyway.
 
 A PR that changes only `site/**` skips every job above except `Migration guard`; the docs site is built by `deploy-site.yml` instead. The `Detect changes` job decides this, and the app jobs are gated with job-level `if:` (not workflow `paths`) so skipped required checks still report as passing. If you add a CI job that exercises the app, give it the same `needs: changes` and `if:` as the others. Pushes to `main` always run everything.
+
+The relay has its own jobs, `Relay` and `Relay skew`, gated the same way on the `relay` output of `Detect changes`. A PR that changes only `relay/**` skips the app jobs; an app-only PR skips `Relay`. Changes to `ci.yml`, `mise.toml` or the `Makefile` run both.
 
 **Not covered by CI** — run these yourself, or say in the PR why you couldn't:
 
