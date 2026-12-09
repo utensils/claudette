@@ -34,6 +34,8 @@ pub const REMOTE_EVENTS: &[(&str, Role)] = &[
     ("workspace_env_progress", Role::Viewer),
     ("workflow-activity-status", Role::Viewer),
     (crate::transport::EVENTS_DROPPED_EVENT, Role::Viewer),
+    // `{"workspace_id"}` only: "refetch `get_inbox`".
+    (crate::ops::inbox::INBOX_CHANGED_EVENT, Role::Viewer),
     // Operator: terminal output, from any terminal on the machine
     // (including the local user's own).
     ("pty-output", Role::Operator),

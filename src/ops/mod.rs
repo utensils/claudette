@@ -13,6 +13,7 @@
 //! invokes the GUI's own hook implementation over IPC.
 
 pub mod changes;
+pub mod inbox;
 pub mod workspace;
 pub mod workspace_sleep;
 

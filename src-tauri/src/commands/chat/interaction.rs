@@ -149,7 +149,7 @@ pub async fn submit_agent_answer(
 /// handler's oneshot. Mirrors the validate-before-remove discipline of the CLI
 /// path, but there is no `persistent_session` to reply to — the agent is
 /// suspended inside its MCP tool call.
-async fn submit_mcp_answer(
+pub(crate) async fn submit_mcp_answer(
     state: &AppState,
     session_id: &str,
     tool_use_id: &str,

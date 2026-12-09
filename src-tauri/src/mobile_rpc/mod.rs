@@ -23,7 +23,7 @@ use tauri::AppHandle;
 
 mod changes;
 mod factories;
-mod inbox;
+pub(crate) mod inbox;
 mod usage;
 
 /// Whether `method` is served here rather than by the host's own arms or

@@ -309,6 +309,10 @@ pub const EVENT_SCOPES: &[(&str, EventScope)] = &[
         crate::transport::EVENTS_DROPPED_EVENT,
         EventScope::NoHostData,
     ),
+    (
+        crate::ops::inbox::INBOX_CHANGED_EVENT,
+        EventScope::Ids(&[("workspace_id", WS)]),
+    ),
     ("pty-output", EventScope::OwnTerminal),
     ("pty-exit", EventScope::OwnTerminal),
 ];
@@ -839,6 +843,9 @@ pub fn filter_result(scope: &Scope, db: &Database, method: &str, result: Value) 
             Value::Object(out)
         }
         "get_workspace_churn" => keep_items(Some(&result), by_ws),
+        crate::model::capabilities::inbox::GET_INBOX => {
+            crate::ops::inbox::filter_for_scope(result, |ws| v.workspaces.contains(ws))
+        }
         // A listing this function does not know how to filter: nothing.
         _ => Value::Null,
     }

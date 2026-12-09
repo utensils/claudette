@@ -55,6 +55,7 @@ const FORWARDED_EVENTS: &[&str] = &[
     "workflow-activity-status",
     "pty-output",
     "pty-exit",
+    claudette::ops::inbox::INBOX_CHANGED_EVENT,
 ];
 
 /// Capacity of the outbound event bus. Matches the standalone server.
@@ -88,6 +89,7 @@ impl TauriRpcHost {
         if let Ok(mut listeners) = host.listeners.lock() {
             *listeners = ids;
         }
+        crate::mobile_rpc::inbox::start(&app);
         host
     }
 
