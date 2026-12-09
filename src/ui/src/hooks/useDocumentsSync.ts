@@ -14,17 +14,18 @@ export function useDocumentsSync() {
   useEffect(() => {
     let disposed = false;
     void useAppStore.getState().loadDocumentsAvailability();
+    // `listen` can reject (no event bridge); the library just stops live-updating.
     const listener = listen<DocumentChangedPayload>(DOCUMENT_CHANGED_EVENT, () => {
       if (disposed) return;
       const store = useAppStore.getState();
       store.scheduleDocumentsRefresh();
       void store.refreshDocumentsFacets();
-    });
+    }).catch(() => null);
     const stopPaneGuard = watchDocumentPaneWorkspace();
     return () => {
       disposed = true;
       stopPaneGuard();
-      void listener.then((unlisten) => unlisten());
+      listener.then((unlisten) => unlisten?.()).catch(() => {});
     };
   }, []);
 }
