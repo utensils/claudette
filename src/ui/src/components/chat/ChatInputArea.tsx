@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import { useEnvElapsedSeconds } from "../../hooks/useEnvElapsedSeconds";
+import { usePendingStop } from "../../hooks/usePendingStop";
 import {
   listSlashCommands,
   listWorkspaceFiles,
@@ -588,6 +589,8 @@ export function ChatInputArea({
     return { content, files, attachmentPayload };
   };
 
+  const pendingStop = usePendingStop(sessionId, onStop, isRunning);
+
   const handleSend = () => {
     if (workspaceEnvironmentPreparing) return;
     if (composerMode === "shell") {
@@ -953,7 +956,9 @@ export function ChatInputArea({
               !!chatInput.trim() || pendingAttachments.length > 0 || docRefs.count > 0
             }
             onSend={handleSend}
-            onStop={onStop}
+            onStop={pendingStop.run}
+            stopPending={pendingStop.pending}
+            stopBlocked={pendingStop.blocked}
             sendButtonLabel={sendButtonLabel}
             sendButtonTooltip={sendButtonTooltip}
           />

@@ -83,7 +83,7 @@ claudette version                      # GUI app + protocol version
 
 Output formats vary by subcommand:
 
-- **Table by default, JSON with `--json`**: `workspace list`, `repo list`, `pr list`, `plugin list` — these have a human-readable table renderer; pass `--json` to get the raw JSON for scripting.
+- **Table by default, JSON with `--json`**: `workspace list`, `repo list`, `pr list`, `plugin list`, and `factory list`, `factory show`, `factory run list`, `factory events`, `factory owner-action list` — these have a human-readable table renderer; pass `--json` to get the raw JSON for scripting.
 - **Text by default, JSON with `--json`**: `doc publish` and `doc search` print plain lines; pass `--json` for the result object.
 - **Always JSON**: every other IPC-backed command except `agent` (`capabilities`, `chat *`, `workspace create`, `workspace archive`, `pr show`, `plugin invoke`, `rpc`, etc.) returns JSON straight from the GUI, regardless of `--json`.
 - **Plain text**: `version` prints two human-readable lines (CLI version + GUI version when reachable). `completion <shell>` writes the generated shell-completion script to stdout.
@@ -147,7 +147,10 @@ claudette chat send <session-id> @./prompt.md \
   --thinking \
   --effort high \
   --chrome \
-  --permission acceptEdits
+  --permission standard
+
+# Pick the agent backend (and its model) for this turn
+claudette chat send <session-id> "Port this to Rust" --backend codex --model gpt-6-sol
 ```
 
 Boolean flags are tri-state — pass `--plan` to force on, `--no-plan` to force off, or omit both to inherit the GUI default. This lets a script override a workspace-level toggle in either direction without rewriting settings.
@@ -155,13 +158,14 @@ Boolean flags are tri-state — pass `--plan` to force on, `--no-plan` to force 
 | Flag | Values | Effect |
 |---|---|---|
 | `--model` | `opus`, `sonnet`, `haiku`, `claude-fable-5-2`, `claude-fable-5-1`, `claude-opus-5`, `claude-opus-4-8`, ... | Override model for this turn |
+| `--backend` | A backend id: `anthropic`, `codex`, `ollama`, `openai-api`, ... (Settings > Models) | Agent backend for this turn. Without `--model`, the backend's default model is used. Omit to use the app's default backend |
 | `--plan` / `--no-plan` | — | Plan mode (read-only until approved) |
 | `--thinking` / `--no-thinking` | — | Extended thinking |
 | `--fast` / `--no-fast` | — | Fast mode (built-in support: Opus 5.5, Opus 5, Opus 4.8) |
 | `--effort` | `low`, `medium`, `high`, `xhigh`, `max` | Reasoning effort (`xhigh` requires Opus 4.7+, Fable 5+, or Sonnet 5) |
 | `--chrome` / `--no-chrome` | — | Chrome browser tool |
 | `--disable-1m-context` | — | Suppress Max-plan auto-upgrade to a 1M context window |
-| `--permission` | `default`, `acceptEdits`, `bypassPermissions` | Permission level |
+| `--permission` | `readonly`, `standard`, `full`, `review` | Permission level. `review` is the read-only profile factory reviewers use; an unknown value falls back to `readonly` |
 
 ## Resolving pending controls
 
@@ -244,7 +248,7 @@ workspaces:
   - name: validator
     prompt: "Add input validation tests"
     plan: true
-    permission: acceptEdits
+    permission: standard
 ```
 
 `prompt_file` paths are resolved relative to the manifest's directory. `validate` catches duplicate names, missing prompts, prompt-file paths that don't exist, and invalid workspace names.
@@ -279,6 +283,100 @@ claudette doc search flake --tag ci                                        # id,
 ```
 
 `publish` takes a UTF-8 file of up to 5,000,000 bytes and prints the id, version, `claudette-doc://` address and any warnings. `--title`, `--description` and `--tag` apply to new documents only. `search` covers every repository and workspace. Both fail with a message while documents are switched off or unavailable on the platform, except `search`, which keeps working when publishing is off. A paired remote device cannot call `doc` methods. See [Documents](/claudette/features/documents/#from-the-command-line) for the flags and exit behaviour.
+
+## Factories
+
+`factory` drives [Factories](/claudette/features/factories/): a lead agent working a backlog through worker and reviewer agents. Wherever a command takes `<factory>`, pass its id or its name; a name shared by two factories is refused with both ids. `--repo` likewise takes a repository id or name.
+
+```sh
+# Factories
+claudette factory list                                     # Table; --json for the raw list
+claudette factory show <factory>                           # Board, active runs, owner actions, decisions, spend
+claudette factory get <factory>                            # The stored factory row (settings, recipe) as JSON
+claudette factory create --repo <repo> --name "Login" --goal @goal.md \
+  [--recipe-file recipe.json] [--max-workers 3] [--budget 25] \
+  [--task "Add the form" --task "Add the API"] \
+  [--delivery per-task-pr|integration-branch] [--integration-branch BRANCH] \
+  [--permission open_prs --permission push_branches] [--draft]
+claudette factory link <factory> [--pr N] [--pr-url URL]
+claudette factory pause <factory>
+claudette factory resume <factory>                         # Also wakes the lead; starts a draft
+claudette factory complete <factory>
+claudette factory archive <factory> [--archive-workers]    # Worker branches are kept
+claudette factory settings <factory> [--name N] [--goal G] [--max-workers N] \
+  [--budget USD | --clear-budget] [--recipe-file recipe.json]
+claudette factory roles <factory>                          # Recipe roles a run can use
+claudette factory usage <factory>                          # Spend and tokens by role and task
+claudette factory insights <factory>                       # Dashboard data as JSON: spend per run and hour, timeline
+claudette factory overview [--since RFC3339] [--text]       # Active and paused factories as JSON (default: since local midnight); --text prints one sentence each
+claudette factory review-loop <factory> <task> [--run-round|--accept|--take-over|--loop-file F|--clear-loop]   # A task's review rounds; the flags are the owner's
+claudette factory events <factory> [--after <id>] [--limit N]
+
+# Tasks and the backlog
+claudette factory task add <factory> "<title>" [--spec @spec.md] [--acceptance A]... \
+  [--out-of-scope TEXT] [--risk routine|risky] [--depends-on <task>]... [--hot-file PATH]...
+claudette factory task update <task> [--title T] [same flags as add] \
+  [--clear-acceptance] [--clear-depends-on] [--clear-hot-files]
+claudette factory task move <factory> <task> <stage> [--reason R]
+claudette factory task request-changes <factory> <task> --note "<what should change>"
+claudette factory task restart <factory> <task> --reason "<why>"
+claudette factory task block <factory> <task> "<reason>"
+claudette factory task unblock <factory> <task>
+claudette factory task link <factory> <task> [--issue N] [--issue-url U] [--pr N] [--pr-url U]
+claudette factory backlog reorder <factory> <task> <task>...
+
+# Runs and reviews
+claudette factory run spawn <factory> <task> <role> [--reason R] [--risk R]... [--decided D]...
+claudette factory run resume <run> [--note N] [--findings-file findings.json]
+claudette factory run stop <run> [--reason R]
+claudette factory run nudge <run>                          # Check in on a silent run
+claudette factory run report <factory> <run>
+claudette factory run list <factory> [--task <task>]
+claudette factory review spawn <factory> <task> [--role <role>] [--risk R]... [--decided D]...
+
+# Journal
+claudette factory decision add <factory> "<decision>" [--reason R] [--task <task>]
+claudette factory owner-action add <factory> "<what the owner should do>"
+claudette factory owner-action done <factory> <action-id> [--note N]
+claudette factory owner-action list <factory>
+claudette factory lesson add <factory> "<lesson>"
+```
+
+| Command | Notes |
+|---|---|
+| `show` | `--json` prints the raw status snapshot the lead reads. The table has a `Health:` line (for example `Health: waiting on you: 2 things, the oldest for 14m`). It marks a task `[stalled]` only for the no-run and silent-run causes. Any stall, including waiting on you or on a lease, has a line under its task (the cause, how long, and the suggested action, for example `no run for 12m (last run <run-id> failed); suggested: resume (or reassign, restart)`). It marks a silent run in the active-runs list with `[silent 14m]`, and adds a `Lead:` line when the lead's run is silent. The snapshot also carries each stall, the `silence_threshold_seconds` it used, and `never_started` for a draft. See [Stalled work](/claudette/features/factory-oversight/#stalled-work). |
+| `create` | `--goal` and `task add --spec` accept literal text, `@file` or `-` (stdin), like `chat send`. Without `--recipe-file`, the repository's `.claudette.json` recipe or the app's is used. |
+| `create` | `--draft` creates the factory paused, with no brief sent and nothing running, until `claudette factory resume` starts it (see [Drafts](/claudette/features/factories/#drafts)). `--delivery` chooses `per-task-pr` (default, one PR per task) or `integration-branch` (tasks land on one shared branch for a single PR), and `--integration-branch` sets a custom integration branch name (requires or implies `--delivery integration-branch`). Against an older app that does not support drafts or delivery modes, the CLI refuses with `app_too_old` before sending anything. `--permission` grants a standing permission: `push_branches`, `open_prs`, `mark_ready` or `merge_after_approval`. Repeat it for more; all are off unless granted. `--task` takes titles only. |
+| `link` | Links a factory to its single pull request (`--pr` and/or `--pr-url`) in integration-branch delivery mode. When `--pr` is omitted and `--pr-url` ends in `/pull/N` or `/merge_requests/N`, the PR number is extracted automatically. |
+| `resume` | Resumes a paused factory and wakes its lead. On a draft that was never started, the first `resume` is the start: it sends the lead its brief. |
+| `create`, `settings` | `--budget` must be a finite amount, zero or more; `nan`, `inf` and negative values are refused. |
+| `settings` | Only the flags you pass change. `--clear-budget` removes the spend limit. |
+| `task update` | Each flag replaces that field; a repeatable flag (`--acceptance`, `--depends-on`, `--hot-file`) replaces the whole list, and `--clear-acceptance`, `--clear-depends-on`, `--clear-hot-files` empty it. |
+| `task add` | Run in your own terminal on an active factory, it wakes the lead to look at the new task (one lead turn; tasks added close together share it). Run inside an agent session, it does not. |
+| `decision add` | `--task` ties the decision to a task of that factory, so it shows in the task's side panel; a task of another factory is `not_found`. |
+| `task restart` | Starts a task over: clears its workspace link and returns it to `backlog`, so the next implement run gets a fresh workspace from the base branch. The old workspace and its branch are kept (one still active is archived). An old workspace that is active is archived, which stops any agent or chat running in it. Refused while a run on the task is unfinished (`task_has_active_run`), unless the factory is active (`factory_not_active`), and with `task_restart_refused` while its review round is open, for a `done` task, and for a backlog task with no workspace. Run inside an agent session it is also refused (`task_restart_refused`) for a task you approved. See [Starting a task over](/claudette/features/factories/#starting-a-task-over). |
+| `settings` | At the budget the lead is no longer woken; raising `--budget` above the spend, or `--clear-budget`, delivers what was held. See [When the budget is reached](/claudette/features/factories/#when-the-budget-is-reached). |
+| `task move` | Stages: `backlog`, `in_flight`, `in_review`, `awaiting_approval`, `done`. |
+| `task request-changes` | Only for a task in `awaiting_approval`: closes its open approval request, records the note (at most 2,000 characters; `@file` or `-` for stdin) and wakes the lead. Otherwise `not_awaiting_approval`. |
+| `backlog reorder` | Name every backlog task, first to last. |
+| `run spawn` | `<role>` is a recipe role id from `factory roles`, such as `implement-routine`. |
+| `run resume` | Starts a fix round on a settled worker run. `--findings-file` is a JSON array of blocking findings, each `{"path", "line", "scenario", "fix"}` (`line` may be `null`). |
+| `run nudge` | Steers a short check-in into a silent run's running turn, at most once per silence. Refused with `run_not_steerable` unless the run has a turn in progress in a persistent Claude Code or Codex session, and with `run_not_silent` when the run is not silent (recent output, waiting on its own background task, or an inactive factory). A second nudge in the same silence returns `sent: false`. Not owner-only. See [Stalled work](/claudette/features/factory-oversight/#stalled-work). |
+| `overview` | `--since` counts spend since an RFC 3339 time. `--text` prints, for each active or paused factory, its health and how many things need you, then the total waiting on you across every factory. `--json` wins over `--text`. See [Health](/claudette/features/factory-oversight/#health). |
+| `review-loop` | With no flag, prints the task's review rounds as JSON. `--run-round`, `--accept` and `--take-over` answer a loop that stopped to ask; `--loop-file` gives the task its own loop from a JSON file of `review.loop` fields, and `--clear-loop` removes it. The flags are exclusive and owner-only. Refused by an older app. See [Factory review loops](/claudette/features/factory-review-loops/#when-the-loop-asks-you). |
+| `run stop` | Settles the run as stopped, then stops its agent. The lead's run ends only with its factory. |
+| `events` | Oldest first. Without `--after`, the newest `--limit` events (default 200, at most 500). |
+| `owner-action list` | Open actions, newest first, from the status snapshot (at most 100). |
+
+Every other `factory` command prints the JSON the app returns. When the app refuses, the CLI prints the reason and exits with status 1; with `--json` it also prints a `{"code", "message"}` object on stdout, so scripts can branch on `code` (for example `not_found`, `factory_has_active_runs`, `illegal_stage_move`). The CLI's own errors carry a code too: an unknown `<factory>` or `--repo` gives `not_found`, a shared name or bad input (nothing to change, an unreadable or non-JSON file) gives `invalid`, and `app_not_running` means the desktop app is not open. An app too old for factories answers with a message saying so.
+
+### Owner-only commands
+
+Some factory commands are the owner's: `owner-action done`, `task request-changes`, `task move … done`, `complete`, `archive`, and `settings` changes to `--budget`, `--clear-budget`, `--max-workers`, `--recipe-file` or a standing permission; `review-loop` answers (`--run-round`, `--accept`, `--take-over`); and `review-loop` changes (`--loop-file`, `--clear-loop`). When the CLI runs inside an agent session (`CLAUDETTE_SESSION_ID` is set, as it is for every agent Claudette runs), these exit with status 1 and `{"code": "owner_only", "message": "this action is the owner's; ask them in the factory's owner actions"}` before contacting the app. Everything else, such as `show`, `task add`/`update`, `run spawn`, `run nudge`, `review spawn`, `decision add` and `owner-action add`, stays available to agents.
+
+Agents propose and people start, so creating a factory (`create`) and the first start of a draft (`resume`) are the owner's as well. The CLI does not stop them: the app does, and answers `agent_cannot_start_factory`, whose message points the agent at the `propose_factory` tool. Resuming a factory that is already started is unchanged.
+
+From an agent session, the CLI also sends `caller_session_id` with every `factory_*` call, including `claudette rpc factory_*`, and the app refuses the same owner-only calls when it is present. This is a guardrail that stops a lead approving its own work by shelling out, not a security boundary: a process can unset the variable or leave the parameter out. Workspace terminals do not set `CLAUDETTE_SESSION_ID`, so the owner's commands work there.
 
 ## Tracking agent runs from scripts
 

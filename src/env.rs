@@ -861,6 +861,10 @@ pub struct WorkspaceEnv {
     pub root_path: String,
     pub default_branch: String,
     pub branch_name: String,
+    /// Per-session `CLAUDETTE_*` variables (`CLAUDETTE_SESSION_ID`, and the
+    /// `CLAUDETTE_FACTORY_*` set for factory runs), appended after the
+    /// workspace ones. Empty for terminals, scripts and notifications.
+    pub session_vars: Vec<(&'static str, String)>,
 }
 
 impl WorkspaceEnv {
@@ -877,20 +881,24 @@ impl WorkspaceEnv {
             root_path: repo_path.to_string(),
             default_branch,
             branch_name: ws.branch_name.clone(),
+            session_vars: Vec::new(),
         }
     }
 
-    /// Return the 6 env var key-value pairs.  Useful for command builders
+    /// Return the six workspace env var key-value pairs, then any
+    /// [`session_vars`](Self::session_vars).  Useful for command builders
     /// that don't implement `std::process::Command`'s API (e.g. portable-pty).
-    pub fn vars(&self) -> [(&str, &str); 6] {
-        [
-            ("CLAUDETTE_WORKSPACE_NAME", &self.workspace_name),
+    pub fn vars(&self) -> Vec<(&str, &str)> {
+        let mut vars = vec![
+            ("CLAUDETTE_WORKSPACE_NAME", self.workspace_name.as_str()),
             ("CLAUDETTE_WORKSPACE_ID", &self.workspace_id),
             ("CLAUDETTE_WORKSPACE_PATH", &self.workspace_path),
             ("CLAUDETTE_ROOT_PATH", &self.root_path),
             ("CLAUDETTE_DEFAULT_BRANCH", &self.default_branch),
             ("CLAUDETTE_BRANCH_NAME", &self.branch_name),
-        ]
+        ];
+        vars.extend(self.session_vars.iter().map(|(k, v)| (*k, v.as_str())));
+        vars
     }
 
     /// Apply env vars to a `tokio::process::Command`.
@@ -1043,7 +1051,25 @@ mod tests {
             root_path: "/home/user/repo".into(),
             default_branch: "main".into(),
             branch_name: "claudette/fix-auth-bug".into(),
+            session_vars: Vec::new(),
         }
+    }
+
+    #[test]
+    fn session_vars_follow_the_workspace_vars() {
+        let mut env = sample_env();
+        env.session_vars = vec![
+            ("CLAUDETTE_SESSION_ID", "s-1".into()),
+            ("CLAUDETTE_FACTORY_ROLE", "implement".into()),
+        ];
+        let vars = env.vars();
+        assert_eq!(vars.len(), 8);
+        assert_eq!(vars[6], ("CLAUDETTE_SESSION_ID", "s-1"));
+        assert_eq!(vars[7], ("CLAUDETTE_FACTORY_ROLE", "implement"));
+        let mut cmd = crate::process::std_command("echo");
+        env.apply_std(&mut cmd);
+        assert!(cmd.get_envs().any(|(k, v)| k == "CLAUDETTE_SESSION_ID"
+            && v == Some(std::ffi::OsStr::new("s-1"))));
     }
 
     #[test]

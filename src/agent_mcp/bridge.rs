@@ -469,6 +469,14 @@ mod tests {
                 description: None,
                 tags: None,
             }),
+            BridgePayload::FactoryToolList,
+            BridgePayload::ProposeFactory {
+                arguments: serde_json::json!({}),
+            },
+            BridgePayload::FactoryTool {
+                name: "task_list".into(),
+                arguments: serde_json::json!({}),
+            },
         ];
         for payload in &all {
             match payload {
@@ -490,7 +498,10 @@ mod tests {
                 | BridgePayload::DocReplace(_)
                 | BridgePayload::DocGet(_)
                 | BridgePayload::DocVersions(_)
-                | BridgePayload::DocUpdateMeta(_) => {}
+                | BridgePayload::DocUpdateMeta(_)
+                | BridgePayload::FactoryToolList
+                | BridgePayload::ProposeFactory { .. }
+                | BridgePayload::FactoryTool { .. } => {}
             }
         }
         all
@@ -509,7 +520,7 @@ mod tests {
         let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
         let handle = session.handle().clone();
         let payloads = non_hook_payloads();
-        assert_eq!(payloads.len(), 18);
+        assert_eq!(payloads.len(), 21);
 
         for payload in payloads {
             let kind = kind(&payload);

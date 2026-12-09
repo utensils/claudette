@@ -26,6 +26,24 @@ pub trait RpcHost: Send + Sync + 'static {
         params: serde_json::Value,
     ) -> Result<serde_json::Value, String>;
 
+    /// As [`Self::dispatch`], with an error that can carry structured
+    /// `data` (the desktop's factory methods return `{code, message}`
+    /// there). The transport calls this one; the default wraps
+    /// [`Self::dispatch`]'s message with no `data`.
+    async fn dispatch_rpc(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, claudette::rpc::RpcError> {
+        self.dispatch(method, params)
+            .await
+            .map_err(|message| claudette::rpc::RpcError {
+                code: -1,
+                message,
+                data: None,
+            })
+    }
+
     /// Subscribe to `{"event", "payload"}` envelopes to push to a client.
     fn subscribe(&self) -> broadcast::Receiver<serde_json::Value>;
 }

@@ -22,6 +22,7 @@ pub mod diff;
 pub mod documents;
 pub mod documents_settings;
 pub mod env;
+pub mod factory;
 pub mod files;
 pub mod grammars;
 pub mod mcp;

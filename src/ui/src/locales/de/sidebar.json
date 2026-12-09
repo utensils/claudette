@@ -167,5 +167,21 @@
   "child_runs_log_copied": "Log-Pfad kopiert",
   "child_runs_run_badge": "Lauf",
   "child_processes_show_all": "Alle Prozesse anzeigen ({{count}} weitere)",
-  "child_processes_show_agents": "Nur Agenten anzeigen"
+  "child_processes_show_agents": "Nur Agenten anzeigen",
+  "archive_workspace_failed": "Workspace konnte nicht archiviert werden: {{error}}",
+  "factory_collapse_aria": "Fabrik {{name}} einklappen",
+  "factory_expand_aria": "Fabrik {{name}} ausklappen",
+  "factory_running_pill_one": "{{count}} läuft",
+  "factory_running_pill_other": "{{count}} laufen",
+  "factory_attention_pill_one": "{{count}} braucht dich",
+  "factory_attention_pill_other": "{{count}} brauchen dich",
+  "factory_attention_pill_aria": "Ersten Workspace in {{name}} öffnen, der Aufmerksamkeit braucht",
+  "factory_attention_pill_needs_you": "Workspaces mit einer Sitzung, die Aufmerksamkeit braucht: {{attention}}. Wartet auf Sie in der Factory-Übersicht: {{needs}}.",
+  "factory_workspace_count_one": "{{count}} Workspace",
+  "factory_workspace_count_other": "{{count}} Workspaces",
+  "factory_workers_aria": "Worker in {{name}}",
+  "context_rename_factory_lead_disabled": "Umbenennen ist für die Leitung einer Fabrik nicht verfügbar",
+  "factory_unread_pill_one": "{{count}} fertig",
+  "factory_unread_pill_other": "{{count}} fertig",
+  "factory_unread_pill_aria": "Ersten Workspace in {{name}} mit ungesehenem abgeschlossenem Durchlauf öffnen"
 }

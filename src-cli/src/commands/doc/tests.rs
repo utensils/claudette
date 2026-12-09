@@ -105,6 +105,7 @@ fn conflict_error() -> ipc::CallError {
     ipc::CallError::Server(RpcError {
         code: -1,
         message: body.to_string(),
+        data: None,
     })
 }
 
@@ -130,6 +131,7 @@ fn json_mode_passes_the_error_body_through_and_other_errors_stay_plain() {
     let plain = ipc::CallError::Server(RpcError {
         code: -1,
         message: "doc.publish is only available to the local CLI".into(),
+        data: None,
     });
     assert_eq!(
         render_error(plain, false).to_string(),

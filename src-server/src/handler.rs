@@ -41,6 +41,18 @@ pub fn rpc_envelope(
     }
 }
 
+/// [`rpc_envelope`] for an error that may carry structured `data`. With no
+/// `data` the envelope is the same as [`rpc_envelope`]'s.
+pub fn rpc_envelope_with_data(
+    id: serde_json::Value,
+    result: Result<serde_json::Value, claudette::rpc::RpcError>,
+) -> serde_json::Value {
+    match result {
+        Ok(value) => json!({"id": id, "result": value}),
+        Err(error) => json!({"id": id, "error": error}),
+    }
+}
+
 /// Route one method call to its handler.
 pub async fn dispatch(
     state: &Arc<ServerState>,
@@ -738,6 +750,13 @@ async fn handle_send_chat_message(
         .ok_or("Workspace has no worktree")?
         .clone();
 
+    // A factory review session is capped at `review` from here too when
+    // this server shares the app's database (D31). Read before anything is
+    // written; a failed read fails the send.
+    let capped_level =
+        claudette::factory::orchestration::send_level(&db, &chat_session_id, permission_level)
+            .map_err(|e| e.to_string())?;
+
     // Save user message.
     let user_msg = ChatMessage {
         id: message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
@@ -758,7 +777,7 @@ async fn handle_send_chat_message(
     db.insert_chat_message(&user_msg)
         .map_err(|e| e.to_string())?;
 
-    let level = permission_level.unwrap_or("full");
+    let level = capped_level.as_str();
     let allowed_tools = tools_for_level(level);
 
     let repo = db
@@ -950,6 +969,7 @@ async fn handle_send_chat_message(
         backend_runtime: Default::default(),
         hook_bridge: None,
         extra_claude_flags,
+        review_session: level == "review",
         additional_dirs,
         claude_artifact_opt_in: claudette::documents::settings::claude_artifact_opt_in(&db),
     };
@@ -1110,6 +1130,9 @@ pub fn spawn_turn_event_bridge(
         // checkpoint anchor without re-querying the DB. Mirrors the Tauri
         // bridge.
         let mut last_assistant_msg_id: Option<String> = None;
+        let mut turn_usage = claudette::usage::turn_attribution::TurnUsageRecorder::new(
+            server_turn_context(&ws_id, &chat_session_id_for_stream),
+        );
         while let Some(event) = rx.recv().await {
             if let AgentEvent::Stream(StreamEvent::System { ref subtype, .. }) = event
                 && subtype == "init"
@@ -1300,14 +1323,52 @@ pub fn spawn_turn_event_bridge(
                 }
             }
 
+            let usage_write = turn_usage.take_event(&event, last_assistant_msg_id.as_deref());
+
             // Emit event over WebSocket.
             let event_msg = json!({
                 "event": "agent-stream",
                 "payload": agent_stream_payload(&ws_id, &chat_session_id_for_stream, &event),
             });
             state.emit(event_msg);
+            write_turn_usage_after_forward(usage_write, &db_path);
         }
     });
+}
+
+/// Write a finished turn's `turn_usage` row after its `Result` went to the
+/// clients, on the blocking pool so the turn bridge goes on at once.
+fn write_turn_usage_after_forward(
+    write: Option<claudette::usage::turn_attribution::PendingTurnUsage>,
+    db_path: &std::path::Path,
+) {
+    let Some(write) = write else { return };
+    let db_path = db_path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        if let Err(e) = write.write_to(&db_path) {
+            tracing::warn!(target: "claudette::ws", error = %e, "failed to record turn usage");
+        }
+    });
+}
+
+/// What a server turn ran on, for its `turn_usage` row. The server always
+/// launches the Claude CLI on its default backend and does not carry the
+/// requested model into the stream, so the row has the harness and the
+/// CLI-reported cost, and no backend or model.
+fn server_turn_context(
+    workspace_id: &str,
+    chat_session_id: &str,
+) -> claudette::usage::turn_attribution::TurnAttributionContext {
+    claudette::usage::turn_attribution::TurnAttributionContext {
+        workspace_id: workspace_id.to_string(),
+        chat_session_id: chat_session_id.to_string(),
+        repository_id: None,
+        backend_id: None,
+        backend_kind: None,
+        harness: claudette::agent_backend::AgentBackendRuntimeHarness::ClaudeCode,
+        model: None,
+        effort: None,
+    }
 }
 
 async fn handle_stop_agent(
@@ -1476,6 +1537,18 @@ pub async fn handle_submit_approval(
     reason: Option<String>,
     kind: ApprovalKind,
 ) -> Result<serde_json::Value, String> {
+    // A factory review session stays read-only here too when this server
+    // shares the app's database (the same decision as the desktop). Read
+    // before any lock, and refuse before the pending entry is removed.
+    if approved
+        && let Some(refusal) = claudette::factory::orchestration::review_approval_refusal(
+            &open_db(state)?,
+            chat_session_id,
+        )
+        .map_err(|e| format!("Failed to check factory review ceiling: {e}"))?
+    {
+        return Err(refusal.to_string());
+    }
     let (pending, ps) = {
         let mut agents = state.agents.write().await;
         let session = agents.get_mut(chat_session_id).ok_or("Session not found")?;
@@ -1680,6 +1753,8 @@ async fn handle_create_workspace(
         branch_prefix: &branch_prefix,
         // Validated against the repo's declared inputs inside the op.
         input_values: input_values.as_ref(),
+        base_branch_override: None,
+        branch_name_override: None,
     };
     let out = if preserve_supplied_name {
         ops_workspace::create_preserving_supplied_name(
@@ -1733,6 +1808,8 @@ async fn handle_archive_workspace(
     delete_branch_override: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     use claudette::ops::{NoopHooks, workspace as ops_workspace};
+
+    ops_workspace::check_removable(&open_db(state)?, workspace_id).map_err(|e| e.to_string())?;
 
     // Stop any running agents for sessions in this workspace. Collect the
     // PIDs to stop under the lock, then drop the lock before awaiting any
@@ -2209,6 +2286,88 @@ fn resolve_extra_claude_flags(
 mod tests {
     use super::*;
 
+    /// A host without structured errors answers exactly as before: the
+    /// default `dispatch_rpc` adds no `data`.
+    #[tokio::test]
+    async fn the_default_rpc_error_has_the_old_envelope() {
+        struct Plain;
+        #[async_trait::async_trait]
+        impl crate::RpcHost for Plain {
+            async fn dispatch(
+                &self,
+                _method: &str,
+                _params: serde_json::Value,
+            ) -> Result<serde_json::Value, String> {
+                Err("boom".into())
+            }
+            fn subscribe(&self) -> tokio::sync::broadcast::Receiver<serde_json::Value> {
+                tokio::sync::broadcast::channel(1).1
+            }
+        }
+        let result = crate::RpcHost::dispatch_rpc(&Plain, "x", json!(null)).await;
+        assert_eq!(
+            rpc_envelope_with_data(json!(1), result),
+            rpc_envelope(json!(1), Err("boom".into()))
+        );
+    }
+
+    /// A send here resolves its level through the factory cap before it
+    /// writes anything, and nothing after reads the raw request (D31).
+    #[test]
+    fn server_sends_resolve_their_level_through_the_reviewer_cap() {
+        let src = include_str!("handler.rs");
+        let body = &src[src.find("async fn handle_send_chat_message(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let cap = body
+            .find("claudette::factory::orchestration::send_level(")
+            .unwrap();
+        assert!(cap < body.find("db.insert_chat_message(&user_msg)").unwrap());
+        assert_eq!(body.matches("permission_level").count(), 2, "{body}");
+        assert!(body.contains("let level = capped_level.as_str();"));
+        assert!(!body.contains("permission_level.unwrap_or("));
+    }
+
+    #[test]
+    fn the_transport_answers_with_the_structured_error() {
+        let ws = include_str!("ws.rs");
+        assert!(ws.contains("let result = host.dispatch_rpc(method, params).await;"));
+        assert!(ws.contains("handler::rpc_envelope_with_data(id, result)"));
+    }
+
+    /// The turn bridge cannot run in a unit test; pin its one usage call:
+    /// after the cost write, right before the event goes to clients, and
+    /// (T16) its write right after the event went out.
+    #[test]
+    fn server_turns_record_their_usage() {
+        let src = include_str!("handler.rs");
+        // Split so this test's own text does not match.
+        let call = [
+            "turn_usage.take_event(",
+            "&event, last_assistant_msg_id.as_deref())",
+        ]
+        .concat();
+        assert_eq!(src.matches(&call).count(), 1);
+        let at = src.find(&call).unwrap();
+        assert!(src[..at].rfind("update_chat_message_cost").is_some());
+        let emit = src[at..].find("\"event\": \"agent-stream\"").unwrap();
+        assert!(!src[at..at + emit].contains("if let AgentEvent"));
+        let sent = at + src[at..].find("state.emit(event_msg);").unwrap();
+        assert!(sent > at + emit);
+        let next = src[sent + "state.emit(event_msg);".len()..].trim_start();
+        assert!(
+            next.starts_with(
+                &["write_turn_usage_after_forward(", "usage_write, &db_path);"].concat()
+            ),
+            "{}",
+            &next[..80]
+        );
+        let ctx = server_turn_context("w", "c");
+        assert_eq!(
+            ctx.harness,
+            claudette::agent_backend::AgentBackendRuntimeHarness::ClaudeCode
+        );
+    }
+
     #[test]
     fn restored_session_without_a_process_is_not_reset_for_env_drift() {
         let mut current = claudette::env_provider::types::EnvMap::default();
@@ -2230,5 +2389,199 @@ mod tests {
         assert_eq!(payload["chat_session_id"], "chat-1");
         assert_eq!(payload["session_id"], "chat-1");
         assert_eq!(payload["event"]["ProcessExited"], 0);
+    }
+
+    /// The standalone server shares the app's database, so a paired client
+    /// could send to a factory review session and approve its prompts. An
+    /// approval there is refused with the desktop's ceiling before the
+    /// pending entry is removed; a denial, and other sessions, are unchanged.
+    /// No agent runs here, so a response past the ceiling stops at "Agent
+    /// session is not active".
+    #[tokio::test]
+    async fn server_approvals_respect_the_review_permission_ceiling() {
+        use claudette::db::Database;
+        use claudette::factory::lead::{NewLeadRun, create_factory_with_lead};
+        use claudette::factory::recipe::default_recipe;
+        use claudette::factory::runs::{PlanRun, mark_running, plan_run};
+        use claudette::factory::state::{NewFactory, NewTask, create_task, move_task};
+        use claudette::model::{
+            AgentStatus, Repository, RoleKind, TaskStage, Workspace, WorkspaceStatus,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let db = Database::open(&db_path).unwrap();
+        db.insert_repository(&Repository {
+            id: "r1".into(),
+            path: dir.path().to_string_lossy().into_owned(),
+            name: "r1".into(),
+            path_slug: "r1".into(),
+            icon: None,
+            created_at: String::new(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: Some("main".into()),
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        })
+        .unwrap();
+        for ws in ["lead-ws", "rev-ws"] {
+            db.insert_workspace(&Workspace {
+                id: ws.into(),
+                repository_id: "r1".into(),
+                name: ws.into(),
+                branch_name: format!("b/{ws}"),
+                worktree_path: Some(format!("/tmp/{ws}")),
+                status: WorkspaceStatus::Active,
+                agent_status: AgentStatus::Idle,
+                status_line: String::new(),
+                created_at: String::new(),
+                sort_order: 0,
+                input_values: None,
+                sleeping: false,
+            })
+            .unwrap();
+        }
+        let (f, _) = create_factory_with_lead(
+            &db,
+            NewFactory {
+                repository_id: "r1".into(),
+                lead_workspace_id: "lead-ws".into(),
+                lead_session_id: None,
+                name: "F".into(),
+                goal: "G".into(),
+                recipe: default_recipe(),
+                permissions: Default::default(),
+                max_workers: 2,
+                budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
+            },
+            Vec::new(),
+            NewLeadRun {
+                role_id: "lead".into(),
+                agent: Default::default(),
+                permission: "full".into(),
+                chat_session_id: "lead-s".into(),
+                choice_reason: None,
+            },
+        )
+        .unwrap();
+        let t = create_task(
+            &db,
+            NewTask {
+                factory_id: f.id.clone(),
+                title: "t".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        move_task(&db, &t.id, TaskStage::InFlight, None).unwrap();
+        move_task(&db, &t.id, TaskStage::InReview, None).unwrap();
+        let rev_session = "review-s";
+        let rev_run = plan_run(
+            &db,
+            PlanRun {
+                factory_id: f.id.clone(),
+                task_id: Some(t.id.clone()),
+                role_kind: RoleKind::Review,
+                role_id: "review".into(),
+                agent: Default::default(),
+                permission: Some("review".into()),
+                deadline_at: None,
+                choice_reason: None,
+                parent_run_id: None,
+                case_insensitive_paths: false,
+            },
+        )
+        .unwrap();
+        mark_running(&db, &rev_run.id, "rev-ws", rev_session).unwrap();
+        drop(db);
+
+        let state = ServerState::new(db_path, dir.path().join("worktrees"));
+        let plain_session = "plain-s";
+        for sid in [rev_session, plain_session] {
+            let mut pending_permissions = std::collections::HashMap::new();
+            pending_permissions.insert(
+                "plan-1".to_string(),
+                crate::ws::PendingPermission {
+                    request_id: "req-1".to_string(),
+                    tool_name: "ExitPlanMode".to_string(),
+                    original_input: json!({ "plan": "edit files" }),
+                },
+            );
+            state.agents.write().await.insert(
+                sid.to_string(),
+                crate::ws::AgentSessionState {
+                    workspace_id: "rev-ws".into(),
+                    session_id: sid.to_string(),
+                    turn_count: 1,
+                    active_pid: None,
+                    custom_instructions: None,
+                    session_resolved_env: Default::default(),
+                    persistent_session: None,
+                    pending_permissions,
+                    pending_message_queue: std::collections::VecDeque::new(),
+                    spawn_signature: String::new(),
+                },
+            );
+        }
+        let not_active = "Agent session is not active";
+        for (sid, approved, kind, expected) in [
+            (
+                rev_session,
+                true,
+                ApprovalKind::PlanModeOnly,
+                "review_permission_ceiling",
+            ),
+            (
+                rev_session,
+                true,
+                ApprovalKind::AnyApprovalTool,
+                "review_permission_ceiling",
+            ),
+            (rev_session, false, ApprovalKind::PlanModeOnly, not_active),
+            (plain_session, true, ApprovalKind::PlanModeOnly, not_active),
+            (
+                plain_session,
+                true,
+                ApprovalKind::AnyApprovalTool,
+                not_active,
+            ),
+        ] {
+            let err = handle_submit_approval(&state, sid, "plan-1", approved, None, kind)
+                .await
+                .unwrap_err();
+            assert!(
+                err.contains(expected),
+                "{sid} approved={approved} {kind:?}: expected {expected}, got: {err}"
+            );
+        }
+        assert_eq!(
+            claudette::factory::orchestration::REVIEW_APPROVAL_REFUSED,
+            handle_submit_approval(
+                &state,
+                rev_session,
+                "plan-1",
+                true,
+                None,
+                ApprovalKind::PlanModeOnly
+            )
+            .await
+            .unwrap_err()
+        );
+        let agents = state.agents.read().await;
+        for sid in [rev_session, plain_session] {
+            assert!(
+                agents[sid].pending_permissions.contains_key("plan-1"),
+                "{sid}"
+            );
+        }
     }
 }

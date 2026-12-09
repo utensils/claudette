@@ -155,14 +155,21 @@ async fn sync_controls(
                 // Normal submissions remove the permission when claiming
                 // it. A process exit can close a still-unanswered prompt.
                 let state = app.state::<AppState>();
-                {
+                let cleared_attention = {
                     let mut agents = state.agents.write().await;
                     if let Some(agent) = agents.get_mut(session)
                         && agent.pending_permissions.remove(&tool_use_id).is_some()
                         && agent.pending_permissions.is_empty()
                     {
                         agent.reset_attention();
+                        true
+                    } else {
+                        false
                     }
+                };
+                if cleared_attention {
+                    crate::tray::rebuild_tray(app);
+                    crate::commands::factory::orchestrator::on_attention_cleared(app, session);
                 }
                 let _ = app.emit(
                     "subagent-control-resolved",

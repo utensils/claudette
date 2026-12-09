@@ -62,6 +62,14 @@ import {
 import { RemoteSections } from "./RemoteSections";
 import { JumpShortcutBadge } from "./JumpShortcutBadge";
 import { WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
+import type { SidebarRowRenderer } from "./FactoryGroup";
+import { SidebarNodeRow, sidebarNodeKey } from "./SidebarNodeRow";
+import {
+  buildSidebarNodeGroups,
+  nodeGroupJumpWorkspaces,
+  sessionsNeedAttention,
+  topLevelWorkspaces,
+} from "./sidebarTree";
 import { RepoAttentionCount } from "./RepoAttentionCount";
 import type { ChatSession } from "../../types";
 import styles from "./Sidebar.module.css";
@@ -123,6 +131,19 @@ export const Sidebar = memo(function Sidebar() {
   const workspaceSleep = useWorkspaceSleep();
   const setSessionsForWorkspace = useAppStore((s) => s.setSessionsForWorkspace);
   const scmSummary = useAppStore((s) => s.scmSummary);
+  const factories = useAppStore((s) => s.factories);
+  const tasksByFactory = useAppStore((s) => s.tasksByFactory);
+  const factoryExpanded = useAppStore((s) => s.factoryExpanded);
+  // Workspaces waiting on the user, as one primitive and only when it can
+  // move a factory between PR buckets (`bucketForNode`).
+  const attentionKey = useAppStore((s) =>
+    s.sidebarGroupBy === "pr" && s.factories.length > 0
+      ? Object.keys(s.sessionsByWorkspace)
+          .filter((id) => sessionsNeedAttention(s.sessionsByWorkspace[id]))
+          .sort()
+          .join("\n")
+      : "",
+  );
   const setRepositories = useAppStore((s) => s.setRepositories);
   const setWorkspaces = useAppStore((s) => s.setWorkspaces);
   const manualWorkspaceOrderByRepo = useAppStore(
@@ -203,6 +224,11 @@ export const Sidebar = memo(function Sidebar() {
         // user pick which to import. The modal is the feedback, so no
         // bespoke toast is needed here.
         onSelect: () => openModal("importWorktrees", { repoId }),
+      },
+      {
+        label: t("create.menu", { ns: "factory" }),
+        icon: <Icon name="workflow" size={16} />,
+        onSelect: () => openModal("createFactory", { repoId }),
       },
       { type: "separator" },
       {
@@ -299,15 +325,32 @@ export const Sidebar = memo(function Sidebar() {
     ],
   );
 
+  // The view's groups as rows: each factory nested under its lead, and kept
+  // whole (in one group) when grouped by PR or agent state.
+  const nodeGroups = useMemo(() => {
+    const attention = new Set(attentionKey ? attentionKey.split("\n") : []);
+    return buildSidebarNodeGroups(sidebarView, sidebarGroupBy, {
+      factories,
+      tasksByFactory,
+      scmSummary,
+      needsAttention: (id) => attention.has(id),
+    });
+  }, [sidebarView, sidebarGroupBy, factories, tasksByFactory, scmSummary, attentionKey]);
+  const factoryLeadIds = useMemo(
+    () => new Set(factories.map((f) => f.lead_workspace_id)),
+    [factories],
+  );
+
   // Rows drag only in manual order: a drop persists the displayed order,
   // which under any other sort would overwrite the saved manual order.
   const workspaceDragEnabled = isWorkspaceDragEnabled(sidebarGroupBy, sidebarSortBy);
 
   // Workspaces in the order the sidebar renders them; the drag hook
-  // hit-tests and reorders against this list.
+  // hit-tests and reorders against this list. A factory drags as one unit
+  // by its lead, so its workers never take part.
   const visuallyOrderedWorkspaces = useMemo(
-    () => sidebarView.groups.flatMap((g) => g.workspaces),
-    [sidebarView],
+    () => nodeGroups.flatMap((g) => topLevelWorkspaces(g.nodes)),
+    [nodeGroups],
   );
 
   // Repo drag hit-testing counts every local repo; the project filter may
@@ -326,15 +369,22 @@ export const Sidebar = memo(function Sidebar() {
 
   // Index from workspace id → 1-based visible position (1..9 only). A row
   // outside the first 9 gets `undefined` and no badge.
+  // Workers inside a collapsed factory are skipped, as `Cmd+N` skips them.
   const jumpNumberById = useMemo(() => {
     const map = new Map<string, number>();
-    const rows = sidebarView.jumpWorkspaces;
+    const rows = nodeGroupJumpWorkspaces(
+      nodeGroups,
+      sidebarGroupBy,
+      statusGroupCollapsed,
+      factoryExpanded,
+    );
     const cap = Math.min(9, rows.length);
     for (let i = 0; i < cap; i++) {
       map.set(rows[i].id, i + 1);
     }
     return map;
-  }, [sidebarView]);
+  }, [nodeGroups, sidebarGroupBy, statusGroupCollapsed, factoryExpanded]);
+  const jumpNumberFor = useCallback((id: string) => jumpNumberById.get(id), [jumpNumberById]);
 
   const handleArchive = useCallback(async (wsId: string) => {
     if (archivingRef.current.has(wsId)) return;
@@ -393,6 +443,8 @@ export const Sidebar = memo(function Sidebar() {
         }
       } catch (e) {
         console.error("Failed to archive workspace:", e);
+        // Say why (e.g. it leads an active factory), not just restore the row.
+        addToast(t("archive_workspace_failed", { error: String(e) }));
         if (snapshot) {
           updateWorkspace(wsId, snapshot);
           // Only restore selection if the user hasn't navigated elsewhere
@@ -405,7 +457,7 @@ export const Sidebar = memo(function Sidebar() {
     } finally {
       archivingRef.current.delete(wsId);
     }
-  }, [updateWorkspace, removeWorkspace, selectWorkspace, openModal]);
+  }, [updateWorkspace, removeWorkspace, selectWorkspace, openModal, addToast, t]);
 
   const handleRestore = useCallback(async (wsId: string) => {
     if (restoringRef.current.has(wsId)) return;
@@ -452,7 +504,12 @@ export const Sidebar = memo(function Sidebar() {
       },
       workspaceContextMenuLabels(t),
       {
-        rename: () => setRenamingWsId(ws.id),
+        // A factory lead's row shows the factory name, so there is no
+        // workspace name to edit in place.
+        rename: factoryLeadIds.has(ws.id) ? undefined : () => setRenamingWsId(ws.id),
+        renameDisabledReason: factoryLeadIds.has(ws.id)
+          ? t("context_rename_factory_lead_disabled")
+          : undefined,
         markAsUnread: () => {
           markWorkspaceAsUnread(ws.id);
           addToast(t("context_marked_as_unread"));
@@ -506,6 +563,7 @@ export const Sidebar = memo(function Sidebar() {
   }, [
     addToast,
     archiveDeletesBranch,
+    factoryLeadIds,
     handleArchive,
     handleRestore,
     markWorkspaceAsUnread,
@@ -658,11 +716,7 @@ export const Sidebar = memo(function Sidebar() {
       rowDepsRef.current.openModal("deleteWorkspace", { wsId, wsName }),
   }));
 
-  const renderWorkspace = (
-    ws: typeof workspaces[number],
-    dragEnabled: boolean,
-    jumpNumber?: number,
-  ) => {
+  const renderWorkspace: SidebarRowRenderer = (ws, { dragEnabled, jumpNumber, lead, child }) => {
     const dropTarget = dragEnabled ? workspaceDrag.dropTarget : null;
     return (
       <WorkspaceRow
@@ -676,9 +730,20 @@ export const Sidebar = memo(function Sidebar() {
         renaming={renamingWsId === ws.id}
         commandsExpanded={expandedCommandWorkspaces.has(ws.id)}
         actions={rowActions}
+        lead={lead}
+        child={child}
       />
     );
   };
+  const renderNode = (node: (typeof nodeGroups)[number]["nodes"][number], dragEnabled: boolean) => (
+    <SidebarNodeRow
+      key={sidebarNodeKey(node)}
+      node={node}
+      renderRow={renderWorkspace}
+      dragEnabled={dragEnabled}
+      jumpNumberFor={jumpNumberFor}
+    />
+  );
 
   return (
     <div className={styles.sidebar}>
@@ -700,17 +765,14 @@ export const Sidebar = memo(function Sidebar() {
       </div>
 
       <div className={styles.list}>
-        {sidebarGroupBy !== "project" && sidebarView.groups.map((group) => {
+        {sidebarGroupBy !== "project" && nodeGroups.map(({ group, nodes, workspaces: bucketWorkspaces }) => {
           if (group.kind === "none") {
             return (
               <div key={group.key} className={styles.statusGroup}>
-                {group.workspaces.map((ws) =>
-                  renderWorkspace(ws, false, jumpNumberById.get(ws.id)),
-                )}
+                {nodes.map((node) => renderNode(node, false))}
               </div>
             );
           }
-          const bucketWorkspaces = group.workspaces;
           const groupKey = group.key;
           const collapsed = statusGroupCollapsed[groupKey];
           const runningCount = bucketWorkspaces.filter((ws) => isAgentBusy(ws.agent_status)).length;
@@ -734,9 +796,7 @@ export const Sidebar = memo(function Sidebar() {
                   <span className={styles.statusGroupCount}>{bucketWorkspaces.length}</span>
                 </span>
               </div>
-              {!collapsed && bucketWorkspaces.map((ws) =>
-                renderWorkspace(ws, false, jumpNumberById.get(ws.id)),
-              )}
+              {!collapsed && nodes.map((node) => renderNode(node, false))}
             </div>
           );
         })}
@@ -840,7 +900,8 @@ export const Sidebar = memo(function Sidebar() {
         {sidebarGroupBy === "project" && sidebarView.displayedRepos
           .map((repo, repoIdx) => {
           const collapsed = repoCollapsed[repo.id];
-          const repoWorkspaces = sidebarView.groups[repoIdx]?.workspaces ?? [];
+          const repoGroup = nodeGroups[repoIdx];
+          const repoWorkspaces = repoGroup?.workspaces ?? [];
           // Repo drag targets index every local repo, including ones the
           // project filter hides; repoIdx counts only the displayed ones.
           const dropIdx = localRepoIndex.get(repo.id) ?? repoIdx;
@@ -1079,7 +1140,7 @@ export const Sidebar = memo(function Sidebar() {
                 )}
               </div>
 
-              {!collapsed && repoWorkspaces.map((ws) => renderWorkspace(ws, workspaceDragEnabled))}
+              {!collapsed && repoGroup?.nodes.map((node) => renderNode(node, workspaceDragEnabled))}
               {/* Show loading workspace while creating */}
               {!collapsed && creatingWorkspace && creatingWorkspace.repoId === repo.id && (
                 <div className={`${styles.wsItem} ${styles.wsItemLoading}`}>

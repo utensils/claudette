@@ -18,7 +18,11 @@ const NEW_KEYS = Object.keys(en).filter(
 
 describe("metric detail strings", () => {
   it("covers every locale directory", () => {
-    expect(readdirSync(LOCALES_DIR).sort()).toEqual([...LOCALES].sort());
+    // Directories only: test files also live beside the locale folders.
+    const dirs = readdirSync(LOCALES_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    expect(dirs.sort()).toEqual([...LOCALES].sort());
   });
 
   it("has every key the configs use in English", () => {

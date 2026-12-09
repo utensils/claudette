@@ -39,6 +39,9 @@ pub const ANTIGRAVITY_AUTH_REQUIRED_MESSAGE: &str = "Antigravity is not authenti
 pub struct AntigravityAcpOptions {
     pub model: Option<String>,
     pub permission_level: AntigravityPermissionLevel,
+    /// A factory reviewer (the `review` level): the host answers its
+    /// permission requests itself ([`crate::agent::review_gate`]).
+    pub review_session: bool,
     pub plan_mode: bool,
     pub reasoning_effort: Option<String>,
     pub resume_session_id: Option<String>,
@@ -59,6 +62,7 @@ impl Default for AntigravityAcpOptions {
         Self {
             model: None,
             permission_level: AntigravityPermissionLevel::Readonly,
+            review_session: false,
             plan_mode: false,
             reasoning_effort: None,
             resume_session_id: None,
@@ -83,6 +87,7 @@ impl From<AntigravityAcpOptions> for AcpSessionOptions {
             harness_name: Some("antigravity".to_string()),
             model: opts.model,
             permission_level: opts.permission_level,
+            review_session: opts.review_session,
             plan_mode: opts.plan_mode,
             reasoning_effort: opts.reasoning_effort,
             resume_session_id: opts.resume_session_id,
@@ -432,8 +437,8 @@ pub(crate) fn extract_cloud_code_assist_message(text: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::agent::acp::protocol::{
-        extract_acp_exit_code, resolve_acp_tool_name, resolve_effort_config_option,
-        resolve_model_config_option,
+        desired_acp_mode_candidates, extract_acp_exit_code, resolve_acp_tool_name,
+        resolve_effort_config_option, resolve_model_config_option,
     };
     use crate::agent::codex_app_server::CODEX_COMMAND_APPROVAL_TOOL;
     use crate::agent::{ControlRequestInner, StreamEvent};
@@ -718,6 +723,32 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
                 );
             }
             other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn review_level_maps_like_readonly() {
+        let review = AntigravityPermissionLevel::from_claudette_level("review");
+        assert_eq!(review, AntigravityPermissionLevel::Readonly);
+        for plan_mode in [false, true] {
+            assert_eq!(
+                desired_acp_mode_candidates(review, plan_mode),
+                desired_acp_mode_candidates(AntigravityPermissionLevel::Readonly, plan_mode)
+            );
+        }
+    }
+
+    #[test]
+    fn review_level_never_skips_permissions() {
+        let review = AntigravityPermissionLevel::from_claudette_level("review");
+        for plan_mode in [false, true] {
+            for probe_mode in [false, true] {
+                let args = antigravity_acp_args(review, plan_mode, probe_mode);
+                assert!(
+                    !args.contains(&"--dangerously-skip-permissions"),
+                    "review emitted the skip flag (plan={plan_mode}, probe={probe_mode})"
+                );
+            }
         }
     }
 

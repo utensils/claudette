@@ -258,6 +258,8 @@ pub async fn remove_repository(
         .iter()
         .find(|r| r.id == id)
         .ok_or("Repository not found")?;
+    // D27: never tear down a running factory's worktrees.
+    claudette::factory::lead::check_repository_removable(&db, &id).map_err(|e| e.to_string())?;
 
     let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
     let repo_workspaces: Vec<_> = workspaces
@@ -301,6 +303,12 @@ pub async fn remove_repository(
         let repo_workspace_ids: std::collections::HashSet<String> =
             repo_workspaces.iter().map(|w| w.id.clone()).collect();
         let mut agents = state.agents.write().await;
+        crate::commands::chat::send::turn_usage::forget(
+            agents
+                .iter()
+                .filter(|(_, s)| repo_workspace_ids.contains(&s.workspace_id))
+                .map(|(k, _)| k),
+        );
         agents.retain(|_, session| !repo_workspace_ids.contains(&session.workspace_id));
     }
 

@@ -19,6 +19,7 @@ export * from "./files";
 export * from "./diff";
 export * from "./documents";
 export * from "./documentsSettings";
+export * from "./factory";
 export * from "./fileMentions";
 export * from "./initialData";
 export * from "./metrics";

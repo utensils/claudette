@@ -1,0 +1,95 @@
+{
+  "title": "Review-Schleife",
+  "section": {
+    "title": "Review-Schleife"
+  },
+  "switch": {
+    "label": "Review-Schleife verwenden",
+    "on_hint": "Reviewer laufen parallel, ihre Befunde werden zusammengeführt und die Korrekturen erneut geprüft, bis zu den unten genannten Runden.",
+    "off_hint": "Aus: eine Review-Runde und eine Korrekturrunde, wie vor den Review-Schleifen."
+  },
+  "described_as": "Beschrieben als: {{text}}",
+  "loop": {
+    "title": "Schleife"
+  },
+  "fix": {
+    "label": "Korrigieren mit",
+    "same_session": "Die implementierende Sitzung",
+    "fresh": "Ein neuer Lauf „Befunde bearbeiten“",
+    "hint": "Wer die zusammengeführten Befunde jeder Runde bearbeitet."
+  },
+  "rounds": {
+    "label": "Runden ohne Rückfrage",
+    "fewer": "Weniger Runden",
+    "more": "Mehr Runden"
+  },
+  "then": {
+    "label": "Danach",
+    "ask": "Jede Runde nachfragen",
+    "stop": "Anhalten und einmal nachfragen",
+    "continue": "Akzeptieren und weitermachen"
+  },
+  "blocking": {
+    "label": "Eine Runde ist nötig bei",
+    "p0p1": "P0 und P1",
+    "any": "Jedem Befund",
+    "none": "Keine Priorität"
+  },
+  "rereview": {
+    "label": "Spätere Runden prüfen",
+    "delta": "Nur die Korrekturen",
+    "full": "Den ganzen Branch"
+  },
+  "stop": {
+    "label": "Früh anhalten und nachfragen, wenn",
+    "fix_outgrows_change": "die Korrekturen größer werden als die Änderung",
+    "findings_on_fix_code": "die meisten Befunde im Korrekturcode liegen",
+    "preexisting_p0": "ein P0 schon vor der Änderung bestand"
+  },
+  "scope": {
+    "label": "Gilt für",
+    "every_task": "Jede Aufgabe",
+    "risky_only": "Nur riskante Aufgaben",
+    "hint": "Routineaufgaben können bei einer Review-Runde bleiben."
+  },
+  "unknown_value": "Unverändert übernommen: {{values}}.",
+  "describe": {
+    "title": "Beschreiben",
+    "label": "Beschreibe das Review in eigenen Worten",
+    "placeholder": "Nach der Implementierung mit Codex und Claude prüfen. 3-mal ohne Rückfrage wiederholen, dann fragen.",
+    "read": "Einlesen",
+    "reading": "Wird gelesen",
+    "hint": "Claudette macht daraus die Schritte unten. Nichts ändert sich, bis du speicherst.",
+    "read_as": "Verstanden als",
+    "added": "Aus den Review-Regeln deines Projekts ergänzt",
+    "apply": "Übernehmen",
+    "applied": "In den Entwurf übernommen. Speichere das Rezept, um es zu behalten.",
+    "no_patch": "Nichts wurde übernommen. Behebe, was markiert ist, und lies es erneut ein.",
+    "error": "Konnte nicht gelesen werden: {{message}}"
+  },
+  "copy": {
+    "label": "Als .claudette.json kopieren",
+    "hint": "Eingecheckt starten alle Factorys des Projekts mit diesem Review-Aufbau.",
+    "done": "Review-Block kopiert.",
+    "failed": "Kopieren fehlgeschlagen: {{message}}"
+  },
+  "issue": {
+    "review_loop_on_non_review_role": "Rolle {{role}} hat eine Review-Schleife, ist aber keine Review-Rolle.",
+    "auto_rounds_out_of_range": "Rolle {{role}}: Runden ohne Rückfrage müssen zwischen 1 und {{max}} liegen (erhalten: {{value}}).",
+    "empty_blocking": "Rolle {{role}}: Wähle mindestens eine Priorität, die eine Runde nötig macht.",
+    "unknown_loop_value": "Rolle {{role}}: {{value}} ist kein bekannter Wert für {{field}}.",
+    "reviewer_prompt_on_non_review_role": "Rolle {{role}} gibt einem Reviewer einen eigenen Prompt, ist aber keine Review-Rolle.",
+    "prompt_on_fallback_or_merge_agent": "Rolle {{role}}: Nur Reviewer können einen eigenen Prompt haben; Fallback- und Merge-Agenten nutzen die Prompts der Rolle.",
+    "unknown_reviewer_builtin": "Rolle {{role}}, Reviewer {{n}}: unbekannter eingebauter Brief {{name}}.",
+    "unknown_reviewer_skill": "Rolle {{role}}, Reviewer {{n}}: Dieses Projekt hat keinen Skill namens {{name}}.",
+    "unknown_reviewer_command": "Rolle {{role}}, Reviewer {{n}}: Dieses Projekt hat keinen Befehl namens {{name}}.",
+    "unknown_key": "Unbekannter Schlüssel {{key}} in {{path}}; er wurde ignoriert.",
+    "review_overrides_recipe": "Die Review-Einstellungen des Repositorys ersetzen diese Teile der Review-Rolle des Rezepts: {{fields}}.",
+    "fix_without_loop": "„Korrigieren mit“ gilt nur für eine Review-Schleife. Schalte die Schleife ein, um es zu nutzen.",
+    "unknown_agent_name": "{{name}} ist kein Agent, den Claudette kennt.",
+    "command_without_agent": "{{name}} ist ein Befehl, aber es wurde kein Agent genannt, der ihn ausführt.",
+    "nothing_understood": "Darin steht nichts, das ein Review beschreibt. Nenne die Agenten und die Anzahl der Runden.",
+    "command_prompt_not_native": "Rolle {{role}}, Reviewer {{n}} führt /{{name}} aus, aber sein Agent kann keine Slash-Befehle ausführen. Er erhält den Text des Befehls, wenn /{{name}} eine Befehlsdatei ist, sonst das Reviewer-Briefing mit /{{name}} als Schwerpunkt.",
+    "command_prompt_not_native_merge": "Rolle {{role}}: Die Zusammenführung führt /{{name}} aus, aber ihr Agent kann keine Slash-Befehle ausführen. Sie erhält den Text des Befehls, wenn /{{name}} eine Befehlsdatei ist, sonst das Zusammenführungs-Briefing mit /{{name}} als Schwerpunkt."
+  }
+}

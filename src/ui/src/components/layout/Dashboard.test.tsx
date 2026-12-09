@@ -12,6 +12,7 @@ vi.mock("../../services/tauri/metrics", () => ({
   ),
   getAnalyticsMetrics: vi.fn(() => new Promise(() => {})),
   getWorkspaceUsageTotals: vi.fn(() => Promise.reject(new Error("unavailable"))),
+  getUsageBreakdown: vi.fn(() => new Promise(() => {})),
 }));
 
 import "../../i18n";

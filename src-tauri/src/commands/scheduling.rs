@@ -625,6 +625,9 @@ async fn dispatch_task_prompt_inner(
             false,
             false,
             input_values,
+            None,
+            None,
+            false,
             &app,
             &state,
         )
@@ -762,27 +765,84 @@ async fn dispatch_prompt_to_session_inner(
     scheduled_task_id: Option<String>,
     announce_session: Option<claudette::model::ChatSession>,
 ) -> Result<(), String> {
+    dispatch_prompt_with(
+        app,
+        chat_session_id,
+        prompt,
+        DispatchOptions {
+            backend_id,
+            model,
+            scheduled_task_id,
+            announce_session,
+            ..DispatchOptions::default()
+        },
+    )
+    .await
+}
+
+/// Per-send overrides for [`dispatch_prompt_with`]. `None` keeps the app
+/// default, exactly as an ordinary send that leaves the field out.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DispatchOptions {
+    pub backend_id: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// Pass it explicitly for automated sends: a missing level means `full`.
+    pub permission_level: Option<String>,
+    /// Override plan mode for this turn (`None` defaults to `false`).
+    pub plan_mode: Option<bool>,
+    pub scheduled_task_id: Option<String>,
+    pub announce_session: Option<claudette::model::ChatSession>,
+    /// Suppress clean `Finished` completion notifications (still alerts on
+    /// `Error`). Used for autonomous factory lead wake turns.
+    pub quiet_completion: bool,
+}
+
+/// The scheduler's dispatch path with every override exposed, for other
+/// app-originated sends (factory briefs). See
+/// [`dispatch_prompt_to_session_inner`] for the send-then-emit contract.
+pub(crate) async fn dispatch_prompt_with(
+    app: AppHandle,
+    chat_session_id: String,
+    prompt: String,
+    opts: DispatchOptions,
+) -> Result<(), String> {
+    let DispatchOptions {
+        backend_id,
+        model,
+        effort,
+        permission_level,
+        plan_mode,
+        scheduled_task_id,
+        announce_session,
+        quiet_completion,
+    } = opts;
     let state = app.state::<AppState>();
     let message_id = uuid::Uuid::new_v4().to_string();
 
-    let result = crate::commands::chat::send::send_chat_message(
-        chat_session_id.clone(),
-        Some(message_id.clone()),
-        prompt.clone(),
-        None,
-        None,
-        model,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        backend_id,
-        None,
-        scheduled_task_id.clone(),
-        app.clone(),
-        state,
+    // App-originated: never the owner's message (it must not release a
+    // hold on the lead's wakes).
+    let result = crate::commands::factory::orchestrator::not_the_owner(
+        crate::commands::chat::send::send_chat_message(
+            chat_session_id.clone(),
+            Some(message_id.clone()),
+            prompt.clone(),
+            None,
+            permission_level,
+            model,
+            None,
+            None,
+            plan_mode,
+            effort,
+            None,
+            None,
+            backend_id,
+            None,
+            scheduled_task_id.clone(),
+            quiet_completion.then_some(true),
+            app.clone(),
+            state,
+        ),
     )
     .await;
 

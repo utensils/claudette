@@ -38,10 +38,14 @@ mod discovery;
 mod endpoint_label;
 mod gateway;
 mod gateway_translate;
+mod harness;
 mod runtime_dispatch;
 
 pub use gateway::BackendGateway;
-pub use runtime_dispatch::{resolve_backend_request_defaults, resolve_backend_runtime};
+pub(crate) use harness::{agent_identity, lacks_slash_commands};
+pub use runtime_dispatch::{
+    backend_kind_for_id, resolve_backend_request_defaults, resolve_backend_runtime,
+};
 
 use antigravity_gate::{apply_detected_first_class_gates, resolve_gated_backend_list_default};
 use auto_detect::{

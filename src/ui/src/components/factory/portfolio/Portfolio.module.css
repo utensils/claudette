@@ -1,0 +1,204 @@
+.panel {
+  margin: var(--space-3) var(--space-4) 0;
+}
+
+.actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  min-width: 880px;
+  border-collapse: collapse;
+  font-size: var(--type-body-size);
+  color: var(--text-primary);
+}
+
+.table th {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  font-size: var(--type-caption-size);
+  font-weight: normal;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.table td {
+  padding: var(--space-3);
+  vertical-align: middle;
+  border-top: 1px solid var(--divider);
+}
+
+.glyphCol {
+  width: 1%;
+  padding-right: 0;
+}
+
+.row {
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--hover-bg-subtle);
+}
+
+.sortButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sortButton:hover {
+  color: var(--text-primary);
+}
+
+.sortButton:focus-visible,
+.nameButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.nameCell {
+  min-width: 0;
+}
+
+.nameButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: var(--type-body-strong-weight);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sub {
+  font-size: var(--type-caption-size);
+  color: var(--text-muted);
+}
+
+.deliverySub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.deliveryBranch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.health {
+  /* Health is a sentence: it wraps instead of widening the table. */
+  min-width: 160px;
+  max-width: 280px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+.health_waiting_on_you {
+  color: var(--accent-warning-fg);
+}
+
+.health_stalled,
+.health_budget {
+  color: var(--accent-warning-fg);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.faint {
+  color: var(--text-faint);
+}
+
+.attention {
+  color: var(--accent-warning-fg);
+  font-weight: var(--type-body-strong-weight);
+}
+
+.percent {
+  color: var(--text-muted);
+}
+
+.over {
+  color: var(--accent-warning-fg);
+}
+
+.meterCell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.meter {
+  width: 48px;
+}
+
+.bars rect {
+  fill: var(--data-base);
+}
+
+.totals th,
+.totals td {
+  border-top: 1px solid var(--border-subtle);
+  font-weight: var(--type-body-strong-weight);
+}
+
+.totals th {
+  color: var(--text-muted);
+}
+
+.inbox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--divider);
+  font-size: var(--type-body-size);
+  color: var(--text-muted);
+}
+
+.inboxText {
+  flex: 1;
+  min-width: 0;
+}
+
+.note {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--type-body-size);
+  color: var(--text-muted);
+}
+
+.error {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--type-body-size);
+  color: var(--accent-error-fg);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

@@ -15,6 +15,7 @@ import {
 } from "../reasoningControls";
 import { applySelectedModel } from "../applySelectedModel";
 import { applyPlanModeMountDefault, setPlanModeAndPersist } from "../planModePersistence";
+import { ReviewLevelPill } from "../../factory/recipe/ReviewLevelPill";
 import { ToolbarPill } from "./ToolbarPill";
 import { resolveNewChatDefaultModel } from "../newChatMenuModel";
 import { ReasoningPill } from "./ReasoningPill";
@@ -222,6 +223,8 @@ export function ComposerToolbar({
       />
 
       <ReasoningPill sessionId={sessionId} disabled={mutationDisabled} />
+
+      <ReviewLevelPill sessionId={sessionId} />
 
       <ClaudeFlagsTooltip resolved={resolvedFlags} />
 

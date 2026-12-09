@@ -74,6 +74,12 @@ pub struct CreateParams<'a> {
     /// so every call site — GUI, IPC, WS server, future callers — enforces
     /// the invariant uniformly.
     pub input_values: Option<&'a HashMap<String, String>>,
+    /// Base branch/ref to cut the new branch from. `None` uses
+    /// `repo.base_branch` (or the repository's default branch).
+    pub base_branch_override: Option<&'a str>,
+    /// Explicit branch name to create instead of `<branch_prefix><allocated_name>`.
+    /// Collisions fail immediately rather than auto-suffixing.
+    pub branch_name_override: Option<&'a str>,
 }
 
 /// Validate a repository's declared input schema against a supplied value
@@ -118,6 +124,13 @@ pub fn validate_repository_inputs(
         coerced.insert(key.to_string(), value);
     }
     Ok(Some(coerced))
+}
+
+/// Refuse to archive or delete a workspace that leads an active or paused
+/// factory (D27). Callers that stop agents or run scripts before archiving
+/// call this first.
+pub fn check_removable(db: &Database, workspace_id: &str) -> Result<(), OpsError> {
+    crate::factory::lead::check_workspace_removable(db, workspace_id).map_err(OpsError::Factory)
 }
 
 /// Result of a successful [`create`]. `default_session_id` is the chat
@@ -203,6 +216,41 @@ async fn create_inner(
         validate_repository_inputs(repo, params.input_values).map_err(OpsError::Validation)?;
 
     let repo_path = repo.path.clone();
+    let effective_base = params.base_branch_override.or(repo.base_branch.as_deref());
+
+    if let Some(branch_override) = params.branch_name_override {
+        let workspaces = db.list_workspaces()?;
+        if workspaces
+            .iter()
+            .any(|w| w.repository_id == repo.id && w.branch_name == branch_override)
+        {
+            return Err(OpsError::Validation(format!(
+                "Branch '{}' is already used by another workspace",
+                branch_override
+            )));
+        }
+        if git::local_branch_exists(&repo_path, branch_override)
+            .await
+            .map_err(OpsError::Git)?
+        {
+            return Err(OpsError::Validation(format!(
+                "Branch '{}' already exists",
+                branch_override
+            )));
+        }
+        let worktrees = git::list_worktrees(&repo_path)
+            .await
+            .map_err(OpsError::Git)?;
+        if worktrees
+            .iter()
+            .any(|wt| wt.branch.as_deref() == Some(branch_override))
+        {
+            return Err(OpsError::Validation(format!(
+                "Branch '{}' is already checked out in a worktree",
+                branch_override
+            )));
+        }
+    }
 
     let (allocation, actual_path) = {
         let mut last_collision: Option<git::GitError> = None;
@@ -210,7 +258,7 @@ async fn create_inner(
 
         for _ in 0..CREATE_WORKTREE_ALLOCATION_ATTEMPTS {
             let workspaces = db.list_workspaces()?;
-            let allocation = allocate_workspace_name(
+            let mut allocation = allocate_workspace_name(
                 repo,
                 &workspaces,
                 params.name,
@@ -219,13 +267,16 @@ async fn create_inner(
             )
             .await
             .map_err(|e| OpsError::Repo(e.to_string()))?;
+            if let Some(branch_override) = params.branch_name_override {
+                allocation.branch_name = branch_override.to_string();
+            }
             let worktree_path_str = allocation.worktree_path.to_string_lossy().to_string();
 
             match git::create_worktree(
                 &repo_path,
                 &allocation.branch_name,
                 &worktree_path_str,
-                repo.base_branch.as_deref(),
+                effective_base,
                 repo.default_remote.as_deref(),
             )
             .await
@@ -235,6 +286,16 @@ async fn create_inner(
                     break;
                 }
                 Err(err) if git::is_worktree_create_collision_error(&err) => {
+                    if let Some(branch_override) = params.branch_name_override
+                        && git::local_branch_exists(&repo_path, branch_override)
+                            .await
+                            .unwrap_or(false)
+                    {
+                        return Err(OpsError::Validation(format!(
+                            "Branch '{}' already exists",
+                            branch_override
+                        )));
+                    }
                     last_collision = Some(err);
                 }
                 Err(err) => return Err(OpsError::Git(err)),
@@ -867,6 +928,7 @@ pub async fn archive(
     hooks: &dyn OpsHooks,
     params: ArchiveParams<'_>,
 ) -> Result<ArchiveOutput, OpsError> {
+    check_removable(db, params.workspace_id)?;
     let workspaces = db.list_workspaces()?;
     let ws = workspaces
         .iter()
@@ -1281,6 +1343,8 @@ mod tests {
                 name: "scratch",
                 branch_prefix: "test/",
                 input_values: None,
+                base_branch_override: None,
+                branch_name_override: None,
             },
         )
         .await
@@ -1308,6 +1372,8 @@ mod tests {
                 name: "agent-pipeline",
                 branch_prefix: "test/",
                 input_values: None,
+                base_branch_override: None,
+                branch_name_override: None,
             },
         )
         .await
@@ -1320,6 +1386,96 @@ mod tests {
                 .unwrap()
         );
         assert!(!db.claim_branch_auto_rename(&created.workspace.id).unwrap());
+    }
+
+    #[tokio::test]
+    async fn create_supports_branch_name_override_and_base_branch_override() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let worktree_base = tempfile::tempdir().unwrap();
+        let hooks = RecordingHooks::default();
+
+        // Create lead workspace with an explicit integration branch name.
+        let lead = create_preserving_supplied_name(
+            &mut db,
+            &hooks,
+            worktree_base.path(),
+            CreateParams {
+                repo_id: &repo.id,
+                name: "release-lead",
+                branch_prefix: "ignored/",
+                input_values: None,
+                base_branch_override: None,
+                branch_name_override: Some("feat/release"),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(lead.workspace.name, "release-lead");
+        assert_eq!(lead.workspace.branch_name, "feat/release");
+
+        // A second workspace requesting the same explicit branch collides and fails.
+        let dup = create_preserving_supplied_name(
+            &mut db,
+            &hooks,
+            worktree_base.path(),
+            CreateParams {
+                repo_id: &repo.id,
+                name: "other-lead",
+                branch_prefix: "ignored/",
+                input_values: None,
+                base_branch_override: None,
+                branch_name_override: Some("feat/release"),
+            },
+        )
+        .await;
+        assert!(matches!(dup, Err(OpsError::Validation(_))), "{dup:?}");
+
+        // Commit on the integration branch in the lead worktree, then cut a worker
+        // workspace from `feat/release` via `base_branch_override`.
+        let lead_wt = std::path::PathBuf::from(&lead.worktree_path);
+        std::fs::write(lead_wt.join("release.txt"), "v1\n").unwrap();
+        assert!(
+            crate::process::command("git")
+                .args(["add", "release.txt"])
+                .current_dir(&lead_wt)
+                .status()
+                .await
+                .unwrap()
+                .success()
+        );
+        assert!(
+            crate::process::command("git")
+                .args(["commit", "-m", "seed integration branch"])
+                .current_dir(&lead_wt)
+                .status()
+                .await
+                .unwrap()
+                .success()
+        );
+        let integration_sha = crate::git::head_commit(&lead.worktree_path).await.unwrap();
+
+        let worker = create_preserving_supplied_name(
+            &mut db,
+            &hooks,
+            worktree_base.path(),
+            CreateParams {
+                repo_id: &repo.id,
+                name: "release-task-1",
+                branch_prefix: "test/",
+                input_values: None,
+                base_branch_override: Some("feat/release"),
+                branch_name_override: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(worker.workspace.branch_name, "test/release-task-1");
+        assert_eq!(
+            crate::git::head_commit(&worker.worktree_path)
+                .await
+                .unwrap(),
+            integration_sha
+        );
     }
 
     /// Regression for the cross-caller bug Copilot caught on #807: the WS
@@ -1357,6 +1513,8 @@ mod tests {
                 name: "feature",
                 branch_prefix: "test/",
                 input_values: None, // caller doesn't yet support inputs
+                base_branch_override: None,
+                branch_name_override: None,
             },
         )
         .await;
@@ -1414,6 +1572,8 @@ mod tests {
                 name: "feature",
                 branch_prefix: "test/",
                 input_values: Some(&supplied),
+                base_branch_override: None,
+                branch_name_override: None,
             },
         )
         .await
@@ -1443,6 +1603,73 @@ mod tests {
     /// IPC flow: when the row is hard-deleted, the hook must announce
     /// `Deleted` (not `Archived`) so the frontend can `removeWorkspace`
     /// instead of marking a row that no longer exists as archived.
+    /// D27: a workspace leading an active or paused factory cannot be
+    /// archived; once the factory ends it can.
+    #[tokio::test]
+    async fn archive_refuses_a_running_factorys_lead_workspace() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let worktree_base = tempfile::tempdir().unwrap();
+        let created = create(
+            &mut db,
+            &crate::ops::NoopHooks,
+            worktree_base.path(),
+            CreateParams {
+                repo_id: &repo.id,
+                name: "lead",
+                branch_prefix: "test/",
+                input_values: None,
+                base_branch_override: None,
+                branch_name_override: None,
+            },
+        )
+        .await
+        .unwrap();
+        let (factory, _) = crate::factory::lead::create_factory_with_lead(
+            &db,
+            crate::factory::state::NewFactory {
+                repository_id: repo.id.clone(),
+                lead_workspace_id: created.workspace.id.clone(),
+                lead_session_id: None,
+                name: "F".into(),
+                goal: String::new(),
+                recipe: Default::default(),
+                permissions: Default::default(),
+                max_workers: 1,
+                budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
+            },
+            Vec::new(),
+            crate::factory::lead::NewLeadRun {
+                role_id: "lead".into(),
+                agent: Default::default(),
+                permission: "full".into(),
+                chat_session_id: created.default_session_id.clone(),
+                choice_reason: None,
+            },
+        )
+        .unwrap();
+        let params = || ArchiveParams {
+            workspace_id: &created.workspace.id,
+            delete_branch: true,
+        };
+        let err = archive(&mut db, &crate::ops::NoopHooks, params())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, OpsError::Factory(e) if e.code() == "lead_workspace_in_use"
+                && e.to_string().contains("complete or archive the factory first")),
+            "{err:?}"
+        );
+        assert!(std::path::Path::new(&created.worktree_path).exists());
+        assert_eq!(db.list_factories().unwrap().len(), 1);
+
+        crate::factory::lead::complete_factory_with_lead(&db, &factory.id).unwrap();
+        archive(&mut db, &crate::ops::NoopHooks, params())
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn archive_emits_deleted_when_branch_deleted() {
         let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
@@ -1458,6 +1685,8 @@ mod tests {
                 name: "feature",
                 branch_prefix: "test/",
                 input_values: None,
+                base_branch_override: None,
+                branch_name_override: None,
             },
         )
         .await
@@ -1506,6 +1735,8 @@ mod tests {
                 name: "feature",
                 branch_prefix: "test/",
                 input_values: None,
+                base_branch_override: None,
+                branch_name_override: None,
             },
         )
         .await
@@ -1556,6 +1787,8 @@ mod tests {
                 name: "feature",
                 branch_prefix: "test/",
                 input_values: None,
+                base_branch_override: None,
+                branch_name_override: None,
             },
         )
         .await
@@ -1641,6 +1874,8 @@ mod tests {
                     name,
                     branch_prefix: "test/",
                     input_values: None,
+                    base_branch_override: None,
+                    branch_name_override: None,
                 },
             )
             .await
@@ -1703,6 +1938,8 @@ mod tests {
                 name: "archived",
                 branch_prefix: "test/",
                 input_values: None,
+                base_branch_override: None,
+                branch_name_override: None,
             },
         )
         .await
@@ -1716,6 +1953,8 @@ mod tests {
                 name: "active",
                 branch_prefix: "test/",
                 input_values: None,
+                base_branch_override: None,
+                branch_name_override: None,
             },
         )
         .await
@@ -1785,6 +2024,8 @@ mod tests {
                     name,
                     branch_prefix: "test/",
                     input_values: None,
+                    base_branch_override: None,
+                    branch_name_override: None,
                 },
             )
             .await

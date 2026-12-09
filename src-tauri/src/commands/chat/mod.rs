@@ -322,11 +322,13 @@ mod mcp_inject_tests {
             claudette::agent::build_claude_args("s", "hi", false, &[], None, &settings, false);
         let at = args.iter().position(|a| a == "--settings").unwrap();
         let json: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
-        // Documents are on in this config, so the doc tools are granted too.
+        // Both report tools are pre-approved (D33 for report_submit), and
+        // documents are on in this config, so the doc tools are granted too.
         assert_eq!(
             json["permissions"]["allow"],
             serde_json::json!([
                 "mcp__claudette__report_agent_progress",
+                "mcp__claudette__report_submit",
                 "mcp__claudette__doc_search",
                 "mcp__claudette__doc_guide",
                 "mcp__claudette__doc_create",

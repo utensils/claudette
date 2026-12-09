@@ -21,6 +21,12 @@ import { CreateScheduledTaskModal } from "./CreateScheduledTaskModal";
 import { UsageModal } from "../usage/UsageModal";
 import { MetricDetailModal } from "../metrics/detail/MetricDetailModal";
 import { METRIC_DETAIL_MODAL } from "../metrics/detail/types";
+import { LazyFactoryView, lazyView } from "../factory/lazyView";
+
+// Loaded only when someone opens it.
+const SetupFactorySheet = lazyView(() =>
+  import("./SetupFactorySheet").then((m) => m.SetupFactorySheet),
+);
 
 export function ModalRouter() {
   const activeModal = useAppStore((s) => s.activeModal);
@@ -68,6 +74,12 @@ export function ModalRouter() {
       return <CreateScheduledTaskModal />;
     case METRIC_DETAIL_MODAL:
       return <MetricDetailModal />;
+    case "createFactory":
+      return (
+        <LazyFactoryView views={[SetupFactorySheet]}>
+          <SetupFactorySheet />
+        </LazyFactoryView>
+      );
     default:
       return null;
   }

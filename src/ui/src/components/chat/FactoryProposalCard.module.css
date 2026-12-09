@@ -1,0 +1,110 @@
+.card {
+  margin: var(--space-3) 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--edge-highlight);
+  overflow: hidden;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--type-body-size);
+}
+
+.title {
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-primary);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  font-size: var(--type-body-size);
+}
+
+.label {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--type-caption-size);
+  color: var(--text-muted);
+}
+
+.tasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.task {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.riskTag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+}
+
+.more {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  text-decoration: underline;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-caption-size);
+  color: var(--text-muted);
+}
+
+.why {
+  font-size: var(--type-caption-size);
+  color: var(--text-muted);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.note {
+  margin-left: auto;
+  font-size: var(--type-caption-size);
+  color: var(--text-muted);
+}
+
+.error {
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: var(--type-caption-size);
+  color: var(--status-stopped);
+}

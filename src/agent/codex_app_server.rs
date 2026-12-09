@@ -1,3 +1,4 @@
+mod stdout_dispatch;
 mod subagents;
 
 use std::collections::BTreeMap;
@@ -15,6 +16,7 @@ use tokio::sync::oneshot;
 
 use super::environment::build_agent_command;
 use super::provider_subagents::ChildApprovals;
+use super::review_gate;
 use super::{
     AgentEvent, AssistantMessage, ContentBlock, ControlRequestInner, Delta, FileAttachment,
     InnerStreamEvent, StartContentBlock, StreamEvent, TokenUsage, TurnHandle,
@@ -779,34 +781,26 @@ impl CodexAppServerSession {
         let thread_id = self.thread_id.clone();
         let resume_thread = self.resume_thread_id.clone();
         let pid = self.pid;
+        let mut dispatch = stdout_dispatch::StdoutDispatch {
+            pid,
+            level: self.permission_level,
+            worktree: self.working_dir.clone(),
+            event_tx: event_tx.clone(),
+            rate_limits_tx,
+            pending: pending.clone(),
+            stdin,
+            active_turn_id,
+            manual_compaction_in_flight,
+            turn_output,
+            thread_id,
+            resume_thread,
+            children: subagents::ChildThreads::new(approvals),
+        };
         tokio::spawn(async move {
             let mut reader = tokio::io::BufReader::new(stdout);
-            let mut children = subagents::ChildThreads::new(approvals);
             loop {
                 match read_jsonrpc_message(&mut reader).await {
-                    Ok(Some(message)) => {
-                        if let Some(root) = thread_id
-                            .lock()
-                            .await
-                            .as_deref()
-                            .or(resume_thread.as_deref())
-                            && children.route(root, &message, &event_tx)
-                        {
-                            continue;
-                        }
-                        route_app_server_message(
-                            pid,
-                            &event_tx,
-                            &rate_limits_tx,
-                            &pending,
-                            stdin.as_ref(),
-                            Some(&active_turn_id),
-                            Some(&manual_compaction_in_flight),
-                            Some(&turn_output),
-                            message,
-                        )
-                        .await;
-                    }
+                    Ok(Some(message)) => dispatch.dispatch(message).await,
                     Ok(None) => {
                         fail_pending_requests(
                             &pending,
@@ -1332,6 +1326,9 @@ impl CodexResponseRouter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodexPermissionLevel {
     Readonly,
+    /// Factory reviewers: exactly the `readonly` mapping, but every approval
+    /// Codex raises is answered by `review_gate`, never the owner (T27).
+    Review,
     Standard,
     Full,
 }
@@ -1379,7 +1376,16 @@ pub struct CodexPermissionMapping {
 impl CodexPermissionLevel {
     pub fn from_claudette_level(level: &str) -> Self {
         match level {
+            // `review` (factory reviewers) uses the read-only sandbox, like
+            // `readonly`. Codex has no tool allowlist: a review session relies
+            // on Codex's own read-only sandbox, which runs read-only commands
+            // (`git diff`, `rg`, `ls`) but blocks file writes and network
+            // access, so `gh` cannot reach GitHub at this level. Its
+            // approvals (policy `untrusted`, as `readonly`) are answered by
+            // `review_gate`, never the owner. Policy `never` cannot be used:
+            // Codex then declines MCP calls itself, `report_submit` included.
             "readonly" => Self::Readonly,
+            "review" => Self::Review,
             "standard" => Self::Standard,
             "full" => Self::Full,
             _ => Self::Readonly,
@@ -1392,7 +1398,7 @@ impl CodexPermissionLevel {
 
     pub fn mapping_with_dirs(self, additional_dirs: &[String]) -> CodexPermissionMapping {
         match self {
-            Self::Readonly => CodexPermissionMapping {
+            Self::Readonly | Self::Review => CodexPermissionMapping {
                 approval_policy: CodexApprovalPolicy::UnlessTrusted,
                 thread_sandbox: CodexSandboxMode::ReadOnly,
                 turn_sandbox_policy: CodexSandboxPolicy::ReadOnly {
@@ -3902,6 +3908,35 @@ mod tests {
         assert_eq!(value, json!({"method": "initialized"}));
     }
 
+    /// `review` is its own level (so `review_gate` answers its approvals) but
+    /// gets exactly the `readonly` sandbox, network off, and approval policy
+    /// `untrusted`: with `never`, Codex declines MCP calls itself, so a
+    /// reviewer could not call `report_submit` (seen live, T27). Replaces the
+    /// pre-T27 `review_level_maps_like_readonly`.
+    #[test]
+    fn review_level_is_distinct_but_maps_like_readonly() {
+        let review = CodexPermissionLevel::from_claudette_level("review");
+        let readonly = CodexPermissionLevel::from_claudette_level("readonly");
+        assert_eq!(review, CodexPermissionLevel::Review);
+        assert_eq!(readonly, CodexPermissionLevel::Readonly);
+        let dirs = vec!["/extra".to_string()];
+        assert_eq!(review.mapping(), readonly.mapping());
+        assert_eq!(
+            review.mapping_with_dirs(&dirs),
+            readonly.mapping_with_dirs(&dirs)
+        );
+        assert_eq!(
+            review.mapping(),
+            CodexPermissionMapping {
+                approval_policy: CodexApprovalPolicy::UnlessTrusted,
+                thread_sandbox: CodexSandboxMode::ReadOnly,
+                turn_sandbox_policy: CodexSandboxPolicy::ReadOnly {
+                    network_access: false
+                },
+            }
+        );
+    }
+
     #[test]
     fn permission_levels_map_to_codex_policy_and_sandbox() {
         assert_eq!(
@@ -6080,6 +6115,7 @@ mod tests {
             root_path: "/repo".into(),
             default_branch: "main".into(),
             branch_name: "feat/x".into(),
+            session_vars: Vec::new(),
         };
         let options = CodexAppServerOptions {
             agent_identity: Some(identity.clone()),

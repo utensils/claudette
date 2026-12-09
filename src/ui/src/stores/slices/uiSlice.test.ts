@@ -195,3 +195,35 @@ describe("uiSlice documents library and pane", () => {
     expect(useAppStore.getState().documentPaneWidth).toBe(640);
   });
 });
+
+describe("uiSlice.factoryExpanded", () => {
+  beforeEach(() => {
+    useAppStore.setState({ factoryExpanded: {}, repoCollapsed: { "repo-a": true } });
+  });
+
+  it("starts collapsed for every factory", () => {
+    expect(useAppStore.getState().factoryExpanded).toEqual({});
+  });
+
+  it("toggles by deleting the key rather than writing false", () => {
+    useAppStore.getState().toggleFactoryExpanded("f1");
+    useAppStore.getState().toggleFactoryExpanded("f2");
+    expect(useAppStore.getState().factoryExpanded).toEqual({ f1: true, f2: true });
+
+    useAppStore.getState().toggleFactoryExpanded("f1");
+    expect(useAppStore.getState().factoryExpanded).toEqual({ f2: true });
+  });
+
+  it("leaves the state object alone when expanding an already expanded factory", () => {
+    useAppStore.getState().expandFactory("f1");
+    const before = useAppStore.getState();
+    useAppStore.getState().expandFactory("f1");
+    expect(useAppStore.getState()).toBe(before);
+  });
+
+  it("is not touched by expandRepo, which new workspaces use", () => {
+    useAppStore.getState().expandRepo("repo-a");
+    expect(useAppStore.getState().repoCollapsed).toEqual({});
+    expect(useAppStore.getState().factoryExpanded).toEqual({});
+  });
+});

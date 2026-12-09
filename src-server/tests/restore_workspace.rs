@@ -107,6 +107,8 @@ async fn restore_workspace_recreates_worktree_for_archived() {
             name: "feature",
             branch_prefix: "test/",
             input_values: None,
+            base_branch_override: None,
+            branch_name_override: None,
         },
     )
     .await
@@ -191,6 +193,8 @@ async fn restore_workspace_errors_when_workspace_already_active() {
             name: "feature",
             branch_prefix: "test/",
             input_values: None,
+            base_branch_override: None,
+            branch_name_override: None,
         },
     )
     .await

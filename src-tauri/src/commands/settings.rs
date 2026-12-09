@@ -449,6 +449,7 @@ pub fn run_notification_command(
         root_path,
         default_branch,
         branch_name,
+        session_vars: Vec::new(),
     };
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     if let Ok(Some(cmd)) = db.get_app_setting("notification_command")
@@ -970,6 +971,7 @@ mod tests {
             root_path: "/home/user/repo".into(),
             default_branch: "main".into(),
             branch_name: "claudette/my-workspace".into(),
+            session_vars: Vec::new(),
         }
     }
 

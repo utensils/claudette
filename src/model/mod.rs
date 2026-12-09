@@ -11,6 +11,11 @@ mod checkpoint;
 pub mod diff;
 mod document;
 mod end_reason;
+pub mod factory;
+pub mod factory_overview;
+pub mod factory_proposal;
+pub mod factory_review_loop;
+pub mod factory_status;
 mod metric_detail;
 mod metrics;
 mod pinned_prompt;
@@ -18,6 +23,8 @@ mod remote_connection;
 mod repository;
 mod repository_input;
 mod terminal_tab;
+pub mod turn_usage;
+pub mod usage_breakdown;
 mod workspace;
 
 pub use agent_conclusion::AgentConclusion;
@@ -38,10 +45,28 @@ pub use document::{
     SearchScope, SearchSnippet, WarningCode, WriteOrigin, WriteSource,
 };
 pub use end_reason::EndReason;
+pub use factory::{
+    BlockingFinding, DeliveryMode, Factory, FactoryEvent, FactoryEventKind, FactoryLease,
+    FactoryPermissions, FactoryRun, FactoryStatus, FactoryTask, LeaseKind, ParseFactoryEnumError,
+    PromptSource, Recipe, RecipeAgent, RecipeMerge, RecipeRole, ReportCheck, ReviewVerdict,
+    ReviewerReport, RiskChecked, RoleKind, RunStatus, TaskRisk, TaskStage, WorkerReport,
+    WorkerReportStatus,
+};
+pub use factory_status::ReviewLoopState;
+pub use factory_status::{
+    DEFAULT_SILENCE_THRESHOLD_SECONDS, LastRunEnd, MIN_SILENCE_THRESHOLD_SECONDS,
+    SILENCE_THRESHOLD_SETTING, StallAction, StallCause, StallDetail, StallInfo,
+};
+pub use factory_status::{
+    DONE_COLUMN_LIMIT, EventLine, FactoryMembership, FactoryStatusSnapshot, LeaseConflict,
+    MembershipRole, OWNER_ACTION_LIMIT, PendingRequestKind, PendingRequestSummary,
+    PendingSubagentRequest, RunSummary, SpawnBlock, SpawnDecision, StageColumn, TaskSummary,
+};
 pub use metric_detail::{
-    ChurnCounts, ChurnDetail, CommitRow, CommitsDetail, CostDetail, CostSource, DailyPoint,
-    EndReasonCount, FailedSessionRow, MetricDetail, MetricKind, MetricSplit, RepoSplit, RowList,
-    SessionRow, SessionsDetail, SuccessCounts, SuccessDetail, TokensDetail, UsageSessionRow,
+    ChurnCounts, ChurnDetail, CommitRow, CommitsDetail, CostDetail, CostSource as MetricCostSource,
+    DailyPoint, EndReasonCount, FailedSessionRow, MetricDetail, MetricKind, MetricSplit, RepoSplit,
+    RowList, SessionRow, SessionsDetail, SuccessCounts, SuccessDetail, TokensDetail,
+    UsageSessionRow,
 };
 pub use metrics::{
     AgentCommit, AgentSession, AnalyticsMetrics, DashboardMetrics, DeletedWorkspaceSummary,
@@ -55,4 +80,5 @@ pub use repository_input::{
     validate_schema as validate_input_schema,
 };
 pub use terminal_tab::{TerminalTab, TerminalTabKind};
+pub use turn_usage::{CostSource, TurnUsage};
 pub use workspace::{AgentStatus, Workspace, WorkspaceStatus};
