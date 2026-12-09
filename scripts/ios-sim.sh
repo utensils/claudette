@@ -120,8 +120,12 @@ mobile_version() {
 # version. Not `--build-number`: that appends to the version (0.30.0.7), and
 # App Store Connect takes at most three integers.
 tauri_config() {
-  local json
-  json="{\"version\":\"$(mobile_version)\""
+  # Captured on its own line: inside a larger $(...) or string, a failed
+  # lookup would not stop the script (errexit is off in command
+  # substitutions) and the CLI would get an empty version.
+  local json v
+  v="$(mobile_version)" || exit 1
+  json="{\"version\":\"$v\""
   if [ -n "${IOS_BUILD_NUMBER:-}" ]; then
     [[ "$IOS_BUILD_NUMBER" =~ ^[1-9][0-9]{0,17}$ ]] \
       || die "IOS_BUILD_NUMBER must be a positive integer (got \"$IOS_BUILD_NUMBER\")"
@@ -142,8 +146,10 @@ apply_branding() {
   local log
   log="$(cd "$mobile" && run_tauri icon "$icon_source" --ios-color "$app_bg" -o "$out" 2>&1)" \
     || { echo "$log" >&2; die "tauri icon failed"; }
-  # The CLI's file names must match the catalog's Contents.json exactly, or
-  # some sizes would keep Tauri's logo. A CLI bump that renames them fails here.
+  # The CLI must write exactly the PNG file names the generated catalog
+  # holds (its Contents.json refers to those), or some sizes would keep
+  # Tauri's logo. Compares the two directory listings, so a CLI bump that
+  # renames them fails here.
   diff <(cd "$iconset" && ls -1 ./*.png) <(cd "$out/ios" && ls -1 ./*.png) >/dev/null \
     || die "tauri icon's iOS file names no longer match $iconset; update apply_branding"
   # `tauri icon` draws on --ios-color but still writes an alpha channel, and
@@ -163,7 +169,7 @@ apply_branding() {
 cmd_init() {
   check_apple_tools
   local config
-  config="$(tauri_config)"
+  config="$(tauri_config)" || exit 1
   rm -rf "$apple"
   (cd "$mobile" && run_tauri ios init --ci --skip-targets-install --config "$config")
   apply_branding
@@ -185,7 +191,7 @@ cmd_build() {
   check_apple_tools
   check_sim_runtime "$(xcrun --sdk iphonesimulator --show-sdk-version)"
   local config
-  config="$(tauri_config)"
+  config="$(tauri_config)" || exit 1
   # A project left signed for a team by `archive` would make this unsigned
   # simulator build try that team's signing; regenerate it without one.
   if [ ! -f "$apple/project.yml" ] || grep -q 'DEVELOPMENT_TEAM' "$apple/project.yml"; then
@@ -211,7 +217,7 @@ cmd_archive() {
     || die "set IOS_BUILD_NUMBER to a build number higher than any already uploaded for this version"
   check_apple_tools
   local config
-  config="$(tauri_config)"
+  config="$(tauri_config)" || exit 1
   # Regenerate so the team is in the whole project, not only the build
   # settings `ios build` refreshes from the environment.
   cmd_init
