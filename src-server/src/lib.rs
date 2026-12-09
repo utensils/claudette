@@ -2,6 +2,7 @@ pub mod auth;
 pub mod handler;
 pub mod host;
 pub mod mdns;
+pub mod mobile;
 pub mod pairing;
 pub mod relay;
 pub mod relay_direct;

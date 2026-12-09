@@ -457,6 +457,8 @@ pub async fn dispatch(
             *guard = None;
             Ok(json!(null))
         }
+        // Mobile-facing methods live in their own module (`mobile.rs`).
+        m if crate::mobile::handles(m) => crate::mobile::dispatch(state, m, params).await,
         _ => Err(format!("Unknown method: {method}")),
     }
 }

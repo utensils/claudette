@@ -228,6 +228,25 @@ async fn exactly_one_forwarder_after_many_reconnects() {
     assert_eq!(manager.list().await.len(), 1);
 }
 
+/// The forwarder passes every event on by name, whatever the name: one a
+/// newer host adds reaches the webview (which ignores names it has no
+/// listener for) rather than being dropped or stopping the stream.
+#[tokio::test(start_paused = true)]
+async fn events_with_unknown_names_are_forwarded() {
+    let first = FakeTransport::new();
+    let (_manager, _connector, sink) = start(first.clone(), vec![]).await;
+    first.emit("inbox-from-the-future");
+    first.emit("agent-stream");
+    settle().await;
+    assert_eq!(
+        *sink.events.lock().unwrap(),
+        [
+            ("c".to_string(), "inbox-from-the-future".to_string()),
+            ("c".to_string(), "agent-stream".to_string()),
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn resume_racing_the_timer_connects_once() {
     let t1 = FakeTransport::new();

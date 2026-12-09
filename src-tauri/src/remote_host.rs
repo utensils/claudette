@@ -292,6 +292,10 @@ impl RpcHost for TauriRpcHost {
                 crate::pty::close_pty(u64_param(&params, "pty_id")?, self.state()).await?;
                 Ok(json!(null))
             }
+            // Mobile-facing methods live in their own module (`mobile_rpc.rs`).
+            m if crate::mobile_rpc::handles(m) => {
+                crate::mobile_rpc::dispatch(app, m, &params).await
+            }
             _ => {
                 // The standalone server's `create_workspace` takes
                 // `repository_id`; the IPC handler takes `repo_id`.

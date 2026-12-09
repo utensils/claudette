@@ -25,7 +25,7 @@ use claudette::relay::session::{
     AcceptorHandle, ConnectOptions, JoinApprovals, RelayTransport, SessionError, SessionTimings,
     connect_to_contact, end_reason,
 };
-use claudette::remote_access::methods::REMOTE_METHODS;
+use claudette::remote_access::methods::all_remote_methods;
 use claudette::remote_access::scope::{MethodScope, method_scope};
 use claudette::remote_access::{AuthorizedCall, FORBIDDEN_RPC_CODE, Role};
 use claudette::transport::{ServerEvent, Transport};
@@ -570,7 +570,7 @@ async fn a_guest_granted_one_workspace_cannot_see_or_call_another() {
     }
 
     // Every method, naming B: refused before reaching the host.
-    for (method, _) in REMOTE_METHODS {
+    for (method, _) in all_remote_methods() {
         let rule = method_scope(method).unwrap();
         if matches!(rule, MethodScope::NoHostData | MethodScope::Listing) {
             continue;

@@ -4,6 +4,7 @@ pub use child_run::{ChildRun, ChildRunStatus};
 mod subagent;
 pub use subagent::{SubagentRun, SubagentRunUpdate};
 mod attachment;
+pub mod capabilities;
 pub mod cesp;
 mod chat_message;
 mod chat_session;

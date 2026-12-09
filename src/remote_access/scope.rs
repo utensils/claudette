@@ -181,12 +181,14 @@ pub const METHOD_SCOPES: &[(&str, MethodScope)] = &[
 ];
 
 /// The scope rule of `method`, `None` when it has none (refused to a
-/// scoped caller).
+/// scoped caller). Mobile area methods declare theirs in their area
+/// (`crate::model::capabilities`).
 pub fn method_scope(method: &str) -> Option<MethodScope> {
     METHOD_SCOPES
         .iter()
         .find(|(name, _)| *name == method)
         .map(|(_, rule)| *rule)
+        .or_else(|| crate::model::capabilities::area_method(method).map(|m| m.scope))
 }
 
 /// The kind of id an event payload key holds.
