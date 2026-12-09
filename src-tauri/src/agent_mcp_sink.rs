@@ -125,6 +125,11 @@ async fn handle_payload(
     ) {
         return BridgeResponse::err(refusal);
     }
+    if let Some(refusal) =
+        crate::agent_mcp_documents::review_write_refusal(&payload, &db_path, &chat_session_id)
+    {
+        return refusal;
+    }
     match payload {
         payload @ (BridgePayload::DocSearch(_)
         | BridgePayload::DocGuide
