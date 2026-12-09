@@ -233,6 +233,9 @@ pub(crate) async fn respond_with(
                      plans, or permission escalations",
                 ));
             }
+            if approved && kind == PendingRequestKind::Approval {
+                super::lead_ceiling::check_lead_approval(host, &run, &pending)?;
+            }
             PromptReply::Approval {
                 approved,
                 reason: input.note.clone(),

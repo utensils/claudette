@@ -96,6 +96,9 @@ pub mod codes {
     /// The lead attempted to approve a file edit, command, plan, or permission
     /// escalation for a read-only review or merge-review run.
     pub const REVIEW_PERMISSION_CEILING: &str = "review_permission_ceiling";
+    /// The lead attempted to approve a member request only the owner may
+    /// approve (`factory::lead_ceiling`); it stays pending for the owner.
+    pub const OWNER_ONLY_APPROVAL: &str = "owner_only_approval";
     /// A move to `done` without the owner's approval (D32). Also a
     /// `FactoryError` code, so it is not in [`ALL`].
     pub const APPROVAL_REQUIRED: &str = crate::factory::approval::APPROVAL_REQUIRED;
@@ -104,6 +107,7 @@ pub mod codes {
         NO_ACTIVE_RUN,
         UNKNOWN_TOOL,
         REVIEW_PERMISSION_CEILING,
+        OWNER_ONLY_APPROVAL,
     ];
 }
 
