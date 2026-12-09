@@ -15,6 +15,7 @@ import styles from "./ChatPanel.module.css";
 import { HighlightedMessageMarkdown } from "./HighlightedMessageMarkdown";
 import { HighlightedPlainText } from "./HighlightedPlainText";
 import { MessageAttachment, isTextDataMediaType } from "./MessageAttachment";
+import { MessageAuthorLabel } from "./MessageAuthorLabel";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { roleClassKey, shouldRenderAsMarkdown } from "./messageRendering";
 import { PdfThumbnail } from "./PdfThumbnail";
@@ -109,7 +110,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
     >
       {msg.role === "User" && (
         <div className={styles.roleLabel}>
-          {t("you_label")}
+          <MessageAuthorLabel author={msg.author} workspaceId={msg.workspace_id} />
           {msg.scheduled_task_id && (
             <span className={styles.scheduledBadge} title={t("scheduled_badge_title")}>
               {t("scheduled_badge")}

@@ -27,6 +27,7 @@ export * from "./metrics";
 export * from "./notifications";
 export * from "./pinnedPrompts";
 export * from "./plan";
+export * from "./presence";
 export * from "./remoteControl";
 export * from "./repository";
 export * from "./sessionDirs";

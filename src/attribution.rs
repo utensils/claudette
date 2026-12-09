@@ -139,9 +139,15 @@ impl Author {
     }
 }
 
-/// The start of a fingerprint, enough to tell accounts apart at a glance.
+/// The start of a fingerprint, enough to tell accounts apart at a glance:
+/// its first three groups, or 16 characters if it has none.
 fn short_fingerprint(fingerprint: &str) -> String {
-    fingerprint.chars().take(16).collect()
+    let groups: Vec<&str> = fingerprint.split_whitespace().collect();
+    if groups.len() > 1 {
+        groups.iter().take(3).copied().collect::<Vec<_>>().join(" ")
+    } else {
+        fingerprint.chars().take(16).collect()
+    }
 }
 
 /// `name` as plain text safe to put in a prompt: control characters

@@ -18,7 +18,27 @@ export interface ChatMessage {
    *  it rather than the user typing it). `null`/absent for ordinary prompts;
    *  drives the "Scheduled" badge on the triggering user message. */
   scheduled_task_id?: string | null;
+  /** Who sent it, when not the user at the machine that holds the chat
+   *  (a paired device or a relay account). Absent for that user, and for
+   *  every message from before attribution. */
+  author?: MessageAuthor | null;
 }
+
+/** Who sent a message from another device (Rust `claudette::model::Author`). */
+export type MessageAuthor =
+  | { kind: "paired_device"; device_name: string }
+  | {
+      kind: "relay";
+      account_id: string;
+      /** The verified identity: the account's pinned device-log fingerprint. */
+      account_fingerprint: string;
+      device_id: string;
+      /** From the account's verified device log. */
+      device_name: string;
+      /** What the relay calls the account. Unverified: never show it alone. */
+      display_name?: string | null;
+      own_account?: boolean;
+    };
 
 export type SessionStatus = "Active" | "Archived";
 export type SessionAttentionKind = "Ask" | "Plan";
