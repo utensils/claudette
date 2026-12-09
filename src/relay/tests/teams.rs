@@ -970,12 +970,14 @@ async fn removal_stops_team_presence() {
         "{s:#?}"
     );
     // Kim's team topic was closed and is not rejoined.
+    // Kim's joins only: Sean's own join may land at any time.
+    let kim_key = device_b().public_identity().ed25519_public;
     let joins = |p: &FakePhoenix| {
         p.relay
             .lock()
-            .joins
+            .joins_by
             .iter()
-            .filter(|(t, _)| *t == topic)
+            .filter(|(t, d)| *t == topic && *d == kim_key)
             .count()
     };
     let before = joins(&phoenix);
@@ -1001,12 +1003,14 @@ async fn a_closed_team_topic_is_not_rejoined_while_listed() {
             .is_some_and(|t| t.presence == TeamPresence::Joined)
     })
     .await;
+    // Kim's joins only: Sean's own join may land at any time.
+    let kim_key = device_b().public_identity().ed25519_public;
     let joins = |p: &FakePhoenix| {
         p.relay
             .lock()
-            .joins
+            .joins_by
             .iter()
-            .filter(|(t, _)| *t == topic)
+            .filter(|(t, d)| *t == topic && *d == kim_key)
             .count()
     };
     let before = joins(&phoenix);
@@ -1036,12 +1040,14 @@ async fn reconnect_rereads_the_team_list_and_rejoins() {
     let (a, _, b, kim_id, team) = platform(&phoenix).await;
     let topic = format!("team:{team}");
     let kim_dev = device_b().public_identity().ed25519_public;
+    // Kim's joins only: Sean's own join may land at any time.
+    let kim_key = device_b().public_identity().ed25519_public;
     let joins = |p: &FakePhoenix| {
         p.relay
             .lock()
-            .joins
+            .joins_by
             .iter()
-            .filter(|(t, _)| *t == topic)
+            .filter(|(t, d)| *t == topic && *d == kim_key)
             .count()
     };
     wait_until(|| joins(&phoenix) >= 1).await;

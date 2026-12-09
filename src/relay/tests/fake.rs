@@ -94,6 +94,8 @@ pub struct FakeState {
     pub sockets: HashMap<[u8; 32], mpsc::UnboundedSender<Message>>,
     pub socket_accounts: HashMap<[u8; 32], Uuid>,
     pub joins: Vec<(String, Value)>,
+    /// Every `phx_join`, by topic and joining device.
+    pub joins_by: Vec<(String, [u8; 32])>,
     pub pushes: Vec<(String, String, Value)>,
     /// Rejoin payloads: the frames a socket sent, in order.
     pub frames: Vec<Value>,
@@ -727,7 +729,11 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                 }
             }
             "phx_join" => {
-                relay.lock().joins.push((topic_s.clone(), payload.clone()));
+                {
+                    let mut st = relay.lock();
+                    st.joins.push((topic_s.clone(), payload.clone()));
+                    st.joins_by.push((topic_s.clone(), me.device));
+                }
                 if topic_s == device_topic {
                     send(reply("ok", json!({})));
                 } else if topic_s == user_topic {
