@@ -87,7 +87,7 @@ describe("featuresFromReply", () => {
   });
 });
 
-describe("roleFromReply (#1203)", () => {
+describe("roleFromReply", () => {
   it("is unknown for a host that sends no role, so refusals still teach it", () => {
     expect(roleFromReply({ features: ["chat"] })).toBeNull();
     expect(roleFromReply({ features: ["chat"], role: null })).toBeNull();

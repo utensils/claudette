@@ -414,7 +414,7 @@ describe("role and the checking state", () => {
   });
 });
 
-describe("the role in the capabilities reply (#1203)", () => {
+describe("the role in the capabilities reply", () => {
   async function withRole(role?: string) {
     const host = new MockHost({ profile: "desktop", role });
     const client = new MobileClient({ transport: host, foreground: host.foreground });
