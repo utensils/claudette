@@ -342,6 +342,11 @@ impl RelayClient {
             AccountStatus::FirstContact(c) => c.log(),
         };
         check_inviter(&rec, &reply.record, &reply.signature, log, link_fingerprint)?;
+        // A link whose fingerprint this log matches vouches for it, so an
+        // earlier refusal of this inviter (a tampered redeem) is lifted.
+        if link_fingerprint.is_some() {
+            self.inner.teams.lift_refusal(inviter);
+        }
         let fingerprint = log.account_fingerprint();
         let verified = match status {
             AccountStatus::Pinned(_) => true,

@@ -510,6 +510,10 @@ impl TeamsState {
         self.publish(&st);
     }
 
+    fn lift_refusal(&self, account_id: Uuid) {
+        self.lock().refused_inviters.remove(&account_id);
+    }
+
     fn redeeming(&self) -> bool {
         self.lock().redeeming > 0
     }

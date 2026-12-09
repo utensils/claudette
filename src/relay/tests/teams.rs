@@ -329,6 +329,19 @@ async fn invite_link_fingerprint_mismatch_is_refused() {
     .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(b.client.pin(sean_id).unwrap().is_none(), "nothing pinned");
+
+    // A genuine link from Sean afterwards: its fingerprint matches, so the
+    // refusal is lifted and Sean is pinned.
+    let team2 = a.client.create_team("Infra").await.unwrap();
+    let invite = a.client.create_link_invite(team2, None).await.unwrap();
+    let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
+    let joined = b.client.redeem_invite_link(&link).await.unwrap();
+    assert!(joined.inviter_verified);
+    assert!(b.client.pin(sean_id).unwrap().is_some());
+    wait_teams(&b, "Sean pinned", |s| {
+        contact(s, sean_id).is_some_and(|c| c.status == ContactStatus::Pinned)
+    })
+    .await;
     a.client.shutdown().await;
     b.client.shutdown().await;
 }
@@ -798,6 +811,58 @@ async fn a_teammate_s_shared_device_can_be_asked_for_a_session() {
     b.client.shutdown().await;
 }
 
+/// Asking a teammate's device refreshes the pin from the relay's log and
+/// keeps the advanced pin, so a device the teammate just added is known
+/// to the session code that reads the pin next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_contact_connect_advances_the_stored_pin() {
+    let phoenix = FakePhoenix::start().await;
+    let (_a, sean_id, b, _, _) = platform(&phoenix).await;
+    let pinned = b.client.pin(sean_id).unwrap().unwrap();
+    let c = device_c();
+    let added = add_record(
+        sean_id,
+        &device_a(),
+        &c,
+        1,
+        pinned.head().1,
+        "Sean's server",
+    );
+    let mut served = pinned.log().entries().to_vec();
+    served.push(added.clone());
+    let c_id = c.public_identity().ed25519_public;
+    {
+        let mut st = phoenix.relay.lock();
+        st.served_logs.insert(sean_id, served);
+        let head = json!({"seq": 1, "hash": b64(&added.hash())});
+        let (sean_s, c_b64) = (sean_id.to_string(), b64(&c_id));
+        st.teams_fake.tamper_list = Some(Box::new(move |r| {
+            for t in r["teams"].as_array_mut().unwrap() {
+                for m in t["members"].as_array_mut().unwrap() {
+                    if m["account_id"] == json!(sean_s) {
+                        m["head"] = head.clone();
+                    }
+                }
+                t["shared_devices"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"account_id": sean_s, "device_id": c_b64}));
+            }
+        }));
+    }
+    // The device has no socket in the fake relay: the request itself is
+    // refused there, after the client's checks passed.
+    let err = b
+        .client
+        .send_contact_connect_request(sean_id, c_id, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RelayError::Remote(_)), "{err:?}");
+    let pin = b.client.pin(sean_id).unwrap().unwrap();
+    assert_eq!(pin.head().0, 1);
+    assert!(pin.require_active(&c_id).is_ok());
+}
+
 /// A link for another relay is refused before anything is sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_link_for_another_relay_is_refused_before_redeeming() {
@@ -833,8 +898,11 @@ async fn a_link_for_another_relay_is_refused_before_redeeming() {
 async fn teammate_key_substitution_by_the_relay_is_refused() {
     let phoenix = FakePhoenix::start().await;
     let (a, sean_id, b, kim_id, team) = platform(&phoenix).await;
-    wait_teams(&a, "Kim verified", |s| {
+    // Kim shares a real device first.
+    b.client.share_device_with_team(team, true).await.unwrap();
+    wait_teams(&a, "Kim pinned, device shown", |s| {
         contact(s, kim_id).is_some_and(|c| c.status == ContactStatus::Pinned)
+            && s.teams[0].devices.iter().any(|d| d.account_id == kim_id)
     })
     .await;
     let pinned = a.client.pin(kim_id).unwrap().unwrap();
@@ -887,6 +955,10 @@ async fn teammate_key_substitution_by_the_relay_is_refused() {
             .iter()
             .all(|d| d.device_id != mp.device_id()),
         "the substituted device is never shown"
+    );
+    assert!(
+        s.teams[0].devices.iter().all(|d| d.account_id != kim_id),
+        "no device of a refused teammate is shown: {s:#?}"
     );
     assert_eq!(
         a.client.pin(kim_id).unwrap().unwrap(),
