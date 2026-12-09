@@ -110,13 +110,7 @@ pub(super) fn observe_process(
                         .await;
                     }
                 }
-                Ok(AgentEvent::ProcessExited(code)) => {
-                    // The only listener while the process idles between
-                    // turns: close the session if it died with no turn on it.
-                    super::session_end::record_idle_exit(&app, &session, pid, code).await;
-                    break;
-                }
-                Err(RecvError::Closed) => break,
+                Ok(AgentEvent::ProcessExited(_)) | Err(RecvError::Closed) => break,
                 Err(RecvError::Lagged(count)) => {
                     tracing::warn!(count, "subagent observer missed process events");
                     disconnect(&app, &path, &session, pid, generation).await;

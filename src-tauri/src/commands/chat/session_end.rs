@@ -1,36 +1,14 @@
-//! When an `agent_sessions` row opens and closes around a process's life.
-//!
-//! Shared by every observer of an agent process: the hosted turn loop in
-//! `send.rs`, self-started turns (`send/detached_turns.rs`) and the
-//! per-process lifetime observer (`subagents::observe_process`), which is the
-//! only one still listening while the process sits idle between turns.
-//!
-//! Every decision here reads `AgentSessionState` and writes the row while the
-//! caller holds the `agents` lock. Stop claims a turn by clearing
-//! `active_pid` under that same lock (`lifecycle::take_stop_snapshot`) before
-//! it writes `stopped`, so a turn event is either handled before Stop claims
-//! the turn, or sees the claim and leaves the row to Stop.
+//! Decisions about a hosted turn's `agent_sessions` row that `send.rs`
+//! makes while it holds the `agents` lock: closing the row when a turn fails
+//! on a limit, and keeping it in step with the canonical id `system init`
+//! reports. Stop claims a turn by clearing `active_pid` under that same lock
+//! (`lifecycle::take_stop_snapshot`), so both decisions check that the turn
+//! still runs on their process before they touch the row.
 
-use tauri::{AppHandle, Manager};
-
-use claudette::agent::{AgentEvent, StreamEvent};
 use claudette::db::Database;
 use claudette::model::EndReason;
 
-use crate::state::{AgentSessionState, AppState};
-
-/// Which observer saw a process exit. Exactly one of them records it, so a
-/// hosted turn's own exit handling (in `send.rs`) is never raced.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExitWitness {
-    /// The owner of the turn running on the process: a self-started turn's
-    /// recorder. Records only while that turn still holds `active_pid`.
-    Turn,
-    /// The process lifetime observer. Records only when no turn is running
-    /// (`active_pid` is not this process): a running turn's owner records
-    /// its own exit.
-    Idle,
-}
+use crate::state::AgentSessionState;
 
 /// The session's persistent process is `pid`, i.e. the session has not been
 /// reset, slept, archived or respawned onto another process.
@@ -39,30 +17,6 @@ fn owns_process(session: &AgentSessionState, pid: u32) -> bool {
         .persistent_session
         .as_ref()
         .is_some_and(|ps| ps.pid() == pid)
-}
-
-/// Close the session's row when its persistent process exits. Returns the
-/// reason written, or `None` when this witness does not own the exit.
-pub(crate) fn end_session_on_process_exit(
-    session: Option<&AgentSessionState>,
-    pid: u32,
-    exit_code: Option<i32>,
-    witness: ExitWitness,
-    db: &Database,
-) -> Option<EndReason> {
-    let session = session?;
-    if session.session_id.is_empty() || !owns_process(session, pid) {
-        return None;
-    }
-    let turn_running = session.active_pid == Some(pid);
-    match witness {
-        ExitWitness::Turn if !turn_running => return None,
-        ExitWitness::Idle if turn_running => return None,
-        _ => {}
-    }
-    let reason = EndReason::from_process_exit(exit_code);
-    db.end_agent_session(&session.session_id, reason).ok()?;
-    Some(reason)
 }
 
 /// Close the session's row when the turn running on `pid` fails on a usage,
@@ -124,67 +78,11 @@ pub(crate) fn reconcile_init_session(
     let _ = db.update_agent_session_turn(canonical_sid, turn_count);
 }
 
-/// Record a self-started turn's event that can end its session: a limit
-/// `result`, or the process exiting mid-turn.
-pub(crate) async fn record_turn_event(
-    app: &AppHandle,
-    chat_session_id: &str,
-    pid: u32,
-    event: &AgentEvent,
-) {
-    if !matches!(
-        event,
-        AgentEvent::ProcessExited(_) | AgentEvent::Stream(StreamEvent::Result { .. })
-    ) {
-        return;
-    }
-    let state = app.state::<AppState>();
-    let agents = state.agents.read().await;
-    let Ok(db) = Database::open(&state.db_path) else {
-        return;
-    };
-    let session = agents.get(chat_session_id);
-    match event {
-        AgentEvent::ProcessExited(code) => {
-            end_session_on_process_exit(session, pid, *code, ExitWitness::Turn, &db);
-        }
-        AgentEvent::Stream(StreamEvent::Result {
-            subtype,
-            is_error,
-            result,
-            ..
-        }) => {
-            end_session_on_limit_result(session, pid, subtype, *is_error, result.as_deref(), &db);
-        }
-        _ => {}
-    }
-}
-
-/// Record a persistent process exiting while no turn runs on it.
-pub(crate) async fn record_idle_exit(
-    app: &AppHandle,
-    chat_session_id: &str,
-    pid: u32,
-    exit_code: Option<i32>,
-) {
-    let state = app.state::<AppState>();
-    let agents = state.agents.read().await;
-    if let Ok(db) = Database::open(&state.db_path) {
-        end_session_on_process_exit(
-            agents.get(chat_session_id),
-            pid,
-            exit_code,
-            ExitWitness::Idle,
-            &db,
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use claudette::agent::{AgentSession, CodexAppServerSession};
+    use claudette::agent::{AgentSession, CodexAppServerSession, StreamEvent};
     use claudette::model::{AgentStatus, Repository, Workspace, WorkspaceStatus};
 
     use super::*;
@@ -289,74 +187,6 @@ mod tests {
             workspace_id: "w1",
             repository_id: "r1",
         }
-    }
-
-    // --- F1-3: process exits during a self-started turn and while idle ---
-
-    #[test]
-    fn detached_turn_nonzero_exit_records_error() {
-        let db = seeded_db();
-        let session = live_session(&db, true);
-        assert_eq!(
-            end_session_on_process_exit(Some(&session), PID, Some(1), ExitWitness::Turn, &db),
-            Some(EndReason::Error)
-        );
-        assert_eq!(row(&db, "sid-1").2.as_deref(), Some("error"));
-        assert_eq!(row(&db, "sid-1").1, 0);
-    }
-
-    #[test]
-    fn idle_process_exit_records_reason_from_exit_code() {
-        for (code, reason) in [
-            (Some(0), EndReason::Completed),
-            (Some(137), EndReason::Error),
-            (None, EndReason::Error),
-        ] {
-            let db = seeded_db();
-            let session = live_session(&db, false);
-            assert_eq!(
-                end_session_on_process_exit(Some(&session), PID, code, ExitWitness::Idle, &db),
-                Some(reason)
-            );
-            assert_eq!(row(&db, "sid-1").2.as_deref(), Some(reason.as_str()));
-        }
-    }
-
-    #[test]
-    fn each_exit_is_recorded_by_exactly_one_witness() {
-        // Turn running: the idle observer must leave it to the turn's owner.
-        let db = seeded_db();
-        let session = live_session(&db, true);
-        assert_eq!(
-            end_session_on_process_exit(Some(&session), PID, Some(1), ExitWitness::Idle, &db),
-            None
-        );
-        assert_eq!(row(&db, "sid-1").0, None);
-        // Idle: a turn witness has no turn to speak for.
-        let session = live_session(&db, false);
-        assert_eq!(
-            end_session_on_process_exit(Some(&session), PID, Some(1), ExitWitness::Turn, &db),
-            None
-        );
-        assert_eq!(row(&db, "sid-1").0, None);
-    }
-
-    #[test]
-    fn exit_of_a_process_the_session_no_longer_owns_is_ignored() {
-        let db = seeded_db();
-        // Respawned onto another process (or reset/slept: no session at all).
-        let session = live_session(&db, false);
-        for witness in [ExitWitness::Idle, ExitWitness::Turn] {
-            assert_eq!(
-                end_session_on_process_exit(Some(&session), PID + 1, Some(1), witness, &db),
-                None
-            );
-            assert_eq!(
-                end_session_on_process_exit(None, PID, Some(1), witness, &db),
-                None
-            );
-        }
-        assert_eq!(row(&db, "sid-1").0, None);
     }
 
     // --- F1-1: limit results reported by Claude as success + is_error ---

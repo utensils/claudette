@@ -49,6 +49,41 @@ pub(super) fn take_stop_snapshot(session: &mut AgentSessionState) -> StopSnapsho
     (drained, interrupt_session, pid, ended_sid)
 }
 
+/// Halt the running turn, then close its session row (`end`). Interrupts
+/// through the harness protocol when it can, and falls back to killing the
+/// process. `end` runs only once the turn is halted: if the kill fails too,
+/// its error is returned and the row stays open. Returns whether the process
+/// was killed.
+async fn halt_turn_then_end<I, K>(
+    interrupt: Option<I>,
+    kill: Option<K>,
+    end: impl FnOnce(),
+) -> Result<bool, String>
+where
+    I: std::future::Future<Output = Result<(), String>>,
+    K: std::future::Future<Output = Result<(), String>>,
+{
+    let mut killed = false;
+    if let Some(interrupt) = interrupt {
+        if let Err(err) = interrupt.await {
+            tracing::warn!(
+                target: "claudette::chat",
+                error = %err,
+                "agent protocol interrupt failed; falling back to process kill"
+            );
+            if let Some(kill) = kill {
+                kill.await?;
+                killed = true;
+            }
+        }
+    } else if let Some(kill) = kill {
+        kill.await?;
+        killed = true;
+    }
+    end();
+    Ok(killed)
+}
+
 #[tauri::command]
 #[tracing::instrument(
     target = "claudette::chat",
@@ -86,32 +121,24 @@ pub async fn stop_agent(
     // oneshot, not the CLI — drop their channels so a suspended tool call gets a
     // cancelled result instead of hanging after the user stops the session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
-    // Stop aborts an in-flight turn but deliberately preserves the persisted
-    // Claude resume UUID and turn count so the next turn can continue the
-    // conversation via `--resume`. Only the agent_sessions audit row is closed
-    // out as a failure. Written before the interrupt so a failed `result`
-    // the interrupted turn emits cannot record its reason ahead of `stopped`
-    // (the first end call wins).
-    if let Some(sid) = ended_sid.as_deref().filter(|s| !s.is_empty()) {
-        let _ = db.end_agent_session(sid, EndReason::Stopped);
-    }
-    let mut killed = false;
-    if let Some(ps) = interrupt_session {
-        if let Err(err) = ps.interrupt_turn().await {
-            tracing::warn!(
-                target: "claudette::chat",
-                error = %err,
-                "agent protocol interrupt failed; falling back to process kill"
-            );
-            if let Some(pid) = pid_to_kill {
-                agent::stop_agent(pid).await?;
-                killed = true;
+    let killed = halt_turn_then_end(
+        interrupt_session.as_ref().map(|ps| ps.interrupt_turn()),
+        pid_to_kill.map(agent::stop_agent),
+        || {
+            // Stop aborts an in-flight turn but deliberately preserves the
+            // persisted Claude resume UUID and turn count so the next turn can
+            // continue the conversation via `--resume`. Only the
+            // agent_sessions audit row is closed out as a failure.
+            // A fresh connection: `Database` is not `Sync`, so the closure
+            // cannot borrow `db` across the awaits before it runs.
+            if let Some(sid) = ended_sid.as_deref().filter(|s| !s.is_empty())
+                && let Ok(db) = Database::open(&state.db_path)
+            {
+                let _ = db.end_agent_session(sid, EndReason::Stopped);
             }
-        }
-    } else if let Some(pid) = pid_to_kill {
-        agent::stop_agent(pid).await?;
-        killed = true;
-    }
+        },
+    )
+    .await?;
     // An interrupt leaves background tasks running; a kill ends them, and
     // `take_stop_snapshot` already cleared `active_pid`, so the exit handler
     // won't recognise the process to forget them itself.
@@ -432,7 +459,7 @@ pub async fn prepare_cross_harness_migration(
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_migration_to_session, take_stop_snapshot};
+    use super::{apply_migration_to_session, halt_turn_then_end, take_stop_snapshot};
     use crate::state::AgentSessionState;
     use claudette::agent::{AgentHarnessKind, AgentSession, CodexAppServerSession};
     use std::collections::HashMap;
@@ -708,5 +735,54 @@ mod tests {
             session.claude_remote_control.session_url.is_none(),
             "stale session_url must be cleared so it does not appear next to the new sid"
         );
+    }
+
+    // --- Stop writes `stopped` only once the turn is halted ---
+
+    type Step = std::future::Ready<Result<(), String>>;
+
+    fn ok() -> Option<Step> {
+        Some(std::future::ready(Ok(())))
+    }
+
+    fn fail(what: &str) -> Option<Step> {
+        Some(std::future::ready(Err(format!("{what} failed"))))
+    }
+
+    /// Run the helper and report (its result, whether the row was ended).
+    async fn halt(interrupt: Option<Step>, kill: Option<Step>) -> (Result<bool, String>, bool) {
+        let ended = std::cell::Cell::new(false);
+        let result = halt_turn_then_end(interrupt, kill, || ended.set(true)).await;
+        (result, ended.get())
+    }
+
+    #[tokio::test]
+    async fn stop_leaves_row_open_when_interrupt_and_kill_both_fail() {
+        let (result, ended) = halt(fail("interrupt"), fail("kill")).await;
+        assert_eq!(result, Err("kill failed".to_string()));
+        assert!(!ended, "a turn Stop could not halt keeps its row open");
+    }
+
+    #[tokio::test]
+    async fn stop_leaves_row_open_when_kill_fails_without_interrupt() {
+        let (result, ended) = halt(None, fail("kill")).await;
+        assert_eq!(result, Err("kill failed".to_string()));
+        assert!(!ended);
+    }
+
+    #[tokio::test]
+    async fn stop_ends_row_after_successful_interrupt() {
+        assert_eq!(halt(ok(), fail("kill")).await, (Ok(false), true));
+    }
+
+    #[tokio::test]
+    async fn stop_ends_row_after_fallback_kill() {
+        assert_eq!(halt(fail("interrupt"), ok()).await, (Ok(true), true));
+        assert_eq!(halt(None, ok()).await, (Ok(true), true));
+    }
+
+    #[tokio::test]
+    async fn stop_of_idle_session_ends_row() {
+        assert_eq!(halt(None, None).await, (Ok(false), true));
     }
 }
