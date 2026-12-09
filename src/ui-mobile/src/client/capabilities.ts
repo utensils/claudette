@@ -1,3 +1,4 @@
+import { parseRole, type Role } from "./access";
 import { asRecord, num, str, strings } from "./decode";
 
 // The capability handshake, ported from `src/model/capabilities/mod.rs`.
@@ -74,6 +75,11 @@ export interface HostCapabilities {
   /** The host answered the legacy way: baseline features only. */
   legacy: boolean;
   features: ReadonlySet<string>;
+  /**
+   * This phone's role on the host, if the reply says (#1203 adds it). `null`
+   * from every host today; the client then infers it from refusals.
+   */
+  role: Role | null;
 }
 
 /** Read a `capabilities` outcome, or the error that leaves it unknown. */
@@ -94,6 +100,10 @@ export function parseCapabilities(
       effectiveProtocol: Math.min(remoteProtocol, REMOTE_PROTOCOL),
       legacy: !Array.isArray(obj?.features),
       features: new Set(outcome.features),
+      role: (() => {
+        const role = obj && str(obj, "role");
+        return role ? parseRole(role) : null;
+      })(),
     },
   };
 }

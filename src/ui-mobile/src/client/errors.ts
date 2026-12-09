@@ -1,3 +1,4 @@
+import i18n from "../i18n";
 import { parseRoleRefusal, type Role } from "./access";
 import { asRecord, str } from "./decode";
 import { isNoLongerPendingMessage } from "./provisional";
@@ -41,7 +42,7 @@ export function toRpcError(raw: unknown): RpcError {
     return {
       kind: "offline",
       connectionId: str(obj, "connection_id") ?? "",
-      message: str(obj, "message") ?? "Not connected to the server.",
+      message: str(obj, "message") ?? i18n.t("client_not_connected"),
     };
   }
   const message =

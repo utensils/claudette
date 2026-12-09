@@ -152,6 +152,7 @@ export class MockHost implements Transport {
   private readonly listeners = new Map<string, Set<(payload: unknown) => void>>();
   private readonly states = new Map<string, ConnectionStatus>();
   private readonly held = new Map<string, HeldCall[]>();
+  private readonly heldCommands = new Map<string, (() => void)[]>();
   private foregroundHandlers = new Set<() => void>();
   private inbox: InboxWire = { needs_you: [], running: [] };
   /** What `resume_connections` does; nothing by default. */
@@ -193,6 +194,17 @@ export class MockHost implements Transport {
 
   release(method: string): void {
     this.held.delete(method);
+  }
+
+  /**
+   * Hold the replies of a Tauri command (`connect_saved`, `connection_states`).
+   * Each reply is computed when the command is invoked, as the native side
+   * would, and delivered when the test calls its entry.
+   */
+  holdCommand(command: string): (() => void)[] {
+    const list: (() => void)[] = [];
+    this.heldCommands.set(command, list);
+    return list;
   }
 
   /** `send_rpc` calls, optionally for one method. */
@@ -253,6 +265,13 @@ export class MockHost implements Transport {
 
   invoke(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
     this.calls.push({ command, args });
+    const reply = this.invokeNow(command, args);
+    const held = this.heldCommands.get(command);
+    if (!held) return reply;
+    return new Promise((resolve, reject) => held.push(() => reply.then(resolve, reject)));
+  }
+
+  private invokeNow(command: string, args: Record<string, unknown>): Promise<unknown> {
     switch (command) {
       case "send_rpc":
         return this.rpc(

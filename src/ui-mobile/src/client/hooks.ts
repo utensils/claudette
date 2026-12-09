@@ -3,7 +3,7 @@ import type { Role } from "./access";
 import { getMobileClient, type MobileClient } from "./client";
 import type { ConnectionStatus } from "./connection";
 import type { InboxState } from "./inbox";
-import type { CapabilitiesState, ConnectionSession } from "./session";
+import type { CapabilitiesState, ConnectionSession, FeatureGate } from "./session";
 import { useStore } from "./store";
 
 // Hooks for screens. Wrap the app (or a test) in `MobileClientProvider` to
@@ -33,7 +33,10 @@ export function useCapabilities(connectionId: string): CapabilitiesState {
 }
 
 export function useRole(connectionId: string): Role | null {
-  return useStore(useSession(connectionId).role);
+  const session = useSession(connectionId);
+  useStore(session.capabilities);
+  useStore(session.role);
+  return session.effectiveRole();
 }
 
 /**
@@ -55,6 +58,14 @@ export function useCan(connectionId: string, feature: string, method?: string): 
  */
 export function useLinkUps(connectionId: string): number {
   return useStore(useSession(connectionId).linkUps);
+}
+
+/** Like `useCan`, but `checking` until the host's capabilities are known. */
+export function useFeatureGate(connectionId: string, feature: string, method?: string): FeatureGate {
+  const session = useSession(connectionId);
+  useStore(session.capabilities);
+  useStore(session.role);
+  return session.gate(feature, method);
 }
 
 export function useInbox(connectionId: string): InboxState {

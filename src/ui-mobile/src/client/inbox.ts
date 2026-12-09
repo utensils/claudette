@@ -1,3 +1,4 @@
+import i18n from "../i18n";
 import { RpcFailure, toRpcError, type RpcError } from "./errors";
 import type { RpcClient } from "./methods";
 import {
@@ -67,7 +68,7 @@ export function rpcInboxSource(rpc: RpcClient): InboxSource {
     async fetch() {
       const feed = decodeInboxFeed(await rpc.call(INBOX_METHOD, {}));
       if (!feed) {
-        throw new RpcFailure({ kind: "server", message: "The host sent an inbox this app can't read." });
+        throw new RpcFailure({ kind: "server", message: i18n.t("client_inbox_unreadable") });
       }
       return feed;
     },
@@ -158,7 +159,7 @@ export class InboxStore {
     if (item.kind !== answer.kind) {
       return Promise.resolve({
         status: "failed",
-        error: { kind: "server", message: `A ${answer.kind} answer can't answer a ${item.kind}.` },
+        error: { kind: "server", message: i18n.t("client_answer_kind_mismatch") },
       });
     }
     const generation = this.generation;

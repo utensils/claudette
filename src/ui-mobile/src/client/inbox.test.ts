@@ -148,11 +148,12 @@ describe("InboxStore", () => {
     await flush();
     expect(inbox.state.needsYou).toHaveLength(0);
 
-    // A fetch started after the answer is the authority again.
+    // A fetch started after the answer is the authority again: if the host
+    // still lists the item, it shows (the overlay must not hide it forever).
     void inbox.refresh();
-    fetches[2].resolve(feed());
+    fetches[2].resolve(feed(q));
     await flush();
-    expect(inbox.state.needsYou).toHaveLength(0);
+    expect(inbox.state.needsYou.map((i) => i.id)).toEqual([id]);
   });
 
   it("never drops an unanswered question across refetches", async () => {

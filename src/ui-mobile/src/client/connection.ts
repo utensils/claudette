@@ -102,22 +102,18 @@ export class ConnectionStore {
     return this.write(status);
   }
 
-  /** The version each connection is at, to hand to `applySnapshot`. */
+  /**
+   * The version each connection is at. Take it before a command whose reply
+   * carries a state (`connection_states()`, `connect_saved`): events travel
+   * on another channel and may arrive first.
+   */
   mark(): Map<string, number> {
     return new Map(this.versions);
   }
 
-  /**
-   * Apply `connection_states()`, skipping any connection that an event has
-   * changed since `mark` was taken. Returns the ids that came up.
-   */
-  applySnapshot(statuses: ConnectionStatus[], mark: Map<string, number>): string[] {
-    const up: string[] = [];
-    for (const s of statuses) {
-      if ((this.versions.get(s.connection_id) ?? 0) !== (mark.get(s.connection_id) ?? 0)) continue;
-      if (this.write(s)) up.push(s.connection_id);
-    }
-    return up;
+  /** Whether no state for `id` was applied since `mark` was taken; if one was, a reply read before it is stale. */
+  unchangedSince(id: string, mark: Map<string, number>): boolean {
+    return (this.versions.get(id) ?? 0) === (mark.get(id) ?? 0);
   }
 
   /**

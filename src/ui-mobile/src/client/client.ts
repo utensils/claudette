@@ -69,6 +69,8 @@ export class MobileClient {
   private readonly expectResumed = new Set<string>();
   private unlisteners: Unlisten[] = [];
   private started: Promise<void> | null = null;
+  /** Bumped by `stop`, so a `start` still installing its listeners removes them. */
+  private runs = 0;
 
   constructor(options: MobileClientOptions = {}) {
     this.transport = options.transport ?? tauriTransport;
@@ -80,11 +82,19 @@ export class MobileClient {
 
   /** Listen, then read the state of every connection. Idempotent. */
   start(): Promise<void> {
-    this.started ??= this.listenAndLoad();
+    if (!this.started) {
+      const run = this.listenAndLoad(this.runs);
+      this.started = run;
+      // A failed start can be retried.
+      run.catch(() => {
+        if (this.started === run) this.started = null;
+      });
+    }
     return this.started;
   }
 
   stop(): void {
+    this.runs += 1;
     for (const u of this.unlisteners) u();
     this.unlisteners = [];
     for (const t of this.changeTimers.values()) clearTimeout(t);
@@ -104,6 +114,9 @@ export class MobileClient {
 
   /** `connect_saved`, then sync if the link is up. Rejects with `RpcFailure`. */
   async connect(id: string): Promise<ConnectResult> {
+    // The reply's status is read before the reply travels back; a
+    // `connection-state` event that arrives first is newer.
+    const mark = this.connections.mark();
     let raw: unknown;
     try {
       raw = await this.transport.invoke("connect_saved", { id });
@@ -112,7 +125,9 @@ export class MobileClient {
     }
     const o = asRecord(raw) ?? {};
     const status = parseConnectionStatus(o.status);
-    if (status) this.applyStatus(status);
+    if (status && this.connections.unchangedSince(status.connection_id, mark)) {
+      this.applyStatus(status);
+    }
     this.ensureSynced(id);
     return {
       id: str(o, "id") ?? id,
@@ -154,9 +169,9 @@ export class MobileClient {
     }
   }
 
-  private async listenAndLoad(): Promise<void> {
+  private async listenAndLoad(run: number): Promise<void> {
     // Listen first, so nothing that happens while the snapshot loads is missed.
-    this.unlisteners = await Promise.all([
+    const settled = await Promise.allSettled([
       this.transport.listen(CONNECTION_STATE_EVENT, (p) => {
         const status = parseConnectionStatus(p);
         if (status) this.applyStatus(status);
@@ -170,7 +185,15 @@ export class MobileClient {
         if (id) this.onInboxChanged(id);
       }),
     ]);
-    this.unlisteners.push(this.foreground.onForeground(() => this.resume()));
+    const unlisteners = settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    const failed = settled.find((r) => r.status === "rejected");
+    if (failed || run !== this.runs) {
+      // A listener failed, or `stop` ran while they were being installed.
+      for (const u of unlisteners) u();
+      if (failed) throw failed.reason;
+      return;
+    }
+    this.unlisteners = [...unlisteners, this.foreground.onForeground(() => this.resume())];
 
     const mark = this.connections.mark();
     let raw: unknown;
@@ -182,7 +205,10 @@ export class MobileClient {
     const statuses = (Array.isArray(raw) ? raw : [])
       .map(parseConnectionStatus)
       .filter((s): s is ConnectionStatus => s !== null);
-    for (const id of this.connections.applySnapshot(statuses, mark)) this.session(id).linkUp();
+    if (run !== this.runs) return;
+    for (const s of statuses) {
+      if (this.connections.unchangedSince(s.connection_id, mark)) this.applyStatus(s);
+    }
   }
 
   // B1 reports `reconnecting` or `offline` between a lost link and the next

@@ -223,23 +223,36 @@ describe("reconnect and resume", () => {
   it("does not let the cold-start snapshot overwrite a newer event", async () => {
     const host = new MockHost();
     host.setStateQuietly(C, { state: "reconnecting", attempt: 1, next_retry_at: 0 });
-    const original = host.invoke.bind(host);
-    let releaseStates: () => void = () => {};
-    host.invoke = (command, args) => {
-      if (command !== "connection_states") return original(command, args);
-      const snapshot = original(command, args);
-      return new Promise((resolve) => {
-        releaseStates = () => resolve(snapshot);
-      });
-    };
+    const replies = host.holdCommand("connection_states");
     const client = new MobileClient({ transport: host, foreground: host.foreground });
     const started = client.start();
     await settle();
     host.reconnect(C); // newer than the snapshot being read
-    releaseStates();
+    replies[0]();
     await started;
     await settle();
     expect(client.connections.get(C)?.state).toBe("connected");
+  });
+
+  it("does not let connect_saved's reply overwrite a newer event", async () => {
+    const host = new MockHost();
+    host.setInbox({ needs_you: [wireQuestion()], running: [] });
+    host.setStateQuietly(C, { state: "reconnecting", attempt: 3, next_retry_at: 0 });
+    const client = new MobileClient({ transport: host, foreground: host.foreground });
+    await client.start();
+    const replies = host.holdCommand("connect_saved");
+    const connecting = client.connect(C); // the host answers `reconnecting`...
+    await settle();
+    host.reconnect(C); // ...then the retry lands, and its events arrive first
+    await settle();
+    replies[0]();
+    const result = await connecting;
+    await settle();
+    expect(result.status?.state).toBe("reconnecting"); // the reply as sent
+    expect(client.connections.get(C)?.state).toBe("connected");
+    expect(host.rpcCalls("capabilities")).toHaveLength(1);
+    expect(host.rpcCalls(INBOX_METHOD)).toHaveLength(1);
+    expect(client.session(C).inbox.state.needsYou).toHaveLength(1);
   });
 });
 
@@ -326,5 +339,74 @@ describe("relayed connections", () => {
     await settle();
     expect(host.rpcCalls("capabilities")).toHaveLength(1);
     expect(client.session("relay-1").supports(FEATURE.chat)).toBe(true);
+  });
+});
+
+describe("lifecycle", () => {
+  it("stops refetching a removed connection", async () => {
+    const { host, client } = await connected();
+    client.remove(C);
+    expect(client.connections.get(C)).toBeUndefined();
+    host.inboxChanged(C);
+    host.comeToForeground();
+    await settle(1000);
+    expect(host.rpcCalls(INBOX_METHOD)).toHaveLength(1);
+  });
+
+  it("keeps two live connections apart", async () => {
+    const { host, client } = await connected();
+    await client.connect("conn-2");
+    await settle();
+    expect(host.rpcCalls("capabilities").map((c) => c.connectionId)).toEqual([C, "conn-2"]);
+    host.drop("conn-2");
+    host.reconnect("conn-2");
+    host.inboxChanged(C);
+    await settle(1000);
+    const inboxCalls = host.rpcCalls(INBOX_METHOD).map((c) => c.connectionId);
+    expect(inboxCalls.filter((id) => id === C)).toHaveLength(2); // connect + change event
+    expect(inboxCalls.filter((id) => id === "conn-2")).toHaveLength(2); // connect + reconnect
+    expect(host.rpcCalls("capabilities")).toHaveLength(3);
+    expect(client.connections.get(C)?.state).toBe("connected");
+  });
+
+  it("removes listeners when stopped before they finished installing", async () => {
+    const host = new MockHost();
+    const client = new MobileClient({ transport: host, foreground: host.foreground });
+    const started = client.start();
+    client.stop();
+    await started;
+    host.setState(C, { state: "connected" });
+    await settle();
+    expect(client.connections.get(C)).toBeUndefined();
+  });
+
+  it("can start again after a listener failed to install", async () => {
+    const host = new MockHost();
+    const listen = host.listen.bind(host);
+    let fail = true;
+    host.listen = (event, handler) => (fail ? Promise.reject("no event system") : listen(event, handler));
+    const client = new MobileClient({ transport: host, foreground: host.foreground });
+    await expect(client.start()).rejects.toBe("no event system");
+    fail = false;
+    await client.start();
+    host.setState(C, { state: "connected" });
+    await settle();
+    expect(client.connections.get(C)?.state).toBe("connected");
+  });
+});
+
+describe("role and the checking state", () => {
+  it("prefers the role the capabilities reply carries", async () => {
+    const host = new MockHost();
+    host.reply("capabilities", () => ({ features: [FEATURE.planApproval], role: "viewer" }));
+    const client = new MobileClient({ transport: host, foreground: host.foreground });
+    await client.start();
+    const session = client.session(C);
+    expect(session.gate(FEATURE.planApproval)).toBe("checking");
+    await client.connect(C);
+    await settle();
+    expect(session.effectiveRole()).toBe("viewer");
+    expect(session.gate(FEATURE.planApproval, "submit_plan_approval")).toBe("unsupported");
+    expect(session.gate(FEATURE.planApproval, "get_chat_snapshot")).toBe("supported");
   });
 });

@@ -19,6 +19,13 @@ export type CapabilitiesState =
   /** The host didn't answer (offline, refused): unknown until the next sync. */
   | { status: "failed"; error: RpcError; previous: HostCapabilities | null };
 
+/**
+ * Whether to show something: `checking` while the host's capabilities are
+ * not known yet (show connecting, not an empty screen), then `supported` or
+ * `unsupported`.
+ */
+export type FeatureGate = "checking" | "supported" | "unsupported";
+
 export function currentCapabilities(state: CapabilitiesState): HostCapabilities | null {
   switch (state.status) {
     case "known":
@@ -37,7 +44,7 @@ export class ConnectionSession {
   readonly capabilities: Store<CapabilitiesState> = createStore<CapabilitiesState>({
     status: "unknown",
   });
-  /** This phone's role on the host; `null` until a refusal says (see ./access.ts). */
+  /** The role a refusal revealed (see ./access.ts); `effectiveRole` prefers the host's own word. */
   readonly role: Store<Role | null> = createStore<Role | null>(null);
   readonly inbox: InboxStore;
   /**
@@ -70,9 +77,22 @@ export class ConnectionSession {
     return currentCapabilities(this.capabilities.get())?.features.has(feature) ?? false;
   }
 
+  /** The role from `capabilities` when the host sends one (#1203), else the one a refusal revealed. */
+  effectiveRole(): Role | null {
+    return currentCapabilities(this.capabilities.get())?.role ?? this.role.get();
+  }
+
   /** `supports(feature)` and, when the role is known, the role may call `method`. */
   can(feature: string, method?: string): boolean {
-    return this.supports(feature) && (method === undefined || roleAllows(this.role.get(), method));
+    return (
+      this.supports(feature) && (method === undefined || roleAllows(this.effectiveRole(), method))
+    );
+  }
+
+  /** `can`, with "not known yet" told apart from "no". */
+  gate(feature: string, method?: string): FeatureGate {
+    if (currentCapabilities(this.capabilities.get()) === null) return "checking";
+    return this.can(feature, method) ? "supported" : "unsupported";
   }
 
   get isSyncing(): boolean {
