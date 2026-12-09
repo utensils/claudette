@@ -484,6 +484,8 @@ impl TeamsState {
         st.epoch += 1;
         st.contacts.insert(account_id, contact);
         self.publish(&st);
+        drop(st);
+        self.request_sync();
     }
 }
 
@@ -671,16 +673,32 @@ async fn run_worker(
             continue;
         }
         let Some(ch) = channels.upgrade() else { return };
-        sync(&inner, &ch).await;
+        // A sync overtaken by a push is redone at once, a few times at
+        // most; after that the next wake-up does it.
+        for _ in 0..MAX_STALE_SYNCS {
+            if sync(&inner, &ch).await != Synced::Stale {
+                break;
+            }
+        }
     }
 }
 
 /// Re-read `team_list`, re-check every teammate against its pin, and
 /// reconcile the team topics.
-async fn sync(inner: &Inner, ch: &ChannelsClient) {
+/// How often the worker redoes a sync a push overtook.
+const MAX_STALE_SYNCS: usize = 5;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Synced {
+    Done,
+    /// A push or a contact change landed meanwhile: nothing committed.
+    Stale,
+}
+
+async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
     let teams = &inner.teams;
     let Some(own) = *inner.own_account.read().expect("own account lock") else {
-        return;
+        return Synced::Done;
     };
     let offered = inner
         .discovery
@@ -693,7 +711,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) {
         st.available = false;
         st.error = None;
         teams.publish(&st);
-        return;
+        return Synced::Done;
     }
     let epoch = teams.lock().epoch;
     let reply = ch
@@ -712,7 +730,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) {
                 st.error = Some(e.to_string());
             }
             teams.publish(&st);
-            return;
+            return Synced::Done;
         }
     };
     let own_pin = inner.pins.load(own).ok().flatten();
@@ -737,8 +755,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) {
     let (to_join, to_leave) = {
         let mut st = teams.lock();
         if st.epoch != epoch {
-            // A push changed things meanwhile and queued another sync.
-            return;
+            return Synced::Stale;
         }
         st.own = Some(own);
         st.own_device = Some(inner.identity.public_identity().ed25519_public);
@@ -784,6 +801,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) {
             .join(&team_topic(t), json!({"app_version": inner.app_version}))
             .await;
     }
+    Synced::Done
 }
 
 /// Check one teammate's log against its pin. The relay's `head` only

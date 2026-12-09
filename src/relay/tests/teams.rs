@@ -737,8 +737,14 @@ async fn reconnect_rereads_the_team_list_and_rejoins() {
     };
     wait_until(|| joins(&phoenix) >= 1).await;
     let j0 = joins(&phoenix);
-    // Kim misses the `team_invited` push (pushes are not replayed, §7.3).
-    phoenix.relay.lock().socket_accounts.remove(&kim_dev);
+    // Kim misses the `team_invited` push (pushes are not replayed, §7.3),
+    // and a sync already in flight must not see the invite either, so the
+    // relay hides invites until the connection drops.
+    {
+        let mut st = phoenix.relay.lock();
+        st.socket_accounts.remove(&kim_dev);
+        st.teams_fake.tamper_list = Some(Box::new(|r| r["invites"] = json!([])));
+    }
     let second = a.client.create_team("Infra").await.unwrap();
     let invite = a
         .client
@@ -748,6 +754,7 @@ async fn reconnect_rereads_the_team_list_and_rejoins() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(b.client.teams_snapshot().invites.is_empty());
 
+    phoenix.relay.lock().teams_fake.tamper_list = None;
     phoenix.drop_all();
     let s = wait_teams(&b, "the missed invite", |s| {
         s.invites.iter().any(|i| i.invite_id == invite.invite_id)

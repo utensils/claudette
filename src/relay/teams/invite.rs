@@ -102,7 +102,7 @@ impl InviteLink {
     }
 
     pub(crate) fn secret(&self) -> &[u8; 32] {
-        &*self.secret
+        &self.secret
     }
 
     /// The link text. It holds the secret: show it to the user once.
