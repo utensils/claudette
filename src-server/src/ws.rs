@@ -11,6 +11,7 @@ use claudette::claude_help::ClaudeFlagDef;
 use claudette::env_provider::EnvCache;
 use claudette::env_provider::types::EnvMap;
 use claudette::plugin_runtime::PluginRegistry;
+use claudette::remote_access::{self, CallerContext};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpStream;
 use tokio::sync::{RwLock, broadcast};
@@ -275,6 +276,9 @@ struct Established {
     /// The session token this connection authenticated as (or was issued),
     /// so `revoke_session` knows what to forget.
     session_token: String,
+    /// Who the session is and what role it holds, read once at
+    /// authentication. Every request is checked against it.
+    caller: CallerContext,
 }
 
 /// Handshake and authenticate. `None` means the connection was dropped.
@@ -351,7 +355,9 @@ async fn establish(
         // Try session token first, then pairing token.
         if let Some(session_token) = params.get("session_token").and_then(|t| t.as_str()) {
             let mut cfg = ctx.config.lock().await;
-            if cfg.validate_session(session_token) {
+            if cfg.validate_session(session_token)
+                && let Some(caller) = cfg.session_caller(session_token)
+            {
                 let _ = cfg.save(&ctx.config_path);
                 let server_name = cfg.server.name.clone();
                 drop(cfg);
@@ -365,6 +371,7 @@ async fn establish(
                     read,
                     writer,
                     session_token: session_token.to_string(),
+                    caller,
                 });
             }
             drop(cfg);
@@ -377,7 +384,9 @@ async fn establish(
                 .unwrap_or("Unknown client");
 
             let mut cfg = ctx.config.lock().await;
-            if let Some(session_token) = cfg.pair(pairing_token, client_name) {
+            if let Some(session_token) = cfg.pair(pairing_token, client_name)
+                && let Some(caller) = cfg.session_caller(&session_token)
+            {
                 let _ = cfg.save(&ctx.config_path);
                 let server_name = cfg.server.name.clone();
                 drop(cfg);
@@ -394,6 +403,7 @@ async fn establish(
                     read,
                     writer,
                     session_token,
+                    caller,
                 });
             }
             drop(cfg);
@@ -435,7 +445,9 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
         mut read,
         writer,
         session_token,
+        caller,
     } = established;
+    let caller = Arc::new(caller);
 
     tracing::info!(target: "claudette::ws", peer = %addr, "authenticated connection");
 
@@ -483,7 +495,12 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
             },
             event = events.recv() => {
                 match event {
-                    Ok(envelope) => send_message(&writer, &envelope).await,
+                    // Each role sees only the events it may (terminal
+                    // output needs Operator).
+                    Ok(envelope) if remote_access::events::may_receive(caller.role, &envelope) => {
+                        send_message(&writer, &envelope).await
+                    }
+                    Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
                         tracing::warn!(
                             target: "claudette::ws",
@@ -563,6 +580,7 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
         let host = std::sync::Arc::clone(&host);
         let writer = std::sync::Arc::clone(&writer);
         let opened_ptys = std::sync::Arc::clone(&opened_ptys);
+        let caller = Arc::clone(&caller);
         tokio::spawn(async move {
             let id = request
                 .get("id")
@@ -573,7 +591,23 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
             let closing_pty = (method == "close_pty")
                 .then(|| params.get("pty_id").and_then(|v| v.as_u64()))
                 .flatten();
-            let result = host.dispatch(method, params).await;
+            let call = match crate::host::authorize_call(&*host, &caller, method, params).await {
+                Ok(call) => call,
+                Err(denied) => {
+                    tracing::info!(
+                        target: "claudette::ws",
+                        peer = %addr,
+                        session = %caller.session_id,
+                        method,
+                        role = %caller.role,
+                        "remote call refused"
+                    );
+                    let envelope = serde_json::json!({"id": id, "error": denied.rpc_error()});
+                    send_message(&writer, &envelope).await;
+                    return;
+                }
+            };
+            let result = host.dispatch(call).await;
             track_connection_ptys(&opened_ptys, method, closing_pty, &result);
             send_message(&writer, &handler::rpc_envelope(id, result)).await;
         });
@@ -585,10 +619,16 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
         .lock()
         .map(|mut set| set.drain().collect())
         .unwrap_or_default();
+    // Only a caller allowed `spawn_pty` can have opened any, and it may
+    // close them too.
     for pty_id in leftover {
-        let _ = host
-            .dispatch("close_pty", serde_json::json!({ "pty_id": pty_id }))
-            .await;
+        if let Ok(call) = remote_access::authorize(
+            &caller,
+            "close_pty",
+            serde_json::json!({ "pty_id": pty_id }),
+        ) {
+            let _ = host.dispatch(call).await;
+        }
     }
 
     tracing::info!(target: "claudette::ws", peer = %addr, "disconnected");

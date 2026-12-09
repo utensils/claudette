@@ -1,0 +1,103 @@
+//! The remote method → minimum-role table.
+//!
+//! Default deny: a method that is not listed here is refused for every
+//! remote caller, whatever its role. Adding an RPC method a paired device
+//! should reach means adding a row here; tests in each host crate fail
+//! while a method they serve has no row.
+//!
+//! Where a method didn't fit a role cleanly it sits at Owner, so nothing a
+//! paired device could do before roles existed is lost (every existing
+//! device is an Owner) and nothing is granted to a lower role by accident.
+//!
+//! Not listed, because the connection handles them before any host sees
+//! them: `authenticate` (any unauthenticated client) and `revoke_session`
+//! (any role may un-pair itself).
+
+use super::Role;
+
+/// Every remote-callable method and the lowest role that may call it.
+pub const REMOTE_METHODS: &[(&str, Role)] = &[
+    // Viewer: read chats, diffs, snapshots, events.
+    ("capabilities", Role::Viewer),
+    ("version", Role::Viewer),
+    ("load_initial_data", Role::Viewer),
+    ("list_repositories", Role::Viewer),
+    ("list_workspaces", Role::Viewer),
+    ("list_chat_sessions", Role::Viewer),
+    ("get_chat_session", Role::Viewer),
+    ("get_chat_snapshot", Role::Viewer),
+    ("load_chat_history", Role::Viewer),
+    ("load_completed_turns", Role::Viewer),
+    ("load_attachments_for_session", Role::Viewer),
+    ("load_attachment_data", Role::Viewer),
+    ("load_diff_files", Role::Viewer),
+    ("load_file_diff", Role::Viewer),
+    ("load_commit_file_diff", Role::Viewer),
+    ("get_subagent_runs", Role::Viewer),
+    ("resolve_subagent_model", Role::Viewer),
+    ("list_session_additional_dirs", Role::Viewer),
+    ("list_chat_child_processes", Role::Viewer),
+    ("list_child_runs", Role::Viewer),
+    // Clients call it on their own after showing a chat; no user action.
+    ("clear_attention", Role::Viewer),
+    // Collaborator: prompts and answers.
+    ("send_chat_message", Role::Collaborator),
+    ("steer_queued_chat_message", Role::Collaborator),
+    ("submit_agent_answer", Role::Collaborator),
+    ("create_chat_session", Role::Collaborator),
+    ("rename_chat_session", Role::Collaborator),
+    // Approver: approvals and stopping the agent.
+    ("submit_agent_approval", Role::Approver),
+    ("submit_plan_approval", Role::Approver),
+    ("stop_agent", Role::Approver),
+    ("stop_agent_background_task", Role::Approver),
+    ("request_child_run_stop", Role::Approver),
+    ("reset_agent_session", Role::Approver),
+    ("archive_chat_session", Role::Approver),
+    // Restarts the agent on another harness, at a level the caller picks.
+    ("prepare_cross_harness_migration", Role::Approver),
+    // Operator: terminals and workspaces.
+    ("spawn_pty", Role::Operator),
+    ("write_pty", Role::Operator),
+    ("resize_pty", Role::Operator),
+    ("close_pty", Role::Operator),
+    ("create_workspace", Role::Operator),
+    ("archive_workspace", Role::Operator),
+    ("restore_workspace", Role::Operator),
+    // Grants the agent access to arbitrary host paths.
+    ("add_session_additional_dir", Role::Operator),
+    ("remove_session_additional_dir", Role::Operator),
+    ("clear_session_additional_dirs", Role::Operator),
+    ("refresh_claude_flags", Role::Operator),
+    ("scm.detect_provider", Role::Operator),
+    ("plugin.list", Role::Operator),
+    // Owner: settings and everything else.
+    ("get_app_setting", Role::Owner),
+    // Reads any allow-listed plan file on the machine, not only the shared
+    // workspaces' plans.
+    ("read_plan_file", Role::Owner),
+    ("set_app_setting", Role::Owner),
+    ("delete_workspaces_bulk", Role::Owner),
+    ("schedule_wakeup", Role::Owner),
+    ("routine.create", Role::Owner),
+    ("routine.update", Role::Owner),
+    ("routine.list", Role::Owner),
+    ("routine.delete", Role::Owner),
+    ("routine.run", Role::Owner),
+    ("routine.pause", Role::Owner),
+    ("routine.resume", Role::Owner),
+    ("plugin.invoke", Role::Owner),
+    ("child_run.start", Role::Owner),
+    ("child_run.update", Role::Owner),
+    ("child_run.finish", Role::Owner),
+    ("child_run.poll", Role::Owner),
+];
+
+/// The lowest role that may call `method` remotely, or `None` when no
+/// remote caller may.
+pub fn required_role(method: &str) -> Option<Role> {
+    REMOTE_METHODS
+        .iter()
+        .find(|(name, _)| *name == method)
+        .map(|(_, role)| *role)
+}

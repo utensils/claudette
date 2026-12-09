@@ -58,7 +58,7 @@ const PROTOCOL_VERSION: u32 = 1;
 /// All methods this server accepts. Listed once so [`capabilities`]
 /// dispatch and the [`dispatch`] router stay in sync — adding a method
 /// means appending to this list and adding a match arm in `dispatch`.
-const METHODS: &[&str] = &[
+pub(crate) const METHODS: &[&str] = &[
     "capabilities",
     "version",
     "list_repositories",
@@ -1730,7 +1730,7 @@ fn build_workspace_info(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use claudette::model::{Repository, Workspace, WorkspaceStatus};
     use serde_json::json;
@@ -1816,7 +1816,7 @@ mod tests {
         }
     }
 
-    fn fresh_agent_state(
+    pub(crate) fn fresh_agent_state(
         session_id: &str,
         active_pid: Option<u32>,
     ) -> crate::state::AgentSessionState {

@@ -816,7 +816,7 @@ impl AppState {
 
     /// Register a blocking MCP interactive request and return the receiver the
     /// bridge handler awaits. The matching answer is delivered by
-    /// [`Self::take_mcp_reply`]; an abandoned request is cleaned up by
+    /// [`Self::take_mcp_reply_for_session`]; an abandoned request is cleaned up by
     /// [`Self::drain_mcp_replies_for_session`].
     pub async fn register_mcp_reply(
         &self,
@@ -844,9 +844,18 @@ impl AppState {
             .contains_key(tool_use_id)
     }
 
-    /// Remove and return the reply sender for `tool_use_id`, if present.
-    pub async fn take_mcp_reply(&self, tool_use_id: &str) -> Option<McpPendingReply> {
-        self.mcp_pending_replies.write().await.remove(tool_use_id)
+    /// Remove and return the reply sender for `tool_use_id` only if it
+    /// belongs to `chat_session_id`; otherwise leave it in place.
+    pub async fn take_mcp_reply_for_session(
+        &self,
+        chat_session_id: &str,
+        tool_use_id: &str,
+    ) -> Option<McpPendingReply> {
+        let mut replies = self.mcp_pending_replies.write().await;
+        if replies.get(tool_use_id)?.chat_session_id != chat_session_id {
+            return None;
+        }
+        replies.remove(tool_use_id)
     }
 
     /// Drop every pending MCP reply sender belonging to a session. Dropping the
@@ -1020,7 +1029,10 @@ mod create_slot_tests {
         assert!(state.is_mcp_pending("tu1").await);
 
         // The submit handler takes the sender and delivers the answer.
-        let pending = state.take_mcp_reply("tu1").await.expect("registered");
+        let pending = state
+            .take_mcp_reply_for_session("sess", "tu1")
+            .await
+            .expect("registered");
         assert_eq!(pending.chat_session_id, "sess");
         pending
             .reply
@@ -1050,7 +1062,10 @@ mod create_slot_tests {
 
         // …while an unrelated session's pending reply is untouched.
         assert!(state.is_mcp_pending("tu_other").await);
-        let pending = state.take_mcp_reply("tu_other").await.unwrap();
+        let pending = state
+            .take_mcp_reply_for_session("other", "tu_other")
+            .await
+            .unwrap();
         pending
             .reply
             .send(serde_json::json!({ "ok": true }))

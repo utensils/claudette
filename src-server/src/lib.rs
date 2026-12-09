@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 use crate::auth::ServerConfig;
-pub use crate::host::{RpcHost, StandaloneHost};
+pub use crate::host::{RpcHost, StandaloneHost, authorize_call};
 
 /// Revocation notices buffered per connection. A connection that lags
 /// re-checks its token against the config instead.

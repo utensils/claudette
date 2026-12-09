@@ -317,6 +317,14 @@ pub async fn dispatch(
                 .get("diff_layer")
                 .and_then(|v| v.as_str())
                 .map(String::from);
+            // Caller-supplied path and revision: confine to shared workspaces.
+            claudette::remote_access::confine::diff_request(
+                &open_db(state)?,
+                &worktree_path,
+                &file_path,
+                &merge_base,
+            )
+            .map_err(|e| e.to_string())?;
             handle_load_file_diff(
                 &worktree_path,
                 &file_path,
@@ -329,6 +337,13 @@ pub async fn dispatch(
             let worktree_path = param_str(&params, "worktree_path");
             let commit_hash = param_str(&params, "commit_hash");
             let file_path = param_str(&params, "file_path");
+            claudette::remote_access::confine::diff_request(
+                &open_db(state)?,
+                &worktree_path,
+                &file_path,
+                &commit_hash,
+            )
+            .map_err(|e| e.to_string())?;
             handle_load_commit_file_diff(&worktree_path, &commit_hash, &file_path).await
         }
         "spawn_pty" => {
@@ -367,6 +382,10 @@ pub async fn dispatch(
         }
         "set_app_setting" => {
             let key = param_str(&params, "key");
+            // Every caller here is remote: relay settings and role grants
+            // are never writable from another device, whatever its role.
+            claudette::remote_access::check_remote_setting_write(&key)
+                .map_err(|e| e.to_string())?;
             let value = param_str(&params, "value");
             handle_set_app_setting(state, &key, &value).await
         }
@@ -463,6 +482,23 @@ fn worktree_path_for_session(db: &Database, session_id: &str) -> Option<std::pat
         .into_iter()
         .find(|w| w.id == chat_session.workspace_id)?;
     ws.worktree_path.map(std::path::PathBuf::from)
+}
+
+/// Whether the running agent for a chat executes tools without asking:
+/// the level its CLI was spawned with (the first field of its
+/// [`spawn_signature`]) is `full`. `None` when no CLI is running.
+pub async fn session_bypasses_approval(state: &ServerState, chat_session_id: &str) -> Option<bool> {
+    let agents = state.agents.read().await;
+    let session = agents.get(chat_session_id)?;
+    session.persistent_session.as_ref()?;
+    signature_bypasses_approval(&session.spawn_signature)
+}
+
+/// Whether a [`spawn_signature`] was spawned at a level that bypasses
+/// approval. `None` for an empty signature (nothing spawned yet).
+fn signature_bypasses_approval(signature: &str) -> Option<bool> {
+    let level = signature.split('|').next()?;
+    (!level.is_empty()).then(|| claudette::permissions::is_bypass_tools(&tools_for_level(level)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2207,6 +2243,16 @@ fn resolve_extra_claude_flags(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_full_spawn_signature_bypasses_approval() {
+        let sig =
+            |level| spawn_signature(level, Some("opus"), None, None, None, None, None, None, &[]);
+        assert_eq!(signature_bypasses_approval(&sig("full")), Some(true));
+        assert_eq!(signature_bypasses_approval(&sig("standard")), Some(false));
+        assert_eq!(signature_bypasses_approval(&sig("readonly")), Some(false));
+        assert_eq!(signature_bypasses_approval(""), None);
+    }
 
     #[test]
     fn restored_session_without_a_process_is_not_reset_for_env_drift() {
