@@ -4,7 +4,8 @@
 //!
 //! Every input is checked before it reaches git:
 //! - the path is workspace-relative (no absolute path, `~`, drive prefix,
-//!   backslash, NUL or `..` segment);
+//!   NUL or `..` segment), normalized the way the block schema's check
+//!   normalizes it;
 //! - a commit is 7 to 40 hex digits, so no flag, ref name or range syntax
 //!   reaches the argv. It is resolved through `git rev-parse --disambiguate`
 //!   (object ids only, never refs) and confirmed with
@@ -118,7 +119,8 @@ pub async fn read_code_excerpt(
     worktree_path: &str,
     req: &CodeExcerptRequest<'_>,
 ) -> Result<CodeExcerpt, CodeExcerptError> {
-    validate_relative_path(req.relative_path)?;
+    let path = normalize_relative_path(req.relative_path)?;
+    let path = path.as_str();
     validate_range(req.from, req.to)?;
     let commit_hex = req.commit.map(validate_commit_hex).transpose()?;
     let diff_from_hex = req.diff_from.map(validate_commit_hex).transpose()?;
@@ -134,7 +136,6 @@ pub async fn read_code_excerpt(
         None => None,
     };
 
-    let path = req.relative_path;
     let at_commit = match read_side(worktree_path, path, &commit).await? {
         Side::NotText(why) => {
             return Err(CodeExcerptError::NotText(format!(
@@ -226,34 +227,36 @@ pub async fn read_code_excerpt(
     })
 }
 
-/// Workspace-relative path rules shared with the frontend's
-/// `sourcePathProblem`: no absolute path, home or drive prefix, backslash,
-/// NUL, empty or `.`/`..` segment.
-fn validate_relative_path(path: &str) -> Result<(), CodeExcerptError> {
+/// Apply the workspace-relative path rules of the frontend's
+/// `sourcePathProblem` and return the path git should see. Like that check,
+/// it trims and treats `\` as `/`, then refuses an empty path, NUL, an
+/// absolute, home or drive-prefixed path, and any `..` segment. Empty and
+/// `.` segments are dropped, so `./src//a.rs` reads `src/a.rs`.
+fn normalize_relative_path(path: &str) -> Result<String, CodeExcerptError> {
     let bad = |why: &str| Err(CodeExcerptError::InvalidPath(format!("{path:?} {why}")));
-    if path.is_empty() {
-        return bad("is empty");
-    }
-    if path.contains('\0') {
+    let normalized = path.trim().replace('\\', "/");
+    if normalized.contains('\0') {
         return bad("contains a NUL byte");
     }
-    if path.contains('\\') {
-        return bad("contains a backslash; use '/'");
-    }
-    let bytes = path.as_bytes();
-    if path.starts_with('/')
-        || path.starts_with('~')
+    let bytes = normalized.as_bytes();
+    if normalized.starts_with('/')
+        || normalized.starts_with('~')
         || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
     {
         return bad("is absolute; use a path relative to the workspace");
     }
-    if path
-        .split('/')
-        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-    {
-        return bad("has an empty, '.' or '..' segment");
+    let mut segments = Vec::new();
+    for segment in normalized.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => return bad("leaves the workspace (\"..\")"),
+            s => segments.push(s),
+        }
     }
-    Ok(())
+    if segments.is_empty() {
+        return bad("is empty");
+    }
+    Ok(segments.join("/"))
 }
 
 fn validate_range(from: u32, to: u32) -> Result<(), CodeExcerptError> {
@@ -666,17 +669,15 @@ mod tests {
         // With the pinned author, committer and dates in AUTHOR_ENV, these two
         // parentless commits of the empty tree share the prefix 66a50de
         // (found offline by hashing candidate messages).
-        let empty_tree = git(
-            tmp.path(),
-            &["hash-object", "-t", "tree", "-w", "/dev/null"],
-        );
+        // Git knows the empty tree without it being written.
+        let empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
         let a = git(
             tmp.path(),
-            &["commit-tree", "--no-gpg-sign", &empty_tree, "-m", "m3725"],
+            &["commit-tree", "--no-gpg-sign", empty_tree, "-m", "m3725"],
         );
         let b = git(
             tmp.path(),
-            &["commit-tree", "--no-gpg-sign", &empty_tree, "-m", "m36315"],
+            &["commit-tree", "--no-gpg-sign", empty_tree, "-m", "m36315"],
         );
         assert_eq!(
             &a[..7],
@@ -845,6 +846,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn insert_inside_the_range_is_a_change_and_at_its_edges_is_not() {
+        let tmp = tempdir().unwrap();
+        init(tmp.path());
+        let old = commit_file(tmp.path(), "a.txt", &numbered(1, 6));
+        let insert_after =
+            |n: u32| numbered(1, 6).replace(&format!("line {n}\n"), &format!("line {n}\nnew\n"));
+
+        // Range [3, 4]. Directly above line 3 and directly below line 4: unchanged.
+        for edge in [2, 4] {
+            commit_file(tmp.path(), "a.txt", &insert_after(edge));
+            let ex = read(tmp.path(), req("a.txt", Some(&old), 3, 4))
+                .await
+                .unwrap();
+            assert!(!ex.changed_at_head, "insert after line {edge}: {ex:?}");
+        }
+        // Between lines 3 and 4: changed, and HEAD shows the new line.
+        commit_file(tmp.path(), "a.txt", &insert_after(3));
+        let ex = read(tmp.path(), req("a.txt", Some(&old), 3, 4))
+            .await
+            .unwrap();
+        assert!(ex.changed_at_head);
+        assert_eq!(
+            texts(ex.head_lines.as_deref().unwrap()),
+            vec![(3, "line 3"), (4, "new"), (5, "line 4")]
+        );
+    }
+
+    #[tokio::test]
     async fn diff_from_returns_the_range_as_add_remove_context() {
         let tmp = tempdir().unwrap();
         init(tmp.path());
@@ -897,14 +926,28 @@ mod tests {
             "/etc/passwd",
             "~/a.txt",
             "C:/a.txt",
-            "dir\\a.txt",
+            "C:\\a.txt",
+            "..\\a.txt",
             "",
+            " ./ ",
         ] {
             let err = read(tmp.path(), req(path, None, 1, 1)).await.unwrap_err();
             assert!(
                 matches!(err, CodeExcerptError::InvalidPath(_)),
                 "{path:?}: {err:?}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn path_forms_the_block_schema_accepts_are_normalized() {
+        let tmp = tempdir().unwrap();
+        init(tmp.path());
+        commit_file(tmp.path(), "src/a.rs", "x\n");
+
+        for path in ["./src/a.rs", "src//a.rs", " src/a.rs ", "src\\a.rs"] {
+            let ex = read(tmp.path(), req(path, None, 1, 1)).await.unwrap();
+            assert_eq!(texts(&ex.lines), vec![(1, "x")], "{path:?}");
         }
     }
 

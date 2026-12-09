@@ -60,3 +60,81 @@ pub struct CodeExcerpt {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diff: Option<ExcerptDiff>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The frontend's `CodeExcerpt` type in `services/tauri/files.ts` mirrors
+    /// this shape: optional fields are absent, not null, and kinds are
+    /// lowercase.
+    #[test]
+    fn wire_shape_matches_the_typescript_type() {
+        let line = |n: u32| ExcerptLine {
+            n,
+            text: format!("l{n}"),
+        };
+        let mut excerpt = CodeExcerpt {
+            commit: "c".into(),
+            head_commit: "h".into(),
+            lines: vec![line(1)],
+            total_lines: 1,
+            changed_at_head: false,
+            head_lines: None,
+            exists_at_commit: true,
+            exists_at_head: true,
+            diff: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&excerpt).unwrap(),
+            json!({
+                "commit": "c",
+                "head_commit": "h",
+                "lines": [{ "n": 1, "text": "l1" }],
+                "total_lines": 1,
+                "changed_at_head": false,
+                "exists_at_commit": true,
+                "exists_at_head": true,
+            })
+        );
+
+        excerpt.head_lines = Some(vec![line(2)]);
+        excerpt.diff = Some(ExcerptDiff {
+            from: "f".into(),
+            lines: vec![
+                ExcerptDiffLine {
+                    kind: ExcerptDiffKind::Add,
+                    old_n: None,
+                    new_n: Some(1),
+                    text: "a".into(),
+                },
+                ExcerptDiffLine {
+                    kind: ExcerptDiffKind::Remove,
+                    old_n: Some(1),
+                    new_n: None,
+                    text: "r".into(),
+                },
+                ExcerptDiffLine {
+                    kind: ExcerptDiffKind::Context,
+                    old_n: Some(2),
+                    new_n: Some(2),
+                    text: "c".into(),
+                },
+            ],
+        });
+        let value = serde_json::to_value(&excerpt).unwrap();
+        assert_eq!(value["head_lines"], json!([{ "n": 2, "text": "l2" }]));
+        assert_eq!(
+            value["diff"],
+            json!({
+                "from": "f",
+                "lines": [
+                    { "kind": "add", "new_n": 1, "text": "a" },
+                    { "kind": "remove", "old_n": 1, "text": "r" },
+                    { "kind": "context", "old_n": 2, "new_n": 2, "text": "c" },
+                ],
+            })
+        );
+    }
+}
