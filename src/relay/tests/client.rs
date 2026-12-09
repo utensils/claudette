@@ -180,6 +180,37 @@ async fn wait_self_online(client: &RelayClient) {
     .await;
 }
 
+/// Presence published while nobody watched is kept: a screen that
+/// subscribes after the client connected (the devices list opening later)
+/// sees the current list, not an empty one. Found by the relay end-to-end
+/// harness (#1123).
+#[tokio::test]
+async fn presence_is_kept_for_late_subscribers() {
+    let phoenix = FakePhoenix::start().await;
+    phoenix
+        .relay
+        .lock()
+        .invites
+        .insert("7K3M9Q2XJ4PRAV8W".into());
+    let a = start_device(&phoenix, "aaaaaaaaaaaaaaaa").await;
+    a.client
+        .sign_in_with_invite("7k3m-9q2x-j4pr-av8w", "Sean")
+        .await
+        .unwrap();
+    a.client
+        .enrol_as_root(DeviceKind::Desktop, "Studio Mac")
+        .await
+        .unwrap();
+    a.client.connect().await.unwrap();
+    // Ready follows the own-log resync, which publishes presence while
+    // nobody is subscribed to it.
+    a.client.wait_ready(Duration::from_secs(10)).await.unwrap();
+    let devices = a.client.presence().borrow().clone();
+    assert_eq!(devices.len(), 1, "{devices:?}");
+    assert!(devices[0].is_self);
+    assert_eq!(devices[0].name, "Studio Mac");
+}
+
 /// Host A signs in with an invite and becomes the root; B enrols by QR
 /// through A; both connect; B asks A for a session and A accepts.
 #[tokio::test]

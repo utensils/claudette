@@ -1167,7 +1167,9 @@ impl Inner {
                 }
             })
             .collect();
-        let _ = self.presence.send(devices);
+        // `send_replace`, not `send`: `send` drops the value when nobody
+        // is subscribed, so a screen that subscribed later saw an empty list.
+        self.presence.send_replace(devices);
     }
 }
 
