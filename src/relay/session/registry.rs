@@ -16,7 +16,7 @@
 //! revocation leaves nothing to resume. A session ending hands its
 //! terminals to the registry's cleanup channel, whose owner closes them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -65,11 +65,35 @@ pub struct EventHandoff {
     pub dropped: u64,
 }
 
-/// Terminals a session left behind when it ended.
+/// What a session must no longer hold: terminals it left behind when it
+/// ended or that its narrowed scope no longer covers, and the chats whose
+/// agents it started, when its access was taken away (#1126).
 #[derive(Debug)]
 pub struct Cleanup {
     pub session: Arc<LogicalSession>,
     pub ptys: Vec<u64>,
+    /// Chats whose agents to stop, and whose queued prompts to drop.
+    pub chats: Vec<String>,
+}
+
+/// What a session gave up when its access changed
+/// ([`LogicalSession::set_access`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Released {
+    /// Terminals outside the new scope.
+    pub ptys: Vec<u64>,
+    /// Chats the session prompted while it had the whole machine, now that
+    /// it does not.
+    pub chats: Vec<String>,
+}
+
+/// End reasons that take a person's access away: the agents their session
+/// started are stopped, not left running.
+fn revokes_access(reason: &str) -> bool {
+    matches!(
+        reason,
+        super::end_reason::ACCESS_REVOKED | super::end_reason::DEVICE_REVOKED
+    )
 }
 
 #[derive(Debug)]
@@ -146,6 +170,9 @@ pub struct LogicalSession {
     inner: Mutex<Inner>,
     /// Terminals the session opened, with the workspace each was opened in.
     ptys: Mutex<HashMap<u64, Option<String>>>,
+    /// Chats the session prompted or steered (#1126): their agents are
+    /// stopped when its access is revoked or narrowed.
+    prompted: Mutex<HashSet<String>>,
     /// `Some(reason)` once the session ended. Every transport serving the
     /// session watches it, including a pipe still draining after a move.
     ended: watch::Sender<Option<&'static str>>,
@@ -194,6 +221,15 @@ impl LogicalSession {
         self.caller_with(role, self.scope())
     }
 
+    /// The caller the host stops this session's agents as when its access
+    /// is revoked or narrowed (#1126): the session's identity with at
+    /// least `min_role`, over the whole machine, since the chats may now
+    /// be outside its scope. Host-internal cleanup only; never for a
+    /// request the guest sent.
+    pub fn cleanup_caller(&self, min_role: Role) -> CallerContext {
+        self.caller_with(self.role().max(min_role), Arc::new(Scope::Machine))
+    }
+
     fn caller_with(&self, role: Role, scope: Arc<Scope>) -> CallerContext {
         CallerContext::relay_session(
             self.id.to_string(),
@@ -234,15 +270,20 @@ impl LogicalSession {
     }
 
     /// Change the role and scope together from the next request on
-    /// (§11.5, #1126). Terminals opened in workspaces the new scope no
-    /// longer covers (`in_scope` says no) are untracked and returned, for
-    /// the caller to close.
+    /// (§11.5, #1126). Returned, for the caller to release: terminals
+    /// opened in workspaces the new scope no longer covers (`in_scope`
+    /// says no), and, when the session no longer has the whole machine,
+    /// every chat it prompted (an agent it started may reach anywhere on
+    /// the disk, D67). Both are untracked.
     pub fn set_access(
         &self,
         role: Role,
         scope: Arc<Scope>,
         in_scope: impl Fn(&Scope, &str) -> bool,
-    ) -> Vec<u64> {
+    ) -> Released {
+        // The new access is visible before the trackers are swept, and
+        // the trackers read it under their own lock, so a terminal or
+        // prompt racing this change is caught by one or the other.
         {
             let mut a = lock(&self.access);
             *a = (role, Arc::clone(&scope));
@@ -250,30 +291,73 @@ impl LogicalSession {
         self.role
             .send_if_modified(|r| std::mem::replace(r, role) != role);
         if scope.is_machine() {
-            return Vec::new();
+            return Released::default();
         }
         let mut ptys = lock(&self.ptys);
-        let outside: Vec<u64> = ptys
+        let mut outside: Vec<u64> = ptys
             .iter()
             .filter(|(_, ws)| !ws.as_deref().is_some_and(|w| in_scope(&scope, w)))
             .map(|(id, _)| *id)
             .collect();
+        outside.sort_unstable();
         for id in &outside {
             ptys.remove(id);
         }
-        outside
+        drop(ptys);
+        let mut chats: Vec<String> = lock(&self.prompted).drain().collect();
+        chats.sort();
+        Released {
+            ptys: outside,
+            chats,
+        }
     }
 
     /// Record a terminal the session opened, in `workspace_id`. `false`
-    /// when the session has already ended: the caller closes it at once,
-    /// since nothing else will.
-    pub fn track_pty(&self, pty_id: u64, workspace_id: Option<String>) -> bool {
+    /// when the session has already ended, or when its scope (as it is
+    /// now, not when the terminal was asked for) does not cover the
+    /// workspace: the caller closes it at once, since nothing else will.
+    pub fn track_pty(
+        &self,
+        pty_id: u64,
+        workspace_id: Option<String>,
+        in_scope: impl Fn(&Scope, &str) -> bool,
+    ) -> bool {
         let inner = lock(&self.inner);
         if matches!(inner.state, State::Ended(_)) {
             return false;
         }
-        lock(&self.ptys).insert(pty_id, workspace_id);
+        let mut ptys = lock(&self.ptys);
+        let scope = self.scope();
+        if !scope.is_machine() && !workspace_id.as_deref().is_some_and(|w| in_scope(&scope, w)) {
+            return false;
+        }
+        ptys.insert(pty_id, workspace_id);
         true
+    }
+
+    /// Record that the session prompted or steered `chat_session_id`'s
+    /// agent, under a caller whose scope was `authorized_with`. `false`
+    /// when the session ended meanwhile because its access was revoked,
+    /// or lost the whole machine since: the caller stops that agent at
+    /// once, since nothing else will.
+    pub fn track_prompt(&self, chat_session_id: &str, authorized_with: &Scope) -> bool {
+        let inner = lock(&self.inner);
+        if let State::Ended(reason) = inner.state {
+            return !revokes_access(reason);
+        }
+        let mut prompted = lock(&self.prompted);
+        if authorized_with.is_machine() && !self.scope().is_machine() {
+            return false;
+        }
+        prompted.insert(chat_session_id.to_string());
+        true
+    }
+
+    /// Chats the session prompted, for the host's session list and tests.
+    pub fn prompted_chats(&self) -> Vec<String> {
+        let mut v: Vec<String> = lock(&self.prompted).iter().cloned().collect();
+        v.sort();
+        v
     }
 
     pub fn untrack_pty(&self, pty_id: u64) {
@@ -416,6 +500,7 @@ impl SessionRegistry {
                 path: TransportPath::Pipe,
             }),
             ptys: Mutex::new(HashMap::new()),
+            prompted: Mutex::new(HashSet::new()),
             ended: watch::channel(None).0,
             handoff: Mutex::new(None),
             timings: self.timings,
@@ -638,9 +723,18 @@ impl SessionRegistry {
             );
         }
         let ptys: Vec<u64> = lock(&session.ptys).drain().map(|(id, _)| id).collect();
+        let prompted: Vec<String> = lock(&session.prompted).drain().collect();
+        // Disconnecting (a grace period running out, the host stopping)
+        // leaves agents running; losing access stops them.
+        let chats = if session.end_reason().is_some_and(revokes_access) {
+            prompted
+        } else {
+            Vec::new()
+        };
         let _ = self.cleanup.send(Cleanup {
             session: Arc::clone(session),
             ptys,
+            chats,
         });
     }
 
@@ -652,15 +746,17 @@ impl SessionRegistry {
         v
     }
 
-    /// Hand terminals a live session must no longer hold (its scope
-    /// narrowed) to the cleanup channel, whose owner closes them.
-    pub fn close_ptys(&self, session: &Arc<LogicalSession>, ptys: Vec<u64>) {
-        if ptys.is_empty() {
+    /// Hand what a live session must no longer hold (its access
+    /// narrowed) to the cleanup channel, whose owner closes the terminals
+    /// and stops the agents.
+    pub fn release(&self, session: &Arc<LogicalSession>, released: Released) {
+        if released.ptys.is_empty() && released.chats.is_empty() {
             return;
         }
         let _ = self.cleanup.send(Cleanup {
             session: Arc::clone(session),
-            ptys,
+            ptys: released.ptys,
+            chats: released.chats,
         });
     }
 

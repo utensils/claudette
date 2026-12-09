@@ -4,7 +4,7 @@ description: Reach your own machines from anywhere through an optional relay you
 ---
 
 :::caution[Experimental]
-The relay is new and there is no hosted relay: you run your own (see [Self-host a relay](#self-host-a-relay)). Teams are not available yet, and the controls for sharing a machine with other people are still to come (see [Sharing a machine with other people](#sharing-a-machine-with-other-people)).
+The relay is new and there is no hosted relay: you run your own (see [Self-host a relay](#self-host-a-relay)). Teams are not available yet. People from other accounts can't connect over a relay yet, and the controls for sharing a machine with them are still to come (see [Sharing a machine with other people](#sharing-a-machine-with-other-people)).
 :::
 
 The relay is an optional service that lets you open your own Claudette machines from anywhere, not just on the same network. Each machine signs in to the relay, the relay tells your devices which of them are online, and sessions run through it end-to-end encrypted between your devices. The relay forwards bytes it cannot read.
@@ -90,18 +90,24 @@ Claudette keeps a verified copy of your account's device list and checks every l
 
 ## Sharing a machine with other people
 
-A machine can let people from other relay accounts in. The rules below are in place now; the controls to grant access, see who is connected and answer join requests arrive with the People panel.
+A machine can let people from other relay accounts in. The rules below are in place on the host now, but two things are still missing:
+
+- **Other accounts can't connect over a relay yet.** The relay-side support for reaching another account's devices arrives in a later release. Until then, these rules only govern connections that tests make over an in-process relay.
+- **There are no controls yet.** Granting access, seeing who is connected and answering join requests arrive with the People panel.
+
+What the host enforces:
 
 - **Nobody else gets in by default.** A device from another account is refused unless you granted that person access. Your own devices keep full access (Owner) to everything.
-- **A grant is a role over a scope.** The scope is one or more workspaces, one or more repositories (every workspace in them, including ones created later), or the whole machine. The whole machine is its own choice, never what an empty selection means. The role is the same as for paired devices: Viewer, Collaborator, Approver, Operator or Owner.
+- **A grant is a role over a scope.** The scope is one or more workspaces, one or more repositories (every workspace in them, including ones created later), or the whole machine. The whole machine is its own choice, never what an empty selection means.
+- **A grant to chosen workspaces or repositories is Viewer only, for now.** Claudette can't yet keep an agent or a terminal inside a workspace. A Collaborator's agent can read and write files anywhere on the disk, an Approver can approve a shell command, and an Operator opens a terminal. Until agents are confined, Collaborator, Approver and Operator need a grant of the whole machine, and Claudette refuses them for anything narrower. A grant saved above Viewer before this rule is applied as Viewer.
+- **Know what a whole-machine role hands over.** A Collaborator's agent can read and write anything your user account can. An Approver can approve the agent running shell commands, which is as good as a shell. An Operator's terminal is your account: it can read your files, your credentials and Claudette's own database. Give these roles only to people you would let use your account.
 - **A grant is tied to the fingerprint you compared.** Granting shows the person's account fingerprint (six groups of five digits). Compare it with them out of band; if what you confirm doesn't match the account this machine knows, nothing is granted. If the person's account later shows up with a different identity, the grant no longer applies.
-- **People see only what you granted.** Workspaces and repositories outside the grant don't appear in their sidebar, and they can't open their chats, diffs, plans, files, events or terminals, or start a terminal outside a granted workspace's folder. Settings, routines, plugins, plan files and adding folders to an agent need access to the whole machine.
-- **Changes apply at once.** Changing a role or scope applies to their open sessions from the next request on, and closes terminals they opened in workspaces they no longer have. Removing a person ends their sessions immediately, with no grace period.
-- **Ask me before anyone joins.** With it on, every connection from another account waits for you to approve it, with a notification naming the person, their device and their account fingerprint. Unanswered requests are refused after 25 seconds. A headless `claudette-server` has nobody to ask, so it refuses them all while this is on.
-- **Invites carry a proposed role and scope.** Someone accepting an invite gets nothing until you confirm them on this machine.
+- **People see only what you granted.** Workspaces and repositories outside the grant don't appear in their sidebar, and they can't open their chats, diffs, files, events or terminals. Inside a granted workspace, diffs compare against the workspace's own base; a person can't name another branch or a commit that isn't on the workspace's branch. Workspace and repository details leave out your folder paths for repositories, setup and archive scripts, custom instructions and the values given for a repository's inputs. Settings, routines, plugins, plan files and adding folders to an agent need access to the whole machine.
+- **Changes apply at once.** Changing a role or scope applies to their open sessions from the next request on, and closes terminals they opened in workspaces they no longer have.
+- **Removing someone stops their work.** Removing a person ends their sessions immediately, with no grace period. It also stops the agents in chats they prompted or steered, and drops prompts they queued. Narrowing a whole-machine grant to chosen workspaces does the same. Disconnecting on their side leaves their agents running.
+- **Ask me before anyone joins.** With it on, every connection from a person you granted access waits for you to approve it. The notification leads with their account fingerprint, then the role and device; the name shown is supplied by the relay and is not verified. Unanswered requests are refused after 25 seconds. A headless `claudette-server` has nobody to ask, so it refuses them all while this is on.
+- **Invites carry a proposed role and scope.** Someone accepting an invite gets nothing until you confirm them on this machine. An invite to chosen workspaces proposes Viewer at most.
 - **Connected people** lists every live session through the relay, on the relay or direct, with the person's account fingerprint, role and scope. You can end one without removing the person's access.
-
-A grant limits what people can reach through Claudette. A terminal or an agent running in a granted workspace runs as your user on this machine, and like any program you start it can read outside the workspace's folder. Give Operator (terminals) and prompting roles only to people you would let use your account.
 
 Grants and the join setting are stored on this machine only. Paired and relayed devices can never change them, whatever their role.
 

@@ -48,7 +48,7 @@ async fn grace_expiry_ends_the_session_and_returns_its_terminals() {
     );
     let a = reg.attach(&s).unwrap();
     assert!(!a.resumed);
-    assert!(s.track_pty(7, None));
+    assert!(s.track_pty(7, None, |_, _| true));
     reg.detach(&s, a.generation);
     assert!(reg.get(&s.id).is_some(), "held during the grace period");
     let c = next_cleanup(&mut cleanup).await;
@@ -74,7 +74,7 @@ async fn resume_within_the_grace_period_keeps_the_terminals() {
         crate::remote_access::scope::Scope::Machine,
     );
     let first = reg.attach(&s).unwrap();
-    s.track_pty(3, None);
+    s.track_pty(3, None, |_, _| true);
     reg.detach(&s, first.generation);
     let held = reg
         .reserve_resume(&s.id, &[1; 32], &acct(1))
@@ -121,7 +121,7 @@ async fn ending_a_session_is_immediate_and_final() {
         crate::remote_access::scope::Scope::Machine,
     );
     let a = reg.attach(&s).unwrap();
-    s.track_pty(9, None);
+    s.track_pty(9, None, |_, _| true);
     assert!(reg.end(&s, end_reason::DEVICE_REVOKED));
     assert_eq!(
         *a.signal.borrow(),
@@ -145,7 +145,7 @@ async fn ending_a_session_is_immediate_and_final() {
     assert_eq!(s.end_reason(), Some(end_reason::DEVICE_REVOKED));
     assert!(reg.attach(&s).is_none());
     assert!(
-        !s.track_pty(10, None),
+        !s.track_pty(10, None, |_, _| true),
         "a terminal started after the end is not kept"
     );
     assert!(!reg.end(&s, end_reason::DEVICE_REVOKED), "ends once");
@@ -194,7 +194,7 @@ async fn resume_racing_the_grace_timer_has_one_winner() {
             crate::remote_access::scope::Scope::Machine,
         );
         let a = reg.attach(&s).unwrap();
-        s.track_pty(i, None);
+        s.track_pty(i, None, |_, _| true);
         reg.detach(&s, a.generation);
         tokio::time::sleep(Duration::from_micros(18_000 + (i % 5) * 1_000)).await;
         let reg2 = Arc::clone(&reg);
@@ -248,4 +248,82 @@ async fn resume_requires_the_same_guest_account() {
         Some(ResumeRefusal::Unknown)
     );
     assert!(reg.reserve_resume(&s.id, &[1; 32], &acct(1)).is_ok());
+}
+
+fn granted(workspaces: &[&str]) -> crate::remote_access::scope::Scope {
+    crate::remote_access::scope::Scope::Granted {
+        workspaces: workspaces.iter().map(|w| w.to_string()).collect(),
+        repositories: Default::default(),
+    }
+}
+
+/// `ws` is in scope when the scope grants it by id (no lookups here).
+fn by_id(scope: &crate::remote_access::scope::Scope, ws: &str) -> bool {
+    scope.allows_workspace_of(ws, "no-repo")
+}
+
+/// #1126: narrowing a scope gives back the terminals outside it, keeps
+/// the ones inside, and, once the whole machine is gone, the chats whose
+/// agents the session started.
+#[tokio::test]
+async fn narrowing_a_scope_releases_terminals_outside_it_and_started_agents() {
+    use crate::remote_access::scope::Scope;
+    let (reg, _cleanup) = SessionRegistry::new(timings());
+    let s = reg.create(guest(2, false), Role::Collaborator, Scope::Machine);
+    assert!(s.track_pty(1, Some("wa".into()), by_id));
+    assert!(s.track_pty(2, Some("wb".into()), by_id));
+    assert!(s.track_pty(3, None, by_id));
+    assert!(s.track_prompt("chat-a", &Scope::Machine));
+    // Still the whole machine: nothing released.
+    let kept = s.set_access(Role::Viewer, Arc::new(Scope::Machine), by_id);
+    assert_eq!(kept, Default::default());
+    let released = s.set_access(Role::Viewer, Arc::new(granted(&["wa"])), by_id);
+    assert_eq!(released.ptys, vec![2, 3]);
+    assert_eq!(released.chats, vec!["chat-a".to_string()]);
+    assert_eq!(s.ptys(), vec![1]);
+    assert!(s.prompted_chats().is_empty());
+    assert_eq!(s.role(), Role::Viewer);
+}
+
+/// #1126 finding 7: a terminal that finished starting after the scope
+/// narrowed past its workspace is not kept, and a prompt authorized with
+/// the whole machine that lands after it was taken away is not either.
+#[tokio::test]
+async fn tracking_rechecks_the_scope_as_it_is_now() {
+    use crate::remote_access::scope::Scope;
+    let (reg, _cleanup) = SessionRegistry::new(timings());
+    let s = reg.create(guest(2, false), Role::Operator, granted(&["wa", "wb"]));
+    s.set_access(Role::Operator, Arc::new(granted(&["wa"])), by_id);
+    assert!(!s.track_pty(5, Some("wb".into()), by_id), "narrowed away");
+    assert!(!s.track_pty(6, None, by_id), "no workspace");
+    assert!(s.track_pty(7, Some("wa".into()), by_id));
+    assert_eq!(s.ptys(), vec![7]);
+
+    let m = reg.create(guest(3, false), Role::Collaborator, Scope::Machine);
+    m.set_access(Role::Viewer, Arc::new(granted(&["wa"])), by_id);
+    assert!(!m.track_prompt("chat-a", &Scope::Machine));
+    assert!(m.prompted_chats().is_empty());
+}
+
+/// #1126 finding 4: losing access stops the agents a session started;
+/// merely disconnecting does not.
+#[tokio::test]
+async fn revoking_access_stops_started_agents_but_disconnecting_does_not() {
+    use crate::remote_access::scope::Scope;
+    let (reg, mut cleanup) = SessionRegistry::new(timings());
+    let s = reg.create(guest(2, false), Role::Collaborator, Scope::Machine);
+    assert!(s.track_prompt("chat-a", &Scope::Machine));
+    assert!(reg.end(&s, end_reason::ACCESS_REVOKED));
+    let c = next_cleanup(&mut cleanup).await;
+    assert_eq!(c.chats, vec!["chat-a".to_string()]);
+    // A prompt landing after the revocation is stopped by its caller.
+    assert!(!s.track_prompt("chat-late", &Scope::Machine));
+
+    let d = reg.create(guest(3, false), Role::Collaborator, Scope::Machine);
+    let a = reg.attach(&d).unwrap();
+    assert!(d.track_prompt("chat-b", &Scope::Machine));
+    reg.detach(&d, a.generation);
+    let c = next_cleanup(&mut cleanup).await;
+    assert_eq!(c.session.id, d.id);
+    assert!(c.chats.is_empty(), "a grace expiry leaves agents running");
 }

@@ -72,8 +72,10 @@ pub trait GuestAccess: Send + Sync + 'static {
 
 /// Apply `account`'s current access to its live sessions at once (D24,
 /// §11.5): a removed grant ends them (`access_revoked`, no grace), a
-/// changed one changes their role and scope from the next request on and
-/// closes terminals outside the new scope. Own-account sessions are never
+/// changed one changes their role and scope from the next request on,
+/// closes terminals outside the new scope and, once the person no longer
+/// has the whole machine, stops the agents their sessions started. A
+/// removed grant stops those agents too. Own-account sessions are never
 /// touched.
 pub fn apply_to_sessions(registry: &SessionRegistry, access: &dyn GuestAccess, account: Uuid) {
     for session in registry.sessions_of_account(&account) {
@@ -101,10 +103,10 @@ pub fn apply_to_session(
             }
         }
         Some((role, scope)) => {
-            let outside = session.set_access(role, Arc::new(scope), |scope, ws| {
+            let released = session.set_access(role, Arc::new(scope), |scope, ws| {
                 access.workspace_in_scope(scope, ws)
             });
-            registry.close_ptys(session, outside);
+            registry.release(session, released);
         }
     }
 }
@@ -179,17 +181,27 @@ impl JoinApprovals {
             pending.insert(id.clone(), (request, tx));
             rx
         };
+        // Removed however this ends: answered, timed out, or the waiting
+        // connect dropped (its offer cancelled, the acceptor stopping).
+        let _entry = PendingEntry {
+            approvals: self,
+            id,
+        };
         self.changed();
         let answer = tokio::time::timeout(self.timeout, rx).await;
+        matches!(answer, Ok(Ok(true)))
+    }
+
+    /// Forget request `id`, telling `notify` when it was still waiting.
+    fn remove(&self, id: &str) {
         let removed = self
             .pending
             .lock()
-            .map(|mut p| p.remove(&id).is_some())
+            .map(|mut p| p.remove(id).is_some())
             .unwrap_or(false);
         if removed {
             self.changed();
         }
-        matches!(answer, Ok(Ok(true)))
     }
 
     /// Answer request `id`. `false` when it is no longer waiting.
@@ -201,5 +213,81 @@ impl JoinApprovals {
         let _ = tx.send(approve);
         self.changed();
         true
+    }
+}
+
+/// A request [`JoinApprovals::ask`] is waiting on, removed when the wait
+/// ends for any reason.
+struct PendingEntry<'a> {
+    approvals: &'a JoinApprovals,
+    id: String,
+}
+
+impl Drop for PendingEntry<'_> {
+    fn drop(&mut self) {
+        self.approvals.remove(&self.id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use super::{JoinApprovals, JoinRequest};
+    use crate::remote_access::Role;
+
+    fn request(id: &str) -> JoinRequest {
+        JoinRequest {
+            id: id.into(),
+            account_id: "acct".into(),
+            display_name: "Kim".into(),
+            account_fingerprint: "fp".into(),
+            device_name: "laptop".into(),
+            device_fingerprint: "dfp".into(),
+            role: Role::Viewer,
+            requested_at_ms: 0,
+        }
+    }
+
+    /// C3: a connect that stops waiting (its task aborted) leaves no
+    /// request behind, and the UI is told.
+    #[tokio::test]
+    async fn an_abandoned_ask_is_removed() {
+        let seen = Arc::new(Mutex::new(Vec::<usize>::new()));
+        let notes = Arc::clone(&seen);
+        let approvals = JoinApprovals::with_timeout(
+            move |p: &[JoinRequest]| notes.lock().unwrap().push(p.len()),
+            Duration::from_secs(60),
+        );
+        let task = tokio::spawn({
+            let approvals = Arc::clone(&approvals);
+            async move { approvals.ask(request("r1")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while approvals.pending().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("asked");
+        task.abort();
+        let _ = task.await;
+        assert!(approvals.pending().is_empty());
+        assert_eq!(seen.lock().unwrap().last(), Some(&0));
+        // The account may ask again.
+        assert!(!approvals.answer("r1", true));
+        let again = tokio::spawn({
+            let approvals = Arc::clone(&approvals);
+            async move { approvals.ask(request("r2")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !approvals.answer("r2", true) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("asked again");
+        assert!(again.await.unwrap());
     }
 }

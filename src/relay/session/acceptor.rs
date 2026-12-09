@@ -69,6 +69,13 @@ pub trait SessionServer: Send + Sync + 'static {
 
     /// Close terminals a session left behind when it ended.
     async fn close_ptys(&self, session: Arc<LogicalSession>, ptys: Vec<u64>);
+
+    /// Stop the agents of chats a session started, and drop their queued
+    /// prompts, when its access was revoked or narrowed (#1126). Servers
+    /// that run no agents have nothing to stop.
+    async fn stop_agents(&self, session: Arc<LogicalSession>, chats: Vec<String>) {
+        let _ = (session, chats);
+    }
 }
 
 /// What the host says about itself in `hello`, and how it offers direct
@@ -227,7 +234,12 @@ async fn event_loop(
             _ = shutdown.wait_for(|s| *s) => break,
             Some(c) = cleanup.recv() => {
                 let server = Arc::clone(&server);
-                tasks.spawn(async move { server.close_ptys(c.session, c.ptys).await });
+                tasks.spawn(async move {
+                    if !c.chats.is_empty() {
+                        server.stop_agents(Arc::clone(&c.session), c.chats).await;
+                    }
+                    server.close_ptys(c.session, c.ptys).await;
+                });
             }
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
             _ = recheck.tick() => {
@@ -326,6 +338,9 @@ async fn event_loop(
     registry.end_all(end_reason::ENDED_BY_HOST);
     // Close what the ended sessions left behind before returning.
     while let Ok(c) = cleanup.try_recv() {
+        if !c.chats.is_empty() {
+            server.stop_agents(Arc::clone(&c.session), c.chats).await;
+        }
         server.close_ptys(c.session, c.ptys).await;
     }
     // Serving tasks see their session end and say so to the guest; give

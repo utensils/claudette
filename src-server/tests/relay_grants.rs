@@ -53,6 +53,10 @@ impl RpcHost for Recording {
             .lock()
             .unwrap()
             .push((call.method().to_string(), call.params().clone()));
+        // No agent CLI in tests: a prompt is accepted, not run.
+        if call.method() == "send_chat_message" {
+            return Ok(json!({"ok": true}));
+        }
         self.inner.dispatch(call).await
     }
 
@@ -108,6 +112,42 @@ fn repo(id: &str, name: &str, path: &std::path::Path) -> Repository {
     }
 }
 
+async fn git(cwd: &std::path::Path, args: &[&str]) -> String {
+    let out = claudette::process::command("git")
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=T",
+        ])
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .await
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A repository on `main` with `README.md`, and a branch `secret` one
+/// commit ahead holding `secret.txt`. Returns both commits.
+async fn git_repo_with_secret_branch(dir: &std::path::Path) -> (String, String) {
+    git(dir, &["init", "-q", "-b", "main"]).await;
+    std::fs::write(dir.join("README.md"), "readme\n").unwrap();
+    git(dir, &["add", "-A"]).await;
+    git(dir, &["commit", "-q", "-m", "main"]).await;
+    let main = git(dir, &["rev-parse", "HEAD"]).await;
+    git(dir, &["checkout", "-q", "-b", "secret"]).await;
+    std::fs::write(dir.join("secret.txt"), "SECRET-BRANCH-CONTENT\n").unwrap();
+    git(dir, &["add", "-A"]).await;
+    git(dir, &["commit", "-q", "-m", "secret"]).await;
+    let secret = git(dir, &["rev-parse", "HEAD"]).await;
+    git(dir, &["checkout", "-q", "main"]).await;
+    (main, secret)
+}
+
 fn workspace(
     id: &str,
     repo: &str,
@@ -133,8 +173,15 @@ fn workspace(
 struct World {
     _dir: tempfile::TempDir,
     db_path: PathBuf,
+    origin: RelayOrigin,
+    relay: Arc<LoopbackRelay>,
+    host_dev: Arc<LoopbackDevice>,
     wt_a: PathBuf,
     wt_b: PathBuf,
+    /// A's `main` (its `HEAD`), and a commit only on branch `secret`,
+    /// which holds `secret.txt`.
+    main_commit: String,
+    secret_commit: String,
     chat_a: String,
     chat_b: String,
     host_id: [u8; 32],
@@ -160,6 +207,7 @@ impl World {
         let wt_b = dir.path().join("wt-b");
         std::fs::create_dir_all(&wt_a).unwrap();
         std::fs::create_dir_all(&wt_b).unwrap();
+        let (main_commit, secret_commit) = git_repo_with_secret_branch(&wt_a).await;
         let (chat_a, chat_b) = {
             let db = Database::open(&db_path).unwrap();
             db.insert_repository(&repo("ra", "repo-a", &wt_a)).unwrap();
@@ -191,6 +239,7 @@ impl World {
         let host_id = h.public_identity().ed25519_public;
         let host_dev = relay.device(h, host_account).unwrap();
         host_dev.pin_account(kim_account).unwrap();
+        let signaling = Arc::clone(&host_dev);
         let kim = relay.device(k, kim_account).unwrap();
         kim.pin_account(host_account).unwrap();
         // The host's database pins Kim too (what granting reads).
@@ -207,10 +256,10 @@ impl World {
             },
             calls: Mutex::new(Vec::new()),
         });
-        let grants = PersonGrants::new(db_path.clone(), origin);
+        let grants = PersonGrants::new(db_path.clone(), origin.clone());
         let (acceptor, _) = start_acceptor(
             &db_path,
-            host_dev,
+            signaling,
             host.clone(),
             "Studio Mac".into(),
             "test",
@@ -221,8 +270,13 @@ impl World {
         Self {
             _dir: dir,
             db_path,
+            origin,
+            relay,
+            host_dev,
             wt_a,
             wt_b,
+            main_commit,
+            secret_commit,
             chat_a,
             chat_b,
             host_id,
@@ -235,6 +289,60 @@ impl World {
             grants,
             acceptor,
         }
+    }
+
+    /// Another account, pinned both ways, granted `role` over A.
+    fn add_person(&self, role: Role) -> (Arc<LoopbackDevice>, Uuid) {
+        let account = Uuid::new_v4();
+        let id = identity();
+        self.relay.set_log(
+            account,
+            vec![root_entry(&id, account, DeviceKind::Desktop, "Guest laptop", 1).unwrap()],
+        );
+        self.host_dev.pin_account(account).unwrap();
+        let dev = self.relay.device(id, account).unwrap();
+        dev.pin_account(self.host_account).unwrap();
+        let log = VerifiedLog::verify(account, &self.relay.log(account)).unwrap();
+        PinStore::new(self.db_path.clone(), self.origin.clone())
+            .pin_first(&log, false, None)
+            .unwrap();
+        self.grants
+            .grant(
+                account,
+                &log.account_fingerprint(),
+                role,
+                GrantScope::Targets {
+                    targets: vec![GrantTarget::Workspace("wa".into())],
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        (dev, account)
+    }
+
+    fn calls_of(&self, method: &str) -> Vec<Value> {
+        self.host
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, _)| m == method)
+            .map(|(_, p)| p.clone())
+            .collect()
+    }
+
+    fn grant_machine(&self, role: Role) {
+        self.grants
+            .grant(
+                self.kim_account,
+                &self.kim_fingerprint,
+                role,
+                GrantScope::WholeMachine,
+                None,
+                Some(self.acceptor.registry()),
+            )
+            .unwrap();
     }
 
     fn grant(&self, role: Role, targets: Vec<GrantTarget>) {
@@ -251,8 +359,12 @@ impl World {
     }
 
     async fn connect(&self) -> Result<RelayTransport, SessionError> {
+        self.connect_as(&self.kim).await
+    }
+
+    async fn connect_as(&self, dev: &LoopbackDevice) -> Result<RelayTransport, SessionError> {
         connect_to_contact(
-            &*self.kim,
+            dev,
             self.host_account,
             self.host_id,
             None,
@@ -435,9 +547,11 @@ async fn a_grant_given_to_another_identity_of_the_account_is_refused() {
 #[tokio::test]
 async fn a_guest_granted_one_workspace_cannot_see_or_call_another() {
     let w = World::new().await;
-    w.grant(Role::Operator, vec![GrantTarget::Workspace("wa".into())]);
+    // Scoped grants are Viewer for now (D67); the role-independent scope
+    // checks are swept at every role in `remote_access::tests::scoping`.
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
     let t = w.connect().await.unwrap();
-    assert_eq!(*t.role().borrow(), Some(Role::Operator));
+    assert_eq!(*t.role().borrow(), Some(Role::Viewer));
     let listed = w.acceptor.registry().list();
     assert_eq!(listed.len(), 1);
     assert!(!listed[0].own_account);
@@ -563,13 +677,7 @@ async fn removing_a_person_ends_their_sessions_at_once() {
 #[tokio::test]
 async fn a_role_downgrade_and_a_narrower_scope_apply_live() {
     let w = World::new().await;
-    w.grant(
-        Role::Operator,
-        vec![
-            GrantTarget::Workspace("wa".into()),
-            GrantTarget::Repository("rb".into()),
-        ],
-    );
+    w.grant_machine(Role::Operator);
     let t = w.connect().await.unwrap();
     let v = call(&t, "list_chat_sessions", json!({"workspace_id": "wb"})).await;
     assert!(!refused(&v), "{v}");
@@ -591,6 +699,15 @@ async fn a_role_downgrade_and_a_narrower_scope_apply_live() {
     assert_eq!(v["error"]["data"]["reason"], "role");
 
     // Narrow to A: B is refused from the next request, same session.
+    w.grant(
+        Role::Viewer,
+        vec![
+            GrantTarget::Workspace("wa".into()),
+            GrantTarget::Repository("rb".into()),
+        ],
+    );
+    let v = call(&t, "list_chat_sessions", json!({"workspace_id": "wb"})).await;
+    assert!(!refused(&v), "{v}");
     w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
     let v = call(&t, "list_chat_sessions", json!({"workspace_id": "wb"})).await;
     assert!(refused(&v), "{v}");
@@ -660,15 +777,19 @@ async fn ask_before_join_with_nobody_to_ask_refuses() {
 async fn an_invite_creates_a_grant_only_once_the_host_confirms() {
     let w = World::new().await;
     let invite = Uuid::new_v4();
+    let a_only = || GrantScope::Targets {
+        targets: vec![GrantTarget::Workspace("wa".into())],
+    };
+    let expires = claudette::relay::encoding::now_ms() + 60_000;
+    // D67: an invite to chosen workspaces proposes Viewer at most.
+    assert_eq!(
+        w.grants
+            .propose_for_invite(invite, Role::Collaborator, a_only(), expires)
+            .unwrap_err(),
+        GrantError::ScopedRoleTooHigh(Role::Collaborator)
+    );
     w.grants
-        .propose_for_invite(
-            invite,
-            Role::Collaborator,
-            GrantScope::Targets {
-                targets: vec![GrantTarget::Workspace("wa".into())],
-            },
-            claudette::relay::encoding::now_ms() + 60_000,
-        )
+        .propose_for_invite(invite, Role::Viewer, a_only(), expires)
         .unwrap();
     // Accepting alone grants nothing.
     assert_eq!(
@@ -686,11 +807,255 @@ async fn an_invite_creates_a_grant_only_once_the_host_confirms() {
         .grants
         .confirm_invite(invite, w.kim_account, &w.kim_fingerprint, None, None)
         .unwrap();
-    assert_eq!(grant.role, Role::Collaborator);
+    assert_eq!(grant.role, Role::Viewer);
     assert!(
         w.grants.invite_proposal(invite).unwrap().is_none(),
         "used up"
     );
     let t = w.connect().await.unwrap();
-    assert_eq!(*t.role().borrow(), Some(Role::Collaborator));
+    assert_eq!(*t.role().borrow(), Some(Role::Viewer));
+}
+
+/// D67: until agents are confined, a grant of chosen workspaces or
+/// repositories is Viewer at most; more needs the whole machine.
+#[tokio::test]
+async fn a_scoped_grant_is_viewer_only_until_agents_are_confined() {
+    let w = World::new().await;
+    let a_only = || GrantScope::Targets {
+        targets: vec![GrantTarget::Workspace("wa".into())],
+    };
+    for role in [
+        Role::Collaborator,
+        Role::Approver,
+        Role::Operator,
+        Role::Owner,
+    ] {
+        let err = w
+            .grants
+            .grant(
+                w.kim_account,
+                &w.kim_fingerprint,
+                role,
+                a_only(),
+                None,
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(err, GrantError::ScopedRoleTooHigh(role));
+        assert!(err.to_string().contains("whole machine"), "{err}");
+    }
+    assert!(w.grants.get(w.kim_account).unwrap().is_none());
+    // Raising a scoped grant is refused too; the whole machine may.
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    assert_eq!(
+        w.grants
+            .set_role(w.kim_account, Role::Operator, None)
+            .unwrap_err(),
+        GrantError::ScopedRoleTooHigh(Role::Operator)
+    );
+    w.grant_machine(Role::Collaborator);
+    assert_eq!(
+        w.grants.get(w.kim_account).unwrap().unwrap().role,
+        Role::Collaborator
+    );
+}
+
+/// D67, defence in depth: a scoped row above Viewer (written before the
+/// cap, or by hand) is applied as Viewer.
+#[tokio::test]
+async fn an_existing_scoped_grant_above_viewer_is_applied_as_viewer() {
+    let w = World::new().await;
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    let db = Database::open(&w.db_path).unwrap();
+    let mut row = db
+        .relay_grant_get(ORIGIN, &w.kim_account.to_string())
+        .unwrap()
+        .unwrap();
+    row.role = "operator".into();
+    db.relay_grant_put(&row).unwrap();
+    let t = w.connect().await.unwrap();
+    assert_eq!(*t.role().borrow(), Some(Role::Viewer));
+    let v = call(&t, "spawn_pty", json!({"workspace_id": "wa"})).await;
+    assert!(refused(&v), "{v}");
+    assert_eq!(w.acceptor.registry().list()[0].role, Role::Viewer);
+}
+
+/// Finding 1: inside a granted worktree, a diff request cannot name a
+/// revision that reaches another branch.
+#[tokio::test]
+async fn a_viewer_cannot_read_another_branch_through_a_diff() {
+    let w = World::new().await;
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    let t = w.connect().await.unwrap();
+    let wt = w.wt_a.to_string_lossy().into_owned();
+    let leaks = |v: &Value| v.to_string().contains("SECRET-BRANCH-CONTENT");
+
+    // The caller's merge base is replaced with the workspace's own.
+    for layer in [Value::Null, json!("committed")] {
+        let v = call(
+            &t,
+            "load_file_diff",
+            json!({"worktree_path": wt, "file_path": "secret.txt", "merge_base": "secret", "diff_layer": layer}),
+        )
+        .await;
+        assert!(!refused(&v), "{v}");
+        assert!(!leaks(&v), "{layer}: {v}");
+    }
+    let sent = w.calls_of("load_file_diff");
+    assert!(
+        sent.iter().all(|p| p["merge_base"] == w.main_commit),
+        "{sent:?}"
+    );
+
+    // Commits: a full id, on this branch, and a plain file name.
+    let short = &w.secret_commit[..7];
+    for (commit, file) in [
+        (short, "secret.txt"),
+        (&w.main_commit[..7], "README.md"),
+        (short, "*"),
+        (w.secret_commit.as_str(), "secret.txt"),
+        (w.main_commit.as_str(), "*"),
+        (w.main_commit.as_str(), ":(top)secret.txt"),
+    ] {
+        let v = call(
+            &t,
+            "load_commit_file_diff",
+            json!({"worktree_path": wt, "commit_hash": commit, "file_path": file}),
+        )
+        .await;
+        assert!(refused(&v), "{commit} {file}: {v}");
+        assert!(!leaks(&v), "{v}");
+    }
+    assert!(w.calls_of("load_commit_file_diff").is_empty());
+    let v = call(
+        &t,
+        "load_commit_file_diff",
+        json!({"worktree_path": wt, "commit_hash": w.main_commit, "file_path": "README.md"}),
+    )
+    .await;
+    assert!(!refused(&v), "{v}");
+    assert!(v.to_string().contains("readme"), "{v}");
+}
+
+/// Finding 4: removing a person, or taking the whole machine away, stops
+/// the agents their sessions started.
+#[tokio::test]
+async fn losing_access_stops_the_agents_a_person_started() {
+    let w = World::new().await;
+    w.grant_machine(Role::Collaborator);
+    let t = w.connect().await.unwrap();
+    let v = call(
+        &t,
+        "send_chat_message",
+        json!({"chat_session_id": w.chat_b, "content": "hi"}),
+    )
+    .await;
+    assert!(!refused(&v), "{v}");
+    assert_eq!(
+        w.acceptor.registry().all()[0].prompted_chats(),
+        vec![w.chat_b.clone()]
+    );
+    // Narrowed to A (Viewer, D67): the agent in B is stopped.
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    wait_until(|| {
+        w.calls_of("stop_agent")
+            .iter()
+            .any(|p| p["chat_session_id"] == w.chat_b.as_str())
+    })
+    .await;
+
+    // Back to the whole machine, prompt A, then removal stops it.
+    w.grant_machine(Role::Collaborator);
+    let v = call(
+        &t,
+        "send_chat_message",
+        json!({"chat_session_id": w.chat_a, "content": "hi"}),
+    )
+    .await;
+    assert!(!refused(&v), "{v}");
+    w.grants
+        .revoke(w.kim_account, Some(w.acceptor.registry()))
+        .unwrap();
+    wait_until(|| {
+        w.calls_of("stop_agent")
+            .iter()
+            .any(|p| p["chat_session_id"] == w.chat_a.as_str())
+    })
+    .await;
+}
+
+/// C2: a scoped terminal with no cwd starts in its worktree on the
+/// standalone host (which would otherwise use its own directory).
+#[tokio::test]
+async fn a_scoped_terminal_with_no_cwd_starts_in_the_worktree_on_the_standalone_host() {
+    let w = World::new().await;
+    let caller = claudette::remote_access::CallerContext::relay_session(
+        "s1",
+        "Kim's laptop",
+        Role::Operator,
+        Arc::new(claudette::remote_access::scope::Scope::Granted {
+            workspaces: ["wa".to_string()].into(),
+            repositories: Default::default(),
+        }),
+        "dev",
+        "acct",
+    );
+    let host = StandaloneHost {
+        state: Arc::clone(&w.state),
+    };
+    let call = claudette_server::host::authorize_session_call(
+        &host,
+        &caller,
+        "spawn_pty",
+        json!({"workspace_id": "wa"}),
+        &|_| false,
+    )
+    .await
+    .unwrap();
+    let wt = std::fs::canonicalize(&w.wt_a).unwrap();
+    assert_eq!(call.params()["cwd"], wt.to_string_lossy().as_ref());
+    let out = host.dispatch(call).await.unwrap();
+    let pty = out["pty_id"].as_u64().expect("a terminal");
+    let close = claudette_server::host::authorize_session_call(
+        &host,
+        &caller,
+        "close_pty",
+        json!({"pty_id": pty}),
+        &|id| id == pty,
+    )
+    .await
+    .unwrap();
+    host.dispatch(close).await.unwrap();
+}
+
+/// Finding 8: a connect waiting for the host user's approval does not
+/// hold one of the slots for offers being verified, so a host with its
+/// approvals full still answers the next connect.
+#[tokio::test]
+async fn connects_waiting_for_approval_do_not_hold_verification_slots() {
+    use claudette::relay::session::acceptor::MAX_VERIFYING_OFFERS;
+    let pending = Arc::new(Mutex::new(0usize));
+    let seen = Arc::clone(&pending);
+    let approvals = JoinApprovals::with_timeout(
+        move |p: &[claudette::relay::session::JoinRequest]| *seen.lock().unwrap() = p.len(),
+        Duration::from_secs(60),
+    );
+    let w = Arc::new(World::with_approvals(Some(approvals)).await);
+    w.grants.set_ask_before_join(true).unwrap();
+    let mut waiting = Vec::new();
+    for _ in 0..MAX_VERIFYING_OFFERS {
+        let (dev, _) = w.add_person(Role::Viewer);
+        let w = Arc::clone(&w);
+        waiting.push(tokio::spawn(
+            async move { w.connect_as(&dev).await.map(|_| ()) },
+        ));
+    }
+    wait_until(|| *pending.lock().unwrap() == MAX_VERIFYING_OFFERS).await;
+    // Kim needs no approval; her offer must still be verified.
+    w.grants.set_ask_before_join(false).unwrap();
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    w.connect().await.expect("answered while approvals wait");
+    for task in waiting {
+        task.abort();
+    }
 }

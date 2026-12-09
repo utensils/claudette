@@ -532,10 +532,12 @@ mod scoping {
             owns_pty: &owns_7,
         };
         assert!(matches!(
-            scope::check_call(&workspace_a(), &env, "brand_new_method", &json!({})),
+            scope::check_call(&workspace_a(), &env, "brand_new_method", &mut json!({})),
             Err(AccessDenied::NotGranted { .. })
         ));
-        assert!(scope::check_call(&Scope::Machine, &env, "brand_new_method", &json!({})).is_ok());
+        assert!(
+            scope::check_call(&Scope::Machine, &env, "brand_new_method", &mut json!({})).is_ok()
+        );
     }
 
     #[test]
@@ -848,5 +850,209 @@ mod scoping {
                 .is_err()
             );
         }
+    }
+
+    fn authorized(
+        f: &Fixture,
+        role: Role,
+        scope: Scope,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, AccessDenied> {
+        let env = ScopeEnv {
+            db: &f.db,
+            owns_pty: &owns_7,
+        };
+        authorize_scoped(&guest(role, scope), method, params, &env).map(|c| c.params().clone())
+    }
+
+    /// C2: a terminal with no cwd starts in the worktree on every host
+    /// (one host uses its own directory for an empty cwd), and a cwd must
+    /// be a directory.
+    #[test]
+    fn a_terminal_with_no_cwd_starts_in_the_worktree() {
+        let f = fixture();
+        let wt = std::fs::canonicalize(&f.wt_a).unwrap();
+        for params in [
+            json!({"workspace_id": "wa"}),
+            json!({"workspace_id": "wa", "cwd": null}),
+            json!({"workspace_id": "wa", "cwd": ""}),
+        ] {
+            let out = authorized(
+                &f,
+                Role::Operator,
+                workspace_a(),
+                "spawn_pty",
+                params.clone(),
+            )
+            .unwrap();
+            assert_eq!(out["cwd"], wt.to_string_lossy().as_ref(), "{params}");
+        }
+        // A cwd that is a file inside the worktree is not a directory.
+        std::fs::write(f.wt_a.join("notes.txt"), "x").unwrap();
+        assert!(
+            authorized(
+                &f,
+                Role::Operator,
+                workspace_a(),
+                "spawn_pty",
+                json!({"workspace_id": "wa", "cwd": f.wt_a.join("notes.txt")})
+            )
+            .is_err()
+        );
+        // The whole machine is left as sent.
+        let out = authorized(
+            &f,
+            Role::Operator,
+            Scope::Machine,
+            "spawn_pty",
+            json!({"workspace_id": "wa"}),
+        )
+        .unwrap();
+        assert!(out.get("cwd").is_none());
+    }
+
+    /// Finding 1: git pathspec magic and globs match files nobody named.
+    #[test]
+    fn a_diff_file_path_with_pathspec_magic_or_globs_is_refused() {
+        let f = fixture();
+        let wt = f.wt_a.to_string_lossy();
+        for file in ["*", "src/*.rs", ":(top)x", ":!x", "a?b", "[ab]", "x:y"] {
+            for method in ["load_file_diff", "load_commit_file_diff"] {
+                assert!(
+                    authorized(
+                        &f,
+                        Role::Viewer,
+                        workspace_a(),
+                        method,
+                        json!({"worktree_path": wt, "file_path": file, "merge_base": "main", "commit_hash": "a"})
+                    )
+                    .is_err(),
+                    "{method} {file}"
+                );
+            }
+        }
+    }
+
+    /// Finding 5: a scoped caller sees repository and workspace rows
+    /// through an allow-list: no host path, scripts, instructions or
+    /// declared inputs.
+    #[test]
+    fn listed_rows_carry_only_allowed_fields() {
+        let f = fixture();
+        let repos = json!([{
+            "id": "ra", "name": "repo-a", "path": "/Users/host/SECRET-path",
+            "setup_script": "SECRET-setup", "archive_script": "SECRET-archive",
+            "custom_instructions": "SECRET-instructions", "required_inputs": [{"key": "SECRET"}],
+            "branch_rename_preferences": "SECRET-pref", "future_field": "SECRET-future",
+            "base_branch": "main", "path_valid": true
+        }]);
+        let out = scope::filter_result(&workspace_a(), &f.db, "list_repositories", repos.clone());
+        assert!(!out.to_string().contains("SECRET"), "{out}");
+        assert_eq!(out[0]["path"], "");
+        assert_eq!(out[0]["base_branch"], "main");
+        let init = scope::filter_result(
+            &workspace_a(),
+            &f.db,
+            "load_initial_data",
+            json!({
+                "repositories": repos,
+                "workspaces": [{"id": "wa", "repository_id": "ra", "name": "alpha",
+                    "worktree_path": "/wt/a", "input_values": {"TOKEN": "SECRET-input"}}],
+            }),
+        );
+        assert!(!init.to_string().contains("SECRET"), "{init}");
+        assert_eq!(init["workspaces"][0]["worktree_path"], "/wt/a");
+        let ws = scope::filter_result(
+            &workspace_a(),
+            &f.db,
+            "list_workspaces",
+            json!([{"id": "wa", "input_values": {"TOKEN": "SECRET-input"}}]),
+        );
+        assert_eq!(ws, json!([{"id": "wa"}]));
+    }
+
+    /// Finding 3: a scoped caller's prompt never bypasses approval,
+    /// whatever its role, and it may not prompt or steer an agent that
+    /// runs without approval.
+    #[test]
+    fn a_scoped_caller_is_clamped_whatever_its_role() {
+        let f = fixture();
+        for role in [Role::Approver, Role::Operator, Role::Owner] {
+            let out = authorized(
+                &f,
+                role,
+                workspace_a(),
+                "send_chat_message",
+                json!({"chat_session_id": f.chat_a, "permission_level": "full"}),
+            )
+            .unwrap();
+            assert_eq!(out["permission_level"], "standard", "{role}");
+            let scoped = guest(role, workspace_a());
+            assert!(
+                super::super::check_prompt(&scoped, Some(true)).is_err(),
+                "{role}"
+            );
+            assert!(super::super::check_steer(&scoped, None).is_err(), "{role}");
+        }
+        // The whole machine keeps what an Approver may do.
+        let machine = guest(Role::Approver, Scope::Machine);
+        assert!(super::super::check_prompt(&machine, Some(true)).is_ok());
+        let out = authorized(
+            &f,
+            Role::Approver,
+            Scope::Machine,
+            "send_chat_message",
+            json!({"chat_session_id": f.chat_a, "permission_level": "full"}),
+        )
+        .unwrap();
+        assert_eq!(out["permission_level"], "full");
+    }
+
+    /// P3: unknown ids are remembered for a moment, then looked up again;
+    /// an event about a workspace granted by id still arrives once its row
+    /// is gone.
+    #[test]
+    fn the_event_lookup_remembers_misses_briefly_and_keeps_deleted_grants() {
+        use super::super::scope::{CachedLookup, ScopeLookup};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.db");
+        let db = Database::open(&path).unwrap();
+        db.insert_repository(&make_repo("ra", "/tmp/ra", "repo-a"))
+            .unwrap();
+
+        let mut cached = CachedLookup::new(Some(path.clone()));
+        assert_eq!(cached.workspace_repository("wa"), None);
+        db.insert_workspace(&make_workspace("wa", "ra", "alpha"))
+            .unwrap();
+        // Remembered as missing.
+        assert_eq!(cached.workspace_repository("wa"), None);
+        // Without the memory, found at once.
+        let mut fresh =
+            CachedLookup::new(Some(path.clone())).with_miss_ttl(std::time::Duration::ZERO);
+        assert_eq!(fresh.workspace_repository("zz"), None);
+        db.insert_workspace(&make_workspace("zz", "ra", "zed"))
+            .unwrap();
+        assert_eq!(fresh.workspace_repository("zz").as_deref(), Some("ra"));
+
+        // Deleted, but granted by id: its events still arrive.
+        let mut empty = CachedLookup::new(None);
+        let deleted = json!({"event": "workspaces-changed", "payload": {"workspace_id": "gone"}});
+        let granted_gone = Scope::Granted {
+            workspaces: BTreeSet::from(["gone".to_string()]),
+            repositories: BTreeSet::new(),
+        };
+        assert!(scope::event_in_scope(
+            &granted_gone,
+            &mut empty,
+            &owns_7,
+            &deleted
+        ));
+        assert!(!scope::event_in_scope(
+            &workspace_a(),
+            &mut empty,
+            &owns_7,
+            &deleted
+        ));
     }
 }

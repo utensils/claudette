@@ -177,3 +177,28 @@ async fn offer_verification_is_capped() {
     acceptor.stop().await;
     acceptor.stop().await;
 }
+
+/// A client that cannot reach another account's devices says so as an
+/// unsupported operation, not as a failed signature check.
+#[tokio::test]
+async fn contact_connect_is_unsupported_by_default() {
+    let relay = LoopbackRelay::new(origin());
+    let account = Uuid::new_v4();
+    relay.set_log(account, account_log(account, &device_a(), &[&device_b()]));
+    let host = relay.device(device_a(), account).unwrap();
+    let plain = SlowVerify {
+        inner: host,
+        gate: Semaphore::new(0),
+        running: AtomicUsize::new(0),
+        most: AtomicUsize::new(0),
+    };
+    let err = plain
+        .send_contact_connect_request(Uuid::new_v4(), [9; 32], None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RelayError::Unsupported(_)), "{err:?}");
+    assert_eq!(
+        crate::relay::control::RelayUiError::from(err).code,
+        "feature_disabled"
+    );
+}

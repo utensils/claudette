@@ -28,6 +28,17 @@ pub struct RelayPeopleState {
     approvals: OnceLock<Arc<JoinApprovals>>,
 }
 
+/// The notification text for a join request. The account fingerprint
+/// leads, since it is what identifies the person; the name is supplied by
+/// the relay and unverified, so it comes last and is labelled so.
+pub fn join_notification_body(r: &JoinRequest) -> String {
+    format!(
+        "Account fingerprint {}. Asks to connect as {} from {}. Name given by the relay \
+         (unverified): {}",
+        r.account_fingerprint, r.role, r.device_name, r.display_name
+    )
+}
+
 /// The app's pending join approvals, built on first use.
 pub fn approvals(app: &AppHandle) -> Arc<JoinApprovals> {
     let state = app.state::<RelayPeopleState>();
@@ -47,10 +58,7 @@ pub fn approvals(app: &AppHandle) -> Arc<JoinApprovals> {
                         &app,
                         "",
                         "Someone wants to join",
-                        &format!(
-                            "{} ({}) asks to connect from {}. Account fingerprint {}",
-                            r.display_name, r.role, r.device_name, r.account_fingerprint
-                        ),
+                        &join_notification_body(r),
                         "None",
                         0.0,
                     );
@@ -77,4 +85,29 @@ pub async fn grants(
         .ok_or("no relay is configured")?;
     let origin = RelayOrigin::parse(&url).map_err(|e| e.to_string())?;
     Ok((PersonGrants::new(db_path, origin), None))
+}
+
+#[cfg(test)]
+mod tests {
+    use claudette::relay::session::JoinRequest;
+    use claudette::remote_access::Role;
+
+    #[test]
+    fn a_join_notification_leads_with_the_fingerprint_and_labels_the_name() {
+        let body = super::join_notification_body(&JoinRequest {
+            id: "r1".into(),
+            account_id: "a".into(),
+            display_name: "Totally Your Boss".into(),
+            account_fingerprint: "12345 67890 12345 67890 12345 67890".into(),
+            device_name: "Kim's laptop".into(),
+            device_fingerprint: "d".into(),
+            role: Role::Viewer,
+            requested_at_ms: 0,
+        });
+        assert!(
+            body.starts_with("Account fingerprint 12345 67890 12345 67890 12345 67890."),
+            "{body}"
+        );
+        assert!(body.contains("(unverified): Totally Your Boss"), "{body}");
+    }
 }

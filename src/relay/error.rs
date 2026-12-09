@@ -195,6 +195,9 @@ pub enum RelayError {
     /// A signed message does not match what it answers (wrong device,
     /// request, origin, enrolment or ticket).
     Mismatch(&'static str),
+    /// This client does not do what was asked yet (not a relay's
+    /// refusal, and not a failed check).
+    Unsupported(&'static str),
     /// A connect request id was seen before (replay, §8.2).
     Replay,
     /// No usable tokens and the device is not enrolled: sign in again.
@@ -271,6 +274,7 @@ impl fmt::Display for RelayError {
                  more than 120 s; check this computer's clock"
             ),
             Self::Mismatch(what) => write!(f, "signed message does not match: {what}"),
+            Self::Unsupported(what) => write!(f, "this client cannot {what} yet"),
             Self::Replay => f.write_str("connect request was replayed"),
             Self::SignInRequired => f.write_str("sign in to the relay again"),
             Self::NotEnrolled => f.write_str("this device is not enrolled with the relay"),

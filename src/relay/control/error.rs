@@ -73,7 +73,9 @@ impl From<RelayError> for RelayUiError {
         let c: String = match &e {
             RelayError::InvalidUrl(_) => code::INVALID_URL.into(),
             RelayError::Discovery(_) => code::NOT_A_RELAY.into(),
-            RelayError::FeatureDisabled(_) => code::FEATURE_DISABLED.into(),
+            RelayError::FeatureDisabled(_) | RelayError::Unsupported(_) => {
+                code::FEATURE_DISABLED.into()
+            }
             RelayError::Network(_) => code::UNREACHABLE.into(),
             RelayError::Remote(r) => r.code.as_str().to_string(),
             RelayError::Protocol(_) | RelayError::Encoding(_) | RelayError::Replay => {

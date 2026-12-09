@@ -50,6 +50,21 @@ pub const SETTING_ASK_BEFORE_JOIN: &str = "relay_ask_before_join";
 
 /// The longest an invite proposal is kept (the relay's link invites live
 /// at most 7 days, §12.3).
+/// The highest role a grant of chosen workspaces or repositories may
+/// carry (D67). Agents and terminals are not confined to a workspace yet:
+/// a Collaborator's agent reads and writes the whole disk, an Approver can
+/// approve a shell command and an Operator opens a terminal. Those roles
+/// need an explicit whole-machine grant until agent confinement exists.
+pub const MAX_SCOPED_ROLE: Role = Role::Viewer;
+
+/// Refuse `role` over `scope` above [`MAX_SCOPED_ROLE`] (D67).
+fn check_scoped_role(role: Role, scope: &GrantScope) -> Result<(), GrantError> {
+    if matches!(scope, GrantScope::Targets { .. }) && role > MAX_SCOPED_ROLE {
+        return Err(GrantError::ScopedRoleTooHigh(role));
+    }
+    Ok(())
+}
+
 pub const MAX_PROPOSAL_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// One thing a grant covers.
@@ -183,6 +198,9 @@ pub enum GrantError {
     NoGrant,
     NoProposal(String),
     ProposalExpired,
+    /// A grant of chosen workspaces or repositories above
+    /// [`MAX_SCOPED_ROLE`] (D67).
+    ScopedRoleTooHigh(Role),
     Db(String),
 }
 
@@ -203,6 +221,12 @@ impl std::fmt::Display for GrantError {
             Self::NoGrant => f.write_str("this person has no access to this machine"),
             Self::NoProposal(id) => write!(f, "no pending invite {id}"),
             Self::ProposalExpired => f.write_str("the invite expired"),
+            Self::ScopedRoleTooHigh(role) => write!(
+                f,
+                "{role} needs the whole machine: an agent or terminal started in a workspace \
+                 can reach outside it, so a grant of chosen workspaces or repositories is \
+                 Viewer only for now"
+            ),
             Self::Db(e) => f.write_str(e),
         }
     }
@@ -313,6 +337,7 @@ impl PersonGrants {
         display_name: Option<String>,
         sessions: Option<&SessionRegistry>,
     ) -> Result<PersonGrant, GrantError> {
+        check_scoped_role(role, &scope)?;
         let (fingerprint, pinned_name) = self.pinned_fingerprint(account)?;
         crate::relay::device_log::check_fingerprint(seen_fingerprint, &fingerprint)
             .map_err(|_| GrantError::FingerprintMismatch)?;
@@ -343,6 +368,8 @@ impl PersonGrants {
         role: Role,
         sessions: Option<&SessionRegistry>,
     ) -> Result<PersonGrant, GrantError> {
+        let current = self.get(account)?.ok_or(GrantError::NoGrant)?;
+        check_scoped_role(role, &current.scope)?;
         let changed = self
             .open()?
             .relay_grant_set_role(self.origin.as_str(), &account.to_string(), role.as_str())
@@ -385,7 +412,15 @@ impl PersonGrants {
             tracing::warn!(target: "claudette::relay", %account, "a person grant was given to another identity of this account; refusing");
             return None;
         }
-        Some((grant.role, grant.scope.to_scope()))
+        let scope = grant.scope.to_scope();
+        // D67, for rows written before the cap (or by hand): a scoped
+        // grant never carries more than Viewer.
+        let role = if scope.is_machine() {
+            grant.role
+        } else {
+            grant.role.min(MAX_SCOPED_ROLE)
+        };
+        Some((role, scope))
     }
 
     /// Whether every connect of another account waits for approval.
@@ -412,6 +447,7 @@ impl PersonGrants {
         scope: GrantScope,
         expires_at_ms: u64,
     ) -> Result<InviteProposal, GrantError> {
+        check_scoped_role(role, &scope)?;
         let db = self.open()?;
         Self::check_targets(&db, &scope)?;
         let expires_at_ms = expires_at_ms.min(now_ms().saturating_add(MAX_PROPOSAL_TTL_MS));

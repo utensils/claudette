@@ -24,6 +24,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -346,14 +347,22 @@ impl ScopeLookup for &Database {
 /// Most ids a [`CachedLookup`] remembers before starting over.
 const CACHE_LIMIT: usize = 4096;
 
+/// How long a [`CachedLookup`] remembers that an id was not found. Short:
+/// a chat or workspace created just now must not stay hidden, but a burst
+/// of events about an unknown id should not open the database for each.
+const MISS_TTL: Duration = Duration::from_secs(2);
+
 /// A [`ScopeLookup`] over a database path that opens the database only on
-/// a cache miss. Only found ids are cached: a chat created later is looked
-/// up again.
+/// a cache miss. Found ids are remembered (a chat's workspace and a
+/// workspace's repository never change, and a deleted row's events still
+/// place correctly); ids not found are remembered for [`MISS_TTL`].
 #[derive(Debug)]
 pub struct CachedLookup {
     db_path: Option<PathBuf>,
     repository_of: HashMap<String, String>,
     workspace_of: HashMap<String, String>,
+    missing: HashMap<String, Instant>,
+    miss_ttl: Duration,
 }
 
 impl CachedLookup {
@@ -363,7 +372,15 @@ impl CachedLookup {
             db_path,
             repository_of: HashMap::new(),
             workspace_of: HashMap::new(),
+            missing: HashMap::new(),
+            miss_ttl: MISS_TTL,
         }
+    }
+
+    /// [`Self::new`] remembering misses for `ttl` instead (tests).
+    pub fn with_miss_ttl(mut self, ttl: Duration) -> Self {
+        self.miss_ttl = ttl;
+        self
     }
 
     fn with_db<T>(&self, f: impl FnOnce(&Database) -> Option<T>) -> Option<T> {
@@ -377,30 +394,78 @@ impl CachedLookup {
         }
         map.insert(key.to_string(), value.to_string());
     }
+
+    /// Whether `key` was looked up and not found a moment ago.
+    fn recently_missing(&mut self, key: &str) -> bool {
+        match self.missing.get(key) {
+            Some(at) if at.elapsed() < self.miss_ttl => true,
+            Some(_) => {
+                self.missing.remove(key);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn remember_missing(&mut self, key: String) {
+        if self.missing.len() >= CACHE_LIMIT {
+            self.missing.clear();
+        }
+        self.missing.insert(key, Instant::now());
+    }
+
+    fn lookup(
+        &mut self,
+        kind: &str,
+        id: &str,
+        find: impl FnOnce(&Database) -> Option<String>,
+        cached: impl Fn(&Self) -> Option<String>,
+        store: impl FnOnce(&mut Self, &str),
+    ) -> Option<String> {
+        if let Some(v) = cached(self) {
+            return Some(v);
+        }
+        let key = format!("{kind}:{id}");
+        if self.recently_missing(&key) {
+            return None;
+        }
+        match self.with_db(find) {
+            Some(found) => {
+                store(self, &found);
+                Some(found)
+            }
+            None => {
+                self.remember_missing(key);
+                None
+            }
+        }
+    }
 }
 
 impl ScopeLookup for CachedLookup {
     fn workspace_repository(&mut self, id: &str) -> Option<String> {
-        if let Some(r) = self.repository_of.get(id) {
-            return Some(r.clone());
-        }
-        let found = self.with_db(|db| {
-            db.scope_workspace(id)
-                .ok()
-                .flatten()
-                .map(|w| w.repository_id)
-        })?;
-        Self::remember(&mut self.repository_of, id, &found);
-        Some(found)
+        self.lookup(
+            "workspace",
+            id,
+            |db| {
+                db.scope_workspace(id)
+                    .ok()
+                    .flatten()
+                    .map(|w| w.repository_id)
+            },
+            |me| me.repository_of.get(id).cloned(),
+            |me, found| Self::remember(&mut me.repository_of, id, found),
+        )
     }
 
     fn chat_workspace(&mut self, id: &str) -> Option<String> {
-        if let Some(w) = self.workspace_of.get(id) {
-            return Some(w.clone());
-        }
-        let found = self.with_db(|db| db.scope_chat_workspace(id).ok().flatten())?;
-        Self::remember(&mut self.workspace_of, id, &found);
-        Some(found)
+        self.lookup(
+            "chat",
+            id,
+            |db| db.scope_chat_workspace(id).ok().flatten(),
+            |me| me.workspace_of.get(id).cloned(),
+            |me, found| Self::remember(&mut me.workspace_of, id, found),
+        )
     }
 }
 
@@ -433,6 +498,13 @@ const CHAT_KEYS: &[&str] = &["chat_session_id", "session_id", "chatSessionId"];
 const ATTACHMENT_KEYS: &[&str] = &["attachment_id", "attachmentId"];
 
 fn workspace_in_scope(scope: &Scope, lookup: &mut dyn ScopeLookup, id: &str) -> bool {
+    // A workspace granted by id is in scope without a lookup, so an
+    // event about it still arrives once its row is gone (deleted).
+    if let Scope::Granted { workspaces, .. } = scope
+        && workspaces.contains(id)
+    {
+        return true;
+    }
     lookup
         .workspace_repository(id)
         .is_some_and(|repo| scope.allows_workspace_of(id, &repo))
@@ -454,11 +526,14 @@ pub struct ScopeEnv<'a> {
 /// Whether a caller with `scope` may make this call. The whole machine
 /// may make any; anything narrower is checked against the method's
 /// [`MethodScope`], and a method without one is refused.
+///
+/// May rewrite params: a terminal with no `cwd` gets its worktree written
+/// in, so every host starts it there.
 pub fn check_call(
     scope: &Scope,
     env: &ScopeEnv<'_>,
     method: &str,
-    params: &Value,
+    params: &mut Value,
 ) -> Result<(), AccessDenied> {
     if scope.is_machine() {
         return Ok(());
@@ -511,6 +586,14 @@ pub fn check_call(
             Ok(())
         }
         MethodScope::Worktree => {
+            // Git reads a pathspec's magic (`:(top)`, `:!`) and globs
+            // (`*`, `?`, `[`), which match files the caller did not name
+            // (another commit's, another branch's).
+            if let Some(file) = params.get("file_path").and_then(Value::as_str)
+                && file.contains([':', '*', '?', '['])
+            {
+                return Err(not_granted("that file name is not supported"));
+            }
             let path = params
                 .get("worktree_path")
                 .and_then(Value::as_str)
@@ -535,14 +618,25 @@ pub fn check_call(
             }
             let worktree = worktree.ok_or_else(workspace_refused)?;
             match params.get("cwd") {
-                None | Some(Value::Null) => Ok(()),
-                Some(Value::String(cwd)) if cwd.is_empty() => Ok(()),
-                Some(Value::String(cwd)) => match canonical(cwd) {
-                    Some(c) if c.starts_with(&worktree) => Ok(()),
-                    _ => Err(not_granted("the terminal must start inside the workspace")),
-                },
-                Some(_) => Err(not_granted("cwd is not a path")),
+                None | Some(Value::Null) => {}
+                Some(Value::String(cwd)) if cwd.is_empty() => {}
+                Some(Value::String(cwd)) => {
+                    return match canonical(cwd) {
+                        Some(c) if c.starts_with(&worktree) && c.is_dir() => Ok(()),
+                        _ => Err(not_granted("the terminal must start inside the workspace")),
+                    };
+                }
+                Some(_) => return Err(not_granted("cwd is not a path")),
             }
+            // No cwd: hosts disagree on the default (one uses the
+            // process's own directory), so name the worktree.
+            if let Some(obj) = params.as_object_mut() {
+                obj.insert(
+                    "cwd".into(),
+                    Value::String(worktree.to_string_lossy().into_owned()),
+                );
+            }
+            Ok(())
         }
         MethodScope::OwnTerminal => match params.get("pty_id").and_then(Value::as_u64) {
             Some(id) if (env.owns_pty)(id) => Ok(()),
@@ -600,6 +694,65 @@ impl Visible {
     }
 }
 
+/// The repository fields a scoped caller receives. Left out: the host
+/// path (`path` is sent empty, since clients expect the field), setup and
+/// archive scripts, custom instructions, branch-rename preferences and
+/// declared inputs.
+pub const REPOSITORY_FIELDS: &[&str] = &[
+    "id",
+    "name",
+    "path_slug",
+    "icon",
+    "created_at",
+    "sort_order",
+    "base_branch",
+    "default_remote",
+    "path_valid",
+];
+
+/// The workspace fields a scoped caller receives. Left out: the values
+/// given for the repository's declared inputs (`input_values`). The
+/// worktree path stays: diff requests name the workspace by it.
+pub const WORKSPACE_FIELDS: &[&str] = &[
+    "id",
+    "repository_id",
+    "name",
+    "branch_name",
+    "worktree_path",
+    "status",
+    "agent_status",
+    "status_line",
+    "created_at",
+    "sort_order",
+    "sleeping",
+];
+
+/// Keep only `fields` of each object in `items` (an array), and set each
+/// of `blank` to an empty string.
+fn project(items: Value, fields: &[&str], blank: &[&str]) -> Value {
+    let Value::Array(items) = items else {
+        return Value::Array(Vec::new());
+    };
+    Value::Array(
+        items
+            .into_iter()
+            .filter_map(|item| {
+                let Value::Object(map) = item else {
+                    return None;
+                };
+                let mut out: Map<String, Value> = map
+                    .into_iter()
+                    .filter(|(k, _)| fields.contains(&k.as_str()))
+                    .collect();
+                for key in blank {
+                    out.insert((*key).into(), json!(""));
+                }
+                Some(Value::Object(out))
+            })
+            .collect(),
+    )
+}
+
 fn keep_items(value: Option<&Value>, keep: impl Fn(&Value) -> bool) -> Value {
     Value::Array(
         value
@@ -626,17 +779,29 @@ pub fn filter_result(scope: &Scope, db: &Database, method: &str, result: Value) 
     let ws_ok = |w: &Value| v.workspaces.contains(str_field(w, "id"));
     let by_ws = |x: &Value| v.workspaces.contains(str_field(x, "workspace_id"));
     match method {
-        "list_repositories" => keep_items(Some(&result), repo_ok),
-        "list_workspaces" => keep_items(Some(&result), ws_ok),
+        "list_repositories" => project(
+            keep_items(Some(&result), repo_ok),
+            REPOSITORY_FIELDS,
+            &["path"],
+        ),
+        "list_workspaces" => project(keep_items(Some(&result), ws_ok), WORKSPACE_FIELDS, &[]),
         "load_initial_data" => {
             let mut out = Map::new();
             out.insert(
                 "repositories".into(),
-                keep_items(result.get("repositories"), repo_ok),
+                project(
+                    keep_items(result.get("repositories"), repo_ok),
+                    REPOSITORY_FIELDS,
+                    &["path"],
+                ),
             );
             out.insert(
                 "workspaces".into(),
-                keep_items(result.get("workspaces"), ws_ok),
+                project(
+                    keep_items(result.get("workspaces"), ws_ok),
+                    WORKSPACE_FIELDS,
+                    &[],
+                ),
             );
             // A host path; nothing a guest needs.
             out.insert("worktree_base_dir".into(), json!(""));

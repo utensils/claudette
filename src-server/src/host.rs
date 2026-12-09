@@ -76,13 +76,21 @@ pub async fn authorize_session_call(
     let call = if caller.scope.is_machine() {
         remote_access::authorize(caller, method, params)?
     } else {
-        let db = host
-            .db_path()
-            .and_then(|p| Database::open(&p).ok())
-            .ok_or_else(|| AccessDenied::NotGranted {
-                detail: "this host cannot check what is shared with you".into(),
-            })?;
-        remote_access::authorize_scoped(caller, method, params, &ScopeEnv { db: &db, owns_pty })?
+        let unreadable = || AccessDenied::NotGranted {
+            detail: "this host cannot check what is shared with you".into(),
+        };
+        let db_path = host.db_path().ok_or_else(unreadable)?;
+        let call = {
+            let db = Database::open(&db_path).map_err(|_| unreadable())?;
+            remote_access::authorize_scoped(
+                caller,
+                method,
+                params,
+                &ScopeEnv { db: &db, owns_pty },
+            )?
+        };
+        // Revisions a diff request names: worked out or checked with git.
+        remote_access::confine_scoped_call(call, &db_path).await?
     };
     if !matches!(method, "steer_queued_chat_message" | "send_chat_message") {
         return Ok(call);
@@ -120,7 +128,8 @@ pub fn scoped_result(
     method: &str,
     result: serde_json::Value,
 ) -> serde_json::Value {
-    if caller.scope.is_machine() {
+    if caller.scope.is_machine() || scope::method_scope(method) != Some(scope::MethodScope::Listing)
+    {
         return result;
     }
     match host.db_path().and_then(|p| Database::open(&p).ok()) {
@@ -151,5 +160,65 @@ impl RpcHost for StandaloneHost {
 
     fn db_path(&self) -> Option<PathBuf> {
         Some(self.state.db_path.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use claudette::remote_access::scope::Scope;
+    use claudette::remote_access::{AuthorizedCall, CallerContext, Role};
+    use serde_json::{Value, json};
+    use tokio::sync::broadcast;
+
+    use super::{RpcHost, scoped_result};
+
+    /// A host whose database scoping cannot read.
+    struct NoDatabase;
+
+    #[async_trait::async_trait]
+    impl RpcHost for NoDatabase {
+        async fn dispatch(&self, _call: AuthorizedCall) -> Result<Value, String> {
+            Ok(Value::Null)
+        }
+        fn subscribe(&self) -> broadcast::Receiver<Value> {
+            broadcast::channel(1).1
+        }
+        async fn session_bypasses_approval(&self, _id: &str) -> Option<bool> {
+            None
+        }
+    }
+
+    /// Only listings are rebuilt, so only they need the database: other
+    /// results (already confined when the call was checked) pass without
+    /// opening it, and a listing the host cannot filter is withheld.
+    #[test]
+    fn only_listings_need_the_database() {
+        let caller = CallerContext::relay_session(
+            "s",
+            "Kim",
+            Role::Viewer,
+            Arc::new(Scope::Granted {
+                workspaces: ["wa".to_string()].into(),
+                repositories: Default::default(),
+            }),
+            "dev",
+            "acct",
+        );
+        let chat = json!({"messages": ["hi"]});
+        assert_eq!(
+            scoped_result(&NoDatabase, &caller, "load_chat_history", chat.clone()),
+            chat
+        );
+        assert_eq!(
+            scoped_result(
+                &NoDatabase,
+                &caller,
+                "list_workspaces",
+                json!([{"id": "wb"}])
+            ),
+            Value::Null
+        );
     }
 }

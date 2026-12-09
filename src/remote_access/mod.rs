@@ -22,6 +22,7 @@ pub mod confine;
 pub mod events;
 pub mod methods;
 pub mod scope;
+mod scope_diff;
 
 use std::fmt;
 use std::sync::Arc;
@@ -343,7 +344,7 @@ pub fn check_steer(
     caller: &CallerContext,
     session_bypasses_approval: Option<bool>,
 ) -> Result<(), AccessDenied> {
-    if caller.role >= Role::Approver || session_bypasses_approval == Some(false) {
+    if may_bypass_approval(caller) || session_bypasses_approval == Some(false) {
         return Ok(());
     }
     Err(AccessDenied::RunningWithoutApproval {
@@ -360,12 +361,19 @@ pub fn check_prompt(
     caller: &CallerContext,
     session_bypasses_approval: Option<bool>,
 ) -> Result<(), AccessDenied> {
-    if caller.role >= Role::Approver || session_bypasses_approval != Some(true) {
+    if may_bypass_approval(caller) || session_bypasses_approval != Some(true) {
         return Ok(());
     }
     Err(AccessDenied::RunningWithoutApproval {
         actual: caller.role,
     })
+}
+
+/// Whether `caller` may run or steer an agent without tool approval: an
+/// Approver or above over the whole machine. An agent that skips approval
+/// can act anywhere on the disk, so a scoped caller never may (D67).
+fn may_bypass_approval(caller: &CallerContext) -> bool {
+    caller.role >= Role::Approver && caller.scope.is_machine()
 }
 
 /// Check one remote call against the caller's role, for a caller that may
@@ -394,8 +402,21 @@ pub fn authorize_scoped(
     params: Value,
     env: &scope::ScopeEnv<'_>,
 ) -> Result<AuthorizedCall, AccessDenied> {
-    let call = authorize_role(caller, method, params)?;
-    scope::check_call(&caller.scope, env, method, call.params())?;
+    let mut call = authorize_role(caller, method, params)?;
+    scope::check_call(&caller.scope, env, method, &mut call.params)?;
+    Ok(call)
+}
+
+/// The checks of [`authorize_scoped`] that need git: a scoped caller's
+/// diff request gets the revision worked out on the host, or refused
+/// ([`scope_diff`]). Run after [`authorize_scoped`], before dispatching;
+/// a whole-machine caller's call passes unchanged.
+pub async fn confine_scoped_call(
+    mut call: AuthorizedCall,
+    db_path: &std::path::Path,
+) -> Result<AuthorizedCall, AccessDenied> {
+    let scope = std::sync::Arc::clone(&call.caller.scope);
+    scope_diff::confine(&scope, db_path, &call.method, &mut call.params).await?;
     Ok(call)
 }
 
@@ -436,7 +457,9 @@ fn check_params(
             let key = params.get("key").and_then(Value::as_str).unwrap_or("");
             check_remote_setting_write(key)
         }
-        "send_chat_message" if caller.role < Role::Approver => {
+        // A scoped caller is clamped whatever its role (D67, defence in
+        // depth: a scoped grant is Viewer, which cannot prompt at all).
+        "send_chat_message" if !may_bypass_approval(caller) => {
             clamp_permission_level(params);
             Ok(())
         }

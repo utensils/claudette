@@ -27,6 +27,7 @@ use claudette::relay::session::{
 };
 use claudette::relay::session::{GuestAccess, JoinApprovals};
 use claudette::relay::{RelayClient, RelayDeps, RelayError, RelaySettings};
+use claudette::remote_access::scope::Scope;
 use claudette::remote_access::{self, Role};
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc};
@@ -81,6 +82,46 @@ impl SessionServer for RpcSessionServer {
     async fn close_ptys(&self, session: Arc<LogicalSession>, ptys: Vec<u64>) {
         close_session_ptys(&*self.host, &session, ptys).await;
     }
+
+    async fn stop_agents(&self, session: Arc<LogicalSession>, chats: Vec<String>) {
+        stop_session_agents(&*self.host, &session, chats).await;
+    }
+}
+
+/// Stop the agents of chats a session prompted, and drop their queued
+/// prompts (`stop_agent` does both), once the session lost access to them
+/// (#1126). Run as the session's [`LogicalSession::cleanup_caller`].
+async fn stop_session_agents(host: &dyn RpcHost, session: &LogicalSession, chats: Vec<String>) {
+    let caller = session.cleanup_caller(Role::Approver);
+    for chat in chats {
+        match authorize_session_call(
+            host,
+            &caller,
+            "stop_agent",
+            json!({ "chat_session_id": chat }),
+            &|_| false,
+        )
+        .await
+        {
+            Ok(call) => {
+                if let Err(error) = host.dispatch(call).await {
+                    tracing::debug!(target: "claudette::relay", %chat, %error, "could not stop a relayed session's agent");
+                }
+            }
+            Err(e) => {
+                tracing::warn!(target: "claudette::relay", %chat, error = %e, "could not stop a relayed session's agent");
+            }
+        }
+    }
+}
+
+/// The repository of workspace `id` on `host`, `None` when unknown.
+fn workspace_repository(host: &dyn RpcHost, id: &str) -> Option<String> {
+    let db = Database::open(&host.db_path()?).ok()?;
+    db.scope_workspace(id)
+        .ok()
+        .flatten()
+        .map(|w| w.repository_id)
 }
 
 /// Close terminals a session opened. Checked as the session's caller, at
@@ -453,6 +494,19 @@ async fn handle_request<L: SessionLink>(
     let closing_pty = (method == "close_pty")
         .then(|| params.get("pty_id").and_then(Value::as_u64))
         .flatten();
+    // Every spelling hosts read the chat under (they disagree on which
+    // wins), so whichever one the host used is stopped later.
+    let prompted_chats: Vec<String> =
+        if matches!(method, "send_chat_message" | "steer_queued_chat_message") {
+            ["chat_session_id", "session_id"]
+                .iter()
+                .filter_map(|k| params.get(*k).and_then(Value::as_str))
+                .filter(|c| !c.is_empty())
+                .map(String::from)
+                .collect()
+        } else {
+            Vec::new()
+        };
     let pty_workspace = (method == "spawn_pty")
         .then(|| params.get("workspace_id").and_then(Value::as_str))
         .flatten()
@@ -479,11 +533,31 @@ async fn handle_request<L: SessionLink>(
     let result = host.dispatch(call).await;
     match (method, &result) {
         ("spawn_pty", Ok(v)) => {
-            if let Some(pty_id) = v.get("pty_id").and_then(Value::as_u64)
-                && !session.track_pty(pty_id, pty_workspace)
-            {
-                // The session ended while this terminal was starting.
-                close_session_ptys(&*host, &session, vec![pty_id]).await;
+            if let Some(pty_id) = v.get("pty_id").and_then(Value::as_u64) {
+                let repo = pty_workspace
+                    .as_deref()
+                    .and_then(|ws| workspace_repository(&*host, ws));
+                let in_scope = |scope: &Scope, ws: &str| {
+                    repo.as_deref()
+                        .is_some_and(|r| scope.allows_workspace_of(ws, r))
+                };
+                if !session.track_pty(pty_id, pty_workspace, in_scope) {
+                    // The session ended, or its scope narrowed past this
+                    // workspace, while the terminal was starting.
+                    close_session_ptys(&*host, &session, vec![pty_id]).await;
+                }
+            }
+        }
+        ("send_chat_message" | "steer_queued_chat_message", Ok(_)) => {
+            let mut lost = Vec::new();
+            for chat in &prompted_chats {
+                if !session.track_prompt(chat, &caller.scope) {
+                    lost.push(chat.clone());
+                }
+            }
+            if !lost.is_empty() {
+                // Access was taken away while this prompt was running.
+                stop_session_agents(&*host, &session, lost).await;
             }
         }
         ("close_pty", _) => {

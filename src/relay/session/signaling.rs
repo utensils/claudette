@@ -140,9 +140,16 @@ pub trait Signaling: Send + Sync + 'static {
         host_device_id: [u8; 32],
         resume_session_id: Option<Uuid>,
     ) -> Result<PendingConnect, RelayError>;
-    /// Ask a device of another, pinned account (phase 2: a person who
-    /// shared a machine). Clients that cannot yet reach other accounts
-    /// refuse.
+    /// Ask a device of another account (phase 2: a person who shared a
+    /// machine), as [`Self::send_connect_request`] does for an own device.
+    ///
+    /// Preconditions, which an implementation checks itself rather than
+    /// trusting the caller: `host_account` is pinned on this device, its
+    /// pin has been refreshed against the relay's current log (so a
+    /// revoked or replaced device is not reached), and `host_device_id`
+    /// is active in that refreshed log. Clients that cannot yet reach
+    /// other accounts refuse with [`RelayError::Unsupported`]; the real
+    /// relay client does until #1125.
     async fn send_contact_connect_request(
         &self,
         host_account: Uuid,
@@ -150,8 +157,8 @@ pub trait Signaling: Send + Sync + 'static {
         resume_session_id: Option<Uuid>,
     ) -> Result<PendingConnect, RelayError> {
         let _ = (host_account, host_device_id, resume_session_id);
-        Err(RelayError::Mismatch(
-            "this client cannot connect to another account's devices",
+        Err(RelayError::Unsupported(
+            "connect to another account's devices",
         ))
     }
     async fn cancel_connect(&self, pending: &PendingConnect) -> Result<(), RelayError>;
