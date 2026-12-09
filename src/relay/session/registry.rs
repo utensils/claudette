@@ -20,10 +20,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use tokio::sync::{mpsc, watch};
+use serde_json::Value;
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use super::SessionTimings;
+use super::direct::{TransportPath, UpgradeTokens};
 use crate::relay::encoding::b64;
 use crate::remote_access::{CallerContext, Role};
 
@@ -33,6 +35,11 @@ pub enum AttachSignal {
     Live,
     /// A newer transport (a resume) took over; this one just closes.
     Replaced,
+    /// The session moved to a direct transport (§11.3): send
+    /// `transport_moved` as the last event, hand the event subscription
+    /// over ([`LogicalSession::take_handoff`]), and keep answering the
+    /// requests already received until the guest closes this transport.
+    Moved,
     /// The session ended; send `session_ended` with this reason and close.
     Ended(&'static str),
 }
@@ -44,6 +51,17 @@ pub struct Attachment {
     pub signal: watch::Receiver<AttachSignal>,
     /// The session had a transport before (a resume).
     pub resumed: bool,
+}
+
+/// The event subscription a transport hands to the one that replaces it
+/// in a move (§11.3), so the new transport continues exactly where the
+/// old one stopped: no event is lost or sent twice.
+#[derive(Debug)]
+pub struct EventHandoff {
+    pub events: broadcast::Receiver<Value>,
+    /// Events the old transport could not deliver and has not yet
+    /// reported (`server-events-dropped`).
+    pub dropped: u64,
 }
 
 /// Terminals a session left behind when it ended.
@@ -97,6 +115,7 @@ struct Inner {
     state: State,
     ever_attached: bool,
     next_generation: u64,
+    path: TransportPath,
 }
 
 /// Who a session's guest is, from the verified offer.
@@ -121,6 +140,12 @@ pub struct LogicalSession {
     role: watch::Sender<Role>,
     inner: Mutex<Inner>,
     ptys: Mutex<HashSet<u64>>,
+    /// `Some(reason)` once the session ended. Every transport serving the
+    /// session watches it, including a pipe still draining after a move.
+    ended: watch::Sender<Option<&'static str>>,
+    /// Set while a move to a direct transport waits for the old
+    /// transport's event subscription.
+    handoff: Mutex<Option<oneshot::Sender<EventHandoff>>>,
 }
 
 /// A live session as a host UI lists it (§11.5).
@@ -134,6 +159,8 @@ pub struct SessionSummary {
     pub account_fingerprint: String,
     pub role: Role,
     pub attached: bool,
+    /// The transport the session's events travel on (§11.3).
+    pub transport: TransportPath,
     pub started_at_ms: u64,
 }
 
@@ -215,6 +242,34 @@ impl LogicalSession {
         matches!(lock(&self.inner).state, State::Attached { .. })
     }
 
+    /// The transport the session is on now: the relay pipe, or direct WSS
+    /// after an upgrade (§11.3). A detached session keeps the path of its
+    /// last transport.
+    pub fn transport_path(&self) -> TransportPath {
+        lock(&self.inner).path
+    }
+
+    /// Follow the session ending: `Some(reason)` once it has.
+    pub fn ended_signal(&self) -> watch::Receiver<Option<&'static str>> {
+        self.ended.subscribe()
+    }
+
+    /// The sender a transport that was told [`AttachSignal::Moved`] hands
+    /// its event subscription to. `None` when nothing waits for it.
+    pub fn take_handoff(&self) -> Option<oneshot::Sender<EventHandoff>> {
+        lock(&self.handoff).take()
+    }
+
+    fn mark_ended(&self, reason: &'static str) {
+        self.ended.send_if_modified(|r| {
+            let first = r.is_none();
+            if first {
+                *r = Some(reason);
+            }
+            first
+        });
+    }
+
     fn summary(&self) -> SessionSummary {
         SessionSummary {
             session_id: self.id.to_string(),
@@ -225,6 +280,7 @@ impl LogicalSession {
             account_fingerprint: self.guest.account_fingerprint.clone(),
             role: self.role(),
             attached: self.is_attached(),
+            transport: self.transport_path(),
             started_at_ms: self.started_at_ms,
         }
     }
@@ -237,6 +293,7 @@ pub struct SessionRegistry {
     ended: Mutex<HashMap<Uuid, Tombstone>>,
     timings: SessionTimings,
     cleanup: mpsc::UnboundedSender<Cleanup>,
+    tokens: UpgradeTokens,
 }
 
 impl SessionRegistry {
@@ -249,6 +306,7 @@ impl SessionRegistry {
                 ended: Mutex::new(HashMap::new()),
                 timings,
                 cleanup,
+                tokens: UpgradeTokens::default(),
             }),
             rx,
         )
@@ -256,6 +314,11 @@ impl SessionRegistry {
 
     pub fn timings(&self) -> SessionTimings {
         self.timings
+    }
+
+    /// The direct-upgrade tokens of this host's sessions (§11.1).
+    pub fn upgrade_tokens(&self) -> &UpgradeTokens {
+        &self.tokens
     }
 
     /// A new session, detached until its first transport attaches; it
@@ -270,8 +333,11 @@ impl SessionRegistry {
                 state: State::Detached { generation: 0 },
                 ever_attached: false,
                 next_generation: 1,
+                path: TransportPath::Pipe,
             }),
             ptys: Mutex::new(HashSet::new()),
+            ended: watch::channel(None).0,
+            handoff: Mutex::new(None),
         });
         lock(&self.sessions).insert(session.id, Arc::clone(&session));
         self.start_grace(&session, 0);
@@ -352,16 +418,48 @@ impl SessionRegistry {
         if matches!(inner.state, State::Ended(_)) {
             return None;
         }
+        Some(Self::attach_locked(&mut inner, TransportPath::Pipe))
+    }
+
+    /// Attach a direct transport after an upgrade (§11.3). The transport
+    /// attached now, if any, is told it [`AttachSignal::Moved`]: it sends
+    /// `transport_moved` and hands its event subscription to the returned
+    /// receiver. With no transport attached there is nothing to hand over
+    /// (`None`), and the caller subscribes afresh and reports a gap.
+    /// `None` overall once the session ended.
+    pub fn attach_direct(
+        &self,
+        session: &Arc<LogicalSession>,
+    ) -> Option<(Attachment, Option<oneshot::Receiver<EventHandoff>>)> {
+        let mut inner = lock(&session.inner);
+        if matches!(inner.state, State::Ended(_)) {
+            return None;
+        }
+        let handoff = match &inner.state {
+            State::Attached { signal, .. } => {
+                let (tx, rx) = oneshot::channel();
+                *lock(&session.handoff) = Some(tx);
+                let _ = signal.send(AttachSignal::Moved);
+                Some(rx)
+            }
+            _ => None,
+        };
+        let attachment = Self::attach_locked(&mut inner, TransportPath::Direct);
+        Some((attachment, handoff))
+    }
+
+    fn attach_locked(inner: &mut Inner, path: TransportPath) -> Attachment {
         let generation = inner.next_generation;
         inner.next_generation += 1;
         let (signal, rx) = watch::channel(AttachSignal::Live);
         inner.state = State::Attached { generation, signal };
+        inner.path = path;
         let resumed = std::mem::replace(&mut inner.ever_attached, true);
-        Some(Attachment {
+        Attachment {
             generation,
             signal: rx,
             resumed,
-        })
+        }
     }
 
     /// The transport of `generation` is gone. Starts the grace period
@@ -390,6 +488,7 @@ impl SessionRegistry {
                 match inner.state {
                     State::Detached { generation: g } if g == generation => {
                         inner.state = State::Ended(GRACE_EXPIRED);
+                        session.mark_ended(GRACE_EXPIRED);
                         true
                     }
                     _ => false,
@@ -419,6 +518,7 @@ impl SessionRegistry {
                 return false;
             }
             inner.state = State::Ended(reason);
+            session.mark_ended(reason);
         }
         self.finish(session);
         true
@@ -435,6 +535,9 @@ impl SessionRegistry {
 
     fn finish(&self, session: &Arc<LogicalSession>) {
         lock(&self.sessions).remove(&session.id);
+        // An ended session cannot be upgraded.
+        self.tokens.revoke_session(&session.id);
+        lock(&session.handoff).take();
         {
             let mut ended = lock(&self.ended);
             ended.retain(|_, t| t.at.elapsed() < TOMBSTONE_TTL);

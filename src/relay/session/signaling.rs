@@ -162,6 +162,12 @@ pub trait Signaling: Send + Sync + 'static {
     }
     /// Open the pipe a `pipe_ready` names.
     async fn open_pipe(&self, ready: &PipeReady) -> Result<PipeEnd, RelayError>;
+    /// Whether the relay's discovery document advertises `direct_wss`
+    /// (§3.2, §11.1). Advisory (D8): a relay that hides it only keeps
+    /// sessions on the pipe.
+    fn direct_wss_advertised(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait::async_trait]
@@ -252,6 +258,10 @@ impl Signaling for RelayClient {
 
     fn pinned(&self, account_id: Uuid) -> Option<Pin> {
         RelayClient::pin(self, account_id).ok().flatten()
+    }
+
+    fn direct_wss_advertised(&self) -> bool {
+        self.discovery().is_some_and(|d| d.features.direct_wss)
     }
 
     async fn open_pipe(&self, ready: &PipeReady) -> Result<PipeEnd, RelayError> {

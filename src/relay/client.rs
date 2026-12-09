@@ -54,6 +54,21 @@ pub const SETTING_ENABLED: &str = "relay_enabled";
 /// `app_settings` key: the relay URL (any spelling of its origin).
 pub const SETTING_URL: &str = "relay_url";
 
+/// `app_settings` key: `"false"` keeps relayed sessions on the relay
+/// pipe. Anything else, or no value, allows the direct upgrade to the
+/// host's WSS listener (`relay/PROTOCOL.md` §11). A remote caller cannot
+/// write it (the `relay_` prefix is protected).
+pub const SETTING_DIRECT: &str = "relay_direct_connections";
+
+/// Whether direct connections are allowed (the default). Reads one
+/// setting; an unreadable database counts as the default.
+pub fn direct_connections_enabled(db: &Database) -> bool {
+    !db.get_app_setting(SETTING_DIRECT)
+        .ok()
+        .flatten()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0"))
+}
+
 /// The relay settings, read from `app_settings`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelaySettings {

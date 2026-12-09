@@ -217,6 +217,7 @@ impl World {
                 server_name: "Studio Mac".into(),
                 app_version: "0.31.0-test".into(),
                 timings: timings(),
+                direct: None,
             },
         );
         Self {

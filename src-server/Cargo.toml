@@ -27,6 +27,7 @@ rustls = { version = "0.23", features = ["aws-lc-rs"] }
 tokio-rustls = "0.26"
 rustls-pemfile = "2"
 mdns-sd = "0.12"
+if-addrs = "0.13"
 rand = "0.8"
 base64 = "0.22"
 toml = "0.8"

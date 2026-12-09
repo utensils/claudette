@@ -29,6 +29,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use super::direct::{DIRECT_WSS, DirectContext, DirectOffer, hello_has, offer_for};
 use super::engine::{Inbound, SecureChannel};
 use super::noise::{SessionBinding, Side, handshake};
 use super::registry::{
@@ -64,12 +65,26 @@ pub trait SessionServer: Send + Sync + 'static {
     async fn close_ptys(&self, session: Arc<LogicalSession>, ptys: Vec<u64>);
 }
 
-/// What the host says about itself in `hello`.
-#[derive(Debug, Clone)]
+/// What the host says about itself in `hello`, and how it offers direct
+/// upgrades.
+#[derive(Clone)]
 pub struct AcceptorConfig {
     pub server_name: String,
     pub app_version: String,
     pub timings: SessionTimings,
+    /// The direct WSS listener to offer guests (§11.1). `None`: sessions
+    /// stay on the pipe, and the host's hello does not list `direct_wss`.
+    pub direct: Option<Arc<dyn DirectOffer>>,
+}
+
+impl std::fmt::Debug for AcceptorConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AcceptorConfig")
+            .field("server_name", &self.server_name)
+            .field("app_version", &self.app_version)
+            .field("direct", &self.direct.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Most connect offers being verified at once. Verifying can fetch a log
@@ -504,8 +519,7 @@ async fn establish(
             "session_id": session.id.to_string(),
             "resumed": attachment.resumed,
             "role": session.role().as_str(),
-            // `direct_wss` arrives with the direct upgrade (#1120).
-            "features": [],
+            "features": if config.direct.is_some() { vec![DIRECT_WSS] } else { vec![] },
         });
         let guest_hello =
             match exchange_hello(&channel, &mut inbound, hello, config.timings.hello).await {
@@ -576,6 +590,34 @@ async fn establish(
             resumed = attachment.resumed,
             "relayed session established"
         );
+        // Offer a direct path when both ends and the relay allow it
+        // (§11.1). Its own task: starting the listener must not hold up
+        // serving, and a failure only keeps the session on the pipe.
+        if let Some(direct) = config.direct.clone()
+            && !session.is_ended()
+            && hello_has(&guest_hello, DIRECT_WSS)
+            && signaling.direct_wss_advertised()
+        {
+            let ctx = DirectContext {
+                registry: Arc::clone(&registry),
+                signaling: Arc::clone(&signaling),
+            };
+            let session = Arc::clone(&session);
+            let channel = channel.clone();
+            let ttl = config.timings.upgrade_token;
+            tokio::spawn(async move {
+                let Some(endpoint) = direct.endpoint(&ctx).await else {
+                    return;
+                };
+                if endpoint.candidates.is_empty() || session.is_ended() {
+                    return;
+                }
+                let offer = offer_for(&ctx.registry, &session, &endpoint, ttl);
+                if channel.send_control(offer.to_control()).await.is_err() {
+                    ctx.registry.upgrade_tokens().revoke_session(&session.id);
+                }
+            });
+        }
         server
             .serve(Arc::clone(&session), attachment, channel, inbound)
             .await;

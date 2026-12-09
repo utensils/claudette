@@ -13,19 +13,32 @@
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::direct::{DIRECT_WSS, hello_has};
 use super::engine::SecureChannel;
 use super::noise::{SessionBinding, Side, handshake};
 use super::signaling::PeerHead;
 use super::signaling::Signaling;
-use super::transport::RelayTransport;
+use super::transport::{GuestDirect, RelayTransport};
 use super::{SessionError, SessionTimings, exchange_hello, hello_head, verify_peer_head};
 use crate::relay::encoding::parse_uuid;
 use crate::relay::signaling::{ConnectOutcome, PendingConnect, PipeReady, RelayEvent};
 
-/// Connect to `host_device_id`, an active device of the own account.
-/// `resume_session_id` resumes a session the host still holds (§11.4);
-/// a host that no longer holds it denies with `resume_unknown`, and the
-/// caller starts a new one.
+/// How a guest connects.
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectOptions {
+    /// Offer `direct_wss` and move to the host's WSS listener when it
+    /// answers (§11; the `relay_direct_connections` setting, on by
+    /// default).
+    pub direct_wss: bool,
+}
+
+impl Default for ConnectOptions {
+    fn default() -> Self {
+        Self { direct_wss: true }
+    }
+}
+
+/// [`connect_with`] with the default options (direct upgrades allowed).
 pub async fn connect(
     signaling: &dyn Signaling,
     host_device_id: [u8; 32],
@@ -33,6 +46,31 @@ pub async fn connect(
     client_name: &str,
     app_version: &str,
     timings: SessionTimings,
+) -> Result<RelayTransport, SessionError> {
+    connect_with(
+        signaling,
+        host_device_id,
+        resume_session_id,
+        client_name,
+        app_version,
+        timings,
+        ConnectOptions::default(),
+    )
+    .await
+}
+
+/// Connect to `host_device_id`, an active device of the own account.
+/// `resume_session_id` resumes a session the host still holds (§11.4);
+/// a host that no longer holds it denies with `resume_unknown`, and the
+/// caller starts a new one.
+pub async fn connect_with(
+    signaling: &dyn Signaling,
+    host_device_id: [u8; 32],
+    resume_session_id: Option<Uuid>,
+    client_name: &str,
+    app_version: &str,
+    timings: SessionTimings,
+    options: ConnectOptions,
 ) -> Result<RelayTransport, SessionError> {
     // Subscribe before asking, or the answer can slip past.
     let mut events = signaling.events();
@@ -81,7 +119,7 @@ pub async fn connect(
         "app_version": app_version,
         "client_name": client_name,
         "head": hello_head(signaling.own_pin().as_ref()),
-        "features": [],
+        "features": if options.direct_wss { vec![DIRECT_WSS] } else { vec![] },
     });
     let host_hello = match exchange_hello(&channel, &mut inbound, hello, timings.hello).await {
         Ok(h) => h,
@@ -121,12 +159,22 @@ pub async fn connect(
         channel.close().await;
         return Err(e);
     }
+    // Upgrades only with a host that offers them, through a relay that
+    // allows them (D8: advisory).
+    let direct = (options.direct_wss
+        && hello_has(&host_hello, DIRECT_WSS)
+        && signaling.direct_wss_advertised())
+    .then(|| GuestDirect {
+        identity: signaling.identity(),
+        host_device_id,
+    });
     Ok(RelayTransport::new(
         channel,
         inbound,
         &host_hello,
         session_id,
-        timings.request,
+        timings,
+        direct,
     ))
 }
 

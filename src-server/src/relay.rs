@@ -17,9 +17,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use claudette::db::Database;
+use claudette::relay::session::direct::TRANSPORT_MOVED;
 use claudette::relay::session::{
-    AcceptorConfig, AcceptorHandle, AttachSignal, Attachment, Inbound, LogicalSession,
-    SecureChannel, SessionServer, SessionTimings, Signaling, TrySendError, run_acceptor,
+    AcceptorConfig, AcceptorHandle, AttachSignal, Attachment, EventHandoff, Inbound,
+    LogicalSession, SecureChannel, SessionServer, SessionTimings, Signaling, TrySendError,
+    run_acceptor,
 };
 use claudette::relay::{RelayClient, RelayDeps, RelayError, RelaySettings};
 use claudette::remote_access::{self, Role};
@@ -28,11 +31,15 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc};
 
 use crate::handler;
 use crate::host::{RpcHost, authorize_call};
+use crate::relay_direct::{DirectListener, DirectListenerConfig};
 
 /// The error a host answers `authenticate` and `revoke_session` with
 /// inside a relayed session: the Noise session is the authentication, and
 /// a guest ends it by closing the pipe (§10.4).
 pub const NOT_ON_RELAYED_SESSIONS: &str = "not available on relayed sessions";
+
+/// The error a request gets when it arrives after its session ended.
+pub const SESSION_ENDED_MESSAGE: &str = "the relayed session ended";
 
 /// Most requests of one relayed session running at once. Past this the
 /// session stops reading, so backpressure reaches the guest through the
@@ -100,41 +107,204 @@ async fn serve_session(
     session: Arc<LogicalSession>,
     attachment: Attachment,
     channel: SecureChannel,
-    mut inbound: mpsc::Receiver<Inbound>,
+    inbound: mpsc::Receiver<Inbound>,
 ) {
-    let Attachment {
-        mut signal,
-        resumed,
-        ..
-    } = attachment;
-    // Subscribed before the first request is read, as on WSS.
-    let mut events = host.subscribe();
+    // Subscribed before the first request is read, as on WSS. Events
+    // emitted while no transport was attached are gone: the guest
+    // resyncs from snapshots (§11.4).
+    let events = host.subscribe();
+    let dropped = u64::from(attachment.resumed);
+    serve_link(
+        host,
+        session,
+        attachment,
+        PipeLink(channel),
+        inbound,
+        events,
+        dropped,
+    )
+    .await;
+}
+
+/// One transport of a logical session, as the serving loop uses it: the
+/// relay pipe ([`PipeLink`]) or a direct WSS socket
+/// ([`crate::relay_direct`]). Session notices are controls on the pipe
+/// and events on a direct socket (§11.5).
+#[async_trait::async_trait]
+pub(crate) trait SessionLink: Clone + Send + Sync + 'static {
+    /// Send a response, waiting for room.
+    async fn respond(&self, value: &Value);
+    /// Queue an event without waiting (a full queue counts as dropped).
+    fn try_event(&self, value: &Value) -> Result<(), TrySendError>;
+    /// Tell the guest its role changed. `false` when the queue is full.
+    fn try_role_notice(&self, role: Role) -> bool;
+    /// Say why the session ended as the last message, then close.
+    fn end_with(&self, reason: &'static str);
+    /// Say `transport_moved` as the last event (§11.3). `false` when it
+    /// could not be queued.
+    fn announce_moved(&self) -> bool;
+    /// Close at once, dropping what is queued.
+    fn abort(&self);
+    /// Close after what is queued.
+    async fn close(&self);
+    /// Resolves once the transport is gone.
+    async fn ended(&self);
+}
+
+/// Requests arriving on a transport.
+#[async_trait::async_trait]
+pub(crate) trait RequestSource: Send {
+    /// The next request, `None` once the transport is gone. Cancel safe.
+    async fn next_request(&mut self) -> Option<Value>;
+}
+
+#[async_trait::async_trait]
+impl RequestSource for mpsc::Receiver<Inbound> {
+    async fn next_request(&mut self) -> Option<Value> {
+        loop {
+            match self.recv().await? {
+                Inbound::Message(request) => return Some(request),
+                // The guest sends no control messages the host acts on
+                // (keepalives are consumed by the session).
+                Inbound::Control(_) => {}
+            }
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl RequestSource for mpsc::Receiver<Value> {
+    async fn next_request(&mut self) -> Option<Value> {
+        self.recv().await
+    }
+}
+
+/// The relay pipe, inside Noise.
+#[derive(Clone)]
+pub(crate) struct PipeLink(pub SecureChannel);
+
+#[async_trait::async_trait]
+impl SessionLink for PipeLink {
+    async fn respond(&self, value: &Value) {
+        let _ = self.0.send_json(value).await;
+    }
+
+    fn try_event(&self, value: &Value) -> Result<(), TrySendError> {
+        self.0.try_send_json(value)
+    }
+
+    fn try_role_notice(&self, role: Role) -> bool {
+        self.0
+            .try_send_control(json!({"type": "role_changed", "role": role.as_str()}))
+    }
+
+    fn end_with(&self, reason: &'static str) {
+        // The last frame, past a full queue (bounded flush), so a slow
+        // guest still learns why.
+        self.0.end_with_control(json!({
+            "type": "session_ended",
+            "reason": claudette::relay::session::end_reason::wire(reason),
+        }));
+    }
+
+    fn announce_moved(&self) -> bool {
+        self.0
+            .try_send_control(json!({"type": TRANSPORT_MOVED, "to": "direct"}))
+    }
+
+    fn abort(&self) {
+        self.0.abort();
+    }
+
+    async fn close(&self) {
+        self.0.close().await;
+    }
+
+    async fn ended(&self) {
+        let mut ended = self.0.ended();
+        let _ = ended.wait_for(|e| e.is_some()).await.map(|_| ());
+    }
+}
+
+async fn recv_event(
+    events: &mut Option<broadcast::Receiver<Value>>,
+) -> Result<Value, broadcast::error::RecvError> {
+    match events {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Serve one transport of `session` until it ends, it is replaced, the
+/// session ends, or (after a move to a direct transport) its drain
+/// window closes. `events` is this transport's subscription to the host's
+/// events, and `dropped` the events it already owes a
+/// `server-events-dropped` for.
+pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
+    host: Arc<dyn RpcHost>,
+    session: Arc<LogicalSession>,
+    attachment: Attachment,
+    link: L,
+    mut requests: R,
+    events: broadcast::Receiver<Value>,
+    mut dropped: u64,
+) {
+    let Attachment { mut signal, .. } = attachment;
+    let mut events = Some(events);
+    let mut signal_open = true;
+    let mut ended_signal = session.ended_signal();
     let mut role = session.subscribe_role();
     role.borrow_and_update();
     let mut role_open = true;
     let mut role_notice: Option<Role> = None;
-    let mut ended = channel.ended();
     let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS));
     let mut slot: Option<OwnedSemaphorePermit> = None;
-    // Events emitted while no transport was attached are gone: the guest
-    // resyncs from snapshots (§11.4).
-    let mut dropped: u64 = u64::from(resumed);
+    // Set once the session moved to a direct transport: this one then
+    // only answers the requests it already carried.
+    let mut drain_until: Option<tokio::time::Instant> = None;
     loop {
         // Checked first so a session that ended between attaching and
-        // here never serves a request. Nothing here waits on the guest:
-        // one that stopped reading must not keep the session alive.
-        let current = signal.borrow_and_update().clone();
-        match current {
-            AttachSignal::Live => {}
-            AttachSignal::Replaced => break,
-            AttachSignal::Ended(reason) => {
-                // The last frame, past a full queue (bounded flush), so a
-                // slow guest still learns why.
-                channel.end_with_control(json!({
-                    "type": "session_ended",
-                    "reason": claudette::relay::session::end_reason::wire(reason),
-                }));
-                break;
+        // here never serves a request, and a moved transport still stops
+        // at once. Nothing here waits on the guest: one that stopped
+        // reading must not keep the session alive.
+        let ended = *ended_signal.borrow_and_update();
+        if let Some(reason) = ended {
+            link.end_with(reason);
+            break;
+        }
+        if signal_open {
+            let current = signal.borrow_and_update().clone();
+            match current {
+                AttachSignal::Live => {}
+                AttachSignal::Replaced => break,
+                AttachSignal::Ended(reason) => {
+                    link.end_with(reason);
+                    break;
+                }
+                AttachSignal::Moved if drain_until.is_none() => {
+                    // `transport_moved` is the last event here; the new
+                    // transport carries on from this subscription.
+                    let announced = link.announce_moved();
+                    if let Some(tx) = session.take_handoff() {
+                        let handed = events.take().unwrap_or_else(|| host.subscribe());
+                        let _ = tx.send(EventHandoff {
+                            events: handed,
+                            dropped,
+                        });
+                    }
+                    events = None;
+                    dropped = 0;
+                    role_open = false;
+                    role_notice = None;
+                    if !announced {
+                        // The guest cannot learn where the events went:
+                        // cut the pipe so it resyncs (§11.3 step 3).
+                        link.abort();
+                        break;
+                    }
+                    drain_until = Some(tokio::time::Instant::now() + DRAIN_AFTER_MOVE);
+                }
+                AttachSignal::Moved => {}
             }
         }
         if dropped > 0 {
@@ -142,23 +312,32 @@ async fn serve_session(
                 "event": claudette::transport::EVENTS_DROPPED_EVENT,
                 "payload": { "skipped": dropped },
             });
-            if channel.try_send_json(&notice).is_ok() {
+            if link.try_event(&notice).is_ok() {
                 dropped = 0;
             }
         }
         if let Some(r) = role_notice
-            && channel.try_send_control(json!({"type": "role_changed", "role": r.as_str()}))
+            && link.try_role_notice(r)
         {
             role_notice = None;
         }
+        let drain_at = drain_until.unwrap_or_else(tokio::time::Instant::now);
         tokio::select! {
             biased;
-            changed = signal.changed() => {
+            changed = signal.changed(), if signal_open => {
                 if changed.is_err() {
-                    break;
+                    // A moved transport's signal goes away with the move;
+                    // the session's own end signal still applies.
+                    if drain_until.is_some() {
+                        signal_open = false;
+                    } else {
+                        break;
+                    }
                 }
             }
-            _ = async { ended.wait_for(|e| e.is_some()).await.map(|_| ()) } => break,
+            _ = ended_signal.changed() => {}
+            _ = link.ended() => break,
+            _ = tokio::time::sleep_until(drain_at), if drain_until.is_some() => break,
             changed = role.changed(), if role_open => {
                 if changed.is_err() {
                     role_open = false;
@@ -171,27 +350,24 @@ async fn serve_session(
             permit = Arc::clone(&in_flight).acquire_owned(), if slot.is_none() => {
                 slot = permit.ok();
             }
-            msg = inbound.recv(), if slot.is_some() => match msg {
-                Some(Inbound::Message(request)) => {
+            msg = requests.next_request(), if slot.is_some() => match msg {
+                Some(request) => {
                     let permit = slot.take();
                     let host = Arc::clone(&host);
                     let session = Arc::clone(&session);
-                    let channel = channel.clone();
+                    let link = link.clone();
                     tokio::spawn(async move {
-                        handle_request(host, session, channel, request).await;
+                        handle_request(host, session, link, request).await;
                         drop(permit);
                     });
                 }
-                // The guest sends no control messages the host acts on
-                // (keepalives are consumed by the session).
-                Some(Inbound::Control(_)) => {}
                 None => break,
             },
-            event = events.recv() => match event {
+            event = recv_event(&mut events) => match event {
                 // The current role, so a lowered role stops terminal
                 // output at once.
                 Ok(envelope) if remote_access::events::may_receive(session.role(), &envelope) => {
-                    match channel.try_send_json(&envelope) {
+                    match link.try_event(&envelope) {
                         Ok(()) => {}
                         Err(TrySendError::Full) => dropped += 1,
                         Err(TrySendError::Session(_)) => break,
@@ -203,22 +379,31 @@ async fn serve_session(
             },
         }
     }
-    channel.close().await;
+    link.close().await;
 }
 
-async fn handle_request(
+/// How long a moved transport keeps answering the requests it carried
+/// before the host closes it (§11.3 step 4, §15). The guest normally
+/// closes it sooner, once those are answered.
+pub const DRAIN_AFTER_MOVE: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn handle_request<L: SessionLink>(
     host: Arc<dyn RpcHost>,
     session: Arc<LogicalSession>,
-    channel: SecureChannel,
+    link: L,
     request: Value,
 ) {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     if matches!(method, "authenticate" | "revoke_session") {
-        let _ = channel
-            .send_json(
-                &json!({"id": id, "error": {"code": -1, "message": NOT_ON_RELAYED_SESSIONS}}),
-            )
+        link.respond(&json!({"id": id, "error": {"code": -1, "message": NOT_ON_RELAYED_SESSIONS}}))
+            .await;
+        return;
+    }
+    // A request that arrives after the session ended (on a transport
+    // still draining, or racing the end) is not served.
+    if session.is_ended() {
+        link.respond(&json!({"id": id, "error": {"code": -1, "message": SESSION_ENDED_MESSAGE}}))
             .await;
         return;
     }
@@ -239,8 +424,7 @@ async fn handle_request(
                 role = %caller.role,
                 "relayed call refused"
             );
-            let _ = channel
-                .send_json(&json!({"id": id, "error": denied.rpc_error()}))
+            link.respond(&json!({"id": id, "error": denied.rpc_error()}))
                 .await;
             return;
         }
@@ -262,7 +446,7 @@ async fn handle_request(
         }
         _ => {}
     }
-    let _ = channel.send_json(&handler::rpc_envelope(id, result)).await;
+    link.respond(&handler::rpc_envelope(id, result)).await;
 }
 
 /// The relay host of a running app or server: the relay client and the
@@ -270,11 +454,20 @@ async fn handle_request(
 pub struct RelayHost {
     client: Arc<RelayClient>,
     acceptor: AcceptorHandle,
+    /// The relay-mode WSS listener offered to guests, when direct
+    /// connections are on (`relay_direct_connections`). It binds only once
+    /// a session asks for it.
+    direct: Option<Arc<DirectListener>>,
 }
 
 impl RelayHost {
     pub fn client(&self) -> &Arc<RelayClient> {
         &self.client
+    }
+
+    /// The direct listener, when direct connections are on.
+    pub fn direct_listener(&self) -> Option<&Arc<DirectListener>> {
+        self.direct.as_ref()
     }
 
     /// The live relayed sessions (list, end one, change a role).
@@ -297,6 +490,9 @@ impl RelayHost {
             .registry()
             .end_all(claudette::relay::session::end_reason::ENDED_BY_HOST);
         self.acceptor.stop().await;
+        if let Some(direct) = &self.direct {
+            direct.stop().await;
+        }
         let _ =
             tokio::time::timeout(std::time::Duration::from_millis(300), self.client.close()).await;
     }
@@ -337,6 +533,28 @@ pub async fn start_relay_host_with(
     app_version: &str,
     deps: impl FnOnce() -> Result<RelayDeps, RelayError>,
 ) -> Result<Option<RelayHost>, String> {
+    start_relay_host_with_direct(
+        db_path,
+        host,
+        server_name,
+        app_version,
+        deps,
+        DirectListenerConfig::default(),
+    )
+    .await
+}
+
+/// [`start_relay_host_with`] with the direct listener's configuration.
+/// The listener is created only when `relay_direct_connections` is on,
+/// and binds only once a session negotiates `direct_wss`.
+pub async fn start_relay_host_with_direct(
+    db_path: &Path,
+    host: Arc<dyn RpcHost>,
+    server_name: String,
+    app_version: &str,
+    deps: impl FnOnce() -> Result<RelayDeps, RelayError>,
+    direct_config: DirectListenerConfig,
+) -> Result<Option<RelayHost>, String> {
     let settings = relay_enabled_and_enrolled(db_path).map_err(|e| e.to_string())?;
     let Some(settings) = settings else {
         tracing::debug!(target: "claudette::relay", "relay off or this device is not enrolled; not accepting relayed sessions");
@@ -356,6 +574,16 @@ pub async fn start_relay_host_with(
     let _ = client.set_connectable(true).await;
     let client = Arc::new(client);
     let signaling: Arc<dyn Signaling> = Arc::clone(&client) as Arc<dyn Signaling>;
+    let direct_on = Database::open(db_path)
+        .map(|db| claudette::relay::direct_connections_enabled(&db))
+        .unwrap_or(true);
+    let direct = direct_on.then(|| {
+        Arc::new(DirectListener::new(
+            Arc::clone(&host),
+            server_name.clone(),
+            direct_config,
+        ))
+    });
     let acceptor = run_acceptor(
         signaling,
         Arc::new(RpcSessionServer::new(host)),
@@ -363,8 +591,15 @@ pub async fn start_relay_host_with(
             server_name,
             app_version: app_version.to_string(),
             timings: SessionTimings::default(),
+            direct: direct
+                .clone()
+                .map(|d| d as Arc<dyn claudette::relay::session::DirectOffer>),
         },
     );
     tracing::info!(target: "claudette::relay", origin = %client.origin().as_str(), "accepting relayed sessions");
-    Ok(Some(RelayHost { client, acceptor }))
+    Ok(Some(RelayHost {
+        client,
+        acceptor,
+        direct,
+    }))
 }

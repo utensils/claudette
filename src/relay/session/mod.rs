@@ -12,6 +12,9 @@
 //! - [`registry`]: the host's logical sessions: caller identity and a role
 //!   that can change while the session is live, terminals that outlive a
 //!   transport for the grace period, revocation.
+//! - [`direct`]: the direct upgrade (§11.1 to §11.3): candidates and
+//!   single-use tokens sent inside Noise, the signed upgrade proof, and the
+//!   guest's probe of the host's WSS listener with the certificate pinned.
 //! - [`acceptor`], [`guest`]: the connect flows on each side, over the
 //!   [`Signaling`] seam that [`crate::relay::RelayClient`] implements.
 //! - `loopback`: an in-process relay implementing [`Signaling`], for
@@ -22,6 +25,7 @@
 //! the same role checks as a paired WSS connection.
 
 pub mod acceptor;
+pub mod direct;
 pub mod engine;
 pub mod frame;
 pub mod guest;
@@ -44,12 +48,16 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 pub use acceptor::{AcceptorConfig, AcceptorHandle, SessionServer, run_acceptor};
+pub use direct::{
+    Candidate, DirectEndpoint, DirectOffer, TransportPath, UpgradeRefusal, UpgradeRequest,
+    UpgradeTokens,
+};
 pub use engine::{Inbound, SecureChannel, TrySendError};
-pub use guest::connect;
+pub use guest::{ConnectOptions, connect, connect_with};
 pub use noise::{SessionBinding, Side};
 pub use pipe::{PipeEnd, memory_pipe};
 pub use registry::{
-    AttachSignal, Attachment, Cleanup, GuestIdentity, LogicalSession, ResumeRefusal,
+    AttachSignal, Attachment, Cleanup, EventHandoff, GuestIdentity, LogicalSession, ResumeRefusal,
     SessionRegistry, SessionSummary,
 };
 pub use signaling::{GuestStatus, PeerHead, Signaling};
@@ -78,6 +86,17 @@ pub struct SessionTimings {
     pub request: Duration,
     /// Host: re-validate guest logs while their sessions are live (§11.5).
     pub recheck: Duration,
+    /// Host: how long a direct-upgrade token is valid (§11.1).
+    pub upgrade_token: Duration,
+    /// Guest: connect timeout of one direct probe (§11.2).
+    pub probe_connect: Duration,
+    /// Guest: cap on a whole direct attempt, probes and `authenticate`.
+    pub probe_total: Duration,
+    /// Guest: at most one direct attempt per this interval (§11.4).
+    pub probe_interval: Duration,
+    /// Both: how long the pipe stays open after `transport_moved` for
+    /// responses to requests it carried (§11.3 step 4).
+    pub cutover_drain: Duration,
 }
 
 impl Default for SessionTimings {
@@ -93,6 +112,11 @@ impl Default for SessionTimings {
             connect: Duration::from_secs(40),
             request: Duration::from_secs(10 * 60),
             recheck: Duration::from_secs(10 * 60),
+            upgrade_token: Duration::from_secs(120),
+            probe_connect: Duration::from_secs(5),
+            probe_total: Duration::from_secs(10),
+            probe_interval: Duration::from_secs(60),
+            cutover_drain: Duration::from_secs(30),
         }
     }
 }
