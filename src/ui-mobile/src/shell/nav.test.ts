@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { navigate, type Route } from "./nav";
+
+const machine = { id: "m1", name: "Studio" };
+const chat = { kind: "chat", chatSessionId: "c1", workspaceId: "w1", title: null } as const;
+
+describe("navigate", () => {
+  it("opens a machine on the Inbox tab with an empty stack", () => {
+    expect(navigate({ kind: "pair" }, { type: "open", machine })).toEqual({ kind: "main", machine, tab: "inbox", stack: [] });
+  });
+
+  it("pushes and pops screens over the tabs", () => {
+    let route: Route = navigate({ kind: "pair" }, { type: "open", machine });
+    route = navigate(route, { type: "push", screen: chat });
+    expect(route).toMatchObject({ stack: [chat] });
+    route = navigate(route, { type: "pop" });
+    expect(route).toMatchObject({ stack: [] });
+  });
+
+  it("drops pushed screens when another tab is chosen", () => {
+    let route: Route = navigate({ kind: "pair" }, { type: "open", machine });
+    route = navigate(route, { type: "push", screen: chat });
+    route = navigate(route, { type: "tab", tab: "usage" });
+    expect(route).toMatchObject({ tab: "usage", stack: [] });
+  });
+
+  it("ignores tab, push and pop outside a machine", () => {
+    const pair: Route = { kind: "pair" };
+    expect(navigate(pair, { type: "tab", tab: "usage" })).toBe(pair);
+    expect(navigate(pair, { type: "push", screen: chat })).toBe(pair);
+    expect(navigate(pair, { type: "pop" })).toBe(pair);
+  });
+
+  it("goes to the relay screen with a scanned link, and back to Pair", () => {
+    expect(navigate({ kind: "pair" }, { type: "relay", enrolLink: "x" })).toEqual({ kind: "relay", enrolLink: "x" });
+    expect(navigate({ kind: "relay" }, { type: "pair" })).toEqual({ kind: "pair" });
+  });
+});

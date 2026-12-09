@@ -174,6 +174,12 @@ function capabilitiesReply(profile: HostProfile, features?: string[]): RpcHandle
   };
 }
 
+/** `classify_scan`: a pairing string, a relay enrolment link, or neither. */
+function classifyScan(content: string): "pairing" | "relay_enrolment" | "unknown" {
+  if (/^claudette:\/\//.test(content)) return "pairing";
+  return /^https:\/\/\S+\/enrol/.test(content) ? "relay_enrolment" : "unknown";
+}
+
 export class MockHost implements Transport {
   /** Every command invoked, in order. */
   readonly calls: { command: string; args: Json }[] = [];
@@ -345,7 +351,7 @@ export class MockHost implements Transport {
         return Promise.resolve(null);
       }
       case "classify_scan":
-        return Promise.resolve(/^claudette:\/\//.test(str(args, "content") ?? "") ? "pairing" : "unknown");
+        return Promise.resolve(classifyScan(str(args, "content") ?? ""));
       case "relay_status":
         return Promise.resolve(this.relay);
       case "disconnect":
