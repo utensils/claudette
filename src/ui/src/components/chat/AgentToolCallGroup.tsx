@@ -268,7 +268,11 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
                     : styles.agentNestedMarkdown
                 }
               >
-                <HighlightedMessageMarkdown content={resultText} query={searchQuery} />
+                <HighlightedMessageMarkdown
+                  content={resultText}
+                  query={searchQuery}
+                  collapsibleCodeBlocks
+                />
               </div>
               {resultText.length > AGENT_RESULT_CLAMP_CHARS && !searching && (
                 <button

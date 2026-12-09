@@ -192,6 +192,10 @@
 
   "code_block_copy": "Copy code",
   "code_block_copied": "Copied",
+  "code_block_expand": "Expand",
+  "code_block_collapse": "Collapse",
+  "code_block_lines_one": "{{count}} line",
+  "code_block_lines_other": "{{count}} lines",
   "message_copy": "Copy message",
   "message_copied": "Copied",
   "attachment_close_lightbox": "Close image preview",

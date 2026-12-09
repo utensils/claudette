@@ -192,6 +192,10 @@
 
   "code_block_copy": "Copier le code",
   "code_block_copied": "Copié",
+  "code_block_expand": "Développer",
+  "code_block_collapse": "Réduire",
+  "code_block_lines_one": "{{count}} ligne",
+  "code_block_lines_other": "{{count}} lignes",
   "message_copy": "Copier le message",
   "message_copied": "Copié",
   "attachment_close_lightbox": "Fermer l'aperçu de l'image",
