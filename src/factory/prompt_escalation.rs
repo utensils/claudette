@@ -310,8 +310,8 @@ pub fn escalated_or_due_runs(
 pub fn claim(db: &Database, due: &DuePrompt, now: DateTime<Utc>) -> Result<bool> {
     let waited = due.prompt.waited_seconds(now);
     let body = format!(
-        "No answer to a {} for {}; escalated to you",
-        due.prompt.kind,
+        "{} unanswered for {}; escalated to you",
+        capitalized(&due.prompt.kind),
         minutes(waited)
     );
     Ok(db
@@ -330,6 +330,14 @@ pub fn claim(db: &Database, due: &DuePrompt, now: DateTime<Utc>) -> Result<bool>
             }),
         )?
         .is_some())
+}
+
+fn capitalized(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => "Prompt".to_string(),
+    }
 }
 
 fn minutes(seconds: i64) -> String {

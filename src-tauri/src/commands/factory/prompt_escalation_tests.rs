@@ -208,7 +208,8 @@ fn late() -> DateTime<Utc> {
 #[tokio::test]
 async fn two_ticks_and_a_restart_notify_the_owner_once() {
     let f = fx();
-    // Subagent notifications off (the default): escalation still notifies.
+    // Subagent notifications off (the default). That the real notifier
+    // ignores the setting is pinned in `notifications.rs`.
     f.db()
         .set_app_setting(FACTORY_SUBAGENT_NOTIFICATIONS_KEY, "false")
         .unwrap();
@@ -243,20 +244,53 @@ async fn two_ticks_and_a_restart_notify_the_owner_once() {
     supervisor::tick(&f.host, now + Span::seconds(30)).await;
     assert_eq!(notified(&f.fake).len(), 1);
 
-    // A restart: fresh in-memory state, the same database, the prompt
-    // still pending on a live session. Nothing more.
+    // A restart: fresh in-memory state, the same database, `req-1` still
+    // pending on a live session, and a second prompt `req-2` that is due
+    // too. Only `req-2` notifies, so the restarted tick did run.
     let fake2 = FakeHost::new(&f.path);
     let host2 = fake2.host();
     supervisor::load_membership(&host2);
     session_waits(&fake2, "req-1");
-    supervisor::tick(&host2, now + Span::seconds(60)).await;
+    fake2
+        .pending_prompts
+        .lock()
+        .unwrap()
+        .get_mut(SESSION)
+        .unwrap()
+        .push(SessionPendingPrompt {
+            request_id: "req-2".into(),
+            tool_name: "ExitPlanMode".into(),
+            input: serde_json::json!({ "plan": "Split the parser" }),
+        });
+    super::super::orchestrator::on_attention_prompt_with(
+        &host2,
+        SESSION,
+        &orch::AttentionPrompt {
+            request_id: "req-2".into(),
+            kind: "plan".into(),
+            tool_name: "ExitPlanMode".into(),
+            summary: "Split the parser".into(),
+        },
+    )
+    .await;
+    supervisor::tick(&host2, late() + Span::seconds(60)).await;
     assert_eq!(
         runs::get_run(&f.db(), &run.id).unwrap().status,
         RunStatus::NeedsAttention,
         "the restarted tick must see the run still waiting"
     );
-    assert!(notified(&fake2).is_empty());
-    assert_eq!(f.escalations().len(), 1);
+    assert_eq!(notified(&fake2), [("w1".to_string(), "plan".to_string())]);
+    let keys: Vec<String> = f
+        .escalations()
+        .iter()
+        .map(|e| {
+            e.data.as_ref().unwrap()["request_id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(keys, ["req-1", "req-2"]);
 }
 
 #[tokio::test]

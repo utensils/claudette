@@ -532,6 +532,23 @@ mod tests {
         assert!(!should_suppress_worker_workspace_sound(&db_path));
     }
 
+    /// The escalation notifier consults no suppression helper, so it fires
+    /// whatever `factory_subagent_notifications` says.
+    #[test]
+    fn an_escalated_prompt_notifies_whatever_the_subagent_setting() {
+        let src = include_str!("notifications.rs");
+        let start = src.find("pub(crate) fn notify_prompt_escalated(").unwrap();
+        let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+        assert!(body.contains("crate::tray::notify_attention("), "{body}");
+        for helper in [
+            "should_suppress",
+            "subagent_notifications_enabled",
+            "FACTORY_SUBAGENT_NOTIFICATIONS_KEY",
+        ] {
+            assert!(!body.contains(helper), "{helper} in {body}");
+        }
+    }
+
     #[test]
     fn an_escalated_plan_rings_as_a_plan_and_anything_else_as_a_question() {
         use crate::state::AttentionKind;

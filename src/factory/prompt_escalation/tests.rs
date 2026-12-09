@@ -159,7 +159,10 @@ fn an_escalated_prompt_is_not_due_again_but_stays_listed() {
     assert_eq!(data["request_id"], "req-1");
     assert_eq!(data["episode"], "req-1");
     assert!(data["waited_seconds"].as_i64().unwrap() >= DEFAULT_PROMPT_ESCALATION_SECONDS);
-    assert!(note.body.starts_with("No answer to a question for 5m"));
+    assert!(
+        note.body
+            .starts_with("Question unanswered for 5m; escalated to you")
+    );
 }
 
 #[test]

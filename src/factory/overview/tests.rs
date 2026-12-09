@@ -1732,6 +1732,7 @@ fn an_overdue_member_prompt_is_listed_once_while_the_lead_is_live() {
         .unwrap();
     assert_eq!(item.kind, NeedKind::Question);
     assert_eq!(item.summary, "Commas or semicolons?");
+    assert_eq!(o.health.kind, HealthKind::WaitingOnYou);
 
     // Escalated, it stays listed once; with the factory paused (the lead
     // cannot handle prompts) it is still one item, not two.
