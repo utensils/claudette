@@ -47,8 +47,11 @@ defmodule ClaudetteRelay.MixProject do
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
       {:jason, "~> 1.2"},
-      {:dns_cluster, "~> 0.2.0"},
-      {:bandit, "~> 1.5"}
+      {:bandit, "~> 1.5"},
+      # OIDC relying party (OpenID-certified, Erlang Ecosystem Foundation). JOSE comes with it.
+      {:oidcc, "~> 3.9"},
+      # Test-only WebSocket client for the control socket and the pipe.
+      {:mint_web_socket, "~> 1.0", only: :test}
     ]
   end
 

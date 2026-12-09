@@ -30,3 +30,10 @@ config :phoenix, :plug_init_mode, :runtime
 # Sort query params output of verified routes for robust url comparisons
 config :phoenix,
   sort_verified_routes_query_params: true
+
+# Signed structures in tests use the origin of the protocol test vectors.
+config :claudette_relay, :relay_origin, "https://relay.example.com"
+
+# Polling as fast as tests like; the slow_down test sets its own interval.
+# No background sweeper: tests call ClaudetteRelay.Sweeper.sweep/1 directly.
+config :claudette_relay, :timeouts, login_interval_s: 0, sweep_interval_ms: nil

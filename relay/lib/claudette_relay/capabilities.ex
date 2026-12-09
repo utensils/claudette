@@ -14,8 +14,10 @@ defmodule ClaudetteRelay.Capabilities do
   @features [:pipe, :direct_wss, :iroh, :push, :teams, :oidc, :invite_codes]
 
   # Features this build implements. Add a feature here in the same change
-  # that implements it.
-  @implemented MapSet.new([])
+  # that implements it. `direct_wss` is advisory (PROTOCOL.md 3.2): the relay
+  # never sees candidates, so implementing it means only reporting the
+  # operator's choice.
+  @implemented MapSet.new([:pipe, :direct_wss, :oidc, :invite_codes])
 
   @limit_keys [
     :pipe_max_bytes,
@@ -36,9 +38,24 @@ defmodule ClaudetteRelay.Capabilities do
       features: feature_flags(),
       limits: limits()
     }
+    |> put_oidc()
+  end
+
+  # 3.1: a feature with settings gains an object of the same name.
+  defp put_oidc(doc) do
+    if enabled?(:oidc) do
+      Map.put(doc, :oidc, %{display_name: ClaudetteRelay.Config.oidc()[:display_name] || "SSO"})
+    else
+      doc
+    end
   end
 
   @doc "Whether `feature` is both switched on and implemented."
+  def enabled?(:oidc),
+    do:
+      MapSet.member?(@implemented, :oidc) and switched_on?(:oidc) and
+        ClaudetteRelay.Oidc.configured?()
+
   def enabled?(feature) when feature in @features do
     MapSet.member?(@implemented, feature) and switched_on?(feature)
   end

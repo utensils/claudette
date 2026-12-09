@@ -54,13 +54,68 @@ if config_env() != :test do
       {feature, parse_switch.("RELAY_FEATURE_#{String.upcase(to_string(feature))}", default)}
     end)
 
+  # The pipe frame size is fixed by the protocol (9.2), not configurable.
+  if System.get_env("RELAY_PIPE_FRAME_MAX_BYTES") do
+    raise "RELAY_PIPE_FRAME_MAX_BYTES is not supported: pipe frames are fixed at 65535 bytes"
+  end
+
   limits =
-    Map.new(Application.get_env(:claudette_relay, :limits), fn {key, default} ->
-      {key, parse_limit.("RELAY_#{String.upcase(to_string(key))}", default)}
+    Map.new(Application.get_env(:claudette_relay, :limits), fn
+      {:pipe_frame_max_bytes, value} ->
+        {:pipe_frame_max_bytes, value}
+
+      {key, default} ->
+        {key, parse_limit.("RELAY_#{String.upcase(to_string(key))}", default)}
     end)
 
   config :claudette_relay, :features, features
   config :claudette_relay, :limits, limits
+
+  if origin = System.get_env("RELAY_ORIGIN") do
+    config :claudette_relay, :relay_origin, origin
+  end
+
+  # D18: self-hosters can lift the concurrent pipe cap.
+  config :claudette_relay, :policy,
+    account_max_pipes:
+      parse_limit.(
+        "RELAY_ACCOUNT_MAX_PIPES",
+        Keyword.fetch!(Application.get_env(:claudette_relay, :policy), :account_max_pipes)
+      )
+
+  trusted_proxies =
+    "RELAY_TRUSTED_PROXIES"
+    |> System.get_env("")
+    |> String.split(",", trim: true)
+    |> Enum.map(fn address ->
+      case address |> String.trim() |> String.to_charlist() |> :inet.parse_address() do
+        {:ok, ip} -> ip
+        _ -> raise "RELAY_TRUSTED_PROXIES must be a comma-separated list of IP addresses"
+      end
+    end)
+
+  config :claudette_relay, :trusted_proxies, trusted_proxies
+
+  oidc_issuer = System.get_env("RELAY_OIDC_ISSUER")
+
+  if features.oidc and is_nil(oidc_issuer) do
+    raise "RELAY_FEATURE_OIDC is on but RELAY_OIDC_ISSUER is not set"
+  end
+
+  if oidc_issuer do
+    config :claudette_relay, :oidc, %{
+      issuer: oidc_issuer,
+      client_id:
+        System.get_env("RELAY_OIDC_CLIENT_ID") ||
+          raise("RELAY_OIDC_CLIENT_ID is required with RELAY_OIDC_ISSUER"),
+      client_secret:
+        System.get_env("RELAY_OIDC_CLIENT_SECRET") ||
+          raise("RELAY_OIDC_CLIENT_SECRET is required with RELAY_OIDC_ISSUER"),
+      display_name: System.get_env("RELAY_OIDC_DISPLAY_NAME", "SSO"),
+      # Only for a local test IdP; production issuers are https.
+      allow_insecure_http: config_env() == :dev and String.starts_with?(oidc_issuer, "http://")
+    }
+  end
 end
 
 if config_env() == :prod do
@@ -100,7 +155,12 @@ if config_env() == :prod do
       Set it to the public hostname of this relay, for example: relay.example.com
       """
 
-  config :claudette_relay, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
+  # The relay keeps rate limits, quotas, presence, signalling and pipes in
+  # memory: it runs as one node (D37). Refuse a clustering setup rather than
+  # run several nodes that each think they are alone.
+  if System.get_env("DNS_CLUSTER_QUERY") do
+    raise "DNS_CLUSTER_QUERY is set, but the relay runs as a single node; unset it"
+  end
 
   config :claudette_relay, ClaudetteRelayWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
