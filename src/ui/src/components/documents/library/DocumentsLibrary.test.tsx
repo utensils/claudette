@@ -19,6 +19,12 @@ vi.mock("../../../services/tauri/documents", () => mocks);
 // The frame itself is covered in DocumentFrame.test.tsx; a stub keeps happy-dom
 // from loading each frame's URL and lets the test count what is mounted.
 vi.mock("../DocumentFrame", () => ({ DocumentFrame: () => <iframe title="" /> }));
+// The review view has its own tests; here it only has to be what a card opens.
+vi.mock("../review/DocumentReview", () => ({
+  DocumentReview: ({ open }: { open: { documentId: string } }) => (
+    <div data-testid="review-stub">{open.documentId}</div>
+  ),
+}));
 
 const { useAppStore } = await import("../../../stores/useAppStore");
 const { DEFAULT_DOCUMENTS_FILTERS, DOCUMENTS_REFRESH_DELAY_MS, EMPTY_DOCUMENT_FACETS } = await import(
@@ -27,6 +33,7 @@ const { DEFAULT_DOCUMENTS_FILTERS, DOCUMENTS_REFRESH_DELAY_MS, EMPTY_DOCUMENT_FA
 const { DocumentsLibrary } = await import("./DocumentsLibrary");
 const { SEARCH_DEBOUNCE_MS } = await import("./LibraryFilters");
 const { MAX_LIVE_THUMBNAILS } = await import("../thumbnailSlots");
+const { rememberLibraryScroll, requestLibraryReturn } = await import("./libraryReturn");
 
 function doc(id: string, patch: Partial<DocumentRecord> = {}): DocumentRecord {
   return {
@@ -86,6 +93,7 @@ function setStore(hits: DocumentSearchHit[], extra: Record<string, unknown> = {}
     documentsLoading: false,
     documentsError: null,
     documentPane: null,
+    openDocument: null,
     documentsOpen: true,
     ...extra,
   });
@@ -308,28 +316,49 @@ describe("DocumentsLibrary", () => {
     expect(mocks.setDocumentPinned).toHaveBeenCalledWith("a", true);
   });
 
-  it("opens a card in the document pane and leaves the library when a workspace is selected", async () => {
-    setStore([hit("a", { current_version: 3 }), hit("b")], { selectedWorkspaceId: "ws-1" });
+  // Intentional change from the interim behaviour (pane when a workspace is
+  // selected, browser plus a toast otherwise): the review view is the one
+  // place a card opens, with or without a workspace.
+  it.each([
+    ["a workspace is selected", "ws-1"],
+    ["no workspace is selected", null],
+  ])("opens a card in the review view when %s", async (_name, workspaceId) => {
+    setStore([hit("a", { current_version: 3 }), hit("b")], {
+      selectedWorkspaceId: workspaceId,
+      toasts: [],
+    });
     await renderUi(<DocumentsLibrary />);
     await actUi(() => openButtons()[1].click());
     const s = useAppStore.getState();
-    expect(s.documentPane).toEqual({ documentId: "b", version: null, compareTo: null });
-    expect(s.documentsOpen).toBe(false);
-    expect(mocks.openDocumentInBrowser).not.toHaveBeenCalled();
-  });
-
-  it("with no workspace selected, keeps the library open and opens the browser with a toast", async () => {
-    setStore([hit("a"), hit("b")], { selectedWorkspaceId: null, toasts: [] });
-    await renderUi(<DocumentsLibrary />);
-    await actUi(async () => {
-      openButtons()[1].click();
-      await Promise.resolve();
-    });
-    expect(mocks.openDocumentInBrowser).toHaveBeenCalledWith("b");
-    const s = useAppStore.getState();
+    expect(s.openDocument).toEqual({ documentId: "b", version: null, compareTo: null });
     expect(s.documentPane).toBeNull();
     expect(s.documentsOpen).toBe(true);
-    expect(JSON.stringify(s.toasts)).toContain("Opened in your browser");
+    expect(s.toasts).toEqual([]);
+    expect(mocks.openDocumentInBrowser).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="review-stub"]')?.textContent).toBe("b");
+    expect(document.querySelector('[data-testid="documents-library"]')).toBeNull();
+  });
+
+  it("after Back from a review, focuses that document's card and restores the scroll position", async () => {
+    setStore([hit("a"), hit("b"), hit("c")]);
+    rememberLibraryScroll("b", 321);
+    requestLibraryReturn("b");
+    await renderUi(<DocumentsLibrary />);
+    expect(document.activeElement).toBe(openButtons()[1]);
+    expect(document.querySelector<HTMLElement>("[data-testid=documents-library] > div:last-child")!.scrollTop).toBe(321);
+  });
+
+  it("after Back, focuses the search box when that document is not on the list", async () => {
+    setStore([hit("a")]);
+    requestLibraryReturn("gone");
+    await renderUi(<DocumentsLibrary />);
+    expect(document.activeElement).toBe(document.querySelector('input[type="search"]'));
+  });
+
+  it("does not move focus when the library opens any other way", async () => {
+    setStore([hit("a")]);
+    await renderUi(<DocumentsLibrary />);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("loads the filter choices on open, and not on each keystroke", async () => {

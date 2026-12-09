@@ -871,10 +871,32 @@ fn diffs_between_versions() {
     assert_eq!(html.summary, "+1 \u{2212}1");
     assert_eq!(html.hunks.len(), 1);
     assert!(!html.too_large);
+    assert_eq!((html.old_lines, html.new_lines), (2, 2));
     assert!(matches!(
         store.diff(&id, 1, 9, DiffKind::Html),
         Err(DocumentError::VersionNotFound { number: 9, .. })
     ));
+}
+
+#[test]
+fn a_diff_with_one_huge_line_degrades_to_counts() {
+    // Minified HTML is one line: two rows, but megabytes of text. The
+    // store must answer with counts and no rows.
+    let db = setup_db_with_workspace();
+    let dir = tempfile::tempdir().unwrap();
+    let store = DocumentStore::new(&db, dir.path().to_path_buf());
+    let one = format!("<p>{}</p>", "a".repeat(900_000));
+    let two = format!("<p>{}</p>", "b".repeat(900_000));
+    let id = store
+        .create(&new_doc("T", &one), &agent())
+        .unwrap()
+        .document
+        .id;
+    store.replace(&id, 1, &two, None, &agent()).unwrap();
+    let d = store.diff(&id, 1, 2, DiffKind::Html).unwrap();
+    assert!(d.too_large);
+    assert!(d.hunks.is_empty());
+    assert_eq!(d.summary, "+1 \u{2212}1");
 }
 
 #[test]
