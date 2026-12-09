@@ -1,6 +1,7 @@
 //! The team operations of [`RelayClient`] (§12.2, §12.3): create, rename,
 //! leave, remove a member, share this device, invite, redeem, decline,
-//! and accept a teammate's fingerprint.
+//! compare or re-verify a teammate's fingerprint, and ask a teammate's
+//! shared device for a session.
 
 use serde_json::json;
 use tokio::sync::watch;
@@ -10,10 +11,12 @@ use super::invite::{
     CreatedInvite, InviteLink, RedeemReply, Redeemed, check_inviter, check_redeemed_record,
     new_invite,
 };
+use super::wire::TeamList;
 use super::{Contact, Proposal, TeamsSnapshot, pin_teammate};
 use crate::relay::device_log::{Pin, check_fingerprint};
 use crate::relay::encoding::b64;
 use crate::relay::error::RelayError;
+use crate::relay::signaling::{PendingConnect, build_connect_request};
 use crate::relay::{AccountStatus, RelayClient};
 use crate::remote_access::Role;
 
@@ -394,5 +397,61 @@ impl RelayClient {
             .set_contact(account_id, Contact::Pinned(pin.clone()));
         self.inner.teams.request_sync();
         Ok(pin)
+    }
+
+    /// As a guest, ask `host_device_id`, a device of another account,
+    /// for a session (phase 2; [`crate::relay::session::connect_to_contact`]).
+    /// Checked here, not trusted from the caller:
+    ///
+    /// - the relay's current `team_list` (re-read now, not the cached one)
+    ///   lists `host_account` as a member of a team of this account, with
+    ///   `host_device_id` shared to it;
+    /// - `host_account` is pinned on this device (pins are kept per relay
+    ///   origin and account), and its log, fetched now, extends the pin: a
+    ///   substituted key, a rollback or a new root is refused;
+    /// - `host_device_id` is active in that refreshed log.
+    ///
+    /// The host then decides from its own grants (#1126).
+    pub async fn send_contact_connect_request(
+        &self,
+        host_account: Uuid,
+        host_device_id: [u8; 32],
+        resume_session_id: Option<Uuid>,
+    ) -> Result<PendingConnect, RelayError> {
+        let own = self.teams_account().await?;
+        if host_account == own {
+            return Err(RelayError::Mismatch(
+                "a device of the own account is not a contact",
+            ));
+        }
+        let list = TeamList::parse(&self.team_push("team_list", json!({})).await?)?;
+        let shared = list.teams.iter().any(|t| {
+            t.members.iter().any(|m| m.account_id == host_account)
+                && t.shared_devices
+                    .iter()
+                    .any(|d| d.account_id == host_account && d.device_id == host_device_id)
+        });
+        if !shared {
+            return Err(RelayError::Mismatch(
+                "the device is not shared with a team of this account",
+            ));
+        }
+        let pin = match self.check_account(host_account).await? {
+            AccountStatus::Pinned(pin) => pin,
+            AccountStatus::FirstContact(_) => {
+                return Err(RelayError::Mismatch("host account not pinned"));
+            }
+        };
+        pin.require_active(&host_device_id)?;
+        let (payload, pending) = build_connect_request(
+            &self.inner.identity,
+            &self.inner.origin,
+            own,
+            host_device_id,
+            resume_session_id,
+            (self.inner.clock)(),
+        );
+        self.push("connect_request", payload).await?;
+        Ok(pending)
     }
 }

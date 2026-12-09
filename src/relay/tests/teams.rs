@@ -687,6 +687,104 @@ async fn a_device_listed_in_a_team_its_owner_is_not_in_is_hidden() {
     b.client.shutdown().await;
 }
 
+/// A teammate's shared device can be asked for a session: the request
+/// reaches it, and the host verifies the guest against the pin it took
+/// through the team. A device that is not shared, a device of the own
+/// account, and a teammate whose log the relay substituted are refused
+/// before anything is sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_teammate_s_shared_device_can_be_asked_for_a_session() {
+    let phoenix = FakePhoenix::start().await;
+    let (mut a, sean_id, b, kim_id, team) = platform(&phoenix).await;
+    let sean_dev = device_a().public_identity().ed25519_public;
+    let requests = |p: &FakePhoenix| {
+        p.relay
+            .lock()
+            .pushes
+            .iter()
+            .filter(|(_, ev, _)| ev == "connect_request")
+            .count()
+    };
+
+    let pending = b
+        .client
+        .send_contact_connect_request(sean_id, sean_dev, None)
+        .await
+        .unwrap();
+    assert_eq!(pending.request.guest_account_id, kim_id);
+    assert_eq!(pending.request.host_device_id, sean_dev);
+    let RelayEvent::ConnectOffer(offer) =
+        next_event(&mut a.events, |e| matches!(e, RelayEvent::ConnectOffer(_))).await
+    else {
+        unreachable!()
+    };
+    let verified = a.client.verify_offer(&offer).await.unwrap();
+    assert!(!verified.own_account);
+    assert_eq!(verified.request.guest_account_id, kim_id);
+    let sent = requests(&phoenix);
+
+    // The own account is not a contact.
+    let err = b
+        .client
+        .send_contact_connect_request(kim_id, device_b().public_identity().ed25519_public, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RelayError::Mismatch(_)), "{err:?}");
+
+    // No longer shared: refused, though Sean is pinned and the device active.
+    a.client.share_device_with_team(team, false).await.unwrap();
+    let err = b
+        .client
+        .send_contact_connect_request(sean_id, sean_dev, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err,
+        RelayError::Mismatch("the device is not shared with a team of this account")
+    );
+    a.client.share_device_with_team(team, true).await.unwrap();
+
+    // The relay substitutes a key into Sean's log and lists that device as
+    // shared: neither it nor Sean's real device is asked.
+    let pinned = b.client.pin(sean_id).unwrap().unwrap();
+    let m = device_mallory();
+    let mut served = pinned.log().entries().to_vec();
+    served.push(add_record(
+        sean_id,
+        &m,
+        &m,
+        1,
+        pinned.head().1,
+        "Sean's laptop",
+    ));
+    {
+        let mut st = phoenix.relay.lock();
+        st.served_logs.insert(sean_id, served);
+        let forged = b64(&m.public_identity().ed25519_public);
+        let sean_s = sean_id.to_string();
+        st.teams_fake.tamper_list = Some(Box::new(move |r| {
+            for t in r["teams"].as_array_mut().unwrap() {
+                t["shared_devices"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"account_id": sean_s, "device_id": forged}));
+            }
+        }));
+    }
+    for target in [m.public_identity().ed25519_public, sean_dev] {
+        let err = b
+            .client
+            .send_contact_connect_request(sean_id, target, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, RelayError::Trust(_)), "{err:?}");
+    }
+    assert_eq!(requests(&phoenix), sent, "nothing was sent");
+    assert_eq!(b.client.pin(sean_id).unwrap().unwrap(), pinned, "pin kept");
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
 /// A link for another relay is refused before anything is sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_link_for_another_relay_is_refused_before_redeeming() {
