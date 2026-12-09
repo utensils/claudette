@@ -321,8 +321,8 @@ async fn feed_as(f: &Fixture, caller: &CallerContext) -> Result<Value, String> {
 }
 
 async fn seed_both_workspaces(f: &Fixture) {
-    ask(&f, &f.chat_in, "w-in", "mine", "AskUserQuestion", json!({})).await;
-    ask(&f, &f.chat_out, "w-out", "theirs", "ExitPlanMode",
+    ask(f, &f.chat_in, "w-in", "mine", "AskUserQuestion", json!({})).await;
+    ask(f, &f.chat_out, "w-out", "theirs", "ExitPlanMode",
         json!({"plan": "see /h/.claude/plans/p.md"})).await;
     f.state
         .agents
