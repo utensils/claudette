@@ -48,6 +48,7 @@ The desktop fallback boots the same webview in a 390×844 window so you can iter
 | `src/main.rs` | Desktop-fallback entry point — `cargo tauri dev --bin claudette-mobile`. |
 | `src/state.rs` | `ConnectionManager` holding active `Transport` instances per paired server. |
 | `src/storage.rs` | Persistence for paired-server records (`SavedConnection`) in the app data dir. |
+| `src/relay.rs`, `src/relay_commands.rs` | Relay guest (#1122): enrolment, sign-in, the account's machines and relayed sessions, all through `claudette::relay`. Injects the iOS Keychain (Protected Data store) as the secret store; Android reports the relay as unavailable. Keeps pins and the relay address in `relay.sqlite` in the app data dir. |
 | `src/commands.rs` | Tauri-invokable commands — `version`, `pair_with_connection_string`, `list_saved_connections`, `connect_saved`, `send_rpc`, `forget_connection`, plus the per-connection event forwarder. |
 | `tauri.conf.json` | Tauri config — bundle identifier `dev.claudette.mobile`, iOS minimum version 16.0. Frontend dist is `../src/ui-mobile/dist`, dev server on port 14254. |
 | `capabilities/default.json` | Core webview permission manifest — grants `core:default`. |
@@ -62,7 +63,7 @@ The mobile webview frontend is a separate Vite project at `src/ui-mobile/` (Reac
 Spelled out in detail in [`site/src/content/docs/features/mobile-app.mdx`](../site/src/content/docs/features/mobile-app.mdx), but the short version:
 
 - No `claude` subprocess. The phone is a WSS client; agents run on the paired host.
-- No SQLite. Workspace metadata is fetched from the host on each session.
+- No workspace database. Workspace metadata is fetched from the host on each session. (The relay keeps its address and the account's verified device list in a small `relay.sqlite`; see `src/relay.rs`.)
 - No Git, no PTY, no MCP servers, no voice. All of those are desktop / server features.
 
 This makes the mobile binary fundamentally small and lets the Rust side share the `claudette` lib's `transport` and `model` modules without dragging in the rest of the agent stack.
