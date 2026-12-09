@@ -133,11 +133,13 @@ export function ConnectScreen({ onConnected, onOpenRelay }: Props) {
               disabled={busy}
               onClick={() => onOpenRelay()}
             >
-              {relay.enrolled
-                ? "Your machines over the relay"
-                : relay.turned_off
-                  ? "Relay (turned off)"
-                  : "Add this phone to your relay account"}
+              {relay.removed
+                ? "Relay (needs attention)"
+                : relay.enrolled
+                  ? "Your machines over the relay"
+                  : relay.turned_off
+                    ? "Relay (turned off)"
+                    : "Add this phone to your relay account"}
             </button>
           ) : (
             <p className="hint">{relay.unsupported_reason}</p>
@@ -189,7 +191,8 @@ export function ConnectScreen({ onConnected, onOpenRelay }: Props) {
         token is one-time; the long-lived session token is stored in this
         app's sandboxed data directory.
         {relay?.supported &&
-          " Relay sessions are end-to-end encrypted; this phone's relay key stays in the iOS Keychain."}
+          relay.store_name &&
+          ` Relay sessions are end-to-end encrypted; this phone's relay key stays in ${relay.store_name}.`}
       </footer>
     </div>
   );

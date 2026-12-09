@@ -1,12 +1,13 @@
 //! Claudette mobile binary — Tauri 2 iOS / Android client.
 //!
 //! This binary is a **thin remote-control client**: it doesn't run `claude`
-//! subprocesses, doesn't touch git, doesn't open SQLite. Its only job is
-//! to open an authenticated WSS connection to a paired Claudette server
-//! (desktop GUI or headless `claudette-server`), pipe RPC calls + events
-//! between the webview and that server. With a relay (#1122) it can also
-//! enrol in the user's relay account and reach their machines through it
-//! (`relay`).
+//! subprocesses and doesn't touch git. It opens an authenticated
+//! connection to a paired Claudette server (desktop GUI or headless
+//! `claudette-server`) and pipes RPC calls + events between the webview
+//! and that server: direct WSS for QR pairing, or a relayed session
+//! (#1122, `relay`) to a machine in the user's relay account. The only
+//! SQLite it opens is the relay's small `relay/relay.sqlite` (pins and
+//! settings, no secrets); the relay key lives in the OS keychain.
 //!
 //! The full feature set is built up across Phases 5–8 of the mobile
 //! foundation work; this scaffold ships just enough to compile and boot
@@ -73,6 +74,7 @@ pub fn run() {
             relay_commands::relay_connect,
             relay_commands::relay_turn_off,
             relay_commands::relay_turn_on,
+            relay_commands::relay_reset,
             relay_commands::disconnect,
         ])
         .run(tauri::generate_context!())

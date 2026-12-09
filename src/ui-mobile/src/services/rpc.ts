@@ -55,13 +55,16 @@ export function relayStatus(): Promise<RelayStatus> {
 }
 
 // `code` absent: `linkOrUrl` is an enrolment link from a QR code.
+// `replace`: remove this phone's current relay enrolment first.
 export function relayBeginEnrol(
   linkOrUrl: string,
   code?: string,
+  replace = false,
 ): Promise<EnrolStarted> {
   return invoke<EnrolStarted>("relay_begin_enrol", {
     linkOrUrl,
     code: code ?? null,
+    replace,
   });
 }
 
@@ -73,8 +76,11 @@ export function relayConfirmEnrol(matches: boolean): Promise<EnrolProgress> {
   return invoke<EnrolProgress>("relay_confirm_enrol", { matches });
 }
 
-export function relayStartSignIn(relayUrl: string): Promise<SignInStarted> {
-  return invoke<SignInStarted>("relay_start_sign_in", { relayUrl });
+export function relayStartSignIn(
+  relayUrl: string,
+  replace = false,
+): Promise<SignInStarted> {
+  return invoke<SignInStarted>("relay_start_sign_in", { relayUrl, replace });
 }
 
 export function relayPollSignIn(): Promise<SignInProgress> {
@@ -100,6 +106,12 @@ export function relayTurnOff(): Promise<void> {
 
 export function relayTurnOn(): Promise<void> {
   return invoke<void>("relay_turn_on");
+}
+
+// Remove the relay from this phone (new key next time) so it can be
+// added to an account again.
+export function relayReset(): Promise<void> {
+  return invoke<void>("relay_reset");
 }
 
 // Close a live connection without forgetting it.

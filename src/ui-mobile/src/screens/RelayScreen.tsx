@@ -7,6 +7,7 @@ import {
   relayDevices,
   relayPollEnrol,
   relayPollSignIn,
+  relayReset,
   relayStartSignIn,
   relayStatus,
   relayTurnOff,
@@ -15,6 +16,7 @@ import {
 import { scanQr } from "../services/scanner";
 import type {
   ActiveConnection,
+  EnrolProgress,
   EnrolStarted,
   RelayDevice,
   RelayStatus,
@@ -32,21 +34,23 @@ type Phase =
   | { kind: "loading" }
   | { kind: "choose" }
   | { kind: "off" }
+  // The enrolment no longer works; the reason comes from Rust.
+  | { kind: "removed"; reason: string }
+  // A link was scanned on a phone that is already in an account.
+  | { kind: "already"; link: string }
   | { kind: "signing-in"; started: SignInStarted }
   | { kind: "waiting"; started: EnrolStarted }
   | { kind: "confirm"; accountFingerprint: string }
   | { kind: "devices" };
 
 const ENROL_POLL_MS = 2000;
-
-// A poll error that ends the flow (the Rust side or the relay has dropped
-// it). Anything else, such as a network blip, is retried.
-function isFatal(e: unknown): boolean {
-  return /expired|No enrolment|No sign-in|not started/i.test(String(e));
-}
+const DEVICES_REFRESH_MS = 10000;
+// Where the desktop shows enrolment QR codes and codes (#1121).
+const ADD_A_DEVICE = "Settings → Relay → Add a device → Show a code";
 
 // Relay sign-in, enrolment and the account's machines (#1122). Every
-// relay operation runs in Rust core; this screen only steps through it.
+// relay operation runs in Rust core; this screen only steps through it and
+// never interprets error text: progress states say whether to go on.
 export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
   const [status, setStatus] = useState<RelayStatus | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
@@ -57,37 +61,71 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
   const [error, setError] = useState<string | null>(null);
   const redeemed = useRef(false);
 
-  const loadDevices = useCallback(async () => {
-    setError(null);
-    setBusy(true);
-    try {
-      setDevices(await relayDevices());
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
+  // Re-read the status after a failure: if the enrolment turned out to be
+  // gone, show that instead of a generic error.
+  const checkRemoved = useCallback(async (): Promise<boolean> => {
+    const s = await relayStatus();
+    setStatus(s);
+    if (s.removed) {
+      setPhase({ kind: "removed", reason: s.removed });
+      return true;
     }
+    return false;
   }, []);
 
-  const begin = useCallback(async (linkOrUrl: string, typedCode?: string) => {
+  const loadDevices = useCallback(
+    async (quiet = false) => {
+      if (!quiet) {
+        setError(null);
+        setBusy(true);
+      }
+      try {
+        setDevices(await relayDevices());
+        setError(null);
+      } catch (e) {
+        if (!(await checkRemoved())) setError(String(e));
+      } finally {
+        if (!quiet) setBusy(false);
+      }
+    },
+    [checkRemoved],
+  );
+
+  const begin = useCallback(
+    async (linkOrUrl: string, typedCode?: string, replace = false) => {
+      setError(null);
+      setBusy(true);
+      try {
+        const started = await relayBeginEnrol(linkOrUrl, typedCode, replace);
+        setPhase({ kind: "waiting", started });
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  const enrolled = useCallback(() => {
     setError(null);
-    setBusy(true);
-    try {
-      const started = await relayBeginEnrol(linkOrUrl, typedCode);
-      setPhase({ kind: "waiting", started });
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+    setPhase({ kind: "devices" });
+    void relayStatus().then(setStatus);
+    void loadDevices();
+  }, [loadDevices]);
 
   useEffect(() => {
     void relayStatus()
       .then((s) => {
         setStatus(s);
+        const link = initialLink && !redeemed.current ? initialLink : null;
+        if (link) redeemed.current = true;
         if (!s.supported) {
           setPhase({ kind: "choose" });
+        } else if (link && (s.enrolled || s.turned_off || s.removed)) {
+          setPhase({ kind: "already", link });
+        } else if (s.removed) {
+          setPhase({ kind: "removed", reason: s.removed });
         } else if (s.turned_off) {
           setPhase({ kind: "off" });
         } else if (s.enrolled) {
@@ -95,10 +133,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
           void loadDevices();
         } else {
           setPhase({ kind: "choose" });
-          if (initialLink && !redeemed.current) {
-            redeemed.current = true;
-            void begin(initialLink);
-          }
+          if (link) void begin(link);
         }
       })
       .catch((e) => {
@@ -107,9 +142,40 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       });
   }, [initialLink, begin, loadDevices]);
 
+  const applyEnrolProgress = useCallback(
+    (p: EnrolProgress) => {
+      switch (p.state) {
+        case "pending":
+          setError(null);
+          break;
+        case "retrying":
+          setError(`${p.message} Retrying…`);
+          break;
+        case "denied":
+          setError("The other device declined this phone.");
+          setPhase({ kind: "choose" });
+          break;
+        case "failed":
+          setError(p.message);
+          setPhase({ kind: "choose" });
+          break;
+        case "confirm_account":
+          setError(null);
+          setPhase({
+            kind: "confirm",
+            accountFingerprint: p.account_fingerprint,
+          });
+          break;
+        case "enrolled":
+          enrolled();
+          break;
+      }
+    },
+    [enrolled],
+  );
+
   // Poll the enrolment while it waits for the other device: one request
-  // at a time, results ignored once the phase has moved on, and transient
-  // errors retried until the enrolment expires.
+  // at a time, results ignored once the phase has moved on.
   useEffect(() => {
     if (phase.kind !== "waiting") return;
     let cancelled = false;
@@ -126,33 +192,12 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       inFlight = true;
       relayPollEnrol()
         .then((p) => {
-          if (cancelled) return;
-          if (p.state === "pending") {
-            setError(null);
-          } else if (p.state === "denied") {
-            setError("The other device declined this phone.");
-            setPhase({ kind: "choose" });
-          } else if (p.state === "confirm_account") {
-            setError(null);
-            setPhase({
-              kind: "confirm",
-              accountFingerprint: p.account_fingerprint,
-            });
-          } else {
-            setError(null);
-            setPhase({ kind: "devices" });
-            void relayStatus().then(setStatus);
-            void loadDevices();
-          }
+          if (!cancelled) applyEnrolProgress(p);
         })
         .catch((e) => {
           if (cancelled) return;
-          if (isFatal(e)) {
-            setError(String(e));
-            setPhase({ kind: "choose" });
-          } else {
-            setError(`${String(e)} Retrying…`);
-          }
+          setError(String(e));
+          setPhase({ kind: "choose" });
         })
         .finally(() => {
           inFlight = false;
@@ -162,7 +207,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [phase, loadDevices]);
+  }, [phase, applyEnrolProgress]);
 
   // Poll single sign-on at the interval the relay asked for, the same way.
   useEffect(() => {
@@ -183,24 +228,31 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       relayPollSignIn()
         .then((p) => {
           if (cancelled) return;
-          if (p.state === "pending") {
-            setError(null);
-          } else if (p.state === "denied") {
-            setError("Sign-in was declined.");
-            setPhase({ kind: "choose" });
-          } else {
-            setError(null);
-            setPhase({ kind: "waiting", started: p });
+          switch (p.state) {
+            case "pending":
+              setError(null);
+              break;
+            case "retrying":
+              setError(`${p.message} Retrying…`);
+              break;
+            case "denied":
+              setError("Sign-in was declined.");
+              setPhase({ kind: "choose" });
+              break;
+            case "failed":
+              setError(p.message);
+              setPhase({ kind: "choose" });
+              break;
+            case "enrolling":
+              setError(null);
+              setPhase({ kind: "waiting", started: p });
+              break;
           }
         })
         .catch((e) => {
           if (cancelled) return;
-          if (isFatal(e)) {
-            setError(String(e));
-            setPhase({ kind: "choose" });
-          } else {
-            setError(`${String(e)} Retrying…`);
-          }
+          setError(String(e));
+          setPhase({ kind: "choose" });
         })
         .finally(() => {
           inFlight = false;
@@ -212,11 +264,23 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
     };
   }, [phase]);
 
+  // Keep the machine list current while it is shown.
+  useEffect(() => {
+    if (phase.kind !== "devices") return;
+    const timer = window.setInterval(
+      () => void loadDevices(true),
+      DEVICES_REFRESH_MS,
+    );
+    return () => window.clearInterval(timer);
+  }, [phase.kind, loadDevices]);
+
   const handleScan = async () => {
     setError(null);
     const content = await scanQr();
     if (!content) {
-      setError("No QR detected. Try again, or enter the relay address and code.");
+      setError(
+        "No QR detected. Try again, or enter the relay address and code.",
+      );
       return;
     }
     void begin(content);
@@ -239,16 +303,9 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
     setError(null);
     setBusy(true);
     try {
-      await relayConfirmEnrol(matches);
-      setPhase({ kind: "devices" });
-      void relayStatus().then(setStatus);
-      void loadDevices();
+      applyEnrolProgress(await relayConfirmEnrol(matches));
     } catch (e) {
-      setError(
-        matches
-          ? String(e)
-          : "Not enrolled: the fingerprints did not match. Nothing was trusted.",
-      );
+      setError(String(e));
       setPhase({ kind: "choose" });
     } finally {
       setBusy(false);
@@ -266,7 +323,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
     try {
       onConnected(await relayConnect(device.device_id));
     } catch (e) {
-      setError(String(e));
+      if (!(await checkRemoved())) setError(String(e));
     } finally {
       setBusy(false);
     }
@@ -274,6 +331,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
 
   const handleTurnOff = async () => {
     setError(null);
+    setBusy(true);
     try {
       await relayTurnOff();
       setDevices([]);
@@ -281,11 +339,14 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       setPhase({ kind: "off" });
     } catch (e) {
       setError(String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleTurnOn = async () => {
     setError(null);
+    setBusy(true);
     try {
       await relayTurnOn();
       setStatus(await relayStatus());
@@ -293,6 +354,23 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       void loadDevices();
     } catch (e) {
       setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReset = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      await relayReset();
+      setDevices([]);
+      setStatus(await relayStatus());
+      setPhase({ kind: "choose" });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -330,8 +408,8 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
             <section className="connect-section">
               <h2 className="section-title">Add this phone to your account</h2>
               <p className="hint">
-                On your desktop, open Relay, choose Add a device, then scan the
-                QR code it shows.
+                On your desktop, open {ADD_A_DEVICE}, then scan the QR code it
+                shows.
               </p>
               <button
                 className="primary"
@@ -354,7 +432,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
               />
               <input
                 className="paste-input"
-                placeholder="Code from Add a device"
+                placeholder="Code from Show a code"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 autoCapitalize="characters"
@@ -379,6 +457,54 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
           </>
         )}
 
+        {phase.kind === "already" && (
+          <section className="connect-section">
+            <h2 className="section-title">Already in a relay account</h2>
+            <p className="hint">
+              This phone is already in a relay account: {status?.relay_url}.
+              To use this code instead, remove the relay from this phone and
+              add it again. The phone gets a new key; revoke its old entry from
+              your desktop.
+            </p>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => void begin(phase.link, undefined, true)}
+            >
+              Remove relay from this phone and add it again
+            </button>
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() =>
+                setPhase(
+                  status?.removed
+                    ? { kind: "removed", reason: status.removed }
+                    : status?.turned_off
+                      ? { kind: "off" }
+                      : { kind: "devices" },
+                )
+              }
+            >
+              Keep the current account
+            </button>
+          </section>
+        )}
+
+        {phase.kind === "removed" && (
+          <section className="connect-section">
+            <h2 className="section-title">The relay needs attention</h2>
+            <p className="hint">{phase.reason}</p>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => void handleReset()}
+            >
+              Remove relay from this phone
+            </button>
+          </section>
+        )}
+
         {phase.kind === "off" && (
           <section className="connect-section">
             <h2 className="section-title">The relay is turned off</h2>
@@ -387,8 +513,19 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
               to reach your machines. To remove the phone from the account,
               revoke it from your desktop.
             </p>
-            <button className="primary" onClick={() => void handleTurnOn()}>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => void handleTurnOn()}
+            >
               Turn the relay on
+            </button>
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() => void handleReset()}
+            >
+              Remove relay from this phone
             </button>
           </section>
         )}
@@ -464,7 +601,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
         {phase.kind === "devices" && (
           <section className="connect-section">
             <h2 className="section-title">Your machines</h2>
-            {devices.length === 0 && !busy && (
+            {devices.length === 0 && !busy && !error && (
               <p className="hint">
                 No other machines in this account yet. Turn on the relay on
                 your desktop to see it here.
@@ -501,7 +638,11 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
             >
               {busy ? "Working…" : "Refresh"}
             </button>
-            <button className="secondary" onClick={() => void handleTurnOff()}>
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() => void handleTurnOff()}
+            >
               Turn off the relay on this phone
             </button>
           </section>

@@ -28,6 +28,11 @@ export interface RelayStatus {
   enrolled: boolean;
   // Enrolled but turned off on this phone.
   turned_off: boolean;
+  // The enrolment no longer works, and why (key gone, removed from the
+  // account, refused by the relay). Remove the relay and add it again.
+  removed: string | null;
+  // Where this build keeps the relay key, e.g. "the iOS Keychain".
+  store_name: string | null;
 }
 
 export interface EnrolStarted {
@@ -40,7 +45,11 @@ export type EnrolProgress =
   | { state: "pending" }
   | { state: "denied" }
   | { state: "confirm_account"; account_fingerprint: string }
-  | { state: "enrolled" };
+  | { state: "enrolled" }
+  // Transient (network, rate limit): keep polling.
+  | { state: "retrying"; message: string }
+  // The flow ended; start again.
+  | { state: "failed"; message: string };
 
 export interface SignInStarted {
   browser_url: string;
@@ -52,7 +61,9 @@ export interface SignInStarted {
 export type SignInProgress =
   | { state: "pending" }
   | { state: "denied" }
-  | ({ state: "enrolling" } & EnrolStarted);
+  | ({ state: "enrolling" } & EnrolStarted)
+  | { state: "retrying"; message: string }
+  | { state: "failed"; message: string };
 
 export interface RelayDevice {
   device_id: string;

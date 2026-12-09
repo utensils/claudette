@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use claudette::db::Database;
-use claudette::device_identity::{DeviceIdentity, MemoryStore};
+use claudette::device_identity::{DeviceIdentity, MemoryStore, SecretStore, install_account};
 use claudette::relay::device_log::{DeviceKind, DeviceRecord, LogEntry, RecordBody, VerifiedLog};
 use claudette::relay::encoding::{RelayOrigin, b64};
 use claudette::relay::enrol::root_entry;
@@ -34,7 +34,7 @@ fn identity() -> DeviceIdentity {
 }
 
 fn db(dir: &Path) -> PathBuf {
-    let path = dir.join(RELAY_DB_FILE);
+    let path = relay_db_path(dir).unwrap();
     Database::open(&path).unwrap();
     path
 }
@@ -177,7 +177,7 @@ async fn turning_off_keeps_the_enrolment_for_turning_back_on() {
 fn turning_on_needs_an_enrolment() {
     let dir = tempfile::tempdir().unwrap();
     let (relay, _) = state();
-    assert!(relay.turn_on(&dir.path().join(RELAY_DB_FILE)).is_err());
+    assert!(relay.turn_on(&relay_db_path(dir.path()).unwrap()).is_err());
     let path = db(dir.path());
     save_settings(&path, &RelayOrigin::parse(ORIGIN).unwrap()).unwrap();
     assert!(relay.turn_on(&path).is_err(), "settings without a pin");
@@ -186,7 +186,7 @@ fn turning_on_needs_an_enrolment() {
 #[test]
 fn status_on_a_fresh_install_creates_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(RELAY_DB_FILE);
+    let path = relay_db_path(dir.path()).unwrap();
     let (relay, _) = state();
     let s = relay.status(&path).unwrap();
     assert!(s.supported && !s.enrolled && !s.turned_off);
@@ -208,12 +208,26 @@ async fn flows_without_a_started_relay_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = db(dir.path());
     let (relay, _) = state();
-    assert!(relay.poll_enrol(&path).await.is_err());
-    assert!(relay.confirm_enrol(&path, true).await.is_err());
-    assert!(relay.poll_sign_in("phone").await.is_err());
+    assert!(matches!(
+        relay.poll_enrol(&path).await,
+        EnrolProgress::Failed { .. }
+    ));
+    assert!(matches!(
+        relay.confirm_enrol(&path, true).await,
+        EnrolProgress::Failed { .. }
+    ));
+    assert!(matches!(
+        relay.poll_sign_in("phone").await,
+        SignInProgress::Failed { .. }
+    ));
     // A link whose relay cannot be started surfaces the reason.
     let e = relay
-        .begin_enrol(&path, EnrolInput::parse(LINK, None).unwrap(), "phone")
+        .begin_enrol(
+            &path,
+            EnrolInput::parse(LINK, None).unwrap(),
+            "phone",
+            false,
+        )
         .await
         .unwrap_err();
     assert!(e.contains("not in tests"), "{e}");
@@ -362,4 +376,347 @@ async fn a_device_outside_the_account_is_refused() {
         .await
         .unwrap_err();
     assert!(e.starts_with("Could not open a session"), "{e}");
+}
+
+// ---- Against a scripted relay (HTTP only, no socket) ----
+
+use std::collections::{HashMap, VecDeque};
+
+use claudette::relay::http::{HttpBackend, HttpRequest, HttpResponse};
+use claudette::relay::{RemoteError, error::ErrorCode as Code};
+
+type Reply = Result<(u16, serde_json::Value), String>;
+
+/// Answers each path from a queue; the last answer repeats.
+#[derive(Default)]
+struct Scripted {
+    routes: std::sync::Mutex<HashMap<String, VecDeque<Reply>>>,
+}
+
+impl Scripted {
+    fn on(&self, path: &str, replies: Vec<Reply>) {
+        self.routes
+            .lock()
+            .unwrap()
+            .insert(path.into(), replies.into());
+    }
+}
+
+#[async_trait::async_trait]
+impl HttpBackend for Scripted {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, String> {
+        let path = request.url.trim_start_matches(ORIGIN).to_string();
+        let mut routes = self.routes.lock().unwrap();
+        let Some(queue) = routes.get_mut(&path) else {
+            return Ok(HttpResponse {
+                status: 404,
+                body: br#"{"error":{"code":"not_found","message":"no route"}}"#.to_vec(),
+            });
+        };
+        let reply = if queue.len() > 1 {
+            queue.pop_front().unwrap()
+        } else {
+            queue.front().cloned().unwrap()
+        };
+        reply.map(|(status, body)| HttpResponse {
+            status,
+            body: serde_json::to_vec(&body).unwrap(),
+        })
+    }
+}
+
+fn ok(v: serde_json::Value) -> Reply {
+    Ok((200, v))
+}
+
+fn tokens(account: Uuid) -> serde_json::Value {
+    json!({
+        "account_id": account.to_string(),
+        "access_token": "cra_access",
+        "access_expires_in": 3600,
+        "refresh_token": "crr_refresh",
+        "refresh_expires_in": 5184000,
+    })
+}
+
+/// A relay state whose dependencies are a scripted relay and one memory
+/// keychain shared across calls.
+fn scripted() -> (RelayState, Arc<Scripted>, Arc<MemoryStore>) {
+    let http = Arc::new(Scripted::default());
+    http.on(
+        "/.well-known/claudette-relay",
+        vec![ok(json!({
+            "protocol": "claudette-relay", "versions": [1], "server_version": "test",
+            "features": {"pipe": true, "direct_wss": true, "oidc": true, "invite_codes": true},
+            "limits": {}
+        }))],
+    );
+    let store = Arc::new(MemoryStore::new());
+    let (h, st) = (Arc::clone(&http), Arc::clone(&store));
+    let deps: DepsFactory = Arc::new(move |db_path: PathBuf| {
+        Ok(RelayDeps {
+            http: h.clone(),
+            store: st.clone(),
+            identity_account: install_account(&install_id(&db_path)?),
+            db_path,
+            app_version: "test".into(),
+            channels: Default::default(),
+            clock: None,
+        })
+    });
+    (RelayState::new(deps), http, store)
+}
+
+fn sign_in_routes(http: &Scripted, account: Uuid) {
+    http.on(
+        "/api/v1/login/oidc",
+        vec![ok(json!({
+            "login_id": Uuid::new_v4().to_string(),
+            "poll_secret": "secret",
+            "browser_url": format!("{ORIGIN}/login/abc"),
+            "user_code": "ABCD-EFGH",
+            "expires_in": 600,
+            "interval": 2,
+        }))],
+    );
+    http.on("/api/v1/tokens/revoke", vec![ok(json!({"revoked": 1}))]);
+    let _ = account;
+}
+
+fn complete(account: Uuid) -> Reply {
+    ok(json!({
+        "status": "complete",
+        "tokens": tokens(account),
+        "account": {"account_id": account.to_string(), "display_name": "Sean", "created": false},
+    }))
+}
+
+#[test]
+fn only_network_trouble_and_rate_limits_are_retried() {
+    let remote = |status, code| {
+        RelayError::Remote(RemoteError {
+            status: Some(status),
+            code,
+            message: String::new(),
+            retry_after: None,
+        })
+    };
+    assert!(is_transient(&RelayError::Network("down".into())));
+    assert!(is_transient(&RelayError::Timeout));
+    assert!(is_transient(&remote(429, Code::RateLimited)));
+    assert!(is_transient(&remote(503, Code::Other("x".into()))));
+    assert!(!is_transient(&RelayError::Protocol("bad".into())));
+    assert!(!is_transient(&RelayError::Mismatch("other relay")));
+    assert!(!is_transient(&RelayError::NotConfirmed));
+    assert!(!is_transient(&remote(
+        410,
+        Code::Other("enrolment_expired".into())
+    )));
+}
+
+#[tokio::test]
+async fn sign_in_to_an_account_without_devices_fails_with_a_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(dir.path());
+    let (relay, http, _) = scripted();
+    let account = Uuid::new_v4();
+    sign_in_routes(&http, account);
+    http.on("/api/v1/login/poll", vec![complete(account)]);
+    http.on(
+        "/api/v1/account",
+        vec![ok(
+            json!({"account_id": account.to_string(), "display_name": "Sean", "head": null}),
+        )],
+    );
+
+    let started = relay
+        .start_sign_in(&path, "relay.example.com", "phone", false)
+        .await
+        .unwrap();
+    assert_eq!(started.user_code, "ABCD-EFGH");
+    assert_eq!(
+        relay.poll_sign_in("phone").await,
+        SignInProgress::Failed {
+            message: NO_DEVICES.into()
+        }
+    );
+    // The flow is over.
+    assert!(matches!(
+        relay.poll_sign_in("phone").await,
+        SignInProgress::Failed { .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_poll_after_a_network_error_carries_on_where_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(dir.path());
+    let (relay, http, _) = scripted();
+    let account = Uuid::new_v4();
+    sign_in_routes(&http, account);
+    http.on(
+        "/api/v1/login/poll",
+        vec![Err("offline".into()), complete(account)],
+    );
+    // The account check fails once after sign-in; the signed-in state must
+    // survive it rather than lose the installed tokens' flow.
+    http.on(
+        "/api/v1/account",
+        vec![
+            Err("offline".into()),
+            ok(json!({"account_id": account.to_string(), "display_name": "Sean", "head": null})),
+        ],
+    );
+    relay
+        .start_sign_in(&path, ORIGIN, "phone", false)
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        relay.poll_sign_in("phone").await,
+        SignInProgress::Retrying { .. }
+    ));
+    assert!(matches!(
+        relay.poll_sign_in("phone").await,
+        SignInProgress::Retrying { .. }
+    ));
+    assert_eq!(
+        relay.poll_sign_in("phone").await,
+        SignInProgress::Failed {
+            message: NO_DEVICES.into()
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_answer_ends_the_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(dir.path());
+    let (relay, http, _) = scripted();
+    sign_in_routes(&http, Uuid::new_v4());
+    http.on("/api/v1/login/poll", vec![ok(json!({"status": "weird"}))]);
+    relay
+        .start_sign_in(&path, ORIGIN, "phone", false)
+        .await
+        .unwrap();
+    assert!(matches!(
+        relay.poll_sign_in("phone").await,
+        SignInProgress::Failed { .. }
+    ));
+}
+
+fn enrolled(path: &Path) {
+    save_settings(path, &RelayOrigin::parse(ORIGIN).unwrap()).unwrap();
+    pin(path, true);
+}
+
+#[tokio::test]
+async fn an_enrolled_phone_refuses_another_enrolment_unless_replacing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(dir.path());
+    enrolled(&path);
+    let (relay, http, _) = scripted();
+    sign_in_routes(&http, Uuid::new_v4());
+
+    let link = EnrolInput::parse(LINK, None).unwrap();
+    let e = relay
+        .begin_enrol(&path, link.clone(), "phone", false)
+        .await
+        .unwrap_err();
+    assert!(e.contains("already in a relay account"), "{e}");
+    let e = relay
+        .start_sign_in(&path, ORIGIN, "phone", false)
+        .await
+        .unwrap_err();
+    assert!(e.contains("already in a relay account"), "{e}");
+
+    // Turned off is still enrolled.
+    relay.turn_off(&path).await.unwrap();
+    assert!(
+        relay
+            .begin_enrol(&path, link, "phone", false)
+            .await
+            .is_err()
+    );
+
+    // Replacing removes the old enrolment first.
+    relay
+        .start_sign_in(&path, ORIGIN, "phone", true)
+        .await
+        .unwrap();
+    assert!(!relay.status(&path).unwrap().turned_off);
+}
+
+#[tokio::test]
+async fn a_missing_key_reports_removed_and_reset_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(dir.path());
+    enrolled(&path);
+    // A backup restored onto a new phone: the database is back, the
+    // device-only key is not (the store is empty).
+    let (relay, _, store) = scripted();
+    let old_account = install_account(&install_id(&path).unwrap());
+
+    let e = relay.devices(&path).await.unwrap_err();
+    assert_eq!(e, KEY_MISSING);
+    assert!(
+        store.get(&old_account).unwrap().is_none(),
+        "the missing key must not be silently replaced"
+    );
+    let s = relay.status(&path).unwrap();
+    assert!(!s.enrolled && s.removed.as_deref() == Some(KEY_MISSING));
+
+    relay.reset(&path).await.unwrap();
+    let s = relay.status(&path).unwrap();
+    assert!(!s.enrolled && !s.turned_off && s.removed.is_none() && s.relay_url.is_none());
+    let db = Database::open(&path).unwrap();
+    assert!(db.relay_pin_accounts(ORIGIN).unwrap().is_empty());
+    assert_ne!(install_account(&install_id(&path).unwrap()), old_account);
+}
+
+#[tokio::test]
+async fn a_key_the_account_does_not_list_reports_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(dir.path());
+    enrolled(&path);
+    let (relay, _, store) = scripted();
+    // A key is present, but the pinned own log never listed it (as after a
+    // revoke that this phone learned about).
+    let account = install_account(&install_id(&path).unwrap());
+    DeviceIdentity::load_or_create_in(store.as_ref(), &account).unwrap();
+
+    assert_eq!(relay.devices(&path).await.unwrap_err(), NOT_IN_ACCOUNT);
+    assert_eq!(
+        relay.status(&path).unwrap().removed.as_deref(),
+        Some(NOT_IN_ACCOUNT)
+    );
+}
+
+#[tokio::test]
+async fn reset_deletes_the_old_key_and_tokens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(dir.path());
+    enrolled(&path);
+    let (relay, _, store) = scripted();
+    let account = install_account(&install_id(&path).unwrap());
+    let tokens =
+        claudette::relay::tokens::token_account(&account, &RelayOrigin::parse(ORIGIN).unwrap());
+    store.set(&account, b"key").unwrap();
+    store.set(&tokens, b"tokens").unwrap();
+
+    relay.reset(&path).await.unwrap();
+
+    assert!(store.get(&account).unwrap().is_none());
+    assert!(store.get(&tokens).unwrap().is_none());
+}
+
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+#[test]
+fn the_relay_directory_is_excluded_from_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let relay_dir = dir.path().join(RELAY_DIR);
+    std::fs::create_dir_all(&relay_dir).unwrap();
+    assert!(!is_excluded_from_backup(&relay_dir).unwrap());
+    exclude_from_backup(&relay_dir).unwrap();
+    assert!(is_excluded_from_backup(&relay_dir).unwrap());
 }

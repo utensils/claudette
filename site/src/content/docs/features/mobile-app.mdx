@@ -39,7 +39,7 @@ See [Remote Workspaces — Headless Server](/claudette/features/remote-workspace
 
 ## Over a relay
 
-If you run a [relay](/claudette/features/relay/), the phone can join your relay account and open your machines from anywhere, not only from the same network. Hosts without the relay, including older Claudette versions, keep pairing the way described above; nothing about QR pairing changes.
+If you run a relay (an optional, self-hosted service; see [Relay](/claudette/features/relay/) for its status), the phone can join your relay account and open your machines from anywhere, not only from the same network. Hosts without the relay, including older Claudette versions, keep pairing the way described above; nothing about QR pairing changes.
 
 :::note[iPhone only]
 Relay support needs a secure place for the phone's device key. On iPhone that is the iOS Keychain. Android has no supported Keystore storage yet, so the Android build shows **Relay sign-in is not available on Android yet** and keeps direct QR pairing only. The key is never written to a file instead.
@@ -49,12 +49,12 @@ Relay support needs a secure place for the phone's device key. On iPhone that is
 
 You add the phone from a device that is already in the account, usually your desktop.
 
-1. On the desktop, open the relay settings and choose **Add a device**. It shows a QR code and a code to type.
+1. On the desktop, open **Settings → Relay → Add a device → Show a code**. It shows a QR code and a code to type.
 2. On the phone, tap **Scan QR code** on the first screen (the same button as for pairing; the app tells the two kinds of QR code apart) or open **Add this phone to your relay account** and scan there.
 3. The phone shows its fingerprint. Check that the desktop's request shows the same fingerprint, then approve it on the desktop.
 4. The phone opens **Your machines**.
 
-Without a camera, open **Add this phone to your relay account**, enter the relay address and the code from **Add a device**, and tap **Use code**. After the desktop approves, the phone shows the account fingerprint: tap **They match** only if the desktop shows the same one. **They don't match** stops the enrolment and the phone trusts nothing.
+Without a camera, open **Add this phone to your relay account**, enter the relay address and the code from **Settings → Relay → Add a device → Show a code** on the desktop, and tap **Use code**. After the desktop approves, the phone shows the account fingerprint: tap **They match** only if the desktop shows the same one. **They don't match** stops the enrolment and the phone trusts nothing.
 
 If your relay offers single sign-on, enter its address and tap **Sign in with single sign-on**. Open the link the phone shows in your browser (or tap **Copy link** and paste it there), check that the page shows the same code, and sign in. The phone then asks your other devices to approve it, as above. An account with no devices yet must be set up on a desktop first: a phone cannot be the first device of an account.
 
@@ -68,16 +68,22 @@ The session is end-to-end encrypted between the phone and that machine with thei
 
 **Turn off the relay on this phone** on the machines list ends any relayed session and stops the phone from contacting the relay. The phone stays in your account: **Turn the relay on** resumes without adding it again. To remove the phone from the account, revoke it from another device in the account.
 
-If you delete and reinstall the app, add the phone again: the new install gets a new device key, and the old one stays listed in your account until you revoke it.
+### When the relay needs attention
+
+If the phone's relay key is gone (for example after moving to a new iPhone or restoring a backup: the key never leaves the phone it was made on, and the relay data is not backed up), or the phone was revoked from your account, the relay screen says so and offers **Remove relay from this phone**. That clears the phone's relay data and makes a new key, so you can add the phone again as above. Scanning another account's code while the phone is already in an account offers the same, as **Remove relay from this phone and add it again**.
+
+:::caution[Revoke the old entry]
+Reinstalling the app, moving to a new phone, or removing the relay from the phone always leaves the old device entry in your account. Revoke it from another device in the account (on the desktop, in **Settings → Relay**). Until you do, the account still lists the old key.
+:::
 
 ## Security model
 
 - TLS 1.2+ with a self-signed certificate; the iOS app pins the certificate fingerprint on first pair (TOFU — Trust On First Use). If the fingerprint changes on a later connection (server reinstalled, MITM, IP reuse), the app refuses to connect and displays the mismatch.
 - **What TOFU does and doesn't protect on the first pair**: pinning the fingerprint protects every connection *after* the initial pair. The initial pair itself happens with `expected_fingerprint = None` — the app accepts whatever cert is presented and pins it. If an attacker sits between your phone and the server during that first connection (e.g. malicious Wi-Fi), they can substitute their own cert and the app will trust it forever. The pairing token in the QR is the out-of-band authenticator that closes this gap — an attacker can't produce the same token without seeing the QR — but for that to hold, the QR scan must happen over a trusted channel (your own screen, not a screen-share or photo of the QR posted publicly). Treat the QR like a password during pairing.
 - The pairing token is a 32-byte cryptographically random value, base64-encoded, and single use: the first device to present it pairs, and the server replaces it at once, so a photo of a used QR code can't pair another device. It's transmitted once over the already-encrypted WSS to exchange for a session token; the session token is the long-lived credential persisted in the app's sandboxed data directory (iOS Data Protection encrypts at rest).
-- **Relay credentials.** The phone's relay device key and relay tokens are kept in the iOS Keychain, readable only after the phone was first unlocked since it started, and never restored onto another phone from a backup. The relay address and the account's verified device list are kept in the app's data directory; they are not secret. Direct-pairing session tokens are still in the app's data directory, as described above.
+- **Relay credentials.** The phone's relay device key and relay tokens are kept in the iOS Keychain, readable only after the phone was first unlocked since it started, and never restored onto another phone from a backup. The relay address and the account's verified device list are kept in the app's data directory, excluded from backups; they are not secret. Direct-pairing session tokens are still in the app's data directory, as described above.
 - If you lose your phone, revoke just that device (**Revoke** in the Share modal, or `claudette-server revoke <id>`). Regenerating the pairing token (`claudette-server regenerate-token`) revokes all existing session tokens.
-- The app sandbox is scoped to the Claudette bundle ID; another app on the same device cannot read it. (When the Keychain plugin lands as a follow-up, credentials move there for the additional "survives uninstall" property.)
+- The app sandbox is scoped to the Claudette bundle ID; another app on the same device cannot read it. Direct-pairing session tokens are deleted with the app. The relay key in the Keychain can outlive an uninstall, but a reinstalled app never reuses it: it makes a new key (see [When the relay needs attention](#when-the-relay-needs-attention)).
 
 ## What the iOS app cannot do today
 

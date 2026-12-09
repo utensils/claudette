@@ -18,8 +18,9 @@ name = "claudette-mobile"
 path = "src/main.rs"
 
 [dependencies]
-# The mobile app only needs the `transport` and `model` surfaces of the
-# claudette lib — the rest is the desktop's job.
+# The mobile app uses the `transport`, `model`, `relay`, `device_identity`
+# and `db` (relay pins only) surfaces of the claudette lib; the agent
+# runtime and the rest are the desktop's job.
 claudette = { path = ".." }
 tauri = { version = "2" }
 serde = { version = "1", features = ["derive"] }
@@ -50,6 +51,11 @@ tauri-plugin-barcode-scanner = "2"
 # keeps using the login keychain.
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["protected"] }
+# Excludes the relay directory from iCloud / device backups
+# (`NSURLIsExcludedFromBackupKey`), so a restored backup never brings back
+# relay state without the device-only key. Already in the tree via Tauri.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSString", "NSURL", "NSValue"] }
 
 [dev-dependencies]
 claudette = { path = "..", features = ["relay-test-support"] }
