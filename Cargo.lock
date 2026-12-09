@@ -1048,14 +1048,20 @@ dependencies = [
 name = "claudette-mobile"
 version = "0.30.0"
 dependencies = [
+ "apple-native-keyring-store",
+ "async-trait",
  "chrono",
  "claudette",
  "gethostname",
+ "keyring-core",
+ "objc2",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-barcode-scanner",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

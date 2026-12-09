@@ -2,25 +2,32 @@ import { useState } from "react";
 import { ChatListScreen } from "./screens/ChatListScreen";
 import { ChatScreen } from "./screens/ChatScreen";
 import { ConnectScreen } from "./screens/ConnectScreen";
+import { RelayScreen } from "./screens/RelayScreen";
 import { WorkspacesScreen } from "./screens/WorkspacesScreen";
-import type { ChatSession, SavedConnection, Workspace } from "./types";
+import { disconnect } from "./services/rpc";
+import type { ActiveConnection, ChatSession, Workspace } from "./types";
 
 type View =
   | { kind: "connect" }
-  | { kind: "workspaces"; connection: SavedConnection }
+  | { kind: "relay"; enrolLink?: string }
+  | { kind: "workspaces"; connection: ActiveConnection }
   | {
       kind: "chat-list";
-      connection: SavedConnection;
+      connection: ActiveConnection;
       workspace: Workspace;
     }
   | {
       kind: "chat";
-      connection: SavedConnection;
+      connection: ActiveConnection;
       workspace: Workspace;
       session: ChatSession;
     };
 
-// Top-level navigation: connect → workspaces → chat list → chat. The
+// Relayed sessions are opened per visit (their ids start with `relay:`), so
+// leaving one closes it; direct pairings keep their existing behaviour.
+const isRelayed = (c: ActiveConnection) => c.id.startsWith("relay:");
+
+// Top-level navigation: connect (or relay) → workspaces → chat list → chat. The
 // chat view (streaming, composer, AskUserQuestion sheet, plan approval
 // card) routes through `ChatScreen` below.
 
@@ -34,6 +41,17 @@ export function App() {
           onConnected={(connection) =>
             setView({ kind: "workspaces", connection })
           }
+          onOpenRelay={(enrolLink) => setView({ kind: "relay", enrolLink })}
+        />
+      );
+    case "relay":
+      return (
+        <RelayScreen
+          initialLink={view.enrolLink}
+          onConnected={(connection) =>
+            setView({ kind: "workspaces", connection })
+          }
+          onBack={() => setView({ kind: "connect" })}
         />
       );
     case "workspaces":
@@ -47,7 +65,14 @@ export function App() {
               workspace,
             })
           }
-          onDisconnect={() => setView({ kind: "connect" })}
+          onDisconnect={() => {
+            if (isRelayed(view.connection)) {
+              void disconnect(view.connection.id).catch(() => undefined);
+              setView({ kind: "relay" });
+            } else {
+              setView({ kind: "connect" });
+            }
+          }}
         />
       );
     case "chat-list":

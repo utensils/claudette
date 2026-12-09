@@ -17,7 +17,7 @@ use super::{account, device_b};
 use crate::device_identity::DeviceIdentity;
 use crate::relay::channels::{
     AuthFailure, ChannelEvent, ChannelsClient, ChannelsConfig, ConnectionState, SocketAuth,
-    SocketTarget,
+    SocketTarget, StopReason,
 };
 use crate::relay::encoding::{b64, b64_decode_fixed};
 use crate::relay::error::{ErrorCode, RelayError};
@@ -344,7 +344,10 @@ async fn device_revoked_at_upgrade_stops_reconnecting() {
         .revoked_devices
         .insert(device_b().public_identity().ed25519_public);
     r.phoenix.drop_all();
-    wait_state(&r.client, |s| matches!(s, ConnectionState::Stopped(_))).await;
+    wait_state(&r.client, |s| {
+        *s == ConnectionState::Stopped(StopReason::DeviceRevoked)
+    })
+    .await;
     let prepared = r.auth.prepared.load(Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(r.auth.prepared.load(Ordering::SeqCst), prepared);
@@ -420,7 +423,10 @@ async fn shutdown_stops_the_task_and_closes_the_socket() {
     join(&r).await;
     let state = r.client.state();
     r.client.shutdown().await;
-    assert!(matches!(&*state.borrow(), ConnectionState::Stopped(_)));
+    assert_eq!(
+        *state.borrow(),
+        ConnectionState::Stopped(StopReason::ShutDown)
+    );
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(r.phoenix.relay.lock().sockets.is_empty());
 }

@@ -46,8 +46,13 @@ pub trait SecretStore: Send + Sync {
     /// Added for relay tokens (#1118), which must be discarded after a
     /// failed refresh. The default overwrites the item with zero bytes,
     /// a tombstone that readers of such items treat as "none"; the
-    /// keychain and memory stores delete for real. Never call this on the
-    /// device identity's own item.
+    /// keychain and memory stores delete for real.
+    ///
+    /// Never call this on a device identity item that is still in use.
+    /// The one exception is retiring an install for good: the mobile app's
+    /// "Remove relay from this phone" (#1122) deletes the identity item of
+    /// an install whose id it rotates at the same time, so nothing reads
+    /// that item again and the next identity lives under a new account.
     fn delete(&self, account: &str) -> Result<(), IdentityError> {
         self.set(account, &[])
     }
@@ -57,6 +62,9 @@ pub trait SecretStore: Send + Sync {
 pub struct KeychainStore {
     store: Arc<keyring_core::CredentialStore>,
     service: String,
+    /// Entry modifiers passed to the store for every item (see
+    /// [`NATIVE_MODIFIERS`] and [`KeychainStore::with_credential_store`]).
+    modifiers: Vec<(String, String)>,
 }
 
 impl std::fmt::Debug for KeychainStore {
@@ -75,22 +83,46 @@ impl KeychainStore {
     /// fails here with [`IdentityError::KeychainUnavailable`].
     pub fn native(service: &str) -> Result<Self, IdentityError> {
         let store = native_store()?;
-        Ok(Self {
+        Ok(Self::with_credential_store(
+            store,
+            service,
+            NATIVE_MODIFIERS,
+        ))
+    }
+
+    /// Wrap a `keyring-core` store the caller built, for platforms where
+    /// [`KeychainStore::native`] has none (iOS, Android: D35 on #1111).
+    /// `modifiers` are passed to the store for every item, e.g. the iOS
+    /// protected store's `access-policy`.
+    ///
+    /// The caller is responsible for choosing an OS-backed store: B11
+    /// forbids file or SQLite fallbacks for the device identity.
+    pub fn with_credential_store(
+        store: Arc<keyring_core::CredentialStore>,
+        service: &str,
+        modifiers: &[(&str, &str)],
+    ) -> Self {
+        Self {
             store,
             service: service.to_string(),
-        })
+            modifiers: modifiers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
     }
 
     #[cfg(test)]
     fn with_store(store: Arc<keyring_core::CredentialStore>, service: &str) -> Self {
-        Self {
-            store,
-            service: service.to_string(),
-        }
+        Self::with_credential_store(store, service, &[])
     }
 
     fn entry(&self, account: &str) -> Result<keyring_core::Entry, IdentityError> {
-        let modifiers: HashMap<&str, &str> = NATIVE_MODIFIERS.iter().copied().collect();
+        let modifiers: HashMap<&str, &str> = self
+            .modifiers
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
         keyring_core::Entry::new_in_store_with_modifiers(
             &self.store,
             &self.service,

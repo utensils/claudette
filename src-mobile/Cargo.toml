@@ -18,8 +18,9 @@ name = "claudette-mobile"
 path = "src/main.rs"
 
 [dependencies]
-# The mobile app only needs the `transport` and `model` surfaces of the
-# claudette lib — the rest is the desktop's job.
+# The mobile app uses the `transport`, `model`, `relay`, `device_identity`
+# and `db` (relay pins only) surfaces of the claudette lib; the agent
+# runtime and the rest are the desktop's job.
 claudette = { path = ".." }
 tauri = { version = "2" }
 serde = { version = "1", features = ["derive"] }
@@ -30,6 +31,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 gethostname = "1"
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
+# Relay (#1122): the `CredentialStore` type the iOS keychain store is
+# injected as (`claudette::device_identity::KeychainStore`).
+keyring-core = "1"
 
 # Mobile-only plugins. The barcode-scanner plugin is `#![cfg(mobile)]`
 # upstream — its presence in the dep tree on a desktop build is fine
@@ -38,6 +42,25 @@ chrono = "0.4"
 # matrices that don't define `cfg(mobile)`.
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = "2"
+
+# The iOS Keychain for the relay device identity and tokens: the
+# Protected Data store of the same keyring-core store crate the desktop
+# uses on macOS (D35 on #1111). The crate refuses to build for iOS without
+# `protected`. macOS gets it too so the adapter in `src/relay.rs` is
+# type-checked by the desktop-fallback CI job; the macOS build itself
+# keeps using the login keychain.
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["protected"] }
+# Excludes the relay directory from iCloud / device backups
+# (`NSURLIsExcludedFromBackupKey`), so a restored backup never brings back
+# relay state without the device-only key. Already in the tree via Tauri.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSString", "NSURL", "NSValue"] }
+
+[dev-dependencies]
+claudette = { path = "..", features = ["relay-test-support"] }
+tempfile = "3"
+async-trait = "0.1"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
