@@ -276,6 +276,12 @@ pub struct DocumentDiff {
     /// empty and `stats` counts lines as multisets (moves are ignored).
     pub too_large: bool,
     pub hunks: Vec<Vec<DiffRow>>,
+    /// Lines in `from` and in `to`, so a reader can say how many unchanged
+    /// lines are collapsed before the first hunk and after the last.
+    #[serde(default)]
+    pub old_lines: u32,
+    #[serde(default)]
+    pub new_lines: u32,
 }
 
 /// Which documents a search may return, relative to the caller.

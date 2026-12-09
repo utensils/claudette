@@ -68,9 +68,10 @@ impl DocumentStore<'_> {
             DiffKind::Text => (self.version_text(id, from)?, self.version_text(id, to)?),
             DiffKind::Html => (self.version_html(id, from)?, self.version_html(id, to)?),
         };
-        let (stats, hunks, too_large) = match diff::hunks(&old, &new) {
-            Some((stats, hunks)) => (stats, hunks, false),
-            None => (diff::stats(&old, &new), Vec::new(), true),
+        let (stats, rows) = diff::render(&old, &new);
+        let (hunks, too_large) = match rows {
+            Some(hunks) => (hunks, false),
+            None => (Vec::new(), true),
         };
         Ok(DocumentDiff {
             kind,
@@ -80,6 +81,8 @@ impl DocumentStore<'_> {
             stats,
             too_large,
             hunks,
+            old_lines: diff::line_count(&old),
+            new_lines: diff::line_count(&new),
         })
     }
 

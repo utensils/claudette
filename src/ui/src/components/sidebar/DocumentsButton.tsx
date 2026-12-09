@@ -12,6 +12,7 @@ export function DocumentsButton() {
   const documentsOpen = useAppStore((s) => s.documentsOpen);
   const openDocuments = useAppStore((s) => s.openDocuments);
   const closeDocuments = useAppStore((s) => s.closeDocuments);
+  const closeDocumentInLibrary = useAppStore((s) => s.closeDocumentInLibrary);
   const total = useAppStore((s) => s.documentsTotalCount);
   if (!available) return null;
 
@@ -19,7 +20,12 @@ export function DocumentsButton() {
   return (
     <button
       className={`${documentsOpen ? sidebarStyles.dashboardBtnActive : sidebarStyles.dashboardBtn} ${styles.button}`}
-      onClick={() => (documentsOpen ? closeDocuments() : openDocuments())}
+      onClick={() => {
+        // The button always lands on the library, not on the last review.
+        closeDocumentInLibrary();
+        if (documentsOpen) closeDocuments();
+        else openDocuments();
+      }}
       title={label}
       aria-label={label}
       aria-pressed={documentsOpen}
