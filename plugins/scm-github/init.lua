@@ -205,26 +205,47 @@ function M.get_pull_request(args)
 end
 
 function M.create_pull_request(args)
+    -- `gh pr create` has no `--json`: it prints the new PR's URL. The head
+    -- is always the workspace's branch, named explicitly so gh never falls
+    -- back to whatever the checkout it runs in has checked out.
+    if type(args.branch) ~= "string" or args.branch == "" then
+        error("create_pull_request needs the workspace branch")
+    end
     local gh_args = {
         "pr", "create",
         "--title", args.title,
         "--body", args.body,
         "--base", args.base,
-        "--json", "number,title,state,url,headRefName,baseRefName",
+        "--head", args.branch,
     }
     if args.draft then
         table.insert(gh_args, "--draft")
     end
-    local data = gh(gh_args)
+    local result = host.exec("gh", gh_args)
+    if result.code ~= 0 then
+        error("gh failed: " .. result.stderr)
+    end
+    local url = nil
+    for line in string.gmatch(result.stdout, "[^\r\n]+") do
+        local candidate = line:match("^%s*(https?://%S+)%s*$")
+        if candidate then url = candidate end
+    end
+    if not url then
+        error("gh pr create printed no pull request URL: " .. result.stdout)
+    end
+    local data = gh({
+        "pr", "view", url,
+        "--json", "number,title,state,url,author,headRefName,baseRefName,isDraft",
+    })
     return {
         number = data.number,
         title = data.title,
-        state = args.draft and "draft" or "open",
+        state = data.isDraft and "draft" or string.lower(data.state),
         url = data.url,
-        author = "",
+        author = (data.author and data.author.login) or "",
         branch = data.headRefName,
         base = data.baseRefName,
-        draft = args.draft or false,
+        draft = data.isDraft,
     }
 end
 

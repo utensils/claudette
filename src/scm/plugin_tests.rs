@@ -149,3 +149,81 @@ fn merged_at_from_the_github_plugin_drives_the_auto_archive_gate() {
         AutoArchiveVerdict::Archive
     );
 }
+
+/// `gh pr create` has no `--json` flag: it prints the new PR's URL, which
+/// the plugin then reads with `gh pr view <url> --json`. The head branch is
+/// always passed explicitly, so gh never uses whatever the checkout it runs
+/// in has checked out.
+#[test]
+fn github_create_pull_request_names_the_head_and_reads_the_url() {
+    let ctx = HostContext {
+        plugin_name: "scm-github".to_string(),
+        kind: PluginKind::Scm,
+        allowed_clis: vec!["gh".to_string()],
+        ..Default::default()
+    };
+    let lua = create_lua_vm(ctx).expect("create vm");
+    lua.load(
+        r#"
+        calls = {}
+        host.exec = function(cmd, args)
+            table.insert(calls, { cmd = cmd, args = args })
+            if args[2] == "create" then
+                return { code = 0, stdout = "Warning: 1 uncommitted change\nhttps://github.com/o/r/pull/12\n", stderr = "" }
+            end
+            return { code = 0, stderr = "", stdout = [==[{"number":12,"title":"Add x",
+                "state":"OPEN","url":"https://github.com/o/r/pull/12","author":{"login":"me"},
+                "headRefName":"feat/x","baseRefName":"main","isDraft":true}]==] }
+        end
+        "#,
+    )
+    .exec()
+    .expect("install host.exec stub");
+    let script = format!(
+        r#"
+        local M = (function() {GITHUB_SRC} end)()
+        local pr = M.create_pull_request({{
+            title = "Add x", body = "Why", base = "main", branch = "feat/x", draft = true,
+        }})
+        return {{ pr = pr, calls = calls }}
+        "#
+    );
+    let value: mlua::Value = lua.load(&script).eval().expect("create_pull_request call");
+    let out: serde_json::Value = lua.from_value(value).expect("lua -> json");
+
+    let pr: PullRequest = serde_json::from_value(out["pr"].clone()).expect("json -> PullRequest");
+    assert_eq!(pr.number, 12);
+    assert_eq!(pr.state, PrState::Draft);
+    assert_eq!(pr.branch, "feat/x");
+    assert_eq!(pr.url, "https://github.com/o/r/pull/12");
+
+    let calls = out["calls"].as_array().expect("calls");
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(
+        calls[0]["args"],
+        serde_json::json!([
+            "pr", "create", "--title", "Add x", "--body", "Why", "--base", "main", "--head",
+            "feat/x", "--draft"
+        ])
+    );
+    assert_eq!(calls[1]["args"][0], "pr");
+    assert_eq!(calls[1]["args"][1], "view");
+    assert_eq!(calls[1]["args"][2], "https://github.com/o/r/pull/12");
+    assert_eq!(calls[1]["args"][3], "--json");
+}
+
+#[test]
+fn github_create_pull_request_refuses_without_a_branch() {
+    let lua = vm_with_stubbed_exec("scm-github", "gh", "https://github.com/o/r/pull/1");
+    let script = format!(
+        r#"
+        local M = (function() {GITHUB_SRC} end)()
+        return M.create_pull_request({{ title = "t", body = "", base = "main", draft = false }})
+        "#
+    );
+    let err = lua
+        .load(&script)
+        .eval::<mlua::Value>()
+        .expect_err("no branch");
+    assert!(err.to_string().contains("workspace branch"), "{err}");
+}
