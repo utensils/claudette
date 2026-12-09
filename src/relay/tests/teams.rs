@@ -723,13 +723,17 @@ async fn a_teammate_s_shared_device_can_be_asked_for_a_session() {
     assert_eq!(verified.request.guest_account_id, kim_id);
     let sent = requests(&phoenix);
 
-    // The own account is not a contact.
+    // The own account is not a contact, even with its device shared.
+    b.client.share_device_with_team(team, true).await.unwrap();
     let err = b
         .client
         .send_contact_connect_request(kim_id, device_b().public_identity().ed25519_public, None)
         .await
         .unwrap_err();
-    assert!(matches!(err, RelayError::Mismatch(_)), "{err:?}");
+    assert_eq!(
+        err,
+        RelayError::Mismatch("a device of the own account is not a contact")
+    );
 
     // No longer shared: refused, though Sean is pinned and the device active.
     a.client.share_device_with_team(team, false).await.unwrap();
@@ -744,10 +748,32 @@ async fn a_teammate_s_shared_device_can_be_asked_for_a_session() {
     );
     a.client.share_device_with_team(team, true).await.unwrap();
 
-    // The relay substitutes a key into Sean's log and lists that device as
-    // shared: neither it nor Sean's real device is asked.
-    let pinned = b.client.pin(sean_id).unwrap().unwrap();
+    // The relay lists a device as Sean's shared device that Sean's log
+    // (unchanged, still extending the pin) does not have.
     let m = device_mallory();
+    let forged = b64(&m.public_identity().ed25519_public);
+    let sean_s = sean_id.to_string();
+    phoenix.relay.lock().teams_fake.tamper_list = Some(Box::new(move |r| {
+        for t in r["teams"].as_array_mut().unwrap() {
+            t["shared_devices"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"account_id": sean_s, "device_id": forged}));
+        }
+    }));
+    let err = b
+        .client
+        .send_contact_connect_request(sean_id, m.public_identity().ed25519_public, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, RelayError::Trust(TrustError::DeviceNotActive { .. })),
+        "{err:?}"
+    );
+
+    // Then it substitutes that key into Sean's log: neither it nor Sean's
+    // real device is asked.
+    let pinned = b.client.pin(sean_id).unwrap().unwrap();
     let mut served = pinned.log().entries().to_vec();
     served.push(add_record(
         sean_id,
@@ -757,20 +783,7 @@ async fn a_teammate_s_shared_device_can_be_asked_for_a_session() {
         pinned.head().1,
         "Sean's laptop",
     ));
-    {
-        let mut st = phoenix.relay.lock();
-        st.served_logs.insert(sean_id, served);
-        let forged = b64(&m.public_identity().ed25519_public);
-        let sean_s = sean_id.to_string();
-        st.teams_fake.tamper_list = Some(Box::new(move |r| {
-            for t in r["teams"].as_array_mut().unwrap() {
-                t["shared_devices"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"account_id": sean_s, "device_id": forged}));
-            }
-        }));
-    }
+    phoenix.relay.lock().served_logs.insert(sean_id, served);
     for target in [m.public_identity().ed25519_public, sean_dev] {
         let err = b
             .client
