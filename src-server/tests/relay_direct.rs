@@ -733,6 +733,17 @@ async fn an_upgrade_token_is_bound_to_its_device_and_session() {
     .await;
     assert!(auth_failed(&r), "{r}");
 
+    // A token leaked from B's session, used by C for C's own session and
+    // signed correctly by C: only the token's binding stands in the way.
+    let token = tokens.mint(tb.session_id(), w.b.device_id(), Duration::from_secs(60));
+    let r = authenticate_raw(
+        port,
+        &fp,
+        upgrade_params(&w.c.identity(), &token, tc.session_id(), &w.host_id, &fp),
+    )
+    .await;
+    assert!(auth_failed(&r), "{r}");
+
     // B's token presented for C's session.
     let token = tokens.mint(tb.session_id(), w.b.device_id(), Duration::from_secs(60));
     let r = authenticate_raw(
@@ -979,4 +990,107 @@ async fn candidates_and_token_never_reach_the_relay() {
             assert!(!text.contains(&format!(":{port}")), "{text}");
         }
     }
+}
+
+/// The host does not rely on the guest to close a pipe after a move: a
+/// guest that keeps its moved pipe open still loses it as soon as the
+/// session ends, well inside the 30 s drain window, and nothing it sends
+/// there afterwards is served.
+#[tokio::test]
+async fn a_moved_pipe_held_open_by_the_guest_ends_with_the_session() {
+    use claudette::relay::session::noise::handshake;
+    use claudette::relay::session::{
+        GuestIdentity, Inbound, SecureChannel, SessionBinding, SessionRegistry, SessionServer,
+        Side, memory_pipe,
+    };
+    let (a, b) = (identity(), identity());
+    let (mut g, mut h) = memory_pipe();
+    let binding = SessionBinding {
+        pipe_id: Uuid::new_v4(),
+        request_id: Uuid::new_v4(),
+        session_id: Uuid::new_v4(),
+        guest_device_id: id_of(&b),
+        host_device_id: id_of(&a),
+    };
+    let (gt, ht) = tokio::join!(
+        handshake(
+            &mut g,
+            &b,
+            &a.public_identity().x25519_public,
+            &binding,
+            Side::Initiator,
+            Duration::from_secs(5)
+        ),
+        handshake(
+            &mut h,
+            &a,
+            &b.public_identity().x25519_public,
+            &binding,
+            Side::Responder,
+            Duration::from_secs(5)
+        ),
+    );
+    let (guest, mut guest_in) = SecureChannel::start(g, gt.unwrap(), timings());
+    let (host_ch, mut host_in) = SecureChannel::start(h, ht.unwrap(), timings());
+    let hello = json!({"type": "hello", "v": 1});
+    guest.send_control(hello.clone()).await.unwrap();
+    host_ch.send_control(hello).await.unwrap();
+    assert!(matches!(host_in.recv().await, Some(Inbound::Control(_))));
+    assert!(matches!(guest_in.recv().await, Some(Inbound::Control(_))));
+
+    let (registry, _cleanup) = SessionRegistry::new(timings());
+    let session = registry.create(
+        GuestIdentity {
+            device_id: id_of(&b),
+            account_id: Uuid::new_v4(),
+            own_account: true,
+            device_name: "Pixel".into(),
+            device_fingerprint: String::new(),
+            account_fingerprint: String::new(),
+        },
+        Role::Owner,
+    );
+    let attachment = registry.attach(&session).unwrap();
+    let host = RecordingHost::new();
+    let server = RpcSessionServer::new(host.clone());
+    let serving = {
+        let session = Arc::clone(&session);
+        tokio::spawn(async move { server.serve(session, attachment, host_ch, host_in).await })
+    };
+    // Move the session; the pipe says so and hands its events over.
+    let (_direct, handoff) = registry.attach_direct(&session).unwrap();
+    let handed = tokio::time::timeout(Duration::from_secs(5), handoff.unwrap())
+        .await
+        .unwrap();
+    assert!(handed.is_ok());
+    let moved = tokio::time::timeout(Duration::from_secs(5), guest_in.recv())
+        .await
+        .unwrap();
+    assert!(
+        matches!(&moved, Some(Inbound::Control(c)) if c["type"] == "transport_moved"),
+        "{moved:?}"
+    );
+    // The guest keeps the pipe open. The session ends.
+    registry.end(&session, end_reason::DEVICE_REVOKED);
+    let ended = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match guest_in.recv().await {
+                Some(Inbound::Control(c)) if c["type"] == "session_ended" => return Some(c),
+                Some(_) => {}
+                None => return None,
+            }
+        }
+    })
+    .await
+    .expect("the host ended the moved pipe at once");
+    assert_eq!(ended.unwrap()["reason"], end_reason::DEVICE_REVOKED);
+    tokio::time::timeout(Duration::from_secs(3), serving)
+        .await
+        .expect("the pipe's serving loop stopped")
+        .unwrap();
+    let _ = guest
+        .send_json(&json!({"id": 1, "method": "load_initial_data", "params": {}}))
+        .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(host.calls.lock().unwrap().is_empty());
 }

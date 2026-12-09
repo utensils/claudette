@@ -12,3 +12,17 @@ The relay is an optional service you run yourself. With a relay configured, you 
 Without a relay, Claudette works exactly as it does today: [remote workspaces](/claudette/features/remote-workspaces/) over direct WSS, nearby discovery and QR pairing are unchanged.
 
 The service lives in [`relay/`](https://github.com/utensils/claudette/tree/main/relay) in the Claudette repository. Its README covers building the Docker image and the environment it reads.
+
+## Direct connections
+
+A session through the relay starts on the relay's encrypted pipe. If the machine you connect to is reachable on your network, the session then moves to a direct, encrypted connection to that machine, and stops using the relay for its traffic. Your terminals, running requests and the order of events carry over; nothing reconnects. If no direct path works, for example because the machines are on different networks or a firewall is in the way, the session stays on the relay and works the same, only slower.
+
+How it stays safe:
+
+- The machine's local addresses, its certificate fingerprint and a one-time upgrade token are sent inside the end-to-end encrypted session. The relay never sees them and cannot redirect the connection.
+- Your device checks the machine's certificate against that fingerprint before it sends anything, and signs the upgrade with its device key. The token works once, for that session and that device only, and expires after two minutes.
+- The same role and the same access checks apply on the direct connection. Revoking a device or changing its role takes effect on it at once.
+
+The machine starts listening for direct connections only when a session through the relay asks for one, never when Claudette launches. It listens on a free port, does not advertise itself on the network, and accepts nothing but these upgrades; pairing and "Share this machine" are unaffected. On macOS, the first direct connection may ask for Local Network access on either side.
+
+Direct connections are on by default. To keep every session on the relay, set the `relay_direct_connections` app setting to `false`. There is no Settings control for it yet; the relay has no Settings section while it is experimental.
