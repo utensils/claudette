@@ -2,7 +2,7 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { ScheduledTask } from "../../services/tauri";
 import { AgentStatus, Button, Icon } from "../ui";
 import { type TaskContext, formatDayTime, taskTitle } from "./calendarFormat";
-import { canResume, formatAgo, formatCountdown, needsAttention } from "./schedulerModel";
+import { canEdit, canResume, formatAgo, formatCountdown, needsAttention } from "./schedulerModel";
 import { statusLabel } from "./SchedulerTaskRow";
 import styles from "./SchedulerCalendar.module.css";
 
@@ -47,6 +47,7 @@ export function FireCard({ task, atMs, result, now, ctx, style, className, onClo
   const when = atMs ?? (task.next_fire_at ? Date.parse(task.next_fire_at) : null);
   const backend = ctx.backendLabel(task);
   const lastRun = task.last_run;
+  const lastRunWorkspaceId = lastRun?.workspace_id ?? task.workspace_id;
 
   return (
     <div
@@ -118,7 +119,7 @@ export function FireCard({ task, atMs, result, now, ctx, style, className, onClo
         </dd>
         <dt>{t("card_runs_in")}</dt>
         <dd>
-          {ctx.workspaceLabel(task.workspace_id)} · {ctx.targetLabel(task)}
+          {ctx.workspaceLabel(task)} · {ctx.targetLabel(task)}
         </dd>
         {(backend || task.model) && (
           <>
@@ -134,11 +135,11 @@ export function FireCard({ task, atMs, result, now, ctx, style, className, onClo
                 <Icon name={lastRun.error ? "close" : "check"} size={12} />
               </span>
               <span>{t("ago", { time: formatAgo(lastRun.fired_at, now) })}</span>
-              {lastRun.chat_session_id && (
+              {lastRun.chat_session_id && lastRunWorkspaceId && (
                 <button
                   type="button"
                   className={styles.link}
-                  onClick={() => ctx.onOpenSession(task.workspace_id, lastRun.chat_session_id as string)}
+                  onClick={() => ctx.onOpenSession(lastRunWorkspaceId, lastRun.chat_session_id as string)}
                 >
                   {t("open_session")}
                 </button>
@@ -159,6 +160,20 @@ export function FireCard({ task, atMs, result, now, ctx, style, className, onClo
         <Button size="sm" disabled={busy} onClick={() => ctx.onRun(task)} icon={<Icon name="play" size={14} />}>
           {t("run_now")}
         </Button>
+        {canEdit(task) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              onClose();
+              ctx.onEdit(task);
+            }}
+            icon={<Icon name="edit" size={14} />}
+          >
+            {t("edit")}
+          </Button>
+        )}
         {task.enabled ? (
           <Button
             variant="ghost"

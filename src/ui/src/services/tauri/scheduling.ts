@@ -6,6 +6,9 @@ export type ScheduledTaskKind = "wakeup" | "cron";
 export interface ScheduledTaskRun {
   id: string;
   task_id: string;
+  /** Workspace the prompt landed in — a fresh one per fire for new-workspace
+   *  tasks. `null` when the fire failed before a workspace existed. */
+  workspace_id: string | null;
   /** Session the prompt landed in — a fresh one per fire for new-session
    *  tasks. `null` when the fire failed before a session took it. */
   chat_session_id: string | null;
@@ -22,12 +25,21 @@ export const SCHEDULED_TASKS_CHANGED_EVENT = "scheduled-tasks-changed";
 export interface ScheduledTask {
   id: string;
   /** Target session for reuse-mode tasks; `null` when `create_new_session`
-   *  is set (the scheduler makes a fresh session per fire). */
+   *  or `create_new_workspace` is set (the scheduler makes a fresh session per fire). */
   chat_session_id: string | null;
-  workspace_id: string;
+  /** Target workspace for session / new-session tasks; `null` when
+   *  `create_new_workspace` is set (the scheduler creates a fresh workspace
+   *  in `repository_id` per fire). */
+  workspace_id: string | null;
+  /** Owning repository (derived from `workspace_id` or chosen directly for
+   *  `create_new_workspace` tasks). */
+  repository_id: string;
   /** When true, each fire creates a brand-new session in `workspace_id`
    *  instead of reusing `chat_session_id`. */
   create_new_session: boolean;
+  /** When true, each fire creates a brand-new workspace (worktree + default
+   *  session) in `repository_id` instead of reusing an existing workspace. */
+  create_new_workspace: boolean;
   kind: ScheduledTaskKind;
   name: string | null;
   prompt: string;
@@ -119,14 +131,17 @@ export function listScheduledCalendar(from: string, to: string): Promise<Schedul
 }
 
 /** Schedule a one-shot wakeup. Either `delaySeconds` or `fireAt` (RFC3339)
- *  must be provided. Target the task either at an existing `sessionId` OR a
- *  workspace with `createNewSession: true` + `workspaceId` (a fresh session is
- *  made when it fires). Pass `backendId` / `model` to pin the runtime the
- *  fired turn will use; both default to the global default backend. */
+ *  must be provided. Target the task at an existing `sessionId`, a workspace
+ *  with `createNewSession: true` + `workspaceId`, OR a repository with
+ *  `createNewWorkspace: true` + `repositoryId` (a fresh workspace and session
+ *  are created when it fires). Pass `backendId` / `model` to pin the runtime
+ *  the fired turn will use; both default to the global default backend. */
 export function scheduleWakeup(args: {
   sessionId?: string;
   workspaceId?: string;
+  repositoryId?: string;
   createNewSession?: boolean;
+  createNewWorkspace?: boolean;
   delaySeconds?: number;
   fireAt?: string;
   prompt: string;
@@ -137,7 +152,9 @@ export function scheduleWakeup(args: {
   return invoke("schedule_wakeup", {
     sessionId: args.sessionId ?? null,
     workspaceId: args.workspaceId ?? null,
+    repositoryId: args.repositoryId ?? null,
     createNewSession: args.createNewSession ?? null,
+    createNewWorkspace: args.createNewWorkspace ?? null,
     delaySeconds: args.delaySeconds ?? null,
     fireAt: args.fireAt ?? null,
     prompt: args.prompt,
@@ -149,11 +166,14 @@ export function scheduleWakeup(args: {
 
 /** Create a recurring cron routine. `cronExpr` is the standard 5-field
  *  cron expression interpreted in local time. See [`scheduleWakeup`] for the
- *  target (session vs. new-session) and `backendId` / `model` semantics. */
+ *  target (session vs. new-session vs. new-workspace) and `backendId` / `model`
+ *  semantics. */
 export function createCronRoutine(args: {
   sessionId?: string;
   workspaceId?: string;
+  repositoryId?: string;
   createNewSession?: boolean;
+  createNewWorkspace?: boolean;
   name?: string;
   cronExpr: string;
   prompt: string;
@@ -164,9 +184,48 @@ export function createCronRoutine(args: {
   return invoke("create_cron_routine", {
     sessionId: args.sessionId ?? null,
     workspaceId: args.workspaceId ?? null,
+    repositoryId: args.repositoryId ?? null,
     createNewSession: args.createNewSession ?? null,
+    createNewWorkspace: args.createNewWorkspace ?? null,
     name: args.name ?? null,
     cronExpr: args.cronExpr,
+    prompt: args.prompt,
+    recurring: args.recurring ?? true,
+    backendId: args.backendId ?? null,
+    model: args.model ?? null,
+  });
+}
+
+/** Update a scheduled wakeup or cron routine that has not yet run. */
+export function updateScheduledRoutine(args: {
+  id: string;
+  kind: ScheduledTaskKind;
+  sessionId?: string;
+  workspaceId?: string;
+  repositoryId?: string;
+  createNewSession?: boolean;
+  createNewWorkspace?: boolean;
+  delaySeconds?: number;
+  fireAt?: string;
+  name?: string;
+  cronExpr?: string;
+  prompt: string;
+  recurring?: boolean;
+  backendId?: string;
+  model?: string;
+}): Promise<ScheduledTask> {
+  return invoke("update_scheduled_routine", {
+    id: args.id,
+    kind: args.kind,
+    sessionId: args.sessionId ?? null,
+    workspaceId: args.workspaceId ?? null,
+    repositoryId: args.repositoryId ?? null,
+    createNewSession: args.createNewSession ?? null,
+    createNewWorkspace: args.createNewWorkspace ?? null,
+    delaySeconds: args.delaySeconds ?? null,
+    fireAt: args.fireAt ?? null,
+    name: args.name ?? null,
+    cronExpr: args.cronExpr ?? null,
     prompt: args.prompt,
     recurring: args.recurring ?? true,
     backendId: args.backendId ?? null,

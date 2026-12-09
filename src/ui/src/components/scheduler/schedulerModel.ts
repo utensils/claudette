@@ -18,11 +18,21 @@ export type TaskStatus = "running" | "failing" | "disabled" | "paused" | "active
 
 export type StatusFilter = "all" | "active" | "paused" | "attention";
 
+/** The workspace whose live session map tells us if this task is running:
+ *  its fixed target, or — for new-workspace tasks — the workspace the last
+ *  fire created. */
+export function liveWorkspaceId(task: ScheduledTask): string | null {
+  if (task.create_new_workspace) return task.last_run?.workspace_id ?? null;
+  return task.workspace_id;
+}
+
 /** The session whose live agent status tells us if this task is running:
- *  its fixed target, or — for new-session tasks — the session the last fire
- *  created. */
+ *  its fixed target, or — for new-session / new-workspace tasks — the session
+ *  the last fire created. */
 export function liveSessionId(task: ScheduledTask): string | null {
-  if (task.create_new_session) return task.last_run?.chat_session_id ?? null;
+  if (task.create_new_workspace || task.create_new_session) {
+    return task.last_run?.chat_session_id ?? null;
+  }
   return task.chat_session_id;
 }
 
@@ -47,6 +57,12 @@ export function canResume(task: ScheduledTask): boolean {
   if (task.enabled) return false;
   if (task.kind === "wakeup") return task.disabled_reason != null;
   return true;
+}
+
+/** Whether a task can be edited. Only tasks that have never fired (neither
+ *  on schedule nor via "Run now") are editable. */
+export function canEdit(task: ScheduledTask): boolean {
+  return task.last_fired_at == null && task.last_run == null;
 }
 
 /** Fraction (0..1) of the way from the previous fire (or creation) to the

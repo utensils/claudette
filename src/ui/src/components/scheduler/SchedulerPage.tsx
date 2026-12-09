@@ -28,6 +28,7 @@ import {
   type TaskStatus,
   formatCountdown,
   liveSessionId,
+  liveWorkspaceId,
   matchesFilter,
   summarize,
   taskStatus,
@@ -65,6 +66,7 @@ export function SchedulerPage() {
   const recentRuns = useAppStore((s) => s.recentScheduledRuns);
   const loadScheduledTasks = useAppStore((s) => s.loadScheduledTasks);
   const openModal = useAppStore((s) => s.openModal);
+  const repositories = useAppStore((s) => s.repositories);
   const workspaces = useAppStore((s) => s.workspaces);
   const agentBackends = useAppStore((s) => s.agentBackends);
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
@@ -101,10 +103,17 @@ export function SchedulerPage() {
   // keyed by id. Kept page-local: pushing archived sessions into the store
   // would surface them as tabs.
   const [sessionInfo, setSessionInfo] = useState<Record<string, ChatSession>>({});
-  const taskWorkspaceIds = useMemo(
-    () => [...new Set(scheduledTasks.map((task) => task.workspace_id))].sort().join(","),
-    [scheduledTasks],
-  );
+  const taskWorkspaceIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const task of scheduledTasks) {
+      if (task.workspace_id) ids.add(task.workspace_id);
+      if (task.last_run?.workspace_id) ids.add(task.last_run.workspace_id);
+    }
+    for (const run of recentRuns) {
+      if (run.workspace_id) ids.add(run.workspace_id);
+    }
+    return [...ids].sort().join(",");
+  }, [scheduledTasks, recentRuns]);
   useEffect(() => {
     if (!taskWorkspaceIds) return;
     let cancelled = false;
@@ -133,12 +142,13 @@ export function SchedulerPage() {
 
   const statusById = useMemo(() => {
     const isRunning = (task: ScheduledTask): boolean => {
+      const wsId = liveWorkspaceId(task);
       const sid = liveSessionId(task);
-      if (!sid) return false;
+      if (!wsId || !sid) return false;
       // Store sessions only: they receive live status updates (the slice
       // preloads every task workspace); `sessionInfo` is a one-shot snapshot.
       return (
-        sessionsByWorkspace[task.workspace_id]?.find((s) => s.id === sid)?.agent_status ===
+        sessionsByWorkspace[wsId]?.find((s) => s.id === sid)?.agent_status ===
         "Running"
       );
     };
@@ -166,15 +176,25 @@ export function SchedulerPage() {
   const schedules = visible.filter((task) => !(task.kind === "cron" && task.recurring));
   const finished = scheduledTasks.filter((task) => statusOf(task) === "done");
 
-  const workspaceLabel = (id: string): string => {
+  const workspaceNameById = (id: string): string => {
     const ws = workspaces.find((w) => w.id === id);
-    return ws ? ws.branch_name : id.slice(0, 8);
+    return ws ? ws.branch_name || ws.name : id.slice(0, 8);
+  };
+
+  const workspaceLabel = (task: ScheduledTask): string => {
+    if (task.create_new_workspace) {
+      const repo = repositories.find((r) => r.id === task.repository_id);
+      return repo ? repo.name : task.repository_id.slice(0, 8);
+    }
+    if (!task.workspace_id) return "—";
+    return workspaceNameById(task.workspace_id);
   };
 
   const targetLabel = (task: ScheduledTask): string => {
+    if (task.create_new_workspace) return t("target_new_workspace");
     if (task.create_new_session) return t("target_new_session");
     if (!task.chat_session_id) return "—";
-    return sessionName(task.workspace_id, task.chat_session_id);
+    return sessionName(task.workspace_id ?? "", task.chat_session_id);
   };
 
   const backendLabel = (task: ScheduledTask): string | null => {
@@ -190,6 +210,10 @@ export function SchedulerPage() {
   const openSession = async (workspaceId: string, sessionId: string) => {
     setError(null);
     const store = useAppStore.getState();
+    if (!store.workspaces.some((w) => w.id === workspaceId)) {
+      setError(t("workspace_deleted"));
+      return;
+    }
     let session: ChatSession | undefined =
       store.sessionsByWorkspace[workspaceId]?.find((s) => s.id === sessionId) ??
       sessionInfo[sessionId];
@@ -211,6 +235,11 @@ export function SchedulerPage() {
     store.selectWorkspace(workspaceId);
     store.selectSession(workspaceId, sessionId);
   };
+
+  const editTask = useCallback(
+    (task: ScheduledTask) => openModal("createScheduledTask", { editTask: task }),
+    [openModal],
+  );
 
   // Every action resyncs through the backend's change event; the explicit
   // reload in `finally` covers a dropped event.
@@ -251,7 +280,8 @@ export function SchedulerPage() {
           task={task}
           status={statusOf(task)}
           now={now}
-          workspaceLabel={workspaceLabel(task.workspace_id)}
+          workspaceLabel={workspaceLabel(task)}
+          workspaceNameById={workspaceNameById}
           targetLabel={targetLabel(task)}
           backendLabel={backendLabel(task)}
           busy={busyId === task.id}
@@ -259,6 +289,7 @@ export function SchedulerPage() {
           sessionName={sessionName}
           onOpenSession={(ws, sid) => void openSession(ws, sid)}
           onRun={(x) => void act(x, runScheduledRoutine)}
+          onEdit={editTask}
           onPause={(x) => void act(x, pauseScheduledRoutine)}
           onResume={(x) => void act(x, resumeScheduledRoutine)}
           onDelete={(x) => void act(x, deleteScheduledRoutine)}
@@ -339,6 +370,7 @@ export function SchedulerPage() {
       busyId,
       onOpenSession: (ws, sid) => void openSession(ws, sid),
       onRun: (x) => void act(x, runScheduledRoutine),
+      onEdit: editTask,
       onPause: (x) => void act(x, pauseScheduledRoutine),
       onResume: (x) => void act(x, resumeScheduledRoutine),
       onDelete: (x) => void act(x, deleteScheduledRoutine),
@@ -348,7 +380,7 @@ export function SchedulerPage() {
     // The label and action helpers close over these; they are rebuilt each
     // render but only change meaning when these do.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [taskById, statusOf, workspaces, sessionInfo, agentBackends, busyId, t, lang],
+    [taskById, statusOf, repositories, workspaces, sessionInfo, agentBackends, busyId, editTask, t, lang],
   );
 
   const shift = (dir: -1 | 1) => setAnchor((a) => addDays(a, dir * dayCount));
@@ -622,11 +654,17 @@ export function SchedulerPage() {
                   <ul className={styles.runList}>
                     {recentRuns.map((run) => {
                       const task = scheduledTasks.find((x) => x.id === run.task_id);
+                      const runWsId = run.workspace_id ?? task?.workspace_id ?? "";
                       return (
                         <RunItem
                           key={run.id}
                           run={run}
-                          workspaceId={task?.workspace_id ?? ""}
+                          workspaceId={runWsId}
+                          workspaceLabel={
+                            task?.create_new_workspace && run.workspace_id
+                              ? workspaceNameById(run.workspace_id)
+                              : undefined
+                          }
                           now={now}
                           title={taskTitleById(run.task_id)}
                           sessionName={sessionName}
