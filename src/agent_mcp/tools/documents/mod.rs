@@ -349,7 +349,9 @@ pub fn definitions() -> Vec<Value> {
             "description": "Read a document: its metadata, current version and HTML. The HTML comes \
                 as a separate text block, byte for byte, so you can copy old_string from it. Long \
                 documents come in pages of 30000 bytes: while `next_offset` is set, call again \
-                with `offset` set to it until you have the whole HTML. Read every page before \
+                with `offset` set to it AND `version` set to the version the first page returned \
+                (`next_call` spells out the arguments) until you have the whole HTML; an offset \
+                without a version is refused, so pages never mix versions. Read every page before \
                 editing: doc_edit's old_string must match exactly once in the full HTML, not just \
                 in the page you read. Always read right before changing a document, and pass its \
                 `current_version` as base_version.",
@@ -358,7 +360,7 @@ pub fn definitions() -> Vec<Value> {
                 "properties": {
                     "id": doc_id(),
                     "version": integer("An older version to read; omit for the current one."),
-                    "offset": integer("Byte offset to start the HTML at (a previous next_offset). Default 0."),
+                    "offset": integer("Byte offset to start the HTML at (a previous next_offset). Default 0. Requires version."),
                     "max_bytes": integer("Most HTML bytes to return. Default 30000, at most 5000000.")
                 },
                 "required": ["id"]

@@ -20,7 +20,7 @@ use crate::agent_mcp::documents::{
     DocCallContext, DocumentChange, DocumentChangeKind, handle as handle_document,
 };
 use crate::agent_mcp::launch::{ServerFeatures, server_entry};
-use crate::agent_mcp::protocol::{BridgeResponse, error_codes};
+use crate::agent_mcp::protocol::BridgeResponse;
 use crate::agent_mcp::server::{ServerConfig, serve};
 use crate::db::Database;
 use crate::db::test_support::{make_repo, make_workspace};
@@ -229,13 +229,11 @@ async fn tools_list_shows_the_eight_tools_only_when_the_env_gate_is_on() {
 async fn a_call_while_the_env_gate_is_off_never_reaches_the_parent() {
     let f = Fixture::new().await;
     let mut c = f.client(false).await;
-    let r = c
-        .request(
-            "tools/call",
-            json!({ "name": DOC_CREATE, "arguments": { "title": "T", "html": "<p>x</p>" } }),
-        )
+    // The same tool error the parent gives, not a JSON-RPC error.
+    let body = c
+        .err(DOC_CREATE, json!({ "title": "T", "html": "<p>x</p>" }))
         .await;
-    assert_eq!(r["error"]["code"], error_codes::METHOD_NOT_FOUND);
+    assert_eq!(body["error"], "documents_disabled", "{body}");
     assert_eq!(f.sink.calls.load(Ordering::SeqCst), 0);
 }
 
@@ -357,14 +355,9 @@ async fn every_tool_round_trips_to_a_real_database() {
     assert_eq!(versions["versions"][0]["change_summary"], "rewrite");
     assert_eq!(versions["warnings"], json!([]));
 
-    for scope in ["session", "workspace", "repo", "all"] {
-        let hits = c
-            .ok(DOC_SEARCH, json!({ "query": "gamma", "scope": scope }))
-            .await;
-        assert_eq!(hits["count"], 1, "{scope}: {hits}");
-        assert_eq!(hits["scope"], scope);
-        assert_eq!(hits["results"][0]["id"], id.as_str());
-    }
+    let hits = c.ok(DOC_SEARCH, json!({ "query": "gamma" })).await;
+    assert_eq!(hits["count"], 1, "{hits}");
+    assert_eq!(hits["results"][0]["id"], id.as_str());
     let none = c.ok(DOC_SEARCH, json!({ "query": "alpha" })).await;
     assert_eq!(none["count"], 0);
 
@@ -480,7 +473,7 @@ async fn a_five_megabyte_document_crosses_the_bridge_both_ways() {
         let r = c
             .call(
                 DOC_GET,
-                json!({ "id": id, "offset": offset, "max_bytes": 1_000_003 }),
+                json!({ "id": id, "offset": offset, "version": 1, "max_bytes": 1_000_003 }),
             )
             .await;
         let meta: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -519,14 +512,18 @@ async fn doc_get_pages_on_character_boundaries() {
         let r = c
             .call(
                 DOC_GET,
-                json!({ "id": id, "offset": offset, "max_bytes": 2 }),
+                json!({ "id": id, "offset": offset, "version": 1, "max_bytes": 2 }),
             )
             .await;
         let meta: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(meta["truncated"], true);
         if offset == 0 {
             let message = meta["message"].as_str().unwrap();
-            assert!(message.contains("with offset 2"), "{message}");
+            assert!(message.contains("offset 2, version 1"), "{message}");
+            assert_eq!(
+                meta["next_call"],
+                json!({ "id": id, "offset": 2, "version": 1 })
+            );
             assert!(message.contains("full HTML"), "{message}");
         }
         pieces.push(r["content"][1]["text"].as_str().unwrap().to_string());
@@ -540,7 +537,10 @@ async fn doc_get_pages_on_character_boundaries() {
     assert!(pieces.contains(&"\u{1f600}".to_string()), "{pieces:?}");
     // At or past the end is an error, never an empty block.
     let body = c
-        .err(DOC_GET, json!({ "id": id, "offset": html.len() }))
+        .err(
+            DOC_GET,
+            json!({ "id": id, "offset": html.len(), "version": 1 }),
+        )
         .await;
     assert_eq!(body["error"], "invalid");
     assert_eq!(body["field"], "offset");
@@ -681,6 +681,13 @@ fn schemas_use_only_portable_keywords() {
         let read_only = [DOC_SEARCH, DOC_GUIDE, DOC_GET, DOC_VERSIONS].contains(&name);
         assert_eq!(def["annotations"]["readOnlyHint"], read_only, "{name}");
         assert_eq!(def["annotations"]["openWorldHint"], false, "{name}");
+        // Content writes keep history; metadata edits overwrite in place.
+        let destructive = match name {
+            DOC_CREATE | DOC_EDIT | DOC_REPLACE => json!(false),
+            DOC_UPDATE_META => json!(true),
+            _ => Value::Null,
+        };
+        assert_eq!(def["annotations"]["destructiveHint"], destructive, "{name}");
     }
     let edits = &defs[3]["inputSchema"]["properties"]["edits"];
     assert_eq!(
@@ -737,4 +744,141 @@ fn doc_payloads_round_trip_with_their_kind_tag() {
     assert!(s.contains("\"kind\":\"doc_edit\""), "{s}");
     let back: BridgeRequest = serde_json::from_str(&s).unwrap();
     assert!(matches!(back.payload, BridgePayload::DocEdit(a) if a.base_version == 2));
+}
+
+/// Every page of a paged read comes from one version, even when another
+/// session writes between pages; an unpinned follow-up page is refused.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn paged_reads_stay_on_one_version() {
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let v1 = "<p>first half</p>\n<p>second half</p>";
+    let id = c.create(v1).await;
+
+    let page = c.call(DOC_GET, json!({ "id": id, "max_bytes": 18 })).await;
+    let meta: Value = serde_json::from_str(page["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(meta["version"], 1);
+    let next = meta["next_call"].clone();
+    assert_eq!(next["version"], 1);
+    let mut joined = page["content"][1]["text"].as_str().unwrap().to_string();
+
+    // Another session's write lands between the pages.
+    let mut other = f.client(true).await;
+    other
+        .ok(
+            DOC_REPLACE,
+            json!({ "id": id, "base_version": 1, "html": "<p>REWRITTEN ELSEWHERE, MUCH LONGER</p>", "change_summary": "other" }),
+        )
+        .await;
+
+    let unpinned = c
+        .err(DOC_GET, json!({ "id": id, "offset": next["offset"] }))
+        .await;
+    assert_eq!(unpinned["error"], "invalid");
+    assert_eq!(unpinned["field"], "version");
+
+    let rest = c.call(DOC_GET, next).await;
+    let meta: Value = serde_json::from_str(rest["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(meta["version"], 1);
+    assert_eq!(meta["current_version"], 2);
+    assert!(meta["next_offset"].is_null());
+    assert!(meta["message"].as_str().unwrap().contains("would conflict"));
+    joined.push_str(rest["content"][1]["text"].as_str().unwrap());
+    assert_eq!(joined, v1);
+}
+
+/// Each scope returns exactly the documents written there.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn search_scopes_select_by_where_the_document_was_written() {
+    use crate::documents::store::DocumentStore;
+    use crate::model::{DocumentAuthor, NewDocument, WriteOrigin, WriteSource};
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    c.ok(
+        DOC_CREATE,
+        json!({ "title": "Mine", "html": "<p>shared word</p>" }),
+    )
+    .await;
+
+    let db = f.db();
+    db.insert_repository(&make_repo("r2", "/tmp/repo2", "repo2"))
+        .unwrap();
+    db.insert_workspace(&make_workspace("w2", "r1", "sibling"))
+        .unwrap();
+    db.insert_workspace(&make_workspace("w3", "r2", "elsewhere"))
+        .unwrap();
+    let store = DocumentStore::new(&db, f.sink.root.clone());
+    for (title, workspace, session) in [
+        ("Other session", "w1", "another-session"),
+        ("Other workspace", "w2", "w2-session"),
+        ("Other repository", "w3", "w3-session"),
+    ] {
+        store
+            .create(
+                &NewDocument {
+                    title: Some(title.into()),
+                    html: "<p>shared word</p>".into(),
+                    ..Default::default()
+                },
+                &WriteOrigin {
+                    source: WriteSource::Mcp,
+                    author: DocumentAuthor {
+                        harness: Some("codex".into()),
+                        workspace_id: Some(workspace.into()),
+                        repository_id: None,
+                        chat_session_id: Some(session.into()),
+                        chat_message_id: None,
+                    },
+                },
+            )
+            .unwrap();
+    }
+
+    for (scope, expected) in [
+        ("session", vec!["Mine"]),
+        ("workspace", vec!["Mine", "Other session"]),
+        ("repo", vec!["Mine", "Other session", "Other workspace"]),
+        (
+            "all",
+            vec![
+                "Mine",
+                "Other repository",
+                "Other session",
+                "Other workspace",
+            ],
+        ),
+    ] {
+        let hits = c
+            .ok(DOC_SEARCH, json!({ "query": "shared", "scope": scope }))
+            .await;
+        assert_eq!(hits["scope"], scope);
+        let mut titles: Vec<&str> = hits["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["title"].as_str().unwrap())
+            .collect();
+        titles.sort();
+        assert_eq!(titles, expected, "{scope}");
+    }
+}
+
+/// A metadata call with nothing to change is refused: no event, and
+/// `updated_at` stays put.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn an_empty_metadata_update_changes_nothing() {
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let id = c.create("<p>x</p>").await;
+    let db = f.db();
+    let store = crate::documents::store::DocumentStore::new(&db, f.sink.root.clone());
+    let before = store.get(&id).unwrap().updated_at;
+
+    let body = c.err(DOC_UPDATE_META, json!({ "id": id })).await;
+    assert_eq!(body["error"], "invalid");
+    assert_eq!(f.kinds(), vec![DocumentChangeKind::Created]);
+    assert_eq!(store.get(&id).unwrap().updated_at, before);
 }

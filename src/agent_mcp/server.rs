@@ -431,11 +431,7 @@ async fn handle_tools_call(
     // Same for the document tools, which are hidden while documents are off.
     if documents::is_document_tool(name) {
         if !config.documents_enabled {
-            return JsonRpcResponse::error(
-                id,
-                error_codes::METHOD_NOT_FOUND,
-                format!("no tool named {name:?}"),
-            );
+            return documents::reply::disabled(id);
         }
         return documents::reply::call(id, name, args, socket_addr, token).await;
     }

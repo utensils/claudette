@@ -297,6 +297,9 @@ impl Rig {
     }
 
     fn drive(mut self, launch: Launch) {
+        // Documents are on by default everywhere but Windows (D18); never
+        // let a wrong gate skip the tool calls below unnoticed.
+        assert_eq!(self.documents, cfg!(not(windows)), "documents gate");
         let exe = std::env::current_exe().unwrap();
         assert_eq!(launch.command, exe.to_string_lossy());
         assert_eq!(launch.args, vec!["--agent-mcp".to_string()]);

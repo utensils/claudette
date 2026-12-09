@@ -11,7 +11,6 @@
 
 use std::path::PathBuf;
 
-use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -172,6 +171,14 @@ pub fn handle(
             .map(|r| written(r, DocumentChangeKind::Replaced)),
         BridgePayload::DocGet(a) => get(&store, a),
         BridgePayload::DocVersions(a) => versions(&store, a),
+        BridgePayload::DocUpdateMeta(a)
+            if a.title.is_none() && a.description.is_none() && a.tags.is_none() =>
+        {
+            Err(DocumentError::Invalid {
+                field: "arguments",
+                message: "nothing to change: pass title, description or tags".into(),
+            })
+        }
         BridgePayload::DocUpdateMeta(a) => store
             .update_meta(
                 &a.id,
@@ -284,7 +291,7 @@ fn search(
         DocScope::All => SearchScope::All,
         DocScope::Session => SearchScope::Session(ctx.chat_session_id.clone()),
         DocScope::Workspace => SearchScope::Workspace(ctx.workspace_id.clone()),
-        DocScope::Repo => match workspace_repository(db, &ctx.workspace_id)? {
+        DocScope::Repo => match db.workspace_repository_id(&ctx.workspace_id)? {
             Some(repo) => SearchScope::Repository(repo),
             None => {
                 used = DocScope::Workspace;
@@ -325,28 +332,27 @@ fn search(
     ))
 }
 
-fn workspace_repository(
-    db: &Database,
-    workspace_id: &str,
-) -> Result<Option<String>, DocumentError> {
-    Ok(db
-        .documents_conn()
-        .query_row(
-            "SELECT repository_id FROM workspaces WHERE id = ?1",
-            [workspace_id],
-            |r| r.get(0),
-        )
-        .optional()?)
-}
-
 fn get(store: &DocumentStore<'_>, a: DocGetArgs) -> Handled {
-    let document = store.get(&a.id)?;
-    let content = store.get_version(&a.id, a.version)?;
-    let html = content.html;
-    let shown = content.version.number;
-    let current = document.current_version;
-    let total = html.len();
     let offset = a.offset.unwrap_or(0);
+    // A later page must come from the version the first page came from, or
+    // pages of two versions could be stitched together and saved on top of
+    // the newer one without a conflict.
+    if offset > 0 && a.version.is_none() {
+        return Err(DocumentError::Invalid {
+            field: "version",
+            message: "is required with an offset: pass the `version` the first page returned, \
+                      so every page comes from the same version"
+                .into(),
+        });
+    }
+    let document = store.get(&a.id)?;
+    let current = document.current_version;
+    // Versions are immutable, so reading the number resolved above keeps
+    // `version` and `current_version` consistent within this call.
+    let shown = a.version.unwrap_or(current);
+    let content = store.get_version(&a.id, Some(shown))?;
+    let html = content.html;
+    let total = html.len();
     if offset >= total {
         return Err(DocumentError::Invalid {
             field: "offset",
@@ -367,18 +373,24 @@ fn get(store: &DocumentStore<'_>, a: DocGetArgs) -> Handled {
     let next_offset = (end < total).then_some(end);
 
     let mut message = if shown == current {
-        format!("Version {current} is current; use base_version {current} to change it.")
+        format!(
+            "This is version {shown}, the current version. Use base_version {shown} for changes \
+             based on this read."
+        )
     } else {
         format!(
-            "This is version {shown}; the current version is {current}. Changes must use \
-             base_version {current}."
+            "This is version {shown}; the current version is {current}. A change based on this \
+             read would conflict: read version {current} first."
         )
     };
+    let next_call =
+        next_offset.map(|next| json!({ "id": &a.id, "offset": next, "version": shown }));
     if let Some(next) = next_offset {
         message.push_str(&format!(
-            " This is a page: the HTML continues past byte {end} of {total}. Call doc_get again \
-             with offset {next} and keep going until next_offset is null. Edits must match \
-             exactly once in the full HTML, not just this page."
+            " This is a page: bytes {start} to {end} of {total}. Next call: doc_get with id \
+             {id}, offset {next}, version {shown}; keep going until next_offset is null. Edits \
+             must match exactly once in the full HTML, not just this page.",
+            id = a.id
         ));
     }
     Ok((
@@ -396,6 +408,7 @@ fn get(store: &DocumentStore<'_>, a: DocGetArgs) -> Handled {
             "total_bytes": total,
             "truncated": start > 0 || end < total,
             "next_offset": next_offset,
+            "next_call": next_call,
             "message": message,
             "html": &html[start..end],
         }),
