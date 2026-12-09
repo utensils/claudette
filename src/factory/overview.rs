@@ -31,7 +31,7 @@ use crate::model::{
     TaskStage, TaskSummary, WorkerReport,
 };
 
-use super::orchestration::RUN_NEEDS_ATTENTION;
+use super::orchestration::{LEAD_SESSION_MISSING, RUN_NEEDS_ATTENTION};
 use super::owner_review::OWNER_CHANGES_REQUESTED;
 use super::review_merge::GroupIndex;
 use super::review_rounds::{TaskLoop, factory_loops};
@@ -225,6 +225,28 @@ pub fn blocked_by(task: &str, tasks: &[FactoryTask]) -> Vec<String> {
         .collect()
 }
 
+/// Whether the factory's lead is able to receive and answer subagent prompts
+/// right now. When true, routine subagent prompts stay with the lead instead
+/// of surfacing as owner blockers in `needs_you`; when false (paused,
+/// budget-held, lead stopped by the owner, or lead session missing/stopped),
+/// they escalate to `needs_you` so the owner can unblock them directly.
+fn lead_can_handle_prompts(f: &Facts) -> bool {
+    let has_live_lead_run = f
+        .runs
+        .iter()
+        .any(|r| r.role_kind == RoleKind::Lead && is_unsettled(r));
+    let lead_missing = f
+        .open
+        .iter()
+        .any(|e| data_str(e, "event") == Some(LEAD_SESSION_MISSING));
+    f.factory.status == FactoryStatus::Active
+        && !f.snap.budget_wakes_held
+        && !f.snap.lead_wakes_held
+        && f.factory.lead_session_id.is_some()
+        && has_live_lead_run
+        && !lead_missing
+}
+
 fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<NeedItem> {
     let task_of: HashMap<&str, &FactoryTask> = f.tasks.iter().map(|t| (t.id.as_str(), t)).collect();
     let cards: HashMap<&str, &TaskSummary> = f
@@ -295,11 +317,15 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
             &action.created_at,
         );
     }
+    let lead_handles_subagents = lead_can_handle_prompts(f);
     for run in f
         .runs
         .iter()
         .filter(|r| r.status == RunStatus::NeedsAttention)
     {
+        if run.role_kind != RoleKind::Lead && lead_handles_subagents {
+            continue;
+        }
         let note = f.events.iter().rev().find(|e| {
             e.run_id.as_deref() == Some(run.id.as_str())
                 && data_str(e, "event") == Some(RUN_NEEDS_ATTENTION)
@@ -309,7 +335,7 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
             run.task_id.as_deref(),
             None,
             Some(run),
-            note.and_then(|n| data_str(n, "question"))
+            note.and_then(|n| data_str(n, "summary").or_else(|| data_str(n, "question")))
                 .or(f.questions.get(&run.id).map(String::as_str))
                 .or(note.map(|n| n.body.as_str()))
                 .map(|q| one_line(q, SUMMARY_CHARS))
@@ -674,6 +700,10 @@ pub(crate) fn build(f: &Facts, since: DateTime<Utc>, now: DateTime<Utc>) -> Fact
             .filter(|t| t.stage != TaskStage::Done)
             .filter_map(|t| Some((t.id.clone(), *task_cost.get(t.id.as_str())?)))
             .collect(),
+        delivery_mode: f.factory.delivery_mode,
+        integration_branch: f.factory.integration_branch.clone(),
+        pr_number: f.factory.pr_number,
+        pr_url: f.factory.pr_url.clone(),
     }
 }
 

@@ -68,5 +68,6 @@
   "inbox_oldest": "最も古いものは {{duration}} 待っています。",
   "review_them": "確認する",
   "today": "本日 {{amount}}",
-  "spend_today": "本日 {{amount}}"
+  "spend_today": "本日 {{amount}}",
+  "pr": "PR #{{number}}"
 }

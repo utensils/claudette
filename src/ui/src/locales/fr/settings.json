@@ -292,6 +292,8 @@
   "notifications_volume_aria": "Volume des notifications",
   "notifications_mute": "Couper tous les sons",
   "notifications_mute_desc": "Coupe tous les sons de notification sans modifier les autres réglages.",
+  "notifications_factory_subagent": "Notifications des sous-agents de fabrique",
+  "notifications_factory_subagent_desc": "Joue des sons et affiche des notifications pour l’activité individuelle des workers et des relecteurs. Désactivé, seuls le lead et les jalons de la fabrique vous notifient.",
   "notifications_event_sounds": "Sons des événements",
   "notifications_event_sounds_desc_install": "Installez un pack pour configurer les sons des événements.",
   "notifications_event_sounds_desc_configure": "Configurez le son joué pour chaque événement de notification.",

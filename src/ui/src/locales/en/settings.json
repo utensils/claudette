@@ -292,6 +292,8 @@
   "notifications_volume_aria": "Notification volume",
   "notifications_mute": "Mute all sounds",
   "notifications_mute_desc": "Silence all notification sounds without changing other settings.",
+  "notifications_factory_subagent": "Factory subagent notifications",
+  "notifications_factory_subagent_desc": "Play sounds and show notifications for individual worker and reviewer activity. When off, only the lead and factory milestones notify you.",
   "notifications_event_sounds": "Event sounds",
   "notifications_event_sounds_desc_install": "Install a pack to configure event sounds.",
   "notifications_event_sounds_desc_configure": "Configure the sound played for each notification event.",

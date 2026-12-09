@@ -1,9 +1,9 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore, type AppState } from "../../stores/useAppStore";
-import { AgentStatus } from "../ui";
+import { AgentStatus, Icon } from "../ui";
 import { FACTORY_VIEW_TABS, type FactoryViewTab } from "../../stores/slices/factorySlice";
-import { pauseFactory, resumeFactory } from "../../services/tauri";
+import { openUrl, pauseFactory, resumeFactory } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
 import type { Factory } from "../../types/factory";
 import { SPAWN_BLOCK_KEYS, doneTasks, formatUsd, spendFigure, totalTasks } from "./factoryModel";
@@ -51,6 +51,10 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
 
   const status = snapshot?.status ?? factory.status;
   const spend = snapshot?.spend;
+  const deliveryMode = snapshot?.delivery_mode ?? factory.delivery_mode ?? "per_task_pr";
+  const integrationBranch = snapshot?.integration_branch ?? factory.integration_branch ?? null;
+  const prNumber = snapshot?.pr_number ?? factory.pr_number ?? null;
+  const prUrl = snapshot?.pr_url ?? factory.pr_url ?? null;
   // The lead is counted apart from the workers; whether it is mid-turn comes from the overview.
   const overview = useFactoryOverview(factory.id).data;
   const lead = snapshot ? leadLine(snapshot, overview ? overviewLeadState(overview) : null) : null;
@@ -125,6 +129,39 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
         <span className={`${styles.statusPill} ${styles[`statusPill_${status}`] ?? ""}`}>
           {t(`status.${status}`)}
         </span>
+        {deliveryMode === "integration_branch" && integrationBranch && (
+          <span
+            className={styles.branchPill}
+            title={t("header.integration_branch_title", { branch: integrationBranch })}
+            data-testid="integration-branch-pill"
+          >
+            <Icon name="branch" size={14} />
+            <span className={styles.branchName}>{integrationBranch}</span>
+          </span>
+        )}
+        {deliveryMode === "integration_branch" && prUrl && (
+          <button
+            type="button"
+            className={styles.prPill}
+            onClick={() => void openUrl(prUrl).catch(() => {})}
+            title={prUrl}
+            aria-label={
+              prNumber != null
+                ? t("header.open_pr_number_aria", { number: prNumber })
+                : t("header.open_pr_aria")
+            }
+            data-testid="integration-pr-link"
+          >
+            <Icon name="pull-request" size={14} />
+            <span>{prNumber != null ? t("card.pr", { number: prNumber }) : t("header.open_pr")}</span>
+          </button>
+        )}
+        {deliveryMode === "integration_branch" && !prUrl && prNumber != null && (
+          <span className={styles.branchPill} data-testid="integration-pr-badge">
+            <Icon name="pull-request" size={14} />
+            <span>{t("card.pr", { number: prNumber })}</span>
+          </span>
+        )}
         <div className={styles.headerActions}>
           {(status === "active" || status === "paused") && (
             <button type="button" className={styles.btn} onClick={toggle} disabled={pending}>

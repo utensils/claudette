@@ -58,6 +58,7 @@ const SPEC_METHODS: &[&str] = &[
     "factory_get_overview",
     "factory_task_story",
     "factory_portfolio",
+    "factory_link_pr",
 ];
 
 // ----- hosts -----
@@ -90,6 +91,7 @@ impl ManageHost for Rec {
         &self,
         repository_id: &str,
         _: &str,
+        _: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace> {
         self.log(format!("create_lead_workspace {repository_id}"));
         Err(CommandError::new("workspace_create_failed", "test host"))
@@ -208,6 +210,8 @@ fn fx() -> Fx {
             permissions: Default::default(),
             max_workers: 3,
             budget_usd: None,
+            delivery_mode: None,
+            integration_branch: None,
         },
         ["t1", "t2"]
             .iter()
@@ -357,6 +361,10 @@ fn sample(fx: &Fx, method: &str) -> (Value, &'static [&'static str]) {
         "factory_task_review_rounds" => (
             json!({ "factory_id": f, "task_id": t }),
             &["factory_id", "task_id"],
+        ),
+        "factory_link_pr" => (
+            json!({ "factory_id": f, "pr_url": "https://github.com/org/repo/pull/1" }),
+            &["factory_id"],
         ),
         other => panic!("no sample for {other}"),
     }
@@ -909,6 +917,17 @@ async fn every_method_dispatches_to_its_layer() {
     ok("factory_complete");
     ok("factory_archive");
 
+    let v = fx
+        .call(
+            "factory_link_pr",
+            json!({ "factory_id": f, "pr_url": "https://github.com/org/repo/pull/42" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(v["pr_number"], 42);
+    assert_eq!(v["pr_url"], "https://github.com/org/repo/pull/42");
+    ok("factory_link_pr");
+
     let err = fx
         .call(
             "factory_create",
@@ -1097,6 +1116,7 @@ required_params! {
     params_get_overview => "factory_get_overview",
     params_task_story => "factory_task_story",
     params_portfolio => "factory_portfolio",
+    params_link_pr => "factory_link_pr",
 }
 
 #[tokio::test]
@@ -1470,6 +1490,8 @@ async fn a_decision_over_ipc_may_name_a_task_of_its_factory() {
             permissions: Default::default(),
             max_workers: 3,
             budget_usd: None,
+            delivery_mode: None,
+            integration_branch: None,
         },
     )
     .unwrap();
@@ -1561,6 +1583,8 @@ async fn an_agent_caller_cannot_first_start_a_draft_but_may_resume_a_paused_fact
             permissions: Default::default(),
             max_workers: 2,
             budget_usd: None,
+            delivery_mode: None,
+            integration_branch: None,
         },
         vec![],
         NewLeadRun {
@@ -1648,4 +1672,23 @@ fn the_setup_and_proposal_methods_are_dispatched_and_advertised() {
         let handled = crate::commands::factory::start::ipc_with(&db_path, m, &json!({}), &|_| {});
         assert!(handled.is_some(), "{m}");
     }
+}
+
+#[tokio::test]
+async fn factory_link_pr_ipc_method_links_pr_and_extracts_number() {
+    let fx = fx();
+    let before = fx.events();
+    let v = fx
+        .call(
+            "factory_link_pr",
+            json!({
+                "factory_id": fx.factory.id,
+                "pr_url": "https://github.com/org/repo/pull/91"
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(v["pr_number"], 91);
+    assert_eq!(v["pr_url"], "https://github.com/org/repo/pull/91");
+    assert_eq!(fx.events(), before + 1);
 }

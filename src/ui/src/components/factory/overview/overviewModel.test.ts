@@ -316,9 +316,11 @@ describe("needs", () => {
     expect(needView({ ...makeNeed(), kind: "review_loop_ask" as never })).toBe("other");
   });
 
-  it("says merge only when approving merges", () => {
+  it("says merge only when approving merges in per_task_pr mode", () => {
     expect(approveKey({ merge_after_approval: true })).toBe("needs.approve_merge");
     expect(approveKey({ merge_after_approval: false })).toBe("needs.approve");
+    expect(approveKey({ merge_after_approval: true }, "integration_branch")).toBe("needs.approve");
+    expect(approveKey({ merge_after_approval: false }, "integration_branch")).toBe("needs.approve");
   });
 });
 

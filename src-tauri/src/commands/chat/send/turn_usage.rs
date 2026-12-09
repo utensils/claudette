@@ -254,6 +254,7 @@ mod tests {
     fn result() -> AgentEvent {
         AgentEvent::Stream(StreamEvent::Result {
             subtype: "success".into(),
+            is_error: None,
             result: None,
             total_cost_usd: Some(0.25),
             duration_ms: Some(10),
@@ -386,6 +387,7 @@ mod tests {
         });
         let codex_result = AgentEvent::Stream(StreamEvent::Result {
             subtype: "success".into(),
+            is_error: None,
             result: None,
             total_cost_usd: None,
             duration_ms: None,

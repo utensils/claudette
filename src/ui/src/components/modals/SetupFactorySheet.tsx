@@ -9,6 +9,7 @@ import {
 } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
 import type {
+  DeliveryMode,
   Estimate,
   Factory,
   FactoryPermissions,
@@ -17,7 +18,7 @@ import type {
   Recipe,
   SetupIssue,
 } from "../../types/factory";
-import { Button, Icon } from "../ui";
+import { Button, Icon, SegmentedControl } from "../ui";
 import { openFactoryBoard } from "../factory/openFactory";
 import { promptProblemText, recipeIssueText } from "../factory/recipe/recipeIssueText";
 import { blockingIssues } from "../factory/recipe/recipeIssues";
@@ -114,6 +115,8 @@ export function SetupFactorySheet() {
     data.maxWorkers != null ? String(data.maxWorkers) : null,
   );
   const [budget, setBudget] = useState("");
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode | null>(null);
+  const [integrationBranch, setIntegrationBranch] = useState("");
   const [permissions, setPermissions] = useState<FactoryPermissions>(NO_PERMISSIONS);
   const [recipe, setRecipe] = useState<RecipeState>({ kind: "loading" });
   // The recipe as edited here; `null` while it is still what the backend resolved.
@@ -142,6 +145,8 @@ export function SetupFactorySheet() {
     setRecipe({ kind: "loading" });
     setEdited(null);
     setCustomizing(false);
+    setDeliveryMode(null);
+    setIntegrationBranch("");
     getRecipeForNewFactory(repoId)
       .then((value) => {
         if (!cancelled) setRecipe({ kind: "ready", value });
@@ -165,6 +170,7 @@ export function SetupFactorySheet() {
   const warnings = recipeIssues.filter((i) => !blocking.includes(i));
   const recipeBlocked = edited !== null && !live.ok;
   const defaultWorkers = ready?.max_workers ?? null;
+  const effectiveDeliveryMode: DeliveryMode = deliveryMode ?? ready?.delivery_mode ?? "per_task_pr";
   const shownWorkers = workers ?? String(defaultWorkers ?? DEFAULT_WORKERS);
   const workersNumber = Number.isInteger(Number(shownWorkers)) && Number(shownWorkers) >= 1
     ? Number(shownWorkers)
@@ -197,6 +203,8 @@ export function SetupFactorySheet() {
     workers,
     defaultWorkers,
     budget,
+    deliveryMode: effectiveDeliveryMode,
+    integrationBranch,
     permissions,
     recipe: effectiveRecipe,
     sourceChatSessionId: data.sourceChatSessionId,
@@ -382,6 +390,7 @@ export function SetupFactorySheet() {
             estimateSettled={estimate.settled}
             workers={workersNumber}
             ask={askBefore(permissions)}
+            deliveryMode={effectiveDeliveryMode}
             onOpenGuardrails={() => setStep("guardrails")}
             issueIds={taskIssueIds}
           />
@@ -426,6 +435,51 @@ export function SetupFactorySheet() {
               </div>
             </div>
 
+            <div className={shared.field}>
+              <span className={shared.label} id="factory-delivery-label">
+                {t("create.delivery")}
+              </span>
+              <SegmentedControl<DeliveryMode>
+                aria-labelledby="factory-delivery-label"
+                value={effectiveDeliveryMode}
+                onChange={(next) => setDeliveryMode(next)}
+                options={[
+                  {
+                    value: "per_task_pr",
+                    label: t("create.delivery_per_task_pr"),
+                    disabled: submitting,
+                  },
+                  {
+                    value: "integration_branch",
+                    label: t("create.delivery_integration_branch"),
+                    disabled: submitting,
+                  },
+                ]}
+              />
+              <div className={shared.smallHint}>
+                {t(`create.delivery_${effectiveDeliveryMode}_hint`)}
+              </div>
+            </div>
+
+            {effectiveDeliveryMode === "integration_branch" && (
+              <div className={shared.field}>
+                <label className={shared.label} htmlFor="factory-integration-branch">
+                  {t("create.integration_branch")}
+                </label>
+                <input
+                  id="factory-integration-branch"
+                  aria-describedby={describedBy("integration_branch")}
+                  aria-invalid={describedBy("integration_branch") ? true : undefined}
+                  className={shared.input}
+                  value={integrationBranch}
+                  placeholder={t("create.integration_branch_placeholder")}
+                  onChange={(e) => setIntegrationBranch(e.target.value)}
+                  disabled={submitting}
+                />
+                <div className={shared.smallHint}>{t("create.integration_branch_hint")}</div>
+              </div>
+            )}
+
             <fieldset className={styles.fieldset} disabled={submitting}>
               <legend className={shared.label}>{t("create.permissions")}</legend>
               <div className={shared.smallHint}>{t("create.permissions_hint")}</div>
@@ -438,7 +492,13 @@ export function SetupFactorySheet() {
                   />
                   <span>
                     <span className={styles.permissionName}>{t(`create.perm_${key}`)}</span>
-                    <span className={shared.smallHint}>{t(`create.perm_${key}_hint`)}</span>
+                    <span className={shared.smallHint}>
+                      {t(
+                        effectiveDeliveryMode === "integration_branch"
+                          ? `create.perm_${key}_integration_hint`
+                          : `create.perm_${key}_hint`,
+                      )}
+                    </span>
                   </span>
                 </label>
               ))}

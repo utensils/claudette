@@ -23,6 +23,7 @@ const NO_TASKS: FactoryTask[] = [];
 export function FactoryBoard({ factoryId }: { factoryId: string }) {
   const { t } = useTranslation("factory");
   const snapshot = useAppStore((s) => s.statusByFactory[factoryId]);
+  const factory = useAppStore((s) => s.factories.find((f) => f.id === factoryId));
   const statusError = useAppStore((s) => s.statusErrors[factoryId]);
   const loadError = useAppStore((s) => s.factoryErrors[factoryId]);
   const tasks = useAppStore((s) => s.tasksByFactory[factoryId]) ?? NO_TASKS;
@@ -64,6 +65,7 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
 
   const taskById = useMemo(() => new Map(tasks.map((x) => [x.id, x])), [tasks]);
   const overview = useBoardOverview(factoryId, snapshot);
+  const deliveryMode = overview?.delivery_mode ?? snapshot?.delivery_mode ?? factory?.delivery_mode ?? "per_task_pr";
   const cardData = useMemo(() => cardDataByTask(overview), [overview]);
   const titleById = useMemo(
     () => new Map((snapshot?.stages ?? []).flatMap((c) => c.tasks.map((x) => [x.id, x.title] as const))),
@@ -201,6 +203,7 @@ export function FactoryBoard({ factoryId }: { factoryId: string }) {
       onSelectRun={selectRun}
       factoryId={factoryId}
       factoryStatus={snapshot.status}
+      deliveryMode={deliveryMode}
     />
   );
 

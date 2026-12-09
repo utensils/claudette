@@ -604,6 +604,8 @@ fn new_factory(repo: &str, lead_ws: &str, name: &str, goal: &str, max: i64) -> N
         },
         max_workers: max,
         budget_usd: Some(40.0),
+        delivery_mode: None,
+        integration_branch: None,
     }
 }
 

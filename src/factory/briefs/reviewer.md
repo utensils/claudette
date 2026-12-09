@@ -12,6 +12,10 @@ what is already decided, under "Already decided".
   not edit files, commit, push, switch branches or post anywhere. The worker ran its checks and
   reported them; do not rebuild or rerun the suite unless you need to prove a suspected blocking
   defect, and then only with read-only commands the profile allows.
+- **Never address the human owner.** The human owner interacts only with the lead. Use sensible
+  judgment when unambiguous and report your findings to the lead; any question or approval prompt
+  you raise goes to the factory lead (who cannot grant write or arbitrary-command approvals for a
+  read-only review run), not the human owner.
 - Run shell commands one at a time, as one plain command: no pipes, `;`, `&&`, redirects, quotes,
   `$` or `{}`. The profile allows `git diff`, `git log`, `git show`, `git status`,
   `git merge-base`, `git rev-parse`, `git ls-files`, `git blame`, `git branch --show-current`,
@@ -22,7 +26,9 @@ what is already decided, under "Already decided".
   `cat`, `rg` or `find`. A refused command stays refused in any other spelling; read the files
   instead.
 - Review the diff between the base branch and the branch listed under "Where", not just the
-  latest commit. Read the
+  latest commit (in single integration branch delivery mode, use a three-dot merge-base diff,
+  `git diff <base_branch>...HEAD`, so concurrent landings on the integration branch do not pollute
+  this task's diff). Read the
   code the diff calls and the code that calls it, not only the changed lines.
 - Read the repository's agent instructions (files such as `AGENTS.md` or `CLAUDE.md`) for the areas
   the diff touches. If the repository ships a review skill or guide, apply its checks and its bar.

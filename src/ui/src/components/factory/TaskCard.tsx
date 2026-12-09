@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { AgentStatus, Icon } from "../ui";
 import { openUrl } from "../../services/tauri";
-import type { FactoryStatus, RunSummary, TaskStage, TaskSummary } from "../../types/factory";
+import type { DeliveryMode, FactoryStatus, RunSummary, TaskStage, TaskSummary } from "../../types/factory";
 import { ApprovalControls } from "./ApprovalControls";
 import { CardException } from "./board/CardExceptions";
 import {
@@ -56,6 +56,7 @@ export interface TaskCardProps {
   factoryId?: string;
   /** A paused factory never shows a running glyph, whatever the snapshot lists. */
   factoryStatus?: FactoryStatus;
+  deliveryMode?: DeliveryMode;
 }
 
 function lineText(
@@ -137,6 +138,7 @@ export function TaskCard({
   onSelectRun,
   factoryId,
   factoryStatus,
+  deliveryMode = "per_task_pr",
 }: TaskCardProps) {
   const { t, i18n } = useTranslation("factory");
   const age = updatedAt ? formatAge(updatedAt, now, i18n.language) : null;
@@ -152,7 +154,7 @@ export function TaskCard({
   };
 
   const glyph = cardGlyph(task, stage, runs, factoryStatus);
-  const line = cardLine(task, stage, runs, data);
+  const line = cardLine(task, stage, runs, data, deliveryMode);
   const exception = exceptionLine(task, stage, data, lookupTitle, runs);
   const lead = runs[0];
   const lineRun =
@@ -238,6 +240,7 @@ export function TaskCard({
           actionId={task.pending_approval_action_id ?? null}
           changesRequested={task.changes_requested}
           mergeAfterApproval={data.mergeAfterApproval}
+          deliveryMode={deliveryMode}
         />
       )}
 

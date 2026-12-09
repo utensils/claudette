@@ -29,7 +29,12 @@ impl FactoryHost for Host {
     fn db_path(&self) -> &Path {
         &self.db_path
     }
-    async fn create_lead_workspace(&self, _: &str, _: &str) -> CmdResult<CreatedLeadWorkspace> {
+    async fn create_lead_workspace(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+    ) -> CmdResult<CreatedLeadWorkspace> {
         unreachable!()
     }
     async fn discard_workspace(&self, _: &str) {
@@ -145,6 +150,8 @@ fn make_factory(db: &Database, lead: &str, tasks: &[&str]) -> Factory {
             permissions: Default::default(),
             max_workers: 2,
             budget_usd: None,
+            delivery_mode: None,
+            integration_branch: None,
         },
         tasks
             .iter()

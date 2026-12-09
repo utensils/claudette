@@ -35,7 +35,12 @@ impl ManageHost for Owner {
     fn db_path(&self) -> &Path {
         &self.db_path
     }
-    async fn create_lead_workspace(&self, _: &str, _: &str) -> CmdResult<CreatedLeadWorkspace> {
+    async fn create_lead_workspace(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+    ) -> CmdResult<CreatedLeadWorkspace> {
         unreachable!()
     }
     async fn discard_workspace(&self, _: &str) {
@@ -133,6 +138,8 @@ fn fx() -> Fx {
             permissions: Default::default(),
             max_workers: 3,
             budget_usd: None,
+            delivery_mode: None,
+            integration_branch: None,
         },
         Vec::new(),
         NewLeadRun {
@@ -572,4 +579,30 @@ async fn a_budget_changed_during_a_delivery_to_one_still_reached_names_the_new_o
     let claims = f.final_wake_claims();
     assert_eq!(claims.len(), 1);
     assert_eq!(claims[0].data.as_ref().unwrap()["budget_usd"], 11.0);
+}
+
+#[tokio::test]
+async fn autonomous_lead_wakes_set_quiet_completion_and_budget_hold_notifies_owner() {
+    let f = fx();
+    f.budget(Some(10.0));
+    f.spend(10.5);
+    f.owner_task("Export CSV");
+    assert_eq!(f.deliver().await, Delivery::Sent);
+
+    let sends = f.fake.sends();
+    assert_eq!(sends.len(), 1);
+    assert!(
+        sends[0].2.quiet_completion,
+        "autonomous lead wake must set quiet_completion = true"
+    );
+
+    let notifications = f.fake.owner_notifications.lock().unwrap().clone();
+    assert_eq!(notifications.len(), 1);
+    assert_eq!(notifications[0].0, f.factory.id);
+    assert!(
+        notifications[0].1.contains("Budget reached"),
+        "expected budget notification, got {:?}",
+        notifications[0]
+    );
+    assert!(!notifications[0].2);
 }

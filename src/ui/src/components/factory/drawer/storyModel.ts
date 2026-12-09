@@ -3,7 +3,7 @@
 // closing "Next: ..." line. The words live in the `factoryDetail` locale
 // namespace; this file only picks keys and parameters.
 import type { IconName } from "../../ui";
-import type { NextStep, StoryEntry, StoryFinding, TaskStage } from "../../../types/factory";
+import type { DeliveryMode, NextStep, StoryEntry, StoryFinding, TaskStage } from "../../../types/factory";
 import { runAgentState, type FactoryAgentState } from "../shared/runAgentState";
 
 export type StoryGlyph = { kind: "state"; state: FactoryAgentState } | { kind: "icon"; icon: IconName };
@@ -149,7 +149,10 @@ export function storyRows(entries: readonly StoryEntry[]): StoryRow[] {
 }
 
 /** The key under `next.` for "Next: ...". Only an approval says anything about the owner. */
-export function nextKey(next: NextStep): string {
-  if (next.kind === "approve" && next.merge_after_approval) return "approve_merge";
+export function nextKey(next: NextStep, deliveryMode: DeliveryMode = "per_task_pr"): string {
+  if (next.kind === "approve") {
+    if (deliveryMode === "integration_branch") return "approve_integration";
+    if (next.merge_after_approval) return "approve_merge";
+  }
   return next.kind;
 }

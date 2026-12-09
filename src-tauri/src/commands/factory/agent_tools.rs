@@ -154,8 +154,13 @@ async fn execute<M: ManageHost>(
 ) -> Result<Value, ToolError> {
     match call {
         FactoryCall::Status { factory_id } => {
-            let db = Database::open(manager.db_path())?;
-            value(manage::get_factory_status_in(&db, &factory_id).map_err(command)?)
+            let mut snap = {
+                let db = Database::open(manager.db_path())?;
+                manage::get_factory_status_in(&db, &factory_id).map_err(command)?
+            };
+            snap.pending_requests =
+                super::subagent_prompts::pending_summaries_with(orchestrator, &factory_id).await;
+            value(snap)
         }
         FactoryCall::TaskCreate { task } => {
             let task = manage::create_factory_task_with(manager, task).map_err(command)?;
@@ -240,6 +245,37 @@ async fn execute<M: ManageHost>(
                 .map_err(orchestration)?;
             Ok(settled_line(&settled))
         }
+        FactoryCall::RunPendingRequests { factory_id, run_id } => {
+            let pending = super::subagent_prompts::list_pending_with(
+                orchestrator,
+                &factory_id,
+                run_id.as_deref(),
+            )
+            .await?;
+            Ok(json!({ "requests": pending }))
+        }
+        FactoryCall::RunRespond {
+            factory_id,
+            run_id,
+            request_id,
+            answers,
+            approved,
+            note,
+        } => {
+            let outcome = super::subagent_prompts::respond_with(
+                orchestrator,
+                &factory_id,
+                super::subagent_prompts::RespondInput {
+                    run_id,
+                    request_id,
+                    answers,
+                    approved,
+                    note,
+                },
+            )
+            .await?;
+            value(outcome)
+        }
         FactoryCall::ReviewSpawn {
             factory_id,
             task_id,
@@ -304,6 +340,20 @@ async fn execute<M: ManageHost>(
             let event =
                 lead_ops::record_lesson_with(manager, &factory_id, &text).map_err(command)?;
             Ok(json!({ "event_id": event.id }))
+        }
+        FactoryCall::FactoryLinkPr {
+            factory_id,
+            pr_number,
+            pr_url,
+        } => {
+            let updated =
+                lead_ops::link_factory_pr_with(manager, &factory_id, pr_number, pr_url.as_deref())
+                    .map_err(command)?;
+            Ok(json!({
+                "factory_id": updated.id,
+                "pr_number": updated.pr_number,
+                "pr_url": updated.pr_url,
+            }))
         }
         FactoryCall::ReportSubmit {
             chat_session_id,

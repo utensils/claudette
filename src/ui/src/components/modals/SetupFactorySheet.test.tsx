@@ -251,6 +251,7 @@ describe("SetupFactorySheet", () => {
         expect.objectContaining({ title: "First", acceptance: [], risk: null }),
         expect.objectContaining({ title: "Second" }),
       ],
+      delivery_mode: "per_task_pr",
     });
 
     const s = useAppStore.getState();
@@ -630,6 +631,84 @@ describe("SetupFactorySheet", () => {
       });
       expect(document.body.textContent).not.toContain("plan.ask_merging");
       expect(document.body.textContent).toContain("plan.ask_risky");
+    });
+  });
+
+  describe("delivery mode", () => {
+    const integrationRadio = () =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+        (b) => b.textContent === "create.delivery_integration_branch",
+      )!;
+    const perTaskRadio = () =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+        (b) => b.textContent === "create.delivery_per_task_pr",
+      )!;
+
+    it("defaults from repo delivery_mode when set and shows integration branch input when selected", async () => {
+      ready([], { delivery_mode: "integration_branch" });
+      mocks.createFactory.mockResolvedValue(makeFactory("f9"));
+      mocks.getFactory.mockResolvedValue(makeFactory("f9"));
+      await mount();
+      await type(byId("factory-name"), "Release");
+      await pressNext();
+      expect(document.body.textContent).toContain("plan.ask_merging_integration");
+      expect(document.body.textContent).toContain("plan.ask_mark_ready_integration");
+
+      await pressNext();
+      expect(integrationRadio().getAttribute("aria-checked")).toBe("true");
+      expect(byId("factory-integration-branch")).not.toBeNull();
+      expect(document.body.textContent).toContain("create.perm_open_prs_integration_hint");
+
+      await type(byId("factory-integration-branch"), "  feat/release-train  ");
+      await submit();
+      expect(mocks.createFactory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          delivery_mode: "integration_branch",
+          integration_branch: "feat/release-train",
+        }),
+      );
+    });
+
+    it("toggles between per-task and integration branch, omits integration_branch for per-task, and binds validation issues", async () => {
+      ready([], { delivery_mode: null });
+      mocks.validateFactorySetup.mockResolvedValueOnce([]);
+      mocks.validateFactorySetup.mockResolvedValueOnce([]);
+      mocks.validateFactorySetup.mockResolvedValueOnce([
+        { field: "integration_branch", message: "integration_branch is invalid" },
+      ]);
+      await mount();
+      await type(byId("factory-name"), "Ship");
+      await toGuardrails();
+
+      expect(perTaskRadio().getAttribute("aria-checked")).toBe("true");
+      expect(byId("factory-integration-branch")).toBeNull();
+      expect(document.body.textContent).toContain("create.perm_open_prs_hint");
+
+      await act(async () => {
+        integrationRadio().click();
+      });
+      expect(byId("factory-integration-branch")).not.toBeNull();
+      await type(byId("factory-integration-branch"), "bad branch");
+      await submit();
+
+      expect(mocks.createFactory).not.toHaveBeenCalled();
+      const input = byId("factory-integration-branch");
+      const errId = input.getAttribute("aria-describedby")!;
+      expect(errId).toBeTruthy();
+      expect(document.getElementById(errId)?.textContent).toBe("integration_branch is invalid");
+
+      // Switching back to per-task hides the input and drops integration_branch from the payload.
+      await act(async () => {
+        perTaskRadio().click();
+      });
+      expect(byId("factory-integration-branch")).toBeNull();
+      mocks.validateFactorySetup.mockResolvedValue([]);
+      mocks.createFactory.mockResolvedValue(makeFactory("f9"));
+      mocks.getFactory.mockResolvedValue(makeFactory("f9"));
+      await submit();
+      const sent = mocks.createFactory.mock.calls[0][0];
+      expect(sent.delivery_mode).toBe("per_task_pr");
+      expect(sent).not.toHaveProperty("integration_branch");
     });
   });
 });

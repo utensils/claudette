@@ -76,6 +76,36 @@ describe("cardDataByTask", () => {
     expect(map.get("o")?.question).toEqual({ summary: "cursor or offset?", runId: "ro", sessionId: "so" });
     expect(map.get("s")?.mergeAfterApproval).toBe(true);
   });
+
+  it("does not mark per-task mergeAfterApproval in integration_branch mode", () => {
+    const overview: FactoryOverview = makeOverview({
+      delivery_mode: "integration_branch",
+      task_cost_usd: { s: 1.2 },
+      needs_you: [
+        {
+          kind: "approval",
+          task_id: "s",
+          task_title: "S",
+          event_id: 2,
+          run_id: null,
+          chat_session_id: null,
+          summary: "approve",
+          since: "x",
+          waiting_seconds: 1,
+          unblocks: 0,
+          pr_number: null,
+          pr_url: null,
+          review: null,
+          merge_after_approval: true,
+          budget_reached: false,
+        },
+      ],
+    });
+    expect(cardDataByTask(overview).get("s")?.mergeAfterApproval).toBe(false);
+    expect(
+      (cardDataByTask({ ...overview, task_cost_usd: {} }).get("s") ?? NO_CARD_DATA).mergeAfterApproval,
+    ).toBe(false);
+  });
 });
 
 describe("cardGlyph", () => {
@@ -158,6 +188,15 @@ describe("cardLine", () => {
     expect(cardLine(makeSummary("a", { ...base, latest_review_verdict: "approve" }), "awaiting_approval", [], data())).toEqual({
       kind: "approved", merge: false,
     });
+    expect(
+      cardLine(
+        makeSummary("a", { ...base, latest_review_verdict: "approve" }),
+        "awaiting_approval",
+        [],
+        data({ mergeAfterApproval: true }),
+        "integration_branch",
+      ),
+    ).toEqual({ kind: "approved", merge: false });
     expect(cardLine(makeSummary("a", { ...base, latest_review_verdict: "changes_requested" }), "awaiting_approval", [], data())).toEqual({ kind: "awaiting" });
     expect(cardLine(makeSummary("a", { ...base }), "awaiting_approval", [], data())).toEqual({ kind: "awaiting" });
     // Not asked yet: nothing to say.

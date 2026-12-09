@@ -18,7 +18,7 @@ use claudette::factory::FactoryError;
 use claudette::factory::briefs::BUILTIN_BRIEF_NAMES;
 use claudette::factory::command_prompts;
 use claudette::factory::recipe::{
-    self, PromptVars, RecipeError, RecipeIssue, RecipeTemplate, describe_standing_permissions,
+    self, PromptVars, RecipeError, RecipeIssue, RecipeTemplate, describe_standing_permissions_for,
 };
 use claudette::factory::review_loop::{self, DescribeCatalog, DescribeResult};
 use claudette::factory::templates::{self, PromptProblem, TemplateError};
@@ -160,13 +160,36 @@ pub(crate) fn preview_prompt_in(
         ),
         None => None,
     };
-    let vars = sample_vars(
-        factory.as_ref().map(|f| f.name.as_str()),
-        factory
-            .as_ref()
-            .map(|f| describe_standing_permissions(&f.permissions)),
-    );
     let role = recipe::resolve_role(recipe, role_id).map_err(prompt_error)?;
+    let effective_kind = if merge {
+        claudette::model::RoleKind::MergeReview
+    } else {
+        role.kind
+    };
+    let mut vars = sample_vars(
+        factory.as_ref().map(|f| f.name.as_str()),
+        factory.as_ref().map(|f| {
+            describe_standing_permissions_for(
+                &f.permissions,
+                f.delivery_mode,
+                effective_kind,
+                f.integration_branch.as_deref(),
+                Some("main"),
+            )
+        }),
+    );
+    if let Some(f) = &factory {
+        vars.delivery_mode = f.delivery_mode;
+        vars.integration_branch = f.integration_branch.clone();
+        if f.delivery_mode == claudette::model::DeliveryMode::IntegrationBranch {
+            vars.target_branch = Some("main".into());
+            if let Some(branch) = &f.integration_branch
+                && effective_kind != claudette::model::RoleKind::Lead
+            {
+                vars.base_branch = branch.clone();
+            }
+        }
+    }
     let rendered = if merge {
         let samples = [
             "{\"summary\": \"Sample report from the first reviewer\"}".to_string(),

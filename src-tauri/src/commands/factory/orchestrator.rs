@@ -22,12 +22,14 @@ use tauri::AppHandle;
 use claudette::agent::{AgentEvent, StreamEvent};
 use claudette::db::Database;
 use claudette::factory::orchestration::{self as orch, TurnEnd, TurnEndAction};
-use claudette::factory::recipe::{self, PromptVars, ResolvedRole};
+use claudette::factory::recipe::{
+    self, PromptVars, ResolvedRole, describe_standing_permissions_for,
+};
 use claudette::factory::runs::{self, PlanRun, RunOutcome, SettleResult};
 use claudette::factory::{FactoryError, state as fstate};
 use claudette::model::{
-    BlockingFinding, Factory, FactoryRun, FactoryTask, PromptSource, RecipeAgent, RoleKind,
-    RunStatus, SessionStatus,
+    BlockingFinding, DeliveryMode, Factory, FactoryRun, FactoryTask, PromptSource, RecipeAgent,
+    RoleKind, RunStatus, SessionStatus,
 };
 
 use super::host::{FactoryRuntime, Host, RestoreError, SendSpec, TauriHost};
@@ -182,6 +184,8 @@ pub(super) fn send_spec_for_run(run: &FactoryRun) -> SendSpec {
         backend_id: run.backend_id.clone(),
         model: run.model.clone(),
         effort: run.effort.clone(),
+        quiet_completion: false,
+        plan_mode: None,
     }
 }
 
@@ -208,6 +212,8 @@ pub(super) fn send_spec(agent: &RecipeAgent, permission: String) -> SendSpec {
         backend_id: agent.backend_id.clone(),
         model: agent.model.clone(),
         effort: agent.effort.clone(),
+        quiet_completion: false,
+        plan_mode: None,
     }
 }
 
@@ -265,6 +271,33 @@ pub(super) async fn base_branch(repo: &claudette::model::Repository) -> String {
             .await
             .unwrap_or_else(|_| "main".to_string()),
     }
+}
+
+/// The branch worker and reviewer runs target: the factory's integration
+/// branch in `IntegrationBranch` mode, else the repository's base branch.
+pub(super) async fn effective_task_base_branch(
+    factory: &Factory,
+    repo: &claudette::model::Repository,
+) -> String {
+    if let Some(branch) = worker_base_branch_override(factory) {
+        return branch.to_string();
+    }
+    base_branch(repo).await
+}
+
+/// The `base_branch_override` to pass to `create_workspace` when spawning a
+/// fresh worker workspace: `Some(integration_branch)` in `IntegrationBranch`
+/// mode, else `None` (which uses `repo.base_branch`).
+fn worker_base_branch_override(factory: &Factory) -> Option<&str> {
+    (factory.delivery_mode == DeliveryMode::IntegrationBranch)
+        .then(|| {
+            factory
+                .integration_branch
+                .as_deref()
+                .map(str::trim)
+                .filter(|b| !b.is_empty())
+        })
+        .flatten()
 }
 
 /// Removes a run id from the spawning set when dropped.
@@ -656,7 +689,16 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
     let mut vars = PromptVars::for_task(&factory, &task);
     vars.risks = input.risks.clone();
     vars.decided = input.decided.clone();
-    vars.base_branch = base_branch(&repo).await;
+    let repo_base = base_branch(&repo).await;
+    vars.base_branch = effective_task_base_branch(&factory, &repo).await;
+    vars.target_branch = Some(repo_base.clone());
+    vars.standing_permissions = describe_standing_permissions_for(
+        &factory.permissions,
+        factory.delivery_mode,
+        RoleKind::Implement,
+        factory.integration_branch.as_deref(),
+        Some(&repo_base),
+    );
     let skills = host.skills(Path::new(&repo.path));
     // Render before anything exists, so a bad prompt creates nothing.
     render(&role, &vars, &skills)?;
@@ -729,7 +771,11 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
             None => {
                 let name = worker_workspace_name(&factory.name, &task.title);
                 let ws = host
-                    .create_workspace(&factory.repository_id, &name)
+                    .create_workspace(
+                        &factory.repository_id,
+                        &name,
+                        worker_base_branch_override(&factory),
+                    )
                     .await
                     .map_err(|e| OrchestratorError::new(codes::WORKSPACE_CREATE_FAILED, e))?;
                 left_behind = Some(format!("workspace {}", ws.workspace_id));
@@ -889,7 +935,16 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
     vars.blocking_findings = fix.findings.clone();
     vars.worktree_path = found.row().worktree_path.clone().unwrap_or_default();
     vars.branch = found.row().branch_name.clone();
-    vars.base_branch = base_branch(&repo).await;
+    let repo_base = base_branch(&repo).await;
+    vars.base_branch = effective_task_base_branch(&factory, &repo).await;
+    vars.target_branch = Some(repo_base.clone());
+    vars.standing_permissions = describe_standing_permissions_for(
+        &factory.permissions,
+        factory.delivery_mode,
+        RoleKind::Fix,
+        factory.integration_branch.as_deref(),
+        Some(&repo_base),
+    );
     let skills = host.skills(Path::new(&repo.path));
     let prompt_role = if reuse.is_some() {
         fix_role.clone()
@@ -1221,19 +1276,8 @@ async fn remind(host: &Host, run: &FactoryRun, chat_session_id: &str) -> OrchRes
     }
 }
 
-/// The chat stream saw a question, plan or approval prompt in a session.
-/// Spawned; never blocks the stream.
-pub(crate) fn on_attention(app: &AppHandle, chat_session_id: &str) {
-    if !is_member(super::host::app_runtime(), chat_session_id) {
-        return;
-    }
-    let host = TauriHost::for_app(app);
-    let session = chat_session_id.to_string();
-    tauri::async_runtime::spawn(async move {
-        on_attention_with(&host, &session).await;
-    });
-}
-
+/// Legacy attention hook without prompt metadata, retained for tests.
+#[cfg(test)]
 pub(crate) async fn on_attention_with(host: &Host, chat_session_id: &str) {
     if !is_member(host.runtime(), chat_session_id) {
         return;
@@ -1260,6 +1304,112 @@ pub(crate) async fn on_attention_with(host: &Host, chat_session_id: &str) {
             chat_session_id = %chat_session_id,
             error = %e,
             "factory attention handling failed"
+        );
+    }
+}
+
+/// The chat stream or MCP bridge raised a specific question, plan, or approval
+/// prompt in a session. Spawned; never blocks the stream or bridge.
+pub(crate) fn on_attention_prompt(
+    app: &AppHandle,
+    chat_session_id: &str,
+    prompt: orch::AttentionPrompt,
+) {
+    if !is_member(super::host::app_runtime(), chat_session_id) {
+        return;
+    }
+    let host = TauriHost::for_app(app);
+    let session = chat_session_id.to_string();
+    tauri::async_runtime::spawn(async move {
+        on_attention_prompt_with(&host, &session, &prompt).await;
+    });
+}
+
+pub(crate) async fn on_attention_prompt_with(
+    host: &Host,
+    chat_session_id: &str,
+    prompt: &orch::AttentionPrompt,
+) {
+    if !is_member(host.runtime(), chat_session_id) {
+        return;
+    }
+    let result: OrchResult<()> = async {
+        // `on_attention_prompt` runs asynchronously on a spawned task: if the
+        // prompt was already answered, drained, or cancelled before this task
+        // ran, do not flip `Running` back to `NeedsAttention` or enqueue a
+        // stale wake.
+        if !host
+            .has_pending_request(chat_session_id, &prompt.request_id)
+            .await
+        {
+            return Ok(());
+        }
+        let db = open(host)?;
+        let Some(run) = runs::run_for_session(&db, chat_session_id)? else {
+            return Ok(());
+        };
+        if run.role_kind == RoleKind::Lead
+            || !matches!(run.status, RunStatus::Running | RunStatus::NeedsAttention)
+        {
+            return Ok(());
+        }
+        if orch::set_attention_for_prompt(&db, &run.id, prompt)?.is_some() {
+            drop(db);
+            host.emit_factory_updated(&run.factory_id);
+            wake::enqueue_with(host, &run.factory_id);
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(
+            target: "claudette::factory",
+            chat_session_id = %chat_session_id,
+            error = %e,
+            "factory prompt attention handling failed"
+        );
+    }
+}
+
+/// A session's pending prompts have all been answered or attention was cleared.
+/// Immediately clears the run's `NeedsAttention` status back to `Running`
+/// instead of waiting for the 30s supervisor tick. Spawned; never blocks.
+pub(crate) fn on_attention_cleared(app: &AppHandle, chat_session_id: &str) {
+    if !is_member(super::host::app_runtime(), chat_session_id) {
+        return;
+    }
+    let host = TauriHost::for_app(app);
+    let session = chat_session_id.to_string();
+    tauri::async_runtime::spawn(async move {
+        on_attention_cleared_with(&host, &session).await;
+    });
+}
+
+pub(crate) async fn on_attention_cleared_with(host: &Host, chat_session_id: &str) {
+    if !is_member(host.runtime(), chat_session_id) {
+        return;
+    }
+    let result: OrchResult<()> = async {
+        let db = open(host)?;
+        let Some(run) = runs::run_for_session(&db, chat_session_id)? else {
+            return Ok(());
+        };
+        if run.role_kind == RoleKind::Lead || run.status != RunStatus::NeedsAttention {
+            return Ok(());
+        }
+        if orch::set_attention(&db, &run.id, false)?.is_some() {
+            drop(db);
+            host.emit_factory_updated(&run.factory_id);
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(
+            target: "claudette::factory",
+            chat_session_id = %chat_session_id,
+            error = %e,
+            "factory attention clear handling failed"
         );
     }
 }
@@ -1538,6 +1688,14 @@ impl TurnObserver {
 /// never bound to a run (then every factory hook is a no-op for it).
 pub(crate) fn is_member(runtime: &super::host::FactoryRuntime, chat_session_id: &str) -> bool {
     runtime.membership.may_have_run(chat_session_id)
+}
+
+/// Fast path for checks that care about any session that is or has ever been
+/// in a factory (e.g., the review approval ceiling): `false` only once
+/// membership has loaded and no factory run has ever existed.
+pub(crate) fn may_have_factory_session(chat_session_id: &str) -> bool {
+    let runtime = super::host::app_runtime();
+    runtime.membership.may_have_any_run() || is_member(runtime, chat_session_id)
 }
 
 /// A send's factory read found an unsettled run in this session: make it a

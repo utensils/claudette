@@ -40,7 +40,12 @@ impl ManageHost for Manager {
     fn db_path(&self) -> &Path {
         &self.db_path
     }
-    async fn create_lead_workspace(&self, _: &str, _: &str) -> CmdResult<CreatedLeadWorkspace> {
+    async fn create_lead_workspace(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+    ) -> CmdResult<CreatedLeadWorkspace> {
         unreachable!()
     }
     async fn discard_workspace(&self, _: &str) {
@@ -149,6 +154,8 @@ fn factory(db: &Database, lead_ws: &str, name: &str) -> (Factory, String) {
             permissions: Default::default(),
             max_workers: 3,
             budget_usd: None,
+            delivery_mode: None,
+            integration_branch: None,
         },
         vec![
             NewTask {
@@ -1104,4 +1111,379 @@ async fn an_approved_done_applies_everything_else_the_call_carries() {
         (TaskStage::Done, "final spec", Some(7))
     );
     assert_eq!(now.blocked_reason.as_deref(), Some("note"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lead_inspects_and_answers_subagent_prompts_and_respects_review_ceiling() {
+    use crate::commands::factory::subagent_prompts::{PromptReply, SessionPendingPrompt};
+
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    let a1 = fx.tasks(&fx.a)[0].clone();
+
+    // Spawn a worker run and queue two pending prompts on its session.
+    let spawned = fx
+        .call(
+            lead,
+            t::RUN_SPAWN,
+            json!({ "task_id": a1.id, "role_id": "implement-routine" }),
+        )
+        .await
+        .unwrap();
+    let run_id = spawned["run_id"].as_str().unwrap().to_string();
+    let worker_session = spawned["chat_session_id"].as_str().unwrap().to_string();
+
+    claudette::factory::orchestration::set_attention_for_prompt(
+        &fx.db(),
+        &run_id,
+        &claudette::factory::orchestration::AttentionPrompt {
+            request_id: "req-q1".into(),
+            kind: "question".into(),
+            tool_name: "AskUserQuestion".into(),
+            summary: "Use JSON or YAML?".into(),
+        },
+    )
+    .unwrap();
+    fx.fake.pending_prompts.lock().unwrap().insert(
+        worker_session.clone(),
+        vec![
+            SessionPendingPrompt {
+                request_id: "req-q1".into(),
+                tool_name: "AskUserQuestion".into(),
+                input: json!({ "questions": [{ "question": "Use JSON or YAML?" }] }),
+            },
+            SessionPendingPrompt {
+                request_id: "req-p1".into(),
+                tool_name: "ExitPlanMode".into(),
+                input: json!({ "codexPlanContent": "Refactor parser" }),
+            },
+        ],
+    );
+
+    // factory_status surfaces compact pending_requests summaries when non-empty.
+    let status = fx.call(lead, t::FACTORY_STATUS, json!({})).await.unwrap();
+    assert_eq!(status["pending_requests"].as_array().unwrap().len(), 2);
+
+    // run_pending_requests returns full structured payloads.
+    let listed = fx
+        .call(lead, t::RUN_PENDING_REQUESTS, json!({}))
+        .await
+        .unwrap();
+    let reqs = listed["requests"].as_array().unwrap();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0]["request_id"], "req-p1");
+    assert_eq!(reqs[0]["kind"], "plan");
+    assert_eq!(reqs[1]["request_id"], "req-q1");
+    assert_eq!(reqs[1]["kind"], "question");
+
+    // Answering the first prompt leaves 1 remaining, so run stays NeedsAttention.
+    let r1 = fx
+        .call(
+            lead,
+            t::RUN_RESPOND,
+            json!({
+                "run_id": run_id,
+                "request_id": "req-q1",
+                "answers": { "Use JSON or YAML?": "JSON" },
+                "note": "Standard across the repo."
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r1["remaining_pending"], 1);
+    assert_eq!(r1["attention_cleared"], false);
+    assert_eq!(
+        runs::get_run(&fx.db(), &run_id).unwrap().status,
+        RunStatus::NeedsAttention
+    );
+
+    // Answering the second prompt clears NeedsAttention -> Running immediately!
+    let r2 = fx
+        .call(
+            lead,
+            t::RUN_RESPOND,
+            json!({
+                "run_id": run_id,
+                "request_id": "req-p1",
+                "approved": true,
+                "note": "Plan looks solid."
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r2["remaining_pending"], 0);
+    assert_eq!(r2["attention_cleared"], true);
+    assert_eq!(
+        runs::get_run(&fx.db(), &run_id).unwrap().status,
+        RunStatus::Running
+    );
+
+    // factory_status omits pending_requests once empty.
+    let status = fx.call(lead, t::FACTORY_STATUS, json!({})).await.unwrap();
+    assert!(status.get("pending_requests").is_none());
+
+    // Verify audit events ("lead_responded") were logged.
+    let responded_events: Vec<_> = fx
+        .db()
+        .list_factory_events(&fx.a.id)
+        .unwrap()
+        .into_iter()
+        .filter(|e| {
+            e.kind == FactoryEventKind::Note
+                && e.data
+                    .as_ref()
+                    .and_then(|d| d.get("event"))
+                    .and_then(|v| v.as_str())
+                    == Some(claudette::factory::orchestration::LEAD_RESPONDED)
+        })
+        .collect();
+    assert_eq!(responded_events.len(), 2);
+
+    // Verify FakeHost received both replies.
+    let replies: Vec<_> = fx
+        .fake
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::RespondPrompt {
+                request_id, reply, ..
+            } => Some((request_id, reply)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0].0, "req-q1");
+    assert!(matches!(replies[0].1, PromptReply::Answer { .. }));
+    assert_eq!(replies[1].0, "req-p1");
+    assert!(matches!(
+        replies[1].1,
+        PromptReply::Approval { approved: true, .. }
+    ));
+
+    // Settle worker and spawn a reviewer run to verify review permission ceiling end-to-end.
+    fx.call(
+        &worker_session,
+        t::REPORT_SUBMIT,
+        json!({ "report": claudette::agent_mcp::tools::factory::definitions()
+            .into_iter()
+            .find(|d| d.name == t::REPORT_SUBMIT)
+            .unwrap()
+            .example["report"] }),
+    )
+    .await
+    .unwrap();
+    let review = fx
+        .call(lead, t::REVIEW_SPAWN, json!({ "task_id": a1.id }))
+        .await
+        .unwrap();
+    let rev_run_id = review["runs"][0]["run_id"].as_str().unwrap().to_string();
+    let rev_session = review["runs"][0]["chat_session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    fx.fake.pending_prompts.lock().unwrap().insert(
+        rev_session.clone(),
+        vec![SessionPendingPrompt {
+            request_id: "rev-cmd-1".into(),
+            tool_name: "CodexCommandApproval".into(),
+            input: json!({ "command": "rm -rf /tmp/foo" }),
+        }],
+    );
+
+    // Approving a reviewer command is refused with review_permission_ceiling.
+    let err = fx
+        .call(
+            lead,
+            t::RUN_RESPOND,
+            json!({ "run_id": rev_run_id, "request_id": "rev-cmd-1", "approved": true }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::REVIEW_PERMISSION_CEILING);
+
+    // Denying with guidance IS allowed and resolves the prompt.
+    let denied = fx
+        .call(
+            lead,
+            t::RUN_RESPOND,
+            json!({
+                "run_id": rev_run_id,
+                "request_id": "rev-cmd-1",
+                "approved": false,
+                "note": "Reviewers stay read-only; inspect files instead."
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(denied["remaining_pending"], 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_respond_on_codex_synthetic_plan_dispatches_continuation_for_approve_and_deny() {
+    use crate::commands::factory::subagent_prompts::SessionPendingPrompt;
+
+    let fx = fx();
+    let lead = fx.lead_a.as_str();
+    let a1 = fx.tasks(&fx.a)[0].clone();
+
+    let spawned = fx
+        .call(
+            lead,
+            t::RUN_SPAWN,
+            json!({ "task_id": a1.id, "role_id": "implement-routine" }),
+        )
+        .await
+        .unwrap();
+    let run_id = spawned["run_id"].as_str().unwrap().to_string();
+    let worker_session = spawned["chat_session_id"].as_str().unwrap().to_string();
+    let initial_sends = fx.fake.sends().len();
+
+    let seed_synthetic_plan = |request_id: &str| {
+        claudette::factory::orchestration::set_attention_for_prompt(
+            &fx.db(),
+            &run_id,
+            &claudette::factory::orchestration::AttentionPrompt {
+                request_id: request_id.into(),
+                kind: "plan".into(),
+                tool_name: "ExitPlanMode".into(),
+                summary: "Refactor parser".into(),
+            },
+        )
+        .unwrap();
+        fx.fake.pending_prompts.lock().unwrap().insert(
+            worker_session.clone(),
+            vec![SessionPendingPrompt {
+                request_id: request_id.into(),
+                tool_name: "ExitPlanMode".into(),
+                input: json!({
+                    "codexSyntheticPlan": true,
+                    "codexPlanContent": "Step 1: refactor parser",
+                    "allowedPrompts": [],
+                }),
+            }],
+        );
+    };
+
+    // 1. Deny with feedback: keeps plan_mode active and sends revision prompt.
+    seed_synthetic_plan("codex-plan-1");
+    let denied = fx
+        .call(
+            lead,
+            t::RUN_RESPOND,
+            json!({
+                "run_id": run_id,
+                "request_id": "codex-plan-1",
+                "approved": false,
+                "note": "Cover empty-input edge cases."
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(denied["remaining_pending"], 0);
+    assert_eq!(denied["attention_cleared"], true);
+    assert_eq!(
+        runs::get_run(&fx.db(), &run_id).unwrap().status,
+        RunStatus::Running
+    );
+    let sends = fx.fake.sends();
+    assert_eq!(sends.len(), initial_sends + 1);
+    let (session, prompt, spec) = &sends[initial_sends];
+    assert_eq!(session, &worker_session);
+    assert_eq!(
+        prompt,
+        "Cover empty-input edge cases.\n\nRevise the plan to address this feedback. Do not begin implementation."
+    );
+    assert_eq!(spec.plan_mode, Some(true));
+    assert_eq!(
+        fx.db()
+            .get_app_setting(&format!("plan_mode:{worker_session}"))
+            .unwrap()
+            .as_deref(),
+        Some("true")
+    );
+
+    // 2. Deny without a note: uses default fallback feedback and keeps plan_mode active.
+    seed_synthetic_plan("codex-plan-2");
+    fx.call(
+        lead,
+        t::RUN_RESPOND,
+        json!({
+            "run_id": run_id,
+            "request_id": "codex-plan-2",
+            "approved": false,
+        }),
+    )
+    .await
+    .unwrap();
+    let sends = fx.fake.sends();
+    assert_eq!(sends.len(), initial_sends + 2);
+    let (session, prompt, spec) = &sends[initial_sends + 1];
+    assert_eq!(session, &worker_session);
+    assert_eq!(
+        prompt,
+        "Plan denied. Please revise the approach.\n\nRevise the plan to address this feedback. Do not begin implementation."
+    );
+    assert_eq!(spec.plan_mode, Some(true));
+
+    // 3. Approve: clears plan_mode and dispatches "Implement the plan."
+    seed_synthetic_plan("codex-plan-3");
+    let approved = fx
+        .call(
+            lead,
+            t::RUN_RESPOND,
+            json!({
+                "run_id": run_id,
+                "request_id": "codex-plan-3",
+                "approved": true,
+                "note": "Ship it."
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(approved["remaining_pending"], 0);
+    assert_eq!(approved["attention_cleared"], true);
+    assert_eq!(
+        runs::get_run(&fx.db(), &run_id).unwrap().status,
+        RunStatus::Running
+    );
+    let sends = fx.fake.sends();
+    assert_eq!(sends.len(), initial_sends + 3);
+    let (session, prompt, spec) = &sends[initial_sends + 2];
+    assert_eq!(session, &worker_session);
+    assert_eq!(prompt, "Implement the plan.");
+    assert_eq!(spec.plan_mode, Some(false));
+    assert_eq!(
+        fx.db()
+            .get_app_setting(&format!("plan_mode:{worker_session}"))
+            .unwrap()
+            .as_deref(),
+        Some("false")
+    );
+}
+
+#[tokio::test]
+async fn factory_link_pr_links_pr_and_announces_factory_updated() {
+    let fx = fx();
+    let res = fx
+        .call(
+            &fx.lead_a,
+            t::FACTORY_LINK_PR,
+            json!({ "pr_url": "https://github.com/org/repo/pull/77" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res["factory_id"], fx.a.id);
+    assert_eq!(res["pr_number"], 77);
+    assert_eq!(res["pr_url"], "https://github.com/org/repo/pull/77");
+    let stored = Database::open(&fx.path)
+        .unwrap()
+        .get_factory(&fx.a.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.pr_number, Some(77));
+    assert_eq!(
+        stored.pr_url.as_deref(),
+        Some("https://github.com/org/repo/pull/77")
+    );
+    assert!(fx.manager.announced.lock().unwrap().contains(&fx.a.id));
 }

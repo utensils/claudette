@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   getFactoryStatus: vi.fn(),
   getFactoryUsage: vi.fn(),
   getFactoryOverview: vi.fn(),
+  openUrl: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -29,7 +30,7 @@ vi.mock("../../services/tauri", async (importOriginal) => {
 
 import { useAppStore } from "../../stores/useAppStore";
 import type { FactoryViewTab } from "../../stores/slices/factorySlice";
-import type { FactoryStatusSnapshot, FactoryUsage } from "../../types/factory";
+import type { Factory, FactoryStatusSnapshot, FactoryUsage } from "../../types/factory";
 import { FactoryHeader } from "./FactoryHeader";
 import { makeNext, makeOverview } from "./overview/overviewFixtures";
 import { resetOverviewCache } from "./overview/useFactoryOverview";
@@ -51,14 +52,19 @@ function usage(over: Partial<FactoryUsage>): FactoryUsage {
   };
 }
 
-async function render(snapshot?: FactoryStatusSnapshot, u?: FactoryUsage, tab: FactoryViewTab = "board") {
+async function render(
+  snapshot?: FactoryStatusSnapshot,
+  u?: FactoryUsage,
+  tab: FactoryViewTab = "board",
+  factoryOver: Partial<Factory> = {},
+) {
   useAppStore.setState({
     statusByFactory: snapshot ? { f1: snapshot } : {},
     usageByFactory: u ? { f1: u } : {},
   });
   const onTab = vi.fn();
   await act(async () => {
-    root.render(<FactoryHeader factory={makeFactory("f1")} tab={tab} onTab={onTab} />);
+    root.render(<FactoryHeader factory={makeFactory("f1", factoryOver)} tab={tab} onTab={onTab} />);
   });
   return onTab;
 }
@@ -301,5 +307,38 @@ describe("FactoryHeader", () => {
     expect(fromChat).toHaveBeenLastCalledWith("overview");
     await press(chatTabs[4], "ArrowLeft");
     expect(fromChat).toHaveBeenLastCalledWith("dashboard");
+  });
+
+  it("shows the integration branch pill and clickable PR button only in integration_branch mode", async () => {
+    mocks.openUrl.mockResolvedValue(undefined);
+    await render(makeSnapshot());
+    expect(container.querySelector('[data-testid="integration-branch-pill"]')).toBeNull();
+    expect(container.querySelector('[data-testid="integration-pr-link"]')).toBeNull();
+
+    await render(
+      makeSnapshot({}, {
+        delivery_mode: "integration_branch",
+        integration_branch: "feat/release",
+        pr_number: 42,
+        pr_url: "https://github.com/org/repo/pull/42",
+      }),
+      undefined,
+      "board",
+      {
+        delivery_mode: "integration_branch",
+        integration_branch: "feat/release",
+        pr_number: 42,
+        pr_url: "https://github.com/org/repo/pull/42",
+      },
+    );
+
+    const branchPill = container.querySelector('[data-testid="integration-branch-pill"]');
+    expect(branchPill?.textContent).toBe("feat/release");
+    const prLink = container.querySelector<HTMLButtonElement>('[data-testid="integration-pr-link"]')!;
+    expect(prLink.textContent).toBe('card.pr{"number":42}');
+    await act(async () => {
+      prLink.click();
+    });
+    expect(mocks.openUrl).toHaveBeenCalledWith("https://github.com/org/repo/pull/42");
   });
 });

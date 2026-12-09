@@ -41,12 +41,15 @@ pub const TASK_RESTART: &str = "task_restart";
 pub const RUN_SPAWN: &str = "run_spawn";
 pub const RUN_RESUME: &str = "run_resume";
 pub const RUN_STOP: &str = "run_stop";
+pub const RUN_PENDING_REQUESTS: &str = "run_pending_requests";
+pub const RUN_RESPOND: &str = "run_respond";
 pub const REVIEW_SPAWN: &str = "review_spawn";
 pub const RUN_REPORT: &str = "run_report";
 pub const ROLES: &str = "roles";
 pub const DECISION_RECORD: &str = "decision_record";
 pub const OWNER_ACTION_ADD: &str = "owner_action_add";
 pub const LESSON_RECORD: &str = "lesson_record";
+pub const FACTORY_LINK_PR: &str = "factory_link_pr";
 pub const REPORT_SUBMIT: &str = "report_submit";
 /// `report_submit` as Claude Code names it, for permission lists (D33).
 pub const REPORT_SUBMIT_CLAUDE_TOOL: &str = "mcp__claudette__report_submit";
@@ -60,12 +63,15 @@ pub const LEAD_TOOLS: &[&str] = &[
     RUN_SPAWN,
     RUN_RESUME,
     RUN_STOP,
+    RUN_PENDING_REQUESTS,
+    RUN_RESPOND,
     REVIEW_SPAWN,
     RUN_REPORT,
     ROLES,
     DECISION_RECORD,
     OWNER_ACTION_ADD,
     LESSON_RECORD,
+    FACTORY_LINK_PR,
 ];
 
 /// The tools a worker, reviewer or merge-review session may call.
@@ -87,10 +93,18 @@ pub mod codes {
     pub const NO_ACTIVE_RUN: &str = "no_active_run";
     /// The tool name is not a factory tool.
     pub const UNKNOWN_TOOL: &str = "unknown_tool";
+    /// The lead attempted to approve a file edit, command, plan, or permission
+    /// escalation for a read-only review or merge-review run.
+    pub const REVIEW_PERMISSION_CEILING: &str = "review_permission_ceiling";
     /// A move to `done` without the owner's approval (D32). Also a
     /// `FactoryError` code, so it is not in [`ALL`].
     pub const APPROVAL_REQUIRED: &str = crate::factory::approval::APPROVAL_REQUIRED;
-    pub const ALL: &[&str] = &[NOT_A_FACTORY_LEAD, NO_ACTIVE_RUN, UNKNOWN_TOOL];
+    pub const ALL: &[&str] = &[
+        NOT_A_FACTORY_LEAD,
+        NO_ACTIVE_RUN,
+        UNKNOWN_TOOL,
+        REVIEW_PERMISSION_CEILING,
+    ];
 }
 
 /// A refused tool call, returned to the agent as `{code, message}`.
@@ -300,6 +314,22 @@ struct RunStopArgs {
     reason: Option<String>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunPendingRequestsArgs {
+    run_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunRespondArgs {
+    run_id: String,
+    request_id: String,
+    answers: Option<std::collections::HashMap<String, String>>,
+    approved: Option<bool>,
+    note: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReviewSpawnArgs {
@@ -329,6 +359,13 @@ struct DecisionArgs {
 #[serde(deny_unknown_fields)]
 struct TextArgs {
     text: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FactoryLinkPrArgs {
+    pr_number: Option<i64>,
+    pr_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -412,6 +449,18 @@ pub enum FactoryCall {
         run_id: String,
         reason: Option<String>,
     },
+    RunPendingRequests {
+        factory_id: String,
+        run_id: Option<String>,
+    },
+    RunRespond {
+        factory_id: String,
+        run_id: String,
+        request_id: String,
+        answers: Option<std::collections::HashMap<String, String>>,
+        approved: Option<bool>,
+        note: Option<String>,
+    },
     ReviewSpawn {
         factory_id: String,
         task_id: String,
@@ -441,6 +490,11 @@ pub enum FactoryCall {
     LessonRecord {
         factory_id: String,
         text: String,
+    },
+    FactoryLinkPr {
+        factory_id: String,
+        pr_number: Option<i64>,
+        pr_url: Option<String>,
     },
     /// Settles the session's own run; the executor identifies the run by
     /// this session, never by an id from the agent.
@@ -582,6 +636,66 @@ pub fn authorize(
                 reason: a.reason,
             }
         }
+        RUN_PENDING_REQUESTS => {
+            let a: RunPendingRequestsArgs = parse(tool, args)?;
+            if let Some(ref run_id) = a.run_id {
+                let run = owned_run(db, &factory, run_id)?;
+                if run.role_kind == RoleKind::Lead {
+                    return Err(ToolError::invalid(
+                        "run_pending_requests: run_id must be a subagent run, not the lead's own run",
+                    ));
+                }
+            }
+            FactoryCall::RunPendingRequests {
+                factory_id,
+                run_id: a.run_id,
+            }
+        }
+        RUN_RESPOND => {
+            let a: RunRespondArgs = parse(tool, args)?;
+            if a.request_id.trim().is_empty() {
+                return Err(ToolError::invalid(
+                    "run_respond: request_id must not be empty",
+                ));
+            }
+            let run = owned_run(db, &factory, &a.run_id)?;
+            if run.role_kind == RoleKind::Lead {
+                return Err(ToolError::invalid(
+                    "run_respond: cannot respond to the lead's own run",
+                ));
+            }
+            match (&a.answers, a.approved) {
+                (Some(_), Some(_)) => {
+                    return Err(ToolError::invalid(
+                        "run_respond: pass either answers or approved, not both",
+                    ));
+                }
+                (None, None) => {
+                    return Err(ToolError::invalid(
+                        "run_respond: pass answers (for a question) or approved (for a plan or approval)",
+                    ));
+                }
+                _ => {}
+            }
+            if matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview)
+                && a.approved == Some(true)
+            {
+                return Err(ToolError::new(
+                    codes::REVIEW_PERMISSION_CEILING,
+                    "review and merge-review runs are read-only: you may answer their questions \
+                     or deny with guidance (approved: false), never approve file edits, commands, \
+                     plans, or permission escalations",
+                ));
+            }
+            FactoryCall::RunRespond {
+                factory_id,
+                run_id: a.run_id,
+                request_id: a.request_id,
+                answers: a.answers,
+                approved: a.approved,
+                note: a.note,
+            }
+        }
         REVIEW_SPAWN => {
             let a: ReviewSpawnArgs = parse(tool, args)?;
             owned_task(db, &factory, &a.task_id)?;
@@ -629,6 +743,37 @@ pub fn authorize(
             FactoryCall::LessonRecord {
                 factory_id,
                 text: a.text,
+            }
+        }
+        FACTORY_LINK_PR => {
+            let a: FactoryLinkPrArgs = parse(tool, args)?;
+            let trimmed_url = a.pr_url.as_deref().map(str::trim).filter(|u| !u.is_empty());
+            if a.pr_number.is_none() && trimmed_url.is_none() {
+                return Err(ToolError::invalid(
+                    "factory_link_pr: pass pr_url, pr_number, or both",
+                ));
+            }
+            if let Some(raw) = a.pr_url.as_deref() {
+                let trimmed = raw.trim();
+                if trimmed.is_empty()
+                    || !crate::factory::orchestration::is_acceptable_pr_url(trimmed)
+                {
+                    return Err(ToolError::invalid(
+                        "factory_link_pr: pr_url must be an https:// URL of at most 2048 characters with no whitespace",
+                    ));
+                }
+            }
+            if let Some(n) = a.pr_number
+                && n < 1
+            {
+                return Err(ToolError::invalid(format!(
+                    "factory_link_pr: pr_number must be positive, got {n}"
+                )));
+            }
+            FactoryCall::FactoryLinkPr {
+                factory_id,
+                pr_number: a.pr_number,
+                pr_url: trimmed_url.map(str::to_string),
             }
         }
         _ => unreachable!("every lead tool is matched above"),

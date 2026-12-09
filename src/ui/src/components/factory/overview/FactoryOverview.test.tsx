@@ -364,6 +364,23 @@ describe("FactoryOverview", () => {
       expect(fin.textContent).toContain("1 merged · 1 waiting");
     });
 
+    it("uses landed count in integration_branch mode for finished items", async () => {
+      await render(
+        makeOverview({
+          delivery_mode: "integration_branch",
+          integration_branch: "feat/release",
+          finished: [
+            makeFinished("w", { title: "Wait", stage: "awaiting_approval" }),
+            makeFinished("d1", { title: "Done 1" }),
+            makeFinished("d2", { title: "Done 2" }),
+          ],
+        }),
+      );
+      const fin = panel("Finished");
+      expect(fin.textContent).toContain("2 landed · 1 waiting");
+      expect(fin.textContent).not.toContain("merged");
+    });
+
     it("budget reached: says so, keeps the hold note, and does not count the budget action as waiting on you", async () => {
       const snapshot = makeSnapshot({}, { budget_wakes_held: true });
       snapshot.spend = { ...snapshot.spend, spent_usd: 61, budget_usd: 60 };
@@ -537,6 +554,21 @@ describe("FactoryOverview", () => {
     it("does not say it when approving does not merge", async () => {
       await render(makeOverview({ needs_you: [approval({ merge_after_approval: false })] }));
       expect(panel("Needs you").textContent).not.toContain("Merge runs");
+    });
+
+    it("uses Approve without merge promises on task approvals in integration_branch mode", async () => {
+      mocks.completeFactoryOwnerAction.mockResolvedValue({});
+      await render(
+        makeOverview({
+          delivery_mode: "integration_branch",
+          integration_branch: "feat/release",
+          needs_you: [approval({ merge_after_approval: true })],
+        }),
+      );
+      expect(button("Approve and merge")).toBeNull();
+      expect(panel("Needs you").textContent).not.toContain("Merge runs");
+      await click(button("Approve"));
+      expect(mocks.completeFactoryOwnerAction).toHaveBeenCalledWith("f1", 42, null);
     });
 
     it("a double click on Approve sends one command", async () => {

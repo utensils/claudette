@@ -148,6 +148,7 @@ impl FactoryHost for TestHost {
         &self,
         repository_id: &str,
         name: &str,
+        branch_name_override: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace> {
         let mut db = Database::open(&self.db_path).unwrap();
         let out = ops_workspace::create_preserving_supplied_name(
@@ -159,6 +160,8 @@ impl FactoryHost for TestHost {
                 name,
                 branch_prefix: "test/",
                 input_values: None,
+                base_branch_override: None,
+                branch_name_override,
             },
         )
         .await
@@ -171,6 +174,10 @@ impl FactoryHost for TestHost {
             branch: out.workspace.branch_name,
             setup_failed: self.setup_failed,
         })
+    }
+
+    async fn branch_prefix(&self) -> String {
+        "test/".to_string()
     }
 
     async fn discard_workspace(&self, workspace_id: &str) {
@@ -766,7 +773,10 @@ fn start_worker(db: &Database, factory: &Factory) -> String {
 
 /// A worker workspace for `task`, created and attached like a spawn would.
 async fn attach_worker(fx: &Fixture, host: &TestHost, task: &FactoryTask, name: &str) -> String {
-    let ws = host.create_lead_workspace(&fx.repo.id, name).await.unwrap();
+    let ws = host
+        .create_lead_workspace(&fx.repo.id, name, None)
+        .await
+        .unwrap();
     state::attach_workspace(&fx.db(), &task.id, &ws.workspace_id).unwrap();
     ws.workspace_id
 }
@@ -1143,7 +1153,7 @@ async fn the_ci_guard_covers_running_factories_only() {
     let task = &state::list_tasks(&db, &factory.id).unwrap()[0];
     let worker = attach_worker(&fx, &host, task, "worker-a").await;
     let plain = host
-        .create_lead_workspace(&fx.repo.id, "plain")
+        .create_lead_workspace(&fx.repo.id, "plain", None)
         .await
         .unwrap()
         .workspace_id;
@@ -1592,7 +1602,7 @@ mod start {
     /// An ordinary chat of the fixture's repository, with some history.
     async fn chat_with_history(fx: &Fixture, host: &TestHost) -> String {
         let ws = host
-            .create_lead_workspace(&fx.repo.id, "planning")
+            .create_lead_workspace(&fx.repo.id, "planning", None)
             .await
             .unwrap();
         let db = fx.db();
@@ -2092,4 +2102,69 @@ async fn ending_a_factory_closes_its_review_loop_asks() {
     assert!(open(&db));
     complete_factory_with(&host, &factory.id).await.unwrap();
     assert!(!open(&fx.db()), "closed when the factory ended");
+}
+
+#[tokio::test]
+async fn create_factory_integration_branch_supports_custom_auto_derived_and_repo_default() {
+    let fx = fixture().await;
+    let host = fx.host();
+
+    // 1. Custom integration branch name.
+    let mut input = fx.input("Release Train");
+    input.delivery_mode = Some(DeliveryMode::IntegrationBranch);
+    input.integration_branch = Some("feat/release-v2".into());
+    let f1 = create_factory_with(&host, input).await.unwrap();
+    assert_eq!(f1.delivery_mode, DeliveryMode::IntegrationBranch);
+    assert_eq!(f1.integration_branch.as_deref(), Some("feat/release-v2"));
+    let ws1 = fx
+        .db()
+        .list_workspaces()
+        .unwrap()
+        .into_iter()
+        .find(|w| w.id == f1.lead_workspace_id)
+        .unwrap();
+    assert_eq!(ws1.name, "release-train-lead");
+    assert_eq!(ws1.branch_name, "feat/release-v2");
+    assert!(fx.branches().await.iter().any(|b| b == "feat/release-v2"));
+    let sent_brief = host.sent.lock().unwrap().last().unwrap().1.clone();
+    assert!(sent_brief.contains("feat/release-v2"), "{sent_brief}");
+    assert!(sent_brief.contains("factory_link_pr"), "{sent_brief}");
+
+    // 2. Duplicate custom branch name is refused and leaves no orphan workspace/factory.
+    let mut dup = fx.input("Another");
+    dup.delivery_mode = Some(DeliveryMode::IntegrationBranch);
+    dup.integration_branch = Some("feat/release-v2".into());
+    let err = create_factory_with(&host, dup).await.unwrap_err();
+    assert_eq!(err.code, codes::WORKSPACE_CREATE_FAILED);
+    assert_eq!(fx.db().list_factories().unwrap().len(), 1);
+
+    // 3. Auto-derived integration branch (no -lead suffix, uses prefix + slug).
+    let mut auto = fx.input("Release Train");
+    auto.delivery_mode = Some(DeliveryMode::IntegrationBranch);
+    let f2 = create_factory_with(&host, auto).await.unwrap();
+    assert_eq!(f2.delivery_mode, DeliveryMode::IntegrationBranch);
+    assert_eq!(f2.integration_branch.as_deref(), Some("test/release-train"));
+
+    // 4. Repo `.claudette.json` default `factory.delivery_mode: "integration_branch"`
+    //    is surfaced by `recipe_for_new_factory_in` and inherited when input omits it.
+    std::fs::write(
+        Path::new(&fx.repo.path).join(".claudette.json"),
+        r#"{"factory": {"delivery_mode": "integration_branch"}}"#,
+    )
+    .unwrap();
+    let defaults = recipe_for_new_factory_in(&fx.db(), &fx.repo.id).unwrap();
+    assert_eq!(
+        defaults.delivery_mode,
+        Some(DeliveryMode::IntegrationBranch)
+    );
+
+    let f3 = create_factory_with(&host, fx.input("Release Train"))
+        .await
+        .unwrap();
+    assert_eq!(f3.delivery_mode, DeliveryMode::IntegrationBranch);
+    // Auto-derived name avoids colliding with `test/release-train`.
+    assert_eq!(
+        f3.integration_branch.as_deref(),
+        Some("test/release-train-2")
+    );
 }

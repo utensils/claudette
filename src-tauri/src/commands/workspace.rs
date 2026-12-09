@@ -102,6 +102,9 @@ pub async fn create_workspace(
         skip_setup.unwrap_or(false),
         false,
         input_values,
+        None,
+        None,
+        false,
         &app,
         &state,
     )
@@ -116,12 +119,16 @@ pub async fn create_workspace(
 /// this, `claudette workspace create` (and `claudette batch run`)
 /// would dispatch agent prompts into worktrees that haven't had their
 /// `.claudette.json` setup script run.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn create_workspace_inner(
     repo_id: &str,
     name: &str,
     skip_setup: bool,
     preserve_supplied_name: bool,
     input_values: Option<std::collections::HashMap<String, String>>,
+    base_branch_override: Option<&str>,
+    branch_name_override: Option<&str>,
+    suppress_session_start_sound: bool,
     app: &AppHandle,
     state: &AppState,
 ) -> Result<CreateWorkspaceResult, String> {
@@ -142,6 +149,8 @@ pub(crate) async fn create_workspace_inner(
         // server — share the same enforcement that way; we no longer have
         // to repeat the validate-then-persist dance per caller.
         input_values: input_values.as_ref(),
+        base_branch_override,
+        branch_name_override,
     };
     let out = if preserve_supplied_name {
         ops_workspace::create_preserving_supplied_name(
@@ -252,7 +261,7 @@ pub(crate) async fn create_workspace_inner(
             Path::new(&repo.path),
             Path::new(&out.worktree_path),
             repo.setup_script.as_deref(),
-            repo.base_branch.as_deref(),
+            base_branch_override.or(repo.base_branch.as_deref()),
             repo.default_remote.as_deref(),
             inputs_only_env.as_ref(),
             sink,
@@ -276,7 +285,9 @@ pub(crate) async fn create_workspace_inner(
     // TauriHooks inside the op.
     let hooks = TauriHooks::new(app.clone());
     hooks.workspace_changed(&out.workspace.id, WorkspaceChangeKind::Created);
-    hooks.notification(NotificationEvent::SessionStart);
+    if !suppress_session_start_sound {
+        hooks.notification(NotificationEvent::SessionStart);
+    }
 
     Ok(CreateWorkspaceResult {
         workspace: out.workspace,

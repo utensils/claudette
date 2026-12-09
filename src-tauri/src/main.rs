@@ -1313,6 +1313,7 @@ fn main() {
             commands::factory::manage::complete_factory_owner_action,
             commands::factory::manage::list_factory_events_page,
             commands::factory::manage::get_factory_usage,
+            commands::factory::manage::link_factory_pr,
             commands::factory::insights::get_factory_insights,
             commands::factory::insights::get_factories_overview,
             commands::factory::insights::get_factory_overview,

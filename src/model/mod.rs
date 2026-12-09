@@ -37,10 +37,11 @@ pub use chat_session::{AttentionKind, ChatSession, SessionStatus, validate_sessi
 pub use checkpoint::{CheckpointFile, CompletedTurnData, ConversationCheckpoint, TurnToolActivity};
 pub use end_reason::EndReason;
 pub use factory::{
-    BlockingFinding, Factory, FactoryEvent, FactoryEventKind, FactoryLease, FactoryPermissions,
-    FactoryRun, FactoryStatus, FactoryTask, LeaseKind, ParseFactoryEnumError, PromptSource, Recipe,
-    RecipeAgent, RecipeMerge, RecipeRole, ReportCheck, ReviewVerdict, ReviewerReport, RiskChecked,
-    RoleKind, RunStatus, TaskRisk, TaskStage, WorkerReport, WorkerReportStatus,
+    BlockingFinding, DeliveryMode, Factory, FactoryEvent, FactoryEventKind, FactoryLease,
+    FactoryPermissions, FactoryRun, FactoryStatus, FactoryTask, LeaseKind, ParseFactoryEnumError,
+    PromptSource, Recipe, RecipeAgent, RecipeMerge, RecipeRole, ReportCheck, ReviewVerdict,
+    ReviewerReport, RiskChecked, RoleKind, RunStatus, TaskRisk, TaskStage, WorkerReport,
+    WorkerReportStatus,
 };
 pub use factory_status::ReviewLoopState;
 pub use factory_status::{
@@ -49,8 +50,8 @@ pub use factory_status::{
 };
 pub use factory_status::{
     DONE_COLUMN_LIMIT, EventLine, FactoryMembership, FactoryStatusSnapshot, LeaseConflict,
-    MembershipRole, OWNER_ACTION_LIMIT, RunSummary, SpawnBlock, SpawnDecision, StageColumn,
-    TaskSummary,
+    MembershipRole, OWNER_ACTION_LIMIT, PendingRequestKind, PendingRequestSummary,
+    PendingSubagentRequest, RunSummary, SpawnBlock, SpawnDecision, StageColumn, TaskSummary,
 };
 pub use metric_detail::{
     ChurnCounts, ChurnDetail, CommitRow, CommitsDetail, CostDetail, CostSource as MetricCostSource,

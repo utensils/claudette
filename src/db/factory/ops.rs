@@ -733,6 +733,53 @@ impl Database {
         })
     }
 
+    /// Link (or with both `None`, unlink) the factory's pull request, writing a
+    /// `note` event (`data.event = "factory_pr_linked"`) in the same transaction.
+    pub(crate) fn update_factory_pr(
+        &self,
+        factory_id: &str,
+        pr_number: Option<i64>,
+        pr_url: Option<&str>,
+    ) -> rusqlite::Result<Option<Factory>> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let Some(updated) = tx
+                .query_row(
+                    &format!(
+                        "UPDATE factories SET pr_number = ?2, pr_url = ?3, updated_at = ?4
+                         WHERE id = ?1 RETURNING {FACTORY_COLUMNS}"
+                    ),
+                    params![factory_id, pr_number, pr_url, now()],
+                    read_factory,
+                )
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            let body = match (pr_number, pr_url) {
+                (Some(n), Some(u)) => format!("Factory PR linked: #{n} ({u})"),
+                (Some(n), None) => format!("Factory PR linked: #{n}"),
+                (None, Some(u)) => format!("Factory PR linked: {u}"),
+                (None, None) => "Factory PR unlinked".to_string(),
+            };
+            insert_event_in(
+                &tx,
+                factory_id,
+                None,
+                None,
+                FactoryEventKind::Note,
+                &body,
+                Some(&serde_json::json!({
+                    "event": "factory_pr_linked",
+                    "pr_number": pr_number,
+                    "pr_url": pr_url,
+                })),
+            )?;
+            tx.commit()?;
+            Ok(Some(updated))
+        })
+    }
+
     // ----- tasks -----
 
     /// Move a task from `from` to `to` and write its `stage_changed` event

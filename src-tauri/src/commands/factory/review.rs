@@ -31,7 +31,9 @@ use serde::Deserialize;
 use tauri::AppHandle;
 
 use claudette::factory::command_prompts;
-use claudette::factory::recipe::{self, PromptVars, ResolvedRole};
+use claudette::factory::recipe::{
+    self, PromptVars, ResolvedRole, describe_standing_permissions_for,
+};
 use claudette::factory::review_merge::{
     self as groups, GroupOutcome, GroupState, MergeStart, ReviewGroup,
 };
@@ -44,9 +46,9 @@ use super::host::BackendCheck;
 use super::host::{Host, TauriHost};
 use super::orchestrator::{
     OrchResult, OrchestratorError, SpawnedRun, SpawningGuard, WorkWorkspace, after_restore,
-    base_branch, case_insensitive_paths, codes, db_ok, deadline, fail_spawn, open, permission_for,
-    plan_spawning_by, repository_not_found, resolve, restored, send_checked, send_spec,
-    start_and_send, task_of, work_workspace,
+    base_branch, case_insensitive_paths, codes, db_ok, deadline, effective_task_base_branch,
+    fail_spawn, open, permission_for, plan_spawning_by, repository_not_found, resolve, restored,
+    send_checked, send_spec, start_and_send, task_of, work_workspace,
 };
 use super::wake;
 
@@ -240,7 +242,16 @@ pub(crate) async fn spawn_review_with(
     vars.decided = input.decided.clone();
     vars.worktree_path = found.row().worktree_path.clone().unwrap_or_default();
     vars.branch = found.row().branch_name.clone();
-    vars.base_branch = base_branch(&repo).await;
+    let repo_base = base_branch(&repo).await;
+    vars.base_branch = effective_task_base_branch(&factory, &repo).await;
+    vars.target_branch = Some(repo_base.clone());
+    vars.standing_permissions = describe_standing_permissions_for(
+        &factory.permissions,
+        factory.delivery_mode,
+        RoleKind::Review,
+        factory.integration_branch.as_deref(),
+        Some(&repo_base),
+    );
     let skills = host.skills(Path::new(&repo.path));
     // Rendered now to refuse a bad prompt before anything is restored.
     let command_text = |name: &str| host.command_text(Path::new(&repo.path), name);
@@ -793,6 +804,14 @@ pub(crate) async fn resolve_rounds(host: &Host, factory_id: &str) {
     match rounds::resolve::sweep(host.db_path(), factory_id, chrono::Utc::now()).await {
         Ok(resolved) if !resolved.is_empty() => {
             host.emit_factory_updated(factory_id);
+            for r in resolved.iter().filter(|r| r.asked) {
+                let title = open(host)
+                    .ok()
+                    .and_then(|db| db.get_factory_task(&r.task_id).ok().flatten())
+                    .map(|t| format!("Review loop needs your call: {}", t.title))
+                    .unwrap_or_else(|| "Review loop needs your call".to_string());
+                host.notify_owner_action(factory_id, &title, false);
+            }
             if resolved.iter().any(|r| r.loop_on) {
                 wake::enqueue_with(host, factory_id);
             }
@@ -922,7 +941,16 @@ async fn merge_prompt(
     let mut vars = PromptVars::for_task(&factory, &task);
     vars.worktree_path = workspace.worktree_path.clone().unwrap_or_default();
     vars.branch = workspace.branch_name.clone();
-    vars.base_branch = base_branch(&repo).await;
+    let repo_base = base_branch(&repo).await;
+    vars.base_branch = effective_task_base_branch(&factory, &repo).await;
+    vars.target_branch = Some(repo_base.clone());
+    vars.standing_permissions = describe_standing_permissions_for(
+        &factory.permissions,
+        factory.delivery_mode,
+        RoleKind::MergeReview,
+        factory.integration_branch.as_deref(),
+        Some(&repo_base),
+    );
     let skills = host.skills(Path::new(&repo.path));
     // From round 2, the merger sees the ledger too.
     vars.prior_rounds = {

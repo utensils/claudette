@@ -3,7 +3,7 @@ import { AgentStatus, Button } from "../../ui";
 import { completeFactoryOwnerAction, openUrl, requestFactoryTaskChanges } from "../../../services/tauri";
 import { useAppStore } from "../../../stores/useAppStore";
 import { factoryErrorMessage } from "../../../utils/factoryError";
-import type { FactoryOverview, FactoryTask, NeedItem } from "../../../types/factory";
+import type { DeliveryMode, FactoryOverview, FactoryTask, NeedItem } from "../../../types/factory";
 import { BudgetHeldNote } from "../BudgetHeldNote";
 import { CHANGE_NOTE_MAX_CHARS } from "../ApprovalControls";
 import { Panel } from "../shared/Panel";
@@ -56,6 +56,7 @@ export function NeedsYouPanel({ factoryId, overview, fetchedAt, now, onChanged, 
               <NeedRow
                 key={item.event_id ?? `${item.run_id ?? item.task_id ?? "need"}-${index}`}
                 factoryId={factoryId}
+                deliveryMode={overview.delivery_mode ?? "per_task_pr"}
                 item={item}
                 primary={primary}
                 waited={dur(tick(item.waiting_seconds, fetchedAt, now))}
@@ -77,6 +78,7 @@ export function NeedsYouPanel({ factoryId, overview, fetchedAt, now, onChanged, 
 
 interface NeedRowProps {
   factoryId: string;
+  deliveryMode: DeliveryMode;
   item: NeedItem;
   primary: boolean;
   waited: string;
@@ -84,7 +86,7 @@ interface NeedRowProps {
   onOpenTask: (taskId: string | null) => void;
 }
 
-function NeedRow({ factoryId, item, primary, waited, onChanged, onOpenTask }: NeedRowProps) {
+function NeedRow({ factoryId, deliveryMode, item, primary, waited, onChanged, onOpenTask }: NeedRowProps) {
   const { t, td } = useOverviewFormat();
   const tasks = useAppStore((s) => s.tasksByFactory[factoryId]) ?? NO_TASKS;
   const snapshot = useAppStore((s) => s.statusByFactory[factoryId]);
@@ -153,7 +155,9 @@ function NeedRow({ factoryId, item, primary, waited, onChanged, onOpenTask }: Ne
         blocking,
       });
     }
-    if (item.merge_after_approval) detail = detail ? `${detail} ${t("needs.merge_note")}` : t("needs.merge_note");
+    if (item.merge_after_approval && deliveryMode !== "integration_branch") {
+      detail = detail ? `${detail} ${t("needs.merge_note")}` : t("needs.merge_note");
+    }
   } else if (view === "question") {
     heading = t("needs.question_title", { title: title ?? t("needs.untitled") });
     detail = item.summary || null;
@@ -185,9 +189,9 @@ function NeedRow({ factoryId, item, primary, waited, onChanged, onOpenTask }: Ne
                     variant={primary ? "primary" : "secondary"}
                     disabled={busy}
                     onClick={() => void complete(null)}
-                    aria-label={td(`${approveKey(item)}_aria`, { title: title ?? "" })}
+                    aria-label={td(`${approveKey(item, deliveryMode)}_aria`, { title: title ?? "" })}
                   >
-                    {td(approveKey(item))}
+                    {td(approveKey(item, deliveryMode))}
                   </Button>
                 )}
                 {item.task_id && (

@@ -194,6 +194,8 @@
     "fixes_one": "{{count}} 次修复",
     "fixes_other": "{{count}} 次修复",
     "count": "已合并 {{merged}}",
-    "count_waiting": "已合并 {{merged}} · {{waiting}} 在等待"
+    "count_waiting": "已合并 {{merged}} · {{waiting}} 在等待",
+    "count_landed": "已合入 {{count}}",
+    "count_landed_waiting": "已合入 {{count}} · {{waiting}} 在等待"
   }
 }

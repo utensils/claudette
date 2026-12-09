@@ -6,15 +6,15 @@ use claudette::agent::{self, AgentSession};
 use claudette::db::Database;
 use claudette::model::{ChatMessage, ChatRole, EndReason};
 
-use crate::state::{AgentSessionState, AppState, PendingPermission};
+use crate::state::{AgentSessionState, AppState};
 
-use super::interaction::{deny_drained_permissions, drain_pending_permissions};
+use super::interaction::{DrainedPermissions, deny_drained_permissions, drain_pending_permissions};
 use super::now_iso;
 
 /// What `take_stop_snapshot` hands back: permissions to deny, optional harness
 /// interrupt handle, pid fallback, and the session id to mark ended in the DB.
 pub(super) type StopSnapshot = (
-    Option<(Arc<AgentSession>, Vec<PendingPermission>)>,
+    Option<DrainedPermissions>,
     Option<Arc<AgentSession>>,
     Option<u32>,
     Option<String>,
@@ -121,12 +121,10 @@ pub async fn stop_agent(
 
     // Settle a factory run `stopped` before the interrupt ends its turn.
     crate::commands::factory::orchestrator::on_user_stop(&app, &chat_session_id).await;
-    if let Some((ref ps, drained)) = to_deny_stop {
-        deny_drained_permissions(drained, ps, "Session stopped by user.").await;
+    if let Some(drained) = to_deny_stop {
+        deny_drained_permissions(state.inner(), drained, "Session stopped by user.").await;
     }
-    // MCP-origin interactive prompts (ask_user / request_review) reply via a
-    // oneshot, not the CLI — drop their channels so a suspended tool call gets a
-    // cancelled result instead of hanging after the user stops the session.
+    // Belt-and-suspenders sweep for any orphaned MCP reply channels for this session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
     let killed = halt_turn_then_end(
         interrupt_session.as_ref().map(|ps| ps.interrupt_turn()),
@@ -210,10 +208,10 @@ pub async fn reset_agent_session(
         (drained, ended_sid, pid_to_kill)
     };
 
-    if let Some((ref ps, drained)) = to_deny_reset {
-        deny_drained_permissions(drained, ps, "Session reset.").await;
+    if let Some(drained) = to_deny_reset {
+        deny_drained_permissions(state.inner(), drained, "Session reset.").await;
     }
-    // Cancel any in-flight MCP-origin prompts for this session (see stop_agent).
+    // Belt-and-suspenders sweep for any orphaned MCP reply channels for this session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
     if let Some(pid) = pid_to_kill {
         let _ = agent::stop_agent(pid).await;
@@ -252,9 +250,9 @@ pub(super) struct MigrationSnapshot {
     /// Caller terminates it after releasing the lock.
     pub pid_to_kill: Option<u32>,
     /// Pending permission requests draining the prior harness, paired
-    /// with the harness handle they belong to. Caller denies them
+    /// with the optional harness handle they belong to. Caller denies them
     /// with a "session migrated" reason.
-    pub drained_permissions: Option<(Arc<AgentSession>, Vec<PendingPermission>)>,
+    pub drained_permissions: Option<DrainedPermissions>,
 }
 
 /// Mutate `session` so the next turn flows through a new harness
@@ -268,7 +266,6 @@ pub(super) fn apply_migration_to_session(
     prelude: Option<String>,
 ) -> MigrationSnapshot {
     let drained_permissions = drain_pending_permissions(session);
-    let prior_persistent = session.persistent_session.clone();
     let pid_to_kill = session.active_pid.take();
     let prior_session_id = std::mem::take(&mut session.session_id);
 
@@ -294,16 +291,6 @@ pub(super) fn apply_migration_to_session(
     session.claude_remote_control = crate::state::ClaudeRemoteControlStatus::disabled();
     // The old process is killed, so its background tasks never report back.
     session.forget_background_tasks();
-
-    // `prior_persistent` is needed both for `agent::stop_agent`
-    // (handled via `pid_to_kill`) and for `deny_drained_permissions`
-    // (handled via `drained_permissions` below). We surface the
-    // `Arc<AgentSession>` only for the permission-deny path; the
-    // process kill path uses pid alone.
-    let drained_permissions = match (drained_permissions, prior_persistent) {
-        (Some((_, drained)), Some(ps)) => Some((ps, drained)),
-        _ => None,
-    };
 
     MigrationSnapshot {
         prior_session_id,
@@ -430,10 +417,15 @@ pub async fn prepare_cross_harness_migration(
         apply_migration_to_session(session, prelude)
     };
 
-    if let Some((ps, drained)) = snapshot.drained_permissions {
-        deny_drained_permissions(drained, &ps, "Session migrated to a different runtime.").await;
+    if let Some(drained) = snapshot.drained_permissions {
+        deny_drained_permissions(
+            state.inner(),
+            drained,
+            "Session migrated to a different runtime.",
+        )
+        .await;
     }
-    // Cancel any in-flight MCP-origin prompts for this session (see stop_agent).
+    // Belt-and-suspenders sweep for any orphaned MCP reply channels for this session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
     if let Some(pid) = snapshot.pid_to_kill {
         let _ = agent::stop_agent(pid).await;

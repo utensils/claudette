@@ -68,5 +68,6 @@
   "inbox_oldest": "Der älteste wartet seit {{duration}}.",
   "review_them": "Ansehen",
   "today": "{{amount}} heute",
-  "spend_today": "{{amount}} heute"
+  "spend_today": "{{amount}} heute",
+  "pr": "PR #{{number}}"
 }

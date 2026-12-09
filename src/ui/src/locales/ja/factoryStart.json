@@ -38,7 +38,9 @@
     "estimate_loading": "見積もり中…",
     "ask_before": "次の前に確認します",
     "ask_merging": "マージ",
+    "ask_merging_integration": "統合プルリクエストのマージ",
     "ask_mark_ready": "プルリクエストをレディにする",
+    "ask_mark_ready_integration": "統合プルリクエストをレディにする",
     "ask_risky": "リスクありとマークされたものすべて",
     "change_in_guardrails": "ガードレールで変更"
   },

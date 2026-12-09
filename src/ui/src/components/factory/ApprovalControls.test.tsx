@@ -209,4 +209,19 @@ describe("Approve and Request changes", () => {
     await flush();
     expect(mocks.completeFactoryOwnerAction).toHaveBeenCalledWith("f1", 42, null);
   });
+
+  it("uses Approve instead of Approve and merge on a card when in integration_branch mode", async () => {
+    mocks.getFactory.mockResolvedValue(makeFactory("f1", { delivery_mode: "integration_branch" }));
+    mocks.getFactoryStatus.mockResolvedValue(
+      makeSnapshot(
+        { awaiting_approval: [makeSummary("a", { title: "Ship it", pending_approval_action_id: 42 })] },
+        { delivery_mode: "integration_branch" },
+      ),
+    );
+    useAppStore.setState({
+      factories: [makeFactory("f1", { delivery_mode: "integration_branch" })],
+    });
+    await render();
+    expect(byLabel(card("a"), "approval.approve_aria:Ship it").textContent).toBe("approval.approve");
+  });
 });

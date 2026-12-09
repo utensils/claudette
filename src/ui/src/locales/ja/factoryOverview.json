@@ -194,6 +194,8 @@
     "fixes_one": "修正 {{count}} 回",
     "fixes_other": "修正 {{count}} 回",
     "count": "{{merged}} 件マージ済み",
-    "count_waiting": "{{merged}} 件マージ済み · {{waiting}} 件待機中"
+    "count_waiting": "{{merged}} 件マージ済み · {{waiting}} 件待機中",
+    "count_landed": "{{count}} 件統合済み",
+    "count_landed_waiting": "{{count}} 件統合済み · {{waiting}} 件待機中"
   }
 }

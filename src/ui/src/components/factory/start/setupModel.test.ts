@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { Recipe, SetupIssue } from "../../../types/factory";
+import type { DeliveryMode, Recipe, SetupIssue } from "../../../types/factory";
 import {
   NO_PERMISSIONS,
   type DraftTask,
   askBefore,
+  askBeforeKey,
   blankTask,
   buildSetupInput,
   draftFromProposed,
@@ -23,6 +24,8 @@ const form = (over: Partial<Parameters<typeof buildSetupInput>[0]> = {}) => ({
   workers: null,
   defaultWorkers: 3,
   budget: "",
+  deliveryMode: "per_task_pr" as DeliveryMode,
+  integrationBranch: "",
   permissions: NO_PERMISSIONS,
   recipe: RECIPE,
   ...over,
@@ -42,8 +45,36 @@ describe("buildSetupInput", () => {
         budget_usd: null,
         permissions: NO_PERMISSIONS,
         tasks: [],
+        delivery_mode: "per_task_pr",
       },
     });
+  });
+
+  it("sends integration_branch delivery options, trimming blank names to null and omitting branch in per_task_pr", () => {
+    const custom = buildSetupInput(
+      form({ deliveryMode: "integration_branch", integrationBranch: "  feat/release  " }),
+      true,
+    );
+    expect(custom.ok && custom.input).toMatchObject({
+      delivery_mode: "integration_branch",
+      integration_branch: "feat/release",
+    });
+
+    const autoNamed = buildSetupInput(
+      form({ deliveryMode: "integration_branch", integrationBranch: "   " }),
+      true,
+    );
+    expect(autoNamed.ok && autoNamed.input).toMatchObject({
+      delivery_mode: "integration_branch",
+      integration_branch: null,
+    });
+
+    const perTask = buildSetupInput(
+      form({ deliveryMode: "per_task_pr", integrationBranch: "feat/stale" }),
+      true,
+    );
+    expect(perTask.ok && perTask.input.delivery_mode).toBe("per_task_pr");
+    expect(perTask.ok && perTask.input).not.toHaveProperty("integration_branch");
   });
 
   it("a draft is start:false; ids ride along when set", () => {
@@ -102,6 +133,8 @@ describe("steps and issues", () => {
     expect(stepOfField("tasks")).toBe("plan");
     expect(stepOfField("max_workers")).toBe("guardrails");
     expect(stepOfField("budget_usd")).toBe("guardrails");
+    expect(stepOfField("integration_branch")).toBe("guardrails");
+    expect(stepOfField("delivery_mode")).toBe("guardrails");
   });
 
   it("holds at the first step up to the current one that has an issue", () => {
@@ -117,5 +150,10 @@ describe("steps and issues", () => {
   it("lists what the lead will ask before from the permissions; risky always", () => {
     expect(askBefore(NO_PERMISSIONS)).toEqual(["merging", "mark_ready", "risky"]);
     expect(askBefore({ ...NO_PERMISSIONS, merge_after_approval: true, mark_ready: true })).toEqual(["risky"]);
+    expect(askBeforeKey("merging", "per_task_pr")).toBe("plan.ask_merging");
+    expect(askBeforeKey("mark_ready", "per_task_pr")).toBe("plan.ask_mark_ready");
+    expect(askBeforeKey("merging", "integration_branch")).toBe("plan.ask_merging_integration");
+    expect(askBeforeKey("mark_ready", "integration_branch")).toBe("plan.ask_mark_ready_integration");
+    expect(askBeforeKey("risky", "integration_branch")).toBe("plan.ask_risky");
   });
 });

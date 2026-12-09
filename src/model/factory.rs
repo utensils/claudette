@@ -24,13 +24,13 @@ impl std::error::Error for ParseFactoryEnumError {}
 macro_rules! string_enum {
     (
         $(#[$meta:meta])*
-        $name:ident { $($variant:ident => $text:literal),+ $(,)? }
+        $name:ident { $($(#[$vmeta:meta])* $variant:ident => $text:literal),+ $(,)? }
     ) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
         pub enum $name {
-            $($variant),+
+            $($(#[$vmeta])* $variant),+
         }
 
         impl $name {
@@ -73,6 +73,17 @@ string_enum! {
         Paused => "paused",
         Completed => "completed",
         Archived => "archived",
+    }
+}
+
+string_enum! {
+    /// `factories.delivery_mode`: whether each task opens its own PR or all
+    /// verified tasks land onto one shared integration branch for a single PR.
+    #[derive(Default)]
+    DeliveryMode {
+        #[default]
+        PerTaskPr => "per_task_pr",
+        IntegrationBranch => "integration_branch",
     }
 }
 
@@ -281,6 +292,14 @@ pub struct Factory {
     pub next_decision_seq: i64,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(default)]
+    pub delivery_mode: DeliveryMode,
+    #[serde(default)]
+    pub integration_branch: Option<String>,
+    #[serde(default)]
+    pub pr_number: Option<i64>,
+    #[serde(default)]
+    pub pr_url: Option<String>,
 }
 
 /// A row of `factory_tasks`: one card on the board.
@@ -579,6 +598,7 @@ mod tests {
     }
     as_str_impl!(
         FactoryStatus,
+        DeliveryMode,
         TaskStage,
         TaskRisk,
         RoleKind,
@@ -592,6 +612,7 @@ mod tests {
     #[test]
     fn every_enum_round_trips_string_and_variant() {
         round_trips(FactoryStatus::ALL);
+        round_trips(DeliveryMode::ALL);
         round_trips(TaskStage::ALL);
         round_trips(TaskRisk::ALL);
         round_trips(RoleKind::ALL);
@@ -600,6 +621,7 @@ mod tests {
         round_trips(FactoryEventKind::ALL);
         round_trips(WorkerReportStatus::ALL);
         round_trips(ReviewVerdict::ALL);
+        assert_eq!(DeliveryMode::default(), DeliveryMode::PerTaskPr);
     }
 
     #[test]
@@ -611,6 +633,7 @@ mod tests {
             names(FactoryStatus::ALL),
             "active|paused|completed|archived"
         );
+        assert_eq!(names(DeliveryMode::ALL), "per_task_pr|integration_branch");
         assert_eq!(
             names(TaskStage::ALL),
             "backlog|in_flight|in_review|awaiting_approval|done"

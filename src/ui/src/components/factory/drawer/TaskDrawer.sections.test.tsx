@@ -25,7 +25,16 @@ vi.mock("../../../services/tauri", async (importOriginal) => {
 // The real English strings: the tests assert what the owner reads.
 import "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
-import type { FactoryTask, ReviewLoop, RunSummary, StallCause, StoryEntry, TaskStory, TaskSummary } from "../../../types/factory";
+import type {
+  DeliveryMode,
+  FactoryTask,
+  ReviewLoop,
+  RunSummary,
+  StallCause,
+  StoryEntry,
+  TaskStory,
+  TaskSummary,
+} from "../../../types/factory";
 import { NeedItemExtra } from "../overview/NeedItemExtra";
 import { makeNeed } from "../overview/overviewFixtures";
 import { TaskDrawer } from "../TaskDrawer";
@@ -60,18 +69,23 @@ interface Setup {
   rounds?: ReturnType<typeof makeRound>[] | Error;
   summary?: Partial<TaskSummary>;
   active?: RunSummary[];
+  deliveryMode?: DeliveryMode;
 }
 
 async function open(setup: Setup = {}) {
   const task = makeTask("t", "f1", { stage: "in_review", title: "Webhook signature check", ...setup.task });
   const summary = makeSummary("t", { review_round: 2, ...setup.summary });
-  const snapshot = makeSnapshot({ [task.stage]: [summary] }, { active_runs: setup.active ?? [] });
+  const deliveryMode = setup.deliveryMode ?? "per_task_pr";
+  const snapshot = makeSnapshot(
+    { [task.stage]: [summary] },
+    { active_runs: setup.active ?? [], delivery_mode: deliveryMode },
+  );
   useAppStore.setState({
     runsByFactory: { f1: [] },
     tasksByFactory: { f1: [task] },
     statusByFactory: { f1: snapshot },
     agentBackends: [],
-    factories: [makeFactory("f1")],
+    factories: [makeFactory("f1", { delivery_mode: deliveryMode })],
     toolActivities: {},
     handleFactoryUpdated: vi.fn().mockResolvedValue(undefined),
   });
@@ -313,6 +327,15 @@ describe("TaskDrawer sections", () => {
     it("an approval that merges says so", async () => {
       await open({ story: makeStory({ next: { kind: "approve", owner_asked: true, merge_after_approval: true, risky: false } }) });
       expect(text(section("story"))).toContain("the pull request is merged after");
+    });
+
+    it("an approval in integration_branch mode says it lands on the integration branch instead of merging a PR", async () => {
+      await open({
+        deliveryMode: "integration_branch",
+        story: makeStory({ next: { kind: "approve", owner_asked: true, merge_after_approval: true, risky: false } }),
+      });
+      expect(text(section("story"))).toContain("lands on the integration branch");
+      expect(text(section("story"))).not.toContain("the pull request is merged after");
     });
 
     it("says so when the story could not be read", async () => {

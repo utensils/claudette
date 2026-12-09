@@ -2531,3 +2531,103 @@ fn a_round_granted_by_a_change_request_is_reported_within_the_allowance() {
         Err(FactoryError::ReviewRoundCap { .. })
     ));
 }
+
+#[tokio::test]
+async fn measure_excludes_lines_merged_in_from_integration_branch_from_fix_ranges() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let run = |args: &[&str]| {
+        let out = crate::process::std_command("git")
+            .args(args)
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.email", "t@t"]);
+    run(&["config", "user.name", "T"]);
+    std::fs::write(repo.join("shared.rs"), "fn base() {}\n").unwrap();
+    run(&["add", "-A"]);
+    run(&["commit", "-m", "initial"]);
+
+    // Integration branch starts here.
+    run(&["checkout", "-b", "feat/integration"]);
+    let round1_base = run(&["rev-parse", "HEAD"]);
+
+    // Worker cuts branch from feat/integration and implements round 1.
+    run(&["checkout", "-b", "worker/task-a"]);
+    std::fs::write(repo.join("worker.rs"), "fn w1_a() {}\nfn w1_b() {}\n").unwrap();
+    run(&["add", "-A"]);
+    run(&["commit", "-m", "task a round 1"]);
+    let round1_head = run(&["rev-parse", "HEAD"]);
+
+    // Meanwhile another task lands on feat/integration, adding other.rs and lines in shared.rs.
+    run(&["checkout", "feat/integration"]);
+    std::fs::write(
+        repo.join("other.rs"),
+        "fn other_1() {}\nfn other_2() {}\nfn other_3() {}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("shared.rs"),
+        "fn base() {}\nfn integrated_helper() {}\n",
+    )
+    .unwrap();
+    run(&["add", "-A"]);
+    run(&["commit", "-m", "other task landed on integration"]);
+    let round2_base = run(&["rev-parse", "HEAD"]);
+
+    // During fix round, worker merges feat/integration and adds one fix line in worker.rs.
+    run(&["checkout", "worker/task-a"]);
+    run(&["merge", "--no-edit", "feat/integration"]);
+    std::fs::write(
+        repo.join("worker.rs"),
+        "fn w1_a() {}\nfn w1_b() {}\nfn w2_fix() {}\n",
+    )
+    .unwrap();
+    run(&["add", "-A"]);
+    run(&["commit", "-m", "task a fix round"]);
+    let round2_head = run(&["rev-parse", "HEAD"]);
+
+    let measured = resolve::measure(
+        repo.to_str().unwrap(),
+        Some(&round1_base),
+        Some(&round2_base),
+        Some(&round1_head),
+        Some(&round2_head),
+    )
+    .await
+    .expect("measured");
+
+    // Only the worker's own fix line counts as fix_lines (not the 4 lines merged from integration).
+    assert_eq!(measured.original_lines, 2);
+    assert_eq!(measured.fix_lines, 1);
+
+    // Findings on lines merged in from feat/integration must NOT count as blocking_on_fix_code,
+    // while a finding on the worker's own fix line (worker.rs:3) MUST count.
+    let loop_cfg = ReviewLoop::default();
+    let findings_merged_only = vec![
+        finding("other.rs", 2, FindingPriority::P1),
+        finding("shared.rs", 2, FindingPriority::P1),
+    ];
+    let g_merged = resolve::growth_numbers(&loop_cfg, &measured, &findings_merged_only);
+    assert_eq!(
+        g_merged.blocking_on_fix_code, 0,
+        "merged-in integration lines must not be flagged as fix-round code: {:?}",
+        measured.fix_ranges
+    );
+
+    let findings_with_fix = vec![
+        finding("other.rs", 2, FindingPriority::P1),
+        finding("worker.rs", 1, FindingPriority::P1), // original round-1 line
+        finding("worker.rs", 3, FindingPriority::P1), // actual round-2 fix line
+    ];
+    let g_fix = resolve::growth_numbers(&loop_cfg, &measured, &findings_with_fix);
+    assert_eq!(g_fix.blocking_on_fix_code, 1);
+}

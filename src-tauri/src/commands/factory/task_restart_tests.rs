@@ -45,7 +45,12 @@ impl ManageHost for Owner {
         }
         &self.db_path
     }
-    async fn create_lead_workspace(&self, _: &str, _: &str) -> CmdResult<CreatedLeadWorkspace> {
+    async fn create_lead_workspace(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+    ) -> CmdResult<CreatedLeadWorkspace> {
         unreachable!()
     }
     async fn discard_workspace(&self, _: &str) {
@@ -138,6 +143,8 @@ fn factory(db: &Database, lead_ws: &str, name: &str) -> (Factory, String) {
             permissions: Default::default(),
             max_workers: 3,
             budget_usd: None,
+            delivery_mode: None,
+            integration_branch: None,
         },
         vec![NewTask {
             title: format!("{name} one"),

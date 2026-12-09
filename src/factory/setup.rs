@@ -12,10 +12,11 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
-use crate::model::ChatRole;
+use crate::model::{ChatRole, DeliveryMode};
 
 use super::state::{
-    NewTask, check_budget, check_max_workers, clean_factory_name, validate_new_task,
+    NewTask, check_budget, check_delivery_options, check_max_workers, clean_factory_name,
+    validate_new_task,
 };
 use super::{FactoryError, Result};
 
@@ -57,6 +58,8 @@ pub struct SetupCheck<'a> {
     pub budget_usd: Option<f64>,
     pub tasks: &'a [NewTask],
     pub source_chat_session_id: Option<&'a str>,
+    pub delivery_mode: Option<DeliveryMode>,
+    pub integration_branch: Option<&'a str>,
 }
 
 /// Every problem with `check`, in input order; empty when it would pass.
@@ -72,6 +75,15 @@ pub fn setup_issues(db: &Database, check: &SetupCheck<'_>) -> Result<Vec<SetupIs
     }
     if let Err(e) = check_budget(check.budget_usd) {
         out.push(SetupIssue::new("budget_usd", e));
+    }
+    let repo_base_branch = db
+        .get_repository(check.repository_id)?
+        .and_then(|r| r.base_branch);
+    let mode = check.delivery_mode.unwrap_or_default();
+    if let Err(e) =
+        check_delivery_options(mode, check.integration_branch, repo_base_branch.as_deref())
+    {
+        out.push(SetupIssue::new("integration_branch", e));
     }
     out.extend(task_issues(check.tasks));
     if let Some(session) = check.source_chat_session_id {

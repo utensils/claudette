@@ -364,4 +364,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261208013139_factory_proposals.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261208202547_factory_delivery_mode",
+        sql: include_str!("20261208202547_factory_delivery_mode.sql"),
+        legacy_version: None,
+    },
 ];

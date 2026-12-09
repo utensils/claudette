@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { completeFactoryOwnerAction, requestFactoryTaskChanges } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
+import type { DeliveryMode } from "../../types/factory";
 import styles from "./FactoryView.module.css";
 import boardStyles from "./board/Board.module.css";
 
@@ -23,6 +24,7 @@ interface ApprovalControlsProps {
   variant?: "card" | "drawer";
   /** Approving also merges the PR: the card's link says so. */
   mergeAfterApproval?: boolean;
+  deliveryMode?: DeliveryMode;
 }
 
 /**
@@ -41,6 +43,7 @@ export function ApprovalControls({
   changesRequested,
   variant = "drawer",
   mergeAfterApproval = false,
+  deliveryMode = "per_task_pr",
 }: ApprovalControlsProps) {
   const compact = variant === "card";
   const { t } = useTranslation("factory");
@@ -105,7 +108,9 @@ export function ApprovalControls({
             onClick={approve}
             aria-label={t("approval.approve_aria", { title: taskTitle })}
           >
-            {mergeAfterApproval && compact ? t("approval.approve_merge") : t("approval.approve")}
+            {mergeAfterApproval && deliveryMode !== "integration_branch" && compact
+              ? t("approval.approve_merge")
+              : t("approval.approve")}
           </button>
           )}
           {compact && actionId !== null && <span aria-hidden="true">·</span>}

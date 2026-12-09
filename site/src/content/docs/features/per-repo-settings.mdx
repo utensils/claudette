@@ -156,6 +156,7 @@ You can also configure these settings via a `.claudette.json` file in your repos
 | `factory.recipe` | object | Default recipe for new [factories](/claudette/features/factories/) in this repository |
 | `factory.review` | object | Reviewers, merge step and [review loop](/claudette/features/factory-review-loops/) for the review role of new factories in this repository |
 | `factory.max_workers` | integer | Default worker limit for new factories (at least 1) |
+| `factory.delivery_mode` | string | Default delivery mode for new factories: `per_task_pr` (default) or `integration_branch` |
 
 ### `factory`
 
@@ -165,6 +166,7 @@ The optional `factory` key gives every new factory created in this repository a 
 {
   "factory": {
     "max_workers": 3,
+    "delivery_mode": "per_task_pr",
     "recipe": {
       "guidance": "Pick the implement role by risk. Review every change once.",
       "roles": [
@@ -209,7 +211,7 @@ Each role has:
 
 Prompts can use `{{task_title}}`, `{{task_spec}}`, `{{acceptance}}`, `{{out_of_scope}}`, `{{worktree_path}}`, `{{branch}}`, `{{base_branch}}`, `{{hot_files}}`, `{{factory_name}}`, `{{blocking_findings}}`, `{{risks}}`, `{{decided}}`, and `{{standing_permissions}}`. Unknown `{{names}}` are left as written. The task's title, spec, acceptance bullets, worktree, branch, and the factory's standing permissions are always appended to the prompt, so a role works even when its prompt uses no variables. A worker, fixer, reviewer, or merger whose prompt never mentions `report_submit` also gets the built-in instructions for submitting its report. A `skill` or `command` must exist in the repository or your user configuration (see [Slash Commands](/claudette/features/slash-commands/#skills)); a run whose prompt names one that does not exist is not started.
 
-A mistake in `factory` never stops the rest of the file from loading. If the value has the wrong shape, Claudette ignores the whole `factory` key; if the recipe fails validation (a duplicate role id, no `lead` role, an unknown permission or built-in brief, a timeout of 0, and so on) or `max_workers` is 0, only that field is ignored. Each case is written to the Claudette log as a warning. New factories then fall back to the first recipe template in app settings, or to the built-in default recipe.
+A mistake in `factory` never stops the rest of the file from loading. If the value has the wrong shape (including an unknown `delivery_mode`), Claudette ignores the whole `factory` key; if the recipe fails validation (a duplicate role id, no `lead` role, an unknown permission or built-in brief, a timeout of 0, and so on) or `max_workers` is 0, only that field is ignored. Each case is written to the Claudette log as a warning. New factories then fall back to the first recipe template in app settings, or to the built-in default recipe.
 
 #### `factory.review`
 

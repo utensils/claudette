@@ -68,5 +68,6 @@
   "inbox_oldest": "最久的已等待 {{duration}}。",
   "review_them": "去处理",
   "today": "今日 {{amount}}",
-  "spend_today": "今日 {{amount}}"
+  "spend_today": "今日 {{amount}}",
+  "pr": "PR #{{number}}"
 }

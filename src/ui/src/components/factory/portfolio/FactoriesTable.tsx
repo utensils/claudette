@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { AgentStatus } from "../../ui";
+import { AgentStatus, Icon } from "../../ui";
 import { Meter } from "../shared/Meter";
 import { PerDayBars } from "./PerDayBars";
 import { portfolioTotals, type PortfolioRow, type SortKey, type SortState } from "./portfolioModel";
@@ -100,6 +100,17 @@ export function FactoriesTable({ rows, sort, onSort, onOpen, fmt, budgetUsd, tod
                   {r.name}
                 </button>
                 {r.repositoryName && <div className={styles.sub}>{r.repositoryName}</div>}
+                {r.deliveryMode === "integration_branch" && (r.integrationBranch || r.prNumber != null) && (
+                  <div className={`${styles.sub} ${styles.deliverySub}`}>
+                    {r.integrationBranch && (
+                      <span className={styles.deliveryBranch}>
+                        <Icon name="branch" size={14} />
+                        <span className={styles.mono}>{r.integrationBranch}</span>
+                      </span>
+                    )}
+                    {r.prNumber != null && <span className={styles.mono}>{t("pr", { number: r.prNumber })}</span>}
+                  </div>
+                )}
                 {r.workingOn.length > 0 && (
                   <div className={styles.sub}>
                     {r.workingOn.length > 2

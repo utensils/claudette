@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::factory::{
-    FactoryStatus, LeaseKind, ReviewVerdict, RoleKind, RunStatus, TaskRisk, TaskStage,
+    DeliveryMode, FactoryStatus, LeaseKind, ReviewVerdict, RoleKind, RunStatus, TaskRisk, TaskStage,
 };
 
 /// How a workspace belongs to a factory.
@@ -177,6 +177,47 @@ pub struct RunSummary {
     pub silent: bool,
 }
 
+/// Kind of interactive prompt a subagent is waiting on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PendingRequestKind {
+    Question,
+    Plan,
+    Approval,
+}
+
+impl PendingRequestKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Question => "question",
+            Self::Plan => "plan",
+            Self::Approval => "approval",
+        }
+    }
+}
+
+/// One pending interactive prompt from a subagent run, surfaced to the factory lead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingSubagentRequest {
+    pub run_id: String,
+    pub task_id: Option<String>,
+    pub role: String,
+    pub request_id: String,
+    pub kind: PendingRequestKind,
+    pub tool_name: String,
+    pub input: serde_json::Value,
+}
+
+/// Compact summary of one pending subagent prompt, attached to
+/// [`FactoryStatusSnapshot`] when live session state has unanswered prompts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingRequestSummary {
+    pub run_id: String,
+    pub request_id: String,
+    pub kind: PendingRequestKind,
+    pub summary: String,
+}
+
 /// A numbered event line (decision or owner action), first line only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventLine {
@@ -226,6 +267,19 @@ pub struct FactoryStatusSnapshot {
     /// startable).
     #[serde(default)]
     pub never_started: bool,
+    /// Compact summaries of pending subagent prompts the lead can inspect with
+    /// `run_pending_requests` and answer with `run_respond`. Populated from live
+    /// session state when non-empty; omitted when empty for backwards compatibility.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_requests: Vec<PendingRequestSummary>,
+    #[serde(default)]
+    pub delivery_mode: DeliveryMode,
+    #[serde(default)]
+    pub integration_branch: Option<String>,
+    #[serde(default)]
+    pub pr_number: Option<i64>,
+    #[serde(default)]
+    pub pr_url: Option<String>,
 }
 
 /// The default for how long a running agent may produce no output before

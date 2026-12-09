@@ -1386,3 +1386,137 @@ fn a_review_loop_asks_commands_parse_into_their_answers() {
         assert_eq!(params["answer"], answer, "{command}");
     }
 }
+
+#[tokio::test]
+async fn create_delivery_flags_require_capability_and_link_command_parses() {
+    // `--delivery integration-branch` with optional `--integration-branch`
+    let r = req(&[
+        "create",
+        "--repo",
+        "repo",
+        "--name",
+        "Release",
+        "--goal",
+        "Ship",
+        "--delivery",
+        "integration-branch",
+        "--integration-branch",
+        "feat/release",
+    ]);
+    assert_eq!(r.params["delivery_mode"], "integration_branch");
+    assert_eq!(r.params["integration_branch"], "feat/release");
+    assert_eq!(r.requires, Some("factory_link_pr"));
+
+    // `--integration-branch` alone implies `integration_branch`
+    let r2 = req(&[
+        "create",
+        "--repo",
+        "repo",
+        "--name",
+        "Release",
+        "--goal",
+        "Ship",
+        "--integration-branch",
+        "feat/release",
+    ]);
+    assert_eq!(r2.params["delivery_mode"], "integration_branch");
+    assert_eq!(r2.params["integration_branch"], "feat/release");
+    assert_eq!(r2.requires, Some("factory_link_pr"));
+
+    // `--delivery per-task-pr` + `--integration-branch` is refused locally
+    let bad = request(parse(&[
+        "create",
+        "--repo",
+        "repo",
+        "--name",
+        "Release",
+        "--goal",
+        "Ship",
+        "--delivery",
+        "per-task-pr",
+        "--integration-branch",
+        "feat/release",
+    ]))
+    .unwrap_err();
+    assert!(bad.to_string().contains("--integration-branch"), "{bad}");
+
+    // Older app without `factory_link_pr` refuses instead of silently ignoring `--delivery`
+    let old = FakeApp::new(&["factory_validate_setup"]);
+    let err = send(&old, r, None).await.unwrap_err();
+    assert!(err.to_string().contains("too old"), "{err}");
+    assert_eq!(old.methods_called(), ["capabilities"]);
+
+    // Newer app with `factory_link_pr` accepts
+    let new = FakeApp::new(&["factory_link_pr"]);
+    send(&new, r2, None).await.unwrap();
+    assert_eq!(
+        new.methods_called(),
+        ["capabilities", "list_repositories", "factory_create"]
+    );
+
+    // `factory link` parses cleanly and rejects missing flags
+    assert_eq!(
+        shape(&[
+            "link",
+            "f1",
+            "--pr",
+            "42",
+            "--pr-url",
+            "https://github.com/org/repo/pull/42"
+        ]),
+        (
+            "factory_link_pr",
+            json!({ "pr_number": 42, "pr_url": "https://github.com/org/repo/pull/42" }),
+            f("f1"),
+            Render::Json
+        )
+    );
+    assert!(request(parse(&["link", "f1"])).is_err());
+}
+
+#[test]
+fn show_and_list_render_integration_branch_and_pr_when_present() {
+    let mut snap = snapshot();
+    snap["delivery_mode"] = json!("integration_branch");
+    snap["integration_branch"] = json!("feat/release");
+    snap["pr_number"] = json!(42);
+    snap["pr_url"] = json!("https://github.com/org/repo/pull/42");
+    let shown = render(Render::Show, &snap, false);
+    assert!(
+        shown.contains("Delivery: integration branch (feat/release)\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Pull request: #42 (https://github.com/org/repo/pull/42)\n"),
+        "{shown}"
+    );
+
+    let list = json!([
+        {
+            "id": "f1",
+            "name": "Release",
+            "status": "active",
+            "max_workers": 3,
+            "budget_usd": 25.0,
+            "delivery_mode": "integration_branch",
+            "integration_branch": "feat/release",
+            "pr_number": 42,
+            "pr_url": "https://github.com/org/repo/pull/42"
+        },
+        {
+            "id": "f2",
+            "name": "Search",
+            "status": "paused",
+            "max_workers": 1,
+            "budget_usd": null,
+            "delivery_mode": "per_task_pr"
+        }
+    ]);
+    let listed = render(Render::List, &list, false);
+    assert!(listed.contains("DELIVERY\n"), "{listed}");
+    assert!(
+        listed.contains("integration (feat/release)  [PR #42]"),
+        "{listed}"
+    );
+    assert!(listed.contains("per-task PR"), "{listed}");
+}

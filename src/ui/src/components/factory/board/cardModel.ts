@@ -4,6 +4,7 @@
 // card component only formats. Reused by every layout that draws a task card.
 import type {
   AcceptanceProgress,
+  DeliveryMode,
   FactoryOverview,
   FactoryStatus,
   RunSummary,
@@ -65,6 +66,7 @@ export function cardDataByTask(overview: FactoryOverview | null): ReadonlyMap<st
       at(run.task_id).round = { round: run.review_round, reviewers: run.review?.reviewers ?? null };
     }
   }
+  const integration = overview.delivery_mode === "integration_branch";
   for (const need of overview.needs_you ?? []) {
     if (!need.task_id) continue;
     if (need.kind === "question") {
@@ -73,7 +75,7 @@ export function cardDataByTask(overview: FactoryOverview | null): ReadonlyMap<st
         runId: need.run_id,
         sessionId: need.chat_session_id,
       };
-    } else if (need.kind === "approval" && need.merge_after_approval) {
+    } else if (need.kind === "approval" && need.merge_after_approval && !integration) {
       at(need.task_id).mergeAfterApproval = true;
     }
   }
@@ -138,6 +140,7 @@ export function cardLine(
   stage: TaskStage,
   runs: readonly RunSummary[],
   data: CardData,
+  deliveryMode: DeliveryMode = "per_task_pr",
 ): CardLine | null {
   if (stage === "done") return null;
   if (task.blocked) return { kind: "blocked", reason: task.blocked_reason };
@@ -153,7 +156,7 @@ export function cardLine(
     }
     if (task.pending_approval_action_id != null) {
       return task.latest_review_verdict === "approve"
-        ? { kind: "approved", merge: data.mergeAfterApproval }
+        ? { kind: "approved", merge: data.mergeAfterApproval && deliveryMode !== "integration_branch" }
         : { kind: "awaiting" };
     }
     return active[0] ? { kind: "run", run: active[0] } : null;

@@ -105,6 +105,43 @@
   color: var(--accent-info-fg);
 }
 
+.branchPill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  max-width: 28ch;
+}
+
+.branchName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prPill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  background: var(--selected-bg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.prPill:hover {
+  background: var(--hover-bg);
+}
+
 .stats {
   display: flex;
   flex-wrap: wrap;

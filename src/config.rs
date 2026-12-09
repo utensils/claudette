@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::model::Recipe;
+use crate::model::{DeliveryMode, Recipe};
 
 const CONFIG_FILE_NAME: &str = ".claudette.json";
 
@@ -46,6 +46,9 @@ pub struct FactoryConfig {
     /// Dropped, with a warning, if it is less than 1.
     #[serde(default)]
     pub max_workers: Option<i64>,
+    /// The default delivery mode for new factories in this repository.
+    #[serde(default)]
+    pub delivery_mode: Option<DeliveryMode>,
 }
 
 /// The second pass over the file: only `factory`, every other key skipped
@@ -461,7 +464,8 @@ mod tests {
             config.factory,
             Some(FactoryConfig {
                 recipe: None,
-                max_workers: Some(2)
+                max_workers: Some(2),
+                delivery_mode: None,
             })
         );
         assert_eq!(config.warnings.len(), 1);
@@ -537,6 +541,30 @@ mod tests {
         let config = load(r#"{"factory": {"max_workers": 1}}"#);
         assert_eq!(config.factory.unwrap().max_workers, Some(1));
         assert!(config.warnings.is_empty());
+    }
+
+    #[test]
+    fn test_factory_delivery_mode_parses_and_rejects_unknown() {
+        let config = load(r#"{"factory": {"delivery_mode": "integration_branch"}}"#);
+        assert!(config.warnings.is_empty());
+        assert_eq!(
+            config.factory.unwrap().delivery_mode,
+            Some(DeliveryMode::IntegrationBranch)
+        );
+
+        let config = load(r#"{"factory": {"delivery_mode": "per_task_pr"}}"#);
+        assert!(config.warnings.is_empty());
+        assert_eq!(
+            config.factory.unwrap().delivery_mode,
+            Some(DeliveryMode::PerTaskPr)
+        );
+
+        let config = load(&format!(
+            r#"{{{OTHER_KEYS}, "factory": {{"delivery_mode": "unknown"}}}}"#
+        ));
+        assert_other_keys_loaded(&config);
+        assert_eq!(config.factory, None);
+        assert_eq!(config.warnings.len(), 1);
     }
 
     // --- `factory.review` shorthand ---

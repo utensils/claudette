@@ -38,7 +38,9 @@
     "estimate_loading": "Estimando…",
     "ask_before": "Te preguntará antes de",
     "ask_merging": "Fusionar",
+    "ask_merging_integration": "Fusionar la pull request de integración",
     "ask_mark_ready": "Marcar pull requests como listas",
+    "ask_mark_ready_integration": "Marcar la pull request de integración como lista",
     "ask_risky": "Cualquier cosa marcada como arriesgada",
     "change_in_guardrails": "Cambiar en Salvaguardas"
   },

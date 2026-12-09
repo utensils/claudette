@@ -38,7 +38,9 @@
     "estimate_loading": "Schätzung läuft…",
     "ask_before": "Fragt dich vorher bei",
     "ask_merging": "Zusammenführen",
+    "ask_merging_integration": "Zusammenführen des Integrations-Pull-Requests",
     "ask_mark_ready": "Pull Requests als bereit markieren",
+    "ask_mark_ready_integration": "Integrations-Pull-Request als bereit markieren",
     "ask_risky": "Allem, was als riskant markiert ist",
     "change_in_guardrails": "In den Leitplanken ändern"
   },

@@ -42,6 +42,12 @@ pub(crate) struct SendSpec {
     pub backend_id: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Suppress clean `Finished` completion notifications (still alerts on
+    /// `Error`). True only for autonomous factory lead wake turns.
+    pub quiet_completion: bool,
+    /// Plan-mode override for this turn (`Some(true)` keeps/enters plan mode,
+    /// `Some(false)` / `None` runs normally).
+    pub plan_mode: Option<bool>,
 }
 
 /// What the host knows about a session with a live agent entry.
@@ -105,8 +111,10 @@ pub(crate) fn dispatch_options(spec: &SendSpec) -> DispatchOptions {
         model: spec.model.clone(),
         effort: spec.effort.clone(),
         permission_level: Some(spec.permission.clone()),
+        plan_mode: spec.plan_mode,
         scheduled_task_id: None,
         announce_session: None,
+        quiet_completion: spec.quiet_completion,
     }
 }
 
@@ -131,9 +139,14 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
     fn db_path(&self) -> &Path;
     fn runtime(&self) -> &FactoryRuntime;
     /// Create a workspace with a preserved name and run the repository's
-    /// setup script, returning once it is ready.
-    async fn create_workspace(&self, repo_id: &str, name: &str)
-    -> Result<CreatedWorkspace, String>;
+    /// setup script, returning once it is ready. When `base_branch_override`
+    /// is `Some`, cuts the branch from that ref (e.g. a factory's integration branch).
+    async fn create_workspace(
+        &self,
+        repo_id: &str,
+        name: &str,
+        base_branch_override: Option<&str>,
+    ) -> Result<CreatedWorkspace, String>;
     /// Restore an archived workspace (`worker_restore::restore_archived`):
     /// the same row, a worktree on its own branch. The setup script is not
     /// run. The error says what is missing.
@@ -160,6 +173,8 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
     fn skills(&self, repo_path: &Path) -> Vec<SlashCommand>;
     /// Emit `factory-updated { factory_id }`.
     fn emit_factory_updated(&self, factory_id: &str);
+    /// Notify the owner about a high-signal factory owner action. No-op in tests.
+    fn notify_owner_action(&self, _factory_id: &str, _action_title: &str, _is_approval: bool) {}
     /// Steer `prompt` into the session's running turn, as the composer's
     /// steer does. Fails when the session has no steerable turn.
     async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String>;
@@ -180,6 +195,26 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
         backend_id: Option<&str>,
         model: Option<&str>,
     ) -> Option<claudette::factory::session_identity::AgentIdentity>;
+    /// Pending interactive prompts on `chat_session_id`.
+    async fn pending_requests(
+        &self,
+        chat_session_id: &str,
+    ) -> Vec<super::subagent_prompts::SessionPendingPrompt>;
+    /// Whether `request_id` is currently pending on `chat_session_id`.
+    async fn has_pending_request(&self, chat_session_id: &str, request_id: &str) -> bool {
+        self.pending_requests(chat_session_id)
+            .await
+            .iter()
+            .any(|p| p.request_id == request_id)
+    }
+    /// Deliver the lead's answer or approval decision to a pending prompt on
+    /// `chat_session_id`, returning how many pending prompts remain on it.
+    async fn respond_to_request(
+        &self,
+        chat_session_id: &str,
+        request_id: &str,
+        reply: super::subagent_prompts::PromptReply,
+    ) -> Result<usize, String>;
 
     /// One session's live state, or `None` when it has no agent entry.
     async fn session(&self, chat_session_id: &str) -> Option<SessionLiveness> {
@@ -361,6 +396,7 @@ impl FactoryHost for TauriHost {
         &self,
         repo_id: &str,
         name: &str,
+        base_branch_override: Option<&str>,
     ) -> Result<CreatedWorkspace, String> {
         let state = self.app.state::<AppState>();
         let flags = WORKER_WORKSPACE;
@@ -370,6 +406,9 @@ impl FactoryHost for TauriHost {
             flags.skip_setup,
             flags.preserve_supplied_name,
             None,
+            base_branch_override,
+            None,
+            super::notifications::should_suppress_worker_workspace_sound(&self.db_path),
             &self.app,
             &state,
         )
@@ -492,6 +531,10 @@ impl FactoryHost for TauriHost {
         super::manage::emit_updated(&self.app, factory_id);
     }
 
+    fn notify_owner_action(&self, factory_id: &str, action_title: &str, is_approval: bool) {
+        super::notifications::notify_owner_action(&self.app, factory_id, action_title, is_approval);
+    }
+
     async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String> {
         // Not the owner's message: it must not release a hold on the
         // lead's wakes.
@@ -588,6 +631,36 @@ impl FactoryHost for TauriHost {
         let db = Database::open(&self.db_path).ok()?;
         crate::commands::agent_backends::agent_identity(&db, backend_id, model).ok()
     }
+
+    async fn pending_requests(
+        &self,
+        chat_session_id: &str,
+    ) -> Vec<super::subagent_prompts::SessionPendingPrompt> {
+        super::subagent_prompts::tauri_pending_requests(&self.app, chat_session_id).await
+    }
+
+    async fn has_pending_request(&self, chat_session_id: &str, request_id: &str) -> bool {
+        let state = self.app.state::<AppState>();
+        let agents = state.agents.read().await;
+        agents
+            .get(chat_session_id)
+            .is_some_and(|s| s.pending_permissions.contains_key(request_id))
+    }
+
+    async fn respond_to_request(
+        &self,
+        chat_session_id: &str,
+        request_id: &str,
+        reply: super::subagent_prompts::PromptReply,
+    ) -> Result<usize, String> {
+        super::subagent_prompts::tauri_respond_to_request(
+            &self.app,
+            chat_session_id,
+            request_id,
+            reply,
+        )
+        .await
+    }
 }
 
 #[cfg(test)]
@@ -665,13 +738,26 @@ mod tests {
             backend_id: Some("codex".into()),
             model: Some("m".into()),
             effort: Some("high".into()),
+            quiet_completion: false,
+            plan_mode: None,
         };
         let o = dispatch_options(&spec);
         assert_eq!(o.permission_level.as_deref(), Some("review"));
         assert_eq!(o.backend_id.as_deref(), Some("codex"));
         assert_eq!(o.model.as_deref(), Some("m"));
         assert_eq!(o.effort.as_deref(), Some("high"));
+        assert_eq!(o.plan_mode, None);
         assert!(o.scheduled_task_id.is_none() && o.announce_session.is_none());
+        assert!(!o.quiet_completion);
+
+        let quiet_spec = SendSpec {
+            quiet_completion: true,
+            plan_mode: Some(true),
+            ..spec
+        };
+        let quiet_opts = dispatch_options(&quiet_spec);
+        assert!(quiet_opts.quiet_completion);
+        assert_eq!(quiet_opts.plan_mode, Some(true));
     }
 
     #[test]
@@ -692,7 +778,13 @@ mod tests {
             .map(|a| a.trim().trim_end_matches(')').trim().to_string())
             .filter(|a| !a.is_empty())
             .collect();
-        for name in ["permission_level", "model", "effort", "backend_id"] {
+        for name in [
+            "permission_level",
+            "model",
+            "plan_mode",
+            "effort",
+            "backend_id",
+        ] {
             let at = want.iter().position(|p| p == name).unwrap();
             assert_eq!(args[at], name, "argument {at}");
         }

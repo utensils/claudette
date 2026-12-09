@@ -273,6 +273,14 @@ pub struct FactoryOverviewRow {
     /// The repository the factory works in. Empty from an older app.
     #[serde(default)]
     pub repository_id: String,
+    #[serde(default)]
+    pub delivery_mode: crate::model::DeliveryMode,
+    #[serde(default)]
+    pub integration_branch: Option<String>,
+    #[serde(default)]
+    pub pr_number: Option<i64>,
+    #[serde(default)]
+    pub pr_url: Option<String>,
 }
 
 /// The all-factories table and its inbox line: every row, and what waits
@@ -351,6 +359,10 @@ pub fn factories_overview_with(
             status: factory.status,
             lead_workspace_id: factory.lead_workspace_id,
             repository_id: factory.repository_id,
+            delivery_mode: factory.delivery_mode,
+            integration_branch: factory.integration_branch,
+            pr_number: factory.pr_number,
+            pr_url: factory.pr_url,
         });
     }
     Ok(rows)

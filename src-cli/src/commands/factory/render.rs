@@ -94,26 +94,87 @@ fn stage_label(stage: &str) -> &str {
     }
 }
 
+fn delivery_cell(f: &Value) -> String {
+    let mode = f
+        .get("delivery_mode")
+        .and_then(Value::as_str)
+        .unwrap_or("per_task_pr");
+    let branch = f
+        .get("integration_branch")
+        .and_then(Value::as_str)
+        .filter(|b| !b.is_empty());
+    let mut cell = if mode == "integration_branch" || branch.is_some() {
+        match branch {
+            Some(b) => format!("integration ({b})"),
+            None => "integration".to_string(),
+        }
+    } else {
+        "per-task PR".to_string()
+    };
+    if let Some(pr) = f.get("pr_number").and_then(Value::as_i64) {
+        let _ = write!(cell, "  [PR #{pr}]");
+    } else if let Some(url) = f
+        .get("pr_url")
+        .and_then(Value::as_str)
+        .filter(|u| !u.is_empty())
+    {
+        let _ = write!(cell, "  [{url}]");
+    }
+    cell
+}
+
+fn has_delivery_info(f: &Value) -> bool {
+    f.get("delivery_mode").and_then(Value::as_str) == Some("integration_branch")
+        || f.get("integration_branch")
+            .and_then(Value::as_str)
+            .is_some_and(|b| !b.is_empty())
+        || f.get("pr_number").and_then(Value::as_i64).is_some()
+        || f.get("pr_url")
+            .and_then(Value::as_str)
+            .is_some_and(|u| !u.is_empty())
+}
+
 fn factories(value: &Value) -> String {
     let list = items(value);
     if list.is_empty() {
         return "no factories\n".into();
     }
-    let mut out = format!(
-        "{:<36}  {:<24}  {:<10}  {:<11}  BUDGET\n",
-        "ID", "NAME", "STATUS", "MAX WORKERS"
-    );
+    let show_delivery = list.iter().any(has_delivery_info);
+    let mut out = if show_delivery {
+        format!(
+            "{:<36}  {:<24}  {:<10}  {:<11}  {:<10}  DELIVERY\n",
+            "ID", "NAME", "STATUS", "MAX WORKERS", "BUDGET"
+        )
+    } else {
+        format!(
+            "{:<36}  {:<24}  {:<10}  {:<11}  BUDGET\n",
+            "ID", "NAME", "STATUS", "MAX WORKERS"
+        )
+    };
     for f in list {
         let max = f.get("max_workers").and_then(Value::as_i64);
-        let _ = writeln!(
-            out,
-            "{:<36}  {:<24}  {:<10}  {:<11}  {}",
-            s(f, "id"),
-            s(f, "name"),
-            s(f, "status"),
-            max.map_or("-".into(), |m| m.to_string()),
-            money(f.get("budget_usd").and_then(Value::as_f64)),
-        );
+        if show_delivery {
+            let _ = writeln!(
+                out,
+                "{:<36}  {:<24}  {:<10}  {:<11}  {:<10}  {}",
+                s(f, "id"),
+                s(f, "name"),
+                s(f, "status"),
+                max.map_or("-".into(), |m| m.to_string()),
+                money(f.get("budget_usd").and_then(Value::as_f64)),
+                delivery_cell(f),
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "{:<36}  {:<24}  {:<10}  {:<11}  {}",
+                s(f, "id"),
+                s(f, "name"),
+                s(f, "status"),
+                max.map_or("-".into(), |m| m.to_string()),
+                money(f.get("budget_usd").and_then(Value::as_f64)),
+            );
+        }
     }
     out
 }
@@ -179,6 +240,32 @@ fn status(snap: &Value) -> String {
         let _ = writeln!(out, "Health: {line}");
     }
     let _ = writeln!(out, "Lead workspace: {}", s(snap, "lead_workspace_id"));
+    if let Some(branch) = snap
+        .get("integration_branch")
+        .and_then(Value::as_str)
+        .filter(|b| !b.is_empty())
+    {
+        let _ = writeln!(out, "Delivery: integration branch ({branch})");
+    } else if snap.get("delivery_mode").and_then(Value::as_str) == Some("integration_branch") {
+        out.push_str("Delivery: integration branch\n");
+    }
+    match (
+        snap.get("pr_number").and_then(Value::as_i64),
+        snap.get("pr_url")
+            .and_then(Value::as_str)
+            .filter(|u| !u.is_empty()),
+    ) {
+        (Some(n), Some(u)) => {
+            let _ = writeln!(out, "Pull request: #{n} ({u})");
+        }
+        (Some(n), None) => {
+            let _ = writeln!(out, "Pull request: #{n}");
+        }
+        (None, Some(u)) => {
+            let _ = writeln!(out, "Pull request: {u}");
+        }
+        (None, None) => {}
+    }
     if let Some(why) = snap.get("lead_stall").and_then(stall_line) {
         let _ = writeln!(out, "Lead: {why}");
     }

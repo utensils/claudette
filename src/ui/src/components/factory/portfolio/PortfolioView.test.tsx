@@ -363,4 +363,30 @@ describe("PortfolioView", () => {
     await render();
     expect(text()).not.toContain("working_on");
   });
+
+  it("surfaces integration branch and factory PR on integration_branch rows without affecting name buttons", async () => {
+    mocks.getFactoriesPortfolio.mockResolvedValue(
+      portfolio([
+        portfolioRow("int", {
+          name: "Release",
+          delivery_mode: "integration_branch",
+          integration_branch: "feat/release",
+          pr_number: 42,
+          pr_url: "https://github.com/org/repo/pull/42",
+        }),
+        portfolioRow("per", {
+          name: "Standard",
+          delivery_mode: "per_task_pr",
+        }),
+      ]),
+    );
+    await render();
+    const intRow = container.querySelector('[data-factory-id="int"]')!.textContent!;
+    expect(intRow).toContain("feat/release");
+    expect(intRow).toContain('pr{"number":42}');
+    const perRow = container.querySelector('[data-factory-id="per"]')!.textContent!;
+    expect(perRow).not.toContain("feat/release");
+    expect(perRow).not.toContain('pr{"number":');
+    expect(names()).toEqual(["Release", "Standard"]);
+  });
 });

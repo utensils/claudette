@@ -1740,6 +1740,8 @@ async fn handle_create_workspace(
         branch_prefix: &branch_prefix,
         // Validated against the repo's declared inputs inside the op.
         input_values: input_values.as_ref(),
+        base_branch_override: None,
+        branch_name_override: None,
     };
     let out = if preserve_supplied_name {
         ops_workspace::create_preserving_supplied_name(

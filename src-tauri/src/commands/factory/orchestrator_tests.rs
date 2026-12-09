@@ -73,6 +73,13 @@ fn workspace(id: &str) -> Workspace {
 }
 
 fn fx() -> Fx {
+    fx_with_delivery(None, None)
+}
+
+fn fx_with_delivery(
+    delivery_mode: Option<claudette::model::DeliveryMode>,
+    integration_branch: Option<&str>,
+) -> Fx {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("claudette.db");
     let db = Database::open(&path).unwrap();
@@ -95,6 +102,8 @@ fn fx() -> Fx {
             permissions: FactoryPermissions::default(),
             max_workers: 3,
             budget_usd: None,
+            delivery_mode,
+            integration_branch: integration_branch.map(str::to_string),
         },
     )
     .unwrap();
@@ -1349,6 +1358,7 @@ async fn a_result_then_an_exit_is_one_turn_end() {
     let mut observer = TurnObserver::default();
     observer.observe(&AgentEvent::Stream(StreamEvent::Result {
         subtype: "success".into(),
+        is_error: None,
         result: None,
         total_cost_usd: None,
         duration_ms: None,
@@ -2075,9 +2085,14 @@ fn attention_prompts_reach_the_factory() {
     let send = include_str!("../chat/send.rs");
     let routed = between(send, "if let Some(kind) = kind {", "let payload");
     assert!(
-        routed.contains(
-            "crate::commands::factory::orchestrator::on_attention(app, chat_session_id);"
-        )
+        routed.contains("crate::commands::factory::orchestrator::on_attention_prompt("),
+        "CLI control_request prompts must call on_attention_prompt"
+    );
+    let sink = include_str!("../../agent_mcp_sink.rs");
+    let mcp_block = between(sink, "async fn block_on_interactive(", "match rx.await {");
+    assert!(
+        mcp_block.contains("crate::commands::factory::orchestrator::on_attention_prompt("),
+        "MCP ask_user/request_review prompts must call on_attention_prompt (Bug #7)"
     );
 }
 
@@ -3051,6 +3066,7 @@ async fn finishing_a_turn_reads_the_sessions_attention_and_reports_once() {
     let (_b, done) = f.spawned("b").await;
     let result = AgentEvent::Stream(StreamEvent::Result {
         subtype: "success".into(),
+        is_error: None,
         result: None,
         total_cost_usd: None,
         duration_ms: None,
@@ -3188,6 +3204,99 @@ fn antigravity_review_flag_comes_from_the_capped_level() {
             "review_session:claudette::agent::review_gate::is_review_session(codex_permission_level_for_persistent"
         ),
         "the Antigravity review flag is not derived from the level"
+    );
+    // Bug #5: Generic ACP reviewers must also derive review_session from the capped level.
+    let acp_body = between(send, "AcpSessionOptions {", "probe_mode: false,");
+    let acp_compact: String = acp_body.split_whitespace().collect();
+    assert!(
+        acp_compact.contains(
+            "review_session:claudette::agent::review_gate::is_review_session(codex_permission_level_for_persistent"
+        ),
+        "the generic ACP review flag is not derived from the level"
+    );
+}
+
+#[tokio::test]
+async fn on_attention_cleared_immediately_returns_run_to_running() {
+    use crate::commands::factory::subagent_prompts::SessionPendingPrompt;
+
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    f.fake.pending_prompts.lock().unwrap().insert(
+        worker.chat_session_id.clone(),
+        vec![SessionPendingPrompt {
+            request_id: "req-1".into(),
+            tool_name: "AskUserQuestion".into(),
+            input: serde_json::json!({ "questions": [{ "question": "Which parser?" }] }),
+        }],
+    );
+    let prompt = orch::AttentionPrompt {
+        request_id: "req-1".into(),
+        kind: "question".into(),
+        tool_name: "AskUserQuestion".into(),
+        summary: "Which parser?".into(),
+    };
+    on_attention_prompt_with(&f.host, &worker.chat_session_id, &prompt).await;
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::NeedsAttention);
+
+    on_attention_cleared_with(&f.host, &worker.chat_session_id).await;
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+}
+
+#[tokio::test]
+async fn on_attention_prompt_ignores_already_resolved_prompt() {
+    use crate::commands::factory::subagent_prompts::SessionPendingPrompt;
+
+    let f = fx();
+    let (_task, worker) = f.spawned("t").await;
+    // Seed an unrelated pending id so we also prove matching is by request_id.
+    f.fake.pending_prompts.lock().unwrap().insert(
+        worker.chat_session_id.clone(),
+        vec![SessionPendingPrompt {
+            request_id: "req-other".into(),
+            tool_name: "AskUserQuestion".into(),
+            input: serde_json::json!({ "questions": [{ "question": "Other?" }] }),
+        }],
+    );
+    let stale_prompt = orch::AttentionPrompt {
+        request_id: "req-already-answered".into(),
+        kind: "question".into(),
+        tool_name: "AskUserQuestion".into(),
+        summary: "Stale question".into(),
+    };
+    on_attention_prompt_with(&f.host, &worker.chat_session_id, &stale_prompt).await;
+    assert_eq!(
+        f.run(&worker.run.id).status,
+        RunStatus::Running,
+        "stale prompt must not flip Running back to NeedsAttention"
+    );
+    assert_eq!(f.pending_items(), 0, "stale prompt must not enqueue a wake");
+    settle_wakes().await;
+    assert!(f.lead_sends().is_empty());
+}
+
+#[test]
+fn attention_clear_hooks_wire_drain_and_subagent_resolution() {
+    let send = include_str!("../chat/send.rs");
+    let drain_block = between(
+        send,
+        "let to_deny_new_turn = super::interaction::drain_parent_permissions(session);",
+        "let session = agents.get_mut(&chat_session_id)",
+    );
+    assert!(
+        drain_block.contains("crate::commands::factory::orchestrator::on_attention_cleared("),
+        "drain_parent_permissions must notify factory when attention clears"
+    );
+
+    let subagents = include_str!("../chat/subagents.rs");
+    let resolved_block = between(
+        subagents,
+        "AgentEvent::SubagentControlResolved { tool_use_id } => {",
+        "AgentEvent::SubagentControl(request) => {",
+    );
+    assert!(
+        resolved_block.contains("crate::commands::factory::orchestrator::on_attention_cleared("),
+        "SubagentControlResolved must notify factory when attention clears"
     );
 }
 
@@ -4399,6 +4508,154 @@ fn tools_list_opens_no_database_until_a_factory_run_exists() {
     assert!(!crate::commands::factory::agent_tools::list_with(&unloaded, missing, "s").ok);
     empty.bind("s");
     assert!(!crate::commands::factory::agent_tools::list_with(&empty, missing, "s").ok);
+}
+
+#[tokio::test]
+async fn integration_branch_workers_reviewers_and_restarts_target_integration_branch() {
+    let f = fx_with_delivery(
+        Some(claudette::model::DeliveryMode::IntegrationBranch),
+        Some("feat/release"),
+    );
+    let task = f.task("Implement endpoint");
+
+    // 1. Initial implement run cuts its workspace from `feat/release` and tells the worker not to open a PR.
+    let worker = spawn_run_with(
+        &f.host,
+        SpawnRunInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            role_id: "implement-routine".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        f.fake.calls().iter().any(|c| matches!(
+            c,
+            Call::CreateWorkspace {
+                base_branch_override: Some(b),
+                ..
+            } if b == "feat/release"
+        )),
+        "expected worker workspace cut from feat/release: {:?}",
+        f.fake.calls()
+    );
+    let worker_prompt = f
+        .fake
+        .sends()
+        .into_iter()
+        .find(|(s, _, _)| s == &worker.chat_session_id)
+        .unwrap()
+        .1;
+    assert!(
+        worker_prompt.contains("- Base branch: `feat/release`"),
+        "{worker_prompt}"
+    );
+    assert!(
+        worker_prompt.contains("leave prUrl null"),
+        "{worker_prompt}"
+    );
+
+    // Settle worker so we can review and then resume a fix round.
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("implemented", None),
+    )
+    .unwrap();
+    f.fake.set_idle(&worker.chat_session_id);
+
+    // 2. Review run targets `feat/release` and instructs three-dot diff.
+    let reviews = spawn_review_with(
+        &f.host,
+        SpawnReviewInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let review_prompt = f
+        .fake
+        .sends()
+        .into_iter()
+        .find(|(s, _, _)| s == &reviews[0].chat_session_id)
+        .unwrap()
+        .1;
+    assert!(
+        review_prompt.contains("- Base branch: `feat/release`"),
+        "{review_prompt}"
+    );
+    assert!(
+        review_prompt.contains("git diff feat/release...HEAD"),
+        "{review_prompt}"
+    );
+
+    // Settle review with changes_requested and run a fix round.
+    submit_report_with(
+        &f.host,
+        &reviews[0].chat_session_id,
+        serde_json::json!({
+            "verdict": "changes_requested",
+            "blocking": [{ "path": "src/a.rs", "line": 1, "scenario": "s", "fix": "f" }],
+            "nits": [],
+            "risksChecked": [],
+            "summary": "fix"
+        }),
+    )
+    .unwrap();
+    let fix = resume_run_with(
+        &f.host,
+        ResumeRunInput {
+            run_id: worker.run.id.clone(),
+            blocking_findings: vec![BlockingFinding {
+                path: "src/a.rs".into(),
+                line: Some(1),
+                scenario: "s".into(),
+                fix: "f".into(),
+                ..Default::default()
+            }],
+            note: None,
+        },
+    )
+    .await
+    .unwrap();
+    let fix_prompt = f.fake.sends().last().unwrap().1.clone();
+    assert!(
+        fix_prompt.contains("- Base branch: `feat/release`"),
+        "{fix_prompt}"
+    );
+    assert!(fix_prompt.contains("leave prUrl null"), "{fix_prompt}");
+
+    // 3. After detaching workspace (as `task_restart` does) and returning to backlog,
+    //    the next implement run STILL cuts its fresh workspace from `feat/release`.
+    submit_report_with(&f.host, &fix.chat_session_id, worker_report("fixed", None)).unwrap();
+    fstate::detach_workspace(&f.db(), &task.id).unwrap();
+    fstate::move_task(&f.db(), &task.id, TaskStage::Backlog, Some("restarted")).unwrap();
+    let before = f.fake.calls().len();
+    spawn_run_with(
+        &f.host,
+        SpawnRunInput {
+            factory_id: f.factory.id.clone(),
+            task_id: task.id.clone(),
+            role_id: "implement-routine".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        f.fake.calls()[before..].iter().any(|c| matches!(
+            c,
+            Call::CreateWorkspace {
+                base_branch_override: Some(b),
+                ..
+            } if b == "feat/release"
+        )),
+        "restarted task must still branch from feat/release"
+    );
 }
 
 #[path = "review_loop_tests.rs"]

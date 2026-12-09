@@ -9,7 +9,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::factory::{FactoryStatus, FindingPriority, ReviewVerdict, RoleKind, RunStatus};
+use super::factory::{
+    DeliveryMode, FactoryStatus, FindingPriority, ReviewVerdict, RoleKind, RunStatus,
+};
 use super::factory::{LeaseKind, TaskRisk, TaskStage};
 use super::factory_review_loop::ReviewRoundRecord;
 use super::factory_status::{StallCause, StallInfo};
@@ -446,6 +448,14 @@ pub struct FactoryOverview {
     /// `finished`).
     #[serde(default)]
     pub task_cost_usd: std::collections::BTreeMap<String, f64>,
+    #[serde(default)]
+    pub delivery_mode: DeliveryMode,
+    #[serde(default)]
+    pub integration_branch: Option<String>,
+    #[serde(default)]
+    pub pr_number: Option<i64>,
+    #[serde(default)]
+    pub pr_url: Option<String>,
 }
 
 // ----- the task drawer -----

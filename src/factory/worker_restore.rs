@@ -351,6 +351,8 @@ mod tests {
                 name: "worker",
                 branch_prefix: "factory/",
                 input_values: None,
+                base_branch_override: None,
+                branch_name_override: None,
             },
         )
         .await

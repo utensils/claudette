@@ -21,7 +21,8 @@ of this shape, with no other fields:
 - `status` is `completed` when every acceptance bullet is met and your checks pass, `blocked` when
   something outside your control stops you (say what in `summary`), and `needs_decision` when you
   need the lead or the owner to choose before you can finish (put the question in `decisions`).
-- `prUrl` is the pull request's URL, or `null`.
+- `prUrl` is the pull request's URL, or `null` (always `null` in single integration branch delivery
+  mode).
 - `checks` lists every check you ran, with the exact command and the line that shows its result. A
   failing check stays in the list with `"passed": false`.
 - `decisions` lists the choices the lead should know about. `unverified` lists what you could not

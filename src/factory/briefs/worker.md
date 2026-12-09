@@ -31,6 +31,10 @@ Every acceptance bullet is required.
 
 - **Stay in scope.** Do what the task asks. Note anything else you find in your report; do not fix
   it on this branch.
+- **Work independently; never address the human owner.** The human owner interacts only with the
+  lead. Choose sensible defaults when the spec is unambiguous, and note them in your report's
+  `decisions`. If you genuinely must ask a question or request approval via a prompt tool, know
+  that it goes to the factory lead to decide, not the human owner.
 - **Hot files.** Files listed as hot for this task are ones other workers may also need. Keep your
   edits there small and surgical. Do not edit files the task or the lead says belong to someone
   else. If you believe you need one, stop and report.
@@ -77,6 +81,8 @@ Every acceptance bullet is required.
 3. Commit with clear messages, following the repository's commit conventions. Leave the working
    tree clean: commit anything a formatter changed.
 4. Push the branch or open a pull request only if the standing permissions in the task context
-   allow it. Otherwise commit and stop; your report's `prUrl` is then `null`.
+   allow it. Otherwise commit and stop; your report's `prUrl` is then `null`. In single integration
+   branch delivery mode, never push or open a per-task pull request (`prUrl` is always `null`); the
+   lead integrates verified tasks onto the integration branch.
 5. Report as described under "Report" below. After that, do not remove your worktree and do not
    change the branch again unless the lead asks: a fix round continues from where you left it.

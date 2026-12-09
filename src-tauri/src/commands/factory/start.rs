@@ -108,10 +108,14 @@ pub(crate) async fn resume_or_start_factory_with<H: FactoryHost>(
 
 /// What the first brief of a draft needs, read from the stored factory.
 struct FirstBrief {
+    factory: Factory,
     session_id: String,
     run_id: String,
     role: recipe::ResolvedRole,
-    vars: recipe::PromptVars,
+    worktree_path: String,
+    branch_name: String,
+    base_branch: String,
+    default_remote: Option<String>,
     repo_path: PathBuf,
     source_chat: Option<String>,
 }
@@ -146,20 +150,18 @@ fn first_brief(db: &Database, factory: &Factory) -> Result<FirstBrief, String> {
         .get_repository(&factory.repository_id)
         .map_err(|e| e.to_string())?
         .ok_or("the repository is gone")?;
-    let vars = lead_vars(
-        factory,
-        ws.worktree_path.as_deref().unwrap_or_default(),
-        &ws.branch_name,
-        repo.base_branch.as_deref().unwrap_or_default(),
-    );
     let source_chat = lead::draft_info(db, &factory.id)
         .map_err(|e| e.to_string())?
         .and_then(|d| d.source_chat_session_id);
     Ok(FirstBrief {
+        factory: factory.clone(),
         session_id,
         run_id,
         role,
-        vars,
+        worktree_path: ws.worktree_path.unwrap_or_default(),
+        branch_name: ws.branch_name,
+        base_branch: repo.base_branch.unwrap_or_default(),
+        default_remote: repo.default_remote,
         repo_path: PathBuf::from(repo.path),
         source_chat,
     })
@@ -187,20 +189,35 @@ async fn send_first_brief<H: FactoryHost>(host: &H, factory_id: &str) {
             match run {
                 Some(run) => super::manage::record_failed_brief(host, factory_id, &run.id, &error),
                 None => best_effort(factory_id, "record the failed brief", || {
-                    journal::add_owner_action(
-                        &open_db(host.db_path())?,
-                        factory_id,
-                        None,
-                        &format!("Lead brief could not be sent: {error}"),
-                    )?;
+                    let msg = format!("Lead brief could not be sent: {error}");
+                    journal::add_owner_action(&open_db(host.db_path())?, factory_id, None, &msg)?;
+                    host.notify_owner_action(factory_id, &msg, false);
                     Ok(())
                 }),
             }
             return;
         }
     };
+    let target_base = if brief.base_branch.trim().is_empty()
+        && brief.factory.delivery_mode == claudette::model::DeliveryMode::IntegrationBranch
+    {
+        claudette::git::default_branch(
+            &brief.repo_path.to_string_lossy(),
+            brief.default_remote.as_deref(),
+        )
+        .await
+        .unwrap_or_else(|_| "main".to_string())
+    } else {
+        brief.base_branch.clone()
+    };
+    let vars = lead_vars(
+        &brief.factory,
+        &brief.worktree_path,
+        &brief.branch_name,
+        &target_base,
+    );
     let skills = claudette::slash_commands::discover_slash_commands(Some(&brief.repo_path));
-    let sent = match recipe::render_prompt(&brief.role, &brief.vars, &skills) {
+    let sent = match recipe::render_prompt(&brief.role, &vars, &skills) {
         Ok(prompt) => {
             let text = with_source_chat(host, prompt.text, brief.source_chat.as_deref());
             let agent = brief.role.agents.first().cloned().unwrap_or_default();
@@ -244,6 +261,10 @@ pub(crate) fn validate_factory_setup_in(
         .max_workers
         .or_else(|| defaults.as_ref().ok().and_then(|d| d.max_workers))
         .unwrap_or(DEFAULT_MAX_WORKERS);
+    let delivery_mode = input
+        .delivery_mode
+        .or_else(|| defaults.as_ref().ok().and_then(|d| d.delivery_mode))
+        .unwrap_or_default();
     issues.extend(setup::setup_issues(
         db,
         &SetupCheck {
@@ -253,6 +274,8 @@ pub(crate) fn validate_factory_setup_in(
             budget_usd: input.budget_usd,
             tasks: &input.tasks,
             source_chat_session_id: input.source_chat_session_id.as_deref(),
+            delivery_mode: Some(delivery_mode),
+            integration_branch: input.integration_branch.as_deref(),
         },
     )?);
     let recipe_issues = match (&input.recipe, &defaults) {

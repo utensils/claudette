@@ -76,6 +76,8 @@ pub(crate) fn new_factory(lead: &str) -> NewFactory {
         permissions: FactoryPermissions::default(),
         max_workers: 2,
         budget_usd: None,
+        delivery_mode: None,
+        integration_branch: None,
     }
 }
 

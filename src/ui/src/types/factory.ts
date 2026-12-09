@@ -4,6 +4,9 @@
 export const FACTORY_STATUSES = ["active", "paused", "completed", "archived"] as const;
 export type FactoryStatus = (typeof FACTORY_STATUSES)[number];
 
+export const DELIVERY_MODES = ["per_task_pr", "integration_branch"] as const;
+export type DeliveryMode = (typeof DELIVERY_MODES)[number];
+
 export const TASK_STAGES = [
   "backlog",
   "in_flight",
@@ -110,6 +113,10 @@ export interface Factory {
   next_decision_seq: number;
   created_at: string;
   updated_at: string;
+  delivery_mode?: DeliveryMode;
+  integration_branch?: string | null;
+  pr_number?: number | null;
+  pr_url?: string | null;
 }
 
 export interface FactoryTask {
@@ -384,6 +391,15 @@ export interface EventLine {
   created_at: string;
 }
 
+export type PendingRequestKind = "question" | "plan" | "approval";
+
+export interface PendingRequestSummary {
+  run_id: string;
+  request_id: string;
+  kind: PendingRequestKind;
+  summary: string;
+}
+
 export interface FactoryStatusSnapshot {
   factory_id: string;
   name: string;
@@ -410,6 +426,12 @@ export interface FactoryStatusSnapshot {
    *  brief. Never true unless the factory is paused. Absent from older
    *  backends. */
   never_started?: boolean;
+  /** Compact summaries of pending subagent prompts. Absent when empty or on older backends. */
+  pending_requests?: PendingRequestSummary[];
+  delivery_mode?: DeliveryMode;
+  integration_branch?: string | null;
+  pr_number?: number | null;
+  pr_url?: string | null;
 }
 
 export type StallCause = "no_run" | "run_silent" | "waiting_on_lease" | "waiting_on_owner";
@@ -535,6 +557,8 @@ export interface NewFactoryRecipe {
   repo_review?: boolean;
   /** The repository's worker limit, when the backend reports one. */
   max_workers?: number | null;
+  /** The repository's `.claudette.json` `factory.delivery_mode`, or `null` when unset. */
+  delivery_mode?: DeliveryMode | null;
 }
 
 export interface NewTaskInput {
@@ -579,6 +603,11 @@ export interface CreateFactoryInput {
   /** `false` creates a paused draft that sends no brief until resumed.
    *  Omitted means start now. */
   start?: boolean | null;
+  /** Whether each task opens its own PR (`per_task_pr`, default) or tasks
+   *  land onto a shared integration branch (`integration_branch`). */
+  delivery_mode?: DeliveryMode | null;
+  /** Custom branch name when `delivery_mode` is `integration_branch`. */
+  integration_branch?: string | null;
 }
 
 export interface FactorySettingsPatch {
@@ -710,6 +739,10 @@ export interface FactoryOverviewRow {
   never_started?: boolean;
   /** Empty from an older app. */
   repository_id?: string;
+  delivery_mode?: DeliveryMode;
+  integration_branch?: string | null;
+  pr_number?: number | null;
+  pr_url?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1189,6 +1222,10 @@ export interface FactoryOverview {
   acceptance: Record<string, AcceptanceProgress>;
   /** Cost so far of each task not done, by id (absent: nothing priced). */
   task_cost_usd: Record<string, number>;
+  delivery_mode?: DeliveryMode;
+  integration_branch?: string | null;
+  pr_number?: number | null;
+  pr_url?: string | null;
 }
 
 export interface FactoriesPortfolio {

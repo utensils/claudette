@@ -143,6 +143,16 @@ pub(crate) async fn deliver_with(host: &Host, factory_id: &str) -> OrchResult<De
         let (over_budget, began) = budget_hold::observe(&db, &factory)?;
         if began {
             host.emit_factory_updated(factory_id);
+            if let Some(hold) = &over_budget {
+                host.notify_owner_action(
+                    factory_id,
+                    &format!(
+                        "Budget reached: ${:.2} spent of ${:.2}",
+                        hold.spent_usd, hold.budget_usd
+                    ),
+                    false,
+                );
+            }
         }
         let Some(batch) = orch::pending_wake(&db, factory_id)? else {
             return Ok(Delivery::Nothing);
@@ -164,6 +174,7 @@ pub(crate) async fn deliver_with(host: &Host, factory_id: &str) -> OrchResult<De
         if !lead_session_open {
             if orch::report_lead_session_missing(&db, &factory)? {
                 host.emit_factory_updated(factory_id);
+                host.notify_owner_action(factory_id, "Lead session is missing", false);
             }
             return Ok(Delivery::LeadMissing);
         }
@@ -177,7 +188,8 @@ pub(crate) async fn deliver_with(host: &Host, factory_id: &str) -> OrchResult<De
         {
             return Ok(Delivery::BudgetHeld);
         }
-        let spec = lead_send_spec(&db, &factory)?;
+        let mut spec = lead_send_spec(&db, &factory)?;
+        spec.quiet_completion = true;
         (factory, batch, spec, over_budget)
     };
     let lead_session = factory.lead_session_id.clone().unwrap_or_default();
@@ -268,6 +280,16 @@ fn claim_final_wake(
     let (hold, began) = budget_hold::observe(&db, &factory)?;
     if began {
         host.emit_factory_updated(&factory.id);
+        if let Some(h) = &hold {
+            host.notify_owner_action(
+                &factory.id,
+                &format!(
+                    "Budget reached: ${:.2} spent of ${:.2}",
+                    h.spent_usd, h.budget_usd
+                ),
+                false,
+            );
+        }
     }
     let Some(hold) = hold else {
         return Ok(FinalWake::NotOver);

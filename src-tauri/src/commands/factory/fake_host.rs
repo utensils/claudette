@@ -23,6 +23,7 @@ pub(crate) enum Call {
     CreateWorkspace {
         repo_id: String,
         name: String,
+        base_branch_override: Option<String>,
     },
     RestoreWorkspace {
         workspace_id: String,
@@ -46,6 +47,11 @@ pub(crate) enum Call {
         session: String,
         prompt: String,
     },
+    RespondPrompt {
+        session: String,
+        request_id: String,
+        reply: super::super::subagent_prompts::PromptReply,
+    },
 }
 
 /// A step a test injects into a host operation (it runs before the
@@ -63,6 +69,8 @@ pub(crate) struct FakeHost {
     me: OnceLock<Weak<FakeHost>>,
     pub calls: Mutex<Vec<Call>>,
     pub updated: Mutex<Vec<String>>,
+    /// High-signal owner notifications recorded during tests: `(factory_id, title, is_approval)`.
+    pub owner_notifications: Mutex<Vec<(String, String, bool)>>,
     /// Sessions with a live agent entry.
     pub live: Mutex<HashMap<String, SessionLiveness>>,
     /// Operations that fail: "create_workspace", "create_session", "send".
@@ -101,6 +109,9 @@ pub(crate) struct FakeHost {
     pub no_slash_commands: Mutex<HashSet<String>>,
     /// Command files: name to text.
     pub command_files: Mutex<HashMap<String, String>>,
+    /// Pending interactive prompts per chat session, for testing `run_pending_requests` / `run_respond`.
+    pub pending_prompts:
+        Mutex<HashMap<String, Vec<super::super::subagent_prompts::SessionPendingPrompt>>>,
 }
 
 impl FakeHost {
@@ -114,6 +125,7 @@ impl FakeHost {
             me: OnceLock::new(),
             calls: Mutex::default(),
             updated: Mutex::default(),
+            owner_notifications: Mutex::default(),
             live: Mutex::default(),
             fail: Mutex::default(),
             create_workspace_delay: Mutex::new(Duration::ZERO),
@@ -132,6 +144,7 @@ impl FakeHost {
             no_slash_commands: Mutex::default(),
             command_files: Mutex::default(),
             fail_session_named: Mutex::default(),
+            pending_prompts: Mutex::default(),
         });
         let _ = host.me.set(Arc::downgrade(&host));
         host
@@ -215,10 +228,12 @@ impl FactoryHost for FakeHost {
         &self,
         repo_id: &str,
         name: &str,
+        base_branch_override: Option<&str>,
     ) -> Result<CreatedWorkspace, String> {
         self.calls.lock().unwrap().push(Call::CreateWorkspace {
             repo_id: repo_id.into(),
             name: name.into(),
+            base_branch_override: base_branch_override.map(str::to_string),
         });
         let hook = self.on_create_workspace.lock().unwrap().clone();
         if let Some(hook) = hook {
@@ -421,6 +436,14 @@ impl FactoryHost for FakeHost {
         self.updated.lock().unwrap().push(factory_id.to_string());
     }
 
+    fn notify_owner_action(&self, factory_id: &str, action_title: &str, is_approval: bool) {
+        self.owner_notifications.lock().unwrap().push((
+            factory_id.to_string(),
+            action_title.to_string(),
+            is_approval,
+        ));
+    }
+
     async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String> {
         let delay = *self.send_delay.lock().unwrap();
         tokio::time::sleep(delay).await;
@@ -484,5 +507,48 @@ impl FactoryHost for FakeHost {
             label: label.to_string(),
             model: model.map_or_else(|| format!("{backend}-default"), str::to_string),
         })
+    }
+
+    async fn pending_requests(
+        &self,
+        chat_session_id: &str,
+    ) -> Vec<super::super::subagent_prompts::SessionPendingPrompt> {
+        self.pending_prompts
+            .lock()
+            .unwrap()
+            .get(chat_session_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    async fn respond_to_request(
+        &self,
+        chat_session_id: &str,
+        request_id: &str,
+        reply: super::super::subagent_prompts::PromptReply,
+    ) -> Result<usize, String> {
+        let remaining = {
+            let mut map = self.pending_prompts.lock().unwrap();
+            let list = map
+                .get_mut(chat_session_id)
+                .ok_or_else(|| format!("no pending requests for session {chat_session_id}"))?;
+            let pos = list
+                .iter()
+                .position(|p| p.request_id == request_id)
+                .ok_or_else(|| format!("no pending request {request_id}"))?;
+            list.remove(pos);
+            list.len()
+        };
+        if remaining == 0
+            && let Some(live) = self.live.lock().unwrap().get_mut(chat_session_id)
+        {
+            live.needs_attention = false;
+        }
+        self.calls.lock().unwrap().push(Call::RespondPrompt {
+            session: chat_session_id.to_string(),
+            request_id: request_id.to_string(),
+            reply,
+        });
+        Ok(remaining)
     }
 }

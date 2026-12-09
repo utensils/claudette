@@ -1588,3 +1588,98 @@ fn a_task_done_at_midnight_yesterday_counts_for_yesterday() {
     let p = pace(&done, &[], 0, since, now);
     assert_eq!(p.done_per_day, [0, 0, 0, 0, 1, 2, 1]);
 }
+
+#[test]
+fn active_lead_handles_subagent_prompts_while_paused_budget_held_stopped_or_missing_escalates() {
+    use crate::factory::lead::create_factory_with_lead;
+    use crate::factory::orchestration::{AttentionPrompt, set_attention_for_prompt};
+
+    let db = Database::open_in_memory().unwrap();
+    seed(&db);
+    let (f, lead_run) =
+        create_factory_with_lead(&db, new_factory("lead"), Vec::new(), lead_input()).unwrap();
+    let t = add_task(&db, &f, "Export CSV");
+    let worker = start(&db, &f, &t, RoleKind::Implement, "w1");
+    set_attention_for_prompt(
+        &db,
+        &worker.id,
+        &AttentionPrompt {
+            request_id: "req-csv".into(),
+            kind: "question".into(),
+            tool_name: "AskUserQuestion".into(),
+            summary: "Commas or semicolons?".into(),
+        },
+    )
+    .unwrap()
+    .unwrap();
+
+    // Active factory with healthy lead: subagent prompt is handled by the lead,
+    // NOT surfaced as an owner blocker in `needs_you`.
+    let o = overview(&db, &f);
+    assert!(
+        o.needs_you.is_empty(),
+        "active lead should handle subagent prompt without escalating to owner: {:?}",
+        o.needs_you
+    );
+    assert_eq!(o.health.kind, HealthKind::OnTrack);
+
+    // Paused factory: lead cannot wake, so subagent prompt escalates to `needs_you`.
+    pause_factory(&db, &f.id).unwrap();
+    let paused = overview(&db, &f);
+    assert_eq!(paused.needs_you.len(), 1);
+    assert_eq!(paused.needs_you[0].kind, NeedKind::Question);
+    assert_eq!(
+        paused.needs_you[0].run_id.as_deref(),
+        Some(worker.id.as_str())
+    );
+    assert_eq!(paused.needs_you[0].summary, "Commas or semicolons?");
+    resume_factory(&db, &f.id).unwrap();
+    assert!(overview(&db, &f).needs_you.is_empty());
+
+    // Lead-stopped (`lead_wakes_held`): escalates to `needs_you`.
+    crate::factory::lead_hold::hold_wakes(&db, &f).unwrap();
+    let held = overview(&db, &f);
+    assert_eq!(held.needs_you.len(), 1);
+    assert_eq!(held.needs_you[0].kind, NeedKind::Question);
+    crate::factory::lead_hold::release_wakes(&db, &f, "resume").unwrap();
+    assert!(overview(&db, &f).needs_you.is_empty());
+
+    // Budget-held: escalates to `needs_you`.
+    let mut over = db.get_factory(&f.id).unwrap().unwrap();
+    over.budget_usd = Some(1.0);
+    db.update_factory(&over).unwrap();
+    db.upsert_turn_usage(&usage("m-budget", &format!("s-{}", worker.id), Some(2.0)))
+        .unwrap();
+    let budget = overview(&db, &f);
+    assert!(
+        budget.needs_you.iter().any(
+            |n| n.kind == NeedKind::Question && n.run_id.as_deref() == Some(worker.id.as_str())
+        ),
+        "budget-held factory must escalate subagent prompt to owner: {:?}",
+        budget.needs_you
+    );
+    over.budget_usd = None;
+    db.update_factory(&over).unwrap();
+    assert!(overview(&db, &f).needs_you.is_empty());
+
+    // Lead's own run needing attention STILL surfaces to `needs_you` even while active.
+    set_attention(&db, &lead_run.id, true).unwrap().unwrap();
+    let lead_asking = overview(&db, &f);
+    assert_eq!(lead_asking.needs_you.len(), 1);
+    assert_eq!(
+        lead_asking.needs_you[0].run_id.as_deref(),
+        Some(lead_run.id.as_str())
+    );
+    set_attention(&db, &lead_run.id, false).unwrap().unwrap();
+
+    // Lead session missing: escalates subagent prompt to `needs_you`.
+    crate::factory::orchestration::report_lead_session_missing(&db, &f).unwrap();
+    let missing = overview(&db, &f);
+    assert!(
+        missing.needs_you.iter().any(
+            |n| n.kind == NeedKind::Question && n.run_id.as_deref() == Some(worker.id.as_str())
+        ),
+        "missing lead session must escalate subagent prompt to owner: {:?}",
+        missing.needs_you
+    );
+}

@@ -38,7 +38,9 @@
     "estimate_loading": "正在估算…",
     "ask_before": "以下操作会先询问你",
     "ask_merging": "合并",
+    "ask_merging_integration": "合并集成拉取请求",
     "ask_mark_ready": "将拉取请求标记为就绪",
+    "ask_mark_ready_integration": "将集成拉取请求标记为就绪",
     "ask_risky": "所有标记为有风险的内容",
     "change_in_guardrails": "在护栏中更改"
   },

@@ -34,6 +34,11 @@ pub const LEAD_WOKEN: &str = "lead_woken";
 pub const RUN_NEEDS_ATTENTION: &str = "run_needs_attention";
 /// `data.event` of the note written when a run stops needing attention.
 pub const RUN_ATTENTION_CLEARED: &str = "run_attention_cleared";
+/// `data.event` of the note written when the lead answers a subagent prompt.
+pub const LEAD_RESPONDED: &str = "lead_responded";
+/// Maximum number of prompt-specific attention wakes delivered for a single
+/// run before further prompt wakes are suppressed (runaway-loop safeguard).
+pub const MAX_PROMPT_WAKES_PER_RUN: usize = 5;
 /// `data.event` of the note written when the owner adds a task (D42).
 pub const OWNER_TASK_ADDED: &str = "owner_task_added";
 /// The longest report summary a wake line carries, in characters.
@@ -137,9 +142,11 @@ pub fn reviewer_level(requested: Option<&str>) -> &'static str {
 }
 
 /// The level a run of `kind` is sent at, given its recipe's `level`:
-/// review and merge-review runs are capped at `review` (D30).
+/// lead runs always run at [`LEAD_PERMISSION`](super::recipe::LEAD_PERMISSION)
+/// (`full`, D40), and review/merge-review runs are capped at `review` (D30).
 pub fn clamp_role_level(kind: RoleKind, level: &str) -> String {
     match kind {
+        RoleKind::Lead => super::recipe::LEAD_PERMISSION.to_string(),
         RoleKind::Review | RoleKind::MergeReview => reviewer_level(Some(level)).to_string(),
         _ if level.trim().is_empty() => "full".to_string(),
         _ => level.to_string(),
@@ -319,6 +326,16 @@ pub fn reminder_prompt(kind: RoleKind) -> String {
 
 // ----- attention -----
 
+/// Metadata for a specific interactive prompt raised by a subagent session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct AttentionPrompt {
+    pub request_id: String,
+    /// `"question"`, `"plan"`, or `"approval"`.
+    pub kind: String,
+    pub tool_name: String,
+    pub summary: String,
+}
+
 /// Flag `run_id` for attention and write a `run_needs_attention` note, or
 /// clear the flag and write `run_attention_cleared`. Only the caller whose
 /// transition happened writes the note, so racing callers write one.
@@ -346,6 +363,51 @@ pub fn set_attention(db: &Database, run_id: &str, needs: bool) -> Result<Option<
         FactoryEventKind::Note,
         body,
         Some(&serde_json::json!({ "event": key, "run_id": run.id })),
+    )?;
+    Ok(Some(run))
+}
+
+/// Flag `run_id` for attention for a specific prompt, recording `request_id`,
+/// `kind`, `tool_name`, and `summary` on the `run_needs_attention` note so the
+/// lead's wake message tells it what the subagent asked.
+///
+/// Unlike [`set_attention`], this also records a note when the run is already
+/// in [`RunStatus::NeedsAttention`] (for example when a second prompt arrives
+/// concurrently on the same run). Settled or queued runs return `Ok(None)`.
+pub fn set_attention_for_prompt(
+    db: &Database,
+    run_id: &str,
+    prompt: &AttentionPrompt,
+) -> Result<Option<FactoryRun>> {
+    let run = match runs::mark_needs_attention(db, run_id) {
+        Ok(run) => run,
+        Err(FactoryError::IllegalRunStatus { .. }) => {
+            let Some(existing) = db.get_factory_run(run_id)? else {
+                return Ok(None);
+            };
+            if existing.status != RunStatus::NeedsAttention {
+                return Ok(None);
+            }
+            existing
+        }
+        Err(e) => return Err(e),
+    };
+    let body = one_line_cut(&prompt.summary, WAKE_SUMMARY_CHARS)
+        .unwrap_or_else(|| "Run needs attention".to_string());
+    db.insert_factory_event(
+        &run.factory_id,
+        run.task_id.as_deref(),
+        Some(&run.id),
+        FactoryEventKind::Note,
+        &body,
+        Some(&serde_json::json!({
+            "event": RUN_NEEDS_ATTENTION,
+            "run_id": run.id,
+            "request_id": prompt.request_id,
+            "kind": prompt.kind,
+            "tool_name": prompt.tool_name,
+            "summary": prompt.summary,
+        })),
     )?;
     Ok(Some(run))
 }
@@ -422,25 +484,62 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
     }))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum AttentionKey {
+    /// Legacy `run_needs_attention` note with no `request_id`: reported at most
+    /// once per run.
+    LegacyRun(String),
+    /// Prompt-specific `run_needs_attention` note: deduped per `(run_id, request_id)`
+    /// and bounded by [`MAX_PROMPT_WAKES_PER_RUN`] per run.
+    Prompt(String, String),
+}
+
+impl AttentionKey {
+    fn run_id(&self) -> &str {
+        match self {
+            Self::LegacyRun(run_id) | Self::Prompt(run_id, _) => run_id,
+        }
+    }
+}
+
+fn attention_key(event: &FactoryEvent, run_id: &str) -> AttentionKey {
+    let req_id = event
+        .data
+        .as_ref()
+        .and_then(|d| d.get("request_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match req_id {
+        Some(id) => AttentionKey::Prompt(run_id.to_string(), id.to_string()),
+        None => AttentionKey::LegacyRun(run_id.to_string()),
+    }
+}
+
 /// The ids of the `run_needs_attention` notes in `window` (the events after
-/// `cursor` a batch covers) that get a wake line. Within the window a
-/// run's `run_attention_cleared` cancels its earlier needs note; of what is
-/// left, the run's newest needs note is reported, and only if the lead was
-/// never told that run needed attention. The owner answers the prompts, so
-/// later flips of the same run are not news to the lead.
+/// `cursor` a batch covers) that get a wake line.
+///
+/// - Within a window, a run's `run_attention_cleared` cancels its earlier
+///   needs notes.
+/// - Legacy notes (without `request_id`) keep the original rule: reported at
+///   most once per run.
+/// - Prompt notes (with `request_id`) are deduped by `(run_id, request_id)`
+///   and capped at [`MAX_PROMPT_WAKES_PER_RUN`] delivered wakes per run, so
+///   the lead can answer sequential or concurrent prompts without risking a
+///   runaway wake loop.
 fn attention_lines(
     db: &Database,
     factory_id: &str,
     cursor: i64,
     window: &[FactoryEvent],
 ) -> Result<std::collections::HashSet<i64>> {
-    let mut lines = surviving_needs(window.iter());
+    let lines = surviving_needs(window.iter());
     if lines.is_empty() {
         return Ok(Default::default());
     }
-    // "Told" is derived from the log, so a restart changes nothing: replay
-    // the delivered batches (each ends at a `lead_woken` cursor) with the
-    // same rule.
+    // "Told" and per-run prompt wake counts are derived from the log, so a
+    // restart changes nothing: replay the delivered batches (each ends at a
+    // `lead_woken` cursor) with the same rule.
     let history = db.list_factory_notes_any(
         factory_id,
         &[RUN_NEEDS_ATTENTION, RUN_ATTENTION_CLEARED, LEAD_WOKEN],
@@ -458,22 +557,65 @@ fn attention_lines(
         .iter()
         .filter(|e| note_key(e) != Some(LEAD_WOKEN))
         .collect();
-    let mut told = std::collections::HashSet::new();
+    let mut told: std::collections::HashSet<AttentionKey> = std::collections::HashSet::new();
+    let mut prompt_wakes: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     let mut rest = attention.as_slice();
     for end in bounds {
         let split = rest.partition_point(|e| e.id <= end);
-        told.extend(surviving_needs(rest[..split].iter().copied()).into_keys());
+        let mut batch: Vec<(AttentionKey, i64)> = surviving_needs(rest[..split].iter().copied())
+            .into_iter()
+            .collect();
+        batch.sort_by_key(|(_, id)| *id);
+        for (key, _) in batch {
+            if told.contains(&key) {
+                continue;
+            }
+            match &key {
+                AttentionKey::LegacyRun(_) => {
+                    told.insert(key);
+                }
+                AttentionKey::Prompt(run_id, _) => {
+                    let count = prompt_wakes.entry(run_id.clone()).or_default();
+                    if *count < MAX_PROMPT_WAKES_PER_RUN {
+                        *count += 1;
+                        told.insert(key);
+                    }
+                }
+            }
+        }
         rest = &rest[split..];
     }
-    lines.retain(|run_id, _| !told.contains(run_id));
-    Ok(lines.into_values().collect())
+    let mut current: Vec<(AttentionKey, i64)> = lines.into_iter().collect();
+    current.sort_by_key(|(_, id)| *id);
+    let mut selected = std::collections::HashSet::new();
+    for (key, event_id) in current {
+        if told.contains(&key) {
+            continue;
+        }
+        match &key {
+            AttentionKey::LegacyRun(_) => {
+                told.insert(key);
+                selected.insert(event_id);
+            }
+            AttentionKey::Prompt(run_id, _) => {
+                let count = prompt_wakes.entry(run_id.clone()).or_default();
+                if *count < MAX_PROMPT_WAKES_PER_RUN {
+                    *count += 1;
+                    told.insert(key);
+                    selected.insert(event_id);
+                }
+            }
+        }
+    }
+    Ok(selected)
 }
 
-/// Per run, the newest `run_needs_attention` note among `events` that no
-/// later `run_attention_cleared` of the same run cancels.
+/// Per attention key, the newest `run_needs_attention` note among `events`
+/// that no later `run_attention_cleared` of the same run cancels.
 fn surviving_needs<'a>(
     events: impl Iterator<Item = &'a FactoryEvent>,
-) -> std::collections::HashMap<String, i64> {
+) -> std::collections::HashMap<AttentionKey, i64> {
     let mut pending = std::collections::HashMap::new();
     for event in events {
         let Some(run_id) = event.run_id.as_deref() else {
@@ -481,10 +623,10 @@ fn surviving_needs<'a>(
         };
         match note_key(event) {
             Some(RUN_NEEDS_ATTENTION) => {
-                pending.insert(run_id.to_string(), event.id);
+                pending.insert(attention_key(event, run_id), event.id);
             }
             Some(RUN_ATTENTION_CLEARED) => {
-                pending.remove(run_id);
+                pending.retain(|k, _| k.run_id() != run_id);
             }
             _ => {}
         }
@@ -533,17 +675,13 @@ fn wake_item(
             .unwrap_or_else(|| id.to_string()),
         None => String::new(),
     };
-    let outcome = match event.kind {
-        FactoryEventKind::RunSettled => settled_outcome(&run),
+    let (outcome, summary) = match event.kind {
+        FactoryEventKind::RunSettled => (settled_outcome(&run), report_summary(&run)),
         _ => match note_key(event) {
-            Some(RUN_NEEDS_ATTENTION) => "needs attention".to_string(),
-            Some(super::stall::RUN_SILENT) => super::stall::silent_outcome(event),
+            Some(RUN_NEEDS_ATTENTION) => attention_wake_fields(event),
+            Some(super::stall::RUN_SILENT) => (super::stall::silent_outcome(event), None),
             _ => return Ok(None),
         },
-    };
-    let summary = match event.kind {
-        FactoryEventKind::RunSettled => report_summary(&run),
-        _ => None,
     };
     let mut role = run.role.clone();
     let mut detail = None;
@@ -757,6 +895,32 @@ fn owner_wake_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeIte
 
 fn note_key(event: &FactoryEvent) -> Option<&str> {
     event.data.as_ref()?.get("event")?.as_str()
+}
+
+fn attention_wake_fields(event: &FactoryEvent) -> (String, Option<String>) {
+    let data = event.data.as_ref();
+    let req_id = data
+        .and_then(|d| d.get("request_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(req_id) = req_id else {
+        return ("needs attention".to_string(), None);
+    };
+    let kind = data
+        .and_then(|d| d.get("kind"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("prompt");
+    let summary = data
+        .and_then(|d| d.get("summary"))
+        .and_then(|v| v.as_str())
+        .and_then(|s| one_line_cut(s, WAKE_SUMMARY_CHARS));
+    (
+        format!("waiting on {kind} (req {req_id}; call run_pending_requests / run_respond)"),
+        summary,
+    )
 }
 
 fn settled_outcome(run: &FactoryRun) -> String {

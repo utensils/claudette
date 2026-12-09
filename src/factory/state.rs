@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
 use crate::model::{
-    Factory, FactoryPermissions, FactoryStatus, FactoryTask, Recipe, TaskRisk, TaskStage,
+    DeliveryMode, Factory, FactoryPermissions, FactoryStatus, FactoryTask, Recipe, TaskRisk,
+    TaskStage,
 };
 
 use super::leases::normalize_repo_path;
@@ -55,6 +56,8 @@ pub struct NewFactory {
     pub max_workers: i64,
     /// Non-negative when set.
     pub budget_usd: Option<f64>,
+    pub delivery_mode: Option<DeliveryMode>,
+    pub integration_branch: Option<String>,
 }
 
 /// The trimmed factory name, refused when empty.
@@ -88,6 +91,78 @@ pub fn check_budget(budget_usd: Option<f64>) -> Result<()> {
     Ok(())
 }
 
+/// Validate a custom `integration_branch` name against git ref-format rules
+/// and ensure it does not match the repository's base branch.
+pub fn clean_integration_branch(branch: &str, base_branch: Option<&str>) -> Result<String> {
+    if branch.is_empty() || branch.trim().is_empty() {
+        return Err(FactoryError::Invalid(
+            "integration_branch cannot be empty".into(),
+        ));
+    }
+    if branch
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\x7f')
+    {
+        return Err(FactoryError::Invalid(format!(
+            "integration_branch {branch:?} cannot contain whitespace or control characters"
+        )));
+    }
+    if branch == "@"
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.starts_with('.')
+        || branch.ends_with('.')
+        || branch.starts_with('-')
+        || branch.ends_with(".lock")
+        || branch.contains("..")
+        || branch.contains("//")
+        || branch.contains("@{")
+        || branch
+            .chars()
+            .any(|c| matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\'))
+        || branch
+            .split('/')
+            .any(|seg| seg.is_empty() || seg.starts_with('.') || seg.ends_with(".lock"))
+    {
+        return Err(FactoryError::Invalid(format!(
+            "integration_branch {branch:?} is not a valid git branch name"
+        )));
+    }
+    if let Some(base) = base_branch.map(str::trim).filter(|b| !b.is_empty())
+        && branch == base
+    {
+        return Err(FactoryError::Invalid(format!(
+            "integration_branch {branch:?} cannot equal the repository base branch {base:?}"
+        )));
+    }
+    Ok(branch.to_string())
+}
+
+/// Validate `delivery_mode` and optional custom `integration_branch` together.
+///
+/// - In `PerTaskPr` mode, a blank/absent `integration_branch` is ignored (`Ok(None)`);
+///   a non-blank value is refused.
+/// - In `IntegrationBranch` mode, `None` means "auto-derive" (`Ok(None)`);
+///   `Some(b)` is validated with [`clean_integration_branch`] (including refusing
+///   empty or whitespace-only values).
+pub fn check_delivery_options(
+    delivery_mode: DeliveryMode,
+    integration_branch: Option<&str>,
+    base_branch: Option<&str>,
+) -> Result<Option<String>> {
+    match (delivery_mode, integration_branch) {
+        (DeliveryMode::PerTaskPr, None) => Ok(None),
+        (DeliveryMode::PerTaskPr, Some(b)) if b.trim().is_empty() => Ok(None),
+        (DeliveryMode::PerTaskPr, Some(_)) => Err(FactoryError::Invalid(
+            "integration_branch can only be set when delivery_mode is integration_branch".into(),
+        )),
+        (DeliveryMode::IntegrationBranch, None) => Ok(None),
+        (DeliveryMode::IntegrationBranch, Some(b)) => {
+            Ok(Some(clean_integration_branch(b, base_branch)?))
+        }
+    }
+}
+
 /// Refuse a recipe `validate_recipe` reports any issue for, listing them.
 pub fn check_recipe(recipe: &Recipe) -> Result<()> {
     let issues = super::recipe::validate_recipe(recipe);
@@ -117,6 +192,9 @@ pub(crate) fn new_factory_row(new: NewFactory) -> Result<Factory> {
     let name = name.as_str();
     check_max_workers(new.max_workers)?;
     check_budget(new.budget_usd)?;
+    let delivery_mode = new.delivery_mode.unwrap_or_default();
+    let integration_branch =
+        check_delivery_options(delivery_mode, new.integration_branch.as_deref(), None)?;
     Ok(Factory {
         id: uuid::Uuid::new_v4().to_string(),
         repository_id: new.repository_id.clone(),
@@ -132,6 +210,10 @@ pub(crate) fn new_factory_row(new: NewFactory) -> Result<Factory> {
         next_decision_seq: 1,
         created_at: String::new(),
         updated_at: String::new(),
+        delivery_mode,
+        integration_branch,
+        pr_number: None,
+        pr_url: None,
     })
 }
 
@@ -693,6 +775,35 @@ pub fn link_pr(
 ) -> Result<FactoryTask> {
     db.set_factory_task_pr(task_id, number, url)?
         .ok_or_else(|| FactoryError::not_found("task", task_id))
+}
+
+/// Link (or with both `None`, unlink) the factory's pull request.
+/// Validates `url` via `is_acceptable_pr_url`, extracts `pr_number` from `url`
+/// when `number` is omitted, and records a `factory_pr_linked` journal note.
+pub fn link_factory_pr(
+    db: &Database,
+    factory_id: &str,
+    number: Option<i64>,
+    url: Option<&str>,
+) -> Result<Factory> {
+    let url = url.map(str::trim).filter(|u| !u.is_empty());
+    if let Some(u) = url
+        && !super::orchestration::is_acceptable_pr_url(u)
+    {
+        return Err(FactoryError::Invalid(
+            "pr_url must be an https:// URL of at most 2048 characters with no whitespace".into(),
+        ));
+    }
+    if let Some(n) = number
+        && n < 1
+    {
+        return Err(FactoryError::Invalid(format!(
+            "pr_number must be positive, got {n}"
+        )));
+    }
+    let resolved_number = number.or_else(|| url.and_then(super::orchestration::pr_number_from_url));
+    db.update_factory_pr(factory_id, resolved_number, url)?
+        .ok_or_else(|| FactoryError::not_found("factory", factory_id))
 }
 
 /// Map a refused attach onto the error a caller sees.
@@ -1718,6 +1829,97 @@ mod tests {
         assert_eq!(
             (stored.status, stored.goal.as_str(), stored.max_workers),
             (FactoryStatus::Active, "new goal", 7)
+        );
+    }
+
+    #[test]
+    fn link_factory_pr_validates_url_extracts_number_and_surfaces_in_read_models() {
+        let db = Database::open_in_memory().unwrap();
+        seed(&db);
+        let f = create_factory(
+            &db,
+            NewFactory {
+                delivery_mode: Some(DeliveryMode::IntegrationBranch),
+                integration_branch: Some("feat/release".into()),
+                ..new_factory("lead")
+            },
+        )
+        .unwrap();
+        assert_eq!(f.delivery_mode, DeliveryMode::IntegrationBranch);
+        assert_eq!(f.integration_branch.as_deref(), Some("feat/release"));
+        assert_eq!((f.pr_number, f.pr_url.as_deref()), (None, None));
+
+        // Invalid URLs and non-positive PR numbers are rejected.
+        for bad_url in [
+            "http://github.com/org/repo/pull/1",
+            "https://github.com/org/repo/pull/1 with spaces",
+            "not-a-url",
+        ] {
+            assert!(matches!(
+                link_factory_pr(&db, &f.id, None, Some(bad_url)),
+                Err(FactoryError::Invalid(_))
+            ));
+        }
+        assert!(matches!(
+            link_factory_pr(&db, &f.id, Some(0), None),
+            Err(FactoryError::Invalid(_))
+        ));
+        assert!(matches!(
+            link_factory_pr(&db, "missing", Some(1), None),
+            Err(FactoryError::NotFound { .. })
+        ));
+
+        // Valid URL auto-extracts pr_number and records a journal note.
+        let linked = link_factory_pr(
+            &db,
+            &f.id,
+            None,
+            Some("https://github.com/org/repo/pull/42"),
+        )
+        .unwrap();
+        assert_eq!(linked.pr_number, Some(42));
+        assert_eq!(
+            linked.pr_url.as_deref(),
+            Some("https://github.com/org/repo/pull/42")
+        );
+        let notes = events_of(&db, &f.id, FactoryEventKind::Note);
+        assert!(
+            notes.iter().any(|d| {
+                d["event"] == "factory_pr_linked"
+                    && d["pr_number"] == 42
+                    && d["pr_url"] == "https://github.com/org/repo/pull/42"
+            }),
+            "{notes:?}"
+        );
+
+        // Status snapshot, overview, and portfolio row all surface the fields.
+        let snap = crate::factory::status::factory_status(&db, &f.id).unwrap();
+        assert_eq!(snap.delivery_mode, DeliveryMode::IntegrationBranch);
+        assert_eq!(snap.integration_branch.as_deref(), Some("feat/release"));
+        assert_eq!(snap.pr_number, Some(42));
+        assert_eq!(
+            snap.pr_url.as_deref(),
+            Some("https://github.com/org/repo/pull/42")
+        );
+
+        let now = chrono::Utc::now();
+        let overview = crate::factory::overview::factory_overview(&db, &f.id, now, now).unwrap();
+        assert_eq!(overview.delivery_mode, DeliveryMode::IntegrationBranch);
+        assert_eq!(overview.integration_branch.as_deref(), Some("feat/release"));
+        assert_eq!(overview.pr_number, Some(42));
+        assert_eq!(
+            overview.pr_url.as_deref(),
+            Some("https://github.com/org/repo/pull/42")
+        );
+
+        let rows = crate::factory::insights::factories_overview(&db, now).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].delivery_mode, DeliveryMode::IntegrationBranch);
+        assert_eq!(rows[0].integration_branch.as_deref(), Some("feat/release"));
+        assert_eq!(rows[0].pr_number, Some(42));
+        assert_eq!(
+            rows[0].pr_url.as_deref(),
+            Some("https://github.com/org/repo/pull/42")
         );
     }
 }

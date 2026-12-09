@@ -2347,16 +2347,22 @@ async fn auto_create_ci_fix_session(
 /// When `git_delete_branch_on_archive` is enabled, also deletes the local
 /// branch and fully removes the workspace record (preserving lifetime stats)
 /// instead of moving it to Archived status.
-/// Whether PR auto-archive may remove `workspace_id`: never the lead of
-/// an active or paused factory (D27).
+/// Whether PR auto-archive may remove `workspace_id`: never the lead or a
+/// worker workspace of an active or paused factory (D27, D29).
 fn auto_archive_allowed(db: &Database, workspace_id: &str) -> bool {
-    match claudette::ops::workspace::check_removable(db, workspace_id) {
-        Ok(()) => true,
-        Err(e) => {
-            tracing::info!(target: "claudette::scm", workspace_id, error = %e, "declining auto-archive");
-            false
-        }
+    if let Err(e) = claudette::ops::workspace::check_removable(db, workspace_id) {
+        tracing::info!(target: "claudette::scm", workspace_id, error = %e, "declining auto-archive");
+        return false;
     }
+    if crate::commands::factory::manage::in_running_factory_in(db, workspace_id) {
+        tracing::info!(
+            target: "claudette::scm",
+            workspace_id,
+            "declining auto-archive for a factory workspace"
+        );
+        return false;
+    }
+    true
 }
 
 async fn auto_archive_workspace(
@@ -2886,10 +2892,12 @@ mod tests {
                 lead_session_id: None,
                 name: "F".into(),
                 goal: String::new(),
-                recipe: Default::default(),
+                recipe: claudette::factory::recipe::default_recipe(),
                 permissions: Default::default(),
                 max_workers: 1,
                 budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
             },
         )
         .unwrap();
@@ -2929,10 +2937,12 @@ mod tests {
                 lead_session_id: None,
                 name: "F".into(),
                 goal: String::new(),
-                recipe: Default::default(),
+                recipe: claudette::factory::recipe::default_recipe(),
                 permissions: Default::default(),
                 max_workers: 1,
                 budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
             },
         )
         .unwrap();
@@ -2940,6 +2950,86 @@ mod tests {
         assert!(auto_archive_allowed(&db, "plain"));
         claudette::factory::lead::complete_factory_with_lead(&db, &factory.id).unwrap();
         assert!(auto_archive_allowed(&db, "lead"));
+    }
+
+    #[test]
+    fn pr_auto_archive_skips_worker_workspace_of_active_or_paused_factory() {
+        use claudette::factory::runs::{PlanRun, mark_running, plan_run};
+        use claudette::factory::state::{self as fs, NewFactory, NewTask, create_task};
+        use claudette::model::{RecipeAgent, RoleKind};
+
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&fixture_repo("r1", "/tmp/repo1"))
+            .unwrap();
+        for ws in ["lead", "worker", "plain"] {
+            db.insert_workspace(&fixture_workspace(ws, "r1", ws))
+                .unwrap();
+        }
+        let worker_session = db
+            .default_session_id_for_workspace("worker")
+            .unwrap()
+            .unwrap();
+        let factory = fs::create_factory(
+            &db,
+            NewFactory {
+                repository_id: "r1".into(),
+                lead_workspace_id: "lead".into(),
+                lead_session_id: None,
+                name: "F".into(),
+                goal: String::new(),
+                recipe: claudette::factory::recipe::default_recipe(),
+                permissions: Default::default(),
+                max_workers: 1,
+                budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
+            },
+        )
+        .unwrap();
+        let task = create_task(
+            &db,
+            NewTask {
+                factory_id: factory.id.clone(),
+                title: "Ship feature".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let run = plan_run(
+            &db,
+            PlanRun {
+                factory_id: factory.id.clone(),
+                task_id: Some(task.id.clone()),
+                role_kind: RoleKind::Implement,
+                role_id: "implement-routine".into(),
+                agent: RecipeAgent::default(),
+                permission: Some("full".into()),
+                deadline_at: None,
+                choice_reason: None,
+                parent_run_id: None,
+                case_insensitive_paths: false,
+            },
+        )
+        .unwrap();
+        mark_running(&db, &run.id, "worker", &worker_session).unwrap();
+
+        // Active factory: worker workspace is protected from PR auto-archive.
+        assert!(!auto_archive_allowed(&db, "worker"));
+        assert!(auto_archive_allowed(&db, "plain"));
+
+        // Paused factory: worker workspace is still protected.
+        fs::pause_factory(&db, &factory.id).unwrap();
+        assert!(!auto_archive_allowed(&db, "worker"));
+
+        // Completed factory: worker workspace behaves as ordinary again.
+        claudette::factory::runs::settle_run(
+            &db,
+            &run.id,
+            claudette::factory::runs::RunOutcome::Stopped { reason: None },
+        )
+        .unwrap();
+        claudette::factory::lead::complete_factory_with_lead(&db, &factory.id).unwrap();
+        assert!(auto_archive_allowed(&db, "worker"));
     }
 
     #[test]

@@ -139,9 +139,12 @@ describe("findingLine", () => {
 
 describe("nextKey", () => {
   const next = (kind: "approve" | "review", merge: boolean) => ({ kind, owner_asked: true, merge_after_approval: merge, risky: false });
-  it("says the pull request is merged after approval only when approval merges", () => {
+  it("says the pull request is merged after approval only when approval merges in per_task_pr mode", () => {
     expect(nextKey(next("approve", true))).toBe("approve_merge");
     expect(nextKey(next("approve", false))).toBe("approve");
     expect(nextKey(next("review", true))).toBe("review");
+    expect(nextKey(next("approve", true), "integration_branch")).toBe("approve_integration");
+    expect(nextKey(next("approve", false), "integration_branch")).toBe("approve_integration");
+    expect(nextKey(next("review", true), "integration_branch")).toBe("review");
   });
 });

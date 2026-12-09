@@ -232,6 +232,8 @@ fn the_real_factory_listing_gains_the_tool_only_for_an_ordinary_chat() {
             permissions: Default::default(),
             max_workers: 2,
             budget_usd: None,
+            delivery_mode: None,
+            integration_branch: None,
         },
         vec![],
         NewLeadRun {

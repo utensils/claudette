@@ -3,6 +3,7 @@
 // translation keys plus parameters. Nothing here formats a word.
 import type {
   AcceptanceProgress,
+  DeliveryMode,
   FactoryOverview,
   FactoryStatusSnapshot,
   FactoryTask,
@@ -534,8 +535,13 @@ export function needView(item: NeedItem): NeedView {
 }
 
 /** Whether the factory's permissions let an approval also merge (the label says so only then). */
-export function approveKey(item: Pick<NeedItem, "merge_after_approval">): string {
-  return item.merge_after_approval ? "needs.approve_merge" : "needs.approve";
+export function approveKey(
+  item: Pick<NeedItem, "merge_after_approval">,
+  deliveryMode: DeliveryMode = "per_task_pr",
+): string {
+  return item.merge_after_approval && deliveryMode !== "integration_branch"
+    ? "needs.approve_merge"
+    : "needs.approve";
 }
 
 /** Task title for an item, falling back through the store's tasks. */

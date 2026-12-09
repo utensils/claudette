@@ -103,6 +103,19 @@ export function archiveFactory(factoryId: string, archiveWorkers: boolean): Prom
   return invoke("archive_factory", { factoryId, archiveWorkers });
 }
 
+/** Link a factory to its single pull request (for integration-branch delivery). */
+export function linkFactoryPr(
+  factoryId: string,
+  prNumber?: number | null,
+  prUrl?: string | null,
+): Promise<Factory> {
+  return invoke("link_factory_pr", {
+    factoryId,
+    prNumber: prNumber ?? null,
+    prUrl: prUrl ?? null,
+  });
+}
+
 export function createFactoryTask(input: NewTaskInput): Promise<FactoryTask> {
   return invoke("create_factory_task", { input });
 }

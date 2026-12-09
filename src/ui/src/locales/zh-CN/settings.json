@@ -227,6 +227,8 @@
   "notifications_volume_aria": "通知音量",
   "notifications_mute": "静音所有声音",
   "notifications_mute_desc": "在不更改其他设置的情况下静音所有通知声音。",
+  "notifications_factory_subagent": "工厂子代理通知",
+  "notifications_factory_subagent_desc": "为单个 worker 和审阅者活动播放声音并显示通知。关闭时，仅 lead 和工厂里程碑会通知您。",
   "notifications_event_sounds": "事件声音",
   "notifications_event_sounds_desc_install": "安装一个音效包以配置事件声音。",
   "notifications_event_sounds_desc_configure": "为每个通知事件配置播放的声音。",

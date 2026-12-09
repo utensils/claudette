@@ -68,5 +68,6 @@
   "inbox_oldest": "La más antigua espera desde hace {{duration}}.",
   "review_them": "Revisarlas",
   "today": "{{amount}} hoy",
-  "spend_today": "{{amount}} hoy"
+  "spend_today": "{{amount}} hoy",
+  "pr": "PR #{{number}}"
 }

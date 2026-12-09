@@ -38,7 +38,9 @@
     "estimate_loading": "Estimating…",
     "ask_before": "Will ask you before",
     "ask_merging": "Merging",
+    "ask_merging_integration": "Merging the integration pull request",
     "ask_mark_ready": "Marking pull requests ready",
+    "ask_mark_ready_integration": "Marking the integration pull request ready",
     "ask_risky": "Anything marked risky",
     "change_in_guardrails": "Change in Guardrails"
   },

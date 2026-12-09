@@ -162,6 +162,35 @@ pub(crate) fn link_task_with<H: FactoryHost>(
     Ok(task)
 }
 
+/// Link the factory's pull request (for integration-branch delivery). Only
+/// the given fields change, and `pr_number` is extracted from `pr_url` when
+/// omitted. An empty input is refused with `invalid`.
+pub(crate) fn link_factory_pr_with<H: FactoryHost>(
+    host: &H,
+    factory_id: &str,
+    pr_number: Option<i64>,
+    pr_url: Option<&str>,
+) -> CmdResult<Factory> {
+    let trimmed_url = pr_url.map(str::trim).filter(|u| !u.is_empty());
+    if pr_number.is_none() && trimmed_url.is_none() {
+        return Err(
+            FactoryError::Invalid("nothing to link: pass pr_number or pr_url".into()).into(),
+        );
+    }
+    if pr_url.is_some() && trimmed_url.is_none() {
+        return Err(FactoryError::Invalid("pr_url is empty".into()).into());
+    }
+    let db = open(host.db_path())?;
+    let current = factory(&db, factory_id)?;
+    let effective_url = trimmed_url.or(current.pr_url.as_deref());
+    let effective_number = pr_number
+        .or_else(|| trimmed_url.and_then(claudette::factory::orchestration::pr_number_from_url))
+        .or(current.pr_number);
+    let updated = state::link_factory_pr(&db, factory_id, effective_number, effective_url)?;
+    host.factory_updated(factory_id);
+    Ok(updated)
+}
+
 // ----- journal -----
 //
 // `journal::*` itself refuses an unknown factory (`not_found`) and empty
@@ -231,6 +260,7 @@ pub(crate) fn add_task_owner_action_with<H: FactoryHost>(
     let db = open(host.db_path())?;
     let event = journal::add_owner_action(&db, factory_id, task_id, text)?;
     host.factory_updated(factory_id);
+    host.notify_owner_action(factory_id, &event.body, task_id.is_some());
     Ok(event)
 }
 
@@ -368,6 +398,16 @@ pub(crate) fn link_task_inner(
     link: LinkInput,
 ) -> CmdResult<FactoryTask> {
     link_task_with(&TauriHost { app, state }, factory_id, task_id, link)
+}
+
+pub(crate) fn link_factory_pr_inner(
+    app: &AppHandle,
+    state: &AppState,
+    factory_id: &str,
+    pr_number: Option<i64>,
+    pr_url: Option<&str>,
+) -> CmdResult<Factory> {
+    link_factory_pr_with(&TauriHost { app, state }, factory_id, pr_number, pr_url)
 }
 
 #[allow(dead_code)] // Called by T9 (IPC/CLI) and T10 (MCP tools).

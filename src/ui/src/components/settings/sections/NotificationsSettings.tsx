@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useAppStore } from "../../../stores/useAppStore";
 import {
   getAppSetting,
   setAppSetting,
@@ -78,6 +79,11 @@ export function NotificationsSettings() {
   ]);
   const [volume, setVolume] = useState(100);
   const [muted, setMuted] = useState(false);
+  const [factorySubagentNotifications, setFactorySubagentNotificationsLocal] =
+    useState(false);
+  const setFactorySubagentNotificationsStore = useAppStore(
+    (s) => s.setFactorySubagentNotifications,
+  );
   const [activePack, setActivePack] = useState("");
   const [activePackLoaded, setActivePackLoaded] = useState(false);
   const [installed, setInstalled] = useState<InstalledSoundPack[]>([]);
@@ -118,6 +124,13 @@ export function NotificationsSettings() {
     getAppSetting("cesp_muted")
       .then((val) => setMuted(val === "true"))
       .catch(() => {});
+    getAppSetting("factory_subagent_notifications")
+      .then((val) => {
+        const enabled = val === "true";
+        setFactorySubagentNotificationsLocal(enabled);
+        setFactorySubagentNotificationsStore(enabled);
+      })
+      .catch(() => {});
     getAppSetting("cesp_active_pack")
       .then((val) => {
         if (val) setActivePack(val);
@@ -130,7 +143,7 @@ export function NotificationsSettings() {
         if (val) setNotificationCommand(val);
       })
       .catch(() => {});
-  }, [loadInstalled]);
+  }, [loadInstalled, setFactorySubagentNotificationsStore]);
 
   useEffect(() => {
     if (!activePackLoaded) return;
@@ -189,6 +202,23 @@ export function NotificationsSettings() {
       await setAppSetting("cesp_muted", next ? "true" : "false");
     } catch {
       // best-effort
+    }
+  };
+
+  const handleFactorySubagentToggle = async () => {
+    const next = !factorySubagentNotifications;
+    setFactorySubagentNotificationsLocal(next);
+    setFactorySubagentNotificationsStore(next);
+    try {
+      setError(null);
+      await setAppSetting(
+        "factory_subagent_notifications",
+        next ? "true" : "false",
+      );
+    } catch (e) {
+      setFactorySubagentNotificationsLocal(!next);
+      setFactorySubagentNotificationsStore(!next);
+      setError(String(e));
     }
   };
 
@@ -421,6 +451,31 @@ export function NotificationsSettings() {
           checked={muted}
           label={t("notifications_mute")}
           onChange={() => void handleMuteToggle()}
+        />
+      </SettingRow>
+
+      {/* 4b. Factory subagent notifications */}
+      <SettingRow
+        id="factory-subagent-notifications"
+        label={t("notifications_factory_subagent")}
+        description={t("notifications_factory_subagent_desc")}
+        modified={isKeyModified(
+          "factory_subagent_notifications",
+          String(factorySubagentNotifications),
+        )}
+        onReset={() => {
+          if (
+            factorySubagentNotifications !==
+            defaultBool("factory_subagent_notifications")
+          ) {
+            void handleFactorySubagentToggle();
+          }
+        }}
+      >
+        <SettingToggle
+          checked={factorySubagentNotifications}
+          label={t("notifications_factory_subagent")}
+          onChange={() => void handleFactorySubagentToggle()}
         />
       </SettingRow>
 

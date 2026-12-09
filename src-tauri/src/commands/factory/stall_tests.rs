@@ -84,6 +84,8 @@ fn fx() -> Fx {
             permissions: FactoryPermissions::default(),
             max_workers: 3,
             budget_usd: None,
+            delivery_mode: None,
+            integration_branch: None,
         },
     )
     .unwrap();
@@ -251,6 +253,7 @@ fn a_turn_records_its_activity_at_most_every_few_seconds() {
         f.host.runtime(),
         &AgentEvent::Stream(StreamEvent::Result {
             subtype: "success".into(),
+            is_error: None,
             result: None,
             total_cost_usd: None,
             duration_ms: None,
@@ -587,6 +590,8 @@ async fn a_never_started_draft_reports_no_stall_and_wakes_nobody() {
             permissions: Default::default(),
             max_workers: 2,
             budget_usd: None,
+            delivery_mode: None,
+            integration_branch: None,
         },
         vec![NewTask {
             title: "Login form".into(),

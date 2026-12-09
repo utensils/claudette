@@ -77,6 +77,7 @@
     "fix": "Siguiente: una ronda de corrección atiende los hallazgos y luego se revisa de nuevo.",
     "approve": "Siguiente: espera tu aprobación.",
     "approve_merge": "Siguiente: espera tu aprobación y después se fusiona el pull request.",
+    "approve_integration": "Siguiente: espera tu aprobación y luego aterriza en la rama de integración.",
     "nothing": "No queda nada por hacer."
   },
   "cost": {

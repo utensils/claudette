@@ -248,7 +248,13 @@ pub(super) async fn route_process_control_request(
     drop(agents);
 
     if let Some(kind) = kind {
-        crate::commands::factory::orchestrator::on_attention(app, chat_session_id);
+        let attention_prompt =
+            claudette::factory::prompts::build_attention_prompt(tool_use_id, tool_name, input);
+        crate::commands::factory::orchestrator::on_attention_prompt(
+            app,
+            chat_session_id,
+            attention_prompt,
+        );
         let payload = serde_json::json!({
             "workspace_id": workspace_id,
             "chat_session_id": chat_session_id,
@@ -294,7 +300,12 @@ pub(super) async fn route_process_control_request(
                 }
             };
 
-            if should_notify {
+            if should_notify
+                && !crate::commands::factory::notifications::should_suppress_session_notification(
+                    &app_state.db_path,
+                    &session_id_for_notify,
+                )
+            {
                 crate::tray::notify_attention(&app_for_notify, &ws_id_for_notify, kind);
             }
         });
@@ -1108,9 +1119,14 @@ pub async fn send_chat_message(
     // persisted user message carries the task id for the "Scheduled" badge.
     // `None` for ordinary user / IPC sends.
     scheduled_task_id: Option<String>,
+    // When `Some(true)`, suppress clean `Finished` completion notifications
+    // for this turn while still notifying on `Error` (autonomous factory lead
+    // wakes).
+    quiet_completion: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    let quiet_completion = quiet_completion.unwrap_or(false);
     let startup = state.session_startup.acquire(&session_id).await;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
 
@@ -1361,7 +1377,9 @@ pub async fn send_chat_message(
     // AgentQuestionCard dismissed on a new user message — the CLI is actually
     // blocked mid-turn and needs an explicit control_response. The drain is
     // synchronous (under the lock); the deny sends happen after we drop it.
+    let had_attention = session.needs_attention;
     let to_deny_new_turn = super::interaction::drain_parent_permissions(session);
+    let drained_cleared_attention = had_attention && !session.needs_attention;
 
     // If a previous turn is still running and there's no persistent session,
     // stop the stale process. With a persistent session, the process is shared
@@ -1377,21 +1395,37 @@ pub async fn send_chat_message(
             "stopping stale process before new turn"
         );
         drop(agents); // release lock while waiting
-        if let Some((ref ps, drained)) = to_deny_new_turn {
-            deny_drained_permissions(drained, ps, "User sent a new message instead of answering.")
-                .await;
+        if let Some(drained) = to_deny_new_turn {
+            deny_drained_permissions(
+                state.inner(),
+                drained,
+                "User sent a new message instead of answering.",
+            )
+            .await;
+        }
+        if drained_cleared_attention {
+            crate::tray::rebuild_tray(&app);
+            crate::commands::factory::orchestrator::on_attention_cleared(&app, &chat_session_id);
         }
         let _ = agent::stop_agent(old_pid).await;
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         agents = state.agents.write().await;
         let session = agents.get_mut(&chat_session_id).ok_or("Session lost")?;
         session.active_pid = None;
-    } else if let Some((ref ps, drained)) = to_deny_new_turn {
+    } else if let Some(drained) = to_deny_new_turn {
         // No stale-pid teardown — release the lock just for the deny sends,
         // then re-acquire so the rest of this function can mutate the session.
         drop(agents);
-        deny_drained_permissions(drained, ps, "User sent a new message instead of answering.")
-            .await;
+        deny_drained_permissions(
+            state.inner(),
+            drained,
+            "User sent a new message instead of answering.",
+        )
+        .await;
+        if drained_cleared_attention {
+            crate::tray::rebuild_tray(&app);
+            crate::commands::factory::orchestrator::on_attention_cleared(&app, &chat_session_id);
+        }
         agents = state.agents.write().await;
     }
     let session = agents.get_mut(&chat_session_id).ok_or("Session lost")?;
@@ -1457,9 +1491,13 @@ pub async fn send_chat_message(
         session.mcp_config_dirty = false;
         if stale_pid.is_some() || to_deny_mcp.is_some() {
             drop(agents);
-            if let Some((ref ps, drained)) = to_deny_mcp {
-                deny_drained_permissions(drained, ps, "Session restarted with new MCP config.")
-                    .await;
+            if let Some(drained) = to_deny_mcp {
+                deny_drained_permissions(
+                    state.inner(),
+                    drained,
+                    "Session restarted with new MCP config.",
+                )
+                .await;
             }
             if let Some(pid) = stale_pid {
                 let _ = agent::stop_agent_graceful(pid).await;
@@ -1482,14 +1520,34 @@ pub async fn send_chat_message(
     // MCP nudges (scheduling always; `send_to_user` and the interaction tools
     // when their toggles are on) → per-repo instructions. Resume turns reuse
     // the persistent CLI process and never re-pass the prompt.
-    let nudge = claudette::agent_mcp::compose_mcp_nudge_for_harness(
-        backend_runtime.harness,
-        send_to_user_enabled,
-        interaction_enabled,
-        rich_blocks_enabled,
-    );
-    let harness_rules =
-        claudette::agent_mcp::harness_mcp_rules(backend_runtime.harness, interaction_enabled);
+    //
+    // Factory subagents (implement, fix, review, merge-review) do not talk to
+    // the human owner directly: omit the ordinary-chat "block on the user"
+    // interaction nudge and route any questions/approvals to the factory lead.
+    let is_factory_subagent = factory_session
+        .active_run
+        .as_ref()
+        .is_some_and(|r| r.role_kind != claudette::model::RoleKind::Lead)
+        || factory_session.reviewer;
+    let (nudge, harness_rules) = if is_factory_subagent {
+        (
+            claudette::agent_mcp::compose_factory_subagent_mcp_nudge(
+                send_to_user_enabled,
+                rich_blocks_enabled,
+            ),
+            Some(claudette::agent_mcp::claude_code_factory_subagent_rules()),
+        )
+    } else {
+        (
+            claudette::agent_mcp::compose_mcp_nudge_for_harness(
+                backend_runtime.harness,
+                send_to_user_enabled,
+                interaction_enabled,
+                rich_blocks_enabled,
+            ),
+            claudette::agent_mcp::harness_mcp_rules(backend_runtime.harness, interaction_enabled),
+        )
+    };
     let custom_instructions = claudette::global_prompt::compose_system_prompt(
         session.custom_instructions.as_deref(),
         Some(nudge.as_str()),
@@ -1708,8 +1766,13 @@ pub async fn send_chat_message(
         session.session_exited_plan = false;
         if stale_pid.is_some() || to_deny_drift.is_some() {
             drop(agents);
-            if let Some((ref ps, drained)) = to_deny_drift {
-                deny_drained_permissions(drained, ps, "Session restarted with new flags.").await;
+            if let Some(drained) = to_deny_drift {
+                deny_drained_permissions(
+                    state.inner(),
+                    drained,
+                    "Session restarted with new flags.",
+                )
+                .await;
             }
             if let Some(pid) = stale_pid {
                 let _ = agent::stop_agent_graceful(pid).await;
@@ -1882,10 +1945,10 @@ pub async fn send_chat_message(
         session.posted_env_trust_warning = false;
         if stale_pid.is_some() || to_deny_env.is_some() {
             drop(agents);
-            if let Some((ref ps, drained)) = to_deny_env {
+            if let Some(drained) = to_deny_env {
                 deny_drained_permissions(
+                    state.inner(),
                     drained,
-                    ps,
                     "Session restarted because workspace env changed.",
                 )
                 .await;
@@ -2148,9 +2211,9 @@ pub async fn send_chat_message(
                             harness_name: Some("acp".to_string()),
                             model: settings.model.clone(),
                             permission_level,
-                            // T27 covers Antigravity only; a generic ACP
-                            // reviewer still asks the owner.
-                            review_session: false,
+                            review_session: claudette::agent::review_gate::is_review_session(
+                                codex_permission_level_for_persistent,
+                            ),
                             plan_mode: settings.plan_mode,
                             reasoning_effort: settings.effort.clone(),
                             resume_session_id: is_resume.then(|| sid.clone()),
@@ -2186,7 +2249,10 @@ pub async fn send_chat_message(
                 | claudette::agent::AgentHarnessKind::Acp
         ) {
             let acp_perm = match codex_permission_level {
-                CodexPermissionLevel::Readonly => AcpPermissionLevel::Readonly,
+                // A review session is read-only for ACP modes, like the spawn mapping.
+                CodexPermissionLevel::Readonly | CodexPermissionLevel::Review => {
+                    AcpPermissionLevel::Readonly
+                }
                 CodexPermissionLevel::Standard => AcpPermissionLevel::Standard,
                 CodexPermissionLevel::Full => AcpPermissionLevel::Full,
             };
@@ -3321,13 +3387,26 @@ pub async fn send_chat_message(
                 )
                 .await;
                 if !needs_attention {
-                    let event = if subtype == "success" {
-                        crate::tray::NotificationEvent::Finished
-                    } else {
-                        crate::tray::NotificationEvent::Error
-                    };
-                    fire_completion_notification(&db_path, &app_state.cesp_playback, event, &ws_id)
+                    let is_error = subtype != "success";
+                    if !crate::commands::factory::notifications::should_suppress_completion_notification(
+                        &db_path,
+                        &chat_session_id_for_stream,
+                        is_error,
+                        quiet_completion,
+                    ) {
+                        let event = if is_error {
+                            crate::tray::NotificationEvent::Error
+                        } else {
+                            crate::tray::NotificationEvent::Finished
+                        };
+                        fire_completion_notification(
+                            &db_path,
+                            &app_state.cesp_playback,
+                            event,
+                            &ws_id,
+                        )
                         .await;
+                    }
                     notified_via_result = true;
                 }
 
@@ -3480,13 +3559,26 @@ pub async fn send_chat_message(
                     .is_some_and(|s| s.needs_attention);
                 let app_state = app.state::<crate::state::AppState>();
                 if !needs_attention_now && !notified_via_result {
-                    let event = if exit_code == Some(0) {
-                        crate::tray::NotificationEvent::Finished
-                    } else {
-                        crate::tray::NotificationEvent::Error
-                    };
-                    fire_completion_notification(&db_path, &app_state.cesp_playback, event, &ws_id)
+                    let is_error = exit_code != Some(0);
+                    if !crate::commands::factory::notifications::should_suppress_completion_notification(
+                        &db_path,
+                        &chat_session_id_for_stream,
+                        is_error,
+                        quiet_completion,
+                    ) {
+                        let event = if is_error {
+                            crate::tray::NotificationEvent::Error
+                        } else {
+                            crate::tray::NotificationEvent::Finished
+                        };
+                        fire_completion_notification(
+                            &db_path,
+                            &app_state.cesp_playback,
+                            event,
+                            &ws_id,
+                        )
                         .await;
+                    }
                 }
 
                 drop(agents);

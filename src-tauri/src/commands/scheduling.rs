@@ -625,6 +625,9 @@ async fn dispatch_task_prompt_inner(
             false,
             false,
             input_values,
+            None,
+            None,
+            false,
             &app,
             &state,
         )
@@ -786,8 +789,13 @@ pub(crate) struct DispatchOptions {
     pub effort: Option<String>,
     /// Pass it explicitly for automated sends: a missing level means `full`.
     pub permission_level: Option<String>,
+    /// Override plan mode for this turn (`None` defaults to `false`).
+    pub plan_mode: Option<bool>,
     pub scheduled_task_id: Option<String>,
     pub announce_session: Option<claudette::model::ChatSession>,
+    /// Suppress clean `Finished` completion notifications (still alerts on
+    /// `Error`). Used for autonomous factory lead wake turns.
+    pub quiet_completion: bool,
 }
 
 /// The scheduler's dispatch path with every override exposed, for other
@@ -804,8 +812,10 @@ pub(crate) async fn dispatch_prompt_with(
         model,
         effort,
         permission_level,
+        plan_mode,
         scheduled_task_id,
         announce_session,
+        quiet_completion,
     } = opts;
     let state = app.state::<AppState>();
     let message_id = uuid::Uuid::new_v4().to_string();
@@ -822,13 +832,14 @@ pub(crate) async fn dispatch_prompt_with(
             model,
             None,
             None,
-            None,
+            plan_mode,
             effort,
             None,
             None,
             backend_id,
             None,
             scheduled_task_id.clone(),
+            quiet_completion.then_some(true),
             app.clone(),
             state,
         ),

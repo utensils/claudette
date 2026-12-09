@@ -125,14 +125,61 @@ fn counted_lines(stat: &[(String, u64, u64)]) -> u64 {
         .sum()
 }
 
+/// Intersect two sets of `(start, count)` added-line ranges (both in `head`'s
+/// line coordinates). Used when `base != first_base` so lines merged in from
+/// an advancing base/integration branch (which are absent from `base..head`) are
+/// excluded from `fix_ranges`.
+fn intersect_line_ranges(
+    a: &HashMap<String, Vec<(u64, u64)>>,
+    b: &HashMap<String, Vec<(u64, u64)>>,
+) -> HashMap<String, Vec<(u64, u64)>> {
+    let mut out = HashMap::new();
+    for (path, spans_a) in a {
+        let Some(spans_b) = b.get(path) else {
+            continue;
+        };
+        let mut kept = Vec::new();
+        for &(s1, c1) in spans_a {
+            let e1 = s1.saturating_add(c1);
+            for &(s2, c2) in spans_b {
+                let e2 = s2.saturating_add(c2);
+                let start = s1.max(s2);
+                let end = e1.min(e2);
+                if start < end {
+                    kept.push((start, end - start));
+                }
+            }
+        }
+        if !kept.is_empty() {
+            kept.sort_unstable();
+            let mut merged: Vec<(u64, u64)> = Vec::with_capacity(kept.len());
+            for (start, count) in kept {
+                if let Some(last) = merged.last_mut()
+                    && start <= last.0.saturating_add(last.1)
+                {
+                    let end = last
+                        .0
+                        .saturating_add(last.1)
+                        .max(start.saturating_add(count));
+                    last.1 = end - last.0;
+                } else {
+                    merged.push((start, count));
+                }
+            }
+            out.insert(path.clone(), merged);
+        }
+    }
+    out
+}
+
 /// Measure the branch in `worktree`: `None` when a commit is unknown or
 /// git fails. `round1_base` and `round1_head` are the first counted
 /// round's; `base` and `head` this round's. The original change is
 /// `round1_base..round1_head`. The fixes are `round1_head..head`, except
-/// when the base moved (the branch merged the base branch in): then they
-/// are the lines the branch's own non-merge commits since round 1 changed,
-/// so the merged-in work does not count as fix lines. The added-line
-/// ranges still come from the plain diffs (see `.lead-pr.md`).
+/// when the base moved (the branch merged the base/integration branch in):
+/// then `fix_lines` counts only the branch's own non-merge commits since
+/// round 1, and `fix_ranges` is intersected with `branch_ranges` (`base..head`)
+/// so lines brought in from the moved base are not falsely counted as fix code.
 pub async fn measure(
     worktree: &str,
     round1_base: Option<&str>,
@@ -148,6 +195,9 @@ pub async fn measure(
     let original = crate::git::diff_numstat(worktree, first_base, first)
         .await
         .ok()?;
+    let branch_ranges = crate::diff::added_line_ranges(worktree, base, head)
+        .await
+        .ok()?;
     let (fix_lines, fix_ranges) = if first == head {
         (0, HashMap::new())
     } else {
@@ -158,14 +208,16 @@ pub async fn measure(
                 .await
                 .ok()?
         };
-        let ranges = crate::diff::added_line_ranges(worktree, first, head)
+        let raw_ranges = crate::diff::added_line_ranges(worktree, first, head)
             .await
             .ok()?;
+        let ranges = if base == first_base {
+            raw_ranges
+        } else {
+            intersect_line_ranges(&raw_ranges, &branch_ranges)
+        };
         (counted_lines(&fix), ranges)
     };
-    let branch_ranges = crate::diff::added_line_ranges(worktree, base, head)
-        .await
-        .ok()?;
     Some(Measured {
         original_lines: counted_lines(&original),
         fix_lines,

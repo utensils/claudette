@@ -168,7 +168,7 @@ fn opt_to_json<T: Serialize>(value: Option<&T>) -> rusqlite::Result<Option<Strin
 
 const FACTORY_COLUMNS: &str = "id, repository_id, lead_workspace_id, lead_session_id, name, goal,
     recipe_json, permissions_json, max_workers, budget_usd, status, next_decision_seq,
-    created_at, updated_at";
+    created_at, updated_at, delivery_mode, integration_branch, pr_number, pr_url";
 
 fn read_factory(row: &Row<'_>) -> rusqlite::Result<Factory> {
     Ok(Factory {
@@ -186,6 +186,10 @@ fn read_factory(row: &Row<'_>) -> rusqlite::Result<Factory> {
         next_decision_seq: row.get(11)?,
         created_at: row.get(12)?,
         updated_at: row.get(13)?,
+        delivery_mode: enum_col(row, 14)?,
+        integration_branch: row.get(15)?,
+        pr_number: row.get(16)?,
+        pr_url: row.get(17)?,
     })
 }
 
@@ -331,7 +335,7 @@ impl Database {
         self.conn.query_row(
             &format!(
                 "INSERT INTO factories ({FACTORY_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16, ?17)
                  RETURNING {FACTORY_COLUMNS}"
             ),
             params![
@@ -348,6 +352,10 @@ impl Database {
                 f.status.as_str(),
                 f.next_decision_seq,
                 stamp,
+                f.delivery_mode.as_str(),
+                f.integration_branch,
+                f.pr_number,
+                f.pr_url,
             ],
             read_factory,
         )
@@ -754,6 +762,10 @@ mod tests {
             next_decision_seq: 1,
             created_at: STAMP.into(),
             updated_at: STAMP.into(),
+            delivery_mode: crate::model::DeliveryMode::PerTaskPr,
+            integration_branch: None,
+            pr_number: None,
+            pr_url: None,
         }
     }
 
@@ -997,6 +1009,10 @@ mod tests {
             next_decision_seq: 1,
             created_at: "c".into(),
             updated_at: "u".into(),
+            delivery_mode: crate::model::DeliveryMode::PerTaskPr,
+            integration_branch: None,
+            pr_number: None,
+            pr_url: None,
         };
         assert_eq!(db.get_factory("f1").unwrap(), Some(expected));
     }

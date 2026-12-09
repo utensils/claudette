@@ -77,6 +77,7 @@
     "fix": "Als Nächstes: Eine Fix-Runde behebt die Befunde, danach wird erneut geprüft.",
     "approve": "Als Nächstes: Sie wartet auf deine Freigabe.",
     "approve_merge": "Als Nächstes: Sie wartet auf deine Freigabe, danach wird der Pull Request gemergt.",
+    "approve_integration": "Als Nächstes: Sie wartet auf deine Freigabe und landet danach auf dem Integrations-Branch.",
     "nothing": "Es ist nichts mehr zu tun."
   },
   "cost": {

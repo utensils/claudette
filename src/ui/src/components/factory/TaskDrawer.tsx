@@ -54,6 +54,7 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
   const { t: td } = useTranslation("factoryDetail");
   const runs = useAppStore((s) => s.runsByFactory[factoryId]) ?? NO_RUNS;
   const tasks = useAppStore((s) => s.tasksByFactory[factoryId]) ?? NO_TASKS;
+  const factory = useAppStore((s) => s.factories.find((f) => f.id === factoryId));
   const backends = useAppStore((s) => s.agentBackends);
   const approval = useAppStore((s) =>
     s.statusByFactory[factoryId]?.stages
@@ -64,6 +65,7 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
   // A new object on every refresh of the factory's status, which a
   // `factory-updated` event triggers: the cue to read what the log gained.
   const snapshot = useAppStore((s) => s.statusByFactory[factoryId]);
+  const deliveryMode = snapshot?.delivery_mode ?? factory?.delivery_mode ?? "per_task_pr";
   const { events, error: eventsError } = useFactoryEvents(factoryId, task.id, snapshot);
   const { story, storyError, rounds, roundsError, refresh } = useTaskDrawerData(factoryId, task.id, snapshot);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -151,6 +153,7 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
             taskTitle={task.title}
             actionId={approvalActionId}
             changesRequested={approval?.changes_requested}
+            deliveryMode={deliveryMode}
           />
         )}
 
@@ -174,7 +177,7 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
           onChanged={refresh}
         />
         <AcceptanceSection task={task} items={story?.acceptance_items ?? null} />
-        <StorySection story={story} error={storyError} runs={runs} backends={backends} />
+        <StorySection story={story} error={storyError} runs={runs} backends={backends} deliveryMode={deliveryMode} />
         <CostSection lines={story?.cost_by_run ?? []} />
         <ReviewSection
           factoryId={factoryId}

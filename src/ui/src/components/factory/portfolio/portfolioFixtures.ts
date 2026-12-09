@@ -49,6 +49,10 @@ export function portfolioRow(id: string, over: Partial<FactoryOverviewRow> = {})
     paused_seconds: null,
     never_started: false,
     repository_id: "repo-1",
+    delivery_mode: "per_task_pr",
+    integration_branch: null,
+    pr_number: null,
+    pr_url: null,
     ...over,
   };
 }

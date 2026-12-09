@@ -77,6 +77,7 @@
     "fix": "Next: a fix round addresses the findings, then it is reviewed again.",
     "approve": "Next: it waits for your approval.",
     "approve_merge": "Next: it waits for your approval, and the pull request is merged after.",
+    "approve_integration": "Next: it waits for your approval, then lands on the integration branch.",
     "nothing": "Nothing is left to do."
   },
   "cost": {

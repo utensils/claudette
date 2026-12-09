@@ -345,6 +345,11 @@ pub fn factory_status_with(
         open_owner_actions_total,
         recent_decisions,
         spend,
+        pending_requests: Vec::new(),
+        delivery_mode: factory.delivery_mode,
+        integration_branch: factory.integration_branch,
+        pr_number: factory.pr_number,
+        pr_url: factory.pr_url,
     })
 }
 

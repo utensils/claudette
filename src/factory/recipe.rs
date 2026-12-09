@@ -22,8 +22,8 @@ use crate::db::Database;
 use crate::factory::briefs::{self, builtin_brief};
 use crate::model::factory_review_loop::{MAX_AUTO_ROUNDS, ReviewLoop};
 use crate::model::{
-    BlockingFinding, Factory, FactoryPermissions, FactoryTask, PromptSource, Recipe, RecipeAgent,
-    RecipeMerge, RecipeRole, RoleKind,
+    BlockingFinding, DeliveryMode, Factory, FactoryPermissions, FactoryTask, PromptSource, Recipe,
+    RecipeAgent, RecipeMerge, RecipeRole, RoleKind,
 };
 use crate::slash_commands::SlashCommand;
 
@@ -384,6 +384,14 @@ pub struct PromptVars {
     /// reviewers and the merge run. Shown in the context block only, under
     /// "Prior review rounds"; not a template variable. Empty leaves it out.
     pub prior_rounds: String,
+    /// Whether each task opens its own PR (`PerTaskPr`) or verified tasks land
+    /// on a shared integration branch (`IntegrationBranch`).
+    pub delivery_mode: DeliveryMode,
+    /// The shared integration branch name in `IntegrationBranch` mode.
+    pub integration_branch: Option<String>,
+    /// The repository's target base branch (e.g. `main`), for the lead's single
+    /// integration PR in `IntegrationBranch` mode.
+    pub target_branch: Option<String>,
 }
 
 /// Standing permissions shown when the caller supplies none: the safe
@@ -416,6 +424,71 @@ pub fn describe_standing_permissions(permissions: &FactoryPermissions) -> String
     lines.join(" ")
 }
 
+/// Role- and delivery-mode-aware standing permissions. In `PerTaskPr` mode,
+/// returns [`describe_standing_permissions`] unchanged.
+pub fn describe_standing_permissions_for(
+    permissions: &FactoryPermissions,
+    delivery_mode: DeliveryMode,
+    role_kind: RoleKind,
+    integration_branch: Option<&str>,
+    target_branch: Option<&str>,
+) -> String {
+    if delivery_mode == DeliveryMode::PerTaskPr {
+        return describe_standing_permissions(permissions);
+    }
+    let integration = integration_branch
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("the integration branch");
+    let target = target_branch
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("the repository base branch");
+    match role_kind {
+        RoleKind::Lead => {
+            let mut lines = vec![format!(
+                "You always merge verified task branches locally onto `{integration}` in your own workspace."
+            )];
+            lines.push(if permissions.push_branches {
+                format!("You may push `{integration}`.")
+            } else {
+                format!("Do not push `{integration}`.")
+            });
+            lines.push(if permissions.open_prs {
+                format!(
+                    "You may open a single draft pull request from `{integration}` into `{target}` \
+                     (call `factory_link_pr` once opened)."
+                )
+            } else {
+                "Do not open a pull request.".to_string()
+            });
+            if permissions.open_prs && permissions.mark_ready {
+                lines.push(
+                    "You may mark the integration pull request ready for review.".to_string(),
+                );
+            }
+            lines.push(if permissions.merge_after_approval {
+                format!(
+                    "Merge the integration pull request into `{target}` only after the owner approves."
+                )
+            } else {
+                format!(
+                    "Never merge the integration pull request into `{target}`; the owner merges."
+                )
+            });
+            lines.join(" ")
+        }
+        RoleKind::Implement | RoleKind::Fix => format!(
+            "Commit on your branch and stop; do not push or open a per-task pull request \
+             (leave prUrl null). The lead integrates verified tasks onto `{integration}`."
+        ),
+        RoleKind::Review | RoleKind::MergeReview => format!(
+            "Single integration branch: tasks integrate onto `{integration}` rather than opening \
+             per-task pull requests. Review the task diff against `{integration}`."
+        ),
+    }
+}
+
 impl PromptVars {
     /// The variables a task and its factory supply. The caller adds the
     /// worktree, branches and any blocking findings.
@@ -427,20 +500,39 @@ impl PromptVars {
             out_of_scope: task.out_of_scope.clone(),
             hot_files: task.hot_files.clone(),
             factory_name: factory.name.clone(),
-            standing_permissions: describe_standing_permissions(&factory.permissions),
+            standing_permissions: describe_standing_permissions_for(
+                &factory.permissions,
+                factory.delivery_mode,
+                RoleKind::Implement,
+                factory.integration_branch.as_deref(),
+                None,
+            ),
+            delivery_mode: factory.delivery_mode,
+            integration_branch: factory.integration_branch.clone(),
             ..Self::default()
         }
     }
 
-    fn standing_permissions_text(&self) -> &str {
+    fn standing_permissions_text(&self, kind: RoleKind) -> std::borrow::Cow<'_, str> {
         match self.standing_permissions.trim() {
-            "" => DEFAULT_STANDING_PERMISSIONS,
-            text => text,
+            "" if self.delivery_mode == DeliveryMode::IntegrationBranch => {
+                std::borrow::Cow::Owned(describe_standing_permissions_for(
+                    &FactoryPermissions::default(),
+                    self.delivery_mode,
+                    kind,
+                    self.integration_branch
+                        .as_deref()
+                        .or((!self.base_branch.is_empty()).then_some(self.base_branch.as_str())),
+                    self.target_branch.as_deref(),
+                ))
+            }
+            "" => std::borrow::Cow::Borrowed(DEFAULT_STANDING_PERMISSIONS),
+            text => std::borrow::Cow::Borrowed(text),
         }
     }
 
     /// The text a known variable expands to, or `None` for an unknown name.
-    fn value(&self, name: &str) -> Option<String> {
+    fn value(&self, name: &str, kind: RoleKind) -> Option<String> {
         Some(match name {
             "task_title" => self.task_title.clone(),
             "task_spec" => self.task_spec.clone(),
@@ -454,7 +546,7 @@ impl PromptVars {
             "blocking_findings" => format_findings(&self.blocking_findings),
             "risks" => bullet_list(&self.risks, |r| format!("- {r}")),
             "decided" => bullet_list(&self.decided, |d| format!("- {d}")),
-            "standing_permissions" => self.standing_permissions_text().to_string(),
+            "standing_permissions" => self.standing_permissions_text(kind).into_owned(),
             _ => return None,
         })
     }
@@ -878,7 +970,7 @@ pub(crate) fn render(
     skills: &dyn SkillLookup,
     before_context: Option<String>,
 ) -> Result<ResolvedPrompt, RecipeError> {
-    let mut sub = Substituter::new(vars);
+    let mut sub = Substituter::new(vars, kind);
     let mut parts: Vec<String> = Vec::new();
 
     if let Some(text) = non_empty(&prompt.inline) {
@@ -931,7 +1023,7 @@ pub(crate) fn render(
 
     parts.extend(before_context);
     let used_findings = sub.used.contains("blocking_findings");
-    parts.push(context_block(vars, !used_findings));
+    parts.push(context_block(kind, vars, !used_findings));
 
     Ok(ResolvedPrompt {
         text: parts.join("\n\n"),
@@ -944,14 +1036,16 @@ pub(crate) fn render(
 /// written.
 struct Substituter<'a> {
     vars: &'a PromptVars,
+    kind: RoleKind,
     used: BTreeSet<String>,
     unknown: Vec<String>,
 }
 
 impl<'a> Substituter<'a> {
-    fn new(vars: &'a PromptVars) -> Self {
+    fn new(vars: &'a PromptVars, kind: RoleKind) -> Self {
         Self {
             vars,
+            kind,
             used: BTreeSet::new(),
             unknown: Vec::new(),
         }
@@ -971,7 +1065,7 @@ impl<'a> Substituter<'a> {
             let name = raw.trim();
             let whole = &rest[open..open + 2 + close + 2];
             if is_identifier(name) {
-                match self.vars.value(name) {
+                match self.vars.value(name, self.kind) {
                     Some(value) => {
                         self.used.insert(name.to_string());
                         out.push_str(&value);
@@ -1042,7 +1136,7 @@ fn format_findings(findings: &[BlockingFinding]) -> String {
 /// The block appended to every prompt, so a run always sees its task even
 /// when the template uses no variables. Empty fields are left out, except
 /// the standing permissions, which fall back to the safe default.
-fn context_block(vars: &PromptVars, include_findings: bool) -> String {
+fn context_block(kind: RoleKind, vars: &PromptVars, include_findings: bool) -> String {
     let mut out = String::from("---\n\n## Task context");
     let mut section = |heading: &str, body: &str| {
         if !body.trim().is_empty() {
@@ -1068,7 +1162,64 @@ fn context_block(vars: &PromptVars, include_findings: bool) -> String {
     if !vars.base_branch.is_empty() {
         paths.push(format!("- Base branch: `{}`", vars.base_branch));
     }
+    if vars.delivery_mode == DeliveryMode::IntegrationBranch && kind == RoleKind::Lead {
+        if let Some(branch) = vars
+            .integration_branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            paths.push(format!("- Integration branch: `{branch}`"));
+        }
+        let target = vars
+            .target_branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or((!vars.base_branch.is_empty()).then_some(vars.base_branch.as_str()));
+        if let Some(target) = target {
+            paths.push(format!("- Target base branch: `{target}`"));
+        }
+    }
     section("Where", &paths.join("\n"));
+
+    if vars.delivery_mode == DeliveryMode::IntegrationBranch {
+        let integration = vars
+            .integration_branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or((!vars.base_branch.is_empty()).then_some(vars.base_branch.as_str()))
+            .unwrap_or("the integration branch");
+        let target = vars
+            .target_branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or((!vars.base_branch.is_empty()).then_some(vars.base_branch.as_str()))
+            .unwrap_or("the repository base branch");
+        let delivery = match kind {
+            RoleKind::Lead => format!(
+                "Delivery: single integration branch (1 PR). Integration branch: `{integration}`. \
+                 Target base branch: `{target}`. Merge verified task branches locally onto \
+                 `{integration}` in your own workspace, and deliver one pull request against \
+                 `{target}` (call `factory_link_pr` once opened)."
+            ),
+            RoleKind::Implement | RoleKind::Fix => format!(
+                "Delivery: single integration branch — commit on your branch and stop; do not open \
+                 a per-task pull request (leave prUrl null). The lead integrates verified tasks \
+                 onto `{integration}`."
+            ),
+            RoleKind::Review | RoleKind::MergeReview => format!(
+                "Delivery: single integration branch — tasks integrate onto `{integration}` rather \
+                 than opening per-task pull requests. Use a three-dot merge-base diff \
+                 (`git diff {integration}...HEAD`) so concurrent landings on `{integration}` do \
+                 not pollute this task's diff."
+            ),
+        };
+        section("Delivery", &delivery);
+    }
+
     section(
         "Hot files",
         &bullet_list(&vars.hot_files, |p| format!("- `{p}`")),
@@ -1090,7 +1241,8 @@ fn context_block(vars: &PromptVars, include_findings: bool) -> String {
     }
     section("Prior review rounds", &vars.prior_rounds);
     // Always present, so briefs can point at it.
-    section("Standing permissions", vars.standing_permissions_text());
+    let perms = vars.standing_permissions_text(kind);
+    section("Standing permissions", &perms);
     out
 }
 
@@ -1194,6 +1346,9 @@ mod tests {
             standing_permissions: String::new(),
             guidance: String::new(),
             prior_rounds: String::new(),
+            delivery_mode: DeliveryMode::PerTaskPr,
+            integration_branch: None,
+            target_branch: None,
         }
     }
 
@@ -1973,6 +2128,7 @@ mod tests {
             factory: Some(crate::config::FactoryConfig {
                 recipe,
                 max_workers: None,
+                delivery_mode: None,
             }),
             ..ClaudetteConfig::default()
         }
@@ -2112,5 +2268,109 @@ mod tests {
             "lead role \"lead\" has permission \"standard\"; the lead always runs at \"full\" \
              (leave it unset)"
         );
+    }
+
+    #[test]
+    fn integration_branch_prompts_are_role_aware_and_per_task_pr_is_unchanged() {
+        let perms = FactoryPermissions {
+            push_branches: true,
+            open_prs: true,
+            mark_ready: true,
+            merge_after_approval: false,
+        };
+        assert_eq!(
+            describe_standing_permissions_for(
+                &perms,
+                DeliveryMode::PerTaskPr,
+                RoleKind::Lead,
+                None,
+                None
+            ),
+            describe_standing_permissions(&perms)
+        );
+
+        let lead_perms = describe_standing_permissions_for(
+            &perms,
+            DeliveryMode::IntegrationBranch,
+            RoleKind::Lead,
+            Some("feat/release"),
+            Some("main"),
+        );
+        assert!(lead_perms.contains("merge verified task branches locally onto `feat/release`"));
+        assert!(lead_perms.contains("factory_link_pr"));
+        assert!(lead_perms.contains("into `main`"));
+
+        let worker_perms = describe_standing_permissions_for(
+            &perms,
+            DeliveryMode::IntegrationBranch,
+            RoleKind::Implement,
+            Some("feat/release"),
+            Some("main"),
+        );
+        assert!(worker_perms.contains("leave prUrl null"));
+        assert!(worker_perms.contains("feat/release"));
+
+        let recipe = default_recipe();
+        let lead_role = resolve_role(&recipe, "lead").unwrap();
+        let impl_role = resolve_role(&recipe, "implement-routine").unwrap();
+        let review_role = resolve_role(&recipe, "review").unwrap();
+
+        let lead_prompt = render_prompt(
+            &lead_role,
+            &PromptVars {
+                factory_name: "Release".into(),
+                branch: "feat/release".into(),
+                base_branch: "main".into(),
+                delivery_mode: DeliveryMode::IntegrationBranch,
+                integration_branch: Some("feat/release".into()),
+                target_branch: Some("main".into()),
+                standing_permissions: lead_perms,
+                ..Default::default()
+            },
+            &skills(&[]),
+        )
+        .unwrap()
+        .text;
+        assert!(lead_prompt.contains("- Integration branch: `feat/release`"));
+        assert!(lead_prompt.contains("- Target base branch: `main`"));
+        assert!(lead_prompt.contains("single integration branch (1 PR)"));
+        assert!(lead_prompt.contains("factory_link_pr"));
+
+        let worker_prompt = render_prompt(
+            &impl_role,
+            &PromptVars {
+                factory_name: "Release".into(),
+                branch: "worker/task-1".into(),
+                base_branch: "feat/release".into(),
+                delivery_mode: DeliveryMode::IntegrationBranch,
+                integration_branch: Some("feat/release".into()),
+                target_branch: Some("main".into()),
+                standing_permissions: worker_perms,
+                ..Default::default()
+            },
+            &skills(&[]),
+        )
+        .unwrap()
+        .text;
+        assert!(worker_prompt.contains("- Base branch: `feat/release`"));
+        assert!(worker_prompt.contains("leave prUrl null"));
+
+        let reviewer_prompt = render_prompt(
+            &review_role,
+            &PromptVars {
+                factory_name: "Release".into(),
+                branch: "worker/task-1".into(),
+                base_branch: "feat/release".into(),
+                delivery_mode: DeliveryMode::IntegrationBranch,
+                integration_branch: Some("feat/release".into()),
+                target_branch: Some("main".into()),
+                ..Default::default()
+            },
+            &skills(&[]),
+        )
+        .unwrap()
+        .text;
+        assert!(reviewer_prompt.contains("- Base branch: `feat/release`"));
+        assert!(reviewer_prompt.contains("git diff feat/release...HEAD"));
     }
 }

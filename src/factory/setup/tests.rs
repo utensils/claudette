@@ -81,6 +81,7 @@ fn setup_issues_reports_every_field_and_passes_a_good_setup() {
             budget_usd: Some(-1.0),
             tasks: &tasks,
             source_chat_session_id: Some(&other_chat),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -106,10 +107,118 @@ fn setup_issues_reports_every_field_and_passes_a_good_setup() {
             budget_usd: Some(0.0),
             tasks: &[task("a", &[]), task("b", &[0])],
             source_chat_session_id: Some(&chat),
+            ..Default::default()
         },
     )
     .unwrap();
     assert!(ok.is_empty(), "{ok:?}");
+}
+
+#[test]
+fn setup_issues_validates_delivery_mode_and_integration_branch() {
+    use crate::model::DeliveryMode;
+    let db = crate::db::Database::open_in_memory().unwrap();
+    seed(&db);
+    db.conn()
+        .execute(
+            "UPDATE repositories SET base_branch = 'main' WHERE id = 'r1'",
+            [],
+        )
+        .unwrap();
+
+    // Valid custom integration branch
+    let ok = setup_issues(
+        &db,
+        &SetupCheck {
+            repository_id: "r1",
+            name: "Release",
+            delivery_mode: Some(DeliveryMode::IntegrationBranch),
+            integration_branch: Some("feat/release-v2"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(ok.is_empty(), "{ok:?}");
+
+    // Auto-derived integration branch (None) is valid
+    let ok_auto = setup_issues(
+        &db,
+        &SetupCheck {
+            repository_id: "r1",
+            name: "Release",
+            delivery_mode: Some(DeliveryMode::IntegrationBranch),
+            integration_branch: None,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(ok_auto.is_empty(), "{ok_auto:?}");
+
+    // Blank integration branch ignored in PerTaskPr mode
+    let ok_blank_per_task = setup_issues(
+        &db,
+        &SetupCheck {
+            repository_id: "r1",
+            name: "Release",
+            delivery_mode: Some(DeliveryMode::PerTaskPr),
+            integration_branch: Some("   "),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(ok_blank_per_task.is_empty(), "{ok_blank_per_task:?}");
+
+    // Non-blank integration branch rejected in PerTaskPr mode
+    let bad_mode = setup_issues(
+        &db,
+        &SetupCheck {
+            repository_id: "r1",
+            name: "Release",
+            delivery_mode: Some(DeliveryMode::PerTaskPr),
+            integration_branch: Some("feat/release"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(bad_mode.len(), 1);
+    assert_eq!(bad_mode[0].field, "integration_branch");
+
+    // Invalid names rejected in IntegrationBranch mode
+    for bad in [
+        "",
+        "   ",
+        "feat/has space",
+        "feat..bar",
+        "feat~1",
+        "feat^2",
+        "feat:bar",
+        "feat?bar",
+        "feat*bar",
+        "feat[0]",
+        "feat\\bar",
+        "feat\x01bar",
+        "/leading",
+        "trailing/",
+        ".leading",
+        "trailing.",
+        "feat/bar.lock",
+        "feat@{0}",
+        "main",
+    ] {
+        let issues = setup_issues(
+            &db,
+            &SetupCheck {
+                repository_id: "r1",
+                name: "Release",
+                delivery_mode: Some(DeliveryMode::IntegrationBranch),
+                integration_branch: Some(bad),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(issues.len(), 1, "expected {bad:?} to fail, got {issues:?}");
+        assert_eq!(issues[0].field, "integration_branch", "{bad:?}");
+    }
 }
 
 #[test]

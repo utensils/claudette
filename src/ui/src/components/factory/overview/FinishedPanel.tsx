@@ -11,12 +11,20 @@ export function FinishedPanel({ factoryId, overview }: { factoryId: string; over
   const { t, usd, dur } = useOverviewFormat();
   const waiting = overview.finished.filter((f) => f.stage !== "done").length;
   const merged = overview.finished.length - waiting;
+  const integration = overview.delivery_mode === "integration_branch";
+  const count = integration
+    ? waiting > 0
+      ? t("finished.count_landed_waiting", { count: merged, waiting })
+      : t("finished.count_landed", { count: merged })
+    : waiting > 0
+      ? t("finished.count_waiting", { merged, waiting })
+      : t("finished.count", { merged });
   return (
     <Panel
       title={t("finished.title")}
       titleId="overview-finished-title"
       glyph={<AgentStatus state="done" decorative />}
-      count={waiting > 0 ? t("finished.count_waiting", { merged, waiting }) : t("finished.count", { merged })}
+      count={count}
       note={t("finished.note")}
     >
       {overview.finished.length === 0 ? (

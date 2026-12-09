@@ -176,9 +176,15 @@ pub async fn rollback_to_checkpoint(
         apply_migration_to_session(session, prelude)
     };
 
-    if let Some((ps, drained)) = snapshot.drained_permissions {
-        deny_drained_permissions(drained, &ps, "Rolled back to an earlier checkpoint.").await;
+    if let Some(drained) = snapshot.drained_permissions {
+        deny_drained_permissions(
+            state.inner(),
+            drained,
+            "Rolled back to an earlier checkpoint.",
+        )
+        .await;
     }
+    state.drain_mcp_replies_for_session(&chat_session_id).await;
     if let Some(pid) = snapshot.pid_to_kill {
         let _ = agent::stop_agent(pid).await;
     }

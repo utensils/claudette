@@ -126,16 +126,25 @@ async fn archive_old<M: ManageHost>(
         error = %failed,
         "task started over, but its old workspace could not be archived"
     );
-    if let Err(e) = open(mh)
+    match open(mh)
         .map_err(|e| e.message)
         .and_then(|db| core::note_archive_failed(&db, restart, &failed).map_err(|e| e.to_string()))
     {
-        tracing::warn!(
-            target: "claudette::factory",
-            task_id = %restart.task.id,
-            error = %e,
-            "could not record the failed archive on the task"
-        );
+        Ok(_) => {
+            mh.notify_owner_action(
+                &restart.task.factory_id,
+                &format!("Old workspace could not be archived: {failed}"),
+                false,
+            );
+        }
+        Err(e) => {
+            tracing::warn!(
+                target: "claudette::factory",
+                task_id = %restart.task.id,
+                error = %e,
+                "could not record the failed archive on the task"
+            );
+        }
     }
     (OldWorkspace::ArchiveFailed, Some(failed))
 }

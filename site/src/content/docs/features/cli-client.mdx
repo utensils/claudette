@@ -282,7 +282,9 @@ claudette factory get <factory>                            # The stored factory 
 claudette factory create --repo <repo> --name "Login" --goal @goal.md \
   [--recipe-file recipe.json] [--max-workers 3] [--budget 25] \
   [--task "Add the form" --task "Add the API"] \
+  [--delivery per-task-pr|integration-branch] [--integration-branch BRANCH] \
   [--permission open_prs --permission push_branches] [--draft]
+claudette factory link <factory> [--pr N] [--pr-url URL]
 claudette factory pause <factory>
 claudette factory resume <factory>                         # Also wakes the lead; starts a draft
 claudette factory complete <factory>
@@ -330,7 +332,8 @@ claudette factory lesson add <factory> "<lesson>"
 |---|---|
 | `show` | `--json` prints the raw status snapshot the lead reads. The table has a `Health:` line (for example `Health: waiting on you: 2 things, the oldest for 14m`). It marks a task `[stalled]` only for the no-run and silent-run causes. Any stall, including waiting on you or on a lease, has a line under its task (the cause, how long, and the suggested action, for example `no run for 12m (last run <run-id> failed); suggested: resume (or reassign, restart)`). It marks a silent run in the active-runs list with `[silent 14m]`, and adds a `Lead:` line when the lead's run is silent. The snapshot also carries each stall, the `silence_threshold_seconds` it used, and `never_started` for a draft. See [Stalled work](/claudette/features/factory-oversight/#stalled-work). |
 | `create` | `--goal` and `task add --spec` accept literal text, `@file` or `-` (stdin), like `chat send`. Without `--recipe-file`, the repository's `.claudette.json` recipe or the app's is used. |
-| `create` | `--draft` creates the factory paused, with no brief sent and nothing running, until `claudette factory resume` starts it (see [Drafts](/claudette/features/factories/#drafts)). It needs an app that knows drafts: otherwise the CLI refuses with `app_too_old` before sending anything, because an older app would ignore the flag and start the factory. `--permission` grants a standing permission: `push_branches`, `open_prs`, `mark_ready` or `merge_after_approval`. Repeat it for more; all are off unless granted. `--task` takes titles only. |
+| `create` | `--draft` creates the factory paused, with no brief sent and nothing running, until `claudette factory resume` starts it (see [Drafts](/claudette/features/factories/#drafts)). `--delivery` chooses `per-task-pr` (default, one PR per task) or `integration-branch` (tasks land on one shared branch for a single PR), and `--integration-branch` sets a custom integration branch name (requires or implies `--delivery integration-branch`). Against an older app that does not support drafts or delivery modes, the CLI refuses with `app_too_old` before sending anything. `--permission` grants a standing permission: `push_branches`, `open_prs`, `mark_ready` or `merge_after_approval`. Repeat it for more; all are off unless granted. `--task` takes titles only. |
+| `link` | Links a factory to its single pull request (`--pr` and/or `--pr-url`) in integration-branch delivery mode. When `--pr` is omitted and `--pr-url` ends in `/pull/N` or `/merge_requests/N`, the PR number is extracted automatically. |
 | `resume` | Resumes a paused factory and wakes its lead. On a draft that was never started, the first `resume` is the start: it sends the lead its brief. |
 | `create`, `settings` | `--budget` must be a finite amount, zero or more; `nan`, `inf` and negative values are refused. |
 | `settings` | Only the flags you pass change. `--clear-budget` removes the spend limit. |

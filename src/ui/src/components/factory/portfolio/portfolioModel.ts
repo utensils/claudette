@@ -1,4 +1,5 @@
 import type {
+  DeliveryMode,
   Factory,
   FactoryOverviewRow,
   FactoryRun,
@@ -47,6 +48,10 @@ export interface PortfolioRow {
   paused: boolean;
   draft: boolean;
   severity: number;
+  deliveryMode: DeliveryMode;
+  integrationBranch: string | null;
+  prNumber: number | null;
+  prUrl: string | null;
 }
 
 export interface PortfolioSources {
@@ -119,6 +124,10 @@ export function buildRow(row: FactoryOverviewRow, src: PortfolioSources, fmt: Po
     paused,
     draft,
     severity: kind ? SEVERITY[kind] : 8,
+    deliveryMode: row.delivery_mode ?? "per_task_pr",
+    integrationBranch: row.integration_branch ?? null,
+    prNumber: row.pr_number ?? null,
+    prUrl: row.pr_url ?? null,
   };
 }
 

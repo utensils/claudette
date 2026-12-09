@@ -163,6 +163,10 @@ export function makeOverview(over: Partial<FactoryOverview> = {}): FactoryOvervi
     finished: [],
     acceptance: {},
     task_cost_usd: {},
+    delivery_mode: "per_task_pr",
+    integration_branch: null,
+    pr_number: null,
+    pr_url: null,
     ...over,
   };
 }

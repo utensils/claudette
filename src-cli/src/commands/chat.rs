@@ -295,7 +295,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(
                 &info,
                 "clear_attention",
-                serde_json::json!({ "session_id": session }),
+                agent_hint(serde_json::json!({ "session_id": session })),
             )
             .await?;
             output::print_json(&value)?;
@@ -308,7 +308,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(
                 &info,
                 "submit_agent_answer",
-                build_answer_params(&session, &tool_use_id, &answers_json)?,
+                agent_hint(build_answer_params(&session, &tool_use_id, &answers_json)?),
             )
             .await?;
             output::print_json(&value)?;
@@ -320,11 +320,11 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(
                 &info,
                 "submit_plan_approval",
-                serde_json::json!({
+                agent_hint(serde_json::json!({
                     "session_id": session,
                     "tool_use_id": tool_use_id,
                     "approved": true,
-                }),
+                })),
             )
             .await?;
             output::print_json(&value)?;
@@ -337,12 +337,12 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(
                 &info,
                 "submit_plan_approval",
-                serde_json::json!({
+                agent_hint(serde_json::json!({
                     "session_id": session,
                     "tool_use_id": tool_use_id,
                     "approved": false,
                     "reason": reason,
-                }),
+                })),
             )
             .await?;
             output::print_json(&value)?;

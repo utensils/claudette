@@ -53,6 +53,10 @@ export function makeFactory(id = "f1", over: Partial<Factory> = {}): Factory {
     next_decision_seq: 1,
     created_at: "2026-11-25T00:00:00Z",
     updated_at: "2026-11-25T00:00:00Z",
+    delivery_mode: "per_task_pr",
+    integration_branch: null,
+    pr_number: null,
+    pr_url: null,
     ...over,
   };
 }
@@ -176,6 +180,10 @@ export function makeSnapshot(
       spent_usd: 0,
       budget_usd: null,
     },
+    delivery_mode: "per_task_pr",
+    integration_branch: null,
+    pr_number: null,
+    pr_url: null,
     ...over,
   };
 }
@@ -263,6 +271,10 @@ export function makeOverview(over: Partial<FactoryOverview> = {}): FactoryOvervi
     finished: [],
     acceptance: {},
     task_cost_usd: {},
+    delivery_mode: "per_task_pr",
+    integration_branch: null,
+    pr_number: null,
+    pr_url: null,
     ...over,
   };
 }

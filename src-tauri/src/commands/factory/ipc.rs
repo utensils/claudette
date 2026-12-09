@@ -79,6 +79,7 @@ pub(crate) const METHODS: &[&str] = &[
     "factory_get_overview",
     "factory_task_story",
     "factory_portfolio",
+    "factory_link_pr",
 ];
 
 /// One parsed factory method call.
@@ -249,6 +250,12 @@ pub(crate) enum Call {
     Portfolio {
         since: Option<String>,
     },
+    /// Link a factory to its single pull request (integration-branch delivery).
+    LinkPr {
+        factory_id: String,
+        pr_number: Option<i64>,
+        pr_url: Option<String>,
+    },
 }
 
 impl Call {
@@ -296,6 +303,7 @@ impl Call {
             Self::GetOverview { .. } => "factory_get_overview",
             Self::TaskStory { .. } => "factory_task_story",
             Self::Portfolio { .. } => "factory_portfolio",
+            Self::LinkPr { .. } => "factory_link_pr",
         }
     }
 }
@@ -529,6 +537,11 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
             },
             "factory_portfolio" => Call::Portfolio {
                 since: opt(p, "since")?,
+            },
+            "factory_link_pr" => Call::LinkPr {
+                factory_id: id("factory_id")?,
+                pr_number: opt(p, "pr_number")?,
+                pr_url: opt(p, "pr_url")?,
             },
             _ => unreachable!("checked against METHODS"),
         })
@@ -791,6 +804,16 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
         Call::Portfolio { since } => to_json(insights::get_factories_portfolio_in(
             &open(mh)?,
             since.as_deref(),
+        )),
+        Call::LinkPr {
+            factory_id,
+            pr_number,
+            pr_url,
+        } => to_json(lead_ops::link_factory_pr_with(
+            mh,
+            &factory_id,
+            pr_number,
+            pr_url.as_deref(),
         )),
     }
 }

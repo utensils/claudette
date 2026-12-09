@@ -1,4 +1,4 @@
-import type { FactoryRun, TaskStory } from "../../../types/factory";
+import type { DeliveryMode, FactoryRun, TaskStory } from "../../../types/factory";
 import { AgentStatus, Icon } from "../../ui";
 import { agentLabel, reportSummary } from "../factoryModel";
 import { RunReportDetails } from "../report/RunReportDetails";
@@ -11,6 +11,7 @@ interface StorySectionProps {
   error: string | null;
   runs: readonly FactoryRun[];
   backends: readonly { id: string; label: string }[];
+  deliveryMode?: DeliveryMode;
 }
 
 function Glyph({ row }: { row: StoryRow }) {
@@ -74,7 +75,7 @@ function RowText({ row, run, backends }: { row: StoryRow; run: FactoryRun | null
  * opens to its full report. The older entries are not shown when the story
  * was cut to the newest.
  */
-export function StorySection({ story, error, runs, backends }: StorySectionProps) {
+export function StorySection({ story, error, runs, backends, deliveryMode = "per_task_pr" }: StorySectionProps) {
   const { t, td, clock } = useDrawerFormat();
   const runById = new Map(runs.map((r) => [r.id, r]));
   const rows = story ? storyRows(story.entries) : [];
@@ -109,7 +110,7 @@ export function StorySection({ story, error, runs, backends }: StorySectionProps
             <span className={styles.glyph}>
               <Icon name="clock" size={14} />
             </span>
-            <div className={styles.storyText}>{td(`next.${nextKey(story.next)}`)}</div>
+            <div className={styles.storyText}>{td(`next.${nextKey(story.next, deliveryMode)}`)}</div>
             <span />
           </li>
         </ol>

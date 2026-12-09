@@ -60,6 +60,7 @@ function effects(): ResetEffects {
     setToolDisplayMode: vi.fn(),
     setExtendedToolCallOutput: vi.fn(),
     setRichBlocksEnabled: vi.fn(),
+    setFactorySubagentNotifications: vi.fn(),
     setShowSidebarRunningCommands: vi.fn(),
     setEditorGitGutterBase: vi.fn(),
     setEditorMinimapEnabled: vi.fn(),

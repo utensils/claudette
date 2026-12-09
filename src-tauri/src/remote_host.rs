@@ -234,6 +234,7 @@ impl RpcHost for TauriRpcHost {
                         .or_else(|| params.get("optionId"))
                         .and_then(|v| v.as_str())
                         .map(String::from),
+                    app.clone(),
                     self.state(),
                 )
                 .await?;

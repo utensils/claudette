@@ -77,6 +77,7 @@
     "fix": "Ensuite : un tour de correction traite les constats, puis elle est relue.",
     "approve": "Ensuite : elle attend votre approbation.",
     "approve_merge": "Ensuite : elle attend votre approbation, puis la pull request est fusionnée.",
+    "approve_integration": "Ensuite : elle attend votre approbation, puis rejoint la branche d’intégration.",
     "nothing": "Il ne reste rien à faire."
   },
   "cost": {

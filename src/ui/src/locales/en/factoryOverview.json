@@ -194,6 +194,8 @@
     "fixes_one": "{{count}} fix",
     "fixes_other": "{{count}} fixes",
     "count": "{{merged}} merged",
-    "count_waiting": "{{merged}} merged · {{waiting}} waiting"
+    "count_waiting": "{{merged}} merged · {{waiting}} waiting",
+    "count_landed": "{{count}} landed",
+    "count_landed_waiting": "{{count}} landed · {{waiting}} waiting"
   }
 }

@@ -20,7 +20,7 @@ vi.mock("../../../services/tauri", async (importOriginal) => {
 
 import i18n from "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
-import type { FactoryStatus, RunSummary, TaskStage, TaskSummary } from "../../../types/factory";
+import type { DeliveryMode, FactoryStatus, RunSummary, TaskStage, TaskSummary } from "../../../types/factory";
 import { TaskCard } from "../TaskCard";
 import { makeRunSummary, makeStall, makeSummary } from "../testFixtures";
 import { NO_CARD_DATA, type CardData } from "./cardModel";
@@ -43,6 +43,7 @@ async function draw(
   data: Partial<CardData> = {},
   titleOf: (id: string) => string | null = () => null,
   factoryStatus?: FactoryStatus,
+  deliveryMode?: DeliveryMode,
 ) {
   await act(async () => {
     root.render(
@@ -60,6 +61,7 @@ async function draw(
           onSelectRun={onSelectRun}
           factoryId="f1"
           factoryStatus={factoryStatus}
+          deliveryMode={deliveryMode}
         />
       </ul>,
     );
@@ -172,6 +174,19 @@ describe("TaskCard states", () => {
     expect(text()).not.toContain("Changes requested");
     await click(btn("Approve Saved payment methods"));
     expect(mocks.completeFactoryOwnerAction).toHaveBeenCalledWith("f1", 42, null);
+  });
+
+  it("in integration_branch mode uses Approve without promising per-task PR merge", async () => {
+    const task = makeSummary("a", {
+      title: "Saved payment methods",
+      pending_approval_action_id: 42,
+      latest_review_verdict: "approve",
+    });
+    await draw(task, "awaiting_approval", [], { mergeAfterApproval: true }, () => null, "active", "integration_branch");
+    expect(text()).toContain("Reviewers approved · waiting for your approval");
+    expect(text()).not.toContain("merge after you approve");
+    expect(text()).toContain("Approve");
+    expect(text()).not.toContain("Approve and merge");
   });
 
   it("changes requested while a fix runs: fixing, running glyph, no approved or reviewer chips", async () => {

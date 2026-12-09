@@ -68,5 +68,6 @@
   "inbox_oldest": "Le plus ancien attend depuis {{duration}}.",
   "review_them": "Les examiner",
   "today": "{{amount}} aujourd'hui",
-  "spend_today": "{{amount}} aujourd'hui"
+  "spend_today": "{{amount}} aujourd'hui",
+  "pr": "PR n°{{number}}"
 }

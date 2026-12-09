@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { Estimate } from "../../../types/factory";
+import type { DeliveryMode, Estimate } from "../../../types/factory";
 import { Button, Icon } from "../../ui";
 import shared from "../../modals/shared.module.css";
 import styles from "../../modals/SetupFactorySheet.module.css";
 import {
   type AskBefore,
   type DraftTask,
+  askBeforeKey,
   wholeUsd,
   blankTask,
   isRisky,
@@ -25,6 +26,7 @@ interface PlanStepProps {
   estimateSettled: boolean;
   workers: number;
   ask: readonly AskBefore[];
+  deliveryMode?: DeliveryMode;
   onOpenGuardrails: () => void;
   /** Ids of the issue lines that belong to a row's title, by row key. */
   issueIds?: Record<string, string>;
@@ -39,6 +41,7 @@ export function PlanStep({
   estimateSettled,
   workers,
   ask,
+  deliveryMode = "per_task_pr",
   onOpenGuardrails,
   issueIds = {},
 }: PlanStepProps) {
@@ -194,7 +197,7 @@ export function PlanStep({
           <span className={shared.label}>{t("plan.ask_before")}</span>
           <ul>
             {ask.map((a) => (
-              <li key={a}>{t(`plan.ask_${a}`)}</li>
+              <li key={a}>{t(askBeforeKey(a, deliveryMode))}</li>
             ))}
           </ul>
           <button type="button" className={styles.linkButton} onClick={onOpenGuardrails}>

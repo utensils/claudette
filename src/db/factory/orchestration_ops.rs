@@ -63,7 +63,7 @@ impl Database {
 
     /// Every run bound to a chat session, newest first (one indexed read on
     /// `idx_factory_runs_session`).
-    pub(crate) fn list_factory_runs_for_session(
+    pub fn list_factory_runs_for_session(
         &self,
         chat_session_id: &str,
     ) -> rusqlite::Result<Vec<FactoryRun>> {

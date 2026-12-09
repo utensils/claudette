@@ -444,6 +444,7 @@ mod tests {
     fn result(cost: Option<f64>, usage: Option<TokenUsage>) -> AgentEvent {
         AgentEvent::Stream(StreamEvent::Result {
             subtype: "success".into(),
+            is_error: None,
             result: None,
             total_cost_usd: cost,
             duration_ms: Some(900),

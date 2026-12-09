@@ -724,3 +724,237 @@ fn a_decision_may_name_a_task_of_the_callers_factory_only() {
         FactoryCall::DecisionRecord { task_id: None, .. }
     ));
 }
+
+#[test]
+fn run_pending_requests_and_run_respond_authorization_and_review_ceiling() {
+    let fx = fx();
+    let lead_run = crate::factory::runs::run_for_session(&fx.db, LEAD_A)
+        .unwrap()
+        .unwrap();
+
+    // Omitting run_id lists across all subagent runs in the lead's factory.
+    assert_eq!(
+        authorize(&fx.db, LEAD_A, RUN_PENDING_REQUESTS, json!({})).unwrap(),
+        FactoryCall::RunPendingRequests {
+            factory_id: fx.a.id.clone(),
+            run_id: None,
+        }
+    );
+    // Passing own subagent run_id works.
+    assert_eq!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            RUN_PENDING_REQUESTS,
+            json!({ "run_id": fx.worker_run.id })
+        )
+        .unwrap(),
+        FactoryCall::RunPendingRequests {
+            factory_id: fx.a.id.clone(),
+            run_id: Some(fx.worker_run.id.clone()),
+        }
+    );
+    // Lead's own run_id is refused; another factory's run_id is not_found.
+    assert_eq!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            RUN_PENDING_REQUESTS,
+            json!({ "run_id": lead_run.id })
+        )
+        .unwrap_err()
+        .code,
+        "invalid"
+    );
+    assert_eq!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            RUN_PENDING_REQUESTS,
+            json!({ "run_id": fx.b_run.id })
+        )
+        .unwrap_err()
+        .code,
+        "not_found"
+    );
+
+    // Subagent callers cannot call either tool.
+    for caller in [WORKER, REVIEWER, ORDINARY] {
+        assert_eq!(
+            authorize(&fx.db, caller, RUN_PENDING_REQUESTS, json!({}))
+                .unwrap_err()
+                .code,
+            codes::NOT_A_FACTORY_LEAD
+        );
+        assert_eq!(
+            authorize(
+                &fx.db,
+                caller,
+                RUN_RESPOND,
+                json!({ "run_id": fx.worker_run.id, "request_id": "r1", "approved": true })
+            )
+            .unwrap_err()
+            .code,
+            codes::NOT_A_FACTORY_LEAD
+        );
+    }
+
+    // run_respond validates lead's own run, cross-factory run, answers xor approved.
+    assert_eq!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            RUN_RESPOND,
+            json!({ "run_id": lead_run.id, "request_id": "r1", "approved": true })
+        )
+        .unwrap_err()
+        .code,
+        "invalid"
+    );
+    assert_eq!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            RUN_RESPOND,
+            json!({ "run_id": fx.b_run.id, "request_id": "r1", "approved": true })
+        )
+        .unwrap_err()
+        .code,
+        "not_found"
+    );
+    assert_eq!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            RUN_RESPOND,
+            json!({ "run_id": fx.worker_run.id, "request_id": "r1" })
+        )
+        .unwrap_err()
+        .code,
+        "invalid"
+    );
+    assert_eq!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            RUN_RESPOND,
+            json!({
+                "run_id": fx.worker_run.id,
+                "request_id": "r1",
+                "approved": true,
+                "answers": { "q": "a" }
+            })
+        )
+        .unwrap_err()
+        .code,
+        "invalid"
+    );
+
+    // Review ceiling: approving a Review run is ALWAYS refused.
+    assert_eq!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            RUN_RESPOND,
+            json!({ "run_id": fx.reviewer_run.id, "request_id": "r1", "approved": true })
+        )
+        .unwrap_err()
+        .code,
+        codes::REVIEW_PERMISSION_CEILING
+    );
+    // Denying or answering a question for a Review run IS allowed.
+    assert!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            RUN_RESPOND,
+            json!({
+                "run_id": fx.reviewer_run.id,
+                "request_id": "r1",
+                "approved": false,
+                "note": "Stay read-only."
+            })
+        )
+        .is_ok()
+    );
+    assert!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            RUN_RESPOND,
+            json!({
+                "run_id": fx.reviewer_run.id,
+                "request_id": "r1",
+                "answers": { "Focus on auth?": "Yes" }
+            })
+        )
+        .is_ok()
+    );
+
+    // Worker run allows approved: true as well.
+    assert!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            RUN_RESPOND,
+            json!({ "run_id": fx.worker_run.id, "request_id": "r1", "approved": true })
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn factory_link_pr_authorization_and_validation() {
+    let fx = fx();
+    // Non-lead callers are refused.
+    assert_eq!(
+        authorize(
+            &fx.db,
+            WORKER,
+            FACTORY_LINK_PR,
+            json!({ "pr_url": "https://github.com/org/repo/pull/10" })
+        )
+        .unwrap_err()
+        .code,
+        codes::NOT_A_FACTORY_LEAD
+    );
+    // Lead can link by URL alone, number alone, or both.
+    assert_eq!(
+        authorize(
+            &fx.db,
+            LEAD_A,
+            FACTORY_LINK_PR,
+            json!({ "pr_url": "https://github.com/org/repo/pull/10" })
+        )
+        .unwrap(),
+        FactoryCall::FactoryLinkPr {
+            factory_id: fx.a.id.clone(),
+            pr_number: None,
+            pr_url: Some("https://github.com/org/repo/pull/10".into()),
+        }
+    );
+    assert_eq!(
+        authorize(&fx.db, LEAD_A, FACTORY_LINK_PR, json!({ "pr_number": 10 })).unwrap(),
+        FactoryCall::FactoryLinkPr {
+            factory_id: fx.a.id.clone(),
+            pr_number: Some(10),
+            pr_url: None,
+        }
+    );
+    // Empty args, unknown fields, bad URL, and non-positive PR number are refused.
+    for bad in [
+        json!({}),
+        json!({ "pr_url": "https://github.com/org/repo/pull/10", "factory_id": fx.b.id }),
+        json!({ "pr_url": "http://github.com/org/repo/pull/10" }),
+        json!({ "pr_url": "   " }),
+        json!({ "pr_number": 0 }),
+    ] {
+        assert_eq!(
+            authorize(&fx.db, LEAD_A, FACTORY_LINK_PR, bad.clone())
+                .unwrap_err()
+                .code,
+            "invalid",
+            "{bad}"
+        );
+    }
+}

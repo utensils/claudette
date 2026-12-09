@@ -77,6 +77,7 @@
     "fix": "Próximo: uma rodada de correção trata os achados e depois é revisada de novo.",
     "approve": "Próximo: aguarda sua aprovação.",
     "approve_merge": "Próximo: aguarda sua aprovação e depois o pull request é mesclado.",
+    "approve_integration": "Próximo: aguarda sua aprovação e depois vai para a branch de integração.",
     "nothing": "Não resta nada a fazer."
   },
   "cost": {

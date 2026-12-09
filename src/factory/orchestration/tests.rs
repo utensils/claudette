@@ -205,6 +205,119 @@ fn attention_changes_write_one_note_each() {
     );
 }
 
+fn prompt(req_id: &str, kind: &str, summary: &str) -> AttentionPrompt {
+    AttentionPrompt {
+        request_id: req_id.to_string(),
+        kind: kind.to_string(),
+        tool_name: match kind {
+            "question" => "AskUserQuestion",
+            "plan" => "ExitPlanMode",
+            _ => "CodexCommandApproval",
+        }
+        .to_string(),
+        summary: summary.to_string(),
+    }
+}
+
+#[test]
+fn prompt_attention_wakes_with_details_allows_multi_prompt_and_caps_at_five() {
+    let (_dir, path, f) = file_db_with_factory();
+    let db = open(&path);
+    let run = running(
+        &db,
+        &f,
+        &add_task(&db, &f, "Add export"),
+        RoleKind::Implement,
+    );
+
+    // First prompt transitions Running -> NeedsAttention and wakes lead with details.
+    let updated = set_attention_for_prompt(
+        &db,
+        &run.id,
+        &prompt("req-1", "question", "Comma or semicolon delimiter?"),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(updated.status, RunStatus::NeedsAttention);
+
+    let items = deliver(&db, &f);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].run_id, run.id);
+    assert!(
+        items[0].outcome.contains("waiting on question")
+            && items[0].outcome.contains("req-1")
+            && items[0].outcome.contains("run_pending_requests")
+            && items[0].outcome.contains("run_respond"),
+        "{:?}",
+        items[0]
+    );
+    assert_eq!(
+        items[0].summary.as_deref(),
+        Some("Comma or semicolon delimiter?")
+    );
+
+    // Lead answers req-1 (clears attention), then req-2 arrives -> wakes again.
+    set_attention(&db, &run.id, false).unwrap().unwrap();
+    set_attention_for_prompt(
+        &db,
+        &run.id,
+        &prompt("req-2", "plan", "Approve migration plan"),
+    )
+    .unwrap()
+    .unwrap();
+    let items = deliver(&db, &f);
+    assert_eq!(items.len(), 1);
+    assert!(items[0].outcome.contains("req-2"), "{:?}", items[0]);
+    assert_eq!(items[0].summary.as_deref(), Some("Approve migration plan"));
+
+    // Two concurrent prompts while already in NeedsAttention both wake the lead.
+    set_attention_for_prompt(
+        &db,
+        &run.id,
+        &prompt("req-3", "approval", "Command: cargo test"),
+    )
+    .unwrap()
+    .unwrap();
+    set_attention_for_prompt(
+        &db,
+        &run.id,
+        &prompt("req-4", "question", "Keep legacy flag?"),
+    )
+    .unwrap()
+    .unwrap();
+    let items = deliver(&db, &f);
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert!(items[0].outcome.contains("req-3"));
+    assert!(items[1].outcome.contains("req-4"));
+
+    // Prompt cleared before delivery does not wake and does not consume the cap.
+    set_attention(&db, &run.id, false).unwrap().unwrap();
+    set_attention_for_prompt(&db, &run.id, &prompt("req-cancelled", "question", "Temp"))
+        .unwrap()
+        .unwrap();
+    set_attention(&db, &run.id, false).unwrap().unwrap();
+    assert!(deliver(&db, &f).is_empty());
+
+    // 5th delivered prompt still wakes (even across a DB reopen / restart).
+    let reopened = open(&path);
+    set_attention_for_prompt(&reopened, &run.id, &prompt("req-5", "question", "Fifth"))
+        .unwrap()
+        .unwrap();
+    let items = deliver(&reopened, &f);
+    assert_eq!(items.len(), 1);
+    assert!(items[0].outcome.contains("req-5"));
+
+    // 6th prompt exceeds MAX_PROMPT_WAKES_PER_RUN (5) and is suppressed.
+    set_attention(&reopened, &run.id, false).unwrap().unwrap();
+    set_attention_for_prompt(&reopened, &run.id, &prompt("req-6", "question", "Sixth"))
+        .unwrap()
+        .unwrap();
+    assert!(
+        deliver(&reopened, &f).is_empty(),
+        "per-run prompt wake cap must suppress runaway loops"
+    );
+}
+
 // ----- wake -----
 
 #[test]
@@ -733,6 +846,14 @@ fn review_roles_never_run_above_review() {
         "standard"
     );
     assert_eq!(clamp_role_level(RoleKind::Fix, ""), "full");
+    // Bug #11: Lead runs always clamp to LEAD_PERMISSION ("full"), never lower.
+    for level in ["", "readonly", "review", "standard", "full"] {
+        assert_eq!(
+            clamp_role_level(RoleKind::Lead, level),
+            super::super::recipe::LEAD_PERMISSION,
+            "lead {level}"
+        );
+    }
 }
 
 #[test]

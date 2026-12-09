@@ -72,6 +72,24 @@ pub enum Action {
         /// unless granted.
         #[arg(long = "permission", value_parser = PERMISSIONS)]
         permissions: Vec<String>,
+        /// Delivery mode: `per-task-pr` (default, one PR per task) or
+        /// `integration-branch` (tasks land on one shared branch for a single PR).
+        #[arg(long, value_parser = DELIVERY_MODES)]
+        delivery: Option<String>,
+        /// Custom integration branch name (requires or implies `--delivery integration-branch`).
+        #[arg(long)]
+        integration_branch: Option<String>,
+    },
+    /// Link a factory to its single pull request (for integration-branch delivery).
+    Link {
+        /// Factory id or unambiguous name.
+        factory: String,
+        /// Pull request number.
+        #[arg(long)]
+        pr: Option<i64>,
+        /// Pull request URL.
+        #[arg(long)]
+        pr_url: Option<String>,
     },
     /// Pause a factory: no new runs and no lead wakes until resumed.
     Pause {
@@ -609,6 +627,8 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
             tasks,
             draft,
             permissions,
+            delivery,
+            integration_branch,
         } => {
             let mut params = json!({ "name": name, "goal": resolve_prompt(&goal)? });
             put(
@@ -627,6 +647,21 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
                     .map(|p| (p.clone(), json!(true)))
                     .collect();
             }
+            let effective_delivery = match (delivery.as_deref(), integration_branch.is_some()) {
+                (Some("per-task-pr"), true) => {
+                    return Err(
+                        "--integration-branch cannot be used with --delivery per-task-pr".into(),
+                    );
+                }
+                (Some("per-task-pr"), false) => Some("per_task_pr"),
+                (Some("integration-branch"), _) | (None, true) => Some("integration_branch"),
+                (None, false) => None,
+                (Some(other), _) => {
+                    return Err(format!("unknown --delivery value {other:?}").into());
+                }
+            };
+            put(&mut params, "delivery_mode", effective_delivery);
+            put(&mut params, "integration_branch", integration_branch);
             let mut r = Request::new("factory_create", params);
             if draft {
                 // An app from before drafts ignores `start` and would
@@ -635,8 +670,27 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
                 r.params["start"] = json!(false);
                 r.requires = Some(DRAFT_METHOD);
             }
+            if effective_delivery.is_some() {
+                // An app from before integration-branch delivery ignores
+                // `delivery_mode` / `integration_branch`: check it lists
+                // `factory_link_pr` (which ships together with it).
+                r.requires = Some(DELIVERY_MODE_METHOD);
+            }
             r.repo = Some(repo);
             r
+        }
+        Action::Link {
+            factory,
+            pr,
+            pr_url,
+        } => {
+            let mut params = json!({});
+            put(&mut params, "pr_number", pr);
+            put(&mut params, "pr_url", pr_url);
+            if params.as_object().is_some_and(|o| o.is_empty()) {
+                return Err("nothing to link: pass --pr or --pr-url".into());
+            }
+            Request::new("factory_link_pr", params).of(factory)
         }
         Action::Pause { factory } => f("factory_pause", factory),
         Action::Resume { factory } => f("factory_resume", factory),
@@ -969,6 +1023,9 @@ const PERMISSIONS: [&str; 4] = [
     "merge_after_approval",
 ];
 
+/// `--delivery`: how a factory delivers completed tasks.
+const DELIVERY_MODES: [&str; 2] = ["per-task-pr", "integration-branch"];
+
 /// `--budget`: a finite USD amount, zero or more. A non-finite number would
 /// reach the app as JSON `null`, which a settings patch reads as "clear".
 fn parse_budget(text: &str) -> Result<f64, String> {
@@ -1147,6 +1204,8 @@ fn is_unknown_method(err: &(dyn Error + 'static), method: &str) -> bool {
 
 /// A method only an app that knows drafts (`start: false`) lists.
 const DRAFT_METHOD: &str = "factory_validate_setup";
+/// A method only an app that knows delivery modes (`integration_branch`) lists.
+const DELIVERY_MODE_METHOD: &str = "factory_link_pr";
 const APP_TOO_OLD: &str = "app_too_old";
 
 /// One IPC call to the running app (a fake in tests).
@@ -1173,9 +1232,14 @@ async fn send(
             .as_array()
             .is_some_and(|m| m.iter().any(|v| v.as_str() == Some(method)));
         if !listed {
+            let feature = match method {
+                DRAFT_METHOD => "--draft",
+                DELIVERY_MODE_METHOD => "--delivery / --integration-branch",
+                other => other,
+            };
             return Err(Box::new(Refusal {
                 code: APP_TOO_OLD,
-                message: "the running app is too old for --draft; restart or update it".into(),
+                message: format!("the running app is too old for {feature}; restart or update it"),
             }));
         }
     }

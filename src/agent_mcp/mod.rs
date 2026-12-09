@@ -166,6 +166,50 @@ pub const RICH_BLOCKS_NUDGE: &str = r#"Data blocks: when an answer centres on nu
 - table: {"caption"?,"columns":[{"key","label","unit"?,"mono"?,"tone"?:"higher-is-better"|"lower-is-better" (delta cols only)}],"rows":[{...}] or "source":"workspace-relative .csv/.json path (never a URL)","sort"?:{"key","dir":"asc"|"desc"},"limit"?}; prefer "source" past ~30 rows.
 - status: {"items":[{"name","state":"done"|"failed"|"running"|"queued","meta"?}]}"#;
 
+/// System-prompt note used for factory subagent runs (`Implement`, `Fix`,
+/// `Review`, `MergeReview`) in place of [`INTERACTION_PROMPT_NUDGE`].
+/// Subagents work autonomously and report to the factory lead, never directly
+/// to the human owner.
+pub const FACTORY_SUBAGENT_INTERACTION_NOTE: &str = "\
+Factory subagent communication: you are running as a subagent in a software \
+factory managed by a lead agent, not an interactive chat with the human owner. \
+Do not address the human owner directly. Make sensible defaults when the spec \
+is unambiguous and complete your task independently. If you genuinely must ask \
+a question or request approval via a prompt tool, it is routed to the factory \
+lead to decide, not the human owner.";
+
+/// Build the combined system-prompt nudge for a factory subagent session.
+/// Omits [`INTERACTION_PROMPT_NUDGE`] (which tells ordinary chats to block on
+/// "the user") and includes [`FACTORY_SUBAGENT_INTERACTION_NOTE`] instead.
+#[must_use]
+pub fn compose_factory_subagent_mcp_nudge(
+    send_to_user_enabled: bool,
+    rich_blocks_enabled: bool,
+) -> String {
+    let mut parts: Vec<&str> = vec![
+        MCP_SCHEDULING_NUDGE,
+        tools::progress::GUIDANCE,
+        FACTORY_SUBAGENT_INTERACTION_NOTE,
+    ];
+    if send_to_user_enabled {
+        parts.push(SEND_TO_USER_NUDGE);
+    }
+    if rich_blocks_enabled {
+        parts.push(RICH_BLOCKS_NUDGE);
+    }
+    parts.join("\n\n")
+}
+
+/// Claude-CLI-only prompt rules for a factory subagent session. Replaces the
+/// ordinary-chat "ask the user" mandate with factory-lead routing guidance
+/// while keeping the plan-mode reminder.
+pub fn claude_code_factory_subagent_rules() -> String {
+    "## Rules\n\n\
+- You are a factory subagent. Do not address the human owner directly; make sensible defaults when unambiguous, and know that any question or approval prompt goes to the factory lead, not the human owner.\n\
+- Before complaining about a permissions error or denied tool call, check whether you are in plan mode. If you are in plan mode, you must exit plan mode (via `ExitPlanMode`) before retrying — many tools are intentionally blocked while planning."
+        .to_string()
+}
+
 /// Build the combined system-prompt nudge for the Claudette MCP tools.
 /// [`MCP_SCHEDULING_NUDGE`] is always included — the server is injected
 /// unconditionally so scheduling stays discoverable regardless of toggles.
@@ -497,5 +541,21 @@ mod builtin_tests {
         assert!(nudge.contains("mcp_claudette_send_to_user"));
         assert!(nudge.contains("mcp_claudette_ask_user"));
         assert!(!nudge.contains("mcp__claudette__"));
+    }
+
+    #[test]
+    fn factory_subagent_nudge_and_rules_route_to_lead_not_human_owner() {
+        let nudge = compose_factory_subagent_mcp_nudge(true, false);
+        assert!(nudge.contains("factory lead"));
+        assert!(!nudge.contains("Interactive user prompts"));
+        assert!(!nudge.contains("mcp__claudette__ask_user"));
+        assert!(!nudge.contains("mcp__claudette__request_review"));
+        assert!(nudge.contains("send_to_user"));
+
+        let rules = claude_code_factory_subagent_rules();
+        assert!(rules.contains("factory lead"));
+        assert!(!rules.contains("MUST use the `AskUserQuestion`"));
+        assert!(!rules.contains("mcp__claudette__ask_user"));
+        assert!(rules.contains("ExitPlanMode"));
     }
 }

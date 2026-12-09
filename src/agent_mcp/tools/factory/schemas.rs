@@ -257,6 +257,49 @@ pub fn definitions() -> Vec<ToolDef> {
             example: json!({ "run_id": "<run_id>", "reason": "Superseded by a smaller task." }),
         },
         ToolDef {
+            name: RUN_PENDING_REQUESTS,
+            description: "List pending questions, plan approvals, or tool/command approval \
+                          requests raised by active subagent runs in your factory. Omit run_id \
+                          to list across all active subagents, or pass one subagent run_id to \
+                          inspect its prompts before answering with run_respond.",
+            input_schema: object(
+                json!({
+                    "run_id": { "type": "string", "description": "Optional subagent run id to filter to." },
+                }),
+                &[],
+            ),
+            example: json!({ "run_id": "<run_id>" }),
+        },
+        ToolDef {
+            name: RUN_RESPOND,
+            description: "Answer a pending question, plan, or approval request from a subagent \
+                          run in your factory. Pass `answers` (keyed by question text) for a \
+                          question, or `approved` (true/false) for a plan or approval, with an \
+                          optional `note` for feedback or rationale. Review and merge-review \
+                          runs are read-only: approving their permission/plan/command prompts \
+                          is refused with review_permission_ceiling; answer their questions or \
+                          deny with guidance instead.",
+            input_schema: object(
+                json!({
+                    "run_id": { "type": "string", "description": "Subagent run id from factory_status or run_pending_requests." },
+                    "request_id": { "type": "string", "description": "The request_id (tool_use_id) from run_pending_requests or your wake line." },
+                    "answers": {
+                        "type": "object",
+                        "description": "Answers keyed by question text (for question prompts)."
+                    },
+                    "approved": { "type": "boolean", "description": "true to approve or false to deny (for plan or approval prompts)." },
+                    "note": { "type": "string", "description": "Optional feedback when denying/suggesting changes, or rationale recorded in the factory log." },
+                }),
+                &["run_id", "request_id"],
+            ),
+            example: json!({
+                "run_id": "<run_id>",
+                "request_id": "req-1",
+                "answers": { "Cursor or offset pagination?": "Cursor pagination" },
+                "note": "Matches the existing orders API."
+            }),
+        },
+        ToolDef {
             name: REVIEW_SPAWN,
             description: "Start the review of a task's change with a review role (the recipe's \
                           first review role when role_id is left out). Returns the reviewer run \
@@ -342,6 +385,23 @@ pub fn definitions() -> Vec<ToolDef> {
                 &["text"],
             ),
             example: json!({ "text": "A chained check ran on a half-merged tree. Merge one branch at a time." }),
+        },
+        ToolDef {
+            name: FACTORY_LINK_PR,
+            description: "Link the factory's single integration pull request (in integration_branch \
+                          delivery mode) so the board, overview and CLI show it. Pass pr_url, \
+                          pr_number, or both; pr_number is extracted from pr_url when omitted.",
+            input_schema: object(
+                json!({
+                    "pr_number": { "type": "integer", "description": "Pull request number (extracted from pr_url when omitted)." },
+                    "pr_url": { "type": "string", "description": "Pull request https:// URL." },
+                }),
+                &[],
+            ),
+            example: json!({
+                "pr_number": 42,
+                "pr_url": "https://github.com/org/repo/pull/42"
+            }),
         },
         ToolDef {
             name: REPORT_SUBMIT,

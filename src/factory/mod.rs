@@ -63,6 +63,7 @@ pub mod orchestration;
 pub(crate) mod outcome;
 pub mod overview;
 pub mod owner_review;
+pub mod prompts;
 pub mod proposal;
 pub mod recipe;
 pub mod review_loop;

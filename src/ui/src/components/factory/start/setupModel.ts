@@ -3,6 +3,7 @@
 // still ask about. No React, so the rules are testable on their own.
 import type {
   CreateFactoryInput,
+  DeliveryMode,
   FactoryPermissions,
   NewTaskInput,
   ProposedTask,
@@ -122,6 +123,8 @@ export interface SetupForm {
   workers: string | null;
   defaultWorkers: number | null;
   budget: string;
+  deliveryMode: DeliveryMode;
+  integrationBranch: string;
   permissions: FactoryPermissions;
   recipe: Recipe;
   sourceChatSessionId?: string | null;
@@ -160,7 +163,11 @@ export function buildSetupInput(form: SetupForm, start: boolean): BuiltSetup {
     budget_usd: budgetUsd,
     permissions: form.permissions,
     tasks: toNewTasks(keptTasks(form.tasks)),
+    delivery_mode: form.deliveryMode,
   };
+  if (form.deliveryMode === "integration_branch") {
+    input.integration_branch = form.integrationBranch.trim() || null;
+  }
   if (form.sourceChatSessionId) input.source_chat_session_id = form.sourceChatSessionId;
   if (form.proposalId) input.proposal_id = form.proposalId;
   if (!start) input.start = false;
@@ -170,7 +177,13 @@ export function buildSetupInput(form: SetupForm, start: boolean): BuiltSetup {
 /** The step a core issue's field belongs to. */
 export function stepOfField(field: string): SetupStep {
   if (field.startsWith("tasks")) return "plan";
-  if (field === "max_workers" || field === "budget_usd" || field.startsWith("recipe")) {
+  if (
+    field === "max_workers" ||
+    field === "budget_usd" ||
+    field === "integration_branch" ||
+    field === "delivery_mode" ||
+    field.startsWith("recipe")
+  ) {
     return "guardrails";
   }
   return "goal";
@@ -195,6 +208,22 @@ export function askBefore(permissions: FactoryPermissions): AskBefore[] {
   if (!permissions.mark_ready) out.push("mark_ready");
   out.push("risky");
   return out;
+}
+
+export type AskBeforeKey =
+  | "plan.ask_merging"
+  | "plan.ask_merging_integration"
+  | "plan.ask_mark_ready"
+  | "plan.ask_mark_ready_integration"
+  | "plan.ask_risky";
+
+/** Translation key under `factoryStart` for an `askBefore` item. */
+export function askBeforeKey(ask: AskBefore, deliveryMode: DeliveryMode = "per_task_pr"): AskBeforeKey {
+  if (deliveryMode === "integration_branch") {
+    if (ask === "merging") return "plan.ask_merging_integration";
+    if (ask === "mark_ready") return "plan.ask_mark_ready_integration";
+  }
+  return `plan.ask_${ask}`;
 }
 
 /** "$45": whole dollars, for an estimate range. */

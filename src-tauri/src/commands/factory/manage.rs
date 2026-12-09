@@ -21,14 +21,16 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use claudette::db::Database;
 use claudette::factory::lead::NewLeadRun;
 use claudette::factory::membership::Membership;
-use claudette::factory::recipe::{self, PromptVars, RecipeIssue, describe_standing_permissions};
+use claudette::factory::recipe::{
+    self, PromptVars, RecipeIssue, describe_standing_permissions_for,
+};
 use claudette::factory::runs::{self, RunOutcome};
 use claudette::factory::state::{self, FactorySettingsPatch, NewFactory, NewTask, TaskPatch};
 use claudette::factory::usage::FactoryUsage;
 use claudette::factory::{FactoryError, journal, status};
 use claudette::mcp_supervisor::McpSupervisor;
 use claudette::model::{
-    Factory, FactoryEvent, FactoryMembership, FactoryPermissions, FactoryStatus,
+    DeliveryMode, Factory, FactoryEvent, FactoryMembership, FactoryPermissions, FactoryStatus,
     FactoryStatusSnapshot, FactoryTask, Recipe, RecipeAgent, RoleKind, WorkspaceStatus,
 };
 
@@ -158,6 +160,9 @@ pub struct RecipeForNewFactory {
     /// role of `recipe`, whose other roles come from `source` (a template or
     /// the default).
     pub repo_review: bool,
+    /// The repository's `.claudette.json` `factory.delivery_mode`, or `None`
+    /// when it sets none (a new factory then gets `per_task_pr`).
+    pub delivery_mode: Option<DeliveryMode>,
 }
 
 /// The recipe and worker limit a new factory in `repository_id` would get.
@@ -185,6 +190,7 @@ pub(crate) fn recipe_for_new_factory_in(
     let recipe = recipe::recipe_for_new_factory(config.as_ref(), &templates);
     let issues = recipe::validate_recipe(&recipe);
     let max_workers = factory_config.and_then(|f| f.max_workers);
+    let delivery_mode = factory_config.and_then(|f| f.delivery_mode);
     let repo_review = config.as_ref().is_some_and(|c| c.factory_review.is_some());
     Ok(RecipeForNewFactory {
         recipe,
@@ -192,6 +198,7 @@ pub(crate) fn recipe_for_new_factory_in(
         issues,
         max_workers,
         repo_review,
+        delivery_mode,
     })
 }
 
@@ -228,6 +235,14 @@ pub struct CreateFactoryInput {
     /// Absent means `true`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start: Option<bool>,
+    /// Whether each task opens its own PR (`per_task_pr`, default) or tasks
+    /// land onto a shared integration branch (`integration_branch`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_mode: Option<DeliveryMode>,
+    /// Custom branch name when `delivery_mode` is `integration_branch`.
+    /// When omitted, derived as `<branch_prefix><factory-slug>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration_branch: Option<String>,
 }
 
 impl CreateFactoryInput {
@@ -263,12 +278,23 @@ pub(crate) enum CreateStep {
 pub(crate) trait FactoryHost {
     fn db_path(&self) -> &Path;
     /// Create a workspace with `name` preserved (no branch auto-rename),
-    /// running the repository's setup.
+    /// running the repository's setup. When `branch_name_override` is `Some`,
+    /// checks out that exact branch name (used for integration-branch mode).
     async fn create_lead_workspace(
         &self,
         repository_id: &str,
         name: &str,
+        branch_name_override: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace>;
+    /// Resolve the configured branch prefix (empty or ending with `/`) for
+    /// deriving a default integration branch name.
+    async fn branch_prefix(&self) -> String {
+        let (mode, custom) = match Database::open(self.db_path()) {
+            Ok(db) => claudette::ops::workspace::read_branch_prefix_settings(&db),
+            Err(_) => ("username".to_string(), String::new()),
+        };
+        claudette::ops::workspace::resolve_branch_prefix(&mode, &custom).await
+    }
     /// Undo [`Self::create_lead_workspace`]: stop its agents, remove the
     /// worktree and branch, delete the row. Deleting the row cascades to a
     /// factory it leads. Best effort.
@@ -295,6 +321,10 @@ pub(crate) trait FactoryHost {
     /// Schedule delivery of the factory's pending lead wake (T6b's
     /// `wake::enqueue`): items held while it was paused go out on resume.
     fn wake_lead(&self, factory_id: &str);
+    /// Notify the owner about a new factory owner action. No-op in tests.
+    fn notify_owner_action(&self, _factory_id: &str, _action_title: &str, _is_approval: bool) {}
+    /// Notify the owner that a factory completed. No-op in tests.
+    fn notify_factory_completed(&self, _factory_id: &str) {}
     /// Fault injection for tests; the app never fails here.
     fn checkpoint(&self, _step: CreateStep) -> Result<(), String> {
         Ok(())
@@ -321,10 +351,9 @@ fn reload_membership<H: FactoryHost>(host: &H) {
 /// tools and the repository, so it runs with full access (D40).
 pub const LEAD_PERMISSION: &str = recipe::LEAD_PERMISSION;
 
-/// A workspace name derived from the factory name: lowercase ASCII
-/// letters and digits joined by single dashes, at most 40 characters, with
-/// `-lead` appended.
-pub(crate) fn lead_workspace_name(factory_name: &str) -> String {
+/// Sanitized slug derived from the factory name: lowercase ASCII letters and
+/// digits joined by single dashes, at most 40 characters (`"factory"` if empty).
+pub(crate) fn factory_slug(factory_name: &str) -> String {
     let mut slug = String::new();
     for c in factory_name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -338,19 +367,29 @@ pub(crate) fn lead_workspace_name(factory_name: &str) -> String {
         slug.pop();
     }
     if slug.is_empty() {
-        "factory-lead".to_string()
+        "factory".to_string()
     } else {
-        format!("{slug}-lead")
+        slug
     }
+}
+
+/// A workspace name derived from the factory name: [`factory_slug`] with
+/// `-lead` appended.
+pub(crate) fn lead_workspace_name(factory_name: &str) -> String {
+    format!("{}-lead", factory_slug(factory_name))
 }
 
 /// Everything decided before the lead workspace exists.
 struct CreatePlan {
+    repo_path: String,
+    default_remote: Option<String>,
     base_branch: String,
     recipe: Recipe,
     lead_role: recipe::ResolvedRole,
     name: String,
     max_workers: i64,
+    delivery_mode: DeliveryMode,
+    custom_integration_branch: Option<String>,
     skills: Vec<claudette::slash_commands::SlashCommand>,
 }
 
@@ -360,16 +399,62 @@ pub(super) fn lead_vars(
     branch: &str,
     base: &str,
 ) -> PromptVars {
+    let target = (!base.trim().is_empty()).then(|| base.to_string());
     PromptVars {
         factory_name: factory.name.clone(),
         task_spec: factory.goal.clone(),
         worktree_path: worktree_path.to_string(),
         branch: branch.to_string(),
         base_branch: base.to_string(),
-        standing_permissions: describe_standing_permissions(&factory.permissions),
+        standing_permissions: describe_standing_permissions_for(
+            &factory.permissions,
+            factory.delivery_mode,
+            RoleKind::Lead,
+            factory.integration_branch.as_deref(),
+            target.as_deref(),
+        ),
         guidance: factory.recipe.guidance.clone(),
+        delivery_mode: factory.delivery_mode,
+        integration_branch: factory.integration_branch.clone(),
+        target_branch: target,
         ..PromptVars::default()
     }
+}
+
+/// Derive a unique default integration branch name `<prefix><slug>` (with
+/// `-2`, `-3`, ... suffix only if already taken by git, another workspace,
+/// or equal to `base_branch`).
+async fn derive_integration_branch(
+    existing_ws_branches: &std::collections::HashSet<String>,
+    repo_path: &str,
+    base_branch: &str,
+    slug: &str,
+    prefix: &str,
+) -> CmdResult<String> {
+    for attempt in 0..10_000usize {
+        let suffix = if attempt == 0 {
+            slug.to_string()
+        } else {
+            format!("{slug}-{}", attempt + 1)
+        };
+        let candidate = format!("{prefix}{suffix}");
+        if (!base_branch.is_empty() && candidate == base_branch)
+            || existing_ws_branches.contains(&candidate)
+        {
+            continue;
+        }
+        if claudette::git::local_branch_exists(repo_path, &candidate)
+            .await
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        return Ok(candidate);
+    }
+    Err(CommandError::new(
+        codes::WORKSPACE_CREATE_FAILED,
+        "could not allocate a unique integration branch name",
+    ))
 }
 
 /// Validate a create request and resolve its recipe, without writing.
@@ -397,6 +482,15 @@ fn plan_create(db: &Database, input: &CreateFactoryInput) -> CmdResult<CreatePla
         .unwrap_or(DEFAULT_MAX_WORKERS);
     state::check_max_workers(max_workers)?;
     state::check_budget(input.budget_usd)?;
+    let delivery_mode = input
+        .delivery_mode
+        .or(defaults.delivery_mode)
+        .unwrap_or_default();
+    let custom_integration_branch = state::check_delivery_options(
+        delivery_mode,
+        input.integration_branch.as_deref(),
+        repo.base_branch.as_deref(),
+    )?;
     for task in &input.tasks {
         state::validate_new_task(task)?;
         if !task.depends_on.is_empty() {
@@ -441,15 +535,23 @@ fn plan_create(db: &Database, input: &CreateFactoryInput) -> CmdResult<CreatePla
         next_decision_seq: 1,
         created_at: String::new(),
         updated_at: String::new(),
+        delivery_mode,
+        integration_branch: custom_integration_branch.clone(),
+        pr_number: None,
+        pr_url: None,
     };
     recipe::render_prompt(&lead_role, &lead_vars(&probe, "", "", ""), &skills)
         .map_err(|e| CommandError::new(codes::PROMPT_INVALID, e.to_string()))?;
     Ok(CreatePlan {
+        repo_path: repo.path,
+        default_remote: repo.default_remote,
         base_branch: repo.base_branch.clone().unwrap_or_default(),
         recipe,
         lead_role,
         name,
         max_workers,
+        delivery_mode,
+        custom_integration_branch,
         skills,
     })
 }
@@ -481,6 +583,9 @@ fn write_factory_rows(
             permissions: input.permissions.clone().unwrap_or_default(),
             max_workers: plan.max_workers,
             budget_usd: input.budget_usd,
+            delivery_mode: Some(plan.delivery_mode),
+            integration_branch: (plan.delivery_mode == DeliveryMode::IntegrationBranch)
+                .then(|| ws.branch.clone()),
         },
         input.tasks.clone(),
         NewLeadRun {
@@ -564,8 +669,49 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
         )?;
         (plan, proposal)
     };
+    let target_base =
+        if plan.base_branch.is_empty() && plan.delivery_mode == DeliveryMode::IntegrationBranch {
+            claudette::git::default_branch(&plan.repo_path, plan.default_remote.as_deref())
+                .await
+                .unwrap_or_else(|_| "main".to_string())
+        } else {
+            plan.base_branch.clone()
+        };
+    let branch_name_override = match plan.delivery_mode {
+        DeliveryMode::PerTaskPr => None,
+        DeliveryMode::IntegrationBranch => match &plan.custom_integration_branch {
+            Some(custom) => Some(custom.clone()),
+            None => {
+                let prefix = host.branch_prefix().await;
+                let slug = factory_slug(&plan.name);
+                let existing_ws_branches: std::collections::HashSet<String> = {
+                    let db = open_db(host.db_path())?;
+                    db.list_workspaces()
+                        .map_err(FactoryError::from)?
+                        .into_iter()
+                        .filter(|w| w.repository_id == input.repository_id)
+                        .map(|w| w.branch_name)
+                        .collect()
+                };
+                Some(
+                    derive_integration_branch(
+                        &existing_ws_branches,
+                        &plan.repo_path,
+                        &target_base,
+                        &slug,
+                        &prefix,
+                    )
+                    .await?,
+                )
+            }
+        },
+    };
     let ws = host
-        .create_lead_workspace(&input.repository_id, &lead_workspace_name(&plan.name))
+        .create_lead_workspace(
+            &input.repository_id,
+            &lead_workspace_name(&plan.name),
+            branch_name_override.as_deref(),
+        )
         .await?;
 
     let step = |s| -> CmdResult<()> {
@@ -608,7 +754,7 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
     }
     // A draft sends nothing: its first resume sends the brief.
     if input.starts() {
-        let vars = lead_vars(&factory, &ws.worktree_path, &ws.branch, &plan.base_branch);
+        let vars = lead_vars(&factory, &ws.worktree_path, &ws.branch, &target_base);
         let source = input.source_chat_session_id.as_deref();
         let sent = match recipe::render_prompt(&plan.lead_role, &vars, &plan.skills) {
             Ok(prompt) => {
@@ -631,6 +777,7 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
                 None,
                 SETUP_FAILED_ACTION,
             )?;
+            host.notify_owner_action(&factory.id, SETUP_FAILED_ACTION, false);
             Ok(())
         });
     }
@@ -666,12 +813,9 @@ pub(super) fn record_failed_brief<H: FactoryHost>(
         Ok(())
     });
     best_effort(factory_id, "record the failed brief", || {
-        journal::add_owner_action(
-            &open_db(host.db_path())?,
-            factory_id,
-            None,
-            &format!("Lead brief could not be sent: {error}"),
-        )?;
+        let msg = format!("Lead brief could not be sent: {error}");
+        journal::add_owner_action(&open_db(host.db_path())?, factory_id, None, &msg)?;
+        host.notify_owner_action(factory_id, &msg, false);
         Ok(())
     });
 }
@@ -741,6 +885,7 @@ pub(crate) async fn complete_factory_with<H: FactoryHost>(
     sweep_ended(host, factory_id).await;
     reload_membership(host);
     host.factory_updated(factory_id);
+    host.notify_factory_completed(factory_id);
     stop_lead(host, &factory).await;
     Ok(factory)
 }
@@ -792,12 +937,9 @@ pub(crate) async fn archive_factory_with<H: FactoryHost>(
                 "could not archive a factory worker workspace"
             );
             best_effort(factory_id, "record a worker that failed to archive", || {
-                journal::add_owner_action(
-                    &open_db(host.db_path())?,
-                    factory_id,
-                    None,
-                    &format!("Worker workspace {ws} could not be archived: {e}"),
-                )?;
+                let msg = format!("Worker workspace {ws} could not be archived: {e}");
+                journal::add_owner_action(&open_db(host.db_path())?, factory_id, None, &msg)?;
+                host.notify_owner_action(factory_id, &msg, false);
                 Ok(())
             });
         }
@@ -849,6 +991,7 @@ impl FactoryHost for TauriHost<'_> {
         &self,
         repository_id: &str,
         name: &str,
+        branch_name_override: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace> {
         let created = crate::commands::workspace::create_workspace_inner(
             repository_id,
@@ -856,6 +999,9 @@ impl FactoryHost for TauriHost<'_> {
             false,
             true,
             None,
+            None,
+            branch_name_override,
+            false,
             self.app,
             self.state,
         )
@@ -868,6 +1014,14 @@ impl FactoryHost for TauriHost<'_> {
             workspace_id: created.workspace.id,
             session_id: created.default_session_id,
         })
+    }
+
+    async fn branch_prefix(&self) -> String {
+        let (mode, custom) = match Database::open(&self.state.db_path) {
+            Ok(db) => claudette::ops::workspace::read_branch_prefix_settings(&db),
+            Err(_) => ("username".to_string(), String::new()),
+        };
+        claudette::ops::workspace::resolve_branch_prefix(&mode, &custom).await
     }
 
     async fn discard_workspace(&self, workspace_id: &str) {
@@ -962,6 +1116,14 @@ impl FactoryHost for TauriHost<'_> {
 
     fn wake_lead(&self, factory_id: &str) {
         super::wake::enqueue(self.app, factory_id);
+    }
+
+    fn notify_owner_action(&self, factory_id: &str, action_title: &str, is_approval: bool) {
+        super::notifications::notify_owner_action(self.app, factory_id, action_title, is_approval);
+    }
+
+    fn notify_factory_completed(&self, factory_id: &str) {
+        super::notifications::notify_factory_completed(self.app, factory_id);
     }
 }
 
@@ -1290,18 +1452,31 @@ pub(crate) fn get_factory_usage_inner(
 
 // ----- CI auto-fix -----
 
-/// Whether `workspace_id` leads or works for a factory that is active or
-/// paused (D29). CI auto-fix skips these: the factory's lead decides how a
-/// failing worker is fixed. Workspaces of a completed or archived factory
-/// behave as ordinary ones. A lookup error counts as "no" so ordinary
-/// workspaces keep their auto-fix.
-pub(crate) fn in_running_factory(db_path: &Path, workspace_id: &str) -> bool {
-    match Database::open(db_path)
-        .map_err(FactoryError::from)
-        .and_then(|db| status::factory_for_workspace(&db, workspace_id))
-    {
+/// [`in_running_factory`] using an already-open database connection.
+pub(crate) fn in_running_factory_in(db: &Database, workspace_id: &str) -> bool {
+    match status::factory_for_workspace(db, workspace_id) {
         Ok(membership) => membership
             .is_some_and(|m| matches!(m.status, FactoryStatus::Active | FactoryStatus::Paused)),
+        Err(e) => {
+            tracing::warn!(
+                target: "claudette::factory",
+                workspace_id,
+                error = %e,
+                "could not check factory membership"
+            );
+            false
+        }
+    }
+}
+
+/// Whether `workspace_id` leads or works for a factory that is active or
+/// paused (D29). CI auto-fix and PR auto-archive skip these: the factory's
+/// lead decides how a failing or merged worker is handled. Workspaces of a
+/// completed or archived factory behave as ordinary ones. A lookup error
+/// counts as "no" so ordinary workspaces keep their automation.
+pub(crate) fn in_running_factory(db_path: &Path, workspace_id: &str) -> bool {
+    match Database::open(db_path) {
+        Ok(db) => in_running_factory_in(&db, workspace_id),
         Err(e) => {
             tracing::warn!(
                 target: "claudette::factory",
@@ -1465,6 +1640,17 @@ pub async fn get_factory_usage(
     state: State<'_, AppState>,
 ) -> CmdResult<FactoryUsage> {
     get_factory_usage_inner(&state, &factory_id)
+}
+
+#[tauri::command]
+pub async fn link_factory_pr(
+    factory_id: String,
+    pr_number: Option<i64>,
+    pr_url: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<Factory> {
+    super::lead_ops::link_factory_pr_inner(&app, &state, &factory_id, pr_number, pr_url.as_deref())
 }
 
 #[cfg(test)]
