@@ -91,6 +91,8 @@ struct Shared {
     session_id: Uuid,
     timings: SessionTimings,
     tasks: std::sync::Mutex<Vec<tokio::task::AbortHandle>>,
+    /// A direct upgrade is being attempted.
+    attempting: AtomicBool,
 }
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -159,6 +161,20 @@ impl Shared {
             return;
         }
         if self.pending.lock().await.is_empty() {
+            self.channel.close().await;
+        }
+    }
+
+    /// The host moved the session (`transport_moved`) but this side holds
+    /// no direct socket and is not getting one: the pipe carries no more
+    /// events. Close it, so the session closes and the caller resumes
+    /// (§11.4) instead of waiting out the host's drain window.
+    async fn abandon_if_moved_without_direct(&self) {
+        if *self.cutover.borrow() == Cutover::Moved
+            && self.direct().is_none()
+            && !self.attempting.load(Ordering::SeqCst)
+        {
+            tracing::info!(target: "claudette::relay", session = %self.session_id, "the host moved the session but the direct socket was lost; closing to resume");
             self.channel.close().await;
         }
     }
@@ -234,6 +250,7 @@ impl RelayTransport {
             session_id,
             timings,
             tasks: std::sync::Mutex::new(Vec::new()),
+            attempting: AtomicBool::new(false),
         });
         let upgrades = direct.map(|d| {
             let (tx, rx) = mpsc::channel(1);
@@ -348,6 +365,7 @@ async fn read_loop(
                 Some(TRANSPORT_MOVED) => {
                     shared.cutover.send_replace(Cutover::Moved);
                     shared.close_pipe_if_drained().await;
+                    shared.abandon_if_moved_without_direct().await;
                 }
                 Some("error") => {
                     let code = c.get("code").and_then(Value::as_str).unwrap_or("");
@@ -410,25 +428,28 @@ async fn upgrader(shared: Arc<Shared>, direct: GuestDirect, mut offers: mpsc::Re
             }
         };
         last = Some(tokio::time::Instant::now());
-        match upgrade(
+        shared.attempting.store(true, Ordering::SeqCst);
+        let attempt = upgrade(
             &direct.identity,
             &direct.host_device_id,
             shared.session_id,
             &offer,
             &shared.timings,
         )
-        .await
-        {
-            Ok(upgraded) => {
-                if commit(&shared, upgraded).await {
-                    tracing::info!(target: "claudette::relay", session = %shared.session_id, "relayed session moved to a direct connection");
-                    return;
-                }
-            }
+        .await;
+        let committed = match attempt {
+            Ok(upgraded) => commit(&shared, upgraded).await,
             Err(e) => {
                 tracing::info!(target: "claudette::relay", session = %shared.session_id, error = %e, "no direct path; staying on the relay");
+                false
             }
+        };
+        shared.attempting.store(false, Ordering::SeqCst);
+        if committed {
+            tracing::info!(target: "claudette::relay", session = %shared.session_id, "relayed session moved to a direct connection");
+            return;
         }
+        shared.abandon_if_moved_without_direct().await;
     }
 }
 
@@ -559,6 +580,16 @@ impl Transport for RelayTransport {
         let (tx, rx) = oneshot::channel();
         {
             let mut pending = self.shared.pending.lock().await;
+            // A cutover that committed since the check above closes the
+            // pipe once `pending` is empty: go direct instead.
+            if let Some(direct) = self.shared.direct() {
+                drop(pending);
+                let mut req = req;
+                if let Some(obj) = req.as_object_mut() {
+                    obj.remove("id");
+                }
+                return direct.send(req).await;
+            }
             // Under the lock the reader drains with, after clearing
             // `pipe_connected`: a request is either drained or refused.
             if !self.shared.pipe_connected.load(Ordering::Relaxed) {

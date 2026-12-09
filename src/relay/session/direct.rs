@@ -528,9 +528,13 @@ async fn probe(offer: &DirectCandidates, timings: &SessionTimings) -> Option<Con
         let host = c.url_host();
         let port = c.port;
         let expected = expected.clone();
+        // The session's own request backstop and liveness, so a dead
+        // direct socket is noticed as soon as a dead pipe would be.
         let timeouts = Timeouts {
             connect: timings.probe_connect,
-            ..Timeouts::default()
+            request: timings.request,
+            liveness: timings.liveness,
+            heartbeat: Timeouts::default().heartbeat.min(timings.liveness / 3),
         };
         set.spawn(async move {
             WebSocketTransport::connect_with(&host, port, Some(&expected), timeouts).await
@@ -575,21 +579,28 @@ pub(crate) async fn upgrade(
     offer: &DirectCandidates,
     timings: &SessionTimings,
 ) -> Result<Upgraded, String> {
-    tokio::time::timeout(timings.probe_total, async {
-        let conn = probe(offer, timings).await.ok_or_else(|| {
-            "no direct candidate answered with the expected certificate".to_string()
-        })?;
-        let result = authenticate(identity, host_device_id, session_id, offer, &conn).await;
-        if result.is_err() {
-            let _ = conn.transport.close().await;
-        }
-        result.map(|events| Upgraded {
+    let deadline = tokio::time::Instant::now() + timings.probe_total;
+    let conn = tokio::time::timeout_at(deadline, probe(offer, timings))
+        .await
+        .map_err(|_| "direct upgrade timed out".to_string())?
+        .ok_or_else(|| "no direct candidate answered with the expected certificate".to_string())?;
+    let result = tokio::time::timeout_at(
+        deadline,
+        authenticate(identity, host_device_id, session_id, offer, &conn),
+    )
+    .await
+    .unwrap_or_else(|_| Err("direct upgrade timed out".to_string()));
+    match result {
+        Ok(events) => Ok(Upgraded {
             transport: conn.transport,
             events,
-        })
-    })
-    .await
-    .map_err(|_| "direct upgrade timed out".to_string())?
+        }),
+        Err(e) => {
+            // Closed, not just dropped: the socket must not linger.
+            let _ = conn.transport.close().await;
+            Err(e)
+        }
+    }
 }
 
 async fn authenticate(

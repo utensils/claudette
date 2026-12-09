@@ -97,7 +97,11 @@ impl RelayUpgrades {
             "relayed session moved to a direct connection"
         );
         Ok(DirectStart {
-            registry: Arc::clone(&self.ctx.registry),
+            _detach: DetachOnDrop {
+                registry: Arc::clone(&self.ctx.registry),
+                session: Arc::clone(&session),
+                generation: attachment.generation,
+            },
             session,
             attachment,
             events,
@@ -107,9 +111,24 @@ impl RelayUpgrades {
     }
 }
 
+/// Detaches a direct transport from its session when dropped, however
+/// its connection ends (served to the end, or cancelled between the
+/// upgrade and serving), so the session always gets its grace period.
+struct DetachOnDrop {
+    registry: Arc<SessionRegistry>,
+    session: Arc<LogicalSession>,
+    generation: u64,
+}
+
+impl Drop for DetachOnDrop {
+    fn drop(&mut self) {
+        self.registry.detach(&self.session, self.generation);
+    }
+}
+
 /// An accepted upgrade, ready to serve.
 pub struct DirectStart {
-    registry: Arc<SessionRegistry>,
+    _detach: DetachOnDrop,
     session: Arc<LogicalSession>,
     attachment: Attachment,
     events: broadcast::Receiver<Value>,
@@ -312,14 +331,13 @@ pub(crate) async fn serve_direct(
     addr: SocketAddr,
 ) {
     let DirectStart {
-        registry,
+        _detach: detach,
         session,
         attachment,
         events,
         dropped,
         ..
     } = start;
-    let generation = attachment.generation;
     let (out_tx, out_rx) = mpsc::channel(OUTBOUND_QUEUE);
     let (req_tx, req_rx) = mpsc::channel(INBOUND_QUEUE);
     let (end_tx, end_rx) = watch::channel(WsEnd::No);
@@ -346,7 +364,7 @@ pub(crate) async fn serve_direct(
     }
     let _ = tokio::time::timeout(CLOSE_FLUSH * 2, writer_task).await;
     reader_task.abort();
-    registry.detach(&session, generation);
+    drop(detach);
     tracing::info!(target: "claudette::ws", peer = %addr, session = %session.id, "direct connection closed");
 }
 

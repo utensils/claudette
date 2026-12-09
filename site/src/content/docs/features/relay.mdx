@@ -25,4 +25,4 @@ How it stays safe:
 
 The machine starts listening for direct connections only when a session through the relay asks for one, never when Claudette launches. It listens on a free port, does not advertise itself on the network, and accepts nothing but these upgrades; pairing and "Share this machine" are unaffected. On macOS, the first direct connection may ask for Local Network access on either side.
 
-Direct connections are on by default. To keep every session on the relay, set the `relay_direct_connections` app setting to `false`. There is no Settings control for it yet; the relay has no Settings section while it is experimental.
+Direct connections are on by default. To keep every session on the relay, set the `relay_direct_connections` app setting to `false` and restart Claudette. There is no Settings control for it yet; the relay has no Settings section while it is experimental.

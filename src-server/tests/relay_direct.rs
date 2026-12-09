@@ -972,6 +972,29 @@ async fn a_draining_pipe_stops_when_the_session_ends() {
     assert!(r.get("error").is_some(), "no answer after the end: {r}");
 }
 
+/// The host moved the session but the guest never got its direct socket
+/// (here: the `authenticate` result never reached it). The pipe then
+/// carries no more events, so the guest closes at once and resumes,
+/// instead of sitting on a silent pipe until the host's drain window ends.
+#[tokio::test]
+async fn a_move_the_guest_did_not_complete_closes_the_session_for_a_resume() {
+    let w = World::new(Offer {
+        fingerprint: Some([0x42; 32]),
+        ..Offer::default()
+    })
+    .await;
+    let t = w.connect(&w.b, true).await;
+    tokio::time::sleep(timings().probe_total + Duration::from_millis(300)).await;
+    assert_eq!(*t.path().borrow(), TransportPath::Pipe);
+    let session = w.acceptor.registry().get(&t.session_id()).unwrap();
+    let _direct = w.acceptor.registry().attach_direct(&session).unwrap();
+    let mut closed = t.closed();
+    tokio::time::timeout(Duration::from_secs(3), closed.wait_for(|c| *c))
+        .await
+        .expect("closed well before the 30 s drain")
+        .unwrap();
+}
+
 /// The upgrade secret and the listener's addresses exist only inside the
 /// Noise session: no relay event any device received carries them.
 #[tokio::test]
@@ -982,14 +1005,20 @@ async fn candidates_and_token_never_reach_the_relay() {
     let t = w.connect(&w.b, true).await;
     wait_path(&t, TransportPath::Direct).await;
     let port = w.listener.port().await.unwrap().to_string();
+    let (_, fp) = w.listening().await;
+    let fp_hex = hex::encode(fp);
+    let mut seen = 0;
     for rx in [&mut seen_by_b, &mut seen_by_host] {
         while let Ok(e) = rx.try_recv() {
+            seen += 1;
             let text = format!("{e:?}");
             assert!(!text.contains("direct_candidates"), "{text}");
             assert!(!text.contains("upgrade_token"), "{text}");
+            assert!(!text.contains(&fp_hex), "{text}");
             assert!(!text.contains(&format!(":{port}")), "{text}");
         }
     }
+    assert!(seen > 0, "the connect went through the relay");
 }
 
 /// The host does not rely on the guest to close a pipe after a move: a
