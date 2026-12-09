@@ -132,6 +132,30 @@ pub fn scheduling_refusal(db: &Database, chat_session_id: &str) -> Result<Option
         .then_some(SCHEDULING_REFUSED))
 }
 
+/// Why an approval (or a question answer that grants a permission) is
+/// refused in a factory review or merge-review session. The prefix is the
+/// error code clients match on.
+pub const REVIEW_APPROVAL_REFUSED: &str = "review_permission_ceiling: review sessions stay \
+     read-only and cannot be approved for write, command, or plan escalation";
+
+/// The refusal for granting a pending prompt in this session, or `None` to
+/// allow it. One decision for every approval path (desktop GUI, CLI IPC,
+/// remote, the lead's `run_respond`, and the standalone server): a session
+/// that has had a review-kind run, or whose active run is one, stays
+/// read-only.
+pub fn review_approval_refusal(
+    db: &Database,
+    chat_session_id: &str,
+) -> Result<Option<&'static str>> {
+    let info = session_info(db, chat_session_id)?;
+    let is_review = info.reviewer
+        || info
+            .active_run
+            .as_ref()
+            .is_some_and(|run| matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview));
+    Ok(is_review.then_some(REVIEW_APPROVAL_REFUSED))
+}
+
 /// A reviewer's level: `readonly` if that was asked for, else `review`.
 /// Nothing wider is ever granted (D30).
 pub fn reviewer_level(requested: Option<&str>) -> &'static str {

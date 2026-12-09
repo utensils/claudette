@@ -1536,6 +1536,18 @@ pub async fn handle_submit_approval(
     reason: Option<String>,
     kind: ApprovalKind,
 ) -> Result<serde_json::Value, String> {
+    // A factory review session stays read-only here too when this server
+    // shares the app's database (the same decision as the desktop). Read
+    // before any lock, and refuse before the pending entry is removed.
+    if approved
+        && let Some(refusal) = claudette::factory::orchestration::review_approval_refusal(
+            &open_db(state)?,
+            chat_session_id,
+        )
+        .map_err(|e| format!("Failed to check factory review ceiling: {e}"))?
+    {
+        return Err(refusal.to_string());
+    }
     let (pending, ps) = {
         let mut agents = state.agents.write().await;
         let session = agents.get_mut(chat_session_id).ok_or("Session not found")?;
@@ -2376,5 +2388,199 @@ mod tests {
         assert_eq!(payload["chat_session_id"], "chat-1");
         assert_eq!(payload["session_id"], "chat-1");
         assert_eq!(payload["event"]["ProcessExited"], 0);
+    }
+
+    /// The standalone server shares the app's database, so a paired client
+    /// could send to a factory review session and approve its prompts. An
+    /// approval there is refused with the desktop's ceiling before the
+    /// pending entry is removed; a denial, and other sessions, are unchanged.
+    /// No agent runs here, so a response past the ceiling stops at "Agent
+    /// session is not active".
+    #[tokio::test]
+    async fn server_approvals_respect_the_review_permission_ceiling() {
+        use claudette::db::Database;
+        use claudette::factory::lead::{NewLeadRun, create_factory_with_lead};
+        use claudette::factory::recipe::default_recipe;
+        use claudette::factory::runs::{PlanRun, mark_running, plan_run};
+        use claudette::factory::state::{NewFactory, NewTask, create_task, move_task};
+        use claudette::model::{
+            AgentStatus, Repository, RoleKind, TaskStage, Workspace, WorkspaceStatus,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let db = Database::open(&db_path).unwrap();
+        db.insert_repository(&Repository {
+            id: "r1".into(),
+            path: dir.path().to_string_lossy().into_owned(),
+            name: "r1".into(),
+            path_slug: "r1".into(),
+            icon: None,
+            created_at: String::new(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: Some("main".into()),
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        })
+        .unwrap();
+        for ws in ["lead-ws", "rev-ws"] {
+            db.insert_workspace(&Workspace {
+                id: ws.into(),
+                repository_id: "r1".into(),
+                name: ws.into(),
+                branch_name: format!("b/{ws}"),
+                worktree_path: Some(format!("/tmp/{ws}")),
+                status: WorkspaceStatus::Active,
+                agent_status: AgentStatus::Idle,
+                status_line: String::new(),
+                created_at: String::new(),
+                sort_order: 0,
+                input_values: None,
+                sleeping: false,
+            })
+            .unwrap();
+        }
+        let (f, _) = create_factory_with_lead(
+            &db,
+            NewFactory {
+                repository_id: "r1".into(),
+                lead_workspace_id: "lead-ws".into(),
+                lead_session_id: None,
+                name: "F".into(),
+                goal: "G".into(),
+                recipe: default_recipe(),
+                permissions: Default::default(),
+                max_workers: 2,
+                budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
+            },
+            Vec::new(),
+            NewLeadRun {
+                role_id: "lead".into(),
+                agent: Default::default(),
+                permission: "full".into(),
+                chat_session_id: "lead-s".into(),
+                choice_reason: None,
+            },
+        )
+        .unwrap();
+        let t = create_task(
+            &db,
+            NewTask {
+                factory_id: f.id.clone(),
+                title: "t".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        move_task(&db, &t.id, TaskStage::InFlight, None).unwrap();
+        move_task(&db, &t.id, TaskStage::InReview, None).unwrap();
+        let rev_session = "review-s";
+        let rev_run = plan_run(
+            &db,
+            PlanRun {
+                factory_id: f.id.clone(),
+                task_id: Some(t.id.clone()),
+                role_kind: RoleKind::Review,
+                role_id: "review".into(),
+                agent: Default::default(),
+                permission: Some("review".into()),
+                deadline_at: None,
+                choice_reason: None,
+                parent_run_id: None,
+                case_insensitive_paths: false,
+            },
+        )
+        .unwrap();
+        mark_running(&db, &rev_run.id, "rev-ws", rev_session).unwrap();
+        drop(db);
+
+        let state = ServerState::new(db_path, dir.path().join("worktrees"));
+        let plain_session = "plain-s";
+        for sid in [rev_session, plain_session] {
+            let mut pending_permissions = std::collections::HashMap::new();
+            pending_permissions.insert(
+                "plan-1".to_string(),
+                crate::ws::PendingPermission {
+                    request_id: "req-1".to_string(),
+                    tool_name: "ExitPlanMode".to_string(),
+                    original_input: json!({ "plan": "edit files" }),
+                },
+            );
+            state.agents.write().await.insert(
+                sid.to_string(),
+                crate::ws::AgentSessionState {
+                    workspace_id: "rev-ws".into(),
+                    session_id: sid.to_string(),
+                    turn_count: 1,
+                    active_pid: None,
+                    custom_instructions: None,
+                    session_resolved_env: Default::default(),
+                    persistent_session: None,
+                    pending_permissions,
+                    pending_message_queue: std::collections::VecDeque::new(),
+                    spawn_signature: String::new(),
+                },
+            );
+        }
+        let not_active = "Agent session is not active";
+        for (sid, approved, kind, expected) in [
+            (
+                rev_session,
+                true,
+                ApprovalKind::PlanModeOnly,
+                "review_permission_ceiling",
+            ),
+            (
+                rev_session,
+                true,
+                ApprovalKind::AnyApprovalTool,
+                "review_permission_ceiling",
+            ),
+            (rev_session, false, ApprovalKind::PlanModeOnly, not_active),
+            (plain_session, true, ApprovalKind::PlanModeOnly, not_active),
+            (
+                plain_session,
+                true,
+                ApprovalKind::AnyApprovalTool,
+                not_active,
+            ),
+        ] {
+            let err = handle_submit_approval(&state, sid, "plan-1", approved, None, kind)
+                .await
+                .unwrap_err();
+            assert!(
+                err.contains(expected),
+                "{sid} approved={approved} {kind:?}: expected {expected}, got: {err}"
+            );
+        }
+        assert_eq!(
+            claudette::factory::orchestration::REVIEW_APPROVAL_REFUSED,
+            handle_submit_approval(
+                &state,
+                rev_session,
+                "plan-1",
+                true,
+                None,
+                ApprovalKind::PlanModeOnly
+            )
+            .await
+            .unwrap_err()
+        );
+        let agents = state.agents.read().await;
+        for sid in [rev_session, plain_session] {
+            assert!(
+                agents[sid].pending_permissions.contains_key("plan-1"),
+                "{sid}"
+            );
+        }
     }
 }

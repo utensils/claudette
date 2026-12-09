@@ -833,6 +833,42 @@ fn a_reviewer_session_may_not_schedule_and_others_may() {
     assert_eq!(scheduling_refusal(&db, "plain").unwrap(), None);
 }
 
+/// The approval ceiling every entry point shares: review and merge-review
+/// sessions are refused (also after the run settles); worker and ordinary
+/// sessions are not.
+#[test]
+fn a_reviewer_session_may_not_grant_prompts_and_others_may() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let worker = running(&db, &f, &t, RoleKind::Implement);
+    settle_run(&db, &worker.id, RunOutcome::TimedOut).unwrap();
+    let review = plan_run(&db, plan(&f, Some(&t), RoleKind::Review)).unwrap();
+    mark_running(&db, &review.id, "w1", "review-session").unwrap();
+    assert_eq!(
+        review_approval_refusal(&db, "review-session").unwrap(),
+        Some(REVIEW_APPROVAL_REFUSED)
+    );
+    assert!(REVIEW_APPROVAL_REFUSED.starts_with("review_permission_ceiling:"));
+    settle_run(&db, &review.id, RunOutcome::TimedOut).unwrap();
+    assert!(
+        review_approval_refusal(&db, "review-session")
+            .unwrap()
+            .is_some()
+    );
+    let merge = plan_run(&db, plan(&f, Some(&t), RoleKind::MergeReview)).unwrap();
+    mark_running(&db, &merge.id, "w1", "merge-session").unwrap();
+    assert!(
+        review_approval_refusal(&db, "merge-session")
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        review_approval_refusal(&db, &format!("s-{}", worker.id)).unwrap(),
+        None
+    );
+    assert_eq!(review_approval_refusal(&db, "plain").unwrap(), None);
+}
+
 #[test]
 fn review_roles_never_run_above_review() {
     for kind in [RoleKind::Review, RoleKind::MergeReview] {
