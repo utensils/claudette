@@ -67,6 +67,23 @@ describe("useDocumentsSync", () => {
     vi.useRealTimers();
   });
 
+  it("tolerates a null availability reply and a rejecting listen, with no unhandled rejection", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    mocks.getDocumentsAvailability.mockResolvedValue(null);
+    mocks.listen.mockReset().mockRejectedValue(new Error("no bridge"));
+    const view = await renderUi(<Probe />);
+    await vi.waitFor(() =>
+      expect(useAppStore.getState().documentsAvailability?.available).toBe(false),
+    );
+    await cleanupUi();
+    void view;
+    await new Promise((r) => setTimeout(r, 20));
+    process.off("unhandledRejection", unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(mocks.searchDocuments).not.toHaveBeenCalled();
+  });
+
   it("subscribes once, refreshes the list on a burst of events once, and unsubscribes", async () => {
     await renderUi(<Probe />);
     await vi.waitFor(() => expect(mocks.handlers).toHaveLength(1));
