@@ -102,7 +102,7 @@ export function wireQuestion(fields: Json = {}): Json {
     repository_name: "claudette",
     chat_session_id: "chat-1",
     tool_use_id: `tool-${nextToolUse++}`,
-    waiting_since: "2026-12-09T10:00:00Z",
+    waiting_since: Date.parse("2026-12-09T10:00:00Z"),
     questions: [
       {
         question: "Which database should the tests use?",
@@ -124,7 +124,7 @@ export function wirePlan(fields: Json = {}): Json {
     workspace_id: "ws-1",
     chat_session_id: "chat-2",
     tool_use_id: `tool-${nextToolUse++}`,
-    plan_file: "plans/refactor.md",
+    plan_file_path: "/home/me/.claude/plans/refactor.md",
     step_count: 4,
     ...fields,
   };
@@ -146,10 +146,9 @@ export function wireRunning(fields: Json = {}): Json {
   return {
     workspace_id: "ws-1",
     chat_session_id: "chat-9",
-    title: "Refactor the parser",
-    started_at: "2026-12-09T09:30:00Z",
-    latest_tool: "Edit",
-    latest_target: "src/parser.rs",
+    chat_session_name: "Refactor the parser",
+    started_at: Date.parse("2026-12-09T09:30:00Z"),
+    latest_tool: { name: "Edit", target: "src/parser.rs" },
     ...fields,
   };
 }
@@ -313,9 +312,9 @@ export class MockHost implements Transport {
     if (this.states.get(id)?.state !== "connected") this.reconnect(id);
   }
 
-  /** The Inbox change event for `id`. */
-  inboxChanged(id: string): void {
-    this.emit(INBOX_CHANGED_EVENT, { connection_id: id, payload: {} });
+  /** The Inbox change event for `id`, as A1's host sends it: `{workspace_id}` only. */
+  inboxChanged(id: string, workspaceId = "ws-1"): void {
+    this.emit(INBOX_CHANGED_EVENT, { connection_id: id, payload: { workspace_id: workspaceId } });
   }
 
   // ---------- Transport ----------
@@ -431,7 +430,8 @@ export class MockHost implements Transport {
     const index = this.inbox.needs_you.findIndex(
       (i) => i.kind === kind && i.tool_use_id === toolUseId && i.chat_session_id === chatId,
     );
-    if (index < 0) throw "This item is no longer pending.";
+    // The hosts' wording for an item another client answered first.
+    if (index < 0) throw `No pending permission request for tool_use_id ${toolUseId} (pending: [])`;
     this.inbox = { ...this.inbox, needs_you: this.inbox.needs_you.filter((_, i) => i !== index) };
     queueMicrotask(() => this.inboxChanged(connectionId));
     return null;
@@ -487,7 +487,7 @@ export class MockHost implements Transport {
         summary: this.inbox.summary ?? {
           running: this.inbox.running.length,
           needs_you: this.inbox.needs_you.length,
-          server_time: "2026-12-09T10:05:00Z",
+          server_time: Date.parse("2026-12-09T10:05:00Z"),
         },
       }),
       list_workspace_commits: () => ({ merge_base: "abc123", commits: [], truncated: false }),

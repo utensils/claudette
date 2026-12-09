@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { RpcFailure, type RpcError } from "./errors";
 import { InboxStore, type InboxAnswer, type InboxSource } from "./inbox";
-import { wirePermission, wireQuestion } from "./mockHost";
+import { wirePermission, wirePlan, wireQuestion, wireRunning } from "./mockHost";
 import { decodeInboxFeed, type InboxFeed, type NeedsYouItem } from "./provisional";
 
 interface Deferred<T> {
@@ -41,7 +41,7 @@ describe("InboxStore", () => {
     void inbox.refresh();
     fetches[1].resolve(feed(q, q));
     await flush();
-    expect(inbox.state.needsYou.map((i) => i.id)).toEqual([`question:chat-1:${q.tool_use_id}`]);
+    expect(inbox.state.needsYou.map((i) => i.id)).toEqual([`chat-1:${q.tool_use_id}`]); // the host's id
   });
 
   it("coalesces refreshes while one is in flight into one more fetch", async () => {
@@ -126,7 +126,7 @@ describe("InboxStore", () => {
     await flush();
     const id = inbox.state.needsYou[0].id;
     const outcome = inbox.answer(id, { kind: "permission", approved: false });
-    answers[0].d.reject("This item is no longer pending.");
+    answers[0].d.reject("No pending permission request for tool_use_id t (pending: [])");
     expect(await outcome).toEqual({ status: "gone" });
     expect(inbox.state.needsYou).toHaveLength(0);
   });
@@ -205,6 +205,26 @@ describe("decodeInboxFeed", () => {
     expect(decoded?.running).toHaveLength(1);
     expect(decoded?.running[0].title).toBeNull();
     expect(decoded?.summary).toEqual({ running: 1, needsYou: 1, serverTime: null });
+  });
+
+  it("reads A1's wire shape: host ids, plan file, running title and latest tool", () => {
+    const decoded = decodeInboxFeed({
+      needs_you: [
+        wirePlan({ id: "chat-2:tu-9", tool_use_id: "tu-9", chat_session_name: "Plan it" }),
+      ],
+      running: [wireRunning()],
+      summary: { running: 1, needs_you: 1, server_time: 5, workspaces: [] },
+    });
+    const plan = decoded?.needsYou[0];
+    expect(plan?.id).toBe("chat-2:tu-9");
+    expect(plan?.chatSessionName).toBe("Plan it");
+    expect(plan?.kind === "plan" && plan.planFile).toBe("/home/me/.claude/plans/refactor.md");
+    expect(decoded?.running[0]).toMatchObject({
+      title: "Refactor the parser",
+      latestTool: "Edit",
+      latestTarget: "src/parser.rs",
+    });
+    expect(decoded?.summary.serverTime).toBe(5);
   });
 
   it("rejects a reply that isn't a feed", () => {
