@@ -4,7 +4,7 @@ defmodule ClaudetteRelay.ChannelHelpers do
   import Phoenix.ChannelTest
 
   alias ClaudetteRelay.Fixtures
-  alias ClaudetteRelayWeb.{DeviceChannel, UserChannel, UserSocket}
+  alias ClaudetteRelayWeb.{DeviceChannel, TeamChannel, UserChannel, UserSocket}
 
   @endpoint ClaudetteRelayWeb.Endpoint
 
@@ -23,6 +23,12 @@ defmodule ClaudetteRelay.ChannelHelpers do
       subscribe_and_join(socket, UserChannel, "user:" <> tokens.account_id, payload)
 
     channel
+  end
+
+  @doc "Connects as `dev` and joins `team:<team_id>`. Returns the join result."
+  def join_team(dev, tokens, team_id, payload \\ %{}) do
+    socket = socket_for(dev, tokens)
+    subscribe_and_join(socket, TeamChannel, "team:" <> team_id, payload)
   end
 
   @doc "An authenticated socket for `dev`."

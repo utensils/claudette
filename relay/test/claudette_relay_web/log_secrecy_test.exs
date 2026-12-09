@@ -138,6 +138,27 @@ defmodule ClaudetteRelayWeb.LogSecrecyTest do
             "entry" => approve_entry
           })
 
+        # 12.3: a link invite and its redeem, whose secret crosses the wire.
+        {ws, %{"team_id" => team_id}} =
+          push_ws(ws, "4", topic, "team_create", %{"name" => "Platform"})
+
+        {_, link_secret, invite_record, invite_sig} =
+          TestDevice.team_invite(root2, bin(team_id), bin(id))
+
+        {ws, %{"invite_id" => invite_id}} =
+          push_ws(ws, "5", topic, "team_invite_create", %{
+            "team_id" => team_id,
+            "invite" => invite_record,
+            "signature" => invite_sig
+          })
+
+        # The inviter is already a member: refused after the secret is checked.
+        {ws, %{"code" => "already_member"}} =
+          push_ws(ws, "6", topic, "team_invite_redeem", %{
+            "invite_id" => invite_id,
+            "secret" => Encoding.b64(link_secret)
+          })
+
         %{"tokens" => t5} =
           post_json("/api/v1/enrolments/poll", %{enrolment_id: eid, poll_secret: poll_secret})
           |> json_response(200)
@@ -168,7 +189,10 @@ defmodule ClaudetteRelayWeb.LogSecrecyTest do
           request,
           req_sig,
           poll_secret,
-          op_nonce
+          op_nonce,
+          Encoding.b64(link_secret),
+          invite_record,
+          invite_sig
         ])
       end)
 

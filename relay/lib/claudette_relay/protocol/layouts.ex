@@ -196,4 +196,59 @@ defmodule ClaudetteRelay.Protocol.Layouts do
   end
 
   def parse_connect_response(_), do: :error
+
+  @team_invite_prefix "claudette-relay\0team-invite\0v1\0"
+
+  @doc "12.3: builds a team invite record. The relay does not sign it; tests and vectors do."
+  def team_invite(
+        origin,
+        <<_::binary-size(16)>> = invite_id,
+        <<_::binary-size(16)>> = team_id,
+        <<_::binary-size(16)>> = inviter_account_id,
+        <<_::binary-size(32)>> = inviter_device_id,
+        <<_::binary-size(16)>> = target_account_id,
+        <<_::binary-size(32)>> = secret_hash,
+        expires_at
+      ),
+      do:
+        prefix("team-invite") <>
+          str16(origin) <>
+          invite_id <>
+          team_id <>
+          inviter_account_id <>
+          inviter_device_id <>
+          target_account_id <> secret_hash <> <<expires_at::unsigned-big-64>>
+
+  @doc """
+  12.3: parses a team invite record. `target_account_id` is nil for a link
+  invite (16 zero bytes) and `secret_hash` nil for a targeted one (32 zero
+  bytes). Exactly one of them must be set.
+  """
+  def parse_team_invite(
+        <<@team_invite_prefix, len::unsigned-big-16, origin::binary-size(len),
+          invite_id::binary-size(16), team_id::binary-size(16),
+          inviter_account_id::binary-size(16), inviter_device_id::binary-size(32),
+          target::binary-size(16), secret_hash::binary-size(32), expires_at::unsigned-big-64>>
+      ) do
+    target = if target == <<0::128>>, do: nil, else: target
+    secret_hash = if secret_hash == <<0::256>>, do: nil, else: secret_hash
+
+    if is_nil(target) != is_nil(secret_hash) do
+      {:ok,
+       %{
+         origin: origin,
+         invite_id: invite_id,
+         team_id: team_id,
+         inviter_account_id: inviter_account_id,
+         inviter_device_id: inviter_device_id,
+         target_account_id: target,
+         secret_hash: secret_hash,
+         expires_at: expires_at
+       }}
+    else
+      :error
+    end
+  end
+
+  def parse_team_invite(_), do: :error
 end

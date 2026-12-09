@@ -73,7 +73,11 @@ defmodule ClaudetteRelayWeb.Errors do
     too_many_pipes: "Too many open pipes for this account",
     too_many_tickets: "Too many open enrolment tickets",
     quota_exceeded: "The daily pipe quota is used up",
-    rate_limited: "Too many requests"
+    rate_limited: "Too many requests",
+    already_member: "Already a member of this team",
+    too_many_teams: "Too many teams for this account",
+    team_full: "The team has too many members",
+    too_many_invites: "Too many open invites for this team"
   }
 
   @doc "A human-readable message for a code."

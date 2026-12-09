@@ -63,7 +63,8 @@ defmodule ClaudetteRelayWeb.Router do
     get "/v1", PipeController, :upgrade
   end
 
-  # Browser pages: OIDC sign-in (5.3) and the enrolment QR landing page (6.4).
+  # Browser pages: OIDC sign-in (5.3), the enrolment QR landing page (6.4)
+  # and team invite links (12.3).
   scope "/", ClaudetteRelayWeb do
     pipe_through :browser
 
@@ -72,5 +73,6 @@ defmodule ClaudetteRelayWeb.Router do
     post "/login/oidc/:login_id/approve", OidcController, :approve
     post "/login/oidc/:login_id/cancel", OidcController, :cancel
     get "/enrol", EnrolPageController, :show
+    get "/i/:invite_id", InvitePageController, :show
   end
 end

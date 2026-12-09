@@ -2,7 +2,7 @@
 
 An optional, self-hosted service that lets you reach your own Claudette machines, and machines your teammates share with you, from anywhere. Clients sign in to the relay, see which of their devices are online, and open sessions through it. Session traffic is end-to-end encrypted between devices; the relay forwards bytes it cannot read. Claudette works exactly as before when no relay is configured.
 
-**Status: experimental.** Phase 1 is implemented: accounts (invite codes and OIDC sign-in), opaque tokens, the signed device log, device enrolment, the control socket with presence, connect signalling, and the blind pipe. Iroh, push and teams report `false`. There is no hosted relay; you run your own.
+**Status: experimental.** Phases 1 and 2 are implemented: accounts (invite codes and OIDC sign-in), opaque tokens, the signed device log, device enrolment, the control socket with presence, connect signalling, the blind pipe, and teams (membership, per-team presence of shared devices, signed invites). Iroh and push report `false`. There is no hosted relay; you run your own.
 
 - Wire protocol: [`PROTOCOL.md`](PROTOCOL.md)
 - Working on the relay: [`AGENTS.md`](AGENTS.md)
@@ -15,9 +15,9 @@ An optional, self-hosted service that lets you reach your own Claudette machines
 | `GET /.well-known/claudette-relay` | Capability document: protocol name, supported protocol versions, relay version, feature flags and pipe limits. Clients hide what the relay lacks. |
 | `GET /healthz` | `200 {"status":"ok"}` when the app is up and can reach Postgres, `503` otherwise. Served over plain HTTP for load balancers. |
 | `/api/v1/...` | The JSON API: sign-in, tokens, account, device log root, enrolment, socket nonces ([`PROTOCOL.md`](PROTOCOL.md) 5 and 6). |
-| `/socket/v1/websocket` | The control socket (Phoenix Channels, serializer `2.0.0`): presence, events, signalling (7, 8). |
+| `/socket/v1/websocket` | The control socket (Phoenix Channels, serializer `2.0.0`): presence, events, signalling, teams (7, 8, 12). |
 | `/pipe/v1` | The blind pipe: a plain WebSocket that pairs two ends by ticket and forwards binary frames unchanged (9). |
-| `/login/oidc/...`, `/enrol` | Small browser pages for OIDC sign-in and enrolment links. |
+| `/login/oidc/...`, `/enrol`, `/i/<invite_id>` | Small browser pages for OIDC sign-in, enrolment links and team invite links. The invite page only says to open the link in Claudette. |
 
 ## Development
 
@@ -69,7 +69,7 @@ The relay refuses to start if a required variable is missing or a switch or limi
 
 Rate limiters, pipe quotas, presence and signalling live in the relay's memory, so run one relay node; the relay refuses to start if `DNS_CLUSTER_QUERY` is set. Counters reset on restart.
 
-Every ten minutes the relay deletes expired nonces, sign-in requests and enrolments, and connect records older than the 24-hour window. Expired enrolment tickets are kept a day longer and expired tokens 60 days longer, so a late request still gets `ticket_expired` or `token_expired` and a reused refresh token is still detected.
+Every ten minutes the relay deletes expired nonces, sign-in requests and enrolments, and connect records older than the 24-hour window. Expired enrolment tickets and team invites are kept a day longer and expired tokens 60 days longer, so a late request still gets `ticket_expired`, `invite_expired` or `token_expired` and a reused refresh token is still detected.
 
 ### Invite codes
 

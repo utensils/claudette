@@ -11,7 +11,7 @@ defmodule ClaudetteRelay.Realtime do
 
   import Ecto.Query
 
-  alias ClaudetteRelay.{Accounts, Capabilities, Config, Devices, Pipe, RateLimit, Repo}
+  alias ClaudetteRelay.{Accounts, Capabilities, Config, Devices, Pipe, RateLimit, Repo, Teams}
   alias ClaudetteRelay.Protocol.{Encoding, Keys, Layouts}
   alias ClaudetteRelay.Realtime.{Notify, Signaling}
   alias ClaudetteRelay.Schemas.RecentConnect
@@ -37,7 +37,7 @@ defmodule ClaudetteRelay.Realtime do
            check(req.host_device_id == to_bin and req.origin == Config.origin(), :invalid_request),
          :ok <- check(Keys.verify(request, sig, ctx.device_id), :signature_invalid),
          {:ok, host} <- Devices.active_device(to_bin) |> found(:device_offline),
-         :ok <- check(reachable?(ctx.account_id, host.account_id), :not_reachable),
+         :ok <- check(reachable?(ctx.account_id, host), :not_reachable),
          :ok <- check(not Pipe.quota_exceeded?(ctx.account_id), :quota_exceeded),
          {:ok, record} <- record_request(req, ctx, host),
          :ok <- register(record, req, ctx, host) do
@@ -97,9 +97,10 @@ defmodule ClaudetteRelay.Realtime do
     result
   end
 
-  # Phase 1: only devices of the same account reach each other. Teams
-  # (phase 2) add shared devices of team members.
-  defp reachable?(guest_account, host_account), do: guest_account == host_account
+  # Devices of the same account reach each other; a member of a team reaches
+  # the devices shared with that team (12).
+  defp reachable?(guest_account, host),
+    do: guest_account == host.account_id or Teams.reachable?(guest_account, host.device_id)
 
   @doc "8.3, 8.5: a host's signed answer; on accept, the pipe and its tickets."
   def connect_response(ctx, %{

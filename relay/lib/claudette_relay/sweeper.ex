@@ -14,6 +14,8 @@ defmodule ClaudetteRelay.Sweeper do
       `token_expired` or `token_revoked` (not `token_invalid`) for any token
       it could still hold, and a used refresh token keeps triggering reuse
       detection (5.1) beyond its own lifetime.
+    * Team invites stay `team_invite_grace_s` past `expires_at`, so a late
+      redeem still gets `invite_expired` rather than `invalid_invite` (12.3).
     * `recent_connects` rows go once both their offer and their acceptance
       are older than the `recent_connect_s` window (6.6).
   """
@@ -22,7 +24,16 @@ defmodule ClaudetteRelay.Sweeper do
   import Ecto.Query, only: [from: 2]
 
   alias ClaudetteRelay.{Config, Repo}
-  alias ClaudetteRelay.Schemas.{EnrolTicket, Enrolment, LoginRequest, Nonce, RecentConnect, Token}
+
+  alias ClaudetteRelay.Schemas.{
+    EnrolTicket,
+    Enrolment,
+    LoginRequest,
+    Nonce,
+    RecentConnect,
+    TeamInvite,
+    Token
+  }
 
   require Logger
 
@@ -46,7 +57,8 @@ defmodule ClaudetteRelay.Sweeper do
             {LoginRequest, 0},
             {Enrolment, 0},
             {EnrolTicket, @ticket_grace_s},
-            {Token, Config.timeout(:refresh_ttl_s)}
+            {Token, Config.timeout(:refresh_ttl_s)},
+            {TeamInvite, Config.timeout(:team_invite_grace_s)}
           ] do
         cutoff = DateTime.add(now, -grace_s, :second)
         {count, _} = Repo.delete_all(from r in schema, where: r.expires_at <= ^cutoff)

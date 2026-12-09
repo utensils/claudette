@@ -28,6 +28,7 @@ defmodule ClaudetteRelayWeb.UserSocket do
 
   channel "device:*", ClaudetteRelayWeb.DeviceChannel
   channel "user:*", ClaudetteRelayWeb.UserChannel
+  channel "team:*", ClaudetteRelayWeb.TeamChannel
 
   @impl true
   def connect(params, socket, connect_info) do

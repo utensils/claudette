@@ -134,4 +134,32 @@ defmodule ClaudetteRelay.TestDevice do
 
     {Encoding.b64(response), Encoding.b64(sign(Keyword.get(opts, :signer, host), response))}
   end
+
+  @doc """
+  A team invite record (12.3) signed by `inviter` (or `opts[:signer]`).
+  `opts`: `:invite_id` (16 bytes), `:target` (16-byte account id, nil for a
+  link invite), `:secret` (32 bytes, link invites), `:expires_at` (ms),
+  `:origin`. Returns `{invite_id, secret, record_b64, signature_b64}`.
+  """
+  def team_invite(inviter, team_bin, inviter_account_bin, opts \\ []) do
+    invite_id = Keyword.get(opts, :invite_id, Ecto.UUID.bingenerate())
+    target = Keyword.get(opts, :target)
+    secret = if target, do: nil, else: Keyword.get(opts, :secret, :crypto.strong_rand_bytes(32))
+    secret_hash = if secret, do: :crypto.hash(:sha256, secret), else: <<0::256>>
+
+    record =
+      Layouts.team_invite(
+        Keyword.get(opts, :origin, "https://relay.example.com"),
+        invite_id,
+        team_bin,
+        inviter_account_bin,
+        Keyword.get(opts, :inviter_device, inviter.ed_pub),
+        target || <<0::128>>,
+        secret_hash,
+        Keyword.get(opts, :expires_at, System.system_time(:millisecond) + 86_400_000)
+      )
+
+    {invite_id, secret, Encoding.b64(record),
+     Encoding.b64(sign(Keyword.get(opts, :signer, inviter), record))}
+  end
 end
