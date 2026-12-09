@@ -17,8 +17,18 @@ pub(super) struct Segment {
     /// Command substitutions (`$(…)`, backticks, `<(…)`) in this segment,
     /// with the index of the word they stand in.
     pub subs: Vec<Sub>,
-    /// Here-document bodies fed to this segment, verbatim.
-    pub heredocs: Vec<String>,
+    /// Here-documents and here-strings fed to this segment.
+    pub heredocs: Vec<Heredoc>,
+}
+
+/// A here-document body (verbatim) or a here-string's word.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Heredoc {
+    pub body: String,
+    /// Whether the shell expands `$(…)` and backticks in the body: an
+    /// unquoted delimiter. (A here-string's substitutions are lifted by the
+    /// lexer like any word's.)
+    pub expands: bool,
 }
 
 /// A command substitution: its text, and the word it stands in.
@@ -41,6 +51,7 @@ enum Pending {
     Word,
     Write,
     Read,
+    HereString,
 }
 
 struct Lexer {
@@ -50,8 +61,9 @@ struct Lexer {
     started: bool,
     pending: Pending,
     balanced: bool,
-    /// Here-documents opened on this line: delimiter, `<<-`, segment.
-    heredocs: Vec<(String, bool, usize)>,
+    /// Here-documents opened on this line: delimiter, `<<-`, quoted
+    /// delimiter, segment.
+    heredocs: Vec<(String, bool, bool, usize)>,
 }
 
 impl Lexer {
@@ -69,6 +81,10 @@ impl Lexer {
             Pending::Word => self.seg().words.push(w),
             Pending::Write => self.seg().writes.push(w),
             Pending::Read => self.seg().reads.push(w),
+            Pending::HereString => self.seg().heredocs.push(Heredoc {
+                body: w,
+                expands: false,
+            }),
         }
         self.pending = Pending::Word;
     }
@@ -85,11 +101,14 @@ impl Lexer {
     /// of the next line), verbatim; returns where the line after them
     /// starts.
     fn read_heredocs(&mut self, chars: &[char], mut j: usize) -> usize {
-        for (delim, strip, seg) in std::mem::take(&mut self.heredocs) {
+        for (delim, strip, quoted, seg) in std::mem::take(&mut self.heredocs) {
             let (body, next, found) = heredoc_body(chars, j, &delim, strip);
             j = next;
             self.balanced &= found;
-            self.segments[seg].heredocs.push(body);
+            self.segments[seg].heredocs.push(Heredoc {
+                body,
+                expands: !quoted,
+            });
         }
         j
     }
@@ -113,7 +132,7 @@ fn paren_body(chars: &[char], mut i: usize) -> Option<(String, usize)> {
         match chars[i] {
             '\\' => i += 1,
             '<' if chars.get(i + 1) == Some(&'<') => match heredoc_op(chars, i) {
-                Some((delim, strip, j)) => {
+                Some((delim, strip, _, j)) => {
                     heredocs.push((delim, strip));
                     i = j;
                     continue;
@@ -162,9 +181,10 @@ fn paren_body(chars: &[char], mut i: usize) -> Option<(String, usize)> {
 }
 
 /// A here-document operator (`<<WORD`, `<<-'WORD'`, not `<<<`) at `i`:
-/// its delimiter with quotes removed, whether it strips leading tabs, and
-/// where the text after the delimiter starts.
-fn heredoc_op(chars: &[char], i: usize) -> Option<(String, bool, usize)> {
+/// its delimiter with quotes removed, whether it strips leading tabs,
+/// whether the delimiter was quoted (a literal body), and where the text
+/// after the delimiter starts.
+fn heredoc_op(chars: &[char], i: usize) -> Option<(String, bool, bool, usize)> {
     if chars.get(i..i + 2) != Some(&['<', '<']) || chars.get(i + 2) == Some(&'<') {
         return None;
     }
@@ -177,16 +197,52 @@ fn heredoc_op(chars: &[char], i: usize) -> Option<(String, bool, usize)> {
         j += 1;
     }
     let mut delim = String::new();
+    let mut quoted = false;
     while let Some(&d) = chars.get(j) {
         if d.is_whitespace() || ";|&<>()".contains(d) {
             break;
         }
-        if !matches!(d, '\'' | '"' | '\\') {
+        if matches!(d, '\'' | '"' | '\\') {
+            quoted = true;
+        } else {
             delim.push(d);
         }
         j += 1;
     }
-    Some((delim, strip, j))
+    Some((delim, strip, quoted, j))
+}
+
+/// The `$(…)` and backtick substitutions in an expanding here-document
+/// body. One that never closes yields the rest of the body.
+pub(super) fn substitutions(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let found = match chars[i] {
+            '\\' => {
+                i += 2;
+                continue;
+            }
+            '$' if chars.get(i + 1) == Some(&'(') => paren_body(&chars, i + 2).ok_or(i + 2),
+            '`' => backtick_body(&chars, i + 1).ok_or(i + 1),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        match found {
+            Ok((body, end)) => {
+                out.push(body);
+                i = end;
+            }
+            Err(start) => {
+                out.push(chars[start..].iter().collect());
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// A here-document body from `j` (a line start) up to its delimiter line:
@@ -363,9 +419,9 @@ pub(super) fn lex(text: &str) -> Lexed {
                 // A here-document: its body is read verbatim at the end of
                 // the line.
                 lx.end_word();
-                if let Some((delim, strip, j)) = heredoc_op(&chars, i) {
+                if let Some((delim, strip, quoted, j)) = heredoc_op(&chars, i) {
                     let seg = lx.segments.len() - 1;
-                    lx.heredocs.push((delim, strip, seg));
+                    lx.heredocs.push((delim, strip, quoted, seg));
                     i = j;
                 }
                 continue;
@@ -390,6 +446,7 @@ pub(super) fn lex(text: &str) -> Lexed {
                         }
                     }
                 }
+                let here_string = c == '<' && chars.get(i + 1) == Some(&'<');
                 // `>>`, `>|`, and the `<<<` of a here-string.
                 while matches!(chars.get(i + 1), Some('>' | '|' | '<')) {
                     i += 1;
@@ -406,6 +463,8 @@ pub(super) fn lex(text: &str) -> Lexed {
                 } else {
                     lx.pending = if c == '>' {
                         Pending::Write
+                    } else if here_string {
+                        Pending::HereString
                     } else {
                         Pending::Read
                     };

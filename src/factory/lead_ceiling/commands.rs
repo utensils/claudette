@@ -13,7 +13,7 @@
 
 use crate::permissions::shell_words::{WRAPPER_SHELLS, plain_words, unwrap_shell};
 
-use super::lex::{Segment, Sub, lex};
+use super::lex::{Heredoc, Segment, Sub, lex, substitutions};
 use super::{ApprovalScope, Base, OwnerOnly, Place, place};
 
 type Verdict = Result<(), OwnerOnly>;
@@ -336,6 +336,14 @@ fn judge_words(words: &[&str], state: &mut State, scope: &ApprovalScope) -> Verd
         _ if is_shell(&name) => {
             let call = shell_call(args);
             match call.rest.first() {
+                // `cmd /c` and PowerShell's `-Command` run every word after
+                // the flag; a POSIX shell's script is one word.
+                Some(_)
+                    if call.script_flag
+                        && matches!(name.as_str(), "cmd" | "pwsh" | "powershell") =>
+                {
+                    judge_text(&call.rest.join(" "), &mut state.nested(), scope)
+                }
                 Some(script) if call.script_flag => judge_text(script, &mut state.nested(), scope),
                 // Reads its input: judged where that input comes from.
                 None => Ok(()),
@@ -1144,7 +1152,7 @@ fn all_words(segment: &Segment) -> Vec<&str> {
         .chain(&segment.reads)
         .map(String::as_str)
         .chain(segment.subs.iter().map(|s| s.text.as_str()))
-        .chain(segment.heredocs.iter().map(String::as_str))
+        .chain(segment.heredocs.iter().map(|doc| doc.body.as_str()))
         .collect()
 }
 
@@ -1157,7 +1165,15 @@ fn hidden(what: String) -> OwnerOnly {
 /// Judge a here-document fed to the command `words`: a shell reading it
 /// runs each line as a command, an interpreter runs it as code; anything
 /// else reads it as data.
-fn heredoc(words: &[&str], body: &str, state: &State, scope: &ApprovalScope) -> Verdict {
+fn heredoc(words: &[&str], doc: &Heredoc, state: &State, scope: &ApprovalScope) -> Verdict {
+    // An unquoted delimiter: the shell runs the body's substitutions
+    // whoever reads it.
+    if doc.expands {
+        for sub in substitutions(&doc.body) {
+            judge_text(&sub, &mut state.nested(), scope)?;
+        }
+    }
+    let body = doc.body.as_str();
     let Some((at, name)) = command_at(words) else {
         return Ok(());
     };
@@ -1199,8 +1215,8 @@ fn rough(text: &str, state: &mut State, scope: &ApprovalScope) -> Verdict {
         state.feeder = if segment.piped { previous.take() } else { None };
         let words: Vec<&str> = segment.words.iter().map(String::as_str).collect();
         judge_words(&words, state, scope)?;
-        for body in &segment.heredocs {
-            heredoc(&words, body, state, scope)?;
+        for doc in &segment.heredocs {
+            heredoc(&words, doc, state, scope)?;
         }
         for sub in &segment.subs {
             judge_text(&sub.text, &mut state.nested(), scope)?;

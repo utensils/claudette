@@ -185,11 +185,30 @@ fn text(input: &Value, key: &str) -> Option<String> {
 fn command_text(input: &Value) -> Option<String> {
     match input.get("command")? {
         Value::String(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+        // An argv array: quote each element so `["bash", "-lc", "rm -rf x"]`
+        // keeps its script as one word.
         Value::Array(parts) => {
-            let words: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
+            let words: Vec<String> = parts
+                .iter()
+                .filter_map(Value::as_str)
+                .map(shell_quote)
+                .collect();
             (!words.is_empty()).then(|| words.join(" "))
         }
         _ => None,
+    }
+}
+
+/// `word` quoted for a POSIX shell, left bare when nothing in it is special.
+fn shell_quote(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-./:=@%+,".contains(c));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\"'\"'"))
     }
 }
 

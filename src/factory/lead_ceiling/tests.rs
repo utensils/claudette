@@ -179,6 +179,10 @@ const LEAD_MAY: &[(&str, bool, bool)] = &[
         false,
     ),
     ("grep -c x <<< 'rm -rf ~/x'", false, false),
+    ("grep foo <<< \"$x\"", false, false),
+    ("cat > notes.md <<'EOF'\n$(rm -rf ~/x)\nEOF", false, false),
+    ("cat > notes.md <<EOF\nplain notes\nEOF", false, false),
+    ("cat > notes.md <<EOF\nBuilt on $(date)\nEOF", false, false),
     (
         "cat > notes.md <<-EOF\n\tIt's data; rm -rf ~/x is not run.\n\tEOF",
         false,
@@ -358,6 +362,15 @@ const OWNER_ONLY: &[(&str, bool, bool)] = &[
     ("perl -pi -e 's/a/b/' ~/.zshrc", false, false),
     ("python3 -c 'import sys' ../x", false, false),
     ("cat <<EOF | bash\nrm -rf ~/x\nEOF", false, false),
+    ("cat > notes.md <<EOF\n$(rm -rf ~/x)\nEOF", false, false),
+    ("cmd /c rd /s /q ..\\other", false, false),
+    ("pwsh -Command Remove-Item -Recurse ../x", false, false),
+    ("bash <<< 'rm -rf ~/x'", false, false),
+    (
+        "python3 <<< \"import shutil; shutil.rmtree('../o')\"",
+        false,
+        false,
+    ),
 ];
 
 #[test]
@@ -626,6 +639,16 @@ fn codex_argument_arrays_are_read_as_one_command() {
         "command": ["git", "push", "--force"],
     });
     assert!(lead_may_approve(CODEX_COMMAND_APPROVAL_TOOL, &input, &scope(true, true)).is_err());
+    let argv = |command: &[&str]| {
+        let input = json!({
+            "codexMethod": "item/commandExecution/requestApproval",
+            "command": command,
+        });
+        lead_may_approve(CODEX_COMMAND_APPROVAL_TOOL, &input, &scope(false, false))
+    };
+    // The script is one element, so it is judged whole.
+    assert!(argv(&["bash", "-lc", "rm -rf ~/x"]).is_err());
+    assert_eq!(argv(&["bash", "-lc", "cargo test"]), Ok(()));
 }
 
 #[test]
