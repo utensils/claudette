@@ -132,6 +132,7 @@ async fn offer_verification_is_capped() {
             server_name: "Host".into(),
             app_version: "test".into(),
             timings: timings(),
+            direct: None,
         },
     );
     let burst = MAX_VERIFYING_OFFERS + 10;

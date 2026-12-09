@@ -1085,7 +1085,7 @@ When a receiver decrypts a `REKEY` frame, it calls `rekey_incoming()` before dec
 
 ### 11.1 Candidates and token
 
-If the host has a direct WSS listener running (the "Share this machine" server in `src-server`), it sends this after both hellos, if both hellos list `direct_wss` and the relay advertised `direct_wss`:
+If the host offers direct connections, it sends this after both hellos, if both hellos list `direct_wss` and the relay advertised `direct_wss`. The listener is a **relay-mode** WSS listener of its own, not the "Share this machine" server: it binds only when a session first gets this offer (never at launch), binds only the addresses it offers (never the wildcard), each on its own port (ephemeral by default), and stops once no session holds a live upgrade token or a direct connection. It runs no mDNS and no pairing, and accepts only `relay_upgrade` (11.2).
 
 ```json
 {"type": "direct_candidates",
@@ -1096,8 +1096,9 @@ If the host has a direct WSS listener running (the "Share this machine" server i
 ```
 
 - Candidates travel **inside Noise**, not through the relay. The relay learns no LAN addresses, and cannot substitute an address or certificate fingerprint to send the guest, and its upgrade token, to a listener it controls.
-- There are at most 8 candidates, in the host's preference order. `host` is an IP literal or a DNS name.
-- `upgrade_token` is 32 random bytes, single use, valid for `expires_in` seconds (120), and bound by the host to (`session_id`, `guest_device_id`). Sending a new `direct_candidates` message invalidates the previous token. The host sends a new one after network changes.
+- There are at most 8 candidates, in the host's preference order. `host` is an IP literal or a DNS name. The current host offers only IPv4 LAN literals, private ranges first, with no loopback or link-local addresses.
+- The guest drops any candidate that cannot be another machine before probing (loopback, link-local, unspecified and multicast IP literals, IPv4-mapped forms included, and `localhost` names), so a host cannot point its guest at the guest's own services.
+- `upgrade_token` is 32 random bytes, single use, valid for `expires_in` seconds (120), and bound by the host to (`session_id`, `guest_device_id`). The host keeps only its SHA-256. Sending a new `direct_candidates` message invalidates the previous token. The host sends one offer per pipe attachment (each connect or resume); re-offering after a network change is not implemented yet (11.4).
 
 ### 11.2 Upgrade authentication on the WSS listener
 
@@ -1124,10 +1125,12 @@ direct_upgrade = prefix("direct-upgrade")   bytes[34]
 
 The host accepts only if:
 
-- the token is known, unexpired and unused (it is consumed now);
-- `session_id` and `device_id` match the token's binding;
+- the token is known, unexpired and unused. It is consumed when first presented, **before** the checks below, so a failed attempt also uses it up;
+- `session_id` and `device_id` match the token's binding, as the host recorded it for its own live session. The request's `device_id` is only compared, never trusted;
 - the guest device is still active and still has a role;
 - `signature` verifies over `direct_upgrade`, built with the host's **own** certificate fingerprint. A guest that was sent to a different certificate fails here, even if the token leaked.
+
+The guest signs the fingerprint of the certificate from its own TLS handshake, not the one it was sent; once pinning passed the two are equal, and the proof binds what the guest actually saw.
 
 On success it replies:
 
@@ -1135,7 +1138,7 @@ On success it replies:
 {"id": 0, "result": {"server_name": "Studio Mac", "session_id": "0190f5a3-0000-7000-8000-000000000002", "resumed": true}}
 ```
 
-This is additive to `src-server/src/ws.rs`. The `session_token` and `pairing_token` paths and their error codes are unchanged. An older server that does not know `relay_upgrade` finds neither token and returns the existing `{"code": -2, "message": "Authentication failed (1/3)"}`. The guest treats **any** error, timeout or fingerprint mismatch as "no direct path" and stays on the pipe. A relay-upgraded connection issues no `session_token` and does not appear in the server's paired-sessions list. Its lifetime is the logical session's.
+This is additive to `src-server/src/ws.rs`. The `session_token` and `pairing_token` paths and their error codes are unchanged. The relay-mode listener refuses `session_token` and `pairing_token` with the same `-2`, and the Share server (which has no relay context) answers `relay_upgrade` as an older server does. An older server that does not know `relay_upgrade` finds neither token and returns the existing `{"code": -2, "message": "Authentication failed (1/3)"}`. The guest treats **any** error, timeout or fingerprint mismatch as "no direct path" and stays on the pipe. A relay-upgraded connection issues no `session_token` and does not appear in the server's paired-sessions list. Its lifetime is the logical session's.
 
 ### 11.3 Logical session and cutover
 
@@ -1143,16 +1146,18 @@ A **logical session** is identified by `session_id`. It is chosen by the host in
 
 Cutover from pipe to direct:
 
-1. The upgrade succeeds on the direct socket. **Before** it sends the `authenticate` result, the host makes the direct socket the session's event transport and sends `CONTROL {"type": "transport_moved", "to": "direct"}` on the pipe. That message is the last event the pipe carries.
+1. The upgrade succeeds on the direct socket. **Before** it sends the `authenticate` result, the host makes the direct socket the session's event transport and sends `CONTROL {"type": "transport_moved", "to": "direct"}` on the pipe. That message is the last event the pipe carries. The pipe then hands its own event subscription to the direct socket, exactly once, so no event is lost or sent twice; if nothing is handed over within 5 s (or no transport was attached), the direct socket subscribes afresh and reports the gap as `server-events-dropped`. If `transport_moved` cannot be queued, the host aborts the pipe, and the guest takes the pipe-lost path in step 3. The direct socket sends `relay-role-changed` with the current role when it starts (11.5), since a role change during the cutover reaches neither transport otherwise.
 2. Responses to requests that arrived on the pipe are still sent on the pipe.
 3. The guest sends all new requests on the direct socket after the `authenticate` result. It buffers events that arrive on the direct socket until it has read `transport_moved` from the pipe, then processes the pipe's remaining frames, then the buffer. This preserves event order. If the pipe dies before `transport_moved` arrives, the guest cannot know whether events were lost between the last pipe frame and the cutover. It then processes the buffered direct events immediately, treats the gap as `server-events-dropped` (resyncs from snapshots as it does today), and continues on the direct socket. The buffer is capped at 4096 events, the same as the host's event channel. Overflow is handled the same way.
-4. The guest closes the pipe (WebSocket 1000) once `transport_moved` has arrived and no pipe request is outstanding, or after **30 s**. Requests still outstanding then fail with the existing "connection closed, the request may still have completed" error (`-3`).
+4. The guest closes the pipe (WebSocket 1000) once `transport_moved` has arrived and no pipe request is outstanding, or after **30 s** (the drain window). Requests still outstanding then get up to one request timeout more; whatever is left after that fails with the existing "connection closed, the request may still have completed" error (`-3`). The host applies the same rule to a moved pipe on its side: it answers the requests the pipe carried for the drain window, extended while any is still running by at most one request timeout, reading nothing new in the extension, then closes it.
+5. A moved transport stops at once when the session ends, whether or not the guest closed it, and a request that arrives after the end is refused (`-1`, "the relayed session ended").
+6. If the pipe dies before the guest has the `authenticate` result, the guest drops the direct socket and the logical transport closes; the caller resumes (11.4). A guest that reads `transport_moved` with no direct socket and no attempt in flight (the result was lost) closes the pipe at once and resumes, rather than waiting on a silent pipe.
 
 ### 11.4 Resume and fallback
 
 - When every transport of a logical session is gone, the host keeps the session for a **60 s grace period**. After that, it closes the session's PTYs and drops it, which matches today's per-connection behaviour, with a delay.
 - **Fallback.** If the direct socket drops, the guest sends a new `connect_request` with `resume_session_id = session_id`. If the host still holds that session for this guest device, it accepts with the **same** `session_id`, and its hello carries `"resumed": true`. If not, it denies with `resume_unknown` (4), and the guest starts a new session. On resume, the host sends `server-events-dropped` first if any event was emitted while no transport was attached, so the client resyncs from snapshots as it does today. A new direct upgrade may follow.
-- Direct probing is retried when new `direct_candidates` arrive or the guest's network changes, and at most once per 60 s.
+- Direct probing is retried when new `direct_candidates` arrive or the guest's network changes, and at most once per 60 s. The current host sends candidates once per pipe attachment and does not yet re-send them after its own network changes; a resume brings a fresh offer.
 - Without a relay, or with a host that does not run the WSS listener, sessions stay on the pipe. This is fully functional, only slower.
 
 ### 11.5 Access changes reach live sessions
@@ -1161,9 +1166,9 @@ The host is the authority (B12), so it MUST apply access changes to **every live
 
 - **Role change** (grant edited): the host re-applies the new role to the session's caller from the next request on, and sends `role_changed` `{"role": "viewer"}`. Requests already running finish under the old role.
 - **Grant removed**, guest device revoked in a verified log, or guest account identity changed: the host sends `session_ended` with the matching reason, closes every transport of the session, and closes its PTYs at once with no 60 s grace. It also refuses resume.
-- **On direct WSS** there is no Noise control channel, so the same notices are sent as ordinary events: `{"event": "relay-session-ended", "payload": {"reason": "access_revoked"}}` and `{"event": "relay-role-changed", "payload": {"role": "viewer"}}`. Older clients ignore unknown events, and the host closes the socket anyway.
+- **On direct WSS** there is no Noise control channel, so the same notices are sent as ordinary events: `{"event": "relay-session-ended", "payload": {"reason": "access_revoked"}}` and `{"event": "relay-role-changed", "payload": {"role": "viewer"}}`. Older clients ignore unknown events, and the host closes the socket anyway. A direct socket also sends `relay-role-changed` once when it starts, with the role at that moment (11.3 step 1); a guest treats a role equal to the one it holds as no change.
 - **Detecting revocation:** the host re-validates the guest's log (6.6) when it receives `device_log_updated` for the guest account, on every resume (11.4), and at least every **10 minutes** while any session of that account is live. This matters most on direct transports, which the relay no longer sees. If the host cannot fetch the log, for example because the relay is down, existing sessions continue and the check is retried. Missing log data never grants access.
-- **Session list:** the host keeps a list of live logical sessions (guest account, device name from the log, fingerprint, role, transport, start time) that its UI can show. The user can end any session from it (reason `ended_by_host`).
+- **Session list:** the host keeps a list of live logical sessions (guest account, device name from the log, fingerprint, role, transport (`pipe` or `direct`), start time) that its UI can show. The user can end any session from it (reason `ended_by_host`).
 - **Implementation note:** the role code (#1112) resolves the caller once, at authentication. Hosts MUST make the caller's role in a live session updatable, for example through a shared per-session cell that each dispatch reads, so that these rules hold.
 
 ## 12. Teams and invites (phase 2)
@@ -1371,7 +1376,8 @@ All values are defaults, and the operator may change those marked as `limits` in
 | Concurrent pipes per account | 8 |
 | Upgrade token | 120 s, single use |
 | Direct probe | 5 s per candidate, 10 s total |
-| Cutover drain | 30 s |
+| Cutover drain | 30 s, plus at most one request timeout while requests the moved pipe carried are still running |
+| Direct listener idle check | 30 s (stops when no session holds a live upgrade token or a direct connection) |
 | Logical session grace | 60 s (none after access removal or revocation) |
 | Token nonce (`/tokens/nonce`) | 60 s, single use |
 | Rekey | 65536 messages or 30 min per direction |

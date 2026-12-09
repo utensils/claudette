@@ -220,8 +220,14 @@ pub struct ConnectionContext {
     pub host: Arc<dyn RpcHost>,
     /// Pairing state (`server.toml`). Every connection listens for
     /// revocations there, so revoking a session (or changing its role)
-    /// ends all connections authenticated with that token.
-    pub pairing: Arc<Pairing>,
+    /// ends all connections authenticated with that token. `None` on the
+    /// relay-mode listener, which pairs nobody and accepts no session
+    /// tokens.
+    pub pairing: Option<Arc<Pairing>>,
+    /// Direct upgrades of relayed sessions (`relay/PROTOCOL.md` §11.2).
+    /// `None`: a `relay_upgrade` is refused like any unknown credential,
+    /// as an older server does.
+    pub relay: Option<Arc<crate::relay_direct::RelayUpgrades>>,
     pub shutdown: tokio::sync::watch::Receiver<bool>,
 }
 
@@ -231,10 +237,10 @@ const AUTH_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
 const MAX_AUTH_ATTEMPTS: u32 = 3;
 
-type Reader = futures_util::stream::SplitStream<WebSocketStream<TlsStream<TcpStream>>>;
+pub(crate) type Reader = futures_util::stream::SplitStream<WebSocketStream<TlsStream<TcpStream>>>;
 
 /// Resolves once the server is told to stop (or its handle is dropped).
-async fn stopped(shutdown: &mut tokio::sync::watch::Receiver<bool>) {
+pub(crate) async fn stopped(shutdown: &mut tokio::sync::watch::Receiver<bool>) {
     // Map to `()` so the non-`Send` watch guard isn't held across awaits.
     let _ = shutdown.wait_for(|stop| *stop).await.map(|_| ());
 }
@@ -266,10 +272,33 @@ pub async fn handle_connection(
         }
         _ = stopped(&mut shutdown) => return,
     };
-    serve_authenticated(ctx, established, addr).await;
+    match established {
+        Authenticated::Paired(established) => serve_authenticated(ctx, established, addr).await,
+        Authenticated::Relay {
+            start,
+            read,
+            writer,
+        } => {
+            crate::relay_direct::serve_direct(ctx.host, start, read, writer, ctx.shutdown, addr)
+                .await
+        }
+    }
+}
+
+/// How a connection authenticated.
+enum Authenticated {
+    /// A paired device (session or pairing token).
+    Paired(Established),
+    /// A relayed session that moved here (§11.2).
+    Relay {
+        start: crate::relay_direct::DirectStart,
+        read: Reader,
+        writer: Arc<Writer>,
+    },
 }
 
 struct Established {
+    pairing: Arc<Pairing>,
     read: Reader,
     writer: Arc<Writer>,
     /// The session token this connection authenticated as (or was issued),
@@ -289,7 +318,7 @@ async fn establish(
     acceptor: tokio_rustls::TlsAcceptor,
     stream: TcpStream,
     addr: SocketAddr,
-) -> Option<Established> {
+) -> Option<Authenticated> {
     let tls_stream = match acceptor.accept(stream).await {
         Ok(tls) => tls,
         Err(e) => {
@@ -351,25 +380,51 @@ async fn establish(
 
         let params = request.get("params").cloned().unwrap_or_default();
 
+        // A relayed session moving here (§11.2). Additive: the token
+        // paths below are unchanged, and without a relay context this
+        // parameter is ignored like any unknown one.
+        if let (Some(relay), Some(upgrade)) = (&ctx.relay, params.get("relay_upgrade")) {
+            match relay.accept(&ctx.host, upgrade).await {
+                Ok(start) => {
+                    let resp = serde_json::json!({
+                        "id": id,
+                        "result": start.result(),
+                    });
+                    send_message(&writer, &resp).await;
+                    return Some(Authenticated::Relay {
+                        start,
+                        read,
+                        writer,
+                    });
+                }
+                Err(refusal) => {
+                    tracing::info!(target: "claudette::ws", peer = %addr, %refusal, "direct upgrade refused");
+                }
+            }
+        }
+
         // Try session token first, then pairing token.
-        if let Some(session_token) = params.get("session_token").and_then(|t| t.as_str())
-            && let Some((caller, server_name)) =
-                ctx.pairing.authenticate_session(session_token).await
+        if let Some(pairing) = &ctx.pairing
+            && let Some(session_token) = params.get("session_token").and_then(|t| t.as_str())
+            && let Some((caller, server_name)) = pairing.authenticate_session(session_token).await
         {
             let resp = serde_json::json!({
                 "id": id,
                 "result": {"server_name": server_name}
             });
             send_message(&writer, &resp).await;
-            return Some(Established {
+            return Some(Authenticated::Paired(Established {
+                pairing: Arc::clone(pairing),
                 read,
                 writer,
                 session_token: session_token.to_string(),
                 caller,
-            });
+            }));
         }
 
-        if let Some(pairing_token) = params.get("pairing_token").and_then(|t| t.as_str()) {
+        if let Some(pairing) = &ctx.pairing
+            && let Some(pairing_token) = params.get("pairing_token").and_then(|t| t.as_str())
+        {
             let client_name = params
                 .get("client_name")
                 .and_then(|n| n.as_str())
@@ -378,7 +433,7 @@ async fn establish(
             // Single use: of several connections presenting the same
             // token, the first to get here pairs and the rest fail.
             if let Some((session_token, caller, server_name)) =
-                ctx.pairing.pair(pairing_token, client_name).await
+                pairing.pair(pairing_token, client_name).await
             {
                 tracing::info!(
                     target: "claudette::ws",
@@ -395,12 +450,13 @@ async fn establish(
                     }
                 });
                 send_message(&writer, &resp).await;
-                return Some(Established {
+                return Some(Authenticated::Paired(Established {
+                    pairing: Arc::clone(pairing),
                     read,
                     writer,
                     session_token,
                     caller,
-                });
+                }));
             }
         }
 
@@ -430,11 +486,10 @@ async fn establish(
 /// The command loop for an authenticated connection.
 async fn serve_authenticated(ctx: ConnectionContext, established: Established, addr: SocketAddr) {
     let ConnectionContext {
-        host,
-        pairing,
-        mut shutdown,
+        host, mut shutdown, ..
     } = ctx;
     let Established {
+        pairing,
         mut read,
         writer,
         session_token,

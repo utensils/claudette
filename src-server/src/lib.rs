@@ -4,6 +4,7 @@ pub mod host;
 pub mod mdns;
 pub mod pairing;
 pub mod relay;
+pub mod relay_direct;
 pub mod snapshot;
 pub mod tls;
 pub mod ws;
@@ -171,18 +172,16 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let ctx = ws::ConnectionContext {
         host,
-        pairing: Arc::clone(&pairing),
+        pairing: Some(Arc::clone(&pairing)),
+        relay: None,
         shutdown: shutdown_rx.clone(),
     };
-    let mut accept_shutdown = shutdown_rx;
+    let accept_shutdown = shutdown_rx;
+    let sync_pairing = Arc::clone(&pairing);
     let task = tokio::spawn(async move {
-        // Owned here so stopping waits for every connection, including ones
-        // still handshaking or authenticating, not just the listener.
-        let mut connections = tokio::task::JoinSet::new();
         // Picks up edits the `claudette-server` subcommands make to
         // `server.toml` while this server runs. Its own task, so a slow
         // file lock never holds up accepting connections.
-        let sync_pairing = Arc::clone(&ctx.pairing);
         let mut sync_shutdown = accept_shutdown.clone();
         let sync = tokio::spawn(async move {
             let mut tick = tokio::time::interval(pairing::SYNC_INTERVAL);
@@ -194,29 +193,7 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
                 }
             }
         });
-        loop {
-            let accepted = tokio::select! {
-                accepted = listener.accept() => accepted,
-                // Reap finished connections so the set doesn't grow forever.
-                Some(_) = connections.join_next(), if !connections.is_empty() => continue,
-                _ = async { accept_shutdown.wait_for(|stop| *stop).await.is_ok() } => break,
-            };
-            let (stream, peer_addr) = match accepted {
-                Ok(pair) => pair,
-                Err(e) => {
-                    tracing::warn!(target: "claudette::ws", error = %e, "accept failed");
-                    continue;
-                }
-            };
-            connections.spawn(ws::handle_connection(
-                ctx.clone(),
-                acceptor.clone(),
-                stream,
-                peer_addr,
-            ));
-        }
-        drop(listener);
-        while connections.join_next().await.is_some() {}
+        accept_loop(listener, acceptor, ctx, accept_shutdown).await;
         let _ = sync.await;
         if let Some(daemon) = mdns {
             let _ = daemon.shutdown();
@@ -233,6 +210,41 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
         shutdown: shutdown_tx,
         task,
     })
+}
+
+/// Accept connections on `listener` until `shutdown`, then close it and
+/// wait for every connection task, including ones still handshaking or
+/// authenticating, to end.
+pub(crate) async fn accept_loop(
+    listener: TcpListener,
+    acceptor: tokio_rustls::TlsAcceptor,
+    ctx: ws::ConnectionContext,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut connections = tokio::task::JoinSet::new();
+    loop {
+        let accepted = tokio::select! {
+            accepted = listener.accept() => accepted,
+            // Reap finished connections so the set doesn't grow forever.
+            Some(_) = connections.join_next(), if !connections.is_empty() => continue,
+            _ = async { shutdown.wait_for(|stop| *stop).await.is_ok() } => break,
+        };
+        let (stream, peer_addr) = match accepted {
+            Ok(pair) => pair,
+            Err(e) => {
+                tracing::warn!(target: "claudette::ws", error = %e, "accept failed");
+                continue;
+            }
+        };
+        connections.spawn(ws::handle_connection(
+            ctx.clone(),
+            acceptor.clone(),
+            stream,
+            peer_addr,
+        ));
+    }
+    drop(listener);
+    while connections.join_next().await.is_some() {}
 }
 
 /// Build the standalone host: the server's own DB-backed state, plugin

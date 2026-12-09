@@ -12,7 +12,7 @@
 //! Every device is a separate [`RelayClient`] with its own data directory
 //! (SQLite pins and settings) and its own in-memory keychain
 //! ([`MemoryStore`]); the user's keychain is never touched. The host is the
-//! headless server's own relay host ([`start_relay_host_with`]) serving a
+//! headless server's own relay host ([`start_relay_host_with_direct`]) serving a
 //! real [`StandaloneHost`], so `load_initial_data` reads the host's
 //! database.
 
@@ -30,7 +30,9 @@ use claudette::relay::device_log::{
 use claudette::relay::encoding::{RelayOrigin, b64_decode_fixed};
 use claudette::relay::enrol::{EnrolQr, UserConfirmed, root_entry};
 use claudette::relay::http::ReqwestBackend;
-use claudette::relay::session::{RelayTransport, SessionError, SessionTimings, connect};
+use claudette::relay::session::{
+    RelayTransport, SessionError, SessionTimings, TransportPath, connect,
+};
 use claudette::relay::signaling::RelayEvent;
 use claudette::relay::{
     EnrolmentStatus, EnrolmentWaiter, RelayClient, RelayDeps, RelayError, RelaySettings,
@@ -38,7 +40,8 @@ use claudette::relay::{
 };
 use claudette::remote_access::{AuthorizedCall, Role};
 use claudette::transport::Transport;
-use claudette_server::relay::{RelayHost, start_relay_host_with};
+use claudette_server::relay::{RelayHost, start_relay_host_with_direct};
+use claudette_server::relay_direct::DirectListenerConfig;
 use claudette_server::ws::ServerState;
 use claudette_server::{RpcHost, StandaloneHost};
 use serde_json::{Value, json};
@@ -359,15 +362,22 @@ fn seed_host(device: &Device) -> (Arc<RecordingHost>, String) {
 
 /// Start the headless host the way `claudette-server` does at launch
 /// (enabled and enrolled, read from its database), with this device's
-/// test keychain in place of the OS one.
+/// test keychain in place of the OS one. Its direct listener (#1120) uses
+/// a certificate in the device's temporary directory, never the user's
+/// config directory, and offers only 127.0.0.1.
 async fn start_host(device: &Device, host: Arc<RecordingHost>) -> RelayHost {
     let deps = device.deps();
-    let relay_host = start_relay_host_with(
+    let relay_host = start_relay_host_with_direct(
         &device.db_path(),
         host,
         "e2e-host".into(),
         APP_VERSION,
         move || Ok(deps),
+        DirectListenerConfig {
+            tls_dir: device.dir.path().join("tls"),
+            candidates: Some(vec!["127.0.0.1".parse().unwrap()]),
+            ..DirectListenerConfig::default()
+        },
     )
     .await
     .expect("relay host starts")
@@ -639,19 +649,111 @@ async fn relay_phase1_end_to_end() {
         "a revoked device is refused"
     );
 
+    // Direct upgrade (#1120): the relay advertises `direct_wss`, the host
+    // offers its listener inside the Noise session, and a new session from
+    // the desktop moves to a direct WSS connection, still the same logical
+    // session serving calls under the same role. The sessions above stayed
+    // on the pipe: guests never probe loopback without the test allowance.
+    assert!(
+        account
+            .desktop
+            .discovery()
+            .expect("relay reachable")
+            .features
+            .direct_wss,
+        "relay must run with RELAY_FEATURE_DIRECT_WSS"
+    );
+    assert!(
+        account.relay_host.direct_listener().is_some(),
+        "direct connections are on by default"
+    );
+    assert_eq!(*session.path().borrow(), TransportPath::Pipe);
+    let loopback = LoopbackCandidates::allow();
+    let direct = connect(
+        &account.desktop,
+        host_id,
+        None,
+        "e2e-desktop",
+        APP_VERSION,
+        timings(),
+    )
+    .await
+    .expect("relayed session");
+    let t = Instant::now();
+    let mut path = direct.path();
+    tokio::time::timeout(WAIT, path.wait_for(|p| *p == TransportPath::Direct))
+        .await
+        .expect("the session moved direct in time")
+        .expect("path watch open");
+    println!(
+        "[relay-e2e] time to upgrade (session open to direct): {:?}",
+        t.elapsed()
+    );
+    let listed = account.relay_host.sessions().list();
+    let entry = listed
+        .iter()
+        .find(|s| s.session_id == direct.session_id().to_string())
+        .expect("the same logical session");
+    assert_eq!(entry.transport, TransportPath::Direct);
+    assert_eq!(entry.role, Role::Owner);
+    let before = account.host.calls().len();
+    let t = Instant::now();
+    let first = rpc(&direct, "load_initial_data", json!({})).await;
+    println!(
+        "[relay-e2e] first RPC over the direct path: {:?}",
+        t.elapsed()
+    );
+    assert!(
+        first["result"]["repositories"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|r| r["name"] == account.repo_name.as_str())),
+        "the host's repository came back: {first}"
+    );
+    let setting = rpc(&direct, "get_app_setting", json!({"key": "relay_url"})).await;
+    assert!(
+        setting.get("error").is_none(),
+        "Owner may read settings: {setting}"
+    );
+    assert_eq!(
+        account.host.calls()[before..],
+        [
+            ("load_initial_data".to_string(), Role::Owner),
+            ("get_app_setting".to_string(), Role::Owner),
+        ]
+    );
+    assert_eq!(*direct.role().borrow(), Some(Role::Owner));
+    assert_eq!(*direct.path().borrow(), TransportPath::Direct);
+    drop(direct);
+    drop(loopback);
+
     // ---- Placeholders for work being built in parallel ----
     // Invite with role (phase 2, #1129): another account's device invited
     // as a Collaborator connects with that role and is refused an Owner
     // method. Phase 1 grants only own devices (acceptor: `own_account`),
     // so there is nothing to exercise yet.
     println!("[relay-e2e] SKIPPED invite with role: phase 2 (#1129)");
-    // Direct upgrade (#1120): the session moves from the pipe to a direct
-    // WSS path, and the harness prints the time to upgrade.
-    println!("[relay-e2e] SKIPPED direct upgrade and time to upgrade: #1120");
 
     drop(session);
     laptop.shutdown().await;
     account.stop().await;
+}
+
+/// Lets guests probe the host's 127.0.0.1 candidate while alive. The
+/// other tests run without it, so their sessions stay on the pipe even
+/// though the host offers candidates.
+struct LoopbackCandidates;
+
+impl LoopbackCandidates {
+    fn allow() -> Self {
+        claudette::relay::session::direct::allow_loopback_candidates(true);
+        Self
+    }
+}
+
+impl Drop for LoopbackCandidates {
+    fn drop(&mut self) {
+        claudette::relay::session::direct::allow_loopback_candidates(false);
+    }
 }
 
 /// A device of another account has no grant in phase 1. Its own verified

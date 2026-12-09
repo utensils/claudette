@@ -42,7 +42,8 @@ mod tests;
 
 pub use client::{
     AccountStatus, ApprovedEnrolment, CreatedTicket, EnrolmentStatus, EnrolmentWaiter, OwnDevice,
-    RelayClient, RelayDeps, RelaySettings, SETTING_ENABLED, SETTING_URL, TicketInput,
+    RelayClient, RelayDeps, RelaySettings, SETTING_DIRECT, SETTING_ENABLED, SETTING_URL,
+    TicketInput, direct_connections_enabled,
 };
 pub use error::{ErrorCode, RelayError, RemoteError};
 pub use pins::{FirstContact, IdentityChange};

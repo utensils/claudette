@@ -1080,6 +1080,7 @@ dependencies = [
  "futures-util",
  "gethostname",
  "hex",
+ "if-addrs",
  "mdns-sd",
  "portable-pty",
  "rand 0.8.5",

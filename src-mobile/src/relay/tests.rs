@@ -333,6 +333,7 @@ async fn a_relayed_session_carries_rpc_like_a_direct_connection() {
             server_name: "Mac".into(),
             app_version: "test".into(),
             timings: timings(),
+            direct: None,
         },
     );
 
@@ -347,6 +348,63 @@ async fn a_relayed_session_carries_rpc_like_a_direct_connection() {
         .unwrap();
     assert_eq!(reply["result"]["echo"], "load_initial_data");
 
+    transport.close().await.unwrap();
+    acceptor.stop().await;
+}
+
+/// Counts how often the host was asked to offer its direct listener.
+#[derive(Default)]
+struct CountingOffer(std::sync::atomic::AtomicUsize);
+
+#[async_trait::async_trait]
+impl claudette::relay::session::DirectOffer for CountingOffer {
+    async fn endpoint(
+        &self,
+        _ctx: &claudette::relay::session::direct::DirectContext,
+    ) -> Option<claudette::relay::session::DirectEndpoint> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        None
+    }
+}
+
+/// The phone does not offer direct connections yet (no setting, and a LAN
+/// probe would raise the iOS Local Network prompt): a host that offers
+/// them is never asked to, and the session stays on the relay.
+#[tokio::test]
+async fn the_phone_keeps_its_sessions_on_the_relay() {
+    let relay = LoopbackRelay::new(RelayOrigin::parse(ORIGIN).unwrap());
+    let account = Uuid::new_v4();
+    let (host_id, phone_id) = (identity(), identity());
+    let host_key = host_id.public_identity().ed25519_public;
+    relay.set_log(account, log(account, &host_id, &phone_id));
+    let host = relay.device(host_id, account).unwrap();
+    let phone = relay.device(phone_id, account).unwrap();
+    let offer = Arc::new(CountingOffer::default());
+    let acceptor = run_acceptor(
+        host,
+        Arc::new(Echo),
+        AcceptorConfig {
+            server_name: "Mac".into(),
+            app_version: "test".into(),
+            timings: timings(),
+            direct: Some(offer.clone()),
+        },
+    );
+    let transport = open_session(phone.as_ref(), &b64(&host_key), "Phone", timings())
+        .await
+        .unwrap();
+    assert!(transport.host_offers_direct(), "the host offers direct_wss");
+    let reply = transport
+        .send(json!({"method": "load_initial_data", "params": {}}))
+        .await
+        .unwrap();
+    assert_eq!(reply["result"]["echo"], "load_initial_data");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(offer.0.load(Ordering::SeqCst), 0, "no candidates offered");
+    assert_eq!(
+        *transport.path().borrow(),
+        claudette::relay::session::TransportPath::Pipe
+    );
     transport.close().await.unwrap();
     acceptor.stop().await;
 }

@@ -58,6 +58,8 @@ pub struct PipeControl {
     stalled: Arc<AtomicBool>,
     to_guest_paused: watch::Sender<bool>,
     host_closed: watch::Receiver<bool>,
+    /// Every frame the relay forwarded, both directions, as it saw them.
+    wire: Arc<Mutex<Vec<u8>>>,
 }
 
 impl PipeControl {
@@ -87,6 +89,12 @@ impl PipeControl {
     pub fn host_closed(&self) -> bool {
         *self.host_closed.borrow()
     }
+
+    /// The bytes the relay forwarded on this pipe so far, both
+    /// directions concatenated: what a relay could read.
+    pub fn wire_bytes(&self) -> Vec<u8> {
+        lock(&self.wire).clone()
+    }
 }
 
 #[derive(Default)]
@@ -101,6 +109,8 @@ struct State {
     withheld: HashMap<([u8; 32], Uuid), Withheld>,
     /// While `Some`, pipe tickets are held here instead of delivered.
     held_tickets: Option<Vec<([u8; 32], RelayEvent)>>,
+    /// Every signaling message the relay delivered, as text.
+    signaling: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -239,15 +249,18 @@ impl LoopbackRelay {
             hash: b64(&e.hash()),
         });
         let Some(head) = head else { return };
-        let st = lock(&self.state);
+        let mut guard = lock(&self.state);
+        let st = &mut *guard;
         for (device, (_, tx)) in &st.devices {
             if st.withheld.contains_key(&(*device, account)) {
                 continue;
             }
-            let _ = tx.send(RelayEvent::DeviceLogUpdated {
+            let event = RelayEvent::DeviceLogUpdated {
                 account_id: account.to_string(),
                 head: head.clone(),
-            });
+            };
+            st.signaling.push(format!("{event:?}"));
+            let _ = tx.send(event);
         }
     }
 
@@ -287,10 +300,18 @@ impl LoopbackRelay {
     }
 
     fn send_to(&self, device: &[u8; 32], event: RelayEvent) -> bool {
-        match lock(&self.state).devices.get(device) {
+        let mut st = lock(&self.state);
+        st.signaling.push(format!("{event:?}"));
+        match st.devices.get(device) {
             Some((_, tx)) => tx.send(event).is_ok(),
             None => false,
         }
+    }
+
+    /// Every signaling message the relay delivered so far, as text (its
+    /// `Debug` form): what a relay could read outside the pipes.
+    pub fn signaling_log(&self) -> Vec<String> {
+        lock(&self.state).signaling.clone()
     }
 
     /// Pair a pipe for an accepted request and hand out the tickets.
@@ -342,6 +363,7 @@ pub fn relayed_pipe(tamper: Tamper) -> (PipeEnd, PipeEnd, PipeControl) {
     let (to_guest_paused, paused_rx) = watch::channel(false);
     let (host_closed_tx, host_closed) = watch::channel(false);
     let (_, never_paused) = watch::channel(false);
+    let wire = Arc::new(Mutex::new(Vec::new()));
     tokio::spawn(forward(
         guest_relay.rx,
         host_relay.tx,
@@ -350,6 +372,7 @@ pub fn relayed_pipe(tamper: Tamper) -> (PipeEnd, PipeEnd, PipeControl) {
         Arc::clone(&stalled),
         never_paused,
         None,
+        Arc::clone(&wire),
     ));
     tokio::spawn(forward(
         host_relay.rx,
@@ -359,6 +382,7 @@ pub fn relayed_pipe(tamper: Tamper) -> (PipeEnd, PipeEnd, PipeControl) {
         Arc::clone(&stalled),
         paused_rx,
         Some(host_closed_tx),
+        Arc::clone(&wire),
     ));
     (
         guest_end,
@@ -369,6 +393,7 @@ pub fn relayed_pipe(tamper: Tamper) -> (PipeEnd, PipeEnd, PipeControl) {
             stalled,
             to_guest_paused,
             host_closed,
+            wire,
         },
     )
 }
@@ -397,6 +422,7 @@ fn tamper_for(t: Tamper, guest_direction: bool) -> Tamper {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn forward(
     mut rx: mpsc::Receiver<Vec<u8>>,
     tx: mpsc::Sender<Vec<u8>>,
@@ -405,6 +431,7 @@ async fn forward(
     stalled: Arc<AtomicBool>,
     mut paused: watch::Receiver<bool>,
     source_closed: Option<watch::Sender<bool>>,
+    wire: Arc<Mutex<Vec<u8>>>,
 ) {
     let mut index = 0usize;
     let mut held: Option<Vec<u8>> = None;
@@ -425,6 +452,7 @@ async fn forward(
                 _ = poll_closed(&rx) => break,
             }
         }
+        lock(&wire).extend_from_slice(&frame);
         let i = index;
         index += 1;
         if stalled.load(Ordering::Relaxed) {
