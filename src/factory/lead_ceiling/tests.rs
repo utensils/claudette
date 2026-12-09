@@ -158,6 +158,26 @@ const LEAD_MAY: &[(&str, bool, bool)] = &[
     ("ln -sf ../shared/config.toml config.toml", false, false),
     ("truncate -s 0 log.txt", false, false),
     ("git checkout main && git pull", false, false),
+    ("sh -ec 'cargo test'", false, false),
+    ("bash -e -o pipefail -c 'cargo test'", false, false),
+    ("bash scripts/build.sh --release", false, false),
+    ("ls | xargs rm", false, false),
+    ("printf $'a\\n'", false, false),
+    (
+        "cat > notes.md <<EOF\nIt's data; rm -rf ~/x is not run.\nEOF",
+        false,
+        false,
+    ),
+    (
+        "git commit -m \"$(cat <<'EOF'\nfix: it's the parser's fault\nEOF\n)\"",
+        false,
+        false,
+    ),
+    (
+        "wget -qO vendor/x.tgz https://example.com/x.tgz",
+        false,
+        false,
+    ),
 ];
 
 /// `(command, push permission, merge permission)` only the owner may approve.
@@ -309,6 +329,28 @@ const OWNER_ONLY: &[(&str, bool, bool)] = &[
     ("truncate -s 0 ../log.txt", false, false),
     ("git checkout main && git push", true, true),
     ("git switch main && git push origin HEAD", true, true),
+    ("sh -ec 'rm -rf ~/x'", false, false),
+    ("bash -euc 'rm -rf ~/x'", false, false),
+    ("bash -l -c 'rm -rf ~/x'", false, false),
+    ("bash -e -o pipefail -c 'rm -rf ~/x'", false, false),
+    ("zsh -fc 'rm -rf ~/x'", false, false),
+    ("bash ../x.sh", false, false),
+    (
+        "bash <<EOF\necho it's fine\nrm -rf ~/x\necho that's all\nEOF",
+        false,
+        false,
+    ),
+    (
+        "python3 - <<'PY'\nimport shutil\nshutil.rmtree('/Users/someone/x')\nPY",
+        false,
+        false,
+    ),
+    ("cd ~ && ls | xargs rm -rf", false, false),
+    ("cd .. && find | xargs rm", false, false),
+    ("echo $'\\'' ; rm -rf ~/x ; echo \\'", false, false),
+    ("wget -qO ~/x https://example.com/x", false, false),
+    ("perl -pi -e 's/a/b/' ~/.zshrc", false, false),
+    ("python3 -c 'import sys' ../x", false, false),
 ];
 
 #[test]

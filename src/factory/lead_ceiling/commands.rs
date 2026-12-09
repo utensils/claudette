@@ -159,12 +159,55 @@ fn strip_prefixes<'w, 'a>(mut words: &'w [&'a str]) -> Result<(&'w [&'a str], bo
     }
 }
 
-/// The flags that hand a shell its script.
-fn is_script_flag(flag: &str) -> bool {
-    matches!(
-        flag,
-        "-c" | "-lc" | "-ic" | "-lic" | "/c" | "/C" | "-Command" | "-command"
-    )
+/// How a shell is called: whether its flags hand it a script (`-c`
+/// anywhere among them, alone or in a cluster such as `-ec` or `-euc`) or
+/// tell it to read its input (`-s`), and the words after its flags.
+struct ShellCall<'w, 'a> {
+    script_flag: bool,
+    stdin_flag: bool,
+    rest: &'w [&'a str],
+}
+
+fn shell_call<'w, 'a>(args: &'w [&'a str]) -> ShellCall<'w, 'a> {
+    let mut call = ShellCall {
+        script_flag: false,
+        stdin_flag: false,
+        rest: args,
+    };
+    let mut i = 0;
+    while let Some(arg) = args.get(i) {
+        i += 1;
+        match *arg {
+            // Flags that take an argument.
+            "-o" | "+o" | "-O" | "+O" | "--rcfile" | "--init-file" => i += 1,
+            "--" => break,
+            "/c" | "/C" | "-Command" | "-command" => {
+                call.script_flag = true;
+                break;
+            }
+            a if a.starts_with("--") => {}
+            a => {
+                let Some(cluster) = a.strip_prefix('-').or_else(|| a.strip_prefix('+')) else {
+                    i -= 1;
+                    break;
+                };
+                if cluster.is_empty() || !cluster.chars().all(|c| c.is_ascii_alphabetic()) {
+                    i -= 1;
+                    break;
+                }
+                call.script_flag |= cluster.contains('c');
+                call.stdin_flag |= cluster.contains('s');
+            }
+        }
+    }
+    call.rest = args.get(i..).unwrap_or_default();
+    call
+}
+
+/// Whether a shell called with `args` reads its script from its input.
+fn shell_reads_input(args: &[&str]) -> bool {
+    let call = shell_call(args);
+    !call.script_flag && (call.stdin_flag || call.rest.is_empty())
 }
 
 /// Interpreters whose one-liners are judged by what they mention.
@@ -176,12 +219,13 @@ fn is_interpreter(name: &str) -> bool {
         )
 }
 
-/// The code of an interpreter one-liner (`python -c <code>`, `node -e`, …).
-fn one_liner<'a>(args: &[&'a str]) -> Option<&'a str> {
+/// The code of an interpreter one-liner (`python -c <code>`, `node -e`,
+/// `perl -pi -e`, …), and the words after it.
+fn one_liner<'w, 'a>(args: &'w [&'a str]) -> Option<(&'a str, &'w [&'a str])> {
     let at = args
         .iter()
         .position(|a| matches!(*a, "-c" | "-e" | "-E" | "--eval" | "-p" | "--print" | "-r"))?;
-    args.get(at + 1).copied()
+    Some((args.get(at + 1)?, args.get(at + 2..).unwrap_or_default()))
 }
 
 /// Commands that delete or overwrite the paths they are given.
@@ -207,7 +251,10 @@ fn fed_from_worktree(state: &State, scope: &ApprovalScope) -> bool {
         command_name(first).as_str(),
         "find" | "fd" | "ls" | "git" | "rg" | "grep" | "echo" | "printf"
     );
+    // From a directory outside the worktree, even a bare `ls` lists
+    // paths outside it.
     lists
+        && place(".", &state.base, scope) == Place::Inside
         && positional(args)
             .iter()
             .all(|w| place(w, &state.base, scope) == Place::Inside)
@@ -286,14 +333,34 @@ fn judge_words(words: &[&str], state: &mut State, scope: &ApprovalScope) -> Verd
         "eval" | "invoke-expression" | "iex" => {
             judge_text(&args.join(" "), &mut state.nested(), scope)
         }
-        _ if is_shell(&name) && args.first().is_some_and(|f| is_script_flag(f)) => {
-            match args.get(1) {
-                Some(script) => judge_text(script, &mut state.nested(), scope),
+        _ if is_shell(&name) => {
+            let call = shell_call(args);
+            match call.rest.first() {
+                Some(script) if call.script_flag => judge_text(script, &mut state.nested(), scope),
+                // Reads its input: judged where that input comes from.
                 None => Ok(()),
+                _ if call.stdin_flag => {
+                    match mention_in(call.rest.iter().copied(), &state.base, scope) {
+                        Some(what) => Err(hidden(what)),
+                        None => Ok(()),
+                    }
+                }
+                // A script file in the worktree runs like any command of the
+                // run; anything else is text nobody reads.
+                Some(file) if place(file, &state.base, scope) == Place::Inside => Ok(()),
+                Some(_) => match mention_in(call.rest.iter().copied(), &state.base, scope) {
+                    Some(what) => Err(hidden(what)),
+                    None => Ok(()),
+                },
             }
         }
         _ if is_interpreter(&name) => {
-            match one_liner(args).and_then(|code| code_mention(code, &state.base, scope)) {
+            let touched = one_liner(args).and_then(|(code, rest)| {
+                std::iter::once(code)
+                    .chain(rest.iter().copied())
+                    .find_map(|text| code_mention(text, &state.base, scope))
+            });
+            match touched {
                 Some(what) => Err(OwnerOnly::new(format!(
                     "its `{name}` one-liner touches {what}"
                 ))),
@@ -450,6 +517,15 @@ fn wget(args: &[&str], state: &State, scope: &ApprovalScope) -> Verdict {
             }
             a if a.starts_with("-O") => outs.push(&a[2..]),
             a if a.starts_with("-P") => dir = Some(&a[2..]),
+            // A cluster such as `-qO`.
+            a if a.starts_with('-') && !a.starts_with("--") && a.contains('O') => {
+                let rest = &a[a.find('O').unwrap_or(0) + 1..];
+                if rest.is_empty() {
+                    outs.extend(iter.next().copied());
+                } else {
+                    outs.push(rest);
+                }
+            }
             _ => {}
         }
     }
@@ -991,7 +1067,7 @@ fn runs_its_input(segment: &Segment) -> bool {
         return false;
     };
     let args = &words[at + 1..];
-    (is_shell(&name) && !args.first().is_some_and(|f| is_script_flag(f)))
+    (is_shell(&name) && shell_reads_input(args))
         || (is_interpreter(&name) && one_liner(args).is_none())
         || matches!(name.as_str(), "source" | ".")
 }
@@ -1008,7 +1084,7 @@ fn runs_as_code(segment: &Segment, sub: &Sub) -> bool {
             && (matches!(
                 name.as_str(),
                 "eval" | "invoke-expression" | "iex" | "source" | "."
-            ) || (is_shell(&name) && words.get(at + 1).is_some_and(|f| is_script_flag(f)))))
+            ) || (is_shell(&name) && shell_call(&words[at + 1..]).script_flag)))
 }
 
 /// Command words that make hidden text the owner's.
@@ -1076,6 +1152,29 @@ fn hidden(what: String) -> OwnerOnly {
     ))
 }
 
+/// Judge a here-document fed to the command `words`: a shell reading it
+/// runs each line as a command, an interpreter runs it as code; anything
+/// else reads it as data.
+fn heredoc(words: &[&str], body: &str, state: &State, scope: &ApprovalScope) -> Verdict {
+    let Some((at, name)) = command_at(words) else {
+        return Ok(());
+    };
+    let args = &words[at + 1..];
+    if is_shell(&name) && shell_reads_input(args) {
+        for line in body.lines() {
+            judge_text(line, &mut state.nested(), scope)?;
+        }
+    } else if is_interpreter(&name)
+        && one_liner(args).is_none()
+        && let Some(what) = code_mention(body, &state.base, scope)
+    {
+        return Err(OwnerOnly::new(format!(
+            "the `{name}` code it is fed touches {what}"
+        )));
+    }
+    Ok(())
+}
+
 /// Judge a command line that is not one plain word list.
 fn rough(text: &str, state: &mut State, scope: &ApprovalScope) -> Verdict {
     let start = state.base.clone();
@@ -1098,6 +1197,9 @@ fn rough(text: &str, state: &mut State, scope: &ApprovalScope) -> Verdict {
         state.feeder = if segment.piped { previous.take() } else { None };
         let words: Vec<&str> = segment.words.iter().map(String::as_str).collect();
         judge_words(&words, state, scope)?;
+        for body in &segment.heredocs {
+            heredoc(&words, body, state, scope)?;
+        }
         for sub in &segment.subs {
             judge_text(&sub.text, &mut state.nested(), scope)?;
             // The substitution's output, run as code, is hidden.
