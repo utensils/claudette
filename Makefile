@@ -171,11 +171,12 @@ relay-dev: ## Run the relay locally on PORT (default 4000)
 relay-e2e: ## End-to-end: a real relay on a throwaway DB, the Rust client and a headless host
 	cd $(RELAY) && $(RUN) ../scripts/relay-e2e.sh
 
-# --- iOS simulator (src-mobile) ---------------------------------------------------
-# macOS with Xcode only. No signing identity needed. src-mobile/gen/ is
+# --- iOS (src-mobile) ---------------------------------------------------------------
+# macOS with Xcode only. The simulator targets need no signing identity;
+# ios-archive signs with the team in APPLE_DEVELOPMENT_TEAM. src-mobile/gen/ is
 # generated (gitignored); see src-mobile/README.md "Build for the iOS simulator".
 
-.PHONY: ios-setup ios-init ios-sim-build ios-sim-run
+.PHONY: ios-setup ios-init ios-sim-build ios-sim-run ios-archive
 
 ios-setup: ## iOS Rust targets + src/ui-mobile deps; checks xcodegen, cocoapods, libimobiledevice
 	$(RUN) scripts/ios-sim.sh setup
@@ -183,8 +184,11 @@ ios-setup: ## iOS Rust targets + src/ui-mobile deps; checks xcodegen, cocoapods,
 ios-init: ## Regenerate src-mobile/gen/apple (the Xcode project) from tracked config
 	$(RUN) scripts/ios-sim.sh init
 
-ios-sim-build: ## Debug build of the iOS app for the simulator (runs ios-init if needed)
+ios-sim-build: ## Debug simulator build (runs ios-init if needed; IOS_BUILD_NUMBER=<n> optional)
 	$(RUN) scripts/ios-sim.sh build
 
 ios-sim-run: ## Install and launch the last simulator build (IOS_SIM_DEVICE="<simulator name>")
 	$(RUN) scripts/ios-sim.sh run
+
+ios-archive: ## Signed App Store Connect IPA (APPLE_DEVELOPMENT_TEAM=<team id> IOS_BUILD_NUMBER=<n>)
+	$(RUN) scripts/ios-sim.sh archive

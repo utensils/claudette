@@ -2,7 +2,6 @@
   "$schema": "https://schema.tauri.app/config/2.0.0",
   "productName": "Claudette",
   "mainBinaryName": "claudette-mobile",
-  "version": "0.24.0",
   "identifier": "dev.claudette.mobile",
   "build": {
     "frontendDist": "../src/ui-mobile/dist",
