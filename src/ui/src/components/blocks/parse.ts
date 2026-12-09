@@ -11,9 +11,20 @@ import {
   optBool,
   optOneOf,
   optStr,
+  optStrMax,
   str,
 } from "./fields";
-import { sourcePathProblem } from "./sourcePath";
+import { looksLikeUrl, sourcePathProblem } from "./sourcePath";
+import {
+  isBlockObject,
+  parseAnnotate,
+  parseCallout,
+  parseChoice,
+  parseCode,
+  parseCompare,
+  parseDecision,
+  parsePlan,
+} from "./parseDecisions";
 import type {
   CellValue,
   ChartSpec,
@@ -21,6 +32,7 @@ import type {
   ParseResult,
   RichBlockKind,
   RichBlockSpec,
+  SourceNote,
   StatusSpec,
   TableColumn,
   TableRow,
@@ -36,6 +48,7 @@ export const LIMITS = {
   tableColumns: 20,
   tableRows: 500,
   statusItems: 100,
+  asOf: 40,
 } as const;
 
 /** Parse and validate the JSON body of a rich block fence. Never throws. */
@@ -44,9 +57,13 @@ export function parseRichBlock(kind: RichBlockKind, source: string): ParseResult
   try {
     data = JSON.parse(source);
   } catch (e) {
+    // A code or plan fence that is not JSON at all is ordinary code (D16).
+    if (kind === "code" || kind === "plan") return { ok: false, error: "Not a block", notABlock: true };
     const detail = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: `Not valid JSON: ${detail}` };
+    return { ok: false, error: `Not valid JSON: ${detail}`, field: "" };
   }
+  if (kind === "code" && !isBlockObject(data, "path")) return { ok: false, error: "Not a block", notABlock: true };
+  if (kind === "plan" && !isBlockObject(data, "steps")) return { ok: false, error: "Not a block", notABlock: true };
   try {
     switch (kind) {
       case "metrics":
@@ -57,9 +74,23 @@ export function parseRichBlock(kind: RichBlockKind, source: string): ParseResult
         return { ok: true, spec: parseTable(data) };
       case "status":
         return { ok: true, spec: parseStatus(data) };
+      case "callout":
+        return { ok: true, spec: parseCallout(data) };
+      case "choice":
+        return { ok: true, spec: parseChoice(data) };
+      case "decision":
+        return { ok: true, spec: parseDecision(data) };
+      case "plan":
+        return { ok: true, spec: parsePlan(data) };
+      case "compare":
+        return { ok: true, spec: parseCompare(data) };
+      case "annotate":
+        return { ok: true, spec: parseAnnotate(data) };
+      case "code":
+        return { ok: true, spec: parseCode(data) };
     }
   } catch (e) {
-    if (e instanceof SpecError) return { ok: false, error: e.message };
+    if (e instanceof SpecError) return { ok: false, error: e.message, field: e.field };
     throw e;
   }
 }
@@ -71,8 +102,36 @@ function itemsOf(data: unknown): { items: unknown; path: string; root: Record<st
   return { items: root.items, path: "items", root };
 }
 
+/** A source label: shown, never fetched, so a URL is an error. */
+export function parseSourceLabel(value: unknown, path: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const text = str(value, path);
+  if (looksLikeUrl(text)) fail(path, text, "a label, not a URL (a source is shown, never fetched)");
+  return text;
+}
+
+function sourceNote(root: Record<string, unknown> | null): SourceNote {
+  if (!root) return {};
+  return {
+    source: parseSourceLabel(root.source, "source"),
+    asOf: optStrMax(root.as_of, "as_of", LIMITS.asOf),
+  };
+}
+
 export function parseMetrics(data: unknown): MetricsSpec {
-  const { items, path, root } = itemsOf(data);
+  let items: unknown;
+  let path = "items";
+  let root: Record<string, unknown> | null = null;
+  if (Array.isArray(data)) {
+    items = data;
+  } else {
+    root = obj(data, "");
+    const hasItems = root.items !== undefined && root.items !== null;
+    const hasTiles = root.tiles !== undefined && root.tiles !== null;
+    if (hasItems && hasTiles) throw new SpecError("give items or tiles, not both", "tiles");
+    path = hasItems ? "items" : "tiles";
+    items = hasTiles ? root.tiles : root.items;
+  }
   const tiles = list(items, path, 1, LIMITS.metricTiles).map((raw, i) => {
     const p = join(path, i);
     const o = obj(raw, p);
@@ -89,7 +148,7 @@ export function parseMetrics(data: unknown): MetricsSpec {
     };
   });
   const caption = root ? optStr(root.caption, "caption") : undefined;
-  return { kind: "metrics", caption, items: tiles };
+  return { kind: "metrics", caption, items: tiles, ...sourceNote(root) };
 }
 
 export function parseChart(data: unknown): ChartSpec {
@@ -100,6 +159,7 @@ export function parseChart(data: unknown): ChartSpec {
   if (x.length * rawSeries.length > LIMITS.chartPoints) {
     throw new SpecError(
       `series has ${x.length * rawSeries.length} points in all, the most is ${LIMITS.chartPoints}`,
+      "series",
     );
   }
   const series = rawSeries.map((raw, i) => {
@@ -109,6 +169,7 @@ export function parseChart(data: unknown): ChartSpec {
     if (values.length !== x.length) {
       throw new SpecError(
         `${join(p, "values")} has ${values.length} values, expected ${x.length} (one per x)`,
+        join(p, "values"),
       );
     }
     return { name: str(s.name, join(p, "name")), values, unit: optStr(s.unit, join(p, "unit")) };
@@ -129,6 +190,7 @@ export function parseChart(data: unknown): ChartSpec {
     x,
     series,
     highlight,
+    ...sourceNote(o),
   };
 }
 
@@ -170,7 +232,7 @@ export function parseTable(data: unknown): TableSpec {
     const p = join("columns", i);
     const c = obj(raw, p);
     const key = str(c.key, join(p, "key"));
-    if (keys.has(key)) throw new SpecError(`${join(p, "key")} "${key}" is used twice`);
+    if (keys.has(key)) throw new SpecError(`${join(p, "key")} "${key}" is used twice`, join(p, "key"));
     keys.add(key);
     return {
       key,
@@ -183,14 +245,20 @@ export function parseTable(data: unknown): TableSpec {
   });
   const hasRows = o.rows !== undefined && o.rows !== null;
   const hasSource = o.source !== undefined && o.source !== null;
-  if (hasRows && hasSource) throw new SpecError("give rows or source, not both");
   let source: string | undefined;
-  if (hasSource) {
+  let sourceLabel: string | undefined;
+  if (hasSource && typeof o.source === "object" && !Array.isArray(o.source)) {
+    // A citation for inline rows; the label is shown and never read.
+    const s = obj(o.source, "source");
+    sourceLabel = parseSourceLabel(s.label, "source.label");
+    if (sourceLabel === undefined) fail("source.label", s.label, "text");
+  } else if (hasSource) {
+    if (hasRows) throw new SpecError("give rows or source, not both", "source");
     source = str(o.source, "source").trim();
     const problem = sourcePathProblem(source);
-    if (problem) throw new SpecError(`source ${problem}`);
+    if (problem) throw new SpecError(`source ${problem}`, "source");
   }
-  const rows = hasSource ? undefined : parseRows(o.rows, "rows", columns, LIMITS.tableRows);
+  const rows = source !== undefined ? undefined : parseRows(o.rows, "rows", columns, LIMITS.tableRows);
   let sort: TableSpec["sort"];
   if (o.sort !== undefined && o.sort !== null) {
     const s = obj(o.sort, "sort");
@@ -203,7 +271,8 @@ export function parseTable(data: unknown): TableSpec {
     limit = num(o.limit, "limit");
     if (!Number.isInteger(limit) || limit < 1) fail("limit", o.limit, "a whole number above 0");
   }
-  return { kind: "table", caption: optStr(o.caption, "caption"), columns, rows, source, sort, limit };
+  const asOf = optStrMax(o.as_of, "as_of", LIMITS.asOf);
+  return { kind: "table", caption: optStr(o.caption, "caption"), columns, rows, source, sourceLabel, asOf, sort, limit };
 }
 
 export function parseStatus(data: unknown): StatusSpec {

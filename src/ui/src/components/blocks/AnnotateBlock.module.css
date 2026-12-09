@@ -1,0 +1,66 @@
+.stage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+}
+
+.image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--data-track);
+  border-radius: var(--radius-sm);
+}
+
+/* Pins are neutral: coral is reserved for the recommended option and the
+   user-visible plan step. */
+.pin,
+.num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+  color: var(--surface-raised);
+  font-size: var(--type-micro-size);
+  line-height: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 2px var(--surface-raised);
+}
+
+.alt {
+  margin: var(--space-1) 0 0;
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  overflow-wrap: anywhere;
+}
+
+.notes {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+  font-size: var(--type-caption-size);
+  line-height: 18px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}

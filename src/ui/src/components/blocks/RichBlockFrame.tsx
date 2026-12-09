@@ -1,8 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
-import { Icon, type IconName } from "../ui";
-import { CopyButton } from "../shared/CopyButton";
-import { CodeBlockCollapsibleContext } from "../chat/codeBlockCollapse";
+import { Icon, type IconName } from "../ui/Icon";
+import { BlockCopyButton } from "./BlockCopyButton";
+import { useBlockT } from "./host";
 import type { RichBlockKind } from "./types";
 import styles from "./RichBlock.module.css";
 
@@ -11,6 +10,13 @@ export const KIND_GLYPH: Record<RichBlockKind, IconName> = {
   chart: "activity",
   table: "file-sheet",
   status: "lines",
+  callout: "flag",
+  choice: "fork",
+  decision: "check",
+  plan: "schedule",
+  compare: "compare",
+  annotate: "pin",
+  code: "code",
 };
 
 interface FrameProps {
@@ -25,9 +31,10 @@ interface FrameProps {
 }
 
 /** The card every drawn block sits in: glyph, caption, copy and
- *  view-source actions, body, optional footer. */
+ *  view-source actions, body, optional footer. `fallback` is shown as is:
+ *  a host that collapses long code blocks wraps it before passing it in. */
 export function RichBlockFrame({ kind, caption, fallback, copyText, footer, children }: FrameProps) {
-  const { t } = useTranslation("chat");
+  const t = useBlockT();
   const [showSource, setShowSource] = useState(false);
   return (
     <figure className={styles.block} data-rich-block={kind}>
@@ -35,15 +42,7 @@ export function RichBlockFrame({ kind, caption, fallback, copyText, footer, chil
         <Icon name={KIND_GLYPH[kind]} size={14} className={styles.glyph} />
         <span className={styles.caption}>{caption}</span>
         <span className={styles.actions}>
-          {copyText && (
-            <CopyButton
-              variant="bare"
-              className={styles.action}
-              source={copyText}
-              tooltip={{ copy: t("rich_block_copy"), copied: t("rich_block_copied") }}
-              ariaLabel={t("rich_block_copy")}
-            />
-          )}
+          {copyText && <BlockCopyButton className={styles.action} source={copyText} />}
           <button
             type="button"
             className={styles.action}
@@ -58,9 +57,7 @@ export function RichBlockFrame({ kind, caption, fallback, copyText, footer, chil
       </figcaption>
       {showSource ? (
         <div className={styles.source}>
-          <CodeBlockCollapsibleContext.Provider value={false}>
-            {fallback}
-          </CodeBlockCollapsibleContext.Provider>
+          {fallback}
         </div>
       ) : (
         <>
@@ -83,7 +80,7 @@ export function RichBlockError({
   error: string;
   fallback: ReactNode;
 }) {
-  const { t } = useTranslation("chat");
+  const t = useBlockT();
   return (
     <figure className={styles.block} data-rich-block={kind} data-rich-block-state="error">
       <figcaption className={styles.header}>
@@ -94,9 +91,7 @@ export function RichBlockError({
         {error}
       </div>
       <div className={styles.source}>
-        <CodeBlockCollapsibleContext.Provider value={false}>
-          {fallback}
-        </CodeBlockCollapsibleContext.Provider>
+        {fallback}
       </div>
     </figure>
   );
@@ -106,7 +101,7 @@ const SKELETON_BARS = [38, 52, 46, 64, 58, 72];
 
 /** Placeholder while the fence is still streaming in. */
 export function RichBlockSkeleton({ kind }: { kind: RichBlockKind }) {
-  const { t } = useTranslation("chat");
+  const t = useBlockT();
   return (
     <figure className={styles.block} data-rich-block={kind} data-rich-block-state="drawing" aria-busy="true">
       <figcaption className={styles.header}>

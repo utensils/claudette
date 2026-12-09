@@ -1,3 +1,9 @@
+/** `scheme://…`, `data:`, `file:` or `mailto:`. */
+export function looksLikeUrl(text: string): boolean {
+  const t = text.trim();
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^(?:data|file|mailto):/i.test(t);
+}
+
 /**
  * Why a table `source` path is refused, or null when it is a plain
  * workspace-relative path. Blocks read workspace files only: absolute paths,
