@@ -110,4 +110,13 @@ pub struct Capabilities {
     /// ([`crate::model::capabilities::features_from_reply`]).
     #[serde(default)]
     pub features: Option<Vec<String>>,
+    /// The calling device's role on this connection (`"viewer"` …
+    /// `"owner"`), a plain string so a newer role doesn't break an older
+    /// client. Advisory only: every method is still checked on the host.
+    /// Set by the remote transport from the authenticated caller
+    /// ([`crate::model::capabilities::role::for_caller`]), never by a
+    /// host's own record, so the CLI's reply and a host that predates it
+    /// have none (and serialize no key).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }

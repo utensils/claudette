@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use claudette::model::capabilities::{self, HostKind};
 use claudette::plugin_runtime::PluginRegistry;
+use claudette::remote_access::Role;
 use claudette::transport::Transport;
 use claudette::transport::ws::WebSocketTransport;
 use claudette_server::ws::ServerState;
@@ -127,6 +128,8 @@ async fn an_unauthenticated_call_is_refused() {
     let resp = request(&t, "capabilities").await;
     assert!(resp.get("result").is_none(), "{resp}");
     assert_eq!(resp["error"]["message"], "Must authenticate first");
+    // Nothing about roles before authenticating (#1203).
+    assert!(!resp.to_string().contains("role"), "{resp}");
 }
 
 /// A method this server doesn't serve (one a newer phone may try) gets the
@@ -175,4 +178,67 @@ async fn events_with_unknown_names_reach_paired_clients() {
         .unwrap();
     assert_eq!(event.event, "inbox-from-the-future");
     assert_eq!(event.payload, json!({"n": 1}));
+}
+
+/// The standalone host's reply tells each phone the role it paired with
+/// (#1203), not a default: two phones paired with different roles each
+/// read their own.
+#[tokio::test]
+async fn each_paired_phone_is_told_its_own_role() {
+    let f = setup().await;
+    let pairing = f.handle.pairing();
+    pairing.set_pairing_role(Role::Viewer).await.unwrap();
+    let viewer = pair_now(&f, "viewer-phone").await;
+    pairing.set_pairing_role(Role::Operator).await.unwrap();
+    let operator = pair_now(&f, "operator-phone").await;
+    assert_eq!(request(&viewer, "capabilities").await["result"]["role"], "viewer");
+    assert_eq!(
+        request(&operator, "capabilities").await["result"]["role"],
+        "operator"
+    );
+}
+
+/// A role change ends the paired connection (D31); after reconnecting,
+/// `capabilities` reports the new role.
+#[tokio::test]
+async fn a_changed_role_is_reported_after_reconnecting() {
+    let f = setup().await;
+    let t = connect(&f).await;
+    let auth = t
+        .authenticate_pairing(&f.pairing_token, "phone")
+        .await
+        .unwrap();
+    let token = auth.session_token.unwrap();
+    assert_eq!(request(&t, "capabilities").await["result"]["role"], "owner");
+
+    let id = f.handle.pairing().devices().await.unwrap()[0].id.clone();
+    f.handle
+        .pairing()
+        .set_device_role(&id, Role::Viewer)
+        .await
+        .unwrap();
+    let mut closed = t.closed();
+    tokio::time::timeout(Duration::from_secs(5), closed.wait_for(|c| *c))
+        .await
+        .expect("the connection closes on a role change")
+        .unwrap();
+
+    let back = connect(&f).await;
+    back.authenticate_session(&token).await.unwrap();
+    assert_eq!(request(&back, "capabilities").await["result"]["role"], "viewer");
+}
+
+/// Pair with the connection string as it is now (it changes with the
+/// pairing role).
+async fn pair_now(f: &Fixture, name: &str) -> WebSocketTransport {
+    let token = f
+        .handle
+        .connection_string()
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .to_string();
+    let t = connect(f).await;
+    t.authenticate_pairing(&token, name).await.unwrap();
+    t
 }

@@ -14,13 +14,35 @@
 //!   "methods": ["capabilities", ...], // sorted; informational, not for gating
 //!   "remote_protocol": 1,             // REMOTE_PROTOCOL
 //!   "host_kind": "desktop",           // or "server" (the headless server)
-//!   "features": ["agent_questions", "chat", ...] // sorted
+//!   "features": ["agent_questions", "chat", ...], // sorted
+//!   "role": "viewer"                  // remote callers only; see below
 //! }
 //! ```
 //!
 //! The first four fields are the desktop's reply from before this
 //! handshake existed; the CLI prints it, so they never change meaning. The
-//! last three are additive.
+//! rest are additive.
+//!
+//! # The caller's role
+//!
+//! `role` is the calling device's effective role on this connection, one
+//! of `viewer`, `collaborator`, `approver`, `operator`, `owner`, written
+//! by the remote transport from the authenticated caller ([`role`]), on
+//! both hosts and on relayed sessions. It is the role every call is
+//! checked against, so a person grant applied as Viewer reads `viewer`. It
+//! is only the role: a grant's workspaces and repositories are not listed.
+//! The CLI's reply (local, no caller) has no `role` key.
+//!
+//! It is **advisory**: it lets a phone hide what its role can't do, and
+//! every method is still checked on the host. A client:
+//!
+//! - **no `role` key** (a host that predates it, or `null`): role unknown;
+//!   fall back to what refusals reveal, as before.
+//! - **a role it knows:** gate on it.
+//! - **anything else** (a role a newer host added, a non-string): treat as
+//!   the lowest role it knows (Viewer), never as unknown or Owner.
+//! - A relayed session's role can change while it is live; the host then
+//!   sends `relay-role-changed`, and the client asks `capabilities` again.
 //!
 //! # Legacy hosts (v0.29 and later)
 //!
@@ -56,7 +78,8 @@
 //!   (`0`) is a legacy host.
 //! - `features` describes the **host**, not the caller. A feature listed
 //!   there can still be refused for the caller's role (a Viewer can't
-//!   approve a plan): a client combines `features` with its own role.
+//!   approve a plan): a client combines `features` with its own role
+//!   (`role`, below).
 //!
 //! # Feature areas
 //!
@@ -101,6 +124,7 @@
 pub mod changes;
 pub mod factories;
 pub mod inbox;
+pub mod role;
 pub mod usage;
 
 use crate::remote_access::Role;
@@ -287,6 +311,8 @@ pub fn reply(
         remote_protocol: REMOTE_PROTOCOL,
         host_kind: Some(kind.as_str().to_string()),
         features: Some(host_features(kind).into_iter().map(String::from).collect()),
+        // The caller's, added by the transport (`role::for_caller`).
+        role: None,
     }
 }
 

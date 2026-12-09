@@ -18,6 +18,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use claudette::db::Database;
+use claudette::model::capabilities;
 use claudette::relay::grants::{GrantsAccess, PersonGrants};
 use claudette::relay::session::direct::TRANSPORT_MOVED;
 use claudette::relay::session::{
@@ -558,7 +559,8 @@ async fn handle_request<L: SessionLink>(
         }
         _ => {}
     }
-    let result = result.map(|v| scoped_result(&*host, &caller, method, v));
+    let result = result.map(|v| scoped_result(&*host, &caller, method, v))
+        .map(|v| capabilities::role::for_caller(&caller, method, v));
     link.respond(&handler::rpc_envelope(id, result)).await;
 }
 
