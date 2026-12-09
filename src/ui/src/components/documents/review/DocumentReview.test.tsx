@@ -64,6 +64,7 @@ const { DocumentReview } = await import("./DocumentReview");
 const { DocumentsButton } = await import("../../sidebar/DocumentsButton");
 const { openDocumentHistory } = await import("../../chat/documents/docCardActions");
 const { MAX_LINE_CHARS, MAX_RENDER_ROWS } = await import("./reviewModel");
+const { rememberLibraryScroll, takeLibraryReturn } = await import("../library/libraryReturn");
 
 const DOC = "0b9f6a52-3c1d-4f0e-9a7e-5d2f8e1c4b10";
 
@@ -149,6 +150,8 @@ function diff(patch: Partial<DocumentDiff> = {}): DocumentDiff {
     summary: "+1 −1",
     too_large: false,
     hunks: [[row("eq", "same", 1), row("del", "old line", 2), row("ins", "new line", 2)]],
+    old_lines: 2,
+    new_lines: 2,
     ...patch,
   };
 }
@@ -330,6 +333,23 @@ describe("DocumentReview: history and selection", () => {
     expect(useAppStore.getState().openDocument).toEqual({ documentId: DOC, version: 2, compareTo: null });
   });
 
+  it("on entering, focuses the selected version and makes it the rail's tab stop", async () => {
+    show(2);
+    await mount();
+    const items = rail();
+    expect(document.activeElement).toBe(items[1]);
+    expect(items.map((el) => el.tabIndex)).toEqual([-1, 0, -1]);
+  });
+
+  it("Back asks the library to restore the card, remembering the document", async () => {
+    show(2);
+    await mount();
+    rememberLibraryScroll(DOC, 240);
+    await actUi(() => button("Back to documents").click());
+    expect(takeLibraryReturn()).toEqual({ documentId: DOC, top: 240 });
+    expect(takeLibraryReturn()).toBeNull();
+  });
+
   it("Shift-click picks a second version", async () => {
     show(3);
     await mount();
@@ -451,6 +471,26 @@ describe("DocumentReview: comparison modes", () => {
     expect(document.querySelector('[data-testid="review-diff"]')!.textContent).toContain("9 unchanged lines");
   });
 
+  it("labels the collapsed lines before the first hunk and after the last", async () => {
+    mocks.diffDocumentVersions.mockResolvedValue(
+      diff({
+        hunks: [[row("eq", "a", 5), row("ins", "b", 6), row("eq", "c", 7)]],
+        stats: { added: 1, removed: 0 },
+        old_lines: 20,
+        new_lines: 21,
+      }),
+    );
+    show(3, 1);
+    await mount();
+    const gaps = [...document.querySelectorAll('[data-testid="review-diff"] [role="row"]')]
+      .filter((r) => r.textContent?.includes("unchanged line"))
+      .map((r) => r.textContent);
+    expect(gaps).toEqual(["4 unchanged lines", "14 unchanged lines"]);
+    const rows = [...document.querySelectorAll('[data-testid="review-diff"] [role="row"]')];
+    expect(rows[0].textContent).toContain("4 unchanged lines");
+    expect(rows[rows.length - 1].textContent).toContain("14 unchanged lines");
+  });
+
   describe("a very large diff", () => {
     it("shows counts and a message when the core says it is too large", async () => {
       mocks.diffDocumentVersions.mockResolvedValue(
@@ -498,6 +538,21 @@ describe("DocumentReview: comparison modes", () => {
     await actUi(() => button("View in HTML").click());
     await settle();
     expect(document.querySelector('[data-testid="review-diff"]')).not.toBeNull();
+  });
+
+  it("does not call a failed HTML lookup a change: it shows a neutral error and no link", async () => {
+    mocks.diffDocumentVersions.mockImplementation(async (_i: string, from: number, to: number, kind: string) => {
+      if (kind === "html") throw new Error("boom");
+      return diff({ kind: "text", from, to, stats: { added: 0, removed: 0 }, hunks: [] });
+    });
+    show(3, 1);
+    await mount();
+    expect(document.querySelector('[data-testid="review-html-check-failed"]')!.textContent).toContain(
+      "Could not check whether the HTML differs",
+    );
+    expect(document.body.textContent).not.toContain("The HTML did");
+    expect(byText("button", "View in HTML")).toBeUndefined();
+    expect(document.querySelector('[data-testid="review-identical"]')).toBeNull();
   });
 
   it("says the versions are identical when neither text nor HTML differs", async () => {
@@ -701,6 +756,18 @@ describe("DocumentReview: open chat", () => {
     mocks.getChatSession.mockRejectedValue(new Error("network down"));
     await mount();
     expect(document.querySelector('[data-testid="review-chat-reason"]')!.textContent).toContain("Could not check");
+  });
+
+  it("is disabled when the session id now belongs to a different workspace", async () => {
+    mocks.getChatSession.mockResolvedValue({ id: "s1", workspace_id: "w-other", status: "Active" });
+    show(2);
+    await mount();
+    expect(openChat().disabled).toBe(true);
+    expect(document.querySelector('[data-testid="review-chat-reason"]')!.textContent).toContain(
+      "belongs to a different workspace",
+    );
+    await actUi(() => openChat().click());
+    expect(useAppStore.getState().selectedWorkspaceId).toBeNull();
   });
 
   it("is disabled for a restore: it was made by the user, not in a chat", async () => {

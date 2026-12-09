@@ -11,7 +11,7 @@ export type DiffState =
       diff: DocumentDiff;
       /** Set when the visible-text diff is empty: whether the HTML differs.
        *  `null` while that is being asked. */
-      htmlChanged: boolean | null;
+      htmlChanged: boolean | "failed" | null;
     };
 
 interface Keyed {
@@ -45,13 +45,13 @@ export function useDiff(
         const empty = diff.stats.added === 0 && diff.stats.removed === 0 && !diff.too_large;
         setHeld({ key, state: { status: "ready", diff, htmlChanged: kind === "text" && empty ? null : false } });
         if (kind !== "text" || !empty) return;
-        let htmlChanged = false;
+        let htmlChanged: boolean | "failed";
         try {
           const html = await diffDocumentVersions(documentId, from, to, "html");
           htmlChanged = html.stats.added > 0 || html.stats.removed > 0;
         } catch {
-          // Without the HTML answer, say only what is known: no visible change.
-          htmlChanged = true;
+          // Not an answer either way: never report it as "the HTML changed".
+          htmlChanged = "failed";
         }
         if (!stale) setHeld({ key, state: { status: "ready", diff, htmlChanged } });
       })

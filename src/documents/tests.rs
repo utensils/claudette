@@ -871,6 +871,7 @@ fn diffs_between_versions() {
     assert_eq!(html.summary, "+1 \u{2212}1");
     assert_eq!(html.hunks.len(), 1);
     assert!(!html.too_large);
+    assert_eq!((html.old_lines, html.new_lines), (2, 2));
     assert!(matches!(
         store.diff(&id, 1, 9, DiffKind::Html),
         Err(DocumentError::VersionNotFound { number: 9, .. })

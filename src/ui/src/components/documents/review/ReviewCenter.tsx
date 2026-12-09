@@ -123,7 +123,7 @@ function DiffBody({
   onViewHtml,
 }: {
   diff: DocumentDiff;
-  htmlChanged: boolean | null;
+  htmlChanged: boolean | "failed" | null;
   from: number;
   to: number;
   mode: CompareMode;
@@ -141,6 +141,13 @@ function DiffBody({
   }
   if (rows === 0) {
     if (mode === "text" && htmlChanged === null) return <LoadingLabel label={t("review.diff_loading")} />;
+    if (mode === "text" && htmlChanged === "failed") {
+      return (
+        <div className={styles.notice} data-testid="review-html-check-failed" role="alert">
+          <p>{t("review.html_check_failed", { from, to })}</p>
+        </div>
+      );
+    }
     if (mode === "text" && htmlChanged) {
       return (
         <div className={styles.notice} data-testid="review-text-unchanged">
@@ -157,5 +164,5 @@ function DiffBody({
       </div>
     );
   }
-  return <DiffLines hunks={diff.hunks} />;
+  return <DiffLines hunks={diff.hunks} oldLines={diff.old_lines} newLines={diff.new_lines} />;
 }

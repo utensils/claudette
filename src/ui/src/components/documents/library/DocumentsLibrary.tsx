@@ -9,6 +9,7 @@ import {
 import { Button, LoadingLabel } from "../../ui";
 import { DocumentReview } from "../review/DocumentReview";
 import { DocumentCard } from "./DocumentCard";
+import { rememberLibraryScroll, takeLibraryReturn } from "./libraryReturn";
 import { LibraryFilters } from "./LibraryFilters";
 import { gridColumns, hasActiveFilters, nextItemIndex } from "./libraryModel";
 import styles from "./DocumentsLibrary.module.css";
@@ -58,6 +59,8 @@ function LibraryBrowser() {
     void refreshFacets();
   }, [refreshFacets, archivedFilter]);
 
+  const pageRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -80,6 +83,20 @@ function LibraryBrowser() {
     return () => observer.disconnect();
   }, [view, hits.length]);
 
+  // After Back from the review view: scroll to where the list was and focus
+  // the card that was opened, or the search box when it is not on the list.
+  useEffect(() => {
+    const back = takeLibraryReturn();
+    if (back === null) return;
+    if (back.top !== null && bodyRef.current) bodyRef.current.scrollTop = back.top;
+    const card = [...(pageRef.current?.querySelectorAll<HTMLElement>("[data-doc-id]") ?? [])].find(
+      (el) => el.dataset.docId === back.documentId,
+    );
+    const target = card ?? pageRef.current?.querySelector<HTMLElement>('input[type="search"]');
+    // preventScroll: the list was just put back where it was.
+    target?.focus({ preventScroll: back.top !== null });
+  }, []);
+
   const active = Math.min(activeIndex, Math.max(0, hits.length - 1));
 
   const onKeyDown = useCallback(
@@ -98,7 +115,10 @@ function LibraryBrowser() {
     addToast(t("library.action_failed", { message: err instanceof Error ? err.message : String(err) }));
 
   // A card always opens the review view, on the current version.
-  const open = (documentId: string) => openDocumentInLibrary(documentId);
+  const open = (documentId: string) => {
+    rememberLibraryScroll(documentId, bodyRef.current?.scrollTop ?? 0);
+    openDocumentInLibrary(documentId);
+  };
   const togglePinned = (id: string, pinned: boolean) =>
     void setDocumentPinned(id, pinned).catch(fail);
   const toggleArchived = (id: string, archived: boolean) =>
@@ -111,7 +131,7 @@ function LibraryBrowser() {
   const settled = !loading || !empty;
 
   return (
-    <div className={styles.page} data-testid="documents-library">
+    <div ref={pageRef} className={styles.page} data-testid="documents-library">
       <header className={styles.header}>
         <div className={styles.titleRow}>
           <h2 className={styles.title}>{t("library_title")}</h2>
@@ -132,7 +152,7 @@ function LibraryBrowser() {
         />
       </header>
 
-      <div className={styles.body}>
+      <div ref={bodyRef} className={styles.body}>
         {error !== null && (
           <p className={styles.error} role="alert">
             {t("library.load_failed", { message: error })}

@@ -129,7 +129,30 @@ export function gapBetween(prev: readonly DiffRow[], next: readonly DiffRow[]): 
   return Math.max(0, first - last - 1);
 }
 
+/** Unchanged lines collapsed before the first hunk: the lines above its
+ *  first row, which are the same on both sides. */
+export function gapBefore(first: readonly DiffRow[]): number {
+  const row = first[0];
+  if (!row) return 0;
+  const line = row.new_line ?? row.old_line;
+  return line === null ? 0 : Math.max(0, line - 1);
+}
+
+/** Unchanged lines collapsed after the last hunk, from the file's line
+ *  counts. `0` when the counts are missing (an older core). */
+export function gapAfter(
+  last: readonly DiffRow[],
+  oldLines: number,
+  newLines: number,
+): number {
+  const row = last[last.length - 1];
+  if (!row) return 0;
+  const rest = row.new_line !== null ? newLines - row.new_line : oldLines - (row.old_line ?? oldLines);
+  return Math.max(0, rest);
+}
+
 export type ChatTargetReason =
+  | "session_elsewhere"
   | "restore"
   | "cli"
   | "none"
@@ -176,6 +199,11 @@ export function chatTarget(
   const workspace = workspaces.find((w) => w.id === workspaceId);
   if (!workspace) return { kind: "unavailable", reason: "workspace_gone" };
   if (workspace.status !== "Active") return { kind: "unavailable", reason: "workspace_archived" };
+  // A session id that now belongs to another workspace is not the chat the
+  // version was made in.
+  if (probe.kind === "found" && probe.session.workspace_id !== workspaceId) {
+    return { kind: "unavailable", reason: "session_elsewhere" };
+  }
   switch (probe.kind) {
     case "unknown":
       return { kind: "checking" };

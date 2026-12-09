@@ -102,6 +102,9 @@ export interface DocumentDiff {
   summary: string;
   too_large: boolean;
   hunks: DiffRow[][];
+  /** Lines in `from` and in `to`. */
+  old_lines: number;
+  new_lines: number;
 }
 
 export type SearchScope =

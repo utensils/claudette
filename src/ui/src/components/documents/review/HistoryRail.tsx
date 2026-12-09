@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Icon } from "../../ui";
@@ -31,8 +31,17 @@ export function HistoryRail({
 }: HistoryRailProps) {
   const { t } = useTranslation("documents");
   const itemRefs = useRef<(HTMLLIElement | null)[]>([]);
-  const [focusIndex, setFocusIndex] = useState(0);
-  const active = Math.min(focusIndex, Math.max(0, versions.length - 1));
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
+  // The tab stop is the selected version (the newest only when it is), until
+  // the user moves focus inside the rail.
+  const selectedIndex = Math.max(0, versions.findIndex((v) => v.number === selection.to));
+  const active = Math.min(focusIndex ?? selectedIndex, Math.max(0, versions.length - 1));
+
+  // Entering the review puts focus on the selected version.
+  const enteredAt = useRef(selectedIndex);
+  useEffect(() => {
+    itemRefs.current[enteredAt.current]?.focus();
+  }, []);
 
   const isSelected = (n: number) => n === selection.to || n === selection.from;
 

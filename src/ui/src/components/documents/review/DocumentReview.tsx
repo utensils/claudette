@@ -11,6 +11,7 @@ import {
   restoreDocumentVersion,
   setDocumentArchived,
 } from "../../../services/tauri/documents";
+import { requestLibraryReturn } from "../library/libraryReturn";
 import { HistoryRail } from "./HistoryRail";
 import { ProvenancePanel } from "./ProvenancePanel";
 import { RestoreDialog } from "./RestoreDialog";
@@ -144,7 +145,10 @@ function ReviewView({ open }: { open: OpenDocument }) {
   return (
     <div className={styles.page} data-testid="document-review">
       <header className={styles.header}>
-        <Button variant="ghost" size="sm" icon={<Icon name="arrow-left" size={14} />} onClick={closeDocumentInLibrary}>
+        <Button variant="ghost" size="sm" icon={<Icon name="arrow-left" size={14} />} onClick={() => {
+            requestLibraryReturn(documentId);
+            closeDocumentInLibrary();
+          }}>
           {t("review.back")}
         </Button>
         <h2 className={styles.title}>{record.title || t("review.untitled")}</h2>

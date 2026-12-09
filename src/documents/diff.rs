@@ -29,6 +29,11 @@ pub const CONTEXT_LINES: usize = 3;
 /// correct diff.
 const DIFF_DEADLINE: Duration = Duration::from_secs(1);
 
+/// Lines in `text`, counted the way the diff splits them.
+pub fn line_count(text: &str) -> u32 {
+    split(text).len().try_into().unwrap_or(u32::MAX)
+}
+
 fn split(text: &str) -> Vec<&str> {
     if text.is_empty() {
         return Vec::new();
@@ -84,47 +89,97 @@ fn multiset_stats(a: &[&str], b: &[&str]) -> DiffStats {
     s
 }
 
-/// A diff for display, or `None` when it is over [`MAX_DIFF_LINES`].
+/// A diff for display, or `None` when it is over a cap (see [`render`]).
 /// Unchanged runs are cut to [`CONTEXT_LINES`] either side of a change,
 /// splitting into hunks where the gap is wider.
 pub fn hunks(old: &str, new: &str) -> Option<(DiffStats, Vec<Vec<DiffRow>>)> {
+    let (stats, hunks) = render(old, new);
+    hunks.map(|h| (stats, h))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Rows `render` materialised on this thread, so a test can observe that
+    /// a capped diff stops building them.
+    static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One pass over the diff: the exact counts, and the rows to display or
+/// `None` when the diff is over [`MAX_DIFF_LINES`] input lines, or over
+/// [`MAX_DIFF_ROWS`] rows or [`MAX_DIFF_BYTES`] bytes of row text. Past the
+/// output caps it stops building rows and only keeps counting, so the work
+/// is bounded by the input, not by what a reader could never see.
+pub fn render(old: &str, new: &str) -> (DiffStats, Option<Vec<Vec<DiffRow>>>) {
     let (a, b) = (split(old), split(new));
     if a.len() + b.len() > MAX_DIFF_LINES {
-        return None;
+        return (multiset_stats(&a, &b), None);
     }
     let mut rows = Vec::new();
     let mut s = DiffStats::default();
+    // Changed rows are always kept, so they alone can pass the caps early.
+    let (mut changed_rows, mut changed_bytes) = (0usize, 0usize);
+    let mut capped = false;
+    let push = |rows: &mut Vec<DiffRow>, row: DiffRow| {
+        #[cfg(test)]
+        ROWS_BUILT.with(|c| c.set(c.get() + 1));
+        rows.push(row);
+    };
     for op in ops(&a, &b) {
         let (_, old_r, new_r) = op.as_tag_tuple();
         if let SimOp::Equal { .. } = op {
-            for (i, j) in old_r.zip(new_r) {
-                rows.push(DiffRow {
-                    op: DiffOp::Eq,
-                    old_line: Some(i as u32 + 1),
-                    new_line: Some(j as u32 + 1),
-                    text: a[i].to_string(),
-                });
+            if !capped {
+                for (i, j) in old_r.zip(new_r) {
+                    push(
+                        &mut rows,
+                        DiffRow {
+                            op: DiffOp::Eq,
+                            old_line: Some(i as u32 + 1),
+                            new_line: Some(j as u32 + 1),
+                            text: a[i].to_string(),
+                        },
+                    );
+                }
             }
             continue;
         }
         s.removed += old_r.len() as u64;
         s.added += new_r.len() as u64;
+        if capped {
+            continue;
+        }
+        changed_rows += old_r.len() + new_r.len();
+        changed_bytes += old_r.clone().map(|i| a[i].len()).sum::<usize>()
+            + new_r.clone().map(|j| b[j].len()).sum::<usize>();
+        if changed_rows > MAX_DIFF_ROWS || changed_bytes > MAX_DIFF_BYTES {
+            capped = true;
+            rows = Vec::new();
+            continue;
+        }
         for i in old_r {
-            rows.push(DiffRow {
-                op: DiffOp::Del,
-                old_line: Some(i as u32 + 1),
-                new_line: None,
-                text: a[i].to_string(),
-            });
+            push(
+                &mut rows,
+                DiffRow {
+                    op: DiffOp::Del,
+                    old_line: Some(i as u32 + 1),
+                    new_line: None,
+                    text: a[i].to_string(),
+                },
+            );
         }
         for j in new_r {
-            rows.push(DiffRow {
-                op: DiffOp::Ins,
-                old_line: None,
-                new_line: Some(j as u32 + 1),
-                text: b[j].to_string(),
-            });
+            push(
+                &mut rows,
+                DiffRow {
+                    op: DiffOp::Ins,
+                    old_line: None,
+                    new_line: Some(j as u32 + 1),
+                    text: b[j].to_string(),
+                },
+            );
         }
+    }
+    if capped {
+        return (s, None);
     }
     let hunks = group(rows);
     let (row_count, byte_count) = hunks
@@ -132,9 +187,9 @@ pub fn hunks(old: &str, new: &str) -> Option<(DiffStats, Vec<Vec<DiffRow>>)> {
         .flatten()
         .fold((0usize, 0usize), |(r, b), row| (r + 1, b + row.text.len()));
     if row_count > MAX_DIFF_ROWS || byte_count > MAX_DIFF_BYTES {
-        return None;
+        return (s, None);
     }
-    Some((s, hunks))
+    (s, Some(hunks))
 }
 
 fn group(rows: Vec<DiffRow>) -> Vec<Vec<DiffRow>> {
@@ -258,6 +313,38 @@ mod tests {
         let fits = "a".repeat(MAX_DIFF_BYTES - 1);
         assert!(hunks(&fits, "b").is_some());
         assert!(hunks(&fits, "bb").is_none());
+    }
+
+    #[test]
+    fn a_capped_diff_is_one_pass_with_exact_counts_and_stops_building_rows() {
+        // 15,000 changed lines a side: under the input cap, far over the row cap.
+        let n = 15_000;
+        let (old, new) = (numbered(n, ""), numbered(n, "x"));
+        ROWS_BUILT.with(|c| c.set(0));
+        let (stats, rows) = render(&old, &new);
+        assert!(rows.is_none());
+        assert_eq!(
+            stats,
+            DiffStats {
+                added: n as u64,
+                removed: n as u64
+            }
+        );
+        // The counts match the standalone count.
+        assert_eq!(stats, super::stats(&old, &new));
+        // Rows were built only until the cap was passed (one op here), and
+        // none for the rest.
+        let built = ROWS_BUILT.with(|c| c.get());
+        assert!(built <= 2 * n, "built {built}");
+        // Many small ops: the build stops once the cap is passed.
+        let old: String = (0..9_000).map(|i| format!("{i}\nkeep{i}\n")).collect();
+        let new: String = (0..9_000).map(|i| format!("{i}x\nkeep{i}\n")).collect();
+        ROWS_BUILT.with(|c| c.set(0));
+        let (stats, rows) = render(&old, &new);
+        assert!(rows.is_none());
+        assert_eq!(stats.added, 9_000);
+        let built = ROWS_BUILT.with(|c| c.get());
+        assert!(built < 3 * MAX_DIFF_ROWS, "built {built} rows past the cap");
     }
 
     #[test]

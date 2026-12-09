@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { DiffRow, DocumentVersion } from "../../../types/documents";
 import {
   MAX_LINE_CHARS,
+  chatTarget,
+  gapAfter,
+  gapBefore,
   addTag,
   clipLine,
   gapBetween,
@@ -73,5 +76,36 @@ describe("addTag", () => {
     expect(addTag([], "   ")).toMatchObject({ ok: false, reason: "empty" });
     expect(addTag([], "x".repeat(40))).toMatchObject({ ok: true });
     expect(addTag([], "x".repeat(41))).toMatchObject({ ok: false, reason: "too_long" });
+  });
+});
+
+describe("edge gaps", () => {
+  const row = (op: DiffRow["op"], n: number): DiffRow => ({
+    op,
+    old_line: op === "ins" ? null : n,
+    new_line: op === "del" ? null : n,
+    text: "",
+  });
+  it("counts the unchanged lines before the first and after the last hunk", () => {
+    expect(gapBefore([row("eq", 5)])).toBe(4);
+    expect(gapBefore([row("ins", 1)])).toBe(0);
+    expect(gapBefore([row("del", 3)])).toBe(2);
+    expect(gapAfter([row("eq", 7)], 20, 21)).toBe(14);
+    expect(gapAfter([row("del", 20)], 20, 19)).toBe(0);
+    expect(gapAfter([row("eq", 3)], 0, 0)).toBe(0);
+  });
+});
+
+describe("chatTarget", () => {
+  const found = (workspace_id: string) =>
+    ({ kind: "found", session: { workspace_id, status: "Active" } }) as never;
+  it("needs the session to belong to the version's workspace", () => {
+    const prov = { workspace_id: "w1", chat_session_id: "s1" };
+    const ws = [{ id: "w1", status: "Active" as const }];
+    expect(chatTarget({ source: "mcp" }, prov, ws, found("w1")).kind).toBe("ok");
+    expect(chatTarget({ source: "mcp" }, prov, ws, found("w2"))).toEqual({
+      kind: "unavailable",
+      reason: "session_elsewhere",
+    });
   });
 });

@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import type { DiffRow } from "../../../types/documents";
-import { clipLine, gapBetween } from "./reviewModel";
+import { clipLine, gapAfter, gapBefore, gapBetween } from "./reviewModel";
 import styles from "./Review.module.css";
 
 const SIGN: Record<DiffRow["op"], string> = { eq: " ", ins: "+", del: "−" };
@@ -12,10 +12,21 @@ const SIGN: Record<DiffRow["op"], string> = { eq: " ", ins: "+", del: "−" };
  * a document shows as characters. Rows past `MAX_LINE_CHARS` are cut. The
  * unchanged runs between hunks are already collapsed by the core.
  */
-export function DiffLines({ hunks }: { hunks: readonly (readonly DiffRow[])[] }) {
+export function DiffLines({
+  hunks,
+  oldLines,
+  newLines,
+}: {
+  hunks: readonly (readonly DiffRow[])[];
+  oldLines: number;
+  newLines: number;
+}) {
   const { t } = useTranslation("documents");
+  const before = hunks.length > 0 ? gapBefore(hunks[0]) : 0;
+  const after = hunks.length > 0 ? gapAfter(hunks[hunks.length - 1], oldLines, newLines) : 0;
   return (
     <div className={styles.diff} role="table" aria-label={t("review.collapsed_note")} data-testid="review-diff">
+      {before > 0 && <GapRow count={before} />}
       {hunks.map((hunk, h) => (
         <Fragment key={h}>
           {h > 0 && (
@@ -46,6 +57,7 @@ export function DiffLines({ hunks }: { hunks: readonly (readonly DiffRow[])[] })
           })}
         </Fragment>
       ))}
+      {after > 0 && <GapRow count={after} />}
     </div>
   );
 }

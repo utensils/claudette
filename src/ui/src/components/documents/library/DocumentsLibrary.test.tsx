@@ -33,6 +33,7 @@ const { DEFAULT_DOCUMENTS_FILTERS, DOCUMENTS_REFRESH_DELAY_MS, EMPTY_DOCUMENT_FA
 const { DocumentsLibrary } = await import("./DocumentsLibrary");
 const { SEARCH_DEBOUNCE_MS } = await import("./LibraryFilters");
 const { MAX_LIVE_THUMBNAILS } = await import("../thumbnailSlots");
+const { rememberLibraryScroll, requestLibraryReturn } = await import("./libraryReturn");
 
 function doc(id: string, patch: Partial<DocumentRecord> = {}): DocumentRecord {
   return {
@@ -336,6 +337,28 @@ describe("DocumentsLibrary", () => {
     expect(mocks.openDocumentInBrowser).not.toHaveBeenCalled();
     expect(document.querySelector('[data-testid="review-stub"]')?.textContent).toBe("b");
     expect(document.querySelector('[data-testid="documents-library"]')).toBeNull();
+  });
+
+  it("after Back from a review, focuses that document's card and restores the scroll position", async () => {
+    setStore([hit("a"), hit("b"), hit("c")]);
+    rememberLibraryScroll("b", 321);
+    requestLibraryReturn("b");
+    await renderUi(<DocumentsLibrary />);
+    expect(document.activeElement).toBe(openButtons()[1]);
+    expect(document.querySelector<HTMLElement>("[data-testid=documents-library] > div:last-child")!.scrollTop).toBe(321);
+  });
+
+  it("after Back, focuses the search box when that document is not on the list", async () => {
+    setStore([hit("a")]);
+    requestLibraryReturn("gone");
+    await renderUi(<DocumentsLibrary />);
+    expect(document.activeElement).toBe(document.querySelector('input[type="search"]'));
+  });
+
+  it("does not move focus when the library opens any other way", async () => {
+    setStore([hit("a")]);
+    await renderUi(<DocumentsLibrary />);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("loads the filter choices on open, and not on each keystroke", async () => {

@@ -170,6 +170,8 @@ function chatReason(t: TFunction<"documents">, reason: ChatTargetReason): string
       return t("review.chat_session_archived");
     case "check_failed":
       return t("review.chat_check_failed");
+    case "session_elsewhere":
+      return t("review.chat_session_elsewhere");
     case "none":
       return t("review.chat_none");
   }

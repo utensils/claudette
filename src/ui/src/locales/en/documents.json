@@ -55,8 +55,7 @@
     "load_failed": "Could not load documents: {{message}}",
     "action_failed": "Could not update the document: {{message}}",
     "pinned_count_one": "{{count}} pinned",
-    "pinned_count_other": "{{count}} pinned",
-    "opened_in_browser": "Opened in your browser. Select a workspace to read documents beside the chat."
+    "pinned_count_other": "{{count}} pinned"
   },
   "chat": {
     "writing": "Writing a document",
@@ -154,6 +153,7 @@
     "diff_loading": "Comparing versions",
     "diff_failed": "Could not compare these versions: {{message}}",
     "no_text_change": "No visible text changed between v{{from}} and v{{to}}. The HTML did.",
+    "html_check_failed": "Could not check whether the HTML differs between v{{from}} and v{{to}}.",
     "view_in_html": "View in HTML",
     "identical": "v{{from}} and v{{to}} are identical.",
     "collapsed_note": "Unchanged lines are collapsed.",
@@ -179,6 +179,7 @@
     "chat_workspace_archived": "The workspace this was made in is archived.",
     "chat_session_gone": "The chat session this was made in no longer exists.",
     "chat_session_archived": "The chat session this was made in was archived.",
+    "chat_session_elsewhere": "This chat session now belongs to a different workspace.",
     "tags": "Tags",
     "tags_none": "No tags",
     "tag_add_label": "Add a tag",

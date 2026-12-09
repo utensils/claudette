@@ -59,8 +59,7 @@
     "no_results_title": "Aucun document correspondant",
     "no_results_body": "Essayez une autre recherche, ou effacez les filtres.",
     "load_failed": "Impossible de charger les documents : {{message}}",
-    "action_failed": "Impossible de mettre à jour le document : {{message}}",
-    "opened_in_browser": "Ouvert dans votre navigateur. Sélectionnez un espace de travail pour lire les documents à côté de la discussion."
+    "action_failed": "Impossible de mettre à jour le document : {{message}}"
   },
   "chat": {
     "writing": "Rédaction d'un document",
@@ -162,6 +161,7 @@
     "diff_loading": "Comparaison des versions",
     "diff_failed": "Impossible de comparer ces versions : {{message}}",
     "no_text_change": "Aucun texte visible n'a changé entre v{{from}} et v{{to}}. Le HTML, si.",
+    "html_check_failed": "Impossible de vérifier si le HTML diffère entre v{{from}} et v{{to}}.",
     "view_in_html": "Voir en HTML",
     "identical": "v{{from}} et v{{to}} sont identiques.",
     "collapsed_note": "Les lignes inchangées sont repliées.",
@@ -187,6 +187,7 @@
     "chat_workspace_archived": "L'espace de travail où ceci a été créé est archivé.",
     "chat_session_gone": "La session de chat où ceci a été créé n'existe plus.",
     "chat_session_archived": "La session de chat où ceci a été créé a été archivée.",
+    "chat_session_elsewhere": "Cette session de chat appartient désormais à un autre espace de travail.",
     "tags": "Étiquettes",
     "tags_none": "Aucune étiquette",
     "tag_add_label": "Ajouter une étiquette",
