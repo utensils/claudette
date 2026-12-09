@@ -1,4 +1,4 @@
-import { BASELINE_FEATURES, LEGACY_UNKNOWN_METHOD } from "./capabilities";
+import { BASELINE_FEATURES, LEGACY_UNKNOWN_METHOD, RELAY_ROLE_CHANGED_EVENT } from "./capabilities";
 import {
   CONNECTION_RESUMED_EVENT,
   CONNECTION_STATE_EVENT,
@@ -37,7 +37,10 @@ export interface MockHostOptions {
   profile?: HostProfile;
   /** Override the advertised features (desktop and server profiles). */
   features?: string[];
-  /** The role the host reports for this phone (`capabilities.role`). */
+  /**
+   * The phone's role, sent in `capabilities` as a #1203 host does (desktop
+   * and server profiles). Unset: no `role` key, as a host before #1203.
+   */
   role?: string;
 }
 
@@ -170,7 +173,7 @@ function capabilitiesReply(profile: HostProfile, features?: string[], role?: str
           remote_protocol: 1,
           host_kind: profile,
           features: features ?? (profile === "desktop" ? DESKTOP_FEATURES : SERVER_FEATURES),
-          ...(role ? { role } : {}),
+          ...(role === undefined ? {} : { role }),
         };
     }
   };
@@ -310,6 +313,19 @@ export class MockHost implements Transport {
   /** What B1's `resume_connections` does for `id`: a link that is down reconnects now; a live one stays as it is. */
   resumeIfDown(id: string): void {
     if (this.states.get(id)?.state !== "connected") this.reconnect(id);
+  }
+
+  /**
+   * A relayed session's role changed to `role`: later `capabilities`
+   * replies say it, and the host's `relay-role-changed` event is played.
+   */
+  roleChanged(id: string, role: string): void {
+    const current = this.handlers.get("capabilities");
+    this.handlers.set("capabilities", (params, connectionId) => {
+      const reply = current?.(params, connectionId);
+      return { ...(asRecord(reply) ?? {}), role };
+    });
+    this.emit(RELAY_ROLE_CHANGED_EVENT, { connection_id: id, payload: { role } });
   }
 
   /** The Inbox change event for `id`, as A1's host sends it: `{workspace_id}` only. */
