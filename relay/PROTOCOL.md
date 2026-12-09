@@ -649,6 +649,7 @@ The pin catches a relay that shows a client an older list than one the client ha
 - Newer than the pin: the peer fetches the log, validates it, and advances its pin. A host then re-checks every live session of that account against the advanced pin before it serves the new one (11.5). A guest checks that the host device is still active in its advanced own log.
 - The relay serves a log that does not reach the reported head, or serves another entry at that `seq` (after one refetch): **rollback** (`device_log_rollback`).
 - The fetch shows a different root: identity change (6.7), and the session ends with `access_revoked`.
+- The fetched log fails validation (6.3), for example an add record not signed by an active device: treated as a **rollback** (fail closed): the account's sessions end and the floor is set, as below. **Client gap, tracked in #1168:** the current host reports this as `device_log_unavailable` and refuses only the connecting session.
 - The log cannot be fetched at all (network or transport failure): `device_log_unavailable`. Missing log data never grants anything, but nothing else is concluded about the relay (D54).
 
 **What a host does with a rollback.** A rollback seen through a guest's `hello` ends **every** live session of that account, not only the connecting one, with `device_log_rollback` (D53). The head comes over a Noise-authenticated channel from a device of that same account, so the relay is shown to be withholding that account's log. The host also keeps the reported head in memory as a **rollback floor** for that account, for as long as its acceptor runs. While its pin does not contain that entry (same `seq`, same hash), offers from the account go unanswered (8.4 times them out) and no session of the account is served. The floor clears once the pin reaches it; stale data the relay sends again cannot clear it. A restart of the host clears it too. The cost is accepted: a buggy or compromised device of an account can lock that account out of a host this way until the relay serves the log or the host restarts. It gains nothing by it, since it already has its own account's access. `device_log_unavailable` refuses only the connecting session; other sessions continue, and the usual re-checks retry (11.5).
@@ -662,7 +663,8 @@ The pin catches a relay that shows a client an older list than one the client ha
 | Situation | Client behaviour |
 |---|---|
 | Own account, valid chain from the pinned root | Trust every active device. |
-| Another account, first contact (team join, invite, or a connect offer from an unpinned account) | **TOFU**: show the account fingerprint and display name and ask the user to accept. Pin on accept. Invites carry the expected fingerprint (12.3), and a mismatch is a hard failure. |
+| Another account, first contact through a team (team join or invite) | Pin the account from its verified log. Invites carry the expected fingerprint (12.3), and a mismatch is a hard failure. The member's fingerprint is shown for optional comparison. Pinning grants nothing: what the account may do on a host comes only from that host's grants (8.2 step 4). |
+| Another account, connect offer from an unpinned account | **No prompt and no answer** (D66). The host does not pin it and does not ask the user; the relay times the request out (8.4). Another account is trusted only through team membership, pinned through its log, and host grants. |
 | Pinned account, new devices added by a valid chain | Trust them, because they were signed by a pinned chain. No prompt. |
 | Pinned account, root changed (recovery or substitution) | **Refuse**. Show "<name>'s identity changed" with the old and new fingerprints. The user must explicitly re-verify out of band and accept before any connection. |
 | Pinned account, rollback or fork | **Refuse** and show `device_log_rollback`. No user override in v1. A host that learns of it through a `hello` also ends the account's live sessions and keeps a rollback floor until its pin catches up (6.6). |
@@ -737,9 +739,10 @@ A socket lives on after its access token expires. Revocation closes it actively 
 | `sign_in_required` | The relay refused the tokens (a `401` on refresh discards them, 5.1) and the device is not known to be enrolled, so 5.4 is not available. Only a new sign-in helps. |
 | `not_enrolled` | The device has no own-account pin for this relay. |
 | `incompatible` | No protocol version in common (3.3). |
-| `other` | Any further fatal failure. The current client produces none: everything else is retried. |
+| `relay_refused` | The socket was refused with the same non-token code (for example `signature_invalid` or `nonce_invalid`) on N consecutive attempts. The stop reason names the code. |
+| `other` | Any further fatal failure. |
 
-Token failures (`token_invalid`, `token_expired`, `token_revoked`) first trigger a refresh or 5.4 and a retry. Every other refusal is retried, `signature_invalid` and `nonce_invalid` included. The app's own shutdown is not a stop reason the user sees.
+Token failures (`token_invalid`, `token_expired`, `token_revoked`) first trigger a refresh or 5.4 and a retry. Other refusals are retried with backoff, but a client stops after N consecutive refusals with `relay_refused` rather than showing "Reconnecting" forever. **Client gap, tracked in #1169:** the current client retries `signature_invalid` and `nonce_invalid` indefinitely, with no stop reason. The app's own shutdown is not a stop reason the user sees.
 
 ### 7.3 Topics
 
@@ -906,10 +909,10 @@ The host MUST:
 1. Parse `request`, verify `signature` under `guest_device_id`, and check that `host_device_id` is its own id and `relay_origin` is its configured relay.
 2. Check `issued_at` within ±120 s, and that `request_id` has not been seen in the last 10 minutes. It keeps a replay cache for that long.
 3. Obtain the guest account's log (its own account, or `device_log_get`), validate it against its pin (6.6, 6.7), and confirm that `guest_device_id` is active in it.
-4. Decide the role from its local grants (B12; roles are defined by the roles issue, not here). Every active device of the host's **own** account (its own pinned log) gets **Owner**. Another account with no grant is denied without prompting the user, unless the host user has turned on "ask when someone without access connects".
+4. Decide the role from its local grants (B12; roles are defined by the roles issue, not here). Every active device of the host's **own** account (its own pinned log) gets **Owner**. Another pinned account with no grant is denied with `no_access`, without prompting the user. An unpinned account is never prompted for: its offer fails step 3 and gets no answer (below, D66).
 5. Apply its own per-guest-account budget: at most **4** concurrent logical sessions per guest account. The host's own account is exempt. Beyond that it denies with `busy` (2). The relay's pipe limits are charged to the guest (9.2), so this budget is the host's protection against one guest account holding many sessions open.
 
-An offer that fails steps 1 to 3 (bad signature, replay, clock, an unpinned account, a log that does not validate) gets **no answer**. The host cannot sign a response to a request it could not verify, and the relay times it out (8.4). An offer from an account in rollback (6.6) also goes unanswered. A pinned account with no grant gets a signed `no_access`. A host verifies at most **16** offers at once and drops the rest unanswered rather than queuing them.
+An offer that fails steps 1 to 3 (bad signature, replay, clock, an unpinned account, a log that does not validate) gets **no answer**, and the host never prompts its user about it (D66). The host cannot sign a response to a request it could not verify, and the relay times it out (8.4). An offer from an account in rollback (6.6) also goes unanswered. A pinned account with no grant gets a signed `no_access`. A host verifies at most **16** offers at once and drops the rest unanswered rather than queuing them.
 
 Wherever the host shows who is connected (prompts, session lists), it uses the guest device's **name from the verified device log** and the account fingerprint. It never uses `client_name` from `hello`, or the relay's `display_name`, on their own.
 
@@ -1096,7 +1099,7 @@ Host to guest:
  "role": "operator", "features": ["direct_wss"]}
 ```
 
-- `head` is the sender's own account log head (6.6), and it is **required**. A `hello` without a `head` object, or whose `head.account_id` is not the sender's verified account, is a protocol error: the receiver sends `CONTROL {"type": "error", "code": "protocol_error"}` (the host) or fails the connect (the guest), and closes. Each side checks the other's head as described in 6.6 before any request is served.
+- `head` is the sender's own account log head (6.6), and it is **required**. A `hello` without a `head` object, or whose `head.account_id` is not the sender's verified account, is a protocol error: the receiver sends `CONTROL {"type": "error", "code": "protocol_error"}` (the host) or fails the connect (the guest), and closes. Each side checks the other's head as described in 6.6 before any request is served; a peer log that fails validation counts as a rollback (6.6; client gap tracked in #1168). A sender MUST NOT send a `null` head: a device with no own-account pin does not start a session. **Client gap, tracked in #1170:** the current code would send `"head": null` if it had no own pin, which the peer rejects.
 - Each side waits at most **15 s** for the peer's `hello`.
 - Instead of its `hello`, the host may send `session_ended` as the first control message, when the session ended before its transport arrived (for example the guest device was revoked between the answer and the pipe). The guest then fails the connect with that reason.
 - `role` is informational for the guest UI. The host enforces roles on every call (B12).
@@ -1365,7 +1368,7 @@ The fragment (`k` = 32-byte secret, `fp` = inviter account fingerprint without s
 3. Verifies the invite signature under `inviter_device_id`, which must be active in that log, and checks `SHA-256(secret) == secret_hash`.
 4. Pins the inviter's account.
 
-The inviter pins the new member on `team_member_joined` by TOFU (6.7) and shows the member's fingerprint for optional comparison.
+The inviter pins the new member on `team_member_joined` from the member's verified log (6.7) and shows the member's fingerprint for optional comparison.
 
 **Operator note on logs.** The relay filters the `invite` parameter from its logs, like `record` and `entry`, although the record is not secret. Phoenix filters by substring, so every parameter whose name contains `invite` (`invite_id` included) also shows as `[FILTERED]` in request and channel logs.
 
@@ -1532,7 +1535,7 @@ HTTP errors use the status code shown and this body:
 | `invalid_request` | HTTP 400, Channels | Malformed JSON, a bad base64url value, or a wrong length. |
 | `invalid_invite`, `invite_expired` | HTTP 400 / 410 | 5.2 |
 | `invalid_invite`, `invite_expired` | Channels: `team_invite_redeem`; `invalid_invite` also for `team_invite_decline` | 12.2 |
-| `already_member`, `too_many_teams`, `team_full`, `too_many_invites` | Channels | 12.2, 15. `too_many_invites` covers the per-team cap, a second open invite to one target in one team, and the per-target cap. |
+| `already_member`, `too_many_teams`, `team_full`, `too_many_invites` | Channels | 12.2, 15. `too_many_invites` covers the per-team cap, a second open invite to one target in one team, and the per-target cap; its message MUST name which cap was hit. **Relay gap, tracked in #1170:** the current message always says "for this team". |
 | `login_expired`, `slow_down` | HTTP 410 / 429 | 5.3 |
 | `token_invalid`, `token_expired`, `token_revoked` | HTTP 401, socket 403 | 5.1 |
 | `refresh_reused` | HTTP 401 | 5.1 |
@@ -1585,7 +1588,7 @@ HTTP errors use the status code shown and this body:
 | Bridge two unrelated connects | **Fails.** The prologue binds `pipe_id`, `request_id`, `session_id` and both device ids. |
 | Downgrade the protocol or features | Versions are in the URL path, and the `v1` prefix is in every signature. A relay that hides `direct_wss` or `iroh` only keeps traffic on the pipe. Clients do not weaken cryptography because of a flag. No flag disables Noise or signature checks. |
 | Deny service: drop messages, refuse pipes, lie about presence | **Can.** The client shows the failure, and B13 direct pairing still works. |
-| Impersonate a user to a person who has never pinned them | **Can**, at first contact, unless the user compares fingerprints. Invite links carry the expected fingerprint, which closes this for invite-based contact. |
+| Impersonate a user to a person who has never pinned them | **Can**, at first contact through a targeted invite or team join, unless the user compares fingerprints. Invite links carry the expected fingerprint, which closes this for link invites. A connect offer from an unpinned account is never shown to the user (D66), so it cannot be used for this. |
 | Learn metadata (17.1) | **Can.** It is inherent to a rendezvous service. |
 | Steal sign-in via an OIDC link sent to a victim | Mitigated by the `user_code` confirmation page (5.3). |
 
@@ -1601,7 +1604,7 @@ HTTP errors use the status code shown and this body:
 
 ### 17.4 DoS considerations
 
-The relay limits every unauthenticated endpoint per IP, and every authenticated action per device and account (15). Pipes are capped per pipe, per account and per day. The relay caps pending offers per host device (20, 15). A host verifies at most 16 offers at once, drops the rest unanswered, and drops offers from unpinned accounts without prompting by default (8.2). The relay meters every pipe frame with a 64-byte overhead (9.2), so floods of tiny frames are charged too. Signature verification happens only after cheap checks (lengths, rate limits, socket identity).
+The relay limits every unauthenticated endpoint per IP, and every authenticated action per device and account (15). Pipes are capped per pipe, per account and per day. The relay caps pending offers per host device (20, 15). A host verifies at most 16 offers at once, drops the rest unanswered, and drops offers from unpinned accounts unanswered and never prompts for them (8.2, D66). The relay meters every pipe frame with a 64-byte overhead (9.2), so floods of tiny frames are charged too. Signature verification happens only after cheap checks (lengths, rate limits, socket identity).
 
 ## 18. Libraries
 
@@ -1776,3 +1779,8 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | Team log access ends with the shared team, recent-connect access does not; no `device_log_updated` to teammates | 6.6 | #1166 |
 | `team-invite` test vector | 19 | #1166 (`team_invite_test.exs`), checked independently with Python `cryptography` 45.0.6 |
 | The rate-limit table in 15 was split by the Keying and Retention paragraphs; rows moved back into the table | 15 | editorial |
+| Connect offers from unpinned accounts get no answer and no prompt; the TOFU prompt for them is removed; other accounts are trusted only through team membership (pinned via their logs) and host grants (D66) | 6.7, 8.2, 12.3, 17.2, 17.4 | lead decision on #1167 |
+| An invalid peer log at `hello` counts as a rollback (fail closed); client gap tracked in #1168 | 6.6, 10.5 | lead decision on #1167 |
+| Non-token socket refusals stop after N consecutive attempts with the typed stop reason `relay_refused`; client gap tracked in #1169 | 7.2 | lead decision on #1167 |
+| A sender MUST NOT send a `null` hello head; `too_many_invites` must name the cap hit; both tracked in #1170 | 10.5, 16 | lead decision on #1167 |
+| Team invites may expire up to 7 days plus the 120 s skew allowance, as intended | 12.3, 15 | lead decision on #1167 |
