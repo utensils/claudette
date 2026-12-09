@@ -41,37 +41,61 @@ pub(crate) fn end_session_on_limit_result(
     Some(reason)
 }
 
+/// What a pre-init exit did to the chat's session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreInitExit {
+    /// The turn still ran on the process: agent and resume state cleared,
+    /// row closed as `error`.
+    Failed,
+    /// Stop had claimed the turn: agent and resume state cleared as for a
+    /// failed start, but no reason written (Stop's halt writes `stopped`).
+    StoppedBeforeInit,
+    /// A newer turn or process owns the session, or there is none: nothing
+    /// touched.
+    Ignored,
+}
+
 /// Handle the exit of process `pid` before its turn reported `system init`.
-/// Only while the turn still runs on `pid` is this a failed start: the chat's
-/// agent state is dropped so the next attempt starts fresh instead of
-/// `--resume`-ing an id the CLI never created, and the row is closed as
-/// `error`. A Stop that claimed the turn first (cleared `active_pid` under the
-/// same lock) owns both the row, which it closes as `stopped` once the turn
-/// halts, and the session's resume state; a newer turn that replaced
-/// `active_pid` owns the session outright. Either way nothing is touched.
-/// Returns whether this exit owned the turn.
+///
+/// The CLI never persisted the first-turn session id, so a `--resume` of it
+/// would fail: the chat's agent entry and resume state are dropped so the
+/// next attempt starts fresh. That holds whether the turn failed on its own
+/// or Stop claimed it first (cleared `active_pid` under the same lock). Only
+/// in the first case is the row closed here, as `error`; after Stop, Stop's
+/// halt closes it as `stopped` from the id it snapshotted. A newer turn
+/// (`active_pid` is another pid) or a respawned process owns the session
+/// outright, and nothing is touched.
 pub(crate) fn end_session_on_pre_init_exit(
     agents: &mut HashMap<String, AgentSessionState>,
     chat_session_id: &str,
     pid: u32,
     db: Option<&Database>,
-) -> bool {
-    if agents
-        .get(chat_session_id)
-        .is_none_or(|session| session.active_pid != Some(pid))
-    {
-        return false;
-    }
+) -> PreInitExit {
+    let outcome = match agents.get(chat_session_id) {
+        Some(session) if session.active_pid == Some(pid) => PreInitExit::Failed,
+        Some(session)
+            if session.active_pid.is_none()
+                && session
+                    .persistent_session
+                    .as_ref()
+                    .is_none_or(|ps| ps.pid() == pid) =>
+        {
+            PreInitExit::StoppedBeforeInit
+        }
+        _ => return PreInitExit::Ignored,
+    };
     let ended_sid = agents
         .remove(chat_session_id)
         .map(|session| session.session_id);
     if let Some(db) = db {
         let _ = db.clear_chat_session_state(chat_session_id);
-        if let Some(sid) = ended_sid.as_deref().filter(|s| !s.is_empty()) {
+        if outcome == PreInitExit::Failed
+            && let Some(sid) = ended_sid.as_deref().filter(|s| !s.is_empty())
+        {
             let _ = db.end_agent_session(sid, EndReason::Error);
         }
     }
-    true
+    outcome
 }
 
 /// Rows a `system init` touches.
@@ -361,44 +385,77 @@ mod tests {
         let db = seeded_db();
         let (chat_id, mut agents) = chat_with(&db, live_session(&db, true));
 
-        assert!(end_session_on_pre_init_exit(
-            &mut agents,
-            &chat_id,
-            PID,
-            Some(&db)
-        ));
+        assert_eq!(
+            end_session_on_pre_init_exit(&mut agents, &chat_id, PID, Some(&db)),
+            PreInitExit::Failed
+        );
 
         assert_eq!(row(&db, "sid-1").2.as_deref(), Some("error"));
         assert!(!agents.contains_key(&chat_id), "next attempt starts fresh");
         assert_eq!(resume_state(&db, &chat_id), (None, 0));
     }
 
+    /// Stop claims the turn, the process exits before `system init`, then
+    /// Stop's halt finishes: the row ends `stopped`, and the chat starts
+    /// fresh, because the CLI never persisted the first-turn id that a
+    /// `--resume` would name.
     #[test]
-    fn pre_init_exit_after_stop_records_stopped_not_error() {
+    fn pre_init_exit_after_stop_records_stopped_and_starts_fresh() {
         let db = seeded_db();
         let (chat_id, mut agents) = chat_with(&db, live_session(&db, true));
+        // Another chat in the workspace keeps its state.
+        let mut other = fresh_session("sid-other", 3, Some(PID + 7));
+        other.workspace_id = "w1".into();
+        let other_chat = db.create_chat_session("w1").unwrap();
+        db.save_chat_session_state(&other_chat.id, "sid-other", 3)
+            .unwrap();
+        agents.insert(other_chat.id.clone(), other);
+
         // Stop claims the turn under the lock, then kills the process...
         let (_, _, pid, ended_sid) =
             crate::commands::chat::lifecycle::take_stop_snapshot(agents.get_mut(&chat_id).unwrap());
         assert_eq!(pid, Some(PID));
         // ...whose exit reaches the stream before Stop's halt completes.
-        assert!(!end_session_on_pre_init_exit(
-            &mut agents,
-            &chat_id,
-            PID,
-            Some(&db)
-        ));
+        assert_eq!(
+            end_session_on_pre_init_exit(&mut agents, &chat_id, PID, Some(&db)),
+            PreInitExit::StoppedBeforeInit
+        );
         assert_eq!(row(&db, "sid-1"), (None, 0, None), "Stop owns the end");
+        assert!(!agents.contains_key(&chat_id), "next dispatch starts fresh");
+        assert_eq!(resume_state(&db, &chat_id), (None, 0));
+
+        // Stop's halt then closes the row from its snapshot, and its
+        // post-halt cleanup tolerates the removed entry.
         db.end_agent_session(ended_sid.as_deref().unwrap(), EndReason::Stopped)
             .unwrap();
-
+        if let Some(session) = agents.get_mut(&chat_id) {
+            session.forget_background_tasks();
+        }
         assert_eq!(row(&db, "sid-1").2.as_deref(), Some("stopped"));
-        // Stop's own cleanup still finds the session, with its resume state.
-        let session = agents.get(&chat_id).expect("Stop keeps the session");
+
+        // The other chat is untouched.
+        assert_eq!(agents[&other_chat.id].session_id, "sid-other");
         assert_eq!(
-            (session.session_id.as_str(), session.turn_count),
-            ("sid-1", 1)
+            resume_state(&db, &other_chat.id),
+            (Some("sid-other".into()), 3)
         );
+    }
+
+    #[test]
+    fn pre_init_exit_after_stop_and_respawn_changes_nothing() {
+        let db = seeded_db();
+        let mut session = live_session(&db, false);
+        // A newer dispatch already respawned the persistent process.
+        session.persistent_session = Some(Arc::new(AgentSession::from_codex_app_server(
+            CodexAppServerSession::new_for_test(PID + 1),
+        )));
+        let (chat_id, mut agents) = chat_with(&db, session);
+
+        assert_eq!(
+            end_session_on_pre_init_exit(&mut agents, &chat_id, PID, Some(&db)),
+            PreInitExit::Ignored
+        );
+        assert!(agents.contains_key(&chat_id));
         assert_eq!(resume_state(&db, &chat_id), (Some("sid-1".into()), 1));
     }
 
@@ -409,12 +466,10 @@ mod tests {
         newer.active_pid = Some(PID + 1);
         let (chat_id, mut agents) = chat_with(&db, newer);
 
-        assert!(!end_session_on_pre_init_exit(
-            &mut agents,
-            &chat_id,
-            PID,
-            Some(&db)
-        ));
+        assert_eq!(
+            end_session_on_pre_init_exit(&mut agents, &chat_id, PID, Some(&db)),
+            PreInitExit::Ignored
+        );
 
         assert_eq!(row(&db, "sid-1"), (None, 0, None));
         assert_eq!(agents[&chat_id].active_pid, Some(PID + 1));
@@ -428,12 +483,10 @@ mod tests {
         db.save_chat_session_state(&chat.id, "sid-x", 2).unwrap();
         let mut agents = HashMap::new();
 
-        assert!(!end_session_on_pre_init_exit(
-            &mut agents,
-            &chat.id,
-            PID,
-            Some(&db)
-        ));
+        assert_eq!(
+            end_session_on_pre_init_exit(&mut agents, &chat.id, PID, Some(&db)),
+            PreInitExit::Ignored
+        );
         assert_eq!(resume_state(&db, &chat.id), (Some("sid-x".into()), 2));
     }
 

@@ -3354,8 +3354,8 @@ pub async fn send_chat_message(
                     // trying --resume. Must be per-session (not
                     // workspace-scoped) because other tabs in this
                     // workspace may still be live.
-                    // Only while this turn still owns the session: a Stop
-                    // that claimed it first records `stopped`.
+                    // A Stop that claimed the turn first records `stopped`
+                    // itself; a newer turn's session is left alone.
                     let db = Database::open(&db_path).ok();
                     super::session_end::end_session_on_pre_init_exit(
                         &mut agents,
