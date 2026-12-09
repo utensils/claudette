@@ -91,7 +91,7 @@ Skip the chart if a sentence or a three-row table says it better. Give each char
 ## Revising a document
 
 1. Run `doc_search` first. Update an existing document rather than creating a near-duplicate.
-2. Read it with `doc_get` right before you change it, and note its `version`. `doc_get` returns the HTML in pages of 30,000 bytes (`total_bytes`, `truncated`, `next_offset`). Call it again with `offset` set to `next_offset` until you have read every page. Do not edit from a partial read.
+2. Read it with `doc_get` right before you change it, and note its `version`. `doc_get` returns the HTML in pages of 30,000 bytes (`total_bytes`, `truncated`, `next_offset`). Call it again with `offset` set to `next_offset` and `version` set to the version the first page returned, until you have read every page; a later page without `version` is refused. Do not edit from a partial read.
 3. Use `doc_edit` with `id`, `base_version` set to that version, `edits` and a real one-line `change_summary` saying what changed and why ("Added p99 to the latency toggle"). Each `old_string` must match the full stored HTML exactly once, byte for byte, as it stands after the previous edit. If any edit fails (`edit_failed`), nothing is saved, and the error gives the 0-based `index` and the number of `matches`: copy the text again and add surrounding context until it is unique.
 4. A successful save returns the new `version`; use it as `base_version` for your next change.
 5. Leave parts you were not asked to change alone, so the version history stays useful.
