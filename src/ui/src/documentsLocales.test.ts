@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import enDocuments from "./en/documents.json";
-import frDocuments from "./fr/documents.json";
-import enSettings from "./en/settings.json";
-import frSettings from "./fr/settings.json";
+import enDocuments from "./locales/en/documents.json";
+import frDocuments from "./locales/fr/documents.json";
+import enSettings from "./locales/en/settings.json";
+import frSettings from "./locales/fr/settings.json";
 
 // Documents ships `en` and `fr` complete; the other locales fall back to
-// English (#1087 D16). These checks cover the whole `documents` namespace and
+// English (decision D16 of the Documents effort). These checks cover the whole `documents` namespace and
 // the Documents keys in `settings`, so a new string cannot ship untranslated.
 
 type Tree = { [key: string]: string | Tree };
