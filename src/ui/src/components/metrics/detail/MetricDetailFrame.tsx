@@ -1,12 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { Button, Icon, LoadingLabel, SegmentedControl } from "../../ui";
+import { Button, FilterChip, FilterChipGroup, Icon, LoadingLabel, SegmentedControl } from "../../ui";
 import { cx } from "../../ui/cx";
 import { ModalMascotState } from "../../modals/ModalMascotState";
 import { StackedDailyBars } from "../primitives/StackedDailyBars";
 import { rangeLabelKey } from "../../dashboard/format";
-import { cellText, isEmptyCell, rowsForDay, toCsv, visibleColumns } from "./detailTable";
+import { cellText, isEmptyCell, rowsForDay, rowsForFilter, toCsv, visibleColumns } from "./detailTable";
 import {
   DETAIL_RANGES,
   type DetailColumn,
@@ -71,6 +71,7 @@ export function MetricDetailFrame({
   const [range, setRange] = useState<DetailRange>(initialRange);
   const [split, setSplit] = useState<string>(splitOptions[0]?.value ?? "");
   const [day, setDay] = useState<string | null>(null);
+  const [filter, setFilter] = useState<string | null>(null);
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
@@ -87,6 +88,7 @@ export function MetricDetailFrame({
     let live = true;
     setState({ status: "loading" });
     setDay(null);
+    setFilter(null);
     load({ range, split }).then(
       (data) => {
         if (live) setState({ status: "ready", data });
@@ -109,7 +111,7 @@ export function MetricDetailFrame({
 
   const data = state.status === "ready" ? state.data : null;
   const allRows = useMemo(() => data?.rows ?? [], [data]);
-  const rows = useMemo(() => rowsForDay(allRows, day), [allRows, day]);
+  const rows = useMemo(() => rowsForFilter(rowsForDay(allRows, day), filter), [allRows, day, filter]);
   // From the rows on screen: a day filter can empty a column.
   const shownColumns = useMemo(() => visibleColumns(columns, rows), [columns, rows]);
 
@@ -144,6 +146,8 @@ export function MetricDetailFrame({
     );
   } else if (state.status === "error") {
     chart = <p className={styles.note}>{t("detail_error")}</p>;
+  } else if (state.data.unavailable) {
+    chart = <ModalMascotState pose="idle">{state.data.unavailable}</ModalMascotState>;
   } else if (state.data.days.length === 0) {
     chart = <ModalMascotState pose="idle">{t("detail_empty")}</ModalMascotState>;
   } else {
@@ -157,6 +161,8 @@ export function MetricDetailFrame({
         selectedDate={day}
         onDayClick={(d) => setDay((cur) => (cur === d ? null : d))}
         formatValue={formatValue}
+        legendTotals={state.data.legendTotals}
+        minMax={state.data.chartMax}
       />
     );
   }
@@ -228,14 +234,18 @@ export function MetricDetailFrame({
 
       <div className={styles.chartSlot}>{chart}</div>
 
-      <section className={styles.tableSection} aria-labelledby={tableTitleId}>
+      {data?.beforeTable}
+
+      <section className={styles.tableSection} aria-labelledby={tableTitleId} hidden={Boolean(data?.unavailable)}>
         <div className={styles.tableHead}>
           <h4 id={tableTitleId} className={styles.tableTitle}>
-            {t("detail_table_title")}
+            {data?.tableTitle ?? t("detail_table_title")}
           </h4>
           {data && allRows.length > 0 && (
             <span className={styles.count}>
-              {t("workspaces_shown", { shown: rows.length, total: allRows.length })}
+              {day || filter
+                ? t("workspaces_shown", { shown: rows.length, total: allRows.length })
+                : t("workspaces_shown", { shown: allRows.length, total: Math.max(data.rowTotal ?? 0, allRows.length) })}
             </span>
           )}
           {day && (
@@ -244,6 +254,18 @@ export function MetricDetailFrame({
             </Button>
           )}
         </div>
+        {data?.filters && data.filters.options.length > 0 && (
+          <FilterChipGroup aria-label={data.filters.label}>
+            <FilterChip selected={filter === null} onSelect={() => setFilter(null)}>
+              {data.filters.allLabel}
+            </FilterChip>
+            {data.filters.options.map((o) => (
+              <FilterChip key={o.value} selected={filter === o.value} count={o.count} onSelect={() => setFilter(o.value)}>
+                {o.label}
+              </FilterChip>
+            ))}
+          </FilterChipGroup>
+        )}
         {rows.length === 0 ? (
           <p className={styles.note}>{state.status === "loading" ? PENDING : t("detail_table_empty")}</p>
         ) : (
@@ -258,29 +280,45 @@ export function MetricDetailFrame({
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
-                <tr
-                  key={row.id}
-                  className={styles.row}
-                  tabIndex={0}
-                  data-row-id={row.id}
-                  onClick={() => onOpenSession(row)}
-                  onKeyDown={(e) => onRowKey(e, row)}
-                >
-                  {shownColumns.map((c) => {
-                    const raw = row.cells[c.key];
-                    return (
-                      <td key={c.key} className={cx(c.numeric && styles.numeric)}>
-                        {isEmptyCell(raw) ? PENDING : cellText(c, raw)}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
+              {rows.map((row) => {
+                // A deleted workspace or chat: listed, but nothing to open.
+                const openable = row.openable !== false;
+                return (
+                  <tr
+                    key={row.id}
+                    className={cx(openable ? styles.row : styles.rowStatic)}
+                    tabIndex={openable ? 0 : undefined}
+                    data-row-id={row.id}
+                    aria-disabled={openable ? undefined : true}
+                    title={openable ? undefined : row.hint}
+                    onClick={openable ? () => onOpenSession(row) : undefined}
+                    onKeyDown={openable ? (e) => onRowKey(e, row) : undefined}
+                  >
+                    {shownColumns.map((c, i) => {
+                      const raw = row.cells[c.key];
+                      return (
+                        <td key={c.key} className={cx(c.numeric && styles.numeric)}>
+                          {isEmptyCell(raw) ? PENDING : cellText(c, raw)}
+                          {i === 0 && !openable && row.hint && (
+                            <span className={styles.rowHint}>{row.hint}</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}
+        {data?.rowsCappedNote && (data.rowTotal ?? 0) > allRows.length && (
+          <p className={styles.note} data-testid="detail-rows-capped">
+            {data.rowsCappedNote}
+          </p>
+        )}
       </section>
+
+      {data?.afterTable}
     </div>
   );
 }

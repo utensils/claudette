@@ -1,0 +1,6 @@
+<!doctype html><html><body><script>
+var r = { origin: String(self.origin) };
+try { r.parentDoc = typeof parent.document.title; } catch (e) { r.parentDoc = e.name; }
+try { localStorage.setItem("a","b"); r.ls = "ALLOWED"; } catch (e) { r.ls = e.name; }
+parent.postMessage({ probe: "results", results: r }, "*");
+</script></body></html>

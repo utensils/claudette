@@ -8,7 +8,7 @@
 //! Wire protocol: method names and snake_case params match the standalone
 //! server (`src-server/src/handler.rs`), so a client behaves the same
 //! against a desktop host and a headless one. Methods not handled here fall
-//! through to the CLI's IPC dispatch (`ipc::dispatch_method`).
+//! through to the CLI's IPC dispatch (`ipc::dispatch_remote`).
 //!
 //! Every call arrives already checked against the caller's role
 //! ([`claudette::remote_access`]): only methods in its table, at the
@@ -311,7 +311,7 @@ impl RpcHost for TauriRpcHost {
                 {
                     obj.insert("repo_id".into(), repo_id);
                 }
-                crate::ipc::dispatch_method(app, method, &params).await
+                crate::ipc::dispatch_remote(app, method, &params).await
             }
         }
     }
@@ -569,6 +569,8 @@ mod tests {
             .chain(crate::commands::factory::ipc::METHODS)
             .chain(crate::commands::factory::start::ipc_methods())
             .copied()
+            // Documents are the local CLI's only (D14) and have no row.
+            .filter(|m| !claudette::remote_access::methods::LOCAL_CLI_ONLY_METHODS.contains(m))
             .filter(|m| claudette::remote_access::methods::required_role(m).is_none())
             .collect();
         assert!(missing.is_empty(), "no remote role for {missing:?}");

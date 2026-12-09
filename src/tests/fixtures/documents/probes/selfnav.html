@@ -1,0 +1,4 @@
+<!doctype html><html><body><script>
+setTimeout(function () { location.href = "http://127.0.0.1:18765/selfnav"; }, 200);
+setTimeout(function () { parent.postMessage({ probe: "results", results: { stillHere: location.href } }, "*"); }, 1500);
+</script></body></html>

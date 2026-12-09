@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { METRIC_DETAIL_CONFIGS } from "./metricConfigs";
+import { METRIC_DETAIL_CONFIGS, splitLabelKey } from "./metricConfigs";
 
 const LOCALES_DIR = join(__dirname, "..", "..", "..", "locales");
 const LOCALES = ["en", "de", "es", "fr", "ja", "pt-BR", "zh-CN"];
@@ -28,7 +28,7 @@ describe("metric detail strings", () => {
   it("has every key the configs use in English", () => {
     const used = Object.values(METRIC_DETAIL_CONFIGS).flatMap((c) => [
       c.titleKey,
-      ...c.split.map((s) => `detail_split_${s}`),
+      ...c.split.map((s) => splitLabelKey(c, s)),
       ...c.columns.map((col) => `detail_col_${col.key}`),
     ]);
     for (const key of used) expect(NEW_KEYS).toContain(key);

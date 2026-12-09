@@ -22,7 +22,7 @@ mod output;
 use clap::{CommandFactory, Parser, Subcommand};
 
 use crate::commands::{
-    agent, batch as batch_cmd, capabilities, chat, factory, plugin, pr, repo, routine, rpc,
+    agent, batch as batch_cmd, capabilities, chat, doc, factory, plugin, pr, repo, routine, rpc,
     version, workspace,
 };
 
@@ -133,6 +133,13 @@ enum Command {
         action: agent::Action,
     },
 
+    /// Publish and search HTML documents (reports, plans, dashboards) in
+    /// the running app.
+    Doc {
+        #[command(subcommand)]
+        action: doc::Action,
+    },
+
     /// Generate shell completion script for the named shell.
     /// Pipe to your shell's completion file:
     ///   `claudette completion zsh > ~/.zsh/completions/_claudette`
@@ -156,6 +163,7 @@ async fn main() {
         Command::Plugin { action } => plugin::run(action, cli.json).await,
         Command::Pr { action } => pr::run(action, cli.json).await,
         Command::Routine { action } => routine::run(action, cli.json).await,
+        Command::Doc { action } => doc::run(action, cli.json).await,
         Command::Factory { action } => factory::run(action, cli.json).await,
         // Exits with the wrapped command's code, never the `error:` path.
         Command::Agent { action } => std::process::exit(agent::run(action).await),

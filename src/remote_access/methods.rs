@@ -199,6 +199,15 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_confirm_invite_grant",
 ];
 
+/// Local-socket IPC methods only the `claudette` CLI on this machine may
+/// call (documents, D14): they sit in the desktop's `ipc::METHODS` but are
+/// never remote-callable, whatever the caller's role or scope. The desktop
+/// refuses them a second time for paired callers
+/// (`ipc_documents::check_caller`). The coverage tests skip exactly these
+/// when they require every IPC method to have a row, and fail if one gains
+/// a row.
+pub const LOCAL_CLI_ONLY_METHODS: &[&str] = &["doc.publish", "doc.search"];
+
 /// The lowest role that may call `method` remotely, or `None` when no
 /// remote caller may.
 pub fn required_role(method: &str) -> Option<Role> {

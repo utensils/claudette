@@ -1,0 +1,253 @@
+/* Beside the center view: a flex item of the layout row, after `.center`. */
+.wrapper {
+  display: flex;
+  flex: 0 0 var(--document-pane-w, 520px);
+  min-width: 0;
+  width: var(--document-pane-w, 520px);
+}
+
+/* Too narrow for both: cover the center view's box (measured), leaving the
+   sidebars in place. The row (`.viewPanel`) is the positioned ancestor. */
+.full {
+  position: absolute;
+  /* Above the center view, below the macOS title-bar sidebar toggle (2). */
+  z-index: 1;
+  flex: none;
+}
+
+/* The frame would swallow mouse moves while the handle is dragged. */
+.wrapper[data-resizing="true"] .frame {
+  pointer-events: none;
+}
+
+.pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  border-left: 1px solid var(--sidebar-border);
+  background: var(--app-bg);
+}
+
+.full .pane {
+  border-left: 0;
+}
+
+/* The region itself takes focus on open; its controls show the focus ring. */
+.pane:focus {
+  outline: none;
+}
+
+/* Same height as the chat header and the right sidebar's tab bar, so the
+   three bottom borders line up (see layout/headerAlignment.test.ts). */
+.header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--workspace-header-h);
+  box-sizing: border-box;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--divider);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.header button {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* Covering the center with the left sidebar hidden puts the header under
+   the macOS traffic lights and the title-bar sidebar toggle: clear them as
+   PanelHeader's `.noSidebar` does. */
+[data-platform="mac"] .clearTitleBar {
+  padding-left: calc(
+    var(--title-bar-toggle-left) / var(--ui-zoom) + var(--title-bar-toggle-size) + 16px
+  );
+}
+
+.titleIcon {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.title {
+  overflow: hidden;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.versionChip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  cursor: pointer;
+}
+
+.versionChip:hover,
+.versionChip[aria-expanded="true"] {
+  color: var(--text-primary);
+  background: var(--hover-bg);
+}
+
+.newerBar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px var(--space-3);
+  border-bottom: 1px solid var(--divider);
+}
+
+.newer {
+  flex: none;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.newer:hover {
+  color: var(--text-primary);
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.iconButton,
+.backButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.backButton {
+  flex: none;
+  font-size: var(--type-body-size);
+}
+
+.iconButton:hover:not(:disabled),
+.backButton:hover,
+.iconButton[aria-pressed="true"],
+.iconButton[aria-expanded="true"] {
+  color: var(--text-primary);
+  background: var(--hover-bg);
+}
+
+.iconButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.iconButton:focus-visible,
+.backButton:focus-visible,
+.versionChip:focus-visible,
+.newer:focus-visible,
+.source:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.menuAnchor {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Fill mode: the frame takes the body's height and scrolls inside itself. */
+.frame {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.status {
+  padding: var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--type-body-size);
+}
+
+.source {
+  box-sizing: border-box;
+  min-height: 100%;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--type-code-size);
+  line-height: var(--type-code-lh);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A bar along the bottom of the document body ("Ask about this" renders into it). The
+   frame gives no selection position, so the bar is not anchored to text. */
+.selectionSlot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  padding: var(--space-3);
+  pointer-events: none;
+}
+
+.selectionSlot > * {
+  pointer-events: auto;
+}

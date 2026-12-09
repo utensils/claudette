@@ -1,0 +1,13 @@
+<!doctype html><html><body><script>
+(async function () {
+  var r = {};
+  try { var a = document.createElement("iframe"); document.body.appendChild(a);
+    r.aboutBlankWindow = !!a.contentWindow; r.aboutBlankRTC = a.contentWindow ? typeof a.contentWindow.RTCPeerConnection : "n/a"; } catch (e) { r.aboutBlank = e.name + " " + e.message; }
+  try { var s = document.createElement("iframe"); s.srcdoc = "<script>parent.postMessage({srcdoc: typeof RTCPeerConnection}, '*')<\/script>"; document.body.appendChild(s); } catch (e) { r.srcdoc = e.name; }
+  var got = []; window.addEventListener("message", function (e) { got.push(JSON.stringify(e.data)); });
+  try { var d = document.createElement("iframe"); d.src = "data:text/html,<script>parent.postMessage({data: typeof RTCPeerConnection}, '*')<\/script>"; document.body.appendChild(d); } catch (e) { r.dataUrl = e.name; }
+  await new Promise(function (res) { setTimeout(res, 1500); });
+  r.childMessages = got;
+  parent.postMessage({ probe: "results", results: r }, "*");
+})();
+</script></body></html>

@@ -86,6 +86,11 @@
   padding-top: var(--space-3);
 }
 
+/* No data source yet: no list, not an empty one. */
+.tableSection[hidden] {
+  display: none;
+}
+
 .tableHead {
   display: flex;
   align-items: center;
@@ -149,6 +154,21 @@
 
 .row:hover td {
   background: var(--hover-bg);
+}
+
+.rowStatic td {
+  color: var(--text-muted);
+}
+
+/* Truncates with the session name rather than clipping mid-word; the row's
+   title carries the full hint. */
+.rowHint {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--text-muted);
 }
 
 .row:focus-visible {

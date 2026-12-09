@@ -84,6 +84,7 @@ claudette version                      # GUI app + protocol version
 Output formats vary by subcommand:
 
 - **Table by default, JSON with `--json`**: `workspace list`, `repo list`, `pr list`, `plugin list`, and `factory list`, `factory show`, `factory run list`, `factory events`, `factory owner-action list` — these have a human-readable table renderer; pass `--json` to get the raw JSON for scripting.
+- **Text by default, JSON with `--json`**: `doc publish` and `doc search` print plain lines; pass `--json` for the result object.
 - **Always JSON**: every other IPC-backed command except `agent` (`capabilities`, `chat *`, `workspace create`, `workspace archive`, `pr show`, `plugin invoke`, `rpc`, etc.) returns JSON straight from the GUI, regardless of `--json`.
 - **Plain text**: `version` prints two human-readable lines (CLI version + GUI version when reachable). `completion <shell>` writes the generated shell-completion script to stdout.
 - **The wrapped command's output only**: `agent run` adds nothing to stdout or stderr, and `agent report` prints nothing on success.
@@ -270,6 +271,19 @@ claudette routine delete weekday-prs                            # Delete by id o
 
 `routine create` accepts literal prompts, `@file` prompts, and `-` for stdin, matching `chat send`. Use `--new-session` to target a workspace (fresh session per run) or `--new-workspace` to target a repository (fresh worktree workspace and session per run). See [Agent Scheduling](/claudette/features/agent-scheduling/) for the cron semantics.
 
+## Documents
+
+`doc` publishes HTML files as [documents](/claudette/features/documents/) and searches them:
+
+```sh
+claudette doc publish report.html --title "Nightly flake report" --tag ci   # New document (v1)
+claudette doc publish report.html --id <id> --summary "Tuesday run"        # New version of one
+claudette doc publish report.html --id <id> --base-version 3               # Only if v3 is still current
+claudette doc search flake --tag ci                                        # id, version, title, tags
+```
+
+`publish` takes a UTF-8 file of up to 5,000,000 bytes and prints the id, version, `claudette-doc://` address and any warnings. `--title`, `--description` and `--tag` apply to new documents only. `search` covers every repository and workspace. Both fail with a message while documents are switched off or unavailable on the platform, except `search`, which keeps working when publishing is off. A paired remote device cannot call `doc` methods. See [Documents](/claudette/features/documents/#from-the-command-line) for the flags and exit behaviour.
+
 ## Factories
 
 `factory` drives [Factories](/claudette/features/factories/): a lead agent working a backlog through worker and reviewer agents. Wherever a command takes `<factory>`, pass its id or its name; a name shared by two factories is refused with both ids. `--repo` likewise takes a repository id or name.
@@ -423,5 +437,6 @@ Use `claudette capabilities` to see the full method list.
 ## See also
 
 - [Batch manifests in practice](/claudette/features/parallel-agents/) — using the CLI to fan out a phase plan
+- [Documents](/claudette/features/documents/) — what `doc publish` and `doc search` work on
 - [Plan Mode](/claudette/features/plan-mode/) — context for `chat answer` / `chat approve-plan` / `chat deny-plan`
 - [SCM Providers](/claudette/features/scm-providers/) — the providers `pr` resolves through

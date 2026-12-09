@@ -370,6 +370,11 @@ pub const MIGRATIONS: &[Migration] = &[
         legacy_version: None,
     },
     Migration {
+        id: "20261208162653_documents",
+        sql: include_str!("20261208162653_documents.sql"),
+        legacy_version: None,
+    },
+    Migration {
         id: "20261209101027_relay_pins",
         sql: include_str!("20261209101027_relay_pins.sql"),
         legacy_version: None,

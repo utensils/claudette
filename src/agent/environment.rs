@@ -34,9 +34,19 @@ const CLAUDE_CODE_ARTIFACT: &str = "CLAUDE_CODE_ARTIFACT";
 /// process, so `CLAUDE_CODE_ARTIFACT=0` still turns the tools off. The CLI
 /// ignores the opt-in for third-party providers, so custom backends are
 /// unaffected.
-pub(crate) fn apply_artifact_opt_in(cmd: &mut Command) {
+///
+/// `opt_in` is false only when the user turned Claude artifacts off in
+/// Settings → Agents → Documents (and documents are enabled); Claudette then
+/// leaves the variable alone, so a value the user set themselves still wins.
+pub(crate) fn apply_artifact_opt_in(cmd: &mut Command, opt_in: bool) {
     let inherited = std::env::var_os(CLAUDE_CODE_ARTIFACT);
-    apply_artifact_opt_in_with(cmd, inherited.as_deref());
+    apply_artifact_mode_with(cmd, inherited.as_deref(), opt_in);
+}
+
+fn apply_artifact_mode_with(cmd: &mut Command, inherited: Option<&OsStr>, opt_in: bool) {
+    if opt_in {
+        apply_artifact_opt_in_with(cmd, inherited);
+    }
 }
 
 fn apply_artifact_opt_in_with(cmd: &mut Command, inherited: Option<&OsStr>) {
@@ -247,6 +257,29 @@ mod tests {
         let mut cmd = crate::process::command("claude");
         super::apply_artifact_opt_in_with(&mut cmd, Some(OsStr::new("0")));
         assert_eq!(artifact_env(&cmd), None);
+    }
+
+    #[test]
+    fn artifact_mode_on_sets_the_opt_in_when_unset() {
+        // prefer_documents, agent_chooses and documents-off all reach here.
+        let mut cmd = crate::process::command("claude");
+        super::apply_artifact_mode_with(&mut cmd, None, true);
+        assert_eq!(artifact_env(&cmd), Some(Some("1".into())));
+    }
+
+    #[test]
+    fn artifact_mode_off_leaves_the_variable_unset() {
+        let mut cmd = crate::process::command("claude");
+        super::apply_artifact_mode_with(&mut cmd, None, false);
+        assert_eq!(artifact_env(&cmd), None);
+    }
+
+    #[test]
+    fn artifact_mode_off_still_lets_an_explicit_value_win() {
+        let mut cmd = crate::process::command("claude");
+        cmd.env("CLAUDE_CODE_ARTIFACT", "1");
+        super::apply_artifact_mode_with(&mut cmd, None, false);
+        assert_eq!(artifact_env(&cmd), Some(Some("1".into())));
     }
 
     #[test]

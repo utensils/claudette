@@ -73,6 +73,14 @@ objc = "0.2"
 block = "0.1"
 raw-window-handle = "0.6"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The webview's own WebKitGTK bindings, already in the tree through wry and
+# pinned to its version. `doc_protocol.rs` uses them to read the WebRTC
+# setting and install a content filter (the safe crate does not bind
+# `WebKitUserContentFilterStore`, so that part goes through `-sys`).
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
+webkit2gtk-sys = { version = "=2.0.2", features = ["v2_38"] }
+
 [target.'cfg(windows)'.dependencies]
 # Registry probe for WebView2 Runtime + MessageBoxW fallback. Kept as direct
 # deps (not transitive via `claudette`) so main.rs can run the probe before

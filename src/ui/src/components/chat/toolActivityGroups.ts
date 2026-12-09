@@ -5,10 +5,19 @@ import type { ToolActivity } from "../../stores/useAppStore";
 import { parseMcpToolName } from "./mcpToolName";
 import { workflowDisplayName } from "./workflowMeta";
 import { ADVISOR_TOOL_NAME } from "../../hooks/advisorStream";
+import { isDocCardActivity } from "./documents/docToolCall";
 
 export type ToolActivityDisplayGroup = {
   key: string;
-  kind: "tools" | "agent" | "agents" | "skill" | "advisor" | "mcp" | "workflow";
+  kind:
+    | "tools"
+    | "agent"
+    | "agents"
+    | "skill"
+    | "advisor"
+    | "document"
+    | "mcp"
+    | "workflow";
   label: string;
   activities: ToolActivity[];
 };
@@ -86,6 +95,7 @@ export function groupToolActivitiesForDisplay(
     if (
       isSkillActivity(activity) ||
       isAdvisorActivity(activity) ||
+      isDocCardActivity(activity) ||
       isWorkflowActivity(activity)
     ) {
       flushDirectTools();
@@ -156,12 +166,12 @@ export function isAdvisorActivity(activity: ToolActivity): boolean {
 }
 
 /** Display groups that render as one flat transcript entry (a skill or
- *  advisor marker), never as a collapsible tool group, and so never carry
+ *  advisor marker, or a document card), never as a collapsible tool group, and so never carry
  *  the turn footer. */
 export function isFlatMarkerKind(
   kind: ToolActivityDisplayGroup["kind"] | undefined,
 ): boolean {
-  return kind === "skill" || kind === "advisor";
+  return kind === "skill" || kind === "advisor" || kind === "document";
 }
 
 export function isWorkflowActivity(activity: ToolActivity): boolean {
@@ -218,6 +228,16 @@ function activityDisplayGroup(activity: ToolActivity): ToolActivityDisplayGroup 
       key: `advisor:${activity.toolUseId}`,
       kind: "advisor",
       label: i18n.t("chat:advisor_consulted"),
+      activities: [activity],
+    };
+  }
+  if (isDocCardActivity(activity)) {
+    // A document card stands on its own in the transcript, outside the
+    // collapsed `claudette` MCP group, so the card is never hidden.
+    return {
+      key: `document:${activity.toolUseId}`,
+      kind: "document",
+      label: activity.toolName,
       activities: [activity],
     };
   }

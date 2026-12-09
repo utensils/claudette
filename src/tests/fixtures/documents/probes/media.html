@@ -1,0 +1,10 @@
+<!doctype html><html><body><script>
+(async function () {
+  var r = {};
+  try { var d = await navigator.mediaDevices.enumerateDevices(); r.enumerate = d.map(function (x) { return x.kind + ":" + (x.label ? "labelled" : "nolabel"); }); } catch (e) { r.enumerate = e.name; }
+  var t = Date.now();
+  try { await Promise.race([navigator.mediaDevices.getUserMedia({ audio: true }), new Promise(function (_, j) { setTimeout(function () { j(new Error("timeout-pending")); }, 3000); })]); r.gum = "GRANTED"; }
+  catch (e) { r.gum = e.name + " " + e.message; r.gumMs = Date.now() - t; }
+  parent.postMessage({ probe: "results", results: r }, "*");
+})();
+</script></body></html>

@@ -472,6 +472,8 @@ async fn ensure_persistent_session_for_remote_control(
         interaction_enabled,
         team_agent_session_tabs_enabled,
         rich_blocks_enabled,
+        documents_nudge,
+        claude_artifact_opt_in,
     ) = {
         let db = Database::open(db_path).map_err(|e| e.to_string())?;
         (
@@ -479,6 +481,9 @@ async fn ensure_persistent_session_for_remote_control(
             claudette::agent_mcp::claudette_mcp_enabled(&db),
             super::send::team_agent_session_tabs_enabled(&db),
             claudette::agent_mcp::rich_blocks_enabled(&db),
+            // Remote-control sessions always run the Claude Code harness.
+            claudette::agent_mcp::DocumentsNudge::from_settings(&db, true),
+            claudette::documents::settings::claude_artifact_opt_in(&db),
         )
     };
     let instructions = {
@@ -494,11 +499,12 @@ async fn ensure_persistent_session_for_remote_control(
     // Scheduling/Monitor guidance is always on (the MCP server is injected
     // unconditionally); the send_to_user and interaction sections are gated
     // on their own toggles. Mirrors the spawn path in `commands/chat/send.rs`.
-    let nudge = claudette::agent_mcp::compose_mcp_nudge(
-        send_to_user_enabled,
-        interaction_enabled,
-        rich_blocks_enabled,
-    );
+    let nudge = claudette::agent_mcp::compose_mcp_nudge(claudette::agent_mcp::McpNudgeOptions {
+        send_to_user: send_to_user_enabled,
+        interaction: interaction_enabled,
+        rich_blocks: rich_blocks_enabled,
+        documents: documents_nudge,
+    });
     // Remote-control sessions always launch through Claude CLI, so the
     // Claude-Code MCP rule block applies; it steers to our interaction tools
     // when the experimental feature is on (else the native AskUserQuestion).
@@ -598,6 +604,7 @@ async fn ensure_persistent_session_for_remote_control(
         extra_claude_flags,
         review_session: level == "review",
         additional_dirs,
+        claude_artifact_opt_in,
     };
     // Inject the Claudette MCP server unconditionally — it carries the
     // always-on scheduling tools (ScheduleWakeup / Cron*) and `Monitor`.

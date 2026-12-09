@@ -9,6 +9,7 @@ mod chat_message;
 mod chat_session;
 mod checkpoint;
 pub mod diff;
+mod document;
 mod end_reason;
 pub mod factory;
 pub mod factory_overview;
@@ -35,6 +36,14 @@ pub use cesp::{
 pub use chat_message::{ChatMessage, ChatRole};
 pub use chat_session::{AttentionKind, ChatSession, SessionStatus, validate_session_name};
 pub use checkpoint::{CheckpointFile, CompletedTurnData, ConversationCheckpoint, TurnToolActivity};
+pub use document::{
+    ClaudeArtifactsMode, ConflictVersion, DiffKind, DiffOp, DiffRow, DiffStats, Document,
+    DocumentAuthor, DocumentConflict, DocumentDiff, DocumentEdit, DocumentFacetEntry,
+    DocumentFacets, DocumentMetaResult, DocumentMetaUpdate, DocumentProvenance, DocumentSearch,
+    DocumentSearchHit, DocumentSource, DocumentVersion, DocumentVersionContent, DocumentWarning,
+    DocumentWriteResult, DocumentsUnavailableReason, GuideBundle, MatchRange, NewDocument,
+    SearchScope, SearchSnippet, WarningCode, WriteOrigin, WriteSource,
+};
 pub use end_reason::EndReason;
 pub use factory::{
     BlockingFinding, DeliveryMode, Factory, FactoryEvent, FactoryEventKind, FactoryLease,

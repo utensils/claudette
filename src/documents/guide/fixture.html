@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkout latency</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap">
+<style>
+/*THEME*/
+body { margin: 0; background: var(--cd-bg); color: var(--cd-text); font: 16px/1.6 var(--cd-font-sans); }
+main { max-width: var(--cd-page-width); margin: 0 auto; padding: var(--cd-space-8) var(--cd-space-4); }
+p { max-width: var(--cd-measure); }
+.cards { display: grid; gap: var(--cd-space-3); grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.card { background: var(--cd-surface); border: 1px solid var(--cd-border); border-radius: var(--cd-radius); padding: var(--cd-space-4); }
+.card b { color: var(--cd-chart-1); font-size: 26px; }
+.callout { border-left: 3px solid var(--cd-warning); background: var(--cd-surface); padding: var(--cd-space-3); border-radius: var(--cd-radius-sm); }
+.muted { color: var(--cd-muted); }
+button { background: var(--cd-primary); color: var(--cd-primary-contrast); border: 0; border-radius: var(--cd-radius-sm); padding: var(--cd-space-2) var(--cd-space-3); }
+code { font-family: var(--cd-font-mono); }
+.up { color: var(--cd-success); } .down { color: var(--cd-danger); }
+</style>
+</head>
+<body>
+<main>
+<h1>Checkout got slower</h1>
+<p>p95 latency doubled after the address autocomplete shipped.</p>
+<div class="cards">
+  <div class="card"><span class="muted">p95</span><br><b>840 ms</b> <span class="down">&#9650; 105%</span></div>
+  <div class="card"><span class="muted">With cache</span><br><b style="color: var(--cd-chart-2)">450 ms</b> <span class="up">&#9660; 46%</span></div>
+</div>
+<p class="callout">Decision needed: ship the cache behind a flag.</p>
+<button type="button">p95</button>
+<canvas id="c" role="img" aria-label="Latency by release"></canvas>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script>
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+new Chart(document.getElementById("c"), { type: "line", data: { labels: ["2.3", "2.4"],
+  datasets: [{ data: [410, 840], borderColor: css("--cd-chart-1") }] } });
+</script>
+</main>
+</body>
+</html>

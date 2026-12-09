@@ -9,7 +9,7 @@
 //! The desktop host's sources live in `src-tauri`, whose tests CI does not
 //! run; they are read from here so CI still catches a missing row.
 
-use claudette::remote_access::methods::required_role;
+use claudette::remote_access::methods::{LOCAL_CLI_ONLY_METHODS, required_role};
 
 /// The string-literal arms of the `match` that starts after `start` and
 /// ends at `end`. Only arms at the first arm's indentation count, so nested
@@ -54,8 +54,18 @@ fn assert_all_listed(surface: &str, methods: &[String], canary: &str, at_least: 
         "{surface}: scanner found only {} arms",
         methods.len()
     );
+    // Local-CLI-only methods (documents, D14) must have no row at all.
+    let leaked: Vec<&String> = methods
+        .iter()
+        .filter(|m| LOCAL_CLI_ONLY_METHODS.contains(&m.as_str()) && required_role(m).is_some())
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "{surface}: local-CLI-only methods have a remote role: {leaked:?}"
+    );
     let missing: Vec<&String> = methods
         .iter()
+        .filter(|m| !LOCAL_CLI_ONLY_METHODS.contains(&m.as_str()))
         .filter(|m| required_role(m).is_none())
         .collect();
     assert!(
@@ -90,7 +100,7 @@ fn every_desktop_ipc_method_has_a_role() {
     // The router's arms: what the desktop host falls through to.
     let arms = match_arms(
         source,
-        "pub(crate) async fn dispatch_method(",
+        "async fn dispatch_method(",
         "other => Err(format!(\"Unknown method",
     );
     assert_all_listed(
@@ -185,6 +195,26 @@ fn the_list_scanner_reads_one_line_and_many() {
         "pub(crate) const A: &[&str] = &[\"x\", \"y\"];\nconst B: &[&str] = &[\n    \"z\",\n];\n";
     assert_eq!(const_str_list(src, "A"), ["x", "y"]);
     assert_eq!(const_str_list(src, "B"), ["z"]);
+}
+
+/// The local-CLI-only list is exactly the desktop's `doc.*` IPC methods,
+/// so a new document method cannot slip past the coverage check above
+/// without either a row or a place on that list.
+#[test]
+fn local_cli_only_methods_are_the_desktop_document_methods() {
+    let ipc = const_str_list(include_str!("../../src-tauri/src/ipc.rs"), "METHODS");
+    let mut docs: Vec<&str> = ipc
+        .iter()
+        .map(String::as_str)
+        .filter(|m| m.starts_with("doc."))
+        .collect();
+    docs.sort_unstable();
+    let mut listed = LOCAL_CLI_ONLY_METHODS.to_vec();
+    listed.sort_unstable();
+    assert_eq!(docs, listed);
+    // And the desktop refuses them for paired callers on its own too.
+    let gate = include_str!("../../src-tauri/src/ipc_documents.rs");
+    assert!(gate.contains("caller == Caller::PairedRemote && is_document_method(method)"));
 }
 
 #[test]

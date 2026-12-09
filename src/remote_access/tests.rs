@@ -340,6 +340,22 @@ fn factory_methods_sit_at_their_roles() {
     assert_eq!(events::required_role("factory-updated"), Role::Viewer);
 }
 
+/// Documents are the local CLI's only (D14): no role reaches them over a
+/// pairing or the relay, not even an Owner of the whole machine.
+#[test]
+fn document_methods_are_never_remote_callable() {
+    for method in methods::LOCAL_CLI_ONLY_METHODS {
+        assert!(methods::required_role(method).is_none(), "{method}");
+        assert!(
+            matches!(
+                denied(Role::Owner, method, json!({"query": "x"})),
+                AccessDenied::UnknownMethod { .. }
+            ),
+            "{method} reached an Owner"
+        );
+    }
+}
+
 #[test]
 fn role_management_is_never_remote_callable() {
     for method in methods::LOCAL_ONLY_METHODS {

@@ -122,6 +122,21 @@ impl Database {
         Ok(())
     }
 
+    /// The repository a workspace belongs to, or `None` for an unknown id.
+    pub fn workspace_repository_id(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Option<String>, rusqlite::Error> {
+        use rusqlite::OptionalExtension;
+        self.conn
+            .query_row(
+                "SELECT repository_id FROM workspaces WHERE id = ?1",
+                [workspace_id],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
     pub fn list_workspaces(&self) -> Result<Vec<Workspace>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
             "SELECT id, repository_id, name, branch_name, worktree_path, status, status_line, created_at, sort_order, input_values, sleeping

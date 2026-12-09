@@ -1,0 +1,27 @@
+<!doctype html><html><head>
+<link rel="preconnect" href="http://127.0.0.1:18767/">
+<link rel="dns-prefetch" href="http://127.0.0.1:18767/">
+<script>
+// Runs before the bridge, so it can stop the bridge's link handler and let
+// the browser follow (and ping for) the link.
+window.addEventListener("click", function (e) { e.stopImmediatePropagation(); }, true);
+</script>
+</head><body>
+<a id="p" href="http://127.0.0.1:18765/nav-main" ping="http://127.0.0.1:18765/ping-main">p</a>
+<a id="q" href="http://127.0.0.1:18765/nav-main-blank" target="_blank" ping="http://127.0.0.1:18765/ping-main-blank">q</a>
+<script>
+(async function () {
+  var r = {};
+  var l = document.createElement("link"); l.rel = "preconnect"; l.href = "http://127.0.0.1:18767/scripted"; document.head.appendChild(l);
+  var child = "<link rel=preconnect href='http://127.0.0.1:18767/child'>" +
+    "<a id=c href='http://127.0.0.1:18765/nav-child' ping='http://127.0.0.1:18765/ping-child'>c</a>" +
+    "<script>setTimeout(function(){document.getElementById('c').click()},200)<\/script>";
+  var s = document.createElement("iframe"); s.srcdoc = child; document.body.appendChild(s);
+  await new Promise(function (res) { setTimeout(res, 300); });
+  try { document.getElementById("q").click(); r.blankClicked = true; } catch (e) { r.blank = e.name; }
+  try { document.getElementById("p").click(); r.mainClicked = true; } catch (e) { r.main = e.name; }
+  await new Promise(function (res) { setTimeout(res, 1500); });
+  r.stillHere = true;
+  parent.postMessage({ probe: "results", results: r }, "*");
+})();
+</script></body></html>

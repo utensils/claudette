@@ -1,0 +1,192 @@
+//! Errors from the document store, with a JSON shape every caller returns
+//! as is: `{ "error": <code>, "message": ..., ...details }`.
+
+use std::fmt;
+
+use serde::Serialize;
+
+use crate::model::{DocumentConflict, DocumentsUnavailableReason};
+
+#[derive(Debug)]
+pub enum DocumentError {
+    /// No document with this id.
+    NotFound {
+        id: String,
+    },
+    /// The document has no version with this number.
+    VersionNotFound {
+        id: String,
+        number: u32,
+    },
+    /// An argument broke a limit or rule (D12).
+    Invalid {
+        field: &'static str,
+        message: String,
+    },
+    /// `base_version` is not the current version. Nothing was saved.
+    Conflict(Box<DocumentConflict>),
+    /// Edit `index` (0-based) matched `matches` times instead of once.
+    /// Nothing was saved.
+    EditFailed {
+        index: usize,
+        matches: usize,
+    },
+    /// Documents are switched off in Settings (`reason: None`) or unavailable
+    /// in this process (D18). Agent and CLI writes only.
+    Disabled {
+        reason: Option<DocumentsUnavailableReason>,
+    },
+    Db(rusqlite::Error),
+    Io(std::io::Error),
+    /// Stored HTML is missing or does not match its row.
+    Corrupt(String),
+}
+
+impl DocumentError {
+    pub(crate) fn invalid(field: &'static str, message: impl Into<String>) -> Self {
+        Self::Invalid {
+            field,
+            message: message.into(),
+        }
+    }
+
+    /// Stable machine-readable code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound { .. } | Self::VersionNotFound { .. } => "not_found",
+            Self::Invalid { .. } => "invalid",
+            Self::Conflict(_) => "version_conflict",
+            Self::EditFailed { .. } => "edit_failed",
+            Self::Disabled { .. } => "documents_disabled",
+            Self::Db(_) | Self::Io(_) | Self::Corrupt(_) => "internal",
+        }
+    }
+
+    /// The serializable body, `{ error, message, ...details }`.
+    pub fn body(&self) -> DocumentErrorBody {
+        let mut body = DocumentErrorBody {
+            error: self.code(),
+            message: self.to_string(),
+            field: None,
+            reason: None,
+            index: None,
+            matches: None,
+            conflict: None,
+            hint: None,
+        };
+        match self {
+            Self::Invalid { field, .. } => body.field = Some(field),
+            Self::Disabled { reason } => body.reason = *reason,
+            Self::EditFailed { index, matches } => {
+                body.index = Some(*index);
+                body.matches = Some(*matches);
+                body.hint = Some(
+                    "Copy old_string exactly from the current HTML, including whitespace, and add \
+                     surrounding text until it is unique. Edits apply in order."
+                        .into(),
+                );
+            }
+            Self::Conflict(c) => {
+                body.hint = Some(format!(
+                    "Read version {} again, check your change still applies, then retry with \
+                     base_version {}.",
+                    c.current_version, c.current_version
+                ));
+                body.conflict = Some(c.as_ref().clone());
+            }
+            _ => {}
+        }
+        body
+    }
+}
+
+impl fmt::Display for DocumentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound { id } => write!(f, "No document with id {id}."),
+            Self::VersionNotFound { id, number } => {
+                write!(f, "Document {id} has no version {number}.")
+            }
+            Self::Invalid { field, message } => write!(f, "{field}: {message}"),
+            Self::Conflict(c) => write!(
+                f,
+                "The document moved on from version {} to {}; nothing was saved.",
+                c.base_version, c.current_version
+            ),
+            Self::EditFailed { index, matches: 0 } => write!(
+                f,
+                "Edit {index}: old_string was not found (or was empty). Nothing was saved."
+            ),
+            Self::EditFailed { index, matches } => write!(
+                f,
+                "Edit {index}: old_string matched {matches} times; it must match exactly once. \
+                 Nothing was saved."
+            ),
+            Self::Disabled { reason: None } => {
+                write!(
+                    f,
+                    "Documents are turned off in Settings. Nothing was saved."
+                )
+            }
+            Self::Disabled {
+                reason: Some(DocumentsUnavailableReason::Platform),
+            } => write!(
+                f,
+                "Documents are not available on this platform yet. Nothing was saved."
+            ),
+            Self::Disabled {
+                reason: Some(DocumentsUnavailableReason::WebviewHardening),
+            } => write!(
+                f,
+                "Documents are unavailable because the app could not secure its webview. \
+                 Nothing was saved."
+            ),
+            Self::Db(e) => write!(f, "Database error: {e}"),
+            Self::Io(e) => write!(f, "File error: {e}"),
+            Self::Corrupt(msg) => write!(f, "Stored document is damaged: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for DocumentError {}
+
+impl From<rusqlite::Error> for DocumentError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Db(e)
+    }
+}
+
+impl From<std::io::Error> for DocumentError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl Serialize for DocumentError {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.body().serialize(s)
+    }
+}
+
+/// JSON body of a [`DocumentError`]. A conflict's fields are flattened in
+/// (`base_version`, `current_version`, `changes_since`, `diff`,
+/// `diff_summary`).
+#[derive(Debug, Clone, Serialize)]
+pub struct DocumentErrorBody {
+    pub error: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<&'static str>,
+    /// Set for `documents_disabled` when documents are unavailable rather
+    /// than switched off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<DocumentsUnavailableReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matches: Option<usize>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<DocumentConflict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}

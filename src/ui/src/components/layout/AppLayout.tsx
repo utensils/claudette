@@ -19,6 +19,9 @@ import { PortfolioPage } from "../factory/portfolio/PortfolioPage";
 import { ModalRouter } from "../modals/ModalRouter";
 import { SettingsPage } from "../settings/SettingsPage";
 import { SchedulerPage } from "../scheduler/SchedulerPage";
+import { DocumentsLibrary } from "../documents/library/DocumentsLibrary";
+import { DocumentPane } from "../documents/pane/DocumentPane";
+import { renderDocumentSelectionBar } from "../chat/documents/DocumentSelectionBar";
 import { ResizeHandle } from "./ResizeHandle";
 import { ToastContainer } from "./Toast";
 import { AppTooltip } from "../shared/AppTooltip";
@@ -32,6 +35,7 @@ import { useAutoUpdater } from "../../hooks/useAutoUpdater";
 import { useWorkspaceFileWatcher } from "../../hooks/useWorkspaceFileWatcher";
 import { useWorkspaceEnvironmentPreparation } from "../../hooks/useWorkspaceEnvironmentPreparation";
 import { useQueuedMessageAutoDispatch } from "../../hooks/useQueuedMessageAutoDispatch";
+import { useDocumentsSync } from "../../hooks/useDocumentsSync";
 import styles from "./AppLayout.module.css";
 
 export function AppLayout() {
@@ -50,6 +54,8 @@ export function AppLayout() {
   );
   const settingsOpen = useAppStore((s) => s.settingsOpen);
   const schedulerOpen = useAppStore((s) => s.schedulerOpen);
+  const documentsOpen = useAppStore((s) => s.documentsOpen);
+  const documentPane = useAppStore((s) => s.documentPane);
   const factoryPortfolioRepoId = useAppStore((s) => s.factoryPortfolioRepoId);
   const fuzzyFinderOpen = useAppStore((s) => s.fuzzyFinderOpen);
   const commandPaletteOpen = useAppStore((s) => s.commandPaletteOpen);
@@ -64,6 +70,7 @@ export function AppLayout() {
   useWorkspaceFileWatcher();
   useWorkspaceEnvironmentPreparation();
   useQueuedMessageAutoDispatch();
+  useDocumentsSync();
 
 
   // Main-pane priority: an explicitly opened file from the Files tree
@@ -76,7 +83,7 @@ export function AppLayout() {
   const showDiff = !showFileViewer && diffSelectedFile !== null;
   const showTerminal =
     !showFileViewer && !showDiff && terminalViewActive && activeTerminalTabId !== null;
-  const terminalVisible = !schedulerOpen && selectedWorkspaceId !== null && showTerminal;
+  const terminalVisible = !schedulerOpen && !documentsOpen && selectedWorkspaceId !== null && showTerminal;
 
   // Ref for the .main flex container — CSS variables are set here.
   const mainRef = useRef<HTMLDivElement>(null);
@@ -151,6 +158,8 @@ export function AppLayout() {
                   PanelHeader + panel toggle chrome in place. */}
               {schedulerOpen ? (
                 <SchedulerPage />
+              ) : documentsOpen ? (
+                <DocumentsLibrary />
               ) : selectedWorkspaceId ? (
                 <>
                   <div
@@ -205,7 +214,10 @@ export function AppLayout() {
               </div>
             </div>
           </div>
-          {!schedulerOpen && selectedWorkspaceId && (
+          {!schedulerOpen && !documentsOpen && selectedWorkspaceId && documentPane && (
+            <DocumentPane pane={documentPane} renderSelectionActions={renderDocumentSelectionBar} />
+          )}
+          {!schedulerOpen && !documentsOpen && selectedWorkspaceId && (
             <>
               {rightSidebarVisible && (
                 <ResizeHandle

@@ -1007,6 +1007,7 @@ async fn handle_send_chat_message(
         extra_claude_flags,
         review_session: level == "review",
         additional_dirs,
+        claude_artifact_opt_in: claudette::documents::settings::claude_artifact_opt_in(&db),
     };
     if backend_id.as_deref().is_some_and(|id| id != "anthropic") {
         tracing::warn!(

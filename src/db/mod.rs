@@ -132,6 +132,8 @@ pub use relay::{RelayPinEntryRow, RelayPinRow};
 mod relay_grants;
 pub use relay_grants::{GrantTargetKind, InviteProposalRow, PersonGrantRow, ScopedWorkspaceRow};
 
+mod documents;
+
 #[cfg(test)]
 pub(crate) mod test_support;
 

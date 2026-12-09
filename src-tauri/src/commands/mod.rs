@@ -19,6 +19,8 @@ pub mod devtools;
 pub mod diagnostics;
 pub mod dialog;
 pub mod diff;
+pub mod documents;
+pub mod documents_settings;
 pub mod env;
 pub mod factory;
 pub mod files;
