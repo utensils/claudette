@@ -207,6 +207,40 @@ pub fn set_claude_artifacts_mode(
     Ok(())
 }
 
+/// Everything the Settings → Agents → Documents section shows, in one read.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct DocumentsSettingsView {
+    /// The user's toggle (see [`documents_switched_on`]).
+    pub enabled: bool,
+    /// False where documents cannot run (D18); the toggle is then disabled.
+    pub available: bool,
+    pub unavailable_reason: Option<DocumentsUnavailableReason>,
+    pub cdn_allowlist: Vec<String>,
+    pub default_cdn_allowlist: Vec<String>,
+    pub claude_artifacts_mode: ClaudeArtifactsMode,
+}
+
+pub fn settings_view(db: &Database) -> DocumentsSettingsView {
+    DocumentsSettingsView {
+        enabled: documents_switched_on(db),
+        available: available(),
+        unavailable_reason: unavailable_reason(),
+        cdn_allowlist: cdn_allowlist(db),
+        default_cdn_allowlist: default_cdn_allowlist(),
+        claude_artifacts_mode: claude_artifacts_mode(db),
+    }
+}
+
+/// Whether Claudette should set `CLAUDE_CODE_ARTIFACT=1` for Claude Code.
+///
+/// `false` only when documents are enabled **and** the mode is
+/// [`ClaudeArtifactsMode::ArtifactsOff`]. With documents off or unavailable
+/// the stored mode is ignored, so the environment is exactly what it was
+/// before documents existed.
+pub fn claude_artifact_opt_in(db: &Database) -> bool {
+    !(documents_enabled(db) && claude_artifacts_mode(db) == ClaudeArtifactsMode::ArtifactsOff)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,5 +354,52 @@ mod tests {
             claude_artifacts_mode(&db),
             ClaudeArtifactsMode::PreferDocuments
         );
+    }
+
+    #[test]
+    fn settings_view_reads_each_setting_and_an_invalid_save_changes_nothing() {
+        let db = Database::open_in_memory().unwrap();
+        let v = settings_view(&db);
+        assert!(v.enabled);
+        assert_eq!(v.cdn_allowlist, default_cdn_allowlist());
+        assert_eq!(
+            v.claude_artifacts_mode,
+            ClaudeArtifactsMode::PreferDocuments
+        );
+        set_documents_enabled(&db, false).unwrap();
+        set_cdn_allowlist(&db, &["https://x.example.com".to_string()]).unwrap_err();
+        set_cdn_allowlist(&db, &["Cdn.Example.com".to_string()]).unwrap();
+        set_claude_artifacts_mode(&db, ClaudeArtifactsMode::AgentChooses).unwrap();
+        let v = settings_view(&db);
+        assert!(
+            !v.enabled,
+            "the toggle shows the stored switch, not availability"
+        );
+        assert_eq!(v.cdn_allowlist, vec!["cdn.example.com".to_string()]);
+        assert_eq!(v.default_cdn_allowlist, default_cdn_allowlist());
+        assert_eq!(v.claude_artifacts_mode, ClaudeArtifactsMode::AgentChooses);
+        let json = serde_json::to_value(&v).unwrap();
+        assert_eq!(json["claude_artifacts_mode"], "agent_chooses");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn artifact_opt_in_follows_mode_only_while_documents_are_enabled() {
+        let db = Database::open_in_memory().unwrap();
+        for (mode, expected) in [
+            (ClaudeArtifactsMode::PreferDocuments, true),
+            (ClaudeArtifactsMode::AgentChooses, true),
+            (ClaudeArtifactsMode::ArtifactsOff, false),
+        ] {
+            set_claude_artifacts_mode(&db, mode).unwrap();
+            assert_eq!(claude_artifact_opt_in(&db), expected, "{mode:?}");
+        }
+        // Documents off: the stored mode no longer matters.
+        set_documents_enabled(&db, false).unwrap();
+        assert!(claude_artifact_opt_in(&db));
+        // Documents unavailable: same.
+        set_documents_enabled(&db, true).unwrap();
+        mark_unavailable(DocumentsUnavailableReason::WebviewHardening);
+        assert!(claude_artifact_opt_in(&db));
     }
 }

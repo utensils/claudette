@@ -168,6 +168,71 @@ pub const RICH_BLOCKS_NUDGE: &str = r#"Data blocks: when an answer centres on nu
 - table: {"caption"?,"columns":[{"key","label","unit"?,"mono"?,"tone"?:"higher-is-better"|"lower-is-better" (delta cols only)}],"rows":[{...}] or "source":"workspace-relative .csv/.json path (never a URL)","sort"?:{"key","dir":"asc"|"desc"},"limit"?}; prefer "source" past ~30 rows.
 - status: {"items":[{"name","state":"done"|"failed"|"running"|"queued","meta"?}]}"#;
 
+/// System-prompt nudge for Claudette documents: what they are for, how they
+/// differ from a rich block and from `send_to_user`, and the search, guide and
+/// revise habits. The guide itself is a tool (`doc_guide`), not prompt text.
+/// Tool names are the bare ones; present only when
+/// [`crate::documents::settings::documents_enabled`].
+pub const DOCS_NUDGE: &str = "\
+Documents: you can publish a document, self-contained HTML the user can reopen, \
+search and ask you to revise. Use one for a report, explainer, plan or dashboard \
+worth keeping. For a few numbers in your reply use a data block; to hand over a \
+file that already exists use `send_to_user`. Search with `doc_search` before \
+creating, call `doc_guide` once for the theme and rules, and revise with \
+`doc_edit` and a one-line `change_summary`.";
+
+/// Appended after [`DOCS_NUDGE`] for Claude Code sessions when the artifacts
+/// mode is "prefer documents".
+pub const DOCS_PREFER_NUDGE: &str = "\
+When you could publish either a Claudette document or a Claude artifact, publish \
+the document.";
+
+/// How [`compose_mcp_nudge`] treats documents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DocumentsNudge {
+    /// Documents are disabled or unavailable: nothing is added.
+    #[default]
+    Off,
+    /// [`DOCS_NUDGE`] only.
+    On,
+    /// [`DOCS_NUDGE`] plus [`DOCS_PREFER_NUDGE`] (Claude Code, "prefer
+    /// documents").
+    OnPreferOverClaudeArtifacts,
+}
+
+impl DocumentsNudge {
+    /// Read the documents settings. `claude_code` is true for sessions run by
+    /// the Claude Code harness, the only one with its own artifacts.
+    #[must_use]
+    pub fn from_settings(db: &crate::db::Database, claude_code: bool) -> Self {
+        use crate::documents::settings as docs;
+        if !docs::documents_enabled(db) {
+            return Self::Off;
+        }
+        if claude_code
+            && docs::claude_artifacts_mode(db) == crate::model::ClaudeArtifactsMode::PreferDocuments
+        {
+            Self::OnPreferOverClaudeArtifacts
+        } else {
+            Self::On
+        }
+    }
+}
+
+/// Which optional sections [`compose_mcp_nudge`] adds. [`MCP_SCHEDULING_NUDGE`]
+/// is always included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct McpNudgeOptions {
+    /// The `send_to_user` builtin toggle.
+    pub send_to_user: bool,
+    /// The experimental `claudette_mcp_enabled` flag.
+    pub interaction: bool,
+    /// [`rich_blocks_enabled`].
+    pub rich_blocks: bool,
+    /// Documents settings, via [`DocumentsNudge::from_settings`].
+    pub documents: DocumentsNudge,
+}
+
 /// Build the combined system-prompt nudge for the Claudette MCP tools.
 /// [`MCP_SCHEDULING_NUDGE`] is always included — the server is injected
 /// unconditionally so scheduling stays discoverable regardless of toggles.
@@ -176,22 +241,27 @@ pub const RICH_BLOCKS_NUDGE: &str = r#"Data blocks: when an answer centres on nu
 /// so each is steered only when actually available. [`RICH_BLOCKS_NUDGE`] is not
 /// an MCP feature (it is plain Markdown in the reply) but rides along here so
 /// every harness that receives the composed nudge gets it; it is gated on
-/// [`rich_blocks_enabled`].
+/// [`rich_blocks_enabled`]. [`DOCS_NUDGE`] follows it when documents are
+/// enabled and available.
 #[must_use]
-pub fn compose_mcp_nudge(
-    send_to_user_enabled: bool,
-    agent_interaction_enabled: bool,
-    rich_blocks_enabled: bool,
-) -> String {
+pub fn compose_mcp_nudge(opts: McpNudgeOptions) -> String {
     let mut parts: Vec<&str> = vec![MCP_SCHEDULING_NUDGE, tools::progress::GUIDANCE];
-    if send_to_user_enabled {
+    if opts.send_to_user {
         parts.push(SEND_TO_USER_NUDGE);
     }
-    if agent_interaction_enabled {
+    if opts.interaction {
         parts.push(INTERACTION_PROMPT_NUDGE);
     }
-    if rich_blocks_enabled {
+    if opts.rich_blocks {
         parts.push(RICH_BLOCKS_NUDGE);
+    }
+    match opts.documents {
+        DocumentsNudge::Off => {}
+        DocumentsNudge::On => parts.push(DOCS_NUDGE),
+        DocumentsNudge::OnPreferOverClaudeArtifacts => {
+            parts.push(DOCS_NUDGE);
+            parts.push(DOCS_PREFER_NUDGE);
+        }
     }
     parts.join("\n\n")
 }
@@ -260,7 +330,12 @@ mod builtin_tests {
         // line. Splitting the two strings (rather than emitting one
         // bundled `SYSTEM_PROMPT_NUDGE`) is what keeps scheduling
         // discoverable when a user disables Agent Attachments.
-        let composed = compose_mcp_nudge(true, false, false);
+        let composed = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: true,
+            interaction: false,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(composed.contains("ScheduleWakeup"));
         assert!(composed.contains("Monitor"));
         assert!(composed.contains("send_to_user"));
@@ -273,7 +348,12 @@ mod builtin_tests {
         // (the MCP server is unconditional), but the file-delivery
         // paragraph is stripped. Pins the decoupling fix Copilot
         // flagged on #980.
-        let composed = compose_mcp_nudge(false, false, false);
+        let composed = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: false,
+            interaction: false,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(composed.contains("ScheduleWakeup"));
         assert!(composed.contains("Monitor"));
         assert!(!composed.contains("send_to_user"));
@@ -319,22 +399,42 @@ mod builtin_tests {
     #[test]
     fn compose_mcp_nudge_gates_each_section_independently() {
         // Both on → both sections present.
-        let both = compose_mcp_nudge(true, true, false);
+        let both = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: true,
+            interaction: true,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(both.contains("send_to_user"));
         assert!(both.contains("ask_user"));
 
         // Only interaction → no attachment nudge.
-        let only_interaction = compose_mcp_nudge(false, true, false);
+        let only_interaction = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: false,
+            interaction: true,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(only_interaction.contains("ask_user"));
         assert!(!only_interaction.contains("Inline file delivery"));
 
         // Only attachments → no interaction nudge.
-        let only_attach = compose_mcp_nudge(true, false, false);
+        let only_attach = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: true,
+            interaction: false,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(only_attach.contains("send_to_user"));
         assert!(!only_attach.contains("Interactive user prompts"));
 
         // Neither → scheduling guidance only (the server is always injected).
-        let neither = compose_mcp_nudge(false, false, false);
+        let neither = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: false,
+            interaction: false,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(neither.contains("ScheduleWakeup"));
         assert!(neither.contains(tools::progress::NAME));
         assert!(!neither.contains("Inline file delivery"));
@@ -342,19 +442,34 @@ mod builtin_tests {
         assert!(!neither.contains(RICH_BLOCKS_NUDGE));
 
         // Rich blocks only → its section, independent of the MCP toggles.
-        let only_rich = compose_mcp_nudge(false, false, true);
+        let only_rich = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: false,
+            interaction: false,
+            rich_blocks: true,
+            ..Default::default()
+        });
         assert!(only_rich.contains(RICH_BLOCKS_NUDGE));
         assert!(!only_rich.contains("Inline file delivery"));
         assert!(!only_rich.contains("Interactive user prompts"));
 
         // Everything on → all three gated sections present.
-        let all = compose_mcp_nudge(true, true, true);
+        let all = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: true,
+            interaction: true,
+            rich_blocks: true,
+            ..Default::default()
+        });
         assert!(all.contains("Inline file delivery"));
         assert!(all.contains("Interactive user prompts"));
         assert!(all.contains(RICH_BLOCKS_NUDGE));
 
         // MCP sections on, rich blocks off → no data-block guidance.
-        let no_rich = compose_mcp_nudge(true, true, false);
+        let no_rich = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: true,
+            interaction: true,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(!no_rich.contains(RICH_BLOCKS_NUDGE));
         assert!(!no_rich.contains("- metrics:"));
     }
@@ -384,7 +499,12 @@ mod builtin_tests {
     fn composed_system_prompt_includes_rich_blocks_only_when_enabled() {
         let on = crate::global_prompt::compose_system_prompt(
             Some("repo rules"),
-            Some(&compose_mcp_nudge(false, false, true)),
+            Some(&compose_mcp_nudge(McpNudgeOptions {
+                send_to_user: false,
+                interaction: false,
+                rich_blocks: true,
+                ..Default::default()
+            })),
             None,
         )
         .unwrap();
@@ -393,7 +513,12 @@ mod builtin_tests {
 
         let off = crate::global_prompt::compose_system_prompt(
             Some("repo rules"),
-            Some(&compose_mcp_nudge(false, false, false)),
+            Some(&compose_mcp_nudge(McpNudgeOptions {
+                send_to_user: false,
+                interaction: false,
+                rich_blocks: false,
+                ..Default::default()
+            })),
             None,
         )
         .unwrap();
@@ -416,6 +541,97 @@ mod builtin_tests {
             RICH_BLOCKS_NUDGE.len() < 1200,
             "nudge grew to {} chars",
             RICH_BLOCKS_NUDGE.len()
+        );
+    }
+
+    fn with_docs(documents: DocumentsNudge) -> String {
+        compose_mcp_nudge(McpNudgeOptions {
+            documents,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn docs_nudge_is_present_only_when_documents_are_on() {
+        assert!(!with_docs(DocumentsNudge::Off).contains(DOCS_NUDGE));
+        assert!(!with_docs(DocumentsNudge::Off).contains("doc_guide"));
+        let on = with_docs(DocumentsNudge::On);
+        assert!(on.contains(DOCS_NUDGE));
+        assert!(!on.contains(DOCS_PREFER_NUDGE));
+        // Documents are independent of the other toggles.
+        let all_off_but_docs = compose_mcp_nudge(McpNudgeOptions {
+            documents: DocumentsNudge::On,
+            ..Default::default()
+        });
+        assert!(!all_off_but_docs.contains(RICH_BLOCKS_NUDGE));
+        assert!(!all_off_but_docs.contains("Inline file delivery"));
+    }
+
+    #[test]
+    fn docs_nudge_prefer_sentence_is_added_only_for_prefer_mode() {
+        assert!(with_docs(DocumentsNudge::OnPreferOverClaudeArtifacts).contains(DOCS_PREFER_NUDGE));
+        assert!(with_docs(DocumentsNudge::OnPreferOverClaudeArtifacts).contains(DOCS_NUDGE));
+        assert!(!with_docs(DocumentsNudge::On).contains(DOCS_PREFER_NUDGE));
+        assert!(!with_docs(DocumentsNudge::Off).contains(DOCS_PREFER_NUDGE));
+    }
+
+    #[test]
+    fn docs_nudge_teaches_the_habits_with_bare_tool_names_and_stays_short() {
+        for needle in [
+            "doc_search",
+            "doc_guide",
+            "doc_edit",
+            "change_summary",
+            "send_to_user",
+            "data block",
+        ] {
+            assert!(DOCS_NUDGE.contains(needle), "missing {needle}");
+        }
+        assert!(!DOCS_NUDGE.contains("mcp__"));
+        assert!(
+            DOCS_NUDGE.len() < 700,
+            "nudge grew to {} chars",
+            DOCS_NUDGE.len()
+        );
+        assert!(DOCS_PREFER_NUDGE.len() < 200);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn documents_nudge_follows_settings_mode_and_harness() {
+        use crate::documents::settings as docs;
+        use crate::model::ClaudeArtifactsMode as Mode;
+        let db = crate::db::Database::open_in_memory().unwrap();
+        for (mode, claude_code, expected) in [
+            (
+                Mode::PreferDocuments,
+                true,
+                DocumentsNudge::OnPreferOverClaudeArtifacts,
+            ),
+            (Mode::PreferDocuments, false, DocumentsNudge::On),
+            (Mode::AgentChooses, true, DocumentsNudge::On),
+            (Mode::ArtifactsOff, true, DocumentsNudge::On),
+        ] {
+            docs::set_claude_artifacts_mode(&db, mode).unwrap();
+            assert_eq!(
+                DocumentsNudge::from_settings(&db, claude_code),
+                expected,
+                "{mode:?} {claude_code}"
+            );
+        }
+        // Disabled: nothing, whatever the stored mode.
+        docs::set_claude_artifacts_mode(&db, Mode::PreferDocuments).unwrap();
+        docs::set_documents_enabled(&db, false).unwrap();
+        assert_eq!(
+            DocumentsNudge::from_settings(&db, true),
+            DocumentsNudge::Off
+        );
+        // Unavailable: nothing, even though the toggle is on.
+        docs::set_documents_enabled(&db, true).unwrap();
+        docs::mark_unavailable(crate::model::DocumentsUnavailableReason::Platform);
+        assert_eq!(
+            DocumentsNudge::from_settings(&db, true),
+            DocumentsNudge::Off
         );
     }
 }

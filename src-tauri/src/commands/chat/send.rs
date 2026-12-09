@@ -1465,11 +1465,15 @@ pub async fn send_chat_message(
     // MCP nudges (scheduling always; `send_to_user` and the interaction tools
     // when their toggles are on) → per-repo instructions. Resume turns reuse
     // the persistent CLI process and never re-pass the prompt.
-    let nudge = claudette::agent_mcp::compose_mcp_nudge(
-        send_to_user_enabled,
-        interaction_enabled,
-        rich_blocks_enabled,
-    );
+    let nudge = claudette::agent_mcp::compose_mcp_nudge(claudette::agent_mcp::McpNudgeOptions {
+        send_to_user: send_to_user_enabled,
+        interaction: interaction_enabled,
+        rich_blocks: rich_blocks_enabled,
+        documents: claudette::agent_mcp::DocumentsNudge::from_settings(
+            &db,
+            backend_runtime.harness == AgentBackendRuntimeHarness::ClaudeCode,
+        ),
+    });
     // Claude CLI exposes the interactive tools via the Claudette MCP bridge, so
     // the rule block steers to ours (`mcp__claudette__ask_user`, …) when the
     // experimental feature is on, falling back to the native AskUserQuestion
@@ -1552,6 +1556,7 @@ pub async fn send_chat_message(
         hook_bridge: None,
         extra_claude_flags,
         additional_dirs,
+        claude_artifact_opt_in: claudette::documents::settings::claude_artifact_opt_in(&db),
     };
 
     // Tell the frontend toolbar what this turn is actually using so the input

@@ -61,6 +61,9 @@ const GitSettings = lazy(() =>
 const RepoSettings = lazy(() =>
   import("./sections/RepoSettings").then((m) => ({ default: m.RepoSettings })),
 );
+const DocumentsSettings = lazy(() =>
+  import("./sections/DocumentsSettings").then((m) => ({ default: m.DocumentsSettings })),
+);
 const ExperimentalSettings = lazy(() =>
   import("./sections/ExperimentalSettings").then((m) => ({ default: m.ExperimentalSettings })),
 );
@@ -133,6 +136,7 @@ function SectionContent({
   if (section === "plugins") return <PluginsSettings />;
   if (section === "claude-code-plugins") return <ClaudeCodePluginsSettings />;
   if (section === "community") return <CommunitySettings />;
+  if (section === "documents") return <DocumentsSettings />;
   if (section === "experimental") return <ExperimentalSettings />;
   if (section.startsWith("repo:"))
     return <RepoSettings repoId={section.slice(5)} />;
