@@ -191,7 +191,10 @@ async fn each_paired_phone_is_told_its_own_role() {
     let viewer = pair_now(&f, "viewer-phone").await;
     pairing.set_pairing_role(Role::Operator).await.unwrap();
     let operator = pair_now(&f, "operator-phone").await;
-    assert_eq!(request(&viewer, "capabilities").await["result"]["role"], "viewer");
+    assert_eq!(
+        request(&viewer, "capabilities").await["result"]["role"],
+        "viewer"
+    );
     assert_eq!(
         request(&operator, "capabilities").await["result"]["role"],
         "operator"
@@ -225,7 +228,10 @@ async fn a_changed_role_is_reported_after_reconnecting() {
 
     let back = connect(&f).await;
     back.authenticate_session(&token).await.unwrap();
-    assert_eq!(request(&back, "capabilities").await["result"]["role"], "viewer");
+    assert_eq!(
+        request(&back, "capabilities").await["result"]["role"],
+        "viewer"
+    );
 }
 
 /// Pair with the connection string as it is now (it changes with the

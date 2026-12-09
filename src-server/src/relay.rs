@@ -559,7 +559,8 @@ async fn handle_request<L: SessionLink>(
         }
         _ => {}
     }
-    let result = result.map(|v| scoped_result(&*host, &caller, method, v))
+    let result = result
+        .map(|v| scoped_result(&*host, &caller, method, v))
         .map(|v| capabilities::role::for_caller(&caller, method, v));
     link.respond(&handler::rpc_envelope(id, result)).await;
 }

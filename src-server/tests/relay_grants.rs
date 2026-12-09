@@ -1162,7 +1162,10 @@ async fn capabilities_tells_a_guest_its_current_role_and_nothing_of_its_grant() 
         .await
     {
         Err(_) => {}
-        Ok(v) => assert!(v.get("result").is_none(), "a revoked guest was answered: {v}"),
+        Ok(v) => assert!(
+            v.get("result").is_none(),
+            "a revoked guest was answered: {v}"
+        ),
     }
 }
 

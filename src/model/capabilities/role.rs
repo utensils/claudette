@@ -95,7 +95,12 @@ mod tests {
             "acct",
         );
         let seen = for_caller(&caller, CAPABILITIES, record());
-        let mut keys: Vec<&str> = seen.as_object().unwrap().keys().map(String::as_str).collect();
+        let mut keys: Vec<&str> = seen
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         keys.sort_unstable();
         assert_eq!(
             keys,
