@@ -10,6 +10,7 @@ mod commands;
 mod doc_protocol;
 mod document_events;
 mod ipc;
+mod ipc_documents;
 mod mdns;
 mod missing_cli;
 #[cfg(target_os = "macos")]
