@@ -15,7 +15,7 @@ use claudette::agent_mcp::documents::{DocumentChange, DocumentChangeKind};
 use claudette::db::Database;
 use claudette::documents::error::DocumentError;
 use claudette::documents::settings;
-use claudette::documents::store::{DocumentStore, document_url};
+use claudette::documents::store::DocumentStore;
 use claudette::model::{
     DocumentAuthor, DocumentSearch, DocumentWriteResult, NewDocument, SearchScope, WriteOrigin,
     WriteSource,
@@ -55,25 +55,37 @@ pub(crate) fn check_caller(caller: Caller, method: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Take `doc.*` out of a `capabilities` answer for a paired remote device,
+/// which cannot call them.
+pub(crate) fn hide_from_remote(capabilities: &mut Value) {
+    if let Some(methods) = capabilities
+        .get_mut("methods")
+        .and_then(Value::as_array_mut)
+    {
+        methods.retain(|m| !m.as_str().is_some_and(is_document_method));
+    }
+}
+
 /// Route a `doc.*` method. The caller was already checked.
-pub(crate) async fn handle(app: &AppHandle, method: &str, params: &Value) -> Result<Value, String> {
+pub(crate) async fn handle(app: &AppHandle, method: &str, params: Value) -> Result<Value, String> {
     let state = crate::ipc::app_state(app)?;
     let db_path = state.db_path.clone();
-    let params = params.clone();
     let method = method.to_string();
     let root = claudette::path::documents_dir();
-    let (value, change) = tokio::task::spawn_blocking(move || {
+    let (value, announce) = tokio::task::spawn_blocking(move || {
         let db = Database::open(&db_path).map_err(|e| e.to_string())?;
         match method.as_str() {
-            PUBLISH => publish(&db, root, &params).map(|(v, c)| (v, Some(c))),
-            SEARCH => search(&db, root, &params).map(|v| (v, None)),
+            PUBLISH => {
+                publish(&db, root, params).map(|p| (p.value, Some((p.change, p.workspace_id))))
+            }
+            SEARCH => search(&db, root, params).map(|v| (v, None)),
             other => Err(format!("Unknown method: {other}")),
         }
     })
     .await
     .map_err(|e| format!("The document call failed: {e}"))??;
-    if let Some(change) = change {
-        emit_document_changed(app, &DocumentChangedPayload::from_cli(change));
+    if let Some((change, workspace_id)) = announce {
+        emit_document_changed(app, &DocumentChangedPayload::from_cli(change, workspace_id));
     }
     Ok(value)
 }
@@ -115,14 +127,18 @@ fn bad_params(e: serde_json::Error) -> String {
     })
 }
 
+/// A successful publish: the result, the change to announce, and the
+/// workspace the CLI ran in (if any).
+pub(crate) struct Published {
+    pub value: Value,
+    pub change: DocumentChange,
+    pub workspace_id: Option<String>,
+}
+
 /// Create (no `id`) or replace (`id`, on `base_version` or on the current
 /// version). Returns the result and the change to announce.
-pub(crate) fn publish(
-    db: &Database,
-    root: PathBuf,
-    params: &Value,
-) -> Result<(Value, DocumentChange), String> {
-    let p: PublishParams = serde_json::from_value(params.clone()).map_err(bad_params)?;
+pub(crate) fn publish(db: &Database, root: PathBuf, params: Value) -> Result<Published, String> {
+    let p: PublishParams = serde_json::from_value(params).map_err(bad_params)?;
     let origin = cli_origin(db, p.cwd.as_deref());
     let store = DocumentStore::new(db, root);
     let (result, kind) = match (&p.id, p.base_version) {
@@ -165,7 +181,11 @@ pub(crate) fn publish(
         version: r.version.number,
         kind,
     };
-    Ok((write_json(&r), change))
+    Ok(Published {
+        value: write_json(&r),
+        change,
+        workspace_id: r.version.author.workspace_id.clone(),
+    })
 }
 
 /// The same keys the agent tools return for a write, minus their
@@ -183,11 +203,11 @@ fn write_json(r: &DocumentWriteResult) -> Value {
 
 /// Search every document. Works while publishing is switched off; refused
 /// only where documents cannot run at all (D18).
-pub(crate) fn search(db: &Database, root: PathBuf, params: &Value) -> Result<Value, String> {
+pub(crate) fn search(db: &Database, root: PathBuf, params: Value) -> Result<Value, String> {
     let p: SearchParams = if params.is_null() {
         SearchParams::default()
     } else {
-        serde_json::from_value(params.clone()).map_err(bad_params)?
+        serde_json::from_value(params).map_err(bad_params)?
     };
     if let Some(reason) = settings::unavailable_reason() {
         return Err(body(&DocumentError::Disabled {
@@ -202,23 +222,7 @@ pub(crate) fn search(db: &Database, root: PathBuf, params: &Value) -> Result<Val
             ..Default::default()
         })
         .map_err(|e| body(&e))?;
-    let results: Vec<Value> = hits
-        .into_iter()
-        .map(|h| {
-            let d = h.document;
-            json!({
-                "id": d.id,
-                "title": d.title,
-                "description": d.description,
-                "tags": d.tags,
-                "current_version": d.current_version,
-                "updated_at": d.updated_at,
-                "url": document_url(&d.id, d.current_version),
-                "snippet": h.snippet.map(|s| s.text),
-            })
-        })
-        .collect();
-    Ok(json!({ "count": results.len(), "results": results, "warnings": [] }))
+    Ok(claudette::documents::search::results_json(hits, "all"))
 }
 
 /// Source `cli`, harness `CLI`, and the workspace the CLI ran in, if any.

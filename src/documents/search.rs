@@ -219,6 +219,36 @@ impl DocumentStore<'_> {
     }
 }
 
+/// The `{count, scope, results, warnings}` object the agent tools and the
+/// CLI both return for a search. `scope` says where the search looked.
+pub fn results_json(
+    hits: Vec<DocumentSearchHit>,
+    scope: impl serde::Serialize,
+) -> serde_json::Value {
+    let results: Vec<serde_json::Value> = hits
+        .into_iter()
+        .map(|h| {
+            let d = h.document;
+            serde_json::json!({
+                "id": d.id,
+                "title": d.title,
+                "description": d.description,
+                "tags": d.tags,
+                "current_version": d.current_version,
+                "updated_at": d.updated_at,
+                "url": super::store::document_url(&d.id, d.current_version),
+                "snippet": h.snippet.map(|s| s.text),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "count": results.len(),
+        "scope": scope,
+        "results": results,
+        "warnings": [],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

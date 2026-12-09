@@ -70,11 +70,11 @@ impl Fixture {
     }
 
     fn publish(&self, params: Value) -> Result<(Value, DocumentChange), String> {
-        publish(&self.db(), self.root(), &params)
+        publish(&self.db(), self.root(), params).map(|p| (p.value, p.change))
     }
 
     fn search(&self, params: Value) -> Result<Value, String> {
-        search(&self.db(), self.root(), &params)
+        search(&self.db(), self.root(), params)
     }
 }
 
@@ -105,30 +105,40 @@ fn paired_remote_devices_are_refused_every_doc_method() {
     }
 }
 
-/// `dispatch_method` needs a live `AppHandle`, so the wiring is pinned in
-/// the source: the remote host passes `PairedRemote`, the local socket
-/// passes `LocalCli`, and the dispatcher checks before it routes.
+/// `capabilities` for a remote device does not advertise what it cannot call.
 #[test]
-fn the_dispatcher_checks_the_caller_before_routing() {
-    let remote = include_str!("../remote_host.rs");
-    assert!(
-        remote.contains("dispatch_method(\n") || remote.contains("dispatch_method("),
-        "remote_host no longer forwards to the dispatcher"
-    );
-    let calls = remote.matches("ipc::dispatch_method(").count();
-    assert_eq!(calls, 1);
-    assert!(remote.contains("crate::ipc_documents::Caller::PairedRemote"));
-    assert!(!remote.contains("Caller::LocalCli"));
+fn capabilities_for_a_remote_device_hide_doc_methods() {
+    let mut caps =
+        json!({ "methods": ["capabilities", "doc.publish", "doc.search", "routine.list"] });
+    hide_from_remote(&mut caps);
+    assert_eq!(caps["methods"], json!(["capabilities", "routine.list"]));
+}
 
-    let ipc = include_str!("../ipc.rs");
-    let body = ipc
-        .split("pub(crate) async fn dispatch_method(")
-        .nth(1)
+/// The remote host can only reach the dispatcher through `dispatch_remote`,
+/// which fixes the caller: `dispatch_method` is private to `ipc.rs`, so a
+/// remote path cannot name `LocalCli` (the compiler enforces that). This
+/// pins that the remote host really goes through it.
+#[test]
+fn the_remote_host_dispatches_only_through_dispatch_remote() {
+    let remote = include_str!("../remote_host.rs");
+    assert_eq!(remote.matches("ipc::dispatch_remote(").count(), 1);
+    assert!(!remote.contains("dispatch_method"));
+}
+
+#[test]
+fn warnings_come_through_the_handler_from_the_core() {
+    let f = Fixture::new();
+    let (value, _) = f
+        .publish(json!({
+            "html": "<script src=\"https://evil.example/x.js\"></script><p>hi</p>",
+            "title": "Warn",
+        }))
         .unwrap();
-    let check = body.find("check_caller(caller, method)?").unwrap();
-    let route = body.find("match method {").unwrap();
-    assert!(check < route, "the caller check must come before routing");
-    assert!(ipc.contains("dispatch_method(app, Caller::LocalCli,"));
+    let warnings = value["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0]["code"], "blocked_script_host");
+    assert_eq!(warnings[0]["host"], "evil.example");
+    assert!(!warnings[0]["message"].as_str().unwrap().is_empty());
 }
 
 #[test]
@@ -314,6 +324,7 @@ fn switched_off_blocks_publish_but_not_search() {
         .search(json!({ "query": "flaky", "tags": ["ci"] }))
         .unwrap();
     assert_eq!(found["count"], 1);
+    assert_eq!(found["scope"], "all");
     assert_eq!(found["results"][0]["id"], v1["id"]);
     assert_eq!(
         found["results"][0]["url"],
@@ -346,14 +357,18 @@ fn two_unbased_publishes_both_land_as_distinct_versions() {
                 publish(
                     &db,
                     root,
-                    &json!({ "html": format!("<p>{text}</p>"), "id": id }),
+                    json!({ "html": format!("<p>{text}</p>"), "id": id }),
                 )
             })
         })
         .collect();
     let mut versions: Vec<u64> = handles
         .into_iter()
-        .map(|h| h.join().unwrap().unwrap().0["version"].as_u64().unwrap())
+        .map(|h| {
+            h.join().unwrap().unwrap().value["version"]
+                .as_u64()
+                .unwrap()
+        })
         .collect();
     versions.sort();
     assert_eq!(versions, [2, 3]);
