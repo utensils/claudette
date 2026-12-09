@@ -72,10 +72,11 @@ The desktop fallback boots the same webview in a 390×844 window so you can iter
 | `build.rs` | `tauri-build` invocation. |
 | `src/lib.rs` | Tauri runtime entry. The `#[tauri::mobile_entry_point]` macro exposes a FFI symbol the Swift / JNI wrappers launch. |
 | `src/main.rs` | Desktop-fallback entry point — `cargo tauri dev --bin claudette-mobile`. |
-| `src/state.rs` | `ConnectionManager` holding active `Transport` instances per paired server. |
-| `src/storage.rs` | Persistence for paired-server records (`SavedConnection`) in the app data dir. |
+| `src/state.rs` | `ConnectionManager` holding active `Transport` instances per paired server, and the state of each supervised connection. |
+| `src/link.rs` | Reconnect supervisor for direct connections (#1181): capped exponential backoff with jitter, no retry after an authentication failure, an immediate check on foreground resume, and the `connection-state` / `connection-resumed` events. |
+| `src/storage.rs` | Paired-server records (`connections.json` in the app data dir). On iOS the session token and pinned fingerprint are in the Keychain (migrated from the file on first load); elsewhere they stay in the file. |
 | `src/relay.rs`, `src/relay_commands.rs` | Relay guest (#1122): enrolment, sign-in, the account's machines and relayed sessions, all through `claudette::relay`. Injects the iOS Keychain (Protected Data store) as the secret store; Android reports the relay as unavailable. Keeps pins and the relay address in `relay/relay.sqlite` in the app data dir; the `relay/` directory is excluded from backups. |
-| `src/commands.rs` | Tauri-invokable commands — `version`, `pair_with_connection_string`, `list_saved_connections`, `connect_saved`, `send_rpc`, `forget_connection`, plus the per-connection event forwarder. |
+| `src/commands.rs` | Tauri-invokable commands — `version`, `pair_with_connection_string`, `list_saved_connections`, `connect_saved`, `send_rpc`, `forget_connection`, `connection_states`, `resume_connections`, plus the per-connection event forwarder. |
 | `package.json` | Only a `tauri` script, so the iOS build phase can call the CLI as `bun tauri` (see "Build for the iOS simulator"). No dependencies. |
 | `tauri.conf.json` | Tauri config — bundle identifier `dev.claudette.mobile`, iOS minimum version 16.0. Frontend dist is `../src/ui-mobile/dist`, dev server on port 14254. |
 | `capabilities/default.json` | Core webview permission manifest — grants `core:default`. |

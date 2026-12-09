@@ -1,14 +1,22 @@
 //! Mobile-side connection registry. Holds the active `Transport` for each
 //! paired server so the webview can issue RPC calls without re-establishing
-//! the WSS connection on every invoke. Tiny by design — the heavy lifting
-//! lives in `claudette::transport::ws::WebSocketTransport`.
+//! the WSS connection on every invoke, and (#1181) the state of each
+//! supervised connection: the [`crate::link::Supervisor`] that reconnects
+//! it, its [`LinkState`] and when data last arrived. The heavy lifting
+//! lives in `claudette::transport::ws::WebSocketTransport` and
+//! [`crate::link`].
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use claudette::transport::Transport;
-use tokio::sync::RwLock;
+use tokio::sync::{Notify, RwLock, oneshot};
 use tokio::task::JoinHandle;
+
+use crate::link::{
+    ConnectError, ConnectionStatus, Connector, LinkEnv, LinkSpec, LinkState, Supervisor,
+};
 
 /// One live remote connection on the phone — either to a desktop GUI's
 /// embedded server or to a standalone `claudette-server`. The
@@ -62,13 +70,27 @@ impl Drop for Connection {
     }
 }
 
+/// A supervised connection's bookkeeping.
+struct Link {
+    /// Which supervisor owns the id now. A supervisor whose generation is no
+    /// longer current (replaced or removed) can change nothing.
+    generation: u64,
+    status: ConnectionStatus,
+    /// Wakes the supervisor: skip a backoff wait, or check a live link.
+    kick: Arc<Notify>,
+    task: Option<JoinHandle<()>>,
+}
+
 /// Registry of currently-open connections, keyed by an opaque connection
-/// id the mobile app generates on first pair. Wrapped in `RwLock` because
-/// the event-forwarding tasks added in Phase 7 will read this concurrently
-/// with the webview's `send_rpc` calls.
-#[derive(Default)]
+/// id the mobile app generates on first pair. Cheap to clone: clones share
+/// the same registry (supervisor tasks hold one).
+#[derive(Default, Clone)]
 pub struct ConnectionManager {
-    inner: RwLock<HashMap<String, Connection>>,
+    inner: Arc<RwLock<HashMap<String, Connection>>>,
+    /// Lock order: `inner` before `links`, and `links` is never held across
+    /// an await.
+    links: Arc<Mutex<HashMap<String, Link>>>,
+    next_generation: Arc<AtomicU64>,
 }
 
 impl ConnectionManager {
@@ -82,7 +104,10 @@ impl ConnectionManager {
         map.get(id).cloned()
     }
 
+    /// Remove a connection. A supervised one stops reconnecting first, so a
+    /// socket closing after a disconnect or forget never brings it back.
     pub async fn remove(&self, id: &str) -> Option<Connection> {
+        self.stop_link(id).await;
         let mut map = self.inner.write().await;
         map.remove(id)
     }
@@ -90,5 +115,176 @@ impl ConnectionManager {
     pub async fn list(&self) -> Vec<Connection> {
         let map = self.inner.read().await;
         map.values().cloned().collect()
+    }
+
+    fn links(&self) -> std::sync::MutexGuard<'_, HashMap<String, Link>> {
+        self.links.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Stop the supervisor of `id`, if any, and wait until it has stopped.
+    async fn stop_link(&self, id: &str) {
+        let task = self.links().remove(id).and_then(|l| l.task);
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+
+    /// Supervise connection `spec.id`: replace whatever ran under that id,
+    /// connect (or start from `initial`, an already-authenticated
+    /// transport), and keep it connected until [`Self::remove`]. Returns the
+    /// outcome of the first connect; if that fails nothing keeps retrying.
+    pub async fn supervise(
+        &self,
+        spec: LinkSpec,
+        connector: Arc<dyn Connector>,
+        env: LinkEnv,
+        initial: Option<Arc<dyn Transport>>,
+    ) -> Result<(), ConnectError> {
+        if let Some(old) = self.remove(&spec.id).await {
+            let _ = old.transport.close().await;
+        }
+        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
+        let kick = Arc::new(Notify::new());
+        let (tx, rx) = oneshot::channel();
+        let id = spec.id.clone();
+        let supervisor = Supervisor {
+            spec,
+            connector,
+            env,
+            manager: self.clone(),
+            generation,
+            kick: Arc::clone(&kick),
+            first: Some(tx),
+            initial,
+        };
+        let old = {
+            let mut links = self.links();
+            // Spawned under the lock, so a concurrent `supervise` of the same
+            // id either sees this link (and stops it) or is seen by it.
+            let task = tokio::spawn(supervisor.run());
+            links.insert(
+                id.clone(),
+                Link {
+                    generation,
+                    status: ConnectionStatus {
+                        connection_id: id,
+                        state: LinkState::Connecting,
+                        last_data_at: None,
+                    },
+                    kick,
+                    task: Some(task),
+                },
+            )
+        };
+        if let Some(task) = old.and_then(|l| l.task) {
+            task.abort();
+            let _ = task.await;
+        }
+        rx.await.unwrap_or(Err(ConnectError::Unreachable))
+    }
+
+    /// Connect `spec.id` unless a supervisor is already keeping it
+    /// connected: then a connected link is left alone and one between
+    /// retries retries now (its state events tell the UI how that goes). A
+    /// connection that failed authentication, or has no supervisor, is
+    /// supervised afresh. So tapping a server again never replaces a live
+    /// link, and never ends a reconnect loop with a one-shot first connect.
+    pub async fn ensure_supervised(
+        &self,
+        spec: LinkSpec,
+        connector: Arc<dyn Connector>,
+        env: LinkEnv,
+    ) -> Result<(), ConnectError> {
+        {
+            let links = self.links();
+            if let Some(link) = links.get(&spec.id)
+                && !matches!(
+                    link.status.state,
+                    LinkState::AuthFailed { .. } | LinkState::Connecting
+                )
+            {
+                link.kick.notify_one();
+                return Ok(());
+            }
+        }
+        self.supervise(spec, connector, env, None).await
+    }
+
+    /// Record `state` for the current supervisor of `id`; the status to
+    /// emit, or `None` if `generation` is stale.
+    pub(crate) fn set_link_state(
+        &self,
+        id: &str,
+        generation: u64,
+        state: LinkState,
+    ) -> Option<ConnectionStatus> {
+        let mut links = self.links();
+        let link = links.get_mut(id).filter(|l| l.generation == generation)?;
+        link.status.state = state;
+        Some(link.status.clone())
+    }
+
+    /// Install `conn` if `generation` still owns its id. Otherwise `conn` is
+    /// dropped, which aborts its forwarder.
+    pub(crate) async fn install(&self, generation: u64, conn: Connection) {
+        let mut map = self.inner.write().await;
+        let current = self
+            .links()
+            .get(&conn.id)
+            .is_some_and(|l| l.generation == generation);
+        if current {
+            map.insert(conn.id.clone(), conn);
+        }
+    }
+
+    /// Drop the registry entry of `id` (aborting its forwarder) without
+    /// stopping the supervisor, if `generation` still owns it.
+    pub(crate) async fn detach(&self, id: &str, generation: u64) {
+        let mut map = self.inner.write().await;
+        let current = self
+            .links()
+            .get(id)
+            .is_some_and(|l| l.generation == generation);
+        if current {
+            map.remove(id);
+        }
+    }
+
+    /// Forget the link of a supervisor that is ending on its own.
+    pub(crate) fn forget_link(&self, id: &str, generation: u64) {
+        let mut links = self.links();
+        if links.get(id).is_some_and(|l| l.generation == generation) {
+            links.remove(id);
+        }
+    }
+
+    /// Record that data arrived on `id` at `now_ms`. Not emitted by itself:
+    /// the next state event and [`Self::statuses`] carry it.
+    pub fn touch(&self, id: &str, now_ms: i64) {
+        if let Some(link) = self.links().get_mut(id) {
+            link.status.last_data_at = Some(now_ms);
+        }
+    }
+
+    /// The state of every supervised connection, for a cold UI start.
+    pub fn statuses(&self) -> Vec<ConnectionStatus> {
+        let mut all: Vec<_> = self.links().values().map(|l| l.status.clone()).collect();
+        all.sort_by(|a, b| a.connection_id.cmp(&b.connection_id));
+        all
+    }
+
+    /// The state of `id` if it is supervised.
+    pub fn link_state(&self, id: &str) -> Option<LinkState> {
+        self.links().get(id).map(|l| l.status.state.clone())
+    }
+
+    /// The app is back in the foreground: every supervisor checks its link
+    /// now, and one waiting out a backoff retries at once. Connections that
+    /// failed authentication have no supervisor and stay as they are.
+    pub fn resume_all(&self) {
+        for link in self.links().values() {
+            link.kick.notify_one();
+        }
     }
 }

@@ -1,0 +1,492 @@
+//! The life of one supervised connection (#1181): connect, notice a dropped
+//! socket, reconnect with capped exponential backoff and jitter, stop for
+//! good on an authentication failure, and check the link at once when the
+//! app comes back to the foreground.
+//!
+//! One [`Supervisor`] task per connection id is the only thing that ever
+//! connects it, so a resume, a timer and a second tap can never open two
+//! sockets or start two event forwarders. Everything with side effects is
+//! injected ([`Connector`], [`LinkSink`], [`Clock`], jitter) so the rules are
+//! tested with a fake transport and a paused clock.
+//!
+//! What the webview sees:
+//! - [`STATE_EVENT`] with a [`ConnectionStatus`] on every state change, and
+//!   [`crate::state::ConnectionManager::statuses`] for a cold UI start.
+//! - [`RESUMED_EVENT`] with `{ "connection_id" }` once after each successful
+//!   reconnect, so the UI refetches its snapshot.
+//!
+//! No token, fingerprint, host or connect error text is ever put into a
+//! state, an event or a log line here: failures are reported as
+//! [`AuthFailure`] codes and "unreachable".
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use claudette::transport::{ServerEvent, Transport};
+use serde::Serialize;
+use tokio::sync::{Notify, oneshot};
+use tokio::task::JoinHandle;
+
+use crate::state::{Connection, ConnectionManager, Route};
+
+/// Tauri event emitted on every state change of a supervised connection.
+pub const STATE_EVENT: &str = "connection-state";
+/// Tauri event emitted once per connection after each successful reconnect.
+pub const RESUMED_EVENT: &str = "connection-resumed";
+
+/// Where a supervised connection is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum LinkState {
+    /// First connect in progress.
+    Connecting,
+    Connected,
+    /// The link dropped; attempt `attempt` runs at `next_retry_at` (Unix
+    /// milliseconds) unless the app is foregrounded first.
+    Reconnecting {
+        attempt: u32,
+        next_retry_at: i64,
+    },
+    /// Still retrying, but the backoff has reached its cap: the link has been
+    /// down since `since` (Unix milliseconds).
+    Offline {
+        since: i64,
+        attempt: u32,
+        next_retry_at: i64,
+    },
+    /// The server refused this phone; nothing retries until it pairs again.
+    AuthFailed {
+        reason: AuthFailure,
+    },
+}
+
+/// Why a connection stopped for good. Codes only, never server text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthFailure {
+    /// The server rejected the session (revoked or unknown).
+    Rejected,
+    /// The server's certificate is not the one pinned at pairing.
+    CertificateChanged,
+    /// This phone no longer holds the session for this server (for example
+    /// after restoring a backup onto a new phone).
+    CredentialsMissing,
+}
+
+impl AuthFailure {
+    /// What the user is told. Fixed text: nothing secret can end up in it.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Rejected => {
+                "The server no longer accepts this phone's pairing. Pair with it again."
+            }
+            Self::CertificateChanged => {
+                "The server's certificate changed since this phone paired with it. If you \
+                 reinstalled the server, pair with it again."
+            }
+            Self::CredentialsMissing => {
+                "This phone no longer has the credentials for this server. Pair with it again."
+            }
+        }
+    }
+}
+
+/// What the UI is told about one connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectionStatus {
+    pub connection_id: String,
+    #[serde(flatten)]
+    pub state: LinkState,
+    /// When data (an event or an RPC reply) last arrived, Unix milliseconds.
+    pub last_data_at: Option<i64>,
+}
+
+/// Why a connect attempt failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectError {
+    /// Do not retry.
+    Auth(AuthFailure),
+    /// Network, timeout, server down: retry with backoff.
+    Unreachable,
+}
+
+impl ConnectError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Auth(f) => f.message(),
+            Self::Unreachable => {
+                "Could not reach the server. Check that it is running and reachable from this \
+                 phone, then try again."
+            }
+        }
+    }
+}
+
+/// Opens a fresh, authenticated transport for one connection.
+// async_trait's expansion marks the boxed future `#[must_use]`, which clippy
+// flags as `double_must_use` (as on `claudette::transport::Transport`).
+#[allow(clippy::double_must_use)]
+#[async_trait::async_trait]
+pub trait Connector: Send + Sync + 'static {
+    async fn connect(&self) -> Result<Arc<dyn Transport>, ConnectError>;
+}
+
+/// Where a supervisor reports to (the webview in the app, a recorder in
+/// tests).
+pub trait LinkSink: Send + Sync + 'static {
+    fn state(&self, status: &ConnectionStatus);
+    fn resumed(&self, connection_id: &str);
+    fn event(&self, connection_id: &str, event: ServerEvent);
+}
+
+/// Wall-clock milliseconds for the timestamps the UI shows. Waiting uses
+/// tokio's clock, so tests pause and advance time.
+pub trait Clock: Send + Sync + 'static {
+    fn now_ms(&self) -> i64;
+}
+
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now_ms(&self) -> i64 {
+        chrono::Utc::now().timestamp_millis()
+    }
+}
+
+/// A uniformly distributed value in `[0, 1)`.
+pub type Jitter = Arc<dyn Fn() -> f64 + Send + Sync>;
+
+/// Jitter from the OS random source (through `uuid`, already a dependency).
+pub fn random_jitter() -> Jitter {
+    Arc::new(|| {
+        let bits = (uuid::Uuid::new_v4().as_u128() >> 75) as u64; // 53 random bits
+        bits as f64 / (1u64 << 53) as f64
+    })
+}
+
+/// Reconnect timing.
+#[derive(Debug, Clone, Copy)]
+pub struct Backoff {
+    /// Delay before the second reconnect attempt (the first runs at once).
+    pub base: Duration,
+    /// No delay is longer than this.
+    pub cap: Duration,
+}
+
+impl Default for Backoff {
+    fn default() -> Self {
+        Self {
+            base: Duration::from_secs(1),
+            cap: Duration::from_secs(30),
+        }
+    }
+}
+
+impl Backoff {
+    /// The delay before reconnect attempt `attempt` (1-based): none for the
+    /// first, then `base * 2^(attempt - 2)` capped at `cap`, of which a
+    /// random upper half is kept ("equal jitter": never under half, so
+    /// phones that lost the same server spread out without hammering it).
+    pub fn delay(&self, attempt: u32, jitter: f64) -> Duration {
+        if attempt <= 1 {
+            return Duration::ZERO;
+        }
+        let full = self.full_delay(attempt);
+        full / 2 + full.mul_f64(jitter.clamp(0.0, 1.0) / 2.0)
+    }
+
+    /// Whether the un-jittered delay for `attempt` has reached the cap, which
+    /// is when the state reads offline instead of reconnecting.
+    pub fn at_cap(&self, attempt: u32) -> bool {
+        attempt > 1 && self.full_delay(attempt) >= self.cap
+    }
+
+    fn full_delay(&self, attempt: u32) -> Duration {
+        let exp = attempt.saturating_sub(2).min(30);
+        self.base.saturating_mul(1u32 << exp).min(self.cap)
+    }
+}
+
+/// How long a resume check waits for any reply before calling the link
+/// dead. Short: after iOS suspends the app a socket can look open while
+/// nothing answers, and the regular request timeout is ten minutes.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Everything a supervisor needs besides the connection itself.
+#[derive(Clone)]
+pub struct LinkEnv {
+    pub sink: Arc<dyn LinkSink>,
+    pub clock: Arc<dyn Clock>,
+    pub jitter: Jitter,
+    pub backoff: Backoff,
+    pub probe_timeout: Duration,
+}
+
+impl LinkEnv {
+    pub fn new(sink: Arc<dyn LinkSink>) -> Self {
+        Self {
+            sink,
+            clock: Arc::new(SystemClock),
+            jitter: random_jitter(),
+            backoff: Backoff::default(),
+            probe_timeout: PROBE_TIMEOUT,
+        }
+    }
+}
+
+/// What a supervised connection is: its id and how the UI names it.
+#[derive(Clone)]
+pub struct LinkSpec {
+    pub id: String,
+    pub route: Route,
+    pub server_name: String,
+}
+
+/// The connect loop of one connection. Started by
+/// [`ConnectionManager::supervise`]; stopped (aborted, then awaited) by
+/// [`ConnectionManager::remove`] or by supervising the same id again.
+pub(crate) struct Supervisor {
+    pub spec: LinkSpec,
+    pub connector: Arc<dyn Connector>,
+    pub env: LinkEnv,
+    pub manager: ConnectionManager,
+    /// This supervisor's claim on the id (see `ConnectionManager`).
+    pub generation: u64,
+    pub kick: Arc<Notify>,
+    /// Told the outcome of the first connect. A first connect that fails
+    /// ends the supervisor (the caller reports the error, as before #1181).
+    pub first: Option<oneshot::Sender<Result<(), ConnectError>>>,
+    /// An already-authenticated transport to start from (a fresh pairing).
+    pub initial: Option<Arc<dyn Transport>>,
+}
+
+impl Supervisor {
+    fn set(&self, state: LinkState) {
+        if let Some(status) = self
+            .manager
+            .set_link_state(&self.spec.id, self.generation, state)
+        {
+            self.env.sink.state(&status);
+        }
+    }
+
+    pub(crate) async fn run(mut self) {
+        let mut failures: u32 = 0;
+        let mut down_since: Option<i64> = None;
+        let mut has_connected = false;
+        let mut next = self.initial.take();
+        if next.is_none() {
+            self.set(LinkState::Connecting);
+        }
+        loop {
+            let result = match next.take() {
+                Some(t) => Ok(t),
+                None => self.connector.connect().await,
+            };
+            match result {
+                Ok(transport) => {
+                    failures = 0;
+                    self.install(Arc::clone(&transport)).await;
+                    self.set(LinkState::Connected);
+                    if has_connected {
+                        self.env.sink.resumed(&self.spec.id);
+                    }
+                    has_connected = true;
+                    if let Some(tx) = self.first.take() {
+                        let _ = tx.send(Ok(()));
+                    }
+                    self.wait_until_lost(&transport).await;
+                    // Stop forwarding before anything else, so the dead
+                    // transport can never deliver an event after the next
+                    // one is installed.
+                    self.manager.detach(&self.spec.id, self.generation).await;
+                    close_within(transport.as_ref()).await;
+                    down_since = Some(self.env.clock.now_ms());
+                    tracing::info!(target: "claudette::mobile", connection_id = %self.spec.id, "connection lost; reconnecting");
+                    self.set(LinkState::Reconnecting {
+                        attempt: 1,
+                        next_retry_at: self.env.clock.now_ms(),
+                    });
+                }
+                Err(e) => {
+                    if let Some(tx) = self.first.take() {
+                        // Never connected: the caller reports it and nothing
+                        // retries in the background.
+                        let _ = tx.send(Err(e));
+                        self.manager.forget_link(&self.spec.id, self.generation);
+                        return;
+                    }
+                    if let ConnectError::Auth(reason) = e {
+                        tracing::warn!(target: "claudette::mobile", connection_id = %self.spec.id, ?reason, "reconnect refused; not retrying");
+                        self.set(LinkState::AuthFailed { reason });
+                        return;
+                    }
+                    failures += 1;
+                    let attempt = failures + 1;
+                    let delay = self.env.backoff.delay(attempt, (self.env.jitter)());
+                    let now = self.env.clock.now_ms();
+                    let next_retry_at = now + delay.as_millis() as i64;
+                    let since = *down_since.get_or_insert(now);
+                    self.set(if self.env.backoff.at_cap(attempt) {
+                        LinkState::Offline {
+                            since,
+                            attempt,
+                            next_retry_at,
+                        }
+                    } else {
+                        LinkState::Reconnecting {
+                            attempt,
+                            next_retry_at,
+                        }
+                    });
+                    // A foreground resume skips the rest of the wait.
+                    tokio::select! {
+                        _ = tokio::time::sleep(delay) => {}
+                        _ = self.kick.notified() => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// Register `transport` with one new event forwarder. The previous entry
+    /// (and its forwarder) was already detached when the link dropped.
+    async fn install(&self, transport: Arc<dyn Transport>) {
+        let forwarder = spawn_forwarder(
+            self.spec.id.clone(),
+            Arc::clone(&transport),
+            Arc::clone(&self.env.sink),
+            Arc::clone(&self.env.clock),
+            self.manager.clone(),
+        );
+        // Built before the lock is awaited: if this task is aborted while
+        // waiting, dropping `conn` aborts the forwarder instead of leaking it.
+        let conn = Connection {
+            id: self.spec.id.clone(),
+            route: self.spec.route.clone(),
+            server_name: self.spec.server_name.clone(),
+            transport,
+            event_forwarder: Some(forwarder),
+        };
+        self.manager.install(self.generation, conn).await;
+    }
+
+    /// Returns when the link is gone: the socket closed, or a foreground
+    /// resume found it unresponsive.
+    async fn wait_until_lost(&self, transport: &Arc<dyn Transport>) {
+        let mut closed = transport.closed();
+        loop {
+            if *closed.borrow() {
+                return;
+            }
+            tokio::select! {
+                changed = closed.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+                _ = self.kick.notified() => {
+                    if !probe(transport.as_ref(), self.env.probe_timeout).await {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Close `transport`, giving up after [`CLOSE_TIMEOUT`]: a dead socket can
+/// block the close frame, and the caller is the only task that reconnects.
+pub async fn close_within(transport: &dyn Transport) {
+    let _ = tokio::time::timeout(CLOSE_TIMEOUT, transport.close()).await;
+}
+
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The server's code for a refused `authenticate` (`src-server/src/ws.rs`).
+const AUTH_FAILED_CODE: i64 = -2;
+
+/// Authenticate a fresh transport with a saved session token. A refusal
+/// (`code: -2`) is [`AuthFailure::Rejected`]; anything else that is not a
+/// result (a dropped socket, the transport's own `-3`) is worth a retry.
+/// Closes the transport on failure.
+pub async fn authenticate_session(
+    transport: &dyn Transport,
+    session_token: &str,
+) -> Result<(), ConnectError> {
+    let request = serde_json::json!({
+        "method": "authenticate",
+        "params": { "session_token": session_token },
+    });
+    let outcome = match transport.send(request).await {
+        Ok(reply) => match reply.get("error") {
+            None if reply.get("result").is_some() => Ok(()),
+            Some(e) if e.get("code").and_then(|c| c.as_i64()) == Some(AUTH_FAILED_CODE) => {
+                Err(ConnectError::Auth(AuthFailure::Rejected))
+            }
+            _ => Err(ConnectError::Unreachable),
+        },
+        Err(_) => Err(ConnectError::Unreachable),
+    };
+    if outcome.is_err() {
+        close_within(transport).await;
+    }
+    outcome
+}
+
+/// Whether the server answers at all within `timeout`. Any reply counts,
+/// an error envelope included (an unknown method still proves the link is
+/// up), except the transport's own "closed before the server responded".
+pub async fn probe(transport: &dyn Transport, timeout: Duration) -> bool {
+    if !transport.is_connected() {
+        return false;
+    }
+    let request = serde_json::json!({ "method": "version", "params": {} });
+    match tokio::time::timeout(timeout, transport.send(request)).await {
+        Ok(Ok(reply)) => !is_connection_closed_reply(&reply),
+        _ => false,
+    }
+}
+
+/// The envelope `WebSocketTransport` hands pending requests when the socket
+/// closes under them (`code: -3`).
+pub fn is_connection_closed_reply(reply: &serde_json::Value) -> bool {
+    reply
+        .get("error")
+        .and_then(|e| e.get("code"))
+        .and_then(|c| c.as_i64())
+        == Some(-3)
+}
+
+/// The supervised forwarder: re-emits each server event and records when
+/// data last arrived.
+fn spawn_forwarder(
+    id: String,
+    transport: Arc<dyn Transport>,
+    sink: Arc<dyn LinkSink>,
+    clock: Arc<dyn Clock>,
+    manager: ConnectionManager,
+) -> JoinHandle<()> {
+    // Subscribe before spawning, so no event between install and the task's
+    // first poll is missed.
+    let mut rx = transport.event_stream();
+    drop(transport);
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(event) => {
+                    manager.touch(&id, clock.now_ms());
+                    sink.event(&id, event);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                    tracing::warn!(target: "claudette::mobile", dropped = n, "event stream lag; receiver dropped events");
+                }
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "link/tests.rs"]
+mod tests;
