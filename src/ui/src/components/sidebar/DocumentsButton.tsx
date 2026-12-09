@@ -15,7 +15,7 @@ export function DocumentsButton() {
   const total = useAppStore((s) => s.documentsTotalCount);
   if (!available) return null;
 
-  const label = total > 0 ? `${t("sidebar_entry")} — ${t("count", { count: total })}` : t("sidebar_entry");
+  const label = total > 0 ? t("sidebar_entry_with_count", { count: total }) : t("sidebar_entry");
   return (
     <button
       className={`${documentsOpen ? sidebarStyles.dashboardBtnActive : sidebarStyles.dashboardBtn} ${styles.button}`}

@@ -9,5 +9,7 @@
   "pane_placeholder": "The document pane is coming soon.",
   "open_link_title": "Open this link?",
   "open_link_body": "A document asked to open this address in your browser. Check where it goes before opening it.",
-  "open_link_confirm": "Open in browser"
+  "open_link_confirm": "Open in browser",
+  "sidebar_entry_with_count_one": "Documents: {{count}} document",
+  "sidebar_entry_with_count_other": "Documents: {{count}} documents"
 }

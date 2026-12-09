@@ -11,7 +11,7 @@ use tauri::{AppHandle, State};
 use claudette::agent_mcp::documents::{DocumentChange, DocumentChangeKind};
 use claudette::db::Database;
 use claudette::documents::error::DocumentError;
-use claudette::documents::export::{ExportedDocument, clear_temp_dir};
+use claudette::documents::export::{ExportedDocument, clear_temp_dir, export_dir};
 use claudette::documents::store::DocumentStore;
 use claudette::model::{
     DiffKind, Document, DocumentDiff, DocumentMetaResult, DocumentMetaUpdate, DocumentSearch,
@@ -100,21 +100,22 @@ pub async fn documents_diff(
     with_store(&state, move |s| s.diff(&id, from, to, kind)).await
 }
 
-/// What a restore wrote, and the event it owes: one `restored` change at the
-/// new version.
-fn restore_outcome(
+/// Restore, then announce it once through `emit` (and not at all when the
+/// restore fails). The command passes the real emitter; tests count calls.
+fn restore_and_notify(
     store: &DocumentStore<'_>,
     id: &str,
     number: u32,
     base_version: u32,
-) -> Result<(DocumentWriteResult, DocumentChange), DocumentError> {
+    emit: impl FnOnce(DocumentChangedPayload),
+) -> Result<DocumentWriteResult, DocumentError> {
     let r = store.restore(id, number, base_version)?;
-    let change = DocumentChange {
+    emit(DocumentChangedPayload::from_user(DocumentChange {
         document_id: r.document.id.clone(),
         version: r.version.number,
         kind: DocumentChangeKind::Restored,
-    };
-    Ok((r, change))
+    }));
+    Ok(r)
 }
 
 /// Copy version `number` into a new current version (source `restore`,
@@ -128,12 +129,12 @@ pub async fn documents_restore(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<DocumentWriteResult, String> {
-    let (r, change) = with_store(&state, move |s| {
-        restore_outcome(s, &id, number, base_version)
+    with_store(&state, move |s| {
+        restore_and_notify(s, &id, number, base_version, |p| {
+            emit_document_changed(&app, &p)
+        })
     })
-    .await?;
-    emit_document_changed(&app, &DocumentChangedPayload::from_user(change));
-    Ok(r)
+    .await
 }
 
 #[tauri::command]
@@ -225,39 +226,40 @@ pub async fn documents_open_in_browser(
     number: Option<u32>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let dir = temp_dir();
-    let path = with_store(&state, move |s| s.write_temp_export(&id, number, &dir)).await?;
+    let path = with_store(&state, move |s| {
+        s.write_temp_export(&id, number, &export_dir())
+    })
+    .await?;
     super::shell::opener::open(&path.to_string_lossy())
         .map_err(|e| format!("Could not open {}: {e}", path.display()))
 }
 
-fn temp_dir() -> PathBuf {
-    std::env::temp_dir().join("claudette-documents")
-}
-
-/// At app start, off the main thread: remove files no committed row points
-/// at (D21) and the temp files "Open in browser" left behind. Failures are
-/// logged and never fatal. Touches only the documents folder and the temp
-/// folder, so it cannot trigger a macOS permission prompt.
-pub fn spawn_startup_sweep(db_path: PathBuf) {
-    std::thread::spawn(move || {
-        match Database::open(&db_path) {
-            Ok(db) => match DocumentStore::open_default(&db).sweep_orphans() {
-                Ok(0) => {}
-                Ok(n) => {
-                    tracing::info!(target: "claudette::documents", removed = n, "swept orphaned document files")
-                }
-                Err(e) => {
-                    tracing::warn!(target: "claudette::documents", error = %e, "orphaned document sweep failed")
-                }
-            },
-            Err(e) => {
-                tracing::warn!(target: "claudette::documents", error = %e, "orphaned document sweep could not open the database")
+/// Once boot is confirmed (like the checkpoint maintenance, so a slow disk
+/// never delays the rollback window), on a blocking thread: remove files no
+/// committed row points at (D21) and the files "Open in browser" left in the
+/// export folder. The orphan walk keeps the store's write lock, which the
+/// blob rules rely on. Failures are logged and never fatal. Touches only the
+/// app's own data folder, so it cannot trigger a macOS permission prompt.
+pub fn spawn_startup_sweep(
+    db_path: PathBuf,
+    boot: std::sync::Arc<crate::boot_probation::BootProbation>,
+) {
+    tauri::async_runtime::spawn(async move {
+        boot.wait_until_acknowledged().await;
+        let _ = tokio::task::spawn_blocking(move || {
+            match Database::open(&db_path) {
+                Ok(db) => match DocumentStore::open_default(&db).sweep_orphans() {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(target: "claudette::documents", removed = n, "swept orphaned document files"),
+                    Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "orphaned document sweep failed"),
+                },
+                Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "orphaned document sweep could not open the database"),
             }
-        }
-        if let Err(e) = clear_temp_dir(&temp_dir()) {
-            tracing::warn!(target: "claudette::documents", error = %e, "could not clear exported temp files");
-        }
+            if let Err(e) = clear_temp_dir(&export_dir()) {
+                tracing::warn!(target: "claudette::documents", error = %e, "could not clear exported files");
+            }
+        })
+        .await;
     });
 }
 
@@ -308,7 +310,8 @@ mod tests {
             )
             .unwrap();
 
-        let (r, change) = restore_outcome(&store, &id, 1, 2).unwrap();
+        let mut emitted = Vec::new();
+        let r = restore_and_notify(&store, &id, 1, 2, |p| emitted.push(p)).unwrap();
 
         assert_eq!(r.version.number, 3);
         assert_eq!(r.version.source, DocumentSource::Restore);
@@ -317,15 +320,18 @@ mod tests {
         assert_eq!(r.version.author.harness, None);
         assert_eq!(r.version.author.chat_session_id, None);
         assert_eq!(store.get_version(&id, None).unwrap().html, "<p>one</p>");
+        // Exactly one event, for the new version.
         assert_eq!(
-            change,
-            DocumentChange {
+            emitted,
+            vec![DocumentChangedPayload::from_user(DocumentChange {
                 document_id: id.clone(),
                 version: 3,
                 kind: DocumentChangeKind::Restored,
-            }
+            })]
         );
-        // A stale base is refused and owes no event.
-        assert!(restore_outcome(&store, &id, 1, 2).is_err());
+        // A stale base is refused and emits nothing.
+        let mut refused = Vec::new();
+        assert!(restore_and_notify(&store, &id, 1, 2, |p| refused.push(p)).is_err());
+        assert!(refused.is_empty());
     }
 }

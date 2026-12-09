@@ -21,15 +21,21 @@ pub struct ExportedDocument {
     pub html: String,
 }
 
+const BOM: char = '\u{feff}';
+
 /// `html` with the meta policy for `cdn_hosts` inserted at the start of its
-/// head.
+/// head, behind exactly one UTF-8 byte order mark. The mark makes the
+/// browser read the file as UTF-8 whatever the document declares, so the
+/// policy is always parsed as written.
 pub fn with_meta_csp<S: AsRef<str>>(html: &str, cdn_hosts: &[S]) -> String {
+    let html = html.strip_prefix(BOM).unwrap_or(html);
     let tag = format!(
         "<meta http-equiv=\"Content-Security-Policy\" content=\"{}\">",
         csp::meta_policy(cdn_hosts)
     );
     let at = head_insert_offset(html);
-    let mut out = String::with_capacity(html.len() + tag.len());
+    let mut out = String::with_capacity(html.len() + tag.len() + 3);
+    out.push(BOM);
     out.push_str(&html[..at]);
     out.push_str(&tag);
     out.push_str(&html[at..]);
@@ -85,7 +91,7 @@ impl DocumentStore<'_> {
         dir: &Path,
     ) -> Result<PathBuf, DocumentError> {
         let exported = self.export_html(id, number)?;
-        create_private_dir(dir)?;
+        prepare_dir(dir)?;
         let mut file = tempfile::Builder::new()
             .prefix("document-")
             .suffix(".html")
@@ -96,36 +102,84 @@ impl DocumentStore<'_> {
     }
 }
 
-/// Remove the files [`DocumentStore::write_temp_export`] left in `dir`.
-/// Returns how many it removed; a missing `dir` is zero.
-pub fn clear_temp_dir(dir: &Path) -> std::io::Result<usize> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Ok(0);
-    };
-    let mut removed = 0;
-    for entry in entries {
-        let entry = entry?;
-        if entry.file_type()?.is_file() {
-            std::fs::remove_file(entry.path())?;
-            removed += 1;
-        }
-    }
-    Ok(removed)
+/// The export folder: `<data_dir>/documents-export-tmp`, beside (not inside)
+/// the documents folder, so it is per user and per data dir and the orphan
+/// sweep never looks at it.
+pub fn export_dir() -> PathBuf {
+    crate::path::data_dir().join("documents-export-tmp")
 }
 
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+/// Check `dir` is a real directory we own and make it private. Returns
+/// `Ok(false)` when it does not exist. A symlink, a non-directory or a
+/// folder owned by someone else is refused.
+fn verify_dir(dir: &Path) -> std::io::Result<bool> {
+    let meta = match std::fs::symlink_metadata(dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let refuse = |why: &str| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("{}: {why}", dir.display()),
+        ))
+    };
+    if !meta.file_type().is_dir() {
+        return refuse("not a plain folder");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        if meta.uid() != unsafe { libc::geteuid() } {
+            return refuse("owned by another user");
+        }
+        if meta.mode() & 0o777 != 0o700 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(true)
+}
+
+/// Make `dir` ready: create it (owner-only on Unix) or verify it as above.
+fn prepare_dir(dir: &Path) -> std::io::Result<()> {
+    if verify_dir(dir)? {
+        return Ok(());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(dir)
+            .create(dir)?;
     }
     #[cfg(not(unix))]
-    {
-        std::fs::create_dir_all(dir)
+    std::fs::create_dir_all(dir)?;
+    // Re-check what is there now, in case something raced the creation.
+    verify_dir(dir).map(|_| ())
+}
+
+/// Remove the regular files [`DocumentStore::write_temp_export`] left in
+/// `dir`. Refuses a folder that is not a verified real directory, and never
+/// follows a link: only regular files directly inside are removed. Returns
+/// how many; a missing `dir` is zero.
+pub fn clear_temp_dir(dir: &Path) -> std::io::Result<usize> {
+    if !verify_dir(dir)? {
+        return Ok(0);
     }
+    let mut removed = 0;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if std::fs::symlink_metadata(entry.path())?
+            .file_type()
+            .is_file()
+        {
+            std::fs::remove_file(entry.path())?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -134,6 +188,14 @@ mod tests {
     use crate::db::Database;
     use crate::documents::settings::DEFAULT_CDN_ALLOWLIST;
     use crate::model::{DocumentAuthor, NewDocument, WriteOrigin, WriteSource};
+
+    /// [`with_meta_csp`] without its leading byte order mark.
+    fn unbom<S: AsRef<str>>(html: &str, hosts: &[S]) -> String {
+        with_meta_csp(html, hosts)
+            .strip_prefix(BOM)
+            .unwrap()
+            .to_string()
+    }
 
     fn meta() -> String {
         format!(
@@ -156,7 +218,7 @@ mod tests {
 
     #[test]
     fn inserts_into_head_after_doctype() {
-        let out = with_meta_csp(
+        let out = unbom(
             "<!DOCTYPE html><html lang=en><head><title>x</title></head><body></body></html>",
             DEFAULT_CDN_ALLOWLIST,
         );
@@ -171,15 +233,15 @@ mod tests {
 
     #[test]
     fn inserts_without_head_or_html() {
-        let out = with_meta_csp(
+        let out = unbom(
             "<!doctype html><html><body>hi</body></html>",
             &["unpkg.com"],
         );
         assert!(out.starts_with("<!doctype html><html><meta http-equiv="));
-        let out = with_meta_csp("<p>hi</p>", &["unpkg.com"]);
+        let out = unbom("<p>hi</p>", &["unpkg.com"]);
         assert!(out.starts_with("<meta http-equiv="));
         assert!(out.ends_with("<p>hi</p>"));
-        let out = with_meta_csp("", &["unpkg.com"]);
+        let out = unbom("", &["unpkg.com"]);
         assert!(out.starts_with("<meta http-equiv="));
     }
 
@@ -195,28 +257,28 @@ mod tests {
             "<!-- <head> --><head></head>",
             "<!-- unterminated <head>",
         ] {
-            let out = with_meta_csp(html, DEFAULT_CDN_ALLOWLIST);
+            let out = unbom(html, DEFAULT_CDN_ALLOWLIST);
             let at = out.find("<meta http-equiv").unwrap();
             let script = out.find("<script").unwrap_or(usize::MAX);
             assert!(at <= script, "meta after script in {out}");
             assert!(out.starts_with("<meta http-equiv="), "{out}");
         }
         // A `>` inside a quoted attribute does not end the tag early.
-        let out = with_meta_csp(
+        let out = unbom(
             r#"<html data-x="a>b"><head data-y=">"><title>t</title>"#,
             DEFAULT_CDN_ALLOWLIST,
         );
         assert!(out.starts_with(r#"<html data-x="a>b"><head data-y=">"><meta http-equiv="#));
         // A comment after `<html>` stops the walk there; the meta still
         // precedes everything the parser would treat as content.
-        let out = with_meta_csp(
+        let out = unbom(
             "<!doctype html><html><!-- <head> --><head></head>",
             DEFAULT_CDN_ALLOWLIST,
         );
         assert!(out.starts_with("<!doctype html><html><meta http-equiv="));
-        // Uppercase tags and a byte order mark.
-        let out = with_meta_csp("\u{feff}<HTML><HEAD></HEAD>", DEFAULT_CDN_ALLOWLIST);
-        assert!(out.starts_with("\u{feff}<HTML><HEAD><meta http-equiv="));
+        // Uppercase tags, and an existing byte order mark is not doubled.
+        let out = unbom("\u{feff}<HTML><HEAD></HEAD>", DEFAULT_CDN_ALLOWLIST);
+        assert!(out.starts_with("<HTML><HEAD><meta http-equiv="));
     }
 
     fn store_with_doc(dir: &tempfile::TempDir) -> (Database, String) {
@@ -296,6 +358,101 @@ mod tests {
         let store = DocumentStore::new(&db, dir.path().join("docs"));
         assert!(store.export_html(&id, Some(9)).is_err());
         assert!(store.export_html("nope", None).is_err());
+    }
+
+    #[test]
+    fn output_starts_with_exactly_one_bom_and_the_policy_precedes_the_content() {
+        for html in [
+            "<!doctype html><html><head></head><body>x</body></html>",
+            "\u{feff}<!doctype html><html><head></head><body>x</body></html>",
+            "<!doctype html><meta charset=\"iso-2022-jp\"><html><head></head></html>",
+            "<p>x</p>",
+        ] {
+            let out = with_meta_csp(html, DEFAULT_CDN_ALLOWLIST);
+            assert!(out.starts_with(BOM), "{out}");
+            assert!(!out[BOM.len_utf8()..].starts_with(BOM), "{out}");
+            assert_eq!(out.matches(BOM).count(), 1, "{out}");
+            let policy = out.find("Content-Security-Policy").unwrap();
+            for later in ["<meta charset", "<p>", "<body", "<head"] {
+                if let Some(at) = out.find(later) {
+                    assert!(
+                        policy < at || later == "<head",
+                        "{later} before policy in {out}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_files_start_with_a_bom() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, id) = store_with_doc(&dir);
+        let store = DocumentStore::new(&db, dir.path().join("docs"));
+        assert!(store.export_html(&id, None).unwrap().html.starts_with(BOM));
+        let path = store
+            .write_temp_export(&id, None, &dir.path().join("out"))
+            .unwrap();
+        assert!(
+            std::fs::read(path)
+                .unwrap()
+                .starts_with("\u{feff}".as_bytes())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_export_folder_is_refused_and_its_target_is_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("keep.txt"), "x").unwrap();
+        let link = dir.path().join("export");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        assert!(clear_temp_dir(&link).is_err());
+        assert!(prepare_dir(&link).is_err());
+        assert!(target.join("keep.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clearing_never_follows_a_link_inside_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("keep.txt"), "x").unwrap();
+        let out = dir.path().join("export");
+        prepare_dir(&out).unwrap();
+        std::fs::write(out.join("a.html"), "x").unwrap();
+        std::os::unix::fs::symlink(&target, out.join("dirlink")).unwrap();
+        std::os::unix::fs::symlink(target.join("keep.txt"), out.join("filelink")).unwrap();
+
+        assert_eq!(clear_temp_dir(&out).unwrap(), 1);
+        assert!(target.join("keep.txt").exists());
+        assert!(std::fs::symlink_metadata(out.join("dirlink")).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_loose_export_folder_mode_is_corrected() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("export");
+        std::fs::create_dir(&out).unwrap();
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o777)).unwrap();
+        prepare_dir(&out).unwrap();
+        let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+
+    #[test]
+    fn export_folder_is_beside_the_documents_folder_not_inside_it() {
+        let docs = crate::path::documents_dir();
+        let out = export_dir();
+        assert_eq!(out.parent(), docs.parent());
+        assert!(!out.starts_with(&docs));
     }
 
     #[test]

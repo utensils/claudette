@@ -1059,6 +1059,7 @@ fn main() {
 
             commands::documents::spawn_startup_sweep(
                 app.state::<state::AppState>().db_path.clone(),
+                std::sync::Arc::clone(&app.state::<state::AppState>().boot_probation),
             );
 
             // Start the local IPC server the `claudette` CLI talks to.

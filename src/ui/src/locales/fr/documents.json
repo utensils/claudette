@@ -10,5 +10,8 @@
   "pane_placeholder": "Le volet de document arrive bientôt.",
   "open_link_title": "Ouvrir ce lien ?",
   "open_link_body": "Un document demande à ouvrir cette adresse dans votre navigateur. Vérifiez sa destination avant de l'ouvrir.",
-  "open_link_confirm": "Ouvrir dans le navigateur"
+  "open_link_confirm": "Ouvrir dans le navigateur",
+  "sidebar_entry_with_count_one": "Documents : {{count}} document",
+  "sidebar_entry_with_count_many": "Documents : {{count}} de documents",
+  "sidebar_entry_with_count_other": "Documents : {{count}} documents"
 }
