@@ -52,8 +52,15 @@ function doc(id: string, patch: Partial<DocumentRecord> = {}): DocumentRecord {
   };
 }
 
-function hit(id: string, patch: Partial<DocumentRecord> = {}, snippet: DocumentSearchHit["snippet"] = null) {
-  return { document: doc(id, patch), snippet };
+function hit(
+  id: string,
+  patch: Partial<DocumentRecord> = {},
+  snippet: DocumentSearchHit["snippet"] = null,
+  current?: Partial<DocumentSearchHit["current"]>,
+): DocumentSearchHit {
+  const document = doc(id, patch);
+  // Unless a test says otherwise the newest version was written where version 1 was.
+  return { document, snippet, current: { ...document.provenance, ...current } };
 }
 
 const FACETS: DocumentFacets = {
@@ -233,6 +240,15 @@ describe("DocumentsLibrary", () => {
     expect(item.textContent).toContain("<u>repo</u> / <s>ws</s>");
   });
 
+  it("shows the newest version's names, which are the ones the filters offer", async () => {
+    setStore([hit("a", {}, null, { workspace_name: "renamed", harness: "claude_code" })]);
+    const { container } = await renderUi(<DocumentsLibrary />);
+    const text = container.querySelector('[data-testid="document-item"]')!.textContent;
+    expect(text).toContain("seed-shop / renamed");
+    expect(text).toContain("Claude Code");
+    expect(text).not.toContain("checkout");
+  });
+
   it("shows provenance names for a document whose workspace is gone", async () => {
     // The ids no longer match any workspace; the stored names are all there is.
     setStore([
@@ -292,13 +308,41 @@ describe("DocumentsLibrary", () => {
     expect(mocks.setDocumentPinned).toHaveBeenCalledWith("a", true);
   });
 
-  it("opens a card in the document pane and leaves the library", async () => {
-    setStore([hit("a", { current_version: 3 }), hit("b")]);
+  it("opens a card in the document pane and leaves the library when a workspace is selected", async () => {
+    setStore([hit("a", { current_version: 3 }), hit("b")], { selectedWorkspaceId: "ws-1" });
     await renderUi(<DocumentsLibrary />);
     await actUi(() => openButtons()[1].click());
     const s = useAppStore.getState();
     expect(s.documentPane).toEqual({ documentId: "b", version: null, compareTo: null });
     expect(s.documentsOpen).toBe(false);
+    expect(mocks.openDocumentInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("with no workspace selected, keeps the library open and opens the browser with a toast", async () => {
+    setStore([hit("a"), hit("b")], { selectedWorkspaceId: null, toasts: [] });
+    await renderUi(<DocumentsLibrary />);
+    await actUi(async () => {
+      openButtons()[1].click();
+      await Promise.resolve();
+    });
+    expect(mocks.openDocumentInBrowser).toHaveBeenCalledWith("b");
+    const s = useAppStore.getState();
+    expect(s.documentPane).toBeNull();
+    expect(s.documentsOpen).toBe(true);
+    expect(JSON.stringify(s.toasts)).toContain("Opened in your browser");
+  });
+
+  it("loads the filter choices on open, and not on each keystroke", async () => {
+    setStore([hit("a")]);
+    await renderUi(<DocumentsLibrary />);
+    expect(mocks.getDocumentFacets).toHaveBeenCalledTimes(1);
+    useAppStore.getState().setDocumentsFilters({ query: "l" });
+    useAppStore.getState().setDocumentsFilters({ query: "la" });
+    await new Promise((r) => setTimeout(r, DOCUMENTS_REFRESH_DELAY_MS + 20));
+    expect(mocks.getDocumentFacets).toHaveBeenCalledTimes(1);
+    // Flipping the archived filter changes which documents the choices come from.
+    await actUi(() => useAppStore.getState().setDocumentsFilters({ archived: true }));
+    expect(mocks.getDocumentFacets).toHaveBeenLastCalledWith(true);
   });
 
   it("shows the no-documents state, with how agents make them", async () => {

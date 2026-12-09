@@ -32,6 +32,7 @@ export function DocumentsLibrary() {
   const resetFilters = useAppStore((s) => s.resetDocumentsFilters);
   const setView = useAppStore((s) => s.setDocumentsViewMode);
   const refresh = useAppStore((s) => s.refreshDocuments);
+  const refreshFacets = useAppStore((s) => s.refreshDocumentsFacets);
   const openDocumentPane = useAppStore((s) => s.openDocumentPane);
   const closeDocuments = useAppStore((s) => s.closeDocuments);
   const addToast = useAppStore((s) => s.addToast);
@@ -41,6 +42,14 @@ export function DocumentsLibrary() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // The filter choices load when the library opens and when the archived
+  // filter flips (it changes which documents they come from); `document-changed`
+  // reloads them elsewhere. Typing in the search box does not.
+  const archivedFilter = filters.archived;
+  useEffect(() => {
+    void refreshFacets();
+  }, [refreshFacets, archivedFilter]);
 
   const listRef = useRef<HTMLUListElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -78,15 +87,23 @@ export function DocumentsLibrary() {
     [hits.length, columns],
   );
 
-  // Interim: the review view will open here. Until then a document
-  // opens in the pane beside the chat, which needs the library out of the way.
+  const fail = (err: unknown) =>
+    addToast(t("library.action_failed", { message: err instanceof Error ? err.message : String(err) }));
+
+  // Interim: the review view will open here. Until then a document opens in
+  // the pane beside the chat, which only shows with a workspace selected and
+  // the library closed. With no workspace the library stays and the document
+  // opens in the browser instead, with a toast saying so.
   const open = (documentId: string) => {
+    if (useAppStore.getState().selectedWorkspaceId === null) {
+      void openDocumentInBrowser(documentId)
+        .then(() => addToast(t("library.opened_in_browser")))
+        .catch(fail);
+      return;
+    }
     openDocumentPane(documentId);
     closeDocuments();
   };
-
-  const fail = (err: unknown) =>
-    addToast(t("library.action_failed", { message: err instanceof Error ? err.message : String(err) }));
   const togglePinned = (id: string, pinned: boolean) =>
     void setDocumentPinned(id, pinned).catch(fail);
   const toggleArchived = (id: string, archived: boolean) =>

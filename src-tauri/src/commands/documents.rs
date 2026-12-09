@@ -66,10 +66,14 @@ pub async fn documents_count(
     with_store(&state, move |s| s.count(&query)).await
 }
 
-/// The values the library's filters offer: only those some document has.
+/// The values the library's filters offer: only those the shown documents
+/// have (archived ones when `archived`, the rest otherwise).
 #[tauri::command]
-pub async fn documents_facets(state: State<'_, AppState>) -> Result<DocumentFacets, String> {
-    with_store(&state, |s| s.facets()).await
+pub async fn documents_facets(
+    archived: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<DocumentFacets, String> {
+    with_store(&state, move |s| s.facets(archived.unwrap_or(false))).await
 }
 
 #[tauri::command]

@@ -55,6 +55,7 @@
     "load_failed": "Could not load documents: {{message}}",
     "action_failed": "Could not update the document: {{message}}",
     "pinned_count_one": "{{count}} pinned",
-    "pinned_count_other": "{{count}} pinned"
+    "pinned_count_other": "{{count}} pinned",
+    "opened_in_browser": "Opened in your browser. Select a workspace to read documents beside the chat."
   }
 }

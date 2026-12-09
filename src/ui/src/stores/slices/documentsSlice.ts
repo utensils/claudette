@@ -120,6 +120,11 @@ export interface DocumentsSlice {
   /** Reload the list and counts now. A reply that a newer call overtook is
    *  dropped. */
   refreshDocuments: () => Promise<void>;
+  /** Reload the filter choices and the pinned count. Not part of
+   *  `refreshDocuments`: typing in the search box must not reload them. Run
+   *  when the library opens, on `document-changed`, and when the archived
+   *  filter flips. A failure keeps the previous choices. */
+  refreshDocumentsFacets: () => Promise<void>;
   /** Reload soon: calls within `DOCUMENTS_REFRESH_DELAY_MS` share one
    *  refresh. What `document-changed` and filter edits use. */
   scheduleDocumentsRefresh: () => void;
@@ -135,6 +140,7 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
   get,
 ) => {
   let refreshSeq = 0;
+  let facetsSeq = 0;
   let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   return {
@@ -161,7 +167,7 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
         }
         set({ documentsAvailability: availability });
         if (availability.available) {
-          await get().refreshDocuments();
+          await Promise.all([get().refreshDocuments(), get().refreshDocumentsFacets()]);
           return;
         }
         if (
@@ -180,20 +186,13 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
       const search = documentsFiltersToSearch(get().documentsFilters);
       set({ documentsLoading: true });
       try {
-        const [hits, count, total, facets] = await Promise.all([
+        const [hits, count, total] = await Promise.all([
           searchDocuments(search),
           countDocuments({ ...search, limit: null, offset: null }),
           countDocuments({}),
-          // The list matters more than its filter choices: a failure here
-          // keeps the previous choices instead of failing the refresh.
-          getDocumentFacets().catch((err) => {
-            console.debug("Document facets unavailable", err);
-            return null;
-          }),
         ]);
         if (seq !== refreshSeq) return;
         set({
-          ...(facets ? { documentsFacets: facets } : {}),
           documentsList: hits,
           documentsCount: count,
           documentsTotalCount: total,
@@ -206,6 +205,17 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
           documentsLoading: false,
           documentsError: err instanceof Error ? err.message : String(err),
         });
+      }
+    },
+
+    refreshDocumentsFacets: async () => {
+      if (get().documentsAvailability?.available === false) return;
+      const seq = ++facetsSeq;
+      try {
+        const facets = await getDocumentFacets(get().documentsFilters.archived);
+        if (seq === facetsSeq) set({ documentsFacets: facets });
+      } catch (err) {
+        console.debug("Document facets unavailable", err);
       }
     },
 

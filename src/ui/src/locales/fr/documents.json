@@ -59,6 +59,7 @@
     "no_results_title": "Aucun document correspondant",
     "no_results_body": "Essayez une autre recherche, ou effacez les filtres.",
     "load_failed": "Impossible de charger les documents : {{message}}",
-    "action_failed": "Impossible de mettre à jour le document : {{message}}"
+    "action_failed": "Impossible de mettre à jour le document : {{message}}",
+    "opened_in_browser": "Ouvert dans votre navigateur. Sélectionnez un espace de travail pour lire les documents à côté de la discussion."
   }
 }

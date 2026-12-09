@@ -145,6 +145,9 @@ export interface SearchSnippet {
 export interface DocumentSearchHit {
   document: DocumentRecord;
   snippet: SearchSnippet | null;
+  /** Where the current version was written, with the names recorded then.
+   *  `document.provenance` is version 1's. */
+  current: DocumentProvenance;
 }
 
 /** A repository or workspace a document was written in, named as it was

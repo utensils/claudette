@@ -41,7 +41,7 @@ function hit(id: string): DocumentSearchHit {
     created_at: "2026-12-09T10:00:00.000000Z",
     updated_at: "2026-12-09T10:00:00.000000Z",
   };
-  return { document, snippet: null };
+  return { document, snippet: null, current: document.provenance };
 }
 
 function reset() {
@@ -152,7 +152,7 @@ describe("documentsSlice", () => {
     expect(mocks.countDocuments).toHaveBeenCalledWith({});
   });
 
-  it("loads the filter choices with the list and keeps them if that call fails", async () => {
+  it("loads filter choices on their own, for the archived filter, and keeps them on failure", async () => {
     const facets = {
       repositories: [{ id: "r1", name: "seed-shop", repository_id: null }],
       workspaces: [{ id: "w1", name: "checkout", repository_id: "r1" }],
@@ -161,16 +161,23 @@ describe("documentsSlice", () => {
       pinned_count: 2,
     };
     mocks.getDocumentFacets.mockResolvedValue(facets);
-    await useAppStore.getState().refreshDocuments();
+    await useAppStore.getState().refreshDocumentsFacets();
     expect(useAppStore.getState().documentsFacets).toEqual(facets);
+    expect(mocks.getDocumentFacets).toHaveBeenLastCalledWith(false);
+
+    useAppStore.setState({ documentsFilters: { ...DEFAULT_DOCUMENTS_FILTERS, archived: true } });
+    await useAppStore.getState().refreshDocumentsFacets();
+    expect(mocks.getDocumentFacets).toHaveBeenLastCalledWith(true);
 
     mocks.getDocumentFacets.mockRejectedValue(new Error("boom"));
-    mocks.searchDocuments.mockResolvedValue([hit("a")]);
+    await useAppStore.getState().refreshDocumentsFacets();
+    expect(useAppStore.getState().documentsFacets).toEqual(facets);
+  });
+
+  it("a list refresh, as typing causes, does not reload the filter choices", async () => {
     await useAppStore.getState().refreshDocuments();
-    const s = useAppStore.getState();
-    expect(s.documentsFacets).toEqual(facets);
-    expect(s.documentsList).toHaveLength(1);
-    expect(s.documentsError).toBeNull();
+    await useAppStore.getState().refreshDocuments();
+    expect(mocks.getDocumentFacets).not.toHaveBeenCalled();
   });
 
   it("drops a reply that a newer refresh overtook", async () => {

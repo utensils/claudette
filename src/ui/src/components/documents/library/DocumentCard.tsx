@@ -54,8 +54,9 @@ export function DocumentCard({
     return () => document.removeEventListener("mousedown", onDown);
   }, [menuOpen]);
 
-  const where = provenanceLabel(doc.provenance);
-  const harness = doc.provenance.harness ? harnessLabel(doc.provenance.harness) : null;
+  // The newest version's names, the same ones the filter choices use.
+  const where = provenanceLabel(hit.current);
+  const harness = hit.current.harness ? harnessLabel(hit.current.harness) : null;
   const snippet = hit.snippet && hit.snippet.text.trim() !== "" ? hit.snippet : null;
   const pinLabel = doc.pinned ? t("library.unpin") : t("library.pin");
   const tabIndex = active ? 0 : -1;

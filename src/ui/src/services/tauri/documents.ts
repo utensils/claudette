@@ -32,9 +32,10 @@ export function countDocuments(query: DocumentSearch): Promise<number> {
   return invoke("documents_count", { query });
 }
 
-/** The values the library's filters offer: only those some document has. */
-export function getDocumentFacets(): Promise<DocumentFacets> {
-  return invoke("documents_facets");
+/** The values the library's filters offer: only those the shown documents
+ *  have (archived ones when `archived`, the rest otherwise). */
+export function getDocumentFacets(archived = false): Promise<DocumentFacets> {
+  return invoke("documents_facets", { archived });
 }
 
 export function getDocument(id: string): Promise<DocumentRecord> {
