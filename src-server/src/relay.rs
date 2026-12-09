@@ -17,7 +17,6 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use claudette::db::Database;
 use claudette::relay::session::{
     AcceptorConfig, AcceptorHandle, AttachSignal, Attachment, Inbound, LogicalSession,
     SecureChannel, SessionServer, SessionTimings, Signaling, TrySendError, run_acceptor,
@@ -308,23 +307,7 @@ impl RelayHost {
 /// network. A device without an own pin cannot be enrolled, so nothing
 /// past this runs for it.
 pub fn relay_enabled_and_enrolled(db_path: &Path) -> Result<Option<RelaySettings>, RelayError> {
-    let db = Database::open(db_path).map_err(|e| RelayError::Db(e.to_string()))?;
-    let Some(settings) = RelaySettings::from_db(&db)? else {
-        return Ok(None);
-    };
-    let origin = settings.origin.as_str();
-    // Own account first (see `relay_pin_accounts`).
-    let accounts = db
-        .relay_pin_accounts(origin)
-        .map_err(|e| RelayError::Db(e.to_string()))?;
-    let Some(first) = accounts.first() else {
-        return Ok(None);
-    };
-    let own = db
-        .relay_pin_load(origin, first)
-        .map_err(|e| RelayError::Db(e.to_string()))?
-        .is_some_and(|row| row.is_own);
-    Ok(own.then_some(settings))
+    RelaySettings::enabled_and_enrolled(db_path)
 }
 
 /// Serve `host` over the relay if the relay is enabled in `db_path`'s

@@ -80,6 +80,33 @@ impl RelaySettings {
     }
 }
 
+impl RelaySettings {
+    /// The settings when the relay is enabled in `db_path` *and* this
+    /// device holds an own account pin for that relay; `None` otherwise.
+    /// Reads the database only: no keychain, no network. A device without
+    /// an own pin cannot be enrolled, so callers that must not touch the
+    /// keychain for an enabled-but-unenrolled relay (D52) check this first.
+    pub fn enabled_and_enrolled(db_path: &Path) -> Result<Option<Self>, RelayError> {
+        let db = Database::open(db_path).map_err(|e| RelayError::Db(e.to_string()))?;
+        let Some(settings) = Self::from_db(&db)? else {
+            return Ok(None);
+        };
+        let origin = settings.origin.as_str();
+        // Own account first (see `relay_pin_accounts`).
+        let accounts = db
+            .relay_pin_accounts(origin)
+            .map_err(|e| RelayError::Db(e.to_string()))?;
+        let Some(first) = accounts.first() else {
+            return Ok(None);
+        };
+        let own = db
+            .relay_pin_load(origin, first)
+            .map_err(|e| RelayError::Db(e.to_string()))?
+            .is_some_and(|row| row.is_own);
+        Ok(own.then_some(settings))
+    }
+}
+
 /// What the client needs from the outside world. Built only once the relay
 /// is known to be enabled.
 pub struct RelayDeps {
