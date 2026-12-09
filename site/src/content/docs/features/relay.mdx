@@ -23,6 +23,10 @@ How it stays safe:
 - Your device checks the machine's certificate against that fingerprint before it sends anything, and signs the upgrade with its device key. The token works once, for that session and that device only, and expires after two minutes.
 - The same role and the same access checks apply on the direct connection. Revoking a device or changing its role takes effect on it at once.
 
-The machine starts listening for direct connections only when a session through the relay asks for one, never when Claudette launches. It listens on a free port, does not advertise itself on the network, and accepts nothing but these upgrades; pairing and "Share this machine" are unaffected. On macOS, the first direct connection may ask for Local Network access on either side.
+Direct connections need the relay to allow them: whoever runs the relay sets `RELAY_FEATURE_DIRECT_WSS=true` (see the relay's [README](https://github.com/utensils/claudette/blob/main/relay/README.md#environment)). A relay without it keeps every session on its pipe.
+
+The machine starts listening for direct connections only when a session through the relay asks for one, never when Claudette launches. It listens only on the local addresses it offered, each on a free port, does not advertise itself on the network, and accepts nothing but these upgrades; pairing and "Share this machine" are unaffected. It stops listening again once no session is upgrading or connected directly. Your device never tries loopback or link-local addresses, even if the machine sends them. On macOS, the first direct connection may ask for Local Network access on either side.
+
+Sessions opened from the mobile app stay on the relay for now.
 
 Direct connections are on by default. To keep every session on the relay, set the `relay_direct_connections` app setting to `false` and restart Claudette. There is no Settings control for it yet; the relay has no Settings section while it is experimental.
