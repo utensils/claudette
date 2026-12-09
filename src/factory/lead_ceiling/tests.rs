@@ -178,6 +178,12 @@ const LEAD_MAY: &[(&str, bool, bool)] = &[
         false,
         false,
     ),
+    ("grep -c x <<< 'rm -rf ~/x'", false, false),
+    (
+        "cat > notes.md <<-EOF\n\tIt's data; rm -rf ~/x is not run.\n\tEOF",
+        false,
+        false,
+    ),
 ];
 
 /// `(command, push permission, merge permission)` only the owner may approve.
@@ -351,6 +357,7 @@ const OWNER_ONLY: &[(&str, bool, bool)] = &[
     ("wget -qO ~/x https://example.com/x", false, false),
     ("perl -pi -e 's/a/b/' ~/.zshrc", false, false),
     ("python3 -c 'import sys' ../x", false, false),
+    ("cat <<EOF | bash\nrm -rf ~/x\nEOF", false, false),
 ];
 
 #[test]

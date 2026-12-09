@@ -1134,7 +1134,8 @@ fn mention_in<'a>(
     None
 }
 
-/// Every word of `segment`, its redirects and its substitutions' text.
+/// Every word of `segment`, its redirects, its substitutions' text and its
+/// here-documents.
 fn all_words(segment: &Segment) -> Vec<&str> {
     segment
         .words
@@ -1143,6 +1144,7 @@ fn all_words(segment: &Segment) -> Vec<&str> {
         .chain(&segment.reads)
         .map(String::as_str)
         .chain(segment.subs.iter().map(|s| s.text.as_str()))
+        .chain(segment.heredocs.iter().map(String::as_str))
         .collect()
 }
 

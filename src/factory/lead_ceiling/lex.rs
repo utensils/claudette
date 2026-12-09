@@ -416,8 +416,6 @@ pub(super) fn lex(text: &str) -> Lexed {
         i += 1;
     }
     lx.end_word();
-    // A here-document whose body never started.
-    lx.balanced &= lx.heredocs.is_empty();
     Lexed {
         segments: lx.segments,
         balanced: lx.balanced,
