@@ -13,12 +13,14 @@ the running app. Nothing here runs in CI. Re-run the probes after changing
 
    ```bash
    cd src/tests/fixtures/documents
-   python3 -I netlog.py 18765 net.log   # HTTP requests
-   python3 -I conlog.py 18767 con.log   # bare TCP connections (preconnect)
-   python3 -I udplog.py 18766 udp.log   # UDP (WebRTC STUN)
+   python3 -I netlog.py 18765 /tmp/net.log   # HTTP requests
+   python3 -I conlog.py 18767 /tmp/con.log   # bare TCP connections (preconnect)
+   python3 -I udplog.py 18766 /tmp/udp.log   # UDP (WebRTC STUN)
    ```
 
-   An empty log after a probe means nothing left the document.
+   An empty log after a probe means nothing left the document. Keep the
+   logs outside the repository: `make dev` watches it and restarts the app
+   when a file changes.
 
 ## Running a probe
 

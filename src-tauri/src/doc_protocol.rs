@@ -18,19 +18,23 @@
 
 use std::sync::{Arc, OnceLock};
 
-use claudette::documents::csp::DEFAULT_CDN_ALLOWLIST;
+use std::path::PathBuf;
+
 use claudette::documents::protocol::{
     self, DocumentHtmlSource, DocumentResponse, MAIN_WEBVIEW, ServePolicy, Unavailable,
     WebviewHardening,
 };
+use claudette::documents::serve_source::StoreDocuments;
+use claudette::documents::settings;
+use claudette::model::DocumentsUnavailableReason;
 use tauri::http::{Request, Response};
 use tauri::{Manager, Runtime};
 
 /// The source the protocol reads documents from, held in managed state.
 ///
-/// Release builds start with no documents until the storage module (#1088)
-/// provides a real source; dev builds start with [`DebugDocuments`] so probe
-/// documents can be served through the real handler.
+/// Release builds read the document store ([`StoreDocuments`]); dev builds
+/// put [`DebugDocuments`] in front of it so probe documents can be served
+/// through the real handler.
 #[derive(Clone)]
 pub struct DocumentSourceState(pub Arc<dyn DocumentHtmlSource>);
 
@@ -120,15 +124,23 @@ fn isolation_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
 }
 
 /// Adds the `claudette-doc` scheme, its isolation plugin and its managed
-/// state to the builder.
-pub fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+/// state to the builder. Documents are read from the store in `db_path` and
+/// the app's documents folder.
+pub fn register<R: Runtime>(builder: tauri::Builder<R>, db_path: PathBuf) -> tauri::Builder<R> {
+    let store: Arc<dyn DocumentHtmlSource> = Arc::new(StoreDocuments::new(
+        db_path,
+        claudette::path::documents_dir(),
+    ));
     #[cfg(debug_assertions)]
     let (builder, source): (_, Arc<dyn DocumentHtmlSource>) = {
-        let debug = Arc::new(DebugDocuments::default());
+        let debug = Arc::new(DebugDocuments {
+            probes: Default::default(),
+            store,
+        });
         (builder.manage(DebugDocumentsHandle(debug.clone())), debug)
     };
     #[cfg(not(debug_assertions))]
-    let source: Arc<dyn DocumentHtmlSource> = Arc::new(protocol::NoDocuments);
+    let source = store;
 
     // Not on Windows: documents are off there (D18), and the guard would
     // only change the app's own navigation, unverified on WebView2.
@@ -149,10 +161,7 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
                 tauri::async_runtime::spawn_blocking(move || {
                     let source = app.state::<DocumentSourceState>().0.clone();
                     let policy = ServePolicy {
-                        cdn_hosts: DEFAULT_CDN_ALLOWLIST
-                            .iter()
-                            .map(|h| h.to_string())
-                            .collect(),
+                        cdn_hosts: source.cdn_allowlist(),
                         frame_ancestors: app_origins(&app),
                     };
                     let response = protocol::serve_request(
@@ -208,11 +217,17 @@ pub fn init_availability<R: Runtime>(app: &tauri::AppHandle<R>) {
         let dispatched = window.with_webview(move |webview| {
             #[cfg(target_os = "macos")]
             macos::harden(webview.inner(), move |hardening| {
-                record(&handle, protocol::availability(true, hardening));
+                record(
+                    &handle,
+                    protocol::availability(settings::available(), hardening),
+                );
             });
             #[cfg(target_os = "linux")]
             linux::harden(&webview.inner(), &filter_dir, move |hardening| {
-                record(&handle, protocol::availability(true, hardening));
+                record(
+                    &handle,
+                    protocol::availability(settings::available(), hardening),
+                );
             });
         });
         if let Err(e) = dispatched {
@@ -223,7 +238,7 @@ pub fn init_availability<R: Runtime>(app: &tauri::AppHandle<R>) {
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     record(
         app,
-        protocol::availability(false, WebviewHardening::default()),
+        protocol::availability(settings::available(), WebviewHardening::default()),
     );
 }
 
@@ -236,11 +251,26 @@ fn record<R: Runtime>(app: &tauri::AppHandle<R>, value: Result<(), Unavailable>)
     }
 }
 
-/// The single place a refusal is reported. When storage (#1088) lands this
-/// also calls its "mark documents unavailable with a reason" API so the UI
-/// can explain why.
+/// The single place a refusal is reported. A hardening failure also marks
+/// documents unavailable in storage, so agents and the CLI stop publishing
+/// for the rest of the process.
 fn mark_unavailable(reason: Unavailable) {
     tracing::warn!(target: "claudette::documents", reason = reason.reason(), "documents are unavailable on this machine");
+    if let Some(storage_reason) = storage_reason(reason) {
+        settings::mark_unavailable(storage_reason);
+    }
+}
+
+/// The storage-side reason for a refusal, if storage should be told.
+/// `UnsupportedPlatform` comes from storage itself, and `NotInitialized` is
+/// never recorded.
+fn storage_reason(reason: Unavailable) -> Option<DocumentsUnavailableReason> {
+    match reason {
+        Unavailable::WebRtcNotDisabled | Unavailable::PingNotBlocked => {
+            Some(DocumentsUnavailableReason::WebviewHardening)
+        }
+        Unavailable::UnsupportedPlatform | Unavailable::NotInitialized => None,
+    }
 }
 
 /// The content rule both platforms install: block every `ping` load. In
@@ -536,21 +566,29 @@ pub fn documents_availability(
     }
 }
 
-/// Dev-build-only in-memory documents, filled by `debug_put_document`, so the
-/// isolation probes can run through the real handler without storage. Never
-/// compiled into release builds.
+/// The dev-build source: probe documents put by `debug_put_document` in
+/// memory, over the real store. Lets the isolation probes
+/// (`src/tests/fixtures/documents/`) run through the real handler without
+/// writing to the user's store. Never compiled into release builds.
 #[cfg(debug_assertions)]
-#[derive(Default)]
-pub struct DebugDocuments(std::sync::Mutex<std::collections::HashMap<(String, u32), String>>);
+pub struct DebugDocuments {
+    probes: std::sync::Mutex<std::collections::HashMap<(String, u32), String>>,
+    store: Arc<dyn DocumentHtmlSource>,
+}
 
 #[cfg(debug_assertions)]
 impl DocumentHtmlSource for DebugDocuments {
     fn html(&self, document_id: &str, version: u32) -> Option<String> {
-        self.0
+        let probe = self
+            .probes
             .lock()
-            .ok()?
-            .get(&(document_id.to_string(), version))
-            .cloned()
+            .ok()
+            .and_then(|p| p.get(&(document_id.to_string(), version)).cloned());
+        probe.or_else(|| self.store.html(document_id, version))
+    }
+
+    fn cdn_allowlist(&self) -> Vec<String> {
+        self.store.cdn_allowlist()
     }
 }
 
@@ -566,7 +604,7 @@ pub fn debug_put_document(
 ) -> Result<(), String> {
     debug
         .0
-        .0
+        .probes
         .lock()
         .map_err(|e| e.to_string())?
         .insert((document_id, version), html);
@@ -581,6 +619,20 @@ pub struct DebugDocumentsHandle(pub Arc<DebugDocuments>);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hardening_failures_mark_storage_unavailable() {
+        assert_eq!(
+            storage_reason(Unavailable::WebRtcNotDisabled),
+            Some(DocumentsUnavailableReason::WebviewHardening)
+        );
+        assert_eq!(
+            storage_reason(Unavailable::PingNotBlocked),
+            Some(DocumentsUnavailableReason::WebviewHardening)
+        );
+        assert_eq!(storage_reason(Unavailable::UnsupportedPlatform), None);
+        assert_eq!(storage_reason(Unavailable::NotInitialized), None);
+    }
 
     #[test]
     fn availability_fails_closed_until_decided() {

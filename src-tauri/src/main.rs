@@ -763,7 +763,7 @@ fn main() {
         });
     }
 
-    let builder = doc_protocol::register(builder);
+    let builder = doc_protocol::register(builder, db_path.clone());
 
     let builder = builder
         .setup(move |app| {

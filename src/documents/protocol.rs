@@ -20,20 +20,17 @@ pub const SCHEME: &str = "claudette-doc";
 /// The bridge script, injected into every served document and never stored.
 const BRIDGE_JS: &str = include_str!("bridge.js");
 
-/// Where the HTML of a document version comes from. The storage module
-/// implements this; tests use a fake.
+/// Where the HTML of a document version comes from.
+/// [`super::serve_source::StoreDocuments`] reads the store; tests use a fake.
 pub trait DocumentHtmlSource: Send + Sync {
     /// The stored HTML of `version` of `document_id`, or `None` when there is
     /// no such document or version (or it cannot be read).
     fn html(&self, document_id: &str, version: u32) -> Option<String>;
-}
 
-/// A source with no documents: every request is a 404.
-pub struct NoDocuments;
-
-impl DocumentHtmlSource for NoDocuments {
-    fn html(&self, _document_id: &str, _version: u32) -> Option<String> {
-        None
+    /// The CDN hosts the response policy allows, read per request so a
+    /// Settings change applies to the next load.
+    fn cdn_allowlist(&self) -> Vec<String> {
+        super::settings::default_cdn_allowlist()
     }
 }
 
@@ -303,7 +300,7 @@ mod tests {
 
     fn policy() -> ServePolicy {
         ServePolicy {
-            cdn_hosts: csp::DEFAULT_CDN_ALLOWLIST
+            cdn_hosts: crate::documents::settings::DEFAULT_CDN_ALLOWLIST
                 .iter()
                 .map(|h| h.to_string())
                 .collect(),
@@ -683,6 +680,15 @@ mod tests {
         let mut hits = Vec::new();
         walk(&root.join("src-tauri/src"), &mut hits);
         assert!(hits.is_empty(), "new-window handler found: {hits:?}");
+    }
+
+    /// A source with no documents.
+    struct NoDocuments;
+
+    impl DocumentHtmlSource for NoDocuments {
+        fn html(&self, _document_id: &str, _version: u32) -> Option<String> {
+            None
+        }
     }
 
     #[test]
