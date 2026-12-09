@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::invite::InviteLink;
 use super::wire::{LeaveReason, TeamEvent, TeamList};
-use super::{Proposal, proposed_role};
+use super::{Proposal, TeamsState, proposed_role};
 use crate::relay::encoding::b64;
 use crate::remote_access::Role;
 
@@ -177,4 +177,64 @@ fn a_targeted_proposal_is_used_up_and_links_give_the_lowest_role() {
     assert_eq!(proposed_role(&mut p, team, lee, 10), Some(Role::Viewer));
     assert_eq!(proposed_role(&mut p, Uuid::new_v4(), lee, 10), None);
     assert_eq!(proposed_role(&mut p, team, lee, 1000), None, "expired");
+}
+
+/// A state listing one joined team of `own` and `kim`, with presence.
+fn joined_state(own: Uuid, kim: Uuid, team: Uuid) -> TeamsState {
+    let ts = TeamsState::new();
+    {
+        let mut st = ts.lock();
+        st.own = Some(own);
+        st.list = TeamList::parse(&json!({"teams": [{"team_id": team.to_string(),
+            "name": "Platform", "owner_account_id": kim.to_string(),
+            "members": [{"account_id": own.to_string(), "display_name": "Sean", "head": null},
+                        {"account_id": kim.to_string(), "display_name": "Kim", "head": null}],
+            "shared_devices": []}]}))
+        .unwrap();
+        st.joined.insert(team);
+        st.live.insert(team);
+        st.presence.entry(team).or_default();
+    }
+    ts
+}
+
+/// Being removed drops the team and its presence at once, before the
+/// relay's `phx_close` or the next `team_list` arrives.
+#[test]
+fn the_own_member_left_push_drops_the_team_at_once() {
+    let (own, kim, team) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let ts = joined_state(own, kim, team);
+    ts.apply_event(
+        &TeamEvent::MemberLeft {
+            team_id: team,
+            account_id: own,
+            reason: LeaveReason::Removed,
+            owner_account_id: Some(kim),
+        },
+        own,
+    );
+    let st = ts.lock();
+    assert!(st.list.teams.is_empty());
+    assert!(!st.presence.contains_key(&team));
+    assert!(!st.live.contains(&team));
+}
+
+/// A late presence frame for a team that is no longer listed, or whose
+/// topic is no longer joined, is dropped rather than tracked.
+#[test]
+fn presence_for_a_team_that_is_gone_is_dropped() {
+    let (own, kim, team) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let frame = json!({b64(&[9; 32]): {"metas": [{"account_id": kim.to_string()}]}});
+
+    let ts = joined_state(own, kim, team);
+    ts.lock().list.teams.clear();
+    ts.lock().presence.clear();
+    ts.on_presence(team, "presence_state", &frame);
+    assert!(ts.lock().presence.is_empty(), "not listed");
+
+    let ts = joined_state(own, kim, team);
+    ts.lock().joined.clear();
+    ts.lock().presence.clear();
+    ts.on_presence(team, "presence_state", &frame);
+    assert!(ts.lock().presence.is_empty(), "not joined");
 }

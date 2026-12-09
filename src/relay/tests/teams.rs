@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::client::{Device, add_record, next_event, start_device_with, wait_until};
@@ -369,7 +370,69 @@ async fn a_rewritten_invite_record_is_refused() {
     let err = b.client.redeem_invite_link(&link).await.unwrap_err();
     assert_eq!(err, RelayError::Mismatch("team invite team"));
 
+    // 4. A record correctly signed, but by a device that is not active in
+    //    Sean's log (the relay's own key, named as the inviter device).
+    //    A fresh team: case 3 left the team the reply named, not this one.
+    let team = a.client.create_team("Infra").await.unwrap();
+    let invite = a.client.create_link_invite(team, None).await.unwrap();
+    let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
+    let forged = TeamInviteRecord {
+        relay_origin: phoenix.relay.origin.as_str().to_string(),
+        invite_id: invite.invite_id,
+        team_id: team,
+        inviter_account_id: sean_id,
+        inviter_device_id: device_mallory().public_identity().ed25519_public,
+        audience: InviteAudience::Link {
+            secret_hash: Sha256::digest(link.secret()).into(),
+        },
+        expires_at: invite.expires_at,
+    }
+    .to_bytes();
+    let sig = device_mallory().sign(&forged);
+    phoenix.relay.lock().teams_fake.tamper_redeem = Some(Box::new(move |r| {
+        r["invite"]["record"] = json!(b64(&forged));
+        r["invite"]["signature"] = json!(b64(&sig));
+    }));
+    let err = b.client.redeem_invite_link(&link).await.unwrap_err();
+    assert!(
+        matches!(err, RelayError::Trust(TrustError::DeviceNotActive { .. })),
+        "{err:?}"
+    );
+
     assert!(b.client.pin(sean_id).unwrap().is_none());
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// The relay lists a pinned teammate's real, active device as shared to a
+/// team that teammate is not a member of. The device is not shown there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_listed_in_a_team_its_owner_is_not_in_is_hidden() {
+    let phoenix = FakePhoenix::start().await;
+    let (a, sean_id, b, _, team) = platform(&phoenix).await;
+    let sean_dev = b64(&device_a().public_identity().ed25519_public);
+    phoenix.relay.lock().teams_fake.tamper_list = Some(Box::new(move |r| {
+        for t in r["teams"].as_array_mut().unwrap() {
+            if t["name"] == "Solo" {
+                t["shared_devices"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"account_id": sean_id.to_string(), "device_id": sean_dev}));
+            }
+        }
+    }));
+    let solo = b.client.create_team("Solo").await.unwrap();
+    b.client.refresh_teams();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let s = wait_teams(&b, "both teams, Sean's device in Platform", |s| {
+        s.teams.len() == 2
+            && s.teams
+                .iter()
+                .any(|t| t.team_id == team && t.devices.iter().any(|d| d.account_id == sean_id))
+    })
+    .await;
+    let solo = s.teams.iter().find(|t| t.team_id == solo).unwrap();
+    assert!(solo.devices.is_empty(), "{:?}", solo.devices);
     a.client.shutdown().await;
     b.client.shutdown().await;
 }
