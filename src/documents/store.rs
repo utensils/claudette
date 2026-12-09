@@ -29,6 +29,7 @@ use crate::model::{
 };
 
 use super::blob::BlobDir;
+use super::checks::{self, PublishContext};
 use super::error::DocumentError;
 use super::rows::{self, load_document, load_version, now, resolve_provenance};
 use super::{diff, html, lifecycle, rules, scan, settings};
@@ -76,17 +77,26 @@ struct Prepared {
 }
 
 impl Prepared {
-    /// Limits, visible text and host scan. Never called under the lock.
-    fn new(html: String, allowlist: &[String]) -> Result<Self, DocumentError> {
+    /// Limits, the publish checks (a secret refuses the write here, before
+    /// anything is staged), visible text and host scan. Never called under
+    /// the lock.
+    fn new(
+        html: String,
+        allowlist: &[String],
+        ctx: &PublishContext,
+    ) -> Result<Self, DocumentError> {
         rules::check_html(&html)?;
+        let checked = checks::run(&html, ctx)?;
         let text = html::visible_text(&html);
         let found = scan::scan(&html, allowlist);
+        let mut warnings = found.warnings;
+        warnings.extend(checked);
         prepared_hook();
         Ok(Self {
             word_count: text.split_whitespace().count() as u64,
             text,
             hosts: found.hosts,
-            warnings: found.warnings,
+            warnings,
             html,
         })
     }
@@ -193,7 +203,11 @@ impl<'a> DocumentStore<'a> {
         let description = rules::description(new.description.as_deref().unwrap_or(""))?;
         let tags = rules::tags(&new.tags)?;
         let change_summary = rules::change_summary(new.change_summary.as_deref())?;
-        let prepared = Prepared::new(new.html.clone(), &settings::cdn_allowlist(self.db))?;
+        let prepared = Prepared::new(
+            new.html.clone(),
+            &settings::cdn_allowlist(self.db),
+            &self.publish_context(&origin.author),
+        )?;
 
         let id = uuid::Uuid::new_v4().to_string();
         let tx = self.begin()?;
@@ -252,7 +266,14 @@ impl<'a> DocumentStore<'a> {
         self.check_enabled()?;
         rules::check_edit_count(edits)?;
         let meta = agent_meta(origin, rules::change_summary(change_summary)?);
-        self.write_version(id, Base::Exact(base_version), Content::Edits(edits), meta)
+        let ctx = self.publish_context(&origin.author);
+        self.write_version(
+            id,
+            Base::Exact(base_version),
+            Content::Edits(edits),
+            meta,
+            &ctx,
+        )
     }
 
     /// Replace the whole HTML on top of `base_version`.
@@ -291,7 +312,8 @@ impl<'a> DocumentStore<'a> {
         self.check_enabled()?;
         let meta = agent_meta(origin, rules::change_summary(change_summary)?);
         rules::check_html(html)?;
-        self.write_version(id, base, Content::Html(html.to_string()), meta)
+        let ctx = self.publish_context(&origin.author);
+        self.write_version(id, base, Content::Html(html.to_string()), meta, &ctx)
     }
 
     /// Make version `number` current again by copying it into a new version
@@ -309,12 +331,37 @@ impl<'a> DocumentStore<'a> {
             change_summary: Some(format!("Restored version {number}")),
             author: DocumentAuthor::user(),
         };
+        // A restore copies a version already stored, so it never refuses;
+        // its warnings are recomputed with no workspace.
+        let ctx = PublishContext {
+            refuse_secrets: false,
+            ..PublishContext::without_workspace()
+        };
         self.write_version(
             id,
             Base::Exact(base_version),
             Content::Restore(number),
             meta,
+            &ctx,
         )
+    }
+
+    /// The workspace a write's checks run against: the author's worktree,
+    /// if the write names a workspace and it still has one.
+    fn publish_context(&self, author: &DocumentAuthor) -> PublishContext {
+        let Some(workspace_id) = author.workspace_id.as_deref() else {
+            return PublishContext::without_workspace();
+        };
+        let path: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT worktree_path FROM workspaces WHERE id = ?1",
+                [workspace_id],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten();
+        PublishContext::for_worktree(path.as_deref())
     }
 
     /// Refuse agent and CLI writes unless documents are available and
@@ -339,6 +386,7 @@ impl<'a> DocumentStore<'a> {
         base: Base,
         content: Content<'_>,
         meta: VersionMeta,
+        ctx: &PublishContext,
     ) -> Result<DocumentWriteResult, DocumentError> {
         // Phase 1, no lock. Versions are immutable, so reading the base and
         // the restored version outside the transaction is safe; the base
@@ -370,7 +418,7 @@ impl<'a> DocumentStore<'a> {
                 self.version_html(id, number)?
             }
         };
-        let prepared = Prepared::new(new_html, &settings::cdn_allowlist(self.db))?;
+        let prepared = Prepared::new(new_html, &settings::cdn_allowlist(self.db), ctx)?;
 
         // Phase 2, under the lock.
         let tx = self.begin()?;

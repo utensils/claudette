@@ -30,6 +30,10 @@ pub enum Action {
         id, version and claudette-doc:// URL, then any warnings (for example \
         a script loaded from a host the document sandbox will block), one \
         per line. With --json, prints the result object instead.\n\n\
+        Nothing is saved, and the command exits non-zero, when the HTML holds \
+        what looks like a secret (an API key, token or private key, or a \
+        value from the workspace's .env files); the error names the kind and \
+        the line, never the value.\n\n\
         Fails with a clear message while documents are switched off in \
         Settings or unavailable on this platform.\n\n\
         Examples:\n  \
@@ -383,6 +387,11 @@ fn render_error(e: ipc::CallError, json: bool) -> Box<dyn Error> {
         return Box::new(e);
     };
     let mut out = message.to_string();
+    if body.get("error").and_then(Value::as_str) == Some("secret_detected")
+        && let Some(hint) = body.get("hint").and_then(Value::as_str)
+    {
+        out.push_str(&format!("\n  {hint}"));
+    }
     if body.get("error").and_then(Value::as_str) == Some("version_conflict") {
         for c in body
             .get("changes_since")

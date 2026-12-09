@@ -1,0 +1,584 @@
+{
+  "valid": [
+    {
+      "caption": "Pick a cache",
+      "criteria": [
+        "Speed",
+        "Cost"
+      ],
+      "options": [
+        {
+          "id": "a",
+          "name": "Option a",
+          "cells": [
+            "fast",
+            "cheap"
+          ],
+          "recommended": true
+        },
+        {
+          "id": "b",
+          "name": "Option b",
+          "cells": [
+            "fast",
+            "cheap"
+          ]
+        }
+      ]
+    },
+    {
+      "caption": "Pick a cache",
+      "criteria": [
+        "Speed",
+        "Cost"
+      ],
+      "options": [
+        {
+          "id": "a",
+          "name": "Option a",
+          "cells": [
+            "fast",
+            "cheap"
+          ]
+        },
+        {
+          "id": "b",
+          "name": "Option b",
+          "cells": [
+            "fast",
+            "cheap"
+          ]
+        },
+        {
+          "id": "c",
+          "name": "Option c",
+          "cells": [
+            "fast",
+            "cheap"
+          ]
+        },
+        {
+          "id": "d",
+          "name": "Option d",
+          "cells": [
+            "fast",
+            "cheap"
+          ]
+        }
+      ]
+    },
+    {
+      "caption": "Pick a cache",
+      "criteria": [
+        "Speed",
+        "Cost"
+      ],
+      "options": [
+        {
+          "id": "a",
+          "name": "Option a",
+          "cells": [
+            "fast",
+            "cheap"
+          ],
+          "recommended": false
+        },
+        {
+          "id": "b",
+          "name": "Option b",
+          "cells": [
+            "fast",
+            "cheap"
+          ],
+          "recommended": null
+        }
+      ]
+    },
+    {
+      "caption": "Pick a cache",
+      "criteria": [
+        "c0",
+        "c1",
+        "c2",
+        "c3",
+        "c4",
+        "c5",
+        "c6",
+        "c7"
+      ],
+      "options": [
+        {
+          "id": "a",
+          "name": "Option a",
+          "cells": [
+            "x",
+            "x",
+            "x",
+            "x",
+            "x",
+            "x",
+            "x",
+            "x"
+          ]
+        },
+        {
+          "id": "b",
+          "name": "Option b",
+          "cells": [
+            "y",
+            "y",
+            "y",
+            "y",
+            "y",
+            "y",
+            "y",
+            "y"
+          ]
+        }
+      ]
+    },
+    {
+      "caption": "Pick a cache",
+      "criteria": [
+        "Speed",
+        "Cost"
+      ],
+      "options": [
+        {
+          "id": "12345678",
+          "name": "Option 12345678",
+          "cells": [
+            "fast",
+            "cheap"
+          ]
+        },
+        {
+          "id": "b",
+          "name": "Option b",
+          "cells": [
+            "fast",
+            "cheap"
+          ]
+        }
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "json": {
+        "criteria": [
+          "Speed",
+          "Cost"
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ],
+            "recommended": true
+          },
+          {
+            "id": "b",
+            "name": "Option b",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          }
+        ]
+      },
+      "field": "caption"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ],
+            "recommended": true
+          },
+          {
+            "id": "b",
+            "name": "Option b",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          }
+        ]
+      },
+      "field": "criteria"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "c0",
+          "c1",
+          "c2",
+          "c3",
+          "c4",
+          "c5",
+          "c6",
+          "c7",
+          "c8"
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ],
+            "recommended": true
+          },
+          {
+            "id": "b",
+            "name": "Option b",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          }
+        ]
+      },
+      "field": "criteria"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "Speed",
+          ""
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ],
+            "recommended": true
+          },
+          {
+            "id": "b",
+            "name": "Option b",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          }
+        ]
+      },
+      "field": "criteria[1]"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "Speed",
+          "Cost"
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          }
+        ]
+      },
+      "field": "options"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "Speed",
+          "Cost"
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          },
+          {
+            "id": "b",
+            "name": "Option b",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          },
+          {
+            "id": "c",
+            "name": "Option c",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          },
+          {
+            "id": "d",
+            "name": "Option d",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          },
+          {
+            "id": "e",
+            "name": "Option e",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          }
+        ]
+      },
+      "field": "options"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "Speed",
+          "Cost"
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          },
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          }
+        ]
+      },
+      "field": "options[1].id"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "Speed",
+          "Cost"
+        ],
+        "options": [
+          {
+            "id": "123456789",
+            "name": "Option 123456789",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          },
+          {
+            "id": "b",
+            "name": "Option b",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          }
+        ]
+      },
+      "field": "options[0].id"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "Speed",
+          "Cost"
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          },
+          {
+            "id": "b",
+            "name": "Option b",
+            "cells": [
+              "fast"
+            ]
+          }
+        ]
+      },
+      "field": "options[1].cells"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "Speed",
+          "Cost"
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ],
+            "recommended": true
+          },
+          {
+            "id": "b",
+            "name": "Option b",
+            "cells": [
+              "fast",
+              "cheap"
+            ],
+            "recommended": true
+          }
+        ]
+      },
+      "field": "options[1].recommended"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "Speed",
+          "Cost"
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ],
+            "recommended": "yes"
+          },
+          {
+            "id": "b",
+            "name": "Option b",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          }
+        ]
+      },
+      "field": "options[0].recommended"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "Speed",
+          "Cost"
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          },
+          {
+            "id": "b",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          }
+        ]
+      },
+      "field": "options[1].name"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "Speed",
+          "Cost"
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          },
+          {
+            "id": "b",
+            "name": "Option b",
+            "cells": [
+              "fast",
+              "  "
+            ]
+          }
+        ]
+      },
+      "field": "options[1].cells[1]"
+    },
+    {
+      "json": {
+        "caption": "Pick a cache",
+        "criteria": [
+          "Speed",
+          "Cost"
+        ],
+        "options": [
+          {
+            "id": "a",
+            "name": "Option a",
+            "cells": [
+              "fast",
+              "cheap"
+            ]
+          },
+          {
+            "id": "b",
+            "name": "Option b",
+            "cells": [
+              "fast",
+              3
+            ]
+          }
+        ]
+      },
+      "field": "options[1].cells[1]"
+    }
+  ]
+}

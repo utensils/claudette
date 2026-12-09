@@ -1,4 +1,6 @@
 pub mod blob;
+pub mod blocks;
+pub mod checks;
 pub mod csp;
 pub mod diff;
 pub mod error;
@@ -8,6 +10,8 @@ pub mod guide;
 pub mod html;
 pub mod lifecycle;
 pub mod protocol;
+#[cfg(test)]
+mod publish_tests;
 pub mod read;
 pub mod rows;
 pub mod rules;

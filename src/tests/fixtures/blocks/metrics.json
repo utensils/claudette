@@ -1,0 +1,270 @@
+{
+  "valid": [
+    [
+      {
+        "label": "p95",
+        "value": "840 ms",
+        "delta": "+105%",
+        "tone": "worse"
+      }
+    ],
+    [
+      {
+        "label": "p95",
+        "value": "840 ms",
+        "delta": "+105%",
+        "tone": "worse"
+      },
+      {
+        "label": "Errors",
+        "value": 3
+      }
+    ],
+    {
+      "items": [
+        {
+          "label": "p95",
+          "value": "840 ms",
+          "delta": "+105%",
+          "tone": "worse"
+        }
+      ],
+      "caption": "Checkout"
+    },
+    {
+      "tiles": [
+        {
+          "label": "p95",
+          "value": "840 ms",
+          "delta": "+105%",
+          "tone": "worse"
+        }
+      ],
+      "source": "Grafana, checkout board",
+      "as_of": "2026-12-09 14:00"
+    },
+    [
+      {
+        "label": "p95",
+        "value": "840 ms",
+        "delta": "+105%",
+        "tone": "worse",
+        "series": [
+          1,
+          2,
+          3.5
+        ]
+      },
+      {
+        "label": "p95",
+        "value": "840 ms",
+        "delta": null,
+        "tone": null
+      }
+    ],
+    [
+      {
+        "label": "p95",
+        "value": "840 ms",
+        "delta": "+105%",
+        "tone": "worse"
+      },
+      {
+        "label": "p95",
+        "value": "840 ms",
+        "delta": "+105%",
+        "tone": "worse"
+      },
+      {
+        "label": "p95",
+        "value": "840 ms",
+        "delta": "+105%",
+        "tone": "worse"
+      },
+      {
+        "label": "p95",
+        "value": "840 ms",
+        "delta": "+105%",
+        "tone": "worse"
+      }
+    ],
+    {
+      "tiles": [
+        {
+          "label": "p95",
+          "value": "840 ms",
+          "delta": "+105%",
+          "tone": "worse"
+        }
+      ],
+      "as_of": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "invalid": [
+    {
+      "json": [],
+      "field": "items"
+    },
+    {
+      "json": [
+        {
+          "label": "p95",
+          "value": "840 ms",
+          "delta": "+105%",
+          "tone": "worse"
+        },
+        {
+          "label": "p95",
+          "value": "840 ms",
+          "delta": "+105%",
+          "tone": "worse"
+        },
+        {
+          "label": "p95",
+          "value": "840 ms",
+          "delta": "+105%",
+          "tone": "worse"
+        },
+        {
+          "label": "p95",
+          "value": "840 ms",
+          "delta": "+105%",
+          "tone": "worse"
+        },
+        {
+          "label": "p95",
+          "value": "840 ms",
+          "delta": "+105%",
+          "tone": "worse"
+        }
+      ],
+      "field": "items"
+    },
+    {
+      "json": [
+        {
+          "value": "840 ms",
+          "delta": "+105%",
+          "tone": "worse"
+        }
+      ],
+      "field": "items[0].label"
+    },
+    {
+      "json": [
+        {
+          "label": "p95",
+          "value": {},
+          "delta": "+105%",
+          "tone": "worse"
+        }
+      ],
+      "field": "items[0].value"
+    },
+    {
+      "json": [
+        {
+          "label": "p95",
+          "value": "840 ms",
+          "delta": "+105%",
+          "tone": "good"
+        }
+      ],
+      "field": "items[0].tone"
+    },
+    {
+      "json": [
+        {
+          "label": "p95",
+          "value": "840 ms",
+          "delta": "+105%",
+          "tone": "worse",
+          "series": [
+            1,
+            "x"
+          ]
+        }
+      ],
+      "field": "items[0].series[1]"
+    },
+    {
+      "json": {
+        "tiles": [
+          {
+            "label": "p95",
+            "value": "840 ms",
+            "delta": "+105%",
+            "tone": "worse"
+          }
+        ],
+        "items": [
+          {
+            "label": "p95",
+            "value": "840 ms",
+            "delta": "+105%",
+            "tone": "worse"
+          }
+        ]
+      },
+      "field": "tiles"
+    },
+    {
+      "json": {
+        "tiles": []
+      },
+      "field": "tiles"
+    },
+    {
+      "json": {
+        "tiles": [
+          {
+            "label": "p95",
+            "value": "840 ms",
+            "delta": "+105%",
+            "tone": "worse"
+          }
+        ],
+        "source": "https://grafana.example/d/1"
+      },
+      "field": "source"
+    },
+    {
+      "json": {
+        "tiles": [
+          {
+            "label": "p95",
+            "value": "840 ms",
+            "delta": "+105%",
+            "tone": "worse"
+          }
+        ],
+        "source": "mailto:ops@example.com"
+      },
+      "field": "source"
+    },
+    {
+      "json": {
+        "tiles": [
+          {
+            "label": "p95",
+            "value": "840 ms",
+            "delta": "+105%",
+            "tone": "worse"
+          }
+        ],
+        "as_of": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "field": "as_of"
+    },
+    {
+      "json": "42",
+      "field": ""
+    },
+    {
+      "json": {
+        "caption": "Checkout"
+      },
+      "field": "tiles"
+    }
+  ]
+}

@@ -1,0 +1,262 @@
+{
+  "valid": [
+    {
+      "path": "src/documents/store.rs",
+      "lines": [
+        10,
+        40
+      ]
+    },
+    {
+      "path": "src/documents/store.rs",
+      "lines": [
+        10,
+        40
+      ],
+      "commit": "eb25768"
+    },
+    {
+      "path": "src/documents/store.rs",
+      "lines": [
+        10,
+        40
+      ],
+      "commit": "eb25768ceb25768ceb25768ceb25768ceb25768c",
+      "highlight": [
+        12,
+        14
+      ],
+      "diff": {
+        "from": "7499a9d9"
+      }
+    },
+    {
+      "path": "src/documents/store.rs",
+      "lines": [
+        1,
+        200
+      ]
+    },
+    {
+      "path": "src/documents/store.rs",
+      "lines": [
+        10,
+        40
+      ],
+      "highlight": [
+        10,
+        40
+      ]
+    },
+    {
+      "path": "src/documents/store.rs",
+      "lines": [
+        10,
+        40
+      ],
+      "commit": "ABCDEF0"
+    },
+    {
+      "path": "src/documents/store.rs",
+      "lines": [
+        5,
+        5
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "json": {
+        "lines": [
+          10,
+          40
+        ]
+      },
+      "field": "path"
+    },
+    {
+      "json": {
+        "path": "../x.rs",
+        "lines": [
+          10,
+          40
+        ]
+      },
+      "field": "path"
+    },
+    {
+      "json": {
+        "path": "https://github.com/a/b",
+        "lines": [
+          10,
+          40
+        ]
+      },
+      "field": "path"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          10,
+          40
+        ],
+        "commit": "eb2576"
+      },
+      "field": "commit"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          10,
+          40
+        ],
+        "commit": "ggggggg"
+      },
+      "field": "commit"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          10,
+          40
+        ],
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "field": "commit"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs"
+      },
+      "field": "lines"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          40,
+          10
+        ]
+      },
+      "field": "lines"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          1,
+          201
+        ]
+      },
+      "field": "lines"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          0,
+          4
+        ]
+      },
+      "field": "lines[0]"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          1,
+          2,
+          3
+        ]
+      },
+      "field": "lines"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          1,
+          "4"
+        ]
+      },
+      "field": "lines[1]"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          10,
+          40
+        ],
+        "highlight": [
+          9,
+          12
+        ]
+      },
+      "field": "highlight"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          10,
+          40
+        ],
+        "highlight": [
+          12,
+          41
+        ]
+      },
+      "field": "highlight"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          10,
+          40
+        ],
+        "diff": {
+          "from": "xyz"
+        }
+      },
+      "field": "diff.from"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          10,
+          40
+        ],
+        "diff": "7499a9d9"
+      },
+      "field": "diff"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          10,
+          40
+        ],
+        "commit": " eb25768"
+      },
+      "field": "commit"
+    },
+    {
+      "json": {
+        "path": "src/documents/store.rs",
+        "lines": [
+          10,
+          40
+        ],
+        "commit": "eb25768 "
+      },
+      "field": "commit"
+    }
+  ]
+}

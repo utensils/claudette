@@ -65,7 +65,13 @@ export type WarningCode =
   | "blocked_script_host"
   | "blocked_stylesheet_host"
   | "blocked_font_host"
-  | "blocked_image_host";
+  | "blocked_image_host"
+  | "block_schema"
+  | "raw_colour"
+  | "stray_style"
+  | "missing_source"
+  | "code_unpinned"
+  | "missing_alt";
 
 export interface DocumentWarning {
   code: WarningCode;
