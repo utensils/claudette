@@ -1581,6 +1581,7 @@ async fn handle_submit_agent_approval(
     app: &AppHandle,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    ensure_not_factory_session_caller(app, params)?;
     let chat_session_id = param_chat_session_id(params)?;
     let tool_use_id = params
         .get("tool_use_id")
@@ -2376,6 +2377,34 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// Every IPC method that answers a prompt or clears attention refuses a
+    /// factory caller before it reads anything else. The helper above holds
+    /// the policy; this pins that each handler still calls it first, so a
+    /// handler rewritten on a merge cannot drop the guard unnoticed.
+    #[test]
+    fn interaction_handlers_check_the_factory_caller_first() {
+        let src = include_str!("ipc.rs");
+        for (method, handler) in [
+            ("clear_attention", "handle_clear_attention"),
+            ("submit_agent_answer", "handle_submit_agent_answer"),
+            ("submit_plan_approval", "handle_submit_plan_approval"),
+            ("submit_agent_approval", "handle_submit_agent_approval"),
+        ] {
+            let arm = format!("\"{method}\" => {handler}(app, params).await,");
+            assert!(src.contains(&arm), "dispatch arm missing: {arm}");
+            let start = src
+                .find(&format!("async fn {handler}("))
+                .unwrap_or_else(|| panic!("{handler} not found"));
+            let body = &src[start..];
+            let body = &body[body.find("{\n").unwrap() + 2..];
+            let first = body.lines().next().unwrap().trim();
+            assert_eq!(
+                first, "ensure_not_factory_session_caller(app, params)?;",
+                "{handler} must check the factory caller first"
+            );
+        }
     }
 
     /// Regression: the IPC handler historically dropped every agent-
