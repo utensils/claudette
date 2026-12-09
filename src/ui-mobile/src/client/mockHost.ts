@@ -553,7 +553,7 @@ export class MockHost implements Transport {
         providers: ["claude", "codex", "antigravity"].map((provider) => ({
           provider,
           available: false,
-          reason: "not_signed_in",
+          reason: "not_loaded",
           plan: null,
           windows: [],
           fetched_at_ms: null,

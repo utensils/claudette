@@ -10,7 +10,7 @@
 //! (a network call with a token the desktop already loaded); Codex and
 //! Antigravity are read from the caches the desktop fills when its panel
 //! or a chat turn probes them. A provider with nothing cached is reported
-//! `unavailable` rather than probed.
+//! `unavailable` (`not_loaded`) rather than probed.
 
 use serde::{Deserialize, Serialize};
 
@@ -24,8 +24,11 @@ use super::{UsageBucket, UsageSnapshot, codex_account};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnavailableReason {
-    /// Signed out, or never signed in, as far as this host can tell
-    /// without prompting (no cached token, no cached quota).
+    /// Nothing cached yet: the desktop has not read this provider since it
+    /// started (or its token expired). Opening the desktop's Usage panel,
+    /// or a chat turn on that provider, fills it. Not proof of sign-out.
+    NotLoaded,
+    /// The provider refused the cached sign-in (401).
     NotSignedIn,
     /// The provider answered with an error (rate limited, offline).
     FetchFailed,
@@ -210,16 +213,19 @@ fn antigravity(fetched_at_ms: i64, snapshot: &UsageSnapshot) -> ProviderPlanLimi
 pub fn plan_limits(sources: PlanLimitSources<'_>) -> PlanLimits {
     let claude = match &sources.claude {
         Ok(usage) => claude(usage),
+        Err(e) if e == anthropic_oauth::CREDENTIALS_NOT_LOADED_ERROR => {
+            unavailable("claude", UnavailableReason::NotLoaded)
+        }
         Err(e) if is_signed_out_error(e) => unavailable("claude", UnavailableReason::NotSignedIn),
         Err(_) => unavailable("claude", UnavailableReason::FetchFailed),
     };
     let codex = match sources.codex {
         Some((snapshot, probed_at)) => codex(snapshot, probed_at, sources.now_ms),
-        None => unavailable("codex", UnavailableReason::NotSignedIn),
+        None => unavailable("codex", UnavailableReason::NotLoaded),
     };
     let antigravity = match sources.antigravity {
         Some((fetched_at, snapshot)) => antigravity(fetched_at, snapshot),
-        None => unavailable("antigravity", UnavailableReason::NotSignedIn),
+        None => unavailable("antigravity", UnavailableReason::NotLoaded),
     };
     PlanLimits {
         providers: vec![claude, codex, antigravity],
@@ -229,8 +235,7 @@ pub fn plan_limits(sources: PlanLimitSources<'_>) -> PlanLimits {
 /// Whether a Claude fetch error means "no usable sign-in" rather than a
 /// failed request.
 fn is_signed_out_error(error: &str) -> bool {
-    error == anthropic_oauth::CREDENTIALS_NOT_LOADED_ERROR
-        || error.contains("401")
+    error.contains("401")
         || error.contains("credentials not found")
         || error.contains("access token has expired")
 }
@@ -313,9 +318,10 @@ mod tests {
         assert_eq!(agy.fetched_at_ms, Some(99));
     }
 
-    /// Nothing cached: every provider says so explicitly.
+    /// Nothing cached: every provider says so explicitly; a refused
+    /// sign-in is told apart from a cold cache.
     #[test]
-    fn signed_out_providers_are_unavailable() {
+    fn uncached_and_signed_out_providers_are_unavailable() {
         let reply = plan_limits(PlanLimitSources {
             claude: Err(anthropic_oauth::CREDENTIALS_NOT_LOADED_ERROR.into()),
             codex: None,
@@ -324,9 +330,19 @@ mod tests {
         });
         for p in &reply.providers {
             assert!(!p.available, "{}", p.provider);
-            assert_eq!(p.reason, Some(UnavailableReason::NotSignedIn));
+            assert_eq!(p.reason, Some(UnavailableReason::NotLoaded));
             assert!(p.windows.is_empty());
         }
+        let refused = plan_limits(PlanLimitSources {
+            claude: Err("Usage API error (401 Unauthorized): bad token".into()),
+            codex: None,
+            antigravity: None,
+            now_ms: 0,
+        });
+        assert_eq!(
+            refused.providers[0].reason,
+            Some(UnavailableReason::NotSignedIn)
+        );
         let failed = plan_limits(PlanLimitSources {
             claude: Err("Usage API error (429): slow down".into()),
             codex: None,

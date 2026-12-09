@@ -337,7 +337,11 @@ export interface ProviderPlanLimits {
   /** `"claude"`, `"codex"`, `"antigravity"`, or a newer provider. */
   provider: string;
   available: boolean;
-  /** `"not_signed_in"` or `"fetch_failed"` when unavailable. */
+  /**
+   * When unavailable: `"not_loaded"` (the desktop has not read this
+   * provider since it started; not proof of sign-out), `"not_signed_in"`
+   * (the provider refused the sign-in) or `"fetch_failed"`.
+   */
   reason: string | null;
   plan: string | null;
   windows: PlanWindow[];

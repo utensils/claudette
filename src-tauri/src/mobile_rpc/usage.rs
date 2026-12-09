@@ -84,9 +84,20 @@ fn parse_photo_send(params: &Value) -> Result<crate::ipc::SendChatParams, String
     if params.get("attachments").is_some() {
         return Err("send_chat_photos takes `photos`, not `attachments`".into());
     }
+    // The chat is read as `session_id`, else `chat_session_id`, while the
+    // relay records the prompted chat the other way round; two spellings
+    // naming different chats could check one and prompt the other.
+    let spelled = |key: &str| params.get(key).filter(|v| !v.is_null());
+    if let (Some(a), Some(b)) = (spelled("session_id"), spelled("chat_session_id"))
+        && a != b
+    {
+        return Err("session_id and chat_session_id name different chats".into());
+    }
     let inputs: Vec<PhotoInput> = match params.get("photos") {
         None | Some(Value::Null) => Vec::new(),
-        Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("invalid photos: {e}"))?,
+        // A fixed message: serde's would echo the offending value (bytes).
+        Some(v) => serde_json::from_value(v.clone())
+            .map_err(|_| "photos must be a list of {data_base64} objects".to_string())?,
     };
     let photos = photos::validate_photos(&inputs).map_err(|e| e.to_string())?;
     let mut parsed = crate::ipc::parse_send_chat_params(params)?;
@@ -193,5 +204,38 @@ mod tests {
             "attachments": [],
         });
         assert!(parse_photo_send(&raw).err().unwrap().contains("photos"));
+        // A bare string is refused without echoing it.
+        let bare = json!({
+            "chat_session_id": "c1", "message_id": "m1", "content": "x",
+            "photos": "SECRETBYTES",
+        });
+        assert!(
+            !parse_photo_send(&bare)
+                .err()
+                .unwrap()
+                .contains("SECRETBYTES")
+        );
+    }
+
+    /// Two spellings naming different chats are refused; the same chat
+    /// under both is fine.
+    #[test]
+    fn differing_chat_spellings_are_refused() {
+        let photo = json!([{"data_base64": b64(b"\xFF\xD8\xFF\xE0")}]);
+        let both = json!({
+            "session_id": "c1", "chat_session_id": "c2",
+            "message_id": "m1", "content": "x", "photos": photo,
+        });
+        assert!(
+            parse_photo_send(&both)
+                .err()
+                .unwrap()
+                .contains("different chats")
+        );
+        let same = json!({
+            "session_id": "c1", "chat_session_id": "c1",
+            "message_id": "m1", "content": "x", "photos": photo,
+        });
+        assert!(parse_photo_send(&same).is_ok());
     }
 }

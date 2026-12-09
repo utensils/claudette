@@ -91,14 +91,14 @@ Reinstalling the app, moving to a new phone, or removing the relay from the phon
 - If you lose your phone, revoke just that device (**Revoke** in the Share modal, or `claudette-server revoke <id>`). Regenerating the pairing token (`claudette-server regenerate-token`) revokes all existing session tokens.
 - The app sandbox is scoped to the Claudette bundle ID; another app on the same device cannot read it. Keychain items can outlive an uninstall. A reinstalled app has no record of its old pairings, so it never uses their session tokens; the relay key in the Keychain can also outlive an uninstall, but a reinstalled app never reuses it: it makes a new key (see [When the relay needs attention](#when-the-relay-needs-attention)).
 
-## Photos sent from the phone
+## Photo limits on the desktop
 
-When you attach photos to a prompt from the phone, the desktop checks them before the agent sees them:
+The phone app can't attach photos yet. When it can, the desktop will check each photo before the agent sees it:
 
 - Only PNG, JPEG, GIF and WebP images are accepted, judged by the image data itself, not by the file's name or the type the phone reports. Other files, including SVG and HEIC, are refused with an error.
 - Each photo can be at most 3.75 MB, with at most 4 photos and 9 MB in total per message. Larger photos are refused rather than split, so the phone shrinks them before sending.
 - The desktop names the photos itself (`photo-1.jpg`, ...) and keeps them with the chat message in its database, like an image pasted on the desktop. They are deleted along with the message.
-- If the connection drops while a message is sending and the phone sends it again, the desktop recognises the repeat and doesn't send the message twice.
+- If the connection drops while a message is sending and the phone sends it again, the desktop recognizes the repeat and doesn't send the message twice.
 
 Only the desktop app accepts photos for now. A headless server doesn't, and the phone hides the option when connected to one.
 
