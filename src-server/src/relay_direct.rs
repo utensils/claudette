@@ -391,6 +391,49 @@ pub struct DirectListenerConfig {
     /// stops once no session holds a live upgrade token or a direct
     /// connection, and nothing was offered for this long.
     pub idle_check: Duration,
+    /// Tests only: pause the idle task once, after it decided to stop and
+    /// before it stops.
+    #[doc(hidden)]
+    pub idle_gate: Option<Arc<IdleGate>>,
+}
+
+/// A one-shot pause in the listener's idle stop, between its decision and
+/// the shutdown (tests).
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct IdleGate {
+    armed: std::sync::atomic::AtomicBool,
+    reached: tokio::sync::Semaphore,
+    release: tokio::sync::Semaphore,
+}
+
+impl Default for IdleGate {
+    fn default() -> Self {
+        Self {
+            armed: std::sync::atomic::AtomicBool::new(true),
+            reached: tokio::sync::Semaphore::new(0),
+            release: tokio::sync::Semaphore::new(0),
+        }
+    }
+}
+
+impl IdleGate {
+    /// Resolves once the idle task has decided to stop and is paused.
+    pub async fn reached(&self) {
+        let _ = self.reached.acquire().await.map(|p| p.forget());
+    }
+
+    /// Let the paused idle task stop the listener.
+    pub fn release(&self) {
+        self.release.add_permits(1);
+    }
+
+    async fn pass(&self) {
+        if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.reached.add_permits(1);
+            let _ = self.release.acquire().await.map(|p| p.forget());
+        }
+    }
 }
 
 impl Default for DirectListenerConfig {
@@ -400,6 +443,7 @@ impl Default for DirectListenerConfig {
             tls_dir: crate::config_dir(),
             candidates: None,
             idle_check: Duration::from_secs(30),
+            idle_gate: None,
         }
     }
 }
@@ -413,7 +457,10 @@ struct Running {
     idle_task: tokio::task::JoinHandle<()>,
     conn: crate::ws::ConnectionContext,
     acceptor: tokio_rustls::TlsAcceptor,
-    last_offer: Arc<std::sync::Mutex<tokio::time::Instant>>,
+    /// When the last offer went out. The idle task holds this lock from
+    /// its check to its shutdown, and an offer stamps it under the lock,
+    /// so an offer never goes out for a listener that is stopping.
+    last_offer: Arc<tokio::sync::Mutex<tokio::time::Instant>>,
 }
 
 impl Running {
@@ -520,12 +567,13 @@ impl DirectListener {
             ))),
             shutdown: shutdown_rx.clone(),
         };
-        let last_offer = Arc::new(std::sync::Mutex::new(tokio::time::Instant::now()));
+        let last_offer = Arc::new(tokio::sync::Mutex::new(tokio::time::Instant::now()));
         let idle_task = tokio::spawn(stop_when_idle(
             Arc::clone(&ctx.registry),
             Arc::clone(&last_offer),
             self.config.idle_check,
             Arc::clone(&shutdown),
+            self.config.idle_gate.clone(),
         ));
         let mut running = Running {
             bound: Vec::new(),
@@ -555,9 +603,10 @@ impl DirectListener {
 /// direct connection, and no offer within the last `every`.
 async fn stop_when_idle(
     registry: Arc<SessionRegistry>,
-    last_offer: Arc<std::sync::Mutex<tokio::time::Instant>>,
+    last_offer: Arc<tokio::sync::Mutex<tokio::time::Instant>>,
     every: Duration,
     shutdown: Arc<watch::Sender<bool>>,
+    gate: Option<Arc<IdleGate>>,
 ) {
     let mut stop = shutdown.subscribe();
     loop {
@@ -565,15 +614,21 @@ async fn stop_when_idle(
             _ = tokio::time::sleep(every) => {}
             _ = crate::ws::stopped(&mut stop) => return,
         }
-        let offered = *last_offer.lock().unwrap_or_else(|p| p.into_inner());
+        // Held from the check to the shutdown: an offer stamped after the
+        // check waits here, then sees the listener stopped and restarts it.
+        let offered = last_offer.lock().await;
         if offered.elapsed() < every
             || registry.upgrade_tokens().any_live()
             || registry.has_direct_attachment()
         {
             continue;
         }
+        if let Some(gate) = &gate {
+            gate.pass().await;
+        }
         tracing::info!(target: "claudette::relay", "direct connections: idle, listener stopped");
         shutdown.send_replace(true);
+        drop(offered);
         return;
     }
 }
@@ -586,22 +641,39 @@ impl DirectOffer for DirectListener {
             return None;
         }
         let mut running = self.running.lock().await;
-        if running.as_ref().is_some_and(Running::stopped)
-            && let Some(r) = running.take()
-        {
-            r.stop().await;
-        }
-        if running.is_none() {
-            match self.start(ctx, &ips).await {
-                Ok(r) => *running = Some(r),
-                Err(e) => {
-                    tracing::warn!(target: "claudette::relay", error = %e, "direct connections: listener did not start; sessions stay on the relay");
-                    return None;
+        // Twice at most: a listener that stopped while this offer was
+        // being stamped is started again once.
+        let mut live = false;
+        for _ in 0..2 {
+            if running.as_ref().is_some_and(Running::stopped)
+                && let Some(r) = running.take()
+            {
+                r.stop().await;
+            }
+            if running.is_none() {
+                match self.start(ctx, &ips).await {
+                    Ok(r) => *running = Some(r),
+                    Err(e) => {
+                        tracing::warn!(target: "claudette::relay", error = %e, "direct connections: listener did not start; sessions stay on the relay");
+                        return None;
+                    }
                 }
             }
+            let r = running.as_ref()?;
+            // Stamped under the lock the idle task holds from its check to
+            // its shutdown: either it sees this offer and keeps running,
+            // or it has already stopped and this loop starts it again.
+            let mut at = r.last_offer.lock().await;
+            *at = tokio::time::Instant::now();
+            if !r.stopped() {
+                live = true;
+                break;
+            }
+        }
+        if !live {
+            return None;
         }
         let r = running.as_mut()?;
-        *r.last_offer.lock().unwrap_or_else(|p| p.into_inner()) = tokio::time::Instant::now();
         // An address that appeared since the listener started.
         for ip in &ips {
             if !r.bound.iter().any(|a| a.ip() == *ip)

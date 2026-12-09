@@ -473,7 +473,8 @@ async fn handle_request<L: SessionLink>(
 
 /// Accept relayed sessions through `signaling` for `host`. The direct
 /// listener is set up (not started: it binds on a session's first offer)
-/// only when `relay_direct_connections` is on in `db_path`; otherwise the
+/// only when `relay_direct_connections` is on in `db_path` (off when the
+/// database cannot be read); otherwise the
 /// host's hello does not offer `direct_wss`. Separate from
 /// [`start_relay_host_with_direct`] so tests can run it on an in-process
 /// relay.
@@ -486,9 +487,11 @@ pub fn start_acceptor(
     timings: SessionTimings,
     direct_config: DirectListenerConfig,
 ) -> (AcceptorHandle, Option<Arc<DirectListener>>) {
+    // Fails closed: a database that cannot be read keeps sessions on the
+    // relay rather than opening a listener the user may have turned off.
     let direct_on = Database::open(db_path)
         .map(|db| claudette::relay::direct_connections_enabled(&db))
-        .unwrap_or(true);
+        .unwrap_or(false);
     let direct = direct_on.then(|| {
         Arc::new(DirectListener::new(
             Arc::clone(&host),

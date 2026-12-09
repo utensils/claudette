@@ -589,7 +589,6 @@ impl SessionRegistry {
             .collect()
     }
 
-    /// Every live session.
     /// Whether a session is attached to a direct transport right now.
     pub fn has_direct_attachment(&self) -> bool {
         self.all()
@@ -597,6 +596,7 @@ impl SessionRegistry {
             .any(|s| s.is_attached() && s.transport_path() == TransportPath::Direct)
     }
 
+    /// Every live session.
     pub fn all(&self) -> Vec<Arc<LogicalSession>> {
         lock(&self.sessions).values().cloned().collect()
     }

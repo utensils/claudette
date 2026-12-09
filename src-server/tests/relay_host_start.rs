@@ -147,6 +147,11 @@ mod direct {
                 .set_app_setting(claudette::relay::SETTING_DIRECT, v)
                 .unwrap();
         }
+        hello_offers_direct_at(&path).await
+    }
+
+    async fn hello_offers_direct_at(path: &Path) -> (bool, bool) {
+        let path = path.to_path_buf();
         let relay = LoopbackRelay::new(RelayOrigin::parse(ORIGIN).unwrap());
         let account = Uuid::new_v4();
         let host_id = DeviceIdentity::load_or_create_in(&MemoryStore::new(), "a").unwrap();
@@ -191,6 +196,17 @@ mod direct {
     #[tokio::test]
     async fn with_direct_connections_off_the_host_offers_no_direct_path() {
         assert_eq!(hello_offers_direct(Some("false")).await, (false, false));
+    }
+
+    /// A database that cannot be read fails closed: no direct listener.
+    #[tokio::test]
+    async fn an_unreadable_database_keeps_direct_connections_off() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory where the database file should be: it cannot open.
+        let path = dir.path().join("claudette.sqlite");
+        std::fs::create_dir(&path).unwrap();
+        assert!(Database::open(&path).is_err());
+        assert_eq!(hello_offers_direct_at(&path).await, (false, false));
     }
 
     #[tokio::test]

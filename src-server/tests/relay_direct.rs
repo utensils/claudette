@@ -33,7 +33,7 @@ use claudette::remote_access::{AuthorizedCall, FORBIDDEN_RPC_CODE, Role};
 use claudette::transport::ws::WebSocketTransport;
 use claudette::transport::{EVENTS_DROPPED_EVENT, ServerEvent, Transport};
 use claudette_server::relay::RpcSessionServer;
-use claudette_server::relay_direct::{DirectListener, DirectListenerConfig};
+use claudette_server::relay_direct::{DirectListener, DirectListenerConfig, IdleGate};
 use claudette_server::{RpcHost, ServerOptions};
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, broadcast};
@@ -139,6 +139,8 @@ struct Offer {
     candidates: Option<Vec<Candidate>>,
     /// The listener's idle check (default 30 s).
     idle_check: Option<Duration>,
+    /// Pause the listener's idle stop once (see `IdleGate`).
+    idle_gate: Option<Arc<IdleGate>>,
 }
 
 struct TestOffer {
@@ -254,6 +256,7 @@ impl World {
                 tls_dir: tls.path().to_path_buf(),
                 candidates: Some(vec!["127.0.0.1".parse().unwrap()]),
                 idle_check: offer.idle_check.unwrap_or(Duration::from_secs(30)),
+                idle_gate: offer.idle_gate.clone(),
             },
         ));
         let acceptor = run_acceptor(
@@ -1482,4 +1485,45 @@ async fn a_role_change_during_the_cutover_reaches_the_direct_socket() {
     .await
     .expect("the role was stated on the direct socket");
     assert_eq!(changed.payload["role"], "viewer");
+}
+
+/// An offer that races the idle stop (the idle task has decided to stop
+/// but not stopped yet) still hands out a listener that answers: the offer
+/// waits for the stop, sees it, and starts the listener again.
+#[tokio::test]
+async fn an_offer_racing_the_idle_stop_gets_a_listener_that_answers() {
+    let gate = Arc::new(IdleGate::default());
+    let w = World::new(Offer {
+        // Long enough that the restarted listener is not idle again before
+        // the test connects.
+        idle_check: Some(Duration::from_millis(600)),
+        idle_gate: Some(Arc::clone(&gate)),
+        ..Offer::default()
+    })
+    .await;
+    w.listening().await;
+    tokio::time::timeout(Duration::from_secs(5), gate.reached())
+        .await
+        .expect("the idle task decided to stop");
+    let offer = {
+        let listener = Arc::clone(&w.listener);
+        let ctx = w.ctx();
+        tokio::spawn(async move { listener.endpoint(&ctx).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    gate.release();
+    let e = tokio::time::timeout(Duration::from_secs(5), offer)
+        .await
+        .expect("offered in time")
+        .unwrap()
+        .expect("an endpoint");
+    // Let a stop that raced the offer land before connecting.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let conn = WebSocketTransport::connect(
+        "127.0.0.1",
+        e.candidates[0].port,
+        Some(&hex::encode(e.cert_fingerprint)),
+    )
+    .await;
+    assert!(conn.is_ok(), "the offered listener answers");
 }
