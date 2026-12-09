@@ -65,33 +65,34 @@ Builds a signed release IPA for an iPhone (`tauri ios build --target aarch64 --e
 Xcode's automatic signing creates the certificate and profile. It authenticates one of two ways:
 
 - **An Apple account signed in to Xcode** (Settings > Accounts) with access to the team. Leave the `APPLE_API_*` variables unset.
-- **An App Store Connect API key** (how CI signs): set `APPLE_API_KEY` (key ID), `APPLE_API_ISSUER` (issuer ID) and `APPLE_API_KEY_PATH` (the `.p8` file, named `AuthKey_<key ID>.p8`). The Tauri CLI passes them to `xcodebuild`; it rejects a partial set.
+- **An App Store Connect API key** (how CI signs): set `APPLE_API_KEY` (key ID), `APPLE_API_ISSUER` (issuer ID) and `APPLE_API_KEY_PATH` (the `.p8` file). The Tauri CLI passes them to `xcodebuild`; it rejects a partial set.
 
-`ios-archive` ends by checking the IPA (`scripts/ios-sim.sh verify`, which takes any `.ipa` or `.app`): `CFBundleShortVersionString` is the version from `Cargo.toml`, `CFBundleVersion` is `IOS_BUILD_NUMBER`, the bundle ID is `tauri.conf.json`'s, `ITSAppUsesNonExemptEncryption` is `false`, and the embedded provisioning profile is an App Store one (no devices, no `get-task-allow`). The generated `gen/apple/ExportOptions.plist` says `method = debugging`; that is expected. The CLI merges `--export-method` into a temporary copy for the export, so check the IPA, not that file.
+`ios-archive` ends by checking the IPA (`scripts/ios-sim.sh verify`, which takes any `.ipa` or `.app`): `CFBundleShortVersionString` is the version from `Cargo.toml`, `CFBundleVersion` is `IOS_BUILD_NUMBER`, the bundle ID is `tauri.conf.json`'s, `ITSAppUsesNonExemptEncryption` is `false`, `codesign --verify --strict` passes, and for an IPA the embedded provisioning profile is an App Store one (no devices, no `get-task-allow`) whose `application-identifier` is `<team>.dev.claudette.mobile`, with the app signed by that team (the team is compared, never printed). The generated `gen/apple/ExportOptions.plist` says `method = debugging`; that is expected. The CLI merges `--export-method` into a temporary copy for the export, so check the IPA, not that file.
 
 ```bash
-make ios-upload APPLE_API_KEY=<key id> APPLE_API_ISSUER=<issuer id> APPLE_API_KEY_PATH=<dir>/AuthKey_<key id>.p8
+make ios-upload APPLE_API_KEY=<key id> APPLE_API_ISSUER=<issuer id> APPLE_API_KEY_PATH=<path to the .p8>
 ```
 
-Checks the IPA again and uploads it with `xcrun altool --upload-app`. It appears in TestFlight once Apple has processed it. Prefer the workflow below: its run numbers are the build numbers, and a hand upload with a higher number makes its next uploads fail.
+Checks the IPA again and uploads it with `xcrun altool --upload-app --p8-file-path` (Xcode 26's altool; an older one needs the file named `AuthKey_<key id>.p8`). It appears in TestFlight once Apple has processed it. Prefer the workflow below: its run numbers are the build numbers, and a hand upload with a higher number makes its next uploads fail.
 
 ## TestFlight workflow
 
-`.github/workflows/testflight.yml`, started by hand (Actions > TestFlight > Run workflow; GitHub only offers it once the file is on `main`). Inputs: `ref` (default `feat/mobile`) and `upload` (default on). It checks out `ref` and runs that ref's `make ios-setup`, `build-ui-mobile`, `ios-archive` and `ios-upload`, with the Rust and Tauri CLI versions from that ref's `mise.toml`, so the file on `main` builds any branch that has these targets.
+`.github/workflows/testflight.yml`, started by hand (Actions > TestFlight > Run workflow; GitHub only offers it once the file is on `main`). Inputs: `ref` (default `feat/mobile`) and `mode`. Each job checks out `ref` and runs that ref's make targets with the Rust and Tauri CLI versions from that ref's `mise.toml`, so the file on `main` builds any branch that has these targets.
 
-- **Build number:** `github.run_number`, which grows by one per run of the workflow. A re-run keeps its number, so re-run only a run that did not upload. Renaming the workflow file would restart the count.
-- **Secrets** (repository secrets; names only, the values are the owner's):
+- **`mode: simulator`** (default): job `simulator`, no environment and no secrets, no approval. `make ios-sim-build`, `verify`, and the zipped `.app` attached for three days. Uses the Rust cache.
+- **`mode: testflight-dry-run` / `testflight`**: job `testflight`, in the protected environment `testflight` (the owner is its required reviewer; each run waits for approval). Its first step, before checkout, fails naming each missing or malformed secret, never a value. Then `ios-archive` (which verifies the IPA) and, for `testflight`, `ios-upload`. No Rust cache, restored or saved. The signed IPA is never attached: it carries the team ID.
+- **Build number:** `github.run_number`, which grows by one per run. A re-run keeps its number, so re-run only a run that did not upload. Renaming the workflow file would restart the count.
+- **Secrets** (in the `testflight` environment; names only, the values are the owner's):
 
   | Secret | Becomes | What |
   |---|---|---|
   | `APPLE_DEVELOPMENT_TEAM` | `APPLE_DEVELOPMENT_TEAM` | Team ID |
   | `APPLE_API_ISSUER` | `APPLE_API_ISSUER` | Issuer ID (App Store Connect > Users and Access > Integrations) |
   | `APPLE_API_KEY_ID` | `APPLE_API_KEY` | Key ID of an API key with Admin access |
-  | `APPLE_API_PRIVATE_KEY` | file at `APPLE_API_KEY_PATH` | The `.p8` file's contents, written with mode 600 to `$RUNNER_TEMP/asc/private_keys/AuthKey_<key ID>.p8` and deleted in an always-run step |
+  | `APPLE_API_PRIVATE_KEY` | file at `APPLE_API_KEY_PATH` | The `.p8` file's contents, written with mode 600 to `$RUNNER_TEMP/asc/api-key.p8` and deleted in an always-run step |
 
-- **Modes:** all four secrets set: signed IPA, verified, then uploaded (or attached for three days with `upload` off). No secrets and `upload` off: unsigned debug simulator build, attached for three days. Anything else: the first job fails and names each missing secret.
-- **Build log:** attached for seven days after `scripts/ios-sim.sh redact-log` replaces the team ID, key ID, issuer ID and key path with `***`. It fails, and the log is not attached, if any of those or any line of the key remains.
-- **Runner:** `macos-26` with its default Xcode. The job installs `xcodegen`, `cocoapods` and `libimobiledevice` if missing, and the iOS platform if no simulator runtime matches the SDK.
+- **Build log:** attached for seven days. In the signed job, `scripts/ios-sim.sh redact-log` first replaces the team ID, key ID, issuer ID and key path with `***`, and fails, so the log is not attached, if any of those or any line of the key remains.
+- **Runner:** `macos-26` with its default Xcode. The jobs install `xcodegen`, `cocoapods` and `libimobiledevice` if missing (`tauri ios init` would otherwise install them itself), and the iOS platform if no simulator runtime matches the SDK.
 
 ## Running
 

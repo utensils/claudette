@@ -28,7 +28,8 @@
 #                           never stored in the repo.
 #   APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH
 #                           an App Store Connect API key: its key ID, issuer ID and
-#                           the path of its .p8 file, named AuthKey_<key ID>.p8.
+#                           the path of its .p8 file (any name with Xcode 26's
+#                           altool; AuthKey_<key ID>.p8 for an older one).
 #                           Required by `upload`. For `archive` they are optional
 #                           and all-or-nothing: set, the Tauri CLI signs with the key
 #                           (how CI signs, .github/workflows/testflight.yml); unset,
@@ -58,7 +59,7 @@ app_bg="#1c1815"
 icon_source="$repo_root/assets/logo.png"
 
 die() { echo "ios-sim: $*" >&2; exit 1; }
-usage() { sed -n '2,37p' "$0" >&2; }
+usage() { sed -n '2,38p' "$0" >&2; }
 
 [ "$(uname -s)" = Darwin ] || die "iOS builds need macOS with Xcode"
 
@@ -308,6 +309,12 @@ cmd_verify() {
   fi
   check CFBundleIdentifier "$expect_id" "$(plist_get "$plist" CFBundleIdentifier)"
   check ITSAppUsesNonExemptEncryption false "$(plist_get "$plist" ITSAppUsesNonExemptEncryption)"
+  if codesign --verify --strict --deep "$app" 2>/dev/null; then
+    echo "ios-sim: code signature = valid (codesign --verify --strict)"
+  else
+    echo "ios-sim: the code signature does not verify (codesign --verify --strict --deep)" >&2
+    failed=1
+  fi
 
   if [ -n "$work" ]; then
     local profile="$app/embedded.mobileprovision" decoded="$work/profile.plist"
@@ -324,6 +331,20 @@ cmd_verify() {
       failed=1
     else
       echo "ios-sim: provisioning profile = App Store distribution (no devices, get-task-allow false)"
+      # The team is compared, never printed: APPLE_DEVELOPMENT_TEAM when
+      # set, otherwise the profile's own team.
+      local team signed_team
+      team="${APPLE_DEVELOPMENT_TEAM:-$(plist_get "$decoded" TeamIdentifier:0 || true)}"
+      signed_team="$(codesign -d --verbose=2 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+      if [ -z "$team" ] || [ "$(plist_get "$decoded" Entitlements:application-identifier || true)" != "$team.$expect_id" ]; then
+        echo "ios-sim: the profile's application-identifier is not <team>.$expect_id" >&2
+        failed=1
+      elif [ "$signed_team" != "$team" ]; then
+        echo "ios-sim: the app is signed by another team than the profile's or APPLE_DEVELOPMENT_TEAM's" >&2
+        failed=1
+      else
+        echo "ios-sim: application-identifier = <team>.$expect_id, signed by the same team"
+      fi
     fi
   fi
   [ "$failed" -eq 0 ] || die "$path does not match the tracked configuration"
@@ -338,9 +359,19 @@ require_api_key() {
   done
   [ "${#missing[@]}" -eq 0 ] || die "set ${missing[*]} (an App Store Connect API key; see src-mobile/README.md)"
   [ -f "$APPLE_API_KEY_PATH" ] || die "APPLE_API_KEY_PATH does not name a file"
-  # altool finds the key by file name in $API_PRIVATE_KEYS_DIR.
-  [ "$(basename "$APPLE_API_KEY_PATH")" = "AuthKey_${APPLE_API_KEY}.p8" ] \
-    || die "the file at APPLE_API_KEY_PATH must be named AuthKey_<APPLE_API_KEY>.p8 (altool finds it by that name)"
+}
+
+# altool's arguments for the key file. Xcode 26's altool takes the path
+# (--p8-file-path); an older one only searches $API_PRIVATE_KEYS_DIR for
+# AuthKey_<key ID>.p8.
+altool_key_args() {
+  if xcrun altool --help 2>&1 | grep -q -- '--p8-file-path'; then
+    echo "--p8-file-path"
+  elif [ "$(basename "$APPLE_API_KEY_PATH")" = "AuthKey_${APPLE_API_KEY}.p8" ]; then
+    echo "--dir"
+  else
+    die "this altool has no --p8-file-path; name the key file AuthKey_<APPLE_API_KEY>.p8"
+  fi
 }
 
 # Uploads to App Store Connect, where it appears in TestFlight once Apple
@@ -352,8 +383,11 @@ cmd_upload() {
   [ -n "$ipa" ] || ipa="$(built_ipa)"
   [ -n "$ipa" ] || die "no IPA to upload; run \`make ios-archive\` first"
   cmd_verify "$ipa"
+  local how key_args=()
+  how="$(altool_key_args)" || exit 1
+  if [ "$how" = --p8-file-path ]; then key_args=(--p8-file-path "$APPLE_API_KEY_PATH"); fi
   API_PRIVATE_KEYS_DIR="$(dirname "$APPLE_API_KEY_PATH")" xcrun altool --upload-app \
-    -f "$ipa" -t ios --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER" \
+    -f "$ipa" -t ios --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER" ${key_args[@]+"${key_args[@]}"} \
     || die "altool could not upload ${ipa#"$repo_root"/} (its errors are above)"
   echo "ios-sim: uploaded ${ipa#"$repo_root"/} to App Store Connect"
 }
