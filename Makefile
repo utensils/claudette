@@ -170,3 +170,21 @@ relay-dev: ## Run the relay locally on PORT (default 4000)
 # (Rust). RELAY_DIR=<path> runs another relay checkout (CI: Relay skew).
 relay-e2e: ## End-to-end: a real relay on a throwaway DB, the Rust client and a headless host
 	cd $(RELAY) && $(RUN) ../scripts/relay-e2e.sh
+
+# --- iOS simulator (src-mobile) ---------------------------------------------------
+# macOS with Xcode only. No signing identity needed. src-mobile/gen/ is
+# generated (gitignored); see src-mobile/README.md "Build for the iOS simulator".
+
+.PHONY: ios-setup ios-init ios-sim-build ios-sim-run
+
+ios-setup: ## iOS Rust targets + src/ui-mobile deps; checks xcodegen, cocoapods, libimobiledevice
+	$(RUN) scripts/ios-sim.sh setup
+
+ios-init: ## Regenerate src-mobile/gen/apple (the Xcode project) from tracked config
+	$(RUN) scripts/ios-sim.sh init
+
+ios-sim-build: ## Debug build of the iOS app for the simulator (runs ios-init if needed)
+	$(RUN) scripts/ios-sim.sh build
+
+ios-sim-run: ## Install and launch the last simulator build (IOS_SIM_DEVICE="iPhone 16")
+	$(RUN) scripts/ios-sim.sh run
