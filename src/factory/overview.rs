@@ -70,6 +70,10 @@ pub(crate) struct Facts {
     pub questions: HashMap<String, String>,
     /// Each task's review loop, by task id.
     pub loops: HashMap<String, TaskLoop>,
+    /// Member runs with a prompt the lead left unanswered past the
+    /// escalation threshold (`prompt_escalation`): listed for the owner
+    /// even while the lead can handle prompts.
+    pub escalated: HashSet<String>,
 }
 
 /// One read pass for `factory_id`, with the snapshot judged by `inputs`.
@@ -112,6 +116,13 @@ pub(crate) fn load(
             questions.insert(run.id.clone(), text);
         }
     }
+    let escalated = super::prompt_escalation::escalated_or_due_runs(
+        db,
+        factory_id,
+        &runs,
+        now,
+        super::prompt_escalation::escalation_threshold(db)?,
+    )?;
     Ok(Facts {
         factory,
         snap,
@@ -124,6 +135,7 @@ pub(crate) fn load(
         busy_sessions: inputs.busy_sessions.clone(),
         questions,
         loops,
+        escalated,
     })
 }
 
@@ -230,6 +242,8 @@ pub fn blocked_by(task: &str, tasks: &[FactoryTask]) -> Vec<String> {
 /// of surfacing as owner blockers in `needs_you`; when false (paused,
 /// budget-held, lead stopped by the owner, or lead session missing/stopped),
 /// they escalate to `needs_you` so the owner can unblock them directly.
+/// Either way a prompt the lead left unanswered past the escalation
+/// threshold is listed ([`Facts::escalated`]).
 fn lead_can_handle_prompts(f: &Facts) -> bool {
     let has_live_lead_run = f
         .runs
@@ -323,7 +337,10 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
         .iter()
         .filter(|r| r.status == RunStatus::NeedsAttention)
     {
-        if run.role_kind != RoleKind::Lead && lead_handles_subagents {
+        if run.role_kind != RoleKind::Lead
+            && lead_handles_subagents
+            && !f.escalated.contains(&run.id)
+        {
             continue;
         }
         let note = f.events.iter().rev().find(|e| {

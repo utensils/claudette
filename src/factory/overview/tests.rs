@@ -1683,3 +1683,70 @@ fn active_lead_handles_subagent_prompts_while_paused_budget_held_stopped_or_miss
         missing.needs_you
     );
 }
+
+#[test]
+fn an_overdue_member_prompt_is_listed_once_while_the_lead_is_live() {
+    use crate::factory::lead::create_factory_with_lead;
+    use crate::factory::orchestration::{AttentionPrompt, set_attention_for_prompt};
+    use crate::factory::prompt_escalation::{
+        DEFAULT_PROMPT_ESCALATION_SECONDS, PROMPT_ESCALATION_SETTING, claim, due,
+    };
+
+    let db = Database::open_in_memory().unwrap();
+    seed(&db);
+    let (f, _lead_run) =
+        create_factory_with_lead(&db, new_factory("lead"), Vec::new(), lead_input()).unwrap();
+    let t = add_task(&db, &f, "Export CSV");
+    let worker = start(&db, &f, &t, RoleKind::Implement, "w1");
+    set_attention_for_prompt(
+        &db,
+        &worker.id,
+        &AttentionPrompt {
+            request_id: "req-csv".into(),
+            kind: "question".into(),
+            tool_name: "AskUserQuestion".into(),
+            summary: "Commas or semicolons?".into(),
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let at = |now: DateTime<Utc>| factory_overview(&db, &f.id, now - Duration::hours(1), now);
+    let waiting = |o: &FactoryOverview| {
+        o.needs_you
+            .iter()
+            .filter(|n| n.run_id.as_deref() == Some(worker.id.as_str()))
+            .count()
+    };
+
+    // Before the threshold the lead has it.
+    assert_eq!(waiting(&at(Utc::now() + Duration::seconds(60)).unwrap()), 0);
+
+    // Past it, the live lead notwithstanding, the owner sees it: once.
+    let late = Utc::now() + Duration::seconds(DEFAULT_PROMPT_ESCALATION_SECONDS + 1);
+    let o = at(late).unwrap();
+    assert_eq!(waiting(&o), 1, "{:?}", o.needs_you);
+    let item = o
+        .needs_you
+        .iter()
+        .find(|n| n.run_id.as_deref() == Some(worker.id.as_str()))
+        .unwrap();
+    assert_eq!(item.kind, NeedKind::Question);
+    assert_eq!(item.summary, "Commas or semicolons?");
+
+    // Escalated, it stays listed once; with the factory paused (the lead
+    // cannot handle prompts) it is still one item, not two.
+    assert!(claim(&db, &due(&db, &f.id, late, Some(300)).unwrap()[0], late).unwrap());
+    assert_eq!(waiting(&at(late).unwrap()), 1);
+    pause_factory(&db, &f.id).unwrap();
+    assert_eq!(waiting(&at(late).unwrap()), 1);
+    resume_factory(&db, &f.id).unwrap();
+
+    // Threshold 0: escalation off, but the escalated prompt stays listed
+    // until it is cleared.
+    db.set_app_setting(PROMPT_ESCALATION_SETTING, "0").unwrap();
+    assert_eq!(waiting(&at(late).unwrap()), 1);
+
+    // Cleared by anyone: gone.
+    set_attention(&db, &worker.id, false).unwrap().unwrap();
+    assert_eq!(waiting(&at(late).unwrap()), 0);
+}

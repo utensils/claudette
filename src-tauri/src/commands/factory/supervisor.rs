@@ -7,7 +7,9 @@
 //! factory is active or paused: each session's last activity is flushed to
 //! its run, overdue runs are settled `timed_out` and their agents stopped,
 //! attention flags are synced from the live sessions, reconcile runs again,
-//! silent runs are found (`stall.rs`), and pending wakes are re-triggered.
+//! silent runs are found (`stall.rs`), member prompts the lead left
+//! unanswered escalate to the owner (`prompt_escalation.rs`), and pending
+//! wakes are re-triggered.
 //!
 //! It touches no audio, microphone or other permission-prompting API, and
 //! never holds a DB connection across an await.
@@ -90,6 +92,10 @@ pub(crate) async fn tick(host: &Host, now: DateTime<Utc>) {
     log(
         super::stall::watch_silence(host, now).await,
         "silence check",
+    );
+    log(
+        super::prompt_escalation::watch(host, now).await,
+        "prompt escalation",
     );
     log(retrigger_wakes(host), "wake re-trigger");
 }

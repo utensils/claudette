@@ -43,6 +43,8 @@
 //! - [`estimate`]: the setup sheet's cost and time estimate.
 //! - [`insights`]: spend per run and per hour, the Tracks timeline, and the
 //!   app dashboard's factory overview.
+//! - [`prompt_escalation`]: a member prompt the lead left unanswered too
+//!   long escalates to the owner, once.
 
 pub mod approval;
 pub mod briefs;
@@ -63,6 +65,7 @@ pub mod orchestration;
 pub(crate) mod outcome;
 pub mod overview;
 pub mod owner_review;
+pub mod prompt_escalation;
 pub mod prompts;
 pub mod proposal;
 pub mod recipe;

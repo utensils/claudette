@@ -175,6 +175,11 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
     fn emit_factory_updated(&self, factory_id: &str);
     /// Notify the owner about a high-signal factory owner action. No-op in tests.
     fn notify_owner_action(&self, _factory_id: &str, _action_title: &str, _is_approval: bool) {}
+    /// Notify the owner that a member's prompt escalated to them
+    /// (`prompt_escalation`), through the attention notification a session
+    /// prompt fires, whatever `factory_subagent_notifications` says.
+    /// `kind` is the prompt's kind (`question`, `plan`, `approval`).
+    fn notify_prompt_escalated(&self, _workspace_id: &str, _kind: &str) {}
     /// Steer `prompt` into the session's running turn, as the composer's
     /// steer does. Fails when the session has no steerable turn.
     async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String>;
@@ -533,6 +538,10 @@ impl FactoryHost for TauriHost {
 
     fn notify_owner_action(&self, factory_id: &str, action_title: &str, is_approval: bool) {
         super::notifications::notify_owner_action(&self.app, factory_id, action_title, is_approval);
+    }
+
+    fn notify_prompt_escalated(&self, workspace_id: &str, kind: &str) {
+        super::notifications::notify_prompt_escalated(&self.app, workspace_id, kind);
     }
 
     async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String> {

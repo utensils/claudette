@@ -218,6 +218,23 @@ pub(crate) fn notify_owner_action(
     );
 }
 
+/// Fire the attention notification a session prompt fires (OS banner,
+/// sound, `notification_command`) for a member prompt the lead left
+/// unanswered, regardless of [`FACTORY_SUBAGENT_NOTIFICATIONS_KEY`]: the
+/// supervisor calls it once per escalated prompt. A plan is a Plan and
+/// anything else an Ask, as the session path classifies (`ExitPlanMode`
+/// or not).
+pub(crate) fn notify_prompt_escalated(app: &AppHandle, workspace_id: &str, kind: &str) {
+    crate::tray::notify_attention(app, workspace_id, escalation_attention_kind(kind));
+}
+
+fn escalation_attention_kind(kind: &str) -> crate::state::AttentionKind {
+    match kind {
+        "plan" => crate::state::AttentionKind::Plan,
+        _ => crate::state::AttentionKind::Ask,
+    }
+}
+
 /// Fire a high-signal OS notification + sound when a factory completes.
 /// Clicking the banner focuses `factory.lead_workspace_id`.
 pub(crate) fn notify_factory_completed(app: &AppHandle, factory_id: &str) {
@@ -513,6 +530,19 @@ mod tests {
         db.set_app_setting(FACTORY_SUBAGENT_NOTIFICATIONS_KEY, "true")
             .unwrap();
         assert!(!should_suppress_worker_workspace_sound(&db_path));
+    }
+
+    #[test]
+    fn an_escalated_plan_rings_as_a_plan_and_anything_else_as_a_question() {
+        use crate::state::AttentionKind;
+        assert_eq!(escalation_attention_kind("plan"), AttentionKind::Plan);
+        for kind in ["question", "approval", "prompt", ""] {
+            assert_eq!(
+                escalation_attention_kind(kind),
+                AttentionKind::Ask,
+                "{kind}"
+            );
+        }
     }
 
     #[test]

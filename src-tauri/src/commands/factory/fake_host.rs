@@ -71,6 +71,8 @@ pub(crate) struct FakeHost {
     pub updated: Mutex<Vec<String>>,
     /// High-signal owner notifications recorded during tests: `(factory_id, title, is_approval)`.
     pub owner_notifications: Mutex<Vec<(String, String, bool)>>,
+    /// Escalated-prompt notifications recorded during tests: `(workspace_id, kind)`.
+    pub escalation_notifications: Mutex<Vec<(String, String)>>,
     /// Sessions with a live agent entry.
     pub live: Mutex<HashMap<String, SessionLiveness>>,
     /// Operations that fail: "create_workspace", "create_session", "send".
@@ -126,6 +128,7 @@ impl FakeHost {
             calls: Mutex::default(),
             updated: Mutex::default(),
             owner_notifications: Mutex::default(),
+            escalation_notifications: Mutex::default(),
             live: Mutex::default(),
             fail: Mutex::default(),
             create_workspace_delay: Mutex::new(Duration::ZERO),
@@ -442,6 +445,13 @@ impl FactoryHost for FakeHost {
             action_title.to_string(),
             is_approval,
         ));
+    }
+
+    fn notify_prompt_escalated(&self, workspace_id: &str, kind: &str) {
+        self.escalation_notifications
+            .lock()
+            .unwrap()
+            .push((workspace_id.to_string(), kind.to_string()));
     }
 
     async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String> {
