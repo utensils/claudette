@@ -97,7 +97,9 @@ impl PullRequestHost for DesktopScm<'_> {
         let workspace_id = workspace_id.to_string();
         async move {
             let detail = scm::scm_refresh(workspace_id, app.state::<AppState>()).await?;
+            // A missing CLI is reported as `scm_create_pr` reports it.
             changes::pr_lookup(detail.pull_request, detail.error)
+                .map_err(|err| crate::missing_cli::handle_err(&app, &err).unwrap_or(err))
         }
     }
 
