@@ -125,7 +125,7 @@ for attempt in 1 2 3; do
   log "starting relay on $url (attempt $attempt)"
   relay_env PORT="$port" RELAY_ORIGIN="$url" \
     RELAY_FEATURE_PIPE=true RELAY_FEATURE_INVITE_CODES=true \
-    mix phx.server >>"$relay_log" 2>&1 &
+    mix phx.server </dev/null >>"$relay_log" 2>&1 &
   relay_pid=$!
   healthy=false
   for _ in $(seq 1 600); do
@@ -156,7 +156,7 @@ set -m
   RELAY_E2E_PSQL="$(command -v psql)" \
     cargo test -p claudette-server --test relay_e2e -- \
       --ignored --nocapture --test-threads=1 ${RELAY_E2E_TESTS:-} 2>&1 | tee "$test_log"
-) &
+) </dev/null &
 test_pid=$!
 set +m
 status=0

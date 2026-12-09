@@ -652,9 +652,12 @@ async fn relay_phase1_end_to_end() {
     account.stop().await;
 }
 
-/// A device of another account has no grant in phase 1: it cannot even
-/// ask, because its own log does not list the host, and nothing reaches
-/// the host.
+/// A device of another account has no grant in phase 1. Its own verified
+/// log does not list the host, so its client refuses to ask: the check is
+/// client-side and nothing reaches the relay's signalling or the host.
+/// The host-side refusal of a request sent anyway (`no_access`) is covered
+/// in-process by `relay_sessions.rs`; cross-account grants arrive with
+/// invite with role (#1129).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs a running relay: make relay-e2e"]
 async fn another_accounts_device_gets_no_session() {
