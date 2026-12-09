@@ -1,8 +1,8 @@
 import { arr, asRecord, num, str, type Json } from "./decode";
 
-// PROVISIONAL: everything here except A1 (inbox, #1184) and A2 (changes,
-// #1185), whose server sides are in, is typed from issues #1186 (A3, usage)
-// and #1187 (A4, factories), whose server side has not merged. When one merges, change its names and wire
+// PROVISIONAL: everything here except A1 (inbox, #1184), A2 (changes,
+// #1185) and A3 (usage, #1186), whose server sides are in, is typed from
+// issue #1187 (A4, factories), whose server side has not merged. When it merges, change its names and wire
 // shapes here (and its fixtures in ./mockHost.ts); nothing else in the
 // client names them. Features listed here are gated like any other, so a
 // host that lacks them (every host today) hides them.
@@ -290,38 +290,117 @@ export interface WorkspaceChurn {
 }
 
 // ---------- A3: usage (#1186) ----------
+// Final: matches `claudette::model::capabilities::usage` and the hosts'
+// `usage` handlers. Only the desktop serves plan limits, models and photos.
 
 export const USAGE_FEATURE = {
-  usage: "usage",
+  usageSummary: "usage_summary",
   planLimits: "plan_limits",
-  models: "models",
+  modelList: "model_list",
   photoAttachments: "photo_attachments",
 } as const;
 
-export type UsageRange = "today" | "30d";
+/** Reserved for cost by model; no host advertises it yet. */
+export const USAGE_BY_MODEL_FEATURE = "usage_by_model";
 
-export interface UsageSummary {
+/** One window of `get_usage_summary` (local calendar days). */
+export interface RangeUsage {
   cost_usd: number;
   sessions: number;
-  success_rate: number | null;
-  tokens: number;
-  by_model: { model: string; cost_usd: number }[];
+  /** 0 to 1. */
+  success_rate: number;
+  input_tokens: number;
+  output_tokens: number;
+  /** 0 to 1. */
+  cache_hit_rate: number;
 }
 
-export interface PlanLimitWindow {
-  provider: string;
-  name: string;
+export interface UsageSummary {
+  today: RangeUsage;
+  "30d": RangeUsage;
+}
+
+export interface PlanWindow {
+  /** The desktop's bucket key (`session_5h`, `week_all`, `codex_primary`, ...). */
+  key: string;
+  label: string;
+  /** 0 to 100; null for an unbounded readout such as a credit balance. */
   percent_used: number | null;
-  resets_at: string | null;
-  /** Set when the provider is signed out or unreachable. */
-  unavailable?: string | null;
+  /** Unix ms; null when the provider gave none. */
+  resets_at_ms: number | null;
+  /** The desktop's readout (`"24%"`, `"$4.20"`). */
+  display: string;
+  exhausted: boolean;
 }
 
-export interface ModelOption {
-  backend_id: string;
-  model: string;
-  display_name: string;
-  efforts?: string[];
+export interface ProviderPlanLimits {
+  /** `"claude"`, `"codex"`, `"antigravity"`, or a newer provider. */
+  provider: string;
+  available: boolean;
+  /** `"not_signed_in"` or `"fetch_failed"` when unavailable. */
+  reason: string | null;
+  plan: string | null;
+  windows: PlanWindow[];
+  fetched_at_ms: number | null;
+}
+
+export interface PlanLimits {
+  providers: ProviderPlanLimits[];
+}
+
+export interface ModelEntry {
+  id: string;
+  label: string;
+  context_window_tokens: number;
+}
+
+/**
+ * A backend a new chat can use. The built-in Claude Code backend
+ * (`id: "anthropic"`) comes with `models: []`: its curated models and
+ * per-model effort levels live client-side, in the desktop's TS registry
+ * (`src/ui/src/components/chat/modelRegistry.ts`, `reasoningControls.ts`,
+ * `modelCapabilities.ts`).
+ */
+export interface BackendEntry {
+  id: string;
+  label: string;
+  kind: string;
+  default_model: string | null;
+  models: ModelEntry[];
+  supports_thinking: boolean;
+  supports_effort: boolean;
+  supports_fast_mode: boolean;
+  /** Which effort scale to show: `"claude"`, `"codex"` or `"antigravity"`. */
+  reasoning: string;
+}
+
+export interface ModelList {
+  backends: BackendEntry[];
+  default_backend_id: string;
+}
+
+/** Host limits for `send_chat_photos` (PNG, JPEG, GIF or WebP, by content). */
+export const PHOTO_LIMITS = {
+  maxBytesPerPhoto: 3_932_160,
+  maxPhotos: 4,
+  maxTotalBytes: 9 * 1024 * 1024,
+} as const;
+
+export interface SendChatPhotosParams {
+  chat_session_id: string;
+  content: string;
+  /** Required: a retry with the same id is answered `duplicate: true`. */
+  message_id: string;
+  /** Base64 image bytes; the host ignores any name or type sent with them. */
+  photos: { data_base64: string }[];
+  permission_level?: string;
+  model?: string;
+  backend_id?: string;
+  plan_mode?: boolean;
+  effort?: string;
+  thinking_enabled?: boolean;
+  fast_mode?: boolean;
+  mentioned_files?: string[];
 }
 
 // ---------- A4: factories (#1187) ----------
@@ -346,9 +425,13 @@ export interface ProvisionalMethods {
     result: CreatedPullRequest;
   };
   get_workspace_churn: { params: { workspace_ids: string[] }; result: WorkspaceChurn[] };
-  get_usage_summary: { params: { range: UsageRange }; result: UsageSummary };
-  get_plan_limits: { params: Record<string, never>; result: PlanLimitWindow[] };
-  list_models: { params: Record<string, never>; result: ModelOption[] };
+  get_usage_summary: { params: Record<string, never>; result: UsageSummary };
+  get_plan_limits: { params: Record<string, never>; result: PlanLimits };
+  list_models: { params: Record<string, never>; result: ModelList };
+  send_chat_photos: {
+    params: SendChatPhotosParams;
+    result: { ok: true; duplicate?: boolean };
+  };
   // A4 pins these from the desktop's existing IPC methods; until its
   // mapping table lands they are untyped.
   factory_portfolio: { params: Record<string, unknown>; result: unknown };

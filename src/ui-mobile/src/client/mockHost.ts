@@ -93,7 +93,19 @@ const SERVER_FEATURES = [
   INBOX_FEATURE,
   CHANGES_FEATURE.commits,
   CHANGES_FEATURE.churn,
+  USAGE_FEATURE.usageSummary,
 ].sort();
+
+function emptyRange(): Json {
+  return {
+    cost_usd: 0,
+    sessions: 0,
+    success_rate: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_hit_rate: 0,
+  };
+}
 
 let nextToolUse = 1;
 
@@ -536,9 +548,34 @@ export class MockHost implements Transport {
           deletions: 0,
           commits: 0,
         })),
-      get_usage_summary: () => ({ cost_usd: 0, sessions: 0, success_rate: null, tokens: 0, by_model: [] }),
-      get_plan_limits: () => [],
-      list_models: () => [],
+      get_usage_summary: () => ({ today: emptyRange(), "30d": emptyRange() }),
+      get_plan_limits: () => ({
+        providers: ["claude", "codex", "antigravity"].map((provider) => ({
+          provider,
+          available: false,
+          reason: "not_signed_in",
+          plan: null,
+          windows: [],
+          fetched_at_ms: null,
+        })),
+      }),
+      list_models: () => ({
+        backends: [
+          {
+            id: "anthropic",
+            label: "Claude Code",
+            kind: "anthropic",
+            default_model: "opus",
+            models: [],
+            supports_thinking: true,
+            supports_effort: true,
+            supports_fast_mode: true,
+            reasoning: "claude",
+          },
+        ],
+        default_backend_id: "anthropic",
+      }),
+      send_chat_photos: () => ({ ok: true }),
       factory_portfolio: () => ({ factories: [] }),
       factory_overview: () => ({ lanes: { queued: 0, in_flight: 0, review: 0, done: 0 } }),
       factory_runs: () => [],
