@@ -86,6 +86,24 @@ describe("StackedDailyBars", () => {
     }
   });
 
+  it("marks a recorded day that totals zero on the baseline, but not an empty day", async () => {
+    const zeros: StackDay[] = [
+      { date: "2026-12-01", values: {}, recorded: true },
+      { date: "2026-12-02", values: {} },
+      { date: "2026-12-03", values: { opus: 0 }, recorded: true },
+      { date: "2026-12-04", values: { opus: 2 }, recorded: true },
+    ];
+    const { container } = await renderUi(
+      <StackedDailyBars series={series} days={zeros} title="t" onDayClick={() => undefined} />,
+    );
+    const marked = [...container.querySelectorAll("[data-testid=chart-zero]")].map(
+      (el) => el.closest("g")?.getAttribute("data-date"),
+    );
+    expect(marked).toEqual(["2026-12-01", "2026-12-03"]);
+    // The mark is drawn, not counted: the day still reads as zero.
+    expect(container.querySelector('[data-day="2026-12-01"]')?.getAttribute("aria-label")).toBe("2026-12-01: 0");
+  });
+
   it("omits the marker when its date isn't in the range", async () => {
     const { container } = await renderUi(
       <StackedDailyBars series={series} days={days} title="t" marker={{ date: "2025-01-01", label: "x" }} />,

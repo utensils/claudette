@@ -31,10 +31,17 @@ export interface StackedDailyBarsProps {
   formatValue?: (n: number) => string;
   /** Formats a `YYYY-MM-DD` date for the axis and day labels. */
   formatDate?: (date: string) => string;
+  /** Legend figure per series key, in place of the formatted sum (a
+   *  rate's total isn't the sum of its days). */
+  legendTotals?: Readonly<Record<string, string>>;
+  /** Lowest top for the y scale, e.g. 100 so a rate chart is 0-100%. */
+  minMax?: number;
 }
 
 const HEIGHT = 100;
 const BAR_GAP = 0.2;
+/** Height of the baseline mark on a recorded day that totals zero. */
+const ZERO_MARK = 1.5;
 
 function swatchClass(index: number): string {
   return styles[`series${index % SERIES_SWATCHES}`] ?? "";
@@ -55,8 +62,11 @@ export function StackedDailyBars({
   selectedDate,
   formatValue = (n) => String(n),
   formatDate = (d) => d,
+  legendTotals,
+  minMax,
 }: StackedDailyBarsProps) {
-  const max = chartMax(series, days, average?.value);
+  const floor = minMax != null && Number.isFinite(minMax) ? minMax : 0;
+  const max = Math.max(chartMax(series, days, average?.value), floor);
   const width = Math.max(1, days.length);
   const totals = seriesTotals(series, days);
   const markerIndex = marker ? days.findIndex((d) => d.date === marker.date) : -1;
@@ -102,6 +112,16 @@ export function StackedDailyBars({
                   data-series={series[seg.index].key}
                 />
               ))}
+              {day.recorded && dayTotal(day, series) === 0 && (
+                <rect
+                  className={styles.zeroMark}
+                  data-testid="chart-zero"
+                  x={i + BAR_GAP / 2}
+                  y={HEIGHT - ZERO_MARK}
+                  width={1 - BAR_GAP}
+                  height={ZERO_MARK}
+                />
+              )}
             </g>
           ))}
           {markerPct != null && (
@@ -168,7 +188,7 @@ export function StackedDailyBars({
           <li key={s.key} className={styles.legendItem} data-series={s.key}>
             <span className={cx(styles.swatch, swatchClass(i))} aria-hidden="true" />
             <span className={styles.legendLabel}>{s.label}</span>
-            <span className={styles.legendTotal}>{formatValue(totals[i])}</span>
+            <span className={styles.legendTotal}>{legendTotals?.[s.key] ?? formatValue(totals[i])}</span>
           </li>
         ))}
       </ul>

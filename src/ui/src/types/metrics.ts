@@ -237,6 +237,12 @@ export interface UsageSessionRow {
   costSource: CostSource;
   costUsd: number;
   totalTokens: number;
+  /**
+   * Local `YYYY-MM-DD` of the session, bucketed like `daily`, so a chart day
+   * can filter the list. Optional: not serialised by Rust yet (task 3b adds
+   * it with `turn_usage`); rows without it never match a day filter.
+   */
+  day?: string | null;
 }
 
 /** Not served yet: requesting `cost` returns a "not available" error. */

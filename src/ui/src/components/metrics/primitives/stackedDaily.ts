@@ -9,6 +9,10 @@ export interface StackSeries {
 export interface StackDay {
   date: string;
   values: Readonly<Record<string, number>>;
+  /** The day has data even if every value is zero (every session that ended
+   *  failed): the chart marks it on the baseline so it doesn't read as a day
+   *  with nothing in it. */
+  recorded?: boolean;
 }
 
 /** Neutral swatch classes cycle after this many series. */

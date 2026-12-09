@@ -38,6 +38,10 @@
 
 .dimmed { opacity: 0.35; }
 
+/* A day with data that totals zero: a stub on the baseline, set apart from
+   an empty day. Muted, not a series swatch, since it is no series' value. */
+.zeroMark { fill: var(--text-muted); }
+
 .markerLine,
 .averageLine {
   stroke: var(--text-muted);
