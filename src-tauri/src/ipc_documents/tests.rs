@@ -398,3 +398,15 @@ fn the_deepest_containing_worktree_wins_and_siblings_do_not_match() {
     assert_eq!(workspace_for_cwd(&all[..1], &sibling), None);
     assert_eq!(workspace_for_cwd(&all[..1], dir.path()), None);
 }
+
+/// Factory IPC dispatch runs before [`check_caller`], which is only safe
+/// while no factory method is a `doc.*` method.
+#[test]
+fn no_factory_ipc_method_is_a_doc_method() {
+    let factory = crate::commands::factory::ipc::METHODS
+        .iter()
+        .chain(crate::commands::factory::start::ipc_methods());
+    for method in factory {
+        assert!(!method.starts_with("doc."), "{method}");
+    }
+}

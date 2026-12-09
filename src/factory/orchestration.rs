@@ -132,6 +132,23 @@ pub fn scheduling_refusal(db: &Database, chat_session_id: &str) -> Result<Option
         .then_some(SCHEDULING_REFUSED))
 }
 
+/// Why a document write tool (`doc_create`, `doc_edit`, `doc_replace`,
+/// `doc_update_meta`) is refused in a reviewer's session.
+pub const DOCUMENT_WRITE_REFUSED: &str = "document write tools are not available in a factory \
+     review session: finish the review and call report_submit";
+
+/// The refusal for a document write in this session, or `None` to allow
+/// it. The same read as [`scheduling_refusal`]: a session that has ever had
+/// a review-kind run stays read-only for documents too.
+pub fn document_write_refusal(
+    db: &Database,
+    chat_session_id: &str,
+) -> Result<Option<&'static str>> {
+    Ok(db
+        .factory_session_had_review_run(chat_session_id)?
+        .then_some(DOCUMENT_WRITE_REFUSED))
+}
+
 /// Why an approval (or a question answer that grants a permission) is
 /// refused in a factory review or merge-review session. The prefix is the
 /// error code clients match on.
