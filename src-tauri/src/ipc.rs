@@ -30,7 +30,7 @@ use claudette::model::{
     CompletedTurnData,
 };
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
-use claudette::rpc::{Capabilities, RpcRequest, RpcResponse};
+use claudette::rpc::{RpcRequest, RpcResponse};
 use claudette::scm::detect;
 use interprocess::local_socket::tokio::{Stream, prelude::*};
 #[cfg(unix)]
@@ -51,9 +51,9 @@ use crate::state::AppState;
 /// Wire-protocol identifier sent in the `capabilities` response. Distinct
 /// from the WS server's `"claudette-ws"` so a single client can detect
 /// which surface it's talking to.
-const PROTOCOL_NAME: &str = "claudette-ipc";
+pub(crate) const PROTOCOL_NAME: &str = "claudette-ipc";
 /// Bumps when the IPC wire format changes in a backwards-incompatible way.
-const PROTOCOL_VERSION: u32 = 1;
+pub(crate) const PROTOCOL_VERSION: u32 = 1;
 
 /// All methods this server accepts. Listed once so [`capabilities`]
 /// dispatch and the [`dispatch`] router stay in sync — adding a method
@@ -407,21 +407,12 @@ pub(crate) async fn dispatch_method(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     match method {
-        "capabilities" => Ok(serde_json::to_value(&Capabilities {
-            protocol: PROTOCOL_NAME.to_string(),
-            version: PROTOCOL_VERSION,
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
-            methods: {
-                // `Capabilities.methods` is documented as a sorted list
-                // (see `claudette::rpc`). `METHODS` is in declaration
-                // order for readability — sort here so the wire response
-                // matches the contract.
-                let mut m: Vec<String> = METHODS.iter().map(|s| s.to_string()).collect();
-                m.sort();
-                m
-            },
-        })
-        .unwrap_or(serde_json::Value::Null)),
+        // Shared with paired devices (`mobile_rpc.rs`); `methods` stays this
+        // list, sorted, and the CLI's fields keep their meaning.
+        "capabilities" => Ok(
+            serde_json::to_value(crate::mobile_rpc::capabilities_reply())
+                .unwrap_or(serde_json::Value::Null),
+        ),
         "version" => Ok(json!({ "version": env!("CARGO_PKG_VERSION") })),
         "list_repositories" => with_db(app, |db| {
             db.list_repositories()

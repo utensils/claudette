@@ -167,3 +167,80 @@ fn caller_supplied_diff_paths_are_confined_in_both_hosts() {
         );
     }
 }
+
+/// The headless server advertises exactly the methods its handler serves:
+/// `mobile::HANDLER_METHODS` is kept equal to the handler's arms.
+#[test]
+fn the_servers_advertised_methods_match_its_handler() {
+    let mut arms = match_arms(
+        include_str!("../src/handler.rs"),
+        "pub async fn dispatch(",
+        "_ => Err(format!(\"Unknown method",
+    );
+    let mut advertised: Vec<String> = claudette_server::mobile::HANDLER_METHODS
+        .iter()
+        .map(|m| m.to_string())
+        .collect();
+    arms.sort();
+    advertised.sort();
+    assert_eq!(advertised, arms);
+}
+
+/// Both hosts reach their mobile module through one guard arm, so mobile
+/// methods are added there without editing the dispatchers again; and the
+/// desktop's CLI `capabilities` arm answers from the same record.
+#[test]
+fn both_hosts_route_mobile_methods_to_their_mobile_module() {
+    let standalone = include_str!("../src/handler.rs");
+    let standalone = &standalone[standalone.find("pub async fn dispatch(").unwrap()..];
+    assert!(
+        standalone.contains("m if crate::mobile::handles(m) =>")
+            && standalone.contains("crate::mobile::dispatch(state, m, params)"),
+        "handler.rs no longer routes mobile methods to mobile.rs"
+    );
+    let desktop = include_str!("../../src-tauri/src/remote_host.rs");
+    let desktop = &desktop[desktop.find("impl RpcHost for TauriRpcHost").unwrap()..];
+    assert!(
+        desktop.contains("m if crate::mobile_rpc::handles(m) =>")
+            && desktop.contains("crate::mobile_rpc::dispatch(app, m, &params)"),
+        "remote_host.rs no longer routes mobile methods to mobile_rpc.rs"
+    );
+    let ipc = include_str!("../../src-tauri/src/ipc.rs");
+    assert!(
+        arm_body(ipc, "capabilities").contains("crate::mobile_rpc::capabilities_reply()"),
+        "ipc.rs's capabilities arm doesn't answer from mobile_rpc::capabilities_reply"
+    );
+}
+
+/// Every method a mobile module serves is in `MOBILE_METHODS` (or the
+/// guard arm never routes it there) and has a role (or it is refused for
+/// everyone).
+#[test]
+fn every_mobile_module_method_is_listed_and_has_a_role() {
+    use claudette::model::capabilities::MOBILE_METHODS;
+    for (surface, source, start, end) in [
+        (
+            "src-server mobile.rs",
+            include_str!("../src/mobile.rs"),
+            "pub async fn dispatch(",
+            "_ => Err(format!(\"Unknown method",
+        ),
+        (
+            "src-tauri mobile_rpc.rs",
+            include_str!("../../src-tauri/src/mobile_rpc.rs"),
+            "pub(crate) async fn dispatch(",
+            "other => Err(format!(\"Unknown method",
+        ),
+    ] {
+        let arms = match_arms(source, start, end);
+        assert_all_listed(surface, &arms, "capabilities", 1);
+        let unlisted: Vec<&String> = arms
+            .iter()
+            .filter(|m| !MOBILE_METHODS.contains(&m.as_str()))
+            .collect();
+        assert!(
+            unlisted.is_empty(),
+            "{surface} serves {unlisted:?}, which MOBILE_METHODS doesn't route to it"
+        );
+    }
+}

@@ -94,4 +94,20 @@ pub struct Capabilities {
     /// `claudette-cli capabilities` to print a discovery list, and for
     /// future tab-completion.
     pub methods: Vec<String>,
+    /// Version of the remote (phone to host) contract
+    /// ([`crate::model::capabilities::REMOTE_PROTOCOL`]). `0` when the
+    /// reply predates the handshake. Added additively: the four fields
+    /// above keep their meaning for the CLI.
+    #[serde(default)]
+    pub remote_protocol: u32,
+    /// `"desktop"` or `"server"`, a plain string so a newer kind doesn't
+    /// break an older client. `None` from a host that predates it.
+    #[serde(default)]
+    pub host_kind: Option<String>,
+    /// Sorted feature strings ([`crate::model::capabilities::feature`]).
+    /// `None` from a host that predates the handshake, which a client
+    /// reads as the baseline features
+    /// ([`crate::model::capabilities::features_from_reply`]).
+    #[serde(default)]
+    pub features: Option<Vec<String>>,
 }
