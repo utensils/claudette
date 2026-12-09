@@ -1,0 +1,229 @@
+import { asRecord, num, str } from "./decode";
+import {
+  CONNECTION_RESUMED_EVENT,
+  CONNECTION_STATE_EVENT,
+  ConnectionStore,
+  eventConnectionId,
+  parseConnectionStatus,
+  type ConnectionStatus,
+} from "./connection";
+import { RpcFailure, toRpcError } from "./errors";
+import type { InboxSource } from "./inbox";
+import type { RpcClient } from "./methods";
+import { INBOX_CHANGED_EVENT, INBOX_FEATURE } from "./provisional";
+import { ConnectionSession } from "./session";
+import {
+  documentForeground,
+  tauriTransport,
+  type Foreground,
+  type Transport,
+  type Unlisten,
+} from "./transport";
+
+// The front end's one client. It listens to B1's connection events, the
+// Inbox change event and the app coming to the foreground, and keeps each
+// connection's capabilities and Inbox fresh:
+//
+// - the link comes up (first connect, `connection-state: connected` after
+//   anything else, or `connection-resumed` if that came first): fetch
+//   capabilities, then the Inbox. Once per up-period, so B1's
+//   `connected` + `connection-resumed` pair syncs once.
+// - the Inbox change event: refetch the Inbox (bursts are debounced and
+//   coalesced).
+// - foreground: `resume_connections()`, then refetch the Inbox of each
+//   connected connection (joining a fetch already under way).
+//
+// Events it doesn't know, and payloads it can't read, are ignored.
+
+export interface MobileClientOptions {
+  transport?: Transport;
+  foreground?: Foreground;
+  /** Replace the Inbox's data source (A1's RPC by default), e.g. with a fake. */
+  inboxSource?: (rpc: RpcClient) => InboxSource;
+  now?: () => number;
+  /** Debounce for Inbox change events, in ms. */
+  changeDebounceMs?: number;
+}
+
+/** `connect_saved`'s reply: the saved server and its state once the call settled. */
+export interface ConnectResult {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  created_at: string;
+  /** Only `state === "connected"` is live. `null` if the native side sent none. */
+  status: ConnectionStatus | null;
+}
+
+export class MobileClient {
+  readonly connections = new ConnectionStore();
+  private readonly transport: Transport;
+  private readonly foreground: Foreground;
+  private readonly inboxSource?: (rpc: RpcClient) => InboxSource;
+  private readonly now?: () => number;
+  private readonly changeDebounceMs: number;
+  private readonly sessions = new Map<string, ConnectionSession>();
+  private readonly changeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private unlisteners: Unlisten[] = [];
+  private started: Promise<void> | null = null;
+
+  constructor(options: MobileClientOptions = {}) {
+    this.transport = options.transport ?? tauriTransport;
+    this.foreground = options.foreground ?? documentForeground;
+    this.inboxSource = options.inboxSource;
+    this.now = options.now;
+    this.changeDebounceMs = options.changeDebounceMs ?? 150;
+  }
+
+  /** Listen, then read the state of every connection. Idempotent. */
+  start(): Promise<void> {
+    this.started ??= this.listenAndLoad();
+    return this.started;
+  }
+
+  stop(): void {
+    for (const u of this.unlisteners) u();
+    this.unlisteners = [];
+    for (const t of this.changeTimers.values()) clearTimeout(t);
+    this.changeTimers.clear();
+    this.started = null;
+  }
+
+  /** The session for `connectionId`, created on first use. */
+  session(connectionId: string): ConnectionSession {
+    let s = this.sessions.get(connectionId);
+    if (!s) {
+      s = new ConnectionSession(this.transport, connectionId, this.inboxSource, this.now);
+      this.sessions.set(connectionId, s);
+    }
+    return s;
+  }
+
+  /** `connect_saved`, then sync if the link is up. Rejects with `RpcFailure`. */
+  async connect(id: string): Promise<ConnectResult> {
+    let raw: unknown;
+    try {
+      raw = await this.transport.invoke("connect_saved", { id });
+    } catch (e) {
+      throw new RpcFailure(toRpcError(e));
+    }
+    const o = asRecord(raw) ?? {};
+    const status = parseConnectionStatus(o.status);
+    if (status) this.applyStatus(status);
+    this.ensureSynced(id);
+    return {
+      id: str(o, "id") ?? id,
+      name: str(o, "name") ?? "",
+      host: str(o, "host") ?? "",
+      port: num(o, "port") ?? 0,
+      created_at: str(o, "created_at") ?? "",
+      status,
+    };
+  }
+
+  /**
+   * A connection opened some other way (a relayed session, which B1 does
+   * not supervise and so reports no state for) is live: sync it once.
+   */
+  open(connectionId: string): void {
+    if (this.connections.markResumed(connectionId)) this.session(connectionId).linkUp();
+    else this.ensureSynced(connectionId);
+  }
+
+  /** Drop a connection that was disconnected or forgotten. */
+  remove(connectionId: string): void {
+    this.sessions.get(connectionId)?.inbox.reset();
+    this.sessions.delete(connectionId);
+    this.connections.remove(connectionId);
+    const t = this.changeTimers.get(connectionId);
+    if (t) clearTimeout(t);
+    this.changeTimers.delete(connectionId);
+  }
+
+  /** The app came to the foreground. Called by the `Foreground` source; public for tests. */
+  resume(): void {
+    this.transport.invoke("resume_connections").catch(() => {});
+    for (const [id, s] of this.sessions) {
+      if (!this.connections.isConnected(id) || s.isSyncing) continue;
+      if (s.capabilities.get().status !== "known") s.linkUp();
+      else if (s.supports(INBOX_FEATURE)) void s.inbox.refreshOrJoin();
+    }
+  }
+
+  private async listenAndLoad(): Promise<void> {
+    // Listen first, so nothing that happens while the snapshot loads is missed.
+    this.unlisteners = await Promise.all([
+      this.transport.listen(CONNECTION_STATE_EVENT, (p) => {
+        const status = parseConnectionStatus(p);
+        if (status) this.applyStatus(status);
+      }),
+      this.transport.listen(CONNECTION_RESUMED_EVENT, (p) => {
+        const id = eventConnectionId(p);
+        if (id && this.connections.markResumed(id)) this.session(id).linkUp();
+      }),
+      this.transport.listen(INBOX_CHANGED_EVENT, (p) => {
+        const id = eventConnectionId(p);
+        if (id) this.onInboxChanged(id);
+      }),
+    ]);
+    this.unlisteners.push(this.foreground.onForeground(() => this.resume()));
+
+    const mark = this.connections.mark();
+    let raw: unknown;
+    try {
+      raw = await this.transport.invoke("connection_states");
+    } catch {
+      return; // No states to read; events will fill them in.
+    }
+    const statuses = (Array.isArray(raw) ? raw : [])
+      .map(parseConnectionStatus)
+      .filter((s): s is ConnectionStatus => s !== null);
+    for (const id of this.connections.applySnapshot(statuses, mark)) this.session(id).linkUp();
+  }
+
+  private applyStatus(status: ConnectionStatus): void {
+    if (this.connections.apply(status)) this.session(status.connection_id).linkUp();
+  }
+
+  /** Sync a connected connection that has never synced (first connect returned `connected`). */
+  private ensureSynced(id: string): void {
+    if (!this.connections.isConnected(id)) return;
+    const s = this.session(id);
+    if (!s.isSyncing && s.capabilities.get().status === "unknown") s.linkUp();
+  }
+
+  private onInboxChanged(id: string): void {
+    const s = this.sessions.get(id);
+    if (!s) return;
+    const prev = this.changeTimers.get(id);
+    if (prev) clearTimeout(prev);
+    this.changeTimers.set(
+      id,
+      setTimeout(() => {
+        this.changeTimers.delete(id);
+        // While a sync is still asking for capabilities, it fetches the
+        // Inbox afterwards anyway; once they are known, `refresh` queues a
+        // fetch after any under way.
+        if (
+          this.connections.isConnected(id) &&
+          s.capabilities.get().status === "known" &&
+          s.supports(INBOX_FEATURE)
+        ) {
+          void s.inbox.refresh();
+        }
+      }, this.changeDebounceMs),
+    );
+  }
+}
+
+let shared: MobileClient | null = null;
+
+/** The app's client over Tauri. Started on first use. */
+export function getMobileClient(): MobileClient {
+  if (!shared) {
+    shared = new MobileClient();
+    void shared.start();
+  }
+  return shared;
+}
