@@ -1220,6 +1220,31 @@ The host is the authority (B12), so it MUST apply access changes to **every live
 - **Session list:** the host keeps a list of live logical sessions (guest account, device name from the log, fingerprint, role, transport (`pipe` or `direct`), start time) that its UI can show. The user can end any session from it (reason `ended_by_host`).
 - **Implementation note:** the role code (#1112) resolves the caller once, at authentication. Hosts MUST make the caller's role in a live session updatable, for example through a shared per-session cell that each dispatch reads, so that these rules hold.
 
+### 11.6 Attribution and workspace presence (phase 2)
+
+Both run inside the session as ordinary RPC and events, the same on the pipe, on direct WSS and on a paired (non-relay) connection. The relay sees neither.
+
+**Attribution.** The host records the author of every `send_chat_message`, `steer_queued_chat_message`, `submit_agent_answer`, `submit_agent_approval` and `submit_plan_approval` that a guest sends. The author is the session's caller, never a request field: for a relayed session the guest's account id, the account fingerprint of its pinned log (6.3, the identity), the device id and device name from that log, and the account name from the connect offer, kept as an unverified label only; for a paired device the name it paired with. An action from the host's own user records nothing, so anything without a record, including history from before attribution, is the host user's.
+
+- The host gives every prompt and steer a `message_id` before the role check: the client's (`message_id`, or `messageId`) when it sent a non-empty one, a fresh UUID otherwise. It records the author against that id **before** the host writes the message, so the message never exists without its author. A `message_id` already used by a message or by another record is refused, so a guest cannot claim someone else's message. If the call fails and the message was never written, the record is dropped; a host may queue a steer and write it later, so a call that succeeded keeps it.
+- Answers and approvals are recorded against `(chat, tool_use_id)` once they succeeded.
+- Chat history (`load_chat_history`, `get_chat_snapshot`, the desktop's history pages) carries an `author` on each message that has one: `{"kind": "relay", "account_id", "account_fingerprint", "device_id", "device_name", "display_name"?, "own_account"}` or `{"kind": "paired_device", "device_name"}`. Older clients ignore it. A message without `author` is the host user's; a guest MUST NOT show it as its own.
+- With the host setting `relay_name_authors_for_agent` on (off by default; a `relay_` setting, so no remote caller can write it), the prompt the agent receives starts with one line naming a remote author. Names in it are reduced to printable text without brackets, quotes or newlines, and at most 48 characters, and a relay-supplied name is called unverified. The stored message stays as sent.
+
+**Workspace presence.** Who is viewing a workspace, typing in one of its chats, or in one of its terminals. It is small, frequent and droppable.
+
+| Method | Minimum role | Scope | Params | Result |
+|---|---|---|---|---|
+| `presence.update` | Viewer | `workspace_id` in scope | `workspace_id`, `chat_session_id`?, `typing`?, `in_terminal`? | `{"you": <key>, "presence": <workspace-presence>}` |
+| `presence.leave` | Viewer | none | `{}` | `{"ok": true}` |
+
+- A report lasts **30 s**; clients report every **10 s** while they show a workspace, at once on a chat switch, when typing starts (at most every 2.5 s) and when a terminal gains or loses focus. "Typing" lasts **6 s** after the report that set it. A participant is in one workspace at a time.
+- The host drops `typing` from a caller below Collaborator and `in_terminal` below Operator, and drops a `chat_session_id` that is not a chat of `workspace_id`.
+- The participant key is opaque (`p-` and 16 hex digits derived from the session id), so one guest never learns another's session id. The host's own user is `"local"`. The host forgets a participant when it sends `presence.leave`, when its session ends or its paired socket closes, and otherwise when its report runs out.
+- Whenever what a workspace shows changes, the host publishes `workspace-presence` with `{"workspace_id", "participants": [{"key", "author", "chat_session_id", "typing", "in_terminal"}]}`, `author` as in history and `null` for the host's user. Its minimum role is Viewer, and it carries `workspace_id`, so a caller with a narrower scope receives it only for workspaces in its scope. Participants carry flags and names only, never terminal content.
+- A transport whose guest falls behind drops `workspace-presence` events without counting them toward `server-events-dropped`: the next report replaces them.
+- A host without presence answers `Unknown method`; guests ignore errors from both methods.
+
 ## 12. Teams and invites (phase 2)
 
 ### 12.1 What the relay stores
@@ -1787,3 +1812,4 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | A sender MUST NOT send a `null` hello head; `too_many_invites` must name the cap hit; both tracked in #1170 | 10.5, 16 | lead decision on #1167 |
 | Team invites may expire up to 7 days plus the 120 s skew allowance, as intended | 12.3, 15 | lead decision on #1167 |
 | Only link invites carry the expected fingerprint; trust in another account is conferred by a host grant, and the grant UI shows the account's fingerprint; leftover prompt wording removed | 6.7, 8.2, 17.2 | review of #1167 |
+| Attribution of prompts, steers, answers and approvals, and workspace presence (`presence.update`, `presence.leave`, `workspace-presence`) | 11.6 | #1127 |

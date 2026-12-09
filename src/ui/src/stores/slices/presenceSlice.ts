@@ -12,8 +12,6 @@ export interface PresenceSlice {
    *  leave itself out of what it shows. */
   presenceSelfKeys: Record<string, string>;
   setPresenceSelfKey: (connectionId: string, key: string) => void;
-  /** Forget a connection's presence (it closed). */
-  clearConnectionPresence: (connectionId: string, workspaceIds: string[]) => void;
 }
 
 export const createPresenceSlice: StateCreator<AppState, [], [], PresenceSlice> = (set) => ({
@@ -29,12 +27,4 @@ export const createPresenceSlice: StateCreator<AppState, [], [], PresenceSlice> 
         ? s
         : { presenceSelfKeys: { ...s.presenceSelfKeys, [connectionId]: key } },
     ),
-  clearConnectionPresence: (connectionId, workspaceIds) =>
-    set((s) => {
-      const workspacePresence = { ...s.workspacePresence };
-      for (const id of workspaceIds) delete workspacePresence[id];
-      const presenceSelfKeys = { ...s.presenceSelfKeys };
-      delete presenceSelfKeys[connectionId];
-      return { workspacePresence, presenceSelfKeys };
-    }),
 });

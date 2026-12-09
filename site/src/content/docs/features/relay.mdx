@@ -111,6 +111,18 @@ What the host enforces:
 
 Grants and the join setting are stored on this machine only. Paired and relayed devices can never change them, whatever their role.
 
+## Who sent what, and who is here
+
+When other devices or people work in your chats, Claudette keeps track of who did what. This works the same for relayed sessions and for devices paired with **Share this machine**.
+
+- **Every prompt shows its author.** A prompt from someone else is labelled with their name instead of **You**. For a person from another relay account, that is the name the relay gave them, marked **unverified**, followed by the start of their account fingerprint; hover it for the whole fingerprint and the device it came from. The fingerprint is what identifies them, not the name. Your own devices and paired devices are labelled with their device name. On a machine you opened from elsewhere, prompts from the person at that machine are labelled **Host**.
+- **Answers and approvals are recorded too.** Who answered an agent's question and who approved a tool or a plan is stored on the machine that holds the chat. The chat doesn't show these yet.
+- **Older chats read as yours.** Everything sent before this release, and everything you send yourself, has no author record and is shown as **You**.
+- **Who is here.** Under the chat tabs, **Here now** lists everyone else in the workspace, and whether they are viewing it, typing, or in a terminal. It updates within a few seconds and clears about 30 seconds after someone leaves or loses their connection. People see presence only for workspaces they were granted, and only someone who can send prompts is ever shown typing.
+- **Tell the agent who sent each message.** Off by default. In **Settings → Relay → Shared chats**, turn it on to start each prompt from someone else with a line naming them, so the agent knows who is asking. The line calls a relay-supplied name unverified. Only the agent sees it; the chat shows the prompt as it was sent. Only this computer can change the setting.
+
+Not yet: the mobile app doesn't show authors or presence, and there is no shared list of queued prompts with their authors. Queued prompts are still held by the window that queued them.
+
 ## Self-host a relay
 
 The relay is a small Phoenix service backed by Postgres, shipped as one Docker image. Build it, configure it and create invite codes as described in [`relay/README.md`](https://github.com/utensils/claudette/blob/main/relay/README.md) in the Claudette repository. Run it behind a TLS-terminating reverse proxy, run one node, and switch on the features you want (`RELAY_FEATURE_PIPE` for relayed sessions, `RELAY_FEATURE_INVITE_CODES` or `RELAY_FEATURE_OIDC` for sign-in).
