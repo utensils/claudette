@@ -12,6 +12,15 @@ config :claudette_relay, ClaudetteRelay.Repo,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10
 
+# The end-to-end harness (scripts/relay-e2e.sh) signs in several times a
+# minute from loopback; RELAY_E2E=1 raises the per-IP login limits for that
+# run only. Dev-only: prod and test never read this.
+if System.get_env("RELAY_E2E") == "1" do
+  config :claudette_relay, :rate_limits,
+    login_ip_minute: {1_000, 60},
+    login_ip_hour: {10_000, 3_600}
+end
+
 # For development, we disable any cache and enable
 # debugging and code reloading.
 #
