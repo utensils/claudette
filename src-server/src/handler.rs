@@ -2394,8 +2394,10 @@ mod tests {
                 "authorize_session_call(&*host, &caller, method, params, &owns)",
             ),
         ] {
+            // `dispatch_attributed` records the author around
+            // `dispatch_rpc` (#1127); pinned below.
             let dispatched = src
-                .find("let result = host.dispatch_rpc(call).await;")
+                .find("let result = crate::host::dispatch_attributed(&*host, call).await;")
                 .unwrap_or_else(|| panic!("{name} does not dispatch_rpc the checked call"));
             let checked = src
                 .find(check)
@@ -2406,6 +2408,13 @@ mod tests {
                 "{name}"
             );
         }
+        let host = include_str!("host.rs");
+        let attributed = &host[host.find("pub async fn dispatch_attributed(").unwrap()..];
+        let attributed = &attributed[..attributed.find("\n}\n").unwrap()];
+        assert!(
+            attributed.contains("host.dispatch_rpc(call).await"),
+            "dispatch_attributed does not dispatch_rpc the checked call"
+        );
     }
 
     /// The turn bridge cannot run in a unit test; pin its one usage call:
