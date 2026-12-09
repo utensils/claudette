@@ -30,7 +30,7 @@ make ios-sim-run     # boots a simulator, installs and launches the app
 - `make ios-init` regenerates `gen/apple` from scratch; run it after changing `tauri.conf.json`, `Info.ios.plist` or the Tauri CLI version. Running it twice gives an identical project.
 - `make ios-sim-run` uses the first iPhone on the newest installed iOS runtime; `make ios-sim-run IOS_SIM_DEVICE="iPhone SE (3rd generation)"` picks another (the newest runtime with that name). If the device was not already booted, it prints the `xcrun simctl shutdown` command to stop it.
 - The build artifact is `gen/apple/build/arm64-sim/Claudette.app`, ad-hoc signed with no team.
-- `package.json` here exists only so the CLI runs as `bun run tauri`: `tauri ios init` writes the command that started it into the Xcode build phase, and a bare npm `tauri` is recorded as a relative `node` path that Xcode cannot resolve.
+- `package.json` here exists only so the scripts can start the CLI as `bun run tauri`: `tauri ios init` writes the command that started it into the Xcode build phase, which then records `bun tauri` (resolvable from `gen/apple`). A bare npm `tauri` is recorded as a relative `node` path that Xcode cannot resolve.
 - Builds are Apple Silicon simulator builds (`tauri ios build --debug --target aarch64-sim`).
 
 What a fresh Mac needs, besides Xcode:

@@ -28,6 +28,10 @@ src-tauri/gen/
 # src-mobile/tauri.conf.json and src-mobile/Info.ios.plist (see
 # src-mobile/README.md). Signing material must never be committed.
 src-mobile/gen/
+# src-mobile/package.json only holds a `tauri` script for the iOS build phase
+# (no dependencies); never let a stray `bun install` there dirty the tree.
+src-mobile/bun.lock
+src-mobile/node_modules/
 # Generated bundle icons — regenerated from src-tauri/icons/icon.png by build.rs
 # (see issue #516). Only icon.png is tracked.
 src-tauri/icons/*.png

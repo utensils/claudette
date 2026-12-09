@@ -33,10 +33,11 @@ usage() { sed -n '2,17p' "$0" >&2; }
 # `tauri ios init` writes the command that started it into the Xcode
 # project's "Build Rust Code" phase, which Xcode runs from gen/apple. The
 # npm CLI started bare records `node <path relative to cwd>`, which does not
-# resolve from there; started as a package script it records `bun run tauri`,
-# which bun resolves from any directory under src-mobile/ through
-# src-mobile/package.json. Callers must run this from src-mobile/.
-tauri() {
+# resolve from there; started as a package script (`bun run tauri`) it
+# records `bun tauri`, which bun resolves from any directory under
+# src-mobile/ through src-mobile/package.json. Callers must run this from
+# src-mobile/.
+run_tauri() {
   if command -v tauri >/dev/null 2>&1; then
     bun run --silent tauri "$@"
   elif cargo tauri --version >/dev/null 2>&1; then
@@ -63,6 +64,20 @@ check_apple_tools() {
   fi
 }
 
+# Xcode 15 and later ship the iOS platform separately. Without the simulator
+# runtime that matches the SDK, xcodebuild fails with "Found no destinations
+# for the scheme". `run` only needs some iOS runtime.
+check_sim_runtime() {
+  local want="${1:-}" runtimes
+  runtimes="$(xcrun simctl list runtimes available 2>/dev/null | grep -E '^iOS ' || true)"
+  if [ -n "$want" ]; then
+    grep -qE "^iOS ${want//./\\.} " <<<"$runtimes" \
+      || die "no iOS $want simulator runtime (the iphonesimulator SDK's version); install it with: xcodebuild -downloadPlatform iOS"
+  else
+    [ -n "$runtimes" ] || die "no iOS simulator runtime installed; install one with: xcodebuild -downloadPlatform iOS"
+  fi
+}
+
 cmd_setup() {
   check_apple_tools
   rustup target add aarch64-apple-ios aarch64-apple-ios-sim
@@ -75,10 +90,12 @@ cmd_setup() {
 cmd_init() {
   check_apple_tools
   rm -rf "$apple"
-  (cd "$mobile" && tauri ios init --ci --skip-targets-install)
+  (cd "$mobile" && run_tauri ios init --ci --skip-targets-install)
 }
 
 cmd_build() {
+  check_apple_tools
+  check_sim_runtime "$(xcrun --sdk iphonesimulator --show-sdk-version)"
   [ -f "$apple/project.yml" ] || cmd_init
   # The CLI hands xcodebuild only PATH, TMPDIR, CARGO_*, RUST_* and TAURI_*
   # (tauri-cli src/mobile/mod.rs `env_vars`), so RUSTUP_HOME and
@@ -91,7 +108,7 @@ cmd_build() {
   fi
   # --debug: a simulator build is for development, and debug skips the
   # archive and IPA export, which a simulator build cannot sign anyway.
-  (cd "$mobile" && tauri ios build --ci --debug --target aarch64-sim)
+  (cd "$mobile" && run_tauri ios build --ci --debug --target aarch64-sim)
 }
 
 # Where `tauri ios build --target aarch64-sim` leaves the app.
@@ -103,6 +120,7 @@ built_app() {
 
 cmd_run() {
   local name="${IOS_SIM_DEVICE:-}" app line udid state bundle_id
+  check_sim_runtime
   app="$(built_app)"
   [ -n "$app" ] || die "no simulator build; run \`make ios-sim-build\` first"
   bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
