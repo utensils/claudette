@@ -281,7 +281,13 @@ impl RpcHost for TauriRpcHost {
                 {
                     obj.insert("repo_id".into(), repo_id);
                 }
-                crate::ipc::dispatch_method(app, method, &params).await
+                crate::ipc::dispatch_method(
+                    app,
+                    crate::ipc_documents::Caller::PairedRemote,
+                    method,
+                    &params,
+                )
+                .await
             }
         }
     }

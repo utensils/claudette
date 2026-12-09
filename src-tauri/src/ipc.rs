@@ -46,6 +46,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::ipc_documents::Caller;
 use crate::state::AppState;
 
 /// Wire-protocol identifier sent in the `capabilities` response. Distinct
@@ -58,7 +59,7 @@ const PROTOCOL_VERSION: u32 = 1;
 /// All methods this server accepts. Listed once so [`capabilities`]
 /// dispatch and the [`dispatch`] router stay in sync — adding a method
 /// means appending to this list and adding a match arm in `dispatch`.
-const METHODS: &[&str] = &[
+pub(crate) const METHODS: &[&str] = &[
     "capabilities",
     "version",
     "list_repositories",
@@ -104,6 +105,8 @@ const METHODS: &[&str] = &[
     "child_run.update",
     "child_run.finish",
     "child_run.poll",
+    "doc.publish",
+    "doc.search",
 ];
 
 const DEFAULT_CHAT_SNAPSHOT_LIMIT: i64 = 50;
@@ -330,6 +333,57 @@ async fn run_listener(
 /// `content` body, capped well below this client-side).
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 
+/// Ceiling for a request that has already presented the right token on its
+/// first bytes. `doc.publish` carries up to 5,000,000 bytes of HTML, and
+/// JSON escapes a control character as six bytes, so the worst case is about
+/// 30 MB plus the envelope. Only an authenticated line may grow past
+/// [`MAX_REQUEST_BYTES`].
+const MAX_AUTHENTICATED_REQUEST_BYTES: u64 = 32 * 1024 * 1024;
+
+/// What [`read_request_line`] found.
+#[derive(Debug, PartialEq, Eq)]
+enum RequestLine {
+    /// The peer closed the connection.
+    Closed,
+    Line,
+    /// Over the ceiling that applies to this request.
+    TooLong(u64),
+}
+
+/// Read one request line into `line`. The CLI serializes the token as the
+/// first field, so a line that runs past [`MAX_REQUEST_BYTES`] is read on
+/// only if it starts with `{"token":"<expected>"`; anything else is cut off
+/// at the small limit as before.
+async fn read_request_line<R>(
+    reader: &mut R,
+    line: &mut Vec<u8>,
+    expected_token: &str,
+) -> std::io::Result<RequestLine>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    line.clear();
+    let mut n = reader
+        .take(MAX_REQUEST_BYTES + 1)
+        .read_until(b'\n', line)
+        .await?;
+    if n == 0 {
+        return Ok(RequestLine::Closed);
+    }
+    if n as u64 > MAX_REQUEST_BYTES && line.last() != Some(&b'\n') {
+        let prefix = format!("{{\"token\":{}", json!(expected_token));
+        if !line.starts_with(prefix.as_bytes()) {
+            return Ok(RequestLine::TooLong(MAX_REQUEST_BYTES));
+        }
+        let room = MAX_AUTHENTICATED_REQUEST_BYTES + 1 - n as u64;
+        n += reader.take(room).read_until(b'\n', line).await?;
+        if n as u64 > MAX_AUTHENTICATED_REQUEST_BYTES {
+            return Ok(RequestLine::TooLong(MAX_AUTHENTICATED_REQUEST_BYTES));
+        }
+    }
+    Ok(RequestLine::Line)
+}
+
 async fn handle_connection(
     conn: Stream,
     expected_token: String,
@@ -337,30 +391,26 @@ async fn handle_connection(
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(&conn);
     let mut writer = &conn;
-    let mut line = String::new();
+    let mut line = Vec::new();
 
     loop {
-        line.clear();
-        let n = (&mut reader)
-            .take(MAX_REQUEST_BYTES + 1)
-            .read_line(&mut line)
-            .await?;
-        if n == 0 {
-            return Ok(()); // peer closed
-        }
-        if n as u64 > MAX_REQUEST_BYTES {
-            let resp = RpcResponse::err(
-                serde_json::Value::Null,
-                format!("request exceeds {MAX_REQUEST_BYTES}-byte limit"),
-            );
-            let mut bytes = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
-            bytes.push(b'\n');
-            let _ = writer.write_all(&bytes).await;
-            let _ = writer.flush().await;
-            return Ok(());
+        match read_request_line(&mut reader, &mut line, &expected_token).await? {
+            RequestLine::Closed => return Ok(()), // peer closed
+            RequestLine::TooLong(limit) => {
+                let resp = RpcResponse::err(
+                    serde_json::Value::Null,
+                    format!("request exceeds {limit}-byte limit"),
+                );
+                let mut bytes = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
+                bytes.push(b'\n');
+                let _ = writer.write_all(&bytes).await;
+                let _ = writer.flush().await;
+                return Ok(());
+            }
+            RequestLine::Line => {}
         }
 
-        let response = match serde_json::from_str::<TokenedRequest>(line.trim()) {
+        let response = match serde_json::from_slice::<TokenedRequest>(line.trim_ascii()) {
             Err(e) => RpcResponse::err(serde_json::Value::Null, format!("bad request: {e}")),
             Ok(req) if req.token != expected_token => {
                 RpcResponse::err(req.request.id.clone(), "unauthorized")
@@ -391,7 +441,7 @@ struct TokenedRequest {
 /// unknown method returns an error that the client surfaces as-is.
 async fn dispatch(app: &AppHandle, req: RpcRequest) -> RpcResponse {
     let id = req.id.clone();
-    match dispatch_method(app, &req.method, &req.params).await {
+    match dispatch_method(app, Caller::LocalCli, &req.method, &req.params).await {
         Ok(value) => RpcResponse::ok(id, value),
         Err(msg) => RpcResponse::err(id, msg),
     }
@@ -402,9 +452,11 @@ async fn dispatch(app: &AppHandle, req: RpcRequest) -> RpcResponse {
 /// core as the CLI.
 pub(crate) async fn dispatch_method(
     app: &AppHandle,
+    caller: Caller,
     method: &str,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    crate::ipc_documents::check_caller(caller, method)?;
     match method {
         "capabilities" => Ok(serde_json::to_value(&Capabilities {
             protocol: PROTOCOL_NAME.to_string(),
@@ -541,6 +593,7 @@ pub(crate) async fn dispatch_method(
         "child_run.update" => crate::commands::chat::child_runs::ipc_update(app, params),
         "child_run.finish" => crate::commands::chat::child_runs::ipc_finish(app, params),
         "child_run.poll" => crate::commands::chat::child_runs::ipc_poll(app, params),
+        m @ ("doc.publish" | "doc.search") => crate::ipc_documents::handle(app, m, params).await,
         other => Err(format!("Unknown method: {other}")),
     }
 }
@@ -556,7 +609,7 @@ where
     f(&db)
 }
 
-fn app_state(app: &AppHandle) -> Result<State<'_, AppState>, String> {
+pub(crate) fn app_state(app: &AppHandle) -> Result<State<'_, AppState>, String> {
     app.try_state::<AppState>()
         .ok_or_else(|| "AppState not initialised".to_string())
 }
@@ -2085,5 +2138,83 @@ mod tests {
         .expect("must parse");
         assert_eq!(parsed.plan_mode, None);
         assert_eq!(parsed.model, None);
+    }
+}
+
+#[cfg(test)]
+mod framing_tests {
+    use super::*;
+    use tokio::io::BufReader;
+
+    const TOKEN: &str = "abc123";
+
+    /// The CLI's wire form: token first, then the flattened request.
+    fn request_with_html(token: &str, html: &str) -> Vec<u8> {
+        // A struct, like the CLI's: serde_json's map type sorts keys.
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            token: &'a str,
+            id: u32,
+            method: &'a str,
+            params: serde_json::Value,
+        }
+        let mut line = serde_json::to_vec(&Wire {
+            token,
+            id: 1,
+            method: "doc.publish",
+            params: json!({ "html": html }),
+        })
+        .unwrap();
+        line.push(b'\n');
+        line
+    }
+
+    async fn read(bytes: &[u8], token: &str) -> (RequestLine, Vec<u8>) {
+        let mut reader = BufReader::new(bytes);
+        let mut line = Vec::new();
+        let r = read_request_line(&mut reader, &mut line, token)
+            .await
+            .unwrap();
+        (r, line)
+    }
+
+    #[tokio::test]
+    async fn a_five_megabyte_publish_with_the_token_is_read_whole() {
+        // Worst case for JSON escaping: every byte a control character.
+        let html = "\u{1}".repeat(claudette::documents::rules::MAX_HTML_BYTES);
+        let bytes = request_with_html(TOKEN, &html);
+        assert!(bytes.len() > 29_000_000);
+        assert!(bytes.len() as u64 <= MAX_AUTHENTICATED_REQUEST_BYTES);
+        let (r, line) = read(&bytes, TOKEN).await;
+        assert_eq!(r, RequestLine::Line);
+        assert_eq!(line, bytes);
+        let req: TokenedRequest = serde_json::from_slice(line.trim_ascii()).unwrap();
+        assert_eq!(
+            req.request.params["html"].as_str().unwrap().len(),
+            html.len()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_large_request_without_the_token_stops_at_the_small_limit() {
+        let html = "a".repeat(2 * 1024 * 1024);
+        for token in ["wrong", ""] {
+            let (r, _) = read(&request_with_html(token, &html), TOKEN).await;
+            assert_eq!(r, RequestLine::TooLong(MAX_REQUEST_BYTES));
+        }
+        // Not even JSON, just bytes with no newline.
+        let (r, _) = read(&vec![b'x'; 2 * 1024 * 1024], TOKEN).await;
+        assert_eq!(r, RequestLine::TooLong(MAX_REQUEST_BYTES));
+    }
+
+    #[tokio::test]
+    async fn the_authenticated_ceiling_holds_and_small_requests_are_unchanged() {
+        let html = "a".repeat(MAX_AUTHENTICATED_REQUEST_BYTES as usize);
+        let (r, _) = read(&request_with_html(TOKEN, &html), TOKEN).await;
+        assert_eq!(r, RequestLine::TooLong(MAX_AUTHENTICATED_REQUEST_BYTES));
+
+        let small = request_with_html("anything", "<p>x</p>");
+        assert_eq!(read(&small, TOKEN).await, (RequestLine::Line, small));
+        assert_eq!(read(b"", TOKEN).await.0, RequestLine::Closed);
     }
 }

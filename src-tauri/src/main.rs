@@ -9,6 +9,7 @@ mod claude_teammate_bridge;
 mod commands;
 mod document_events;
 mod ipc;
+mod ipc_documents;
 mod mdns;
 mod missing_cli;
 #[cfg(target_os = "macos")]

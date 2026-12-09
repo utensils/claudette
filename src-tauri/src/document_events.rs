@@ -39,6 +39,19 @@ impl DocumentChangedPayload {
             tool_use_id: None,
         }
     }
+
+    /// A change made by `claudette doc publish`. The CLI has no chat
+    /// session, and the workspace is not on the payload.
+    pub fn from_cli(change: DocumentChange) -> Self {
+        Self {
+            document_id: change.document_id,
+            version: change.version,
+            kind: change.kind,
+            chat_session_id: None,
+            workspace_id: None,
+            tool_use_id: None,
+        }
+    }
 }
 
 pub fn emit_document_changed(app: &AppHandle, payload: &DocumentChangedPayload) {
