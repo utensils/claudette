@@ -3,7 +3,7 @@
 Hostile documents and drivers for checking the `claudette-doc://` sandbox in
 the running app. Nothing here runs in CI. Re-run the probes after changing
 `src/documents/`, `src-tauri/src/doc_protocol.rs`,
-`src-tauri/src/doc_frame_guard.js`, the app CSP in `tauri.conf.json`, or
+`src/documents/frame_guard.js`, the app CSP in `tauri.conf.json`, or
 `DocumentFrame`.
 
 ## Setup

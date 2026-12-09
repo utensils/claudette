@@ -159,6 +159,44 @@ pub fn navigation_allowed<S: AsRef<str>>(url: &str, app_origins: &[S]) -> bool {
     })
 }
 
+/// The origins the app itself is served from: `tauri://localhost` in macOS
+/// and Linux builds, `http(s)://tauri.localhost` only on Windows (WebView2),
+/// plus the dev server's origin in dev builds. Used for `frame-ancestors`
+/// (defence in depth; WKWebView does not enforce it for this scheme, see
+/// [`csp`]) and as the app's half of [`navigation_allowed`].
+pub fn app_origins(windows: bool, dev_origin: Option<&str>) -> Vec<String> {
+    let mut origins = if windows {
+        vec![
+            "http://tauri.localhost".to_string(),
+            "https://tauri.localhost".to_string(),
+        ]
+    } else {
+        vec!["tauri://localhost".to_string()]
+    };
+    if let Some(origin) = dev_origin.filter(|o| !o.is_empty() && *o != "null") {
+        origins.push(origin.to_string());
+    }
+    origins
+}
+
+/// The script injected at document start into every frame of the app
+/// webview (macOS and Linux). See the comments in the file.
+pub const FRAME_GUARD_JS: &str = include_str!("frame_guard.js");
+
+/// The content rule installed in the app webview on macOS
+/// (`WKContentRuleList`) and Linux (`WebKitUserContentFilter`): block every
+/// `ping` load. In WebKit that covers `<a ping>` and the connections
+/// `<link rel=preconnect>` and `rel=dns-prefetch` open, none of which the
+/// document's CSP governs. (`navigator.sendBeacon` is not a `ping` load
+/// everywhere; it is governed by the document's `connect-src`.) It is not
+/// scoped to document frames (no `if-frame-url`), because a document can
+/// create frames with other URLs. The app makes no ping loads itself.
+pub const BLOCK_PING_RULES: &str =
+    r#"[{"trigger":{"url-filter":".*","resource-type":["ping"]},"action":{"type":"block"}}]"#;
+
+/// The identifier the compiled rule list is stored under.
+pub const BLOCK_PING_RULES_ID: &str = "claudette-doc-block-ping-v1";
+
 /// Why documents cannot be shown on this machine. While any of these holds,
 /// every request is refused (fail closed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -602,12 +640,7 @@ mod tests {
         assert!(directives.contains(&"default-src 'self'"));
     }
 
-    const ORIGINS: [&str; 4] = [
-        "tauri://localhost",
-        "http://tauri.localhost",
-        "https://tauri.localhost",
-        "http://localhost:14253",
-    ];
+    const ORIGINS: [&str; 2] = ["tauri://localhost", "http://localhost:14253"];
 
     #[test]
     fn navigation_allows_the_app_documents_and_empty_frames() {
@@ -615,7 +648,6 @@ mod tests {
             "tauri://localhost",
             "tauri://localhost/",
             "tauri://localhost/index.html?x=1#y",
-            "http://tauri.localhost/",
             "http://localhost:14253/",
             "about:blank",
             "about:srcdoc",
@@ -643,11 +675,163 @@ mod tests {
             "claudette-doc://not-a-uuid/v1",
             &format!("claudette-doc://{ID}/v1?x=1"),
             "http://claudette-doc.localhost/x/v1",
+            "http://tauri.localhost/",
+            "https://tauri.localhost/",
             "",
         ] {
             assert!(!navigation_allowed(url, &ORIGINS), "{url} should be denied");
         }
         assert!(!navigation_allowed("tauri://localhost/", &[""]));
+    }
+
+    #[test]
+    fn windows_origins_only_on_windows() {
+        let unix = app_origins(false, None);
+        assert_eq!(unix, vec!["tauri://localhost".to_string()]);
+        for url in [
+            "http://tauri.localhost/",
+            "https://tauri.localhost/",
+            "http://claudette-doc.localhost/0b8f5c1e-3a2d-4c6b-9e7f-1a2b3c4d5e6f/v1",
+        ] {
+            assert!(
+                !navigation_allowed(url, &unix),
+                "{url} allowed on macOS/Linux"
+            );
+        }
+        let windows = app_origins(true, None);
+        assert!(windows.contains(&"http://tauri.localhost".to_string()));
+        assert!(windows.contains(&"https://tauri.localhost".to_string()));
+        assert!(!windows.contains(&"tauri://localhost".to_string()));
+
+        let dev = app_origins(false, Some("http://localhost:14253"));
+        assert_eq!(
+            dev.last().map(String::as_str),
+            Some("http://localhost:14253")
+        );
+        assert_eq!(app_origins(false, Some("null")), unix);
+        assert_eq!(app_origins(false, Some("")), unix);
+    }
+
+    /// The guard script must keep its three parts: it acts only in child
+    /// frames, it replaces `ipc` with a non-configurable `undefined`, and it
+    /// pins the wrapper so garbage collection cannot bring `ipc` back. It
+    /// must also stop a document loaded as the top-level page.
+    #[test]
+    fn frame_guard_keeps_its_protections() {
+        let js: String = FRAME_GUARD_JS
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let compact: String = js.split_whitespace().collect();
+        for needle in [
+            "if(window!==window.top){",
+            "Object.defineProperty(handlers,\"ipc\",{value:undefined,writable:false,configurable:false,});",
+            "Object.defineProperty(window,Symbol(),{value:[w,handlers],writable:false,configurable:false,",
+            "location.protocol===\"claudette-doc:\"",
+            "window.stop();",
+            "location.replace(\"about:blank\");",
+        ] {
+            assert!(compact.contains(needle), "frame guard lost: {needle}");
+        }
+    }
+
+    /// One rule: block every `ping` load, everywhere. A frame-url scope
+    /// would miss frames a document creates with other URLs.
+    #[test]
+    fn ping_rule_blocks_every_ping_load() {
+        let rules: serde_json::Value = serde_json::from_str(BLOCK_PING_RULES).unwrap();
+        let rules = rules.as_array().unwrap();
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule["action"], serde_json::json!({ "type": "block" }));
+        let trigger = rule["trigger"].as_object().unwrap();
+        assert_eq!(trigger["url-filter"], ".*");
+        assert_eq!(trigger["resource-type"], serde_json::json!(["ping"]));
+        let keys: Vec<&str> = trigger.keys().map(String::as_str).collect();
+        assert_eq!(keys.len(), 2, "unexpected trigger keys: {keys:?}");
+    }
+
+    fn repo_file(path: &str) -> String {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(root.join(path)).unwrap()
+    }
+
+    /// The protections exist only if setup wires them: the scheme and the
+    /// isolation plugin are registered, setup decides availability, and on
+    /// both platforms hardening installs the ping rule. Fails if any of
+    /// those calls is removed.
+    #[test]
+    fn setup_wires_the_protections() {
+        let main = repo_file("src-tauri/src/main.rs");
+        assert!(main.contains("doc_protocol::register(builder, "));
+        assert!(main.contains("doc_protocol::init_availability(app.handle())"));
+
+        let host = repo_file("src-tauri/src/doc_protocol.rs");
+        for needle in [
+            "let builder = builder.plugin(isolation_plugin());",
+            ".js_init_script_on_all_frames(protocol::FRAME_GUARD_JS)",
+            "protocol::navigation_allowed(url.as_str(), &app_origins(webview.app_handle()))",
+            "protocol::serve_request(",
+            "macos::harden(webview.inner(),",
+            "linux::harden(&webview.inner(),",
+            "install_ping_block(controller, move |pings_blocked| {",
+            "let installed = install_ping_block(",
+            "addContentRuleList: list",
+            "webkit_user_content_manager_add_filter(manager, filter)",
+            "_setPeerConnectionEnabled: NO",
+        ] {
+            assert!(host.contains(needle), "setup lost: {needle}");
+        }
+    }
+
+    /// Only a document frame may load a document. wry tells the navigation
+    /// guard nothing about which frame navigates, and WKWebView sends no
+    /// `Sec-Fetch-Dest` (or any other frame signal) on custom-scheme
+    /// requests, so the host cannot refuse a top-level document load; the
+    /// guard script stops one in the page. This pins the other half: the UI
+    /// mentions the scheme only where it builds the frame's `src`, so the
+    /// app never puts a document URL in its own location.
+    #[test]
+    fn only_the_frame_builds_document_urls_in_the_ui() {
+        fn walk(dir: &std::path::Path, hits: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                if path.is_dir() {
+                    walk(&path, hits);
+                } else if (name.ends_with(".ts") || name.ends_with(".tsx"))
+                    && !name.contains(".test.")
+                {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let code: String = text
+                        .lines()
+                        .filter(|l| {
+                            let t = l.trim_start();
+                            !(t.starts_with("//") || t.starts_with('*') || t.starts_with("/*"))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if code.contains("claudette-doc") {
+                        hits.push(path.display().to_string());
+                    }
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/src");
+        let mut hits = Vec::new();
+        walk(&root, &mut hits);
+        assert_eq!(
+            hits.len(),
+            1,
+            "document URLs built outside the frame: {hits:?}"
+        );
+        assert!(hits[0].ends_with("components/documents/documentFrameMessages.ts"));
+        let builder = repo_file("src/ui/src/components/documents/documentFrameMessages.ts");
+        assert!(
+            !builder.contains("location"),
+            "the src builder must not navigate"
+        );
     }
 
     /// A sandboxed document needs `allow-popups` (spec), and popups stay

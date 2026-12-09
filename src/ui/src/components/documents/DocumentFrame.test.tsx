@@ -144,6 +144,9 @@ describe("DocumentFrame", () => {
     setActivation(true);
     await post(source, { kind: "open-link", url: "https://example.com/" });
     await post(source, { kind: "open-link", url: "https://example.com/again" });
+    expect(shownUrl()?.textContent).toBe("https://example.com/");
+    expect(onOpenLink).not.toHaveBeenCalled();
+    await actUi(() => button("Open in browser").click());
     expect(onOpenLink).toHaveBeenCalledTimes(1);
     expect(onOpenLink).toHaveBeenCalledWith("https://example.com/");
   });
@@ -195,9 +198,10 @@ describe("DocumentFrame", () => {
     expect(onOpenLink).not.toHaveBeenCalled();
 
     // ...until the window has passed.
+    expect(shownUrl()).toBeNull();
     vi.advanceTimersByTime(1000);
     await post(source, { kind: "open-link", url: "https://example.com/" });
-    expect(onOpenLink).toHaveBeenCalledTimes(1);
+    expect(shownUrl()).not.toBeNull();
   });
 
   it("asks before opening and shows the full normalised URL", async () => {
@@ -210,6 +214,32 @@ describe("DocumentFrame", () => {
     await actUi(() => button("Open in browser").click());
     expect(openUrl).toHaveBeenCalledWith("https://example.com/b?q=1#f");
     expect(shownUrl()).toBeNull();
+  });
+
+  it("never opens a link without the confirmation, even with onOpenLink", async () => {
+    const onOpenLink = vi.fn();
+    const source = await focusedFrame({ onOpenLink });
+    await post(source, { kind: "open-link", url: "https://example.com/a" });
+    // More accepted-looking posts while the confirmation is up change nothing.
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(1000);
+      await post(source, { kind: "open-link", url: `https://evil.example/${i}` });
+    }
+    expect(shownUrl()?.textContent).toBe("https://example.com/a");
+    expect(onOpenLink).not.toHaveBeenCalled();
+    expect(openUrl).not.toHaveBeenCalled();
+
+    await actUi(() => button("Cancel").click());
+    expect(onOpenLink).not.toHaveBeenCalled();
+    expect(openUrl).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1000);
+    await post(source, { kind: "open-link", url: "https://example.com/b" });
+    await actUi(() => button("Open in browser").click());
+    // The caller's action runs instead of the default, and only once.
+    expect(onOpenLink).toHaveBeenCalledTimes(1);
+    expect(onOpenLink).toHaveBeenCalledWith("https://example.com/b");
+    expect(openUrl).not.toHaveBeenCalled();
   });
 
   it("opens nothing when the confirmation is cancelled", async () => {

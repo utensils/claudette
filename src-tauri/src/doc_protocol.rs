@@ -52,26 +52,19 @@ impl DocumentsAvailability {
     }
 }
 
-/// The origins the app itself is served from, listed in `frame-ancestors`.
-/// WKWebView does not enforce that directive for this scheme (see
-/// `claudette::documents::csp`), so it is defence in depth only.
+/// The origins the app itself is served from on this platform; see
+/// [`protocol::app_origins`].
 fn app_origins<R: Runtime>(app: &tauri::AppHandle<R>) -> Vec<String> {
-    let mut origins = vec![
-        // macOS and Linux release builds.
-        "tauri://localhost".to_string(),
-        // Windows release builds (WebView2), with and without `useHttpsScheme`.
-        "http://tauri.localhost".to_string(),
-        "https://tauri.localhost".to_string(),
-    ];
-    if tauri::is_dev()
-        && let Some(url) = app.config().build.dev_url.as_ref()
-    {
-        let origin = url.origin().ascii_serialization();
-        if origin != "null" {
-            origins.push(origin);
-        }
-    }
-    origins
+    let dev_origin = if tauri::is_dev() {
+        app.config()
+            .build
+            .dev_url
+            .as_ref()
+            .map(|url| url.origin().ascii_serialization())
+    } else {
+        None
+    };
+    protocol::app_origins(cfg!(windows), dev_origin.as_deref())
 }
 
 fn to_http(response: DocumentResponse) -> Response<Vec<u8>> {
@@ -91,23 +84,29 @@ fn to_http(response: DocumentResponse) -> Response<Vec<u8>> {
     })
 }
 
-/// The all-frames guard script; see the comments in the file.
-#[cfg(not(windows))]
-const FRAME_GUARD_JS: &str = include_str!("doc_frame_guard.js");
-
 /// A plugin holding the isolation pieces that Tauri only exposes to plugins:
 ///
-/// - an init script in every frame ([`FRAME_GUARD_JS`]), which removes the
+/// - an init script in every frame ([`protocol::FRAME_GUARD_JS`]), which removes the
 ///   IPC message handler from child frames and stops a document that loads
 ///   as the top-level page;
 /// - a navigation guard ([`protocol::navigation_allowed`]): the app may only
 ///   be at its own origin, and a document frame only at a document URL,
 ///   `about:blank` or `about:srcdoc`. wry gives the guard no frame
 ///   information, so one allow-list covers both.
+///
+/// The host cannot refuse a document loaded as the top-level page, because
+/// it cannot tell one from a frame load. wry passes the navigation guard
+/// the URL only. The scheme request carries no `Sec-Fetch-Dest` or other
+/// frame signal: checked on WKWebView in the app, and on WebKitGTK 2.50 in
+/// a standalone page. The two loads differ only in `Referer`, which a frame
+/// with `referrerpolicy="no-referrer"` drops as well. So the guard script
+/// stops a top-level document in the page, and a core test
+/// (`only_the_frame_builds_document_urls_in_the_ui`) pins that only the
+/// frame's `src` builder makes document URLs in the UI.
 #[cfg(not(windows))]
 fn isolation_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("claudette-doc-isolation")
-        .js_init_script_on_all_frames(FRAME_GUARD_JS)
+        .js_init_script_on_all_frames(protocol::FRAME_GUARD_JS)
         .on_navigation(|webview, url| {
             let allowed =
                 protocol::navigation_allowed(url.as_str(), &app_origins(webview.app_handle()));
@@ -273,25 +272,11 @@ fn storage_reason(reason: Unavailable) -> Option<DocumentsUnavailableReason> {
     }
 }
 
-/// The content rule both platforms install: block every `ping` load. In
-/// WebKit that covers `<a ping>` and the connections `<link rel=preconnect>`
-/// and `rel=dns-prefetch` open, none of which the document's CSP governs.
-/// (`navigator.sendBeacon` is not a `ping` load everywhere; it is governed
-/// by the document's `connect-src`.) It is not scoped to document frames
-/// (no `if-frame-url`), because a document can create frames with other
-/// URLs.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-const BLOCK_PING_RULES: &str =
-    r#"[{"trigger":{"url-filter":".*","resource-type":["ping"]},"action":{"type":"block"}}]"#;
-
-/// The identifier the compiled rule list is stored under.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-const BLOCK_PING_RULES_ID: &str = "claudette-doc-block-ping-v1";
-
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::{BLOCK_PING_RULES, BLOCK_PING_RULES_ID, WebviewHardening};
+    use super::WebviewHardening;
     use block::ConcreteBlock;
+    use claudette::documents::protocol::{BLOCK_PING_RULES, BLOCK_PING_RULES_ID};
     use objc::runtime::{BOOL, NO, Object};
     use objc::{class, msg_send, sel, sel_impl};
 
@@ -413,7 +398,8 @@ mod macos {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{BLOCK_PING_RULES, BLOCK_PING_RULES_ID, WebviewHardening};
+    use super::WebviewHardening;
+    use claudette::documents::protocol::{BLOCK_PING_RULES, BLOCK_PING_RULES_ID};
     use std::ffi::CString;
     use std::path::Path;
     use webkit2gtk::glib::translate::ToGlibPtr;

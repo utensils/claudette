@@ -40,10 +40,10 @@ export interface DocumentFrameProps {
    */
   onSelection?: (selection: DocumentSelection) => void;
   /**
-   * Called with a validated, normalised http(s) URL the user asked to open
-   * from inside the document. The default asks for confirmation, showing
-   * the full URL, then opens it in the system browser. A replacement must
-   * show the user where the link goes before opening it.
+   * Runs only after the user confirmed opening a link from the document
+   * (D25: every document link is confirmed, showing the full normalised
+   * URL). Receives that URL. Defaults to opening it in the system browser.
+   * There is no way to skip the confirmation.
    */
   onOpenLink?: (url: string) => void;
 }
@@ -113,9 +113,7 @@ export function DocumentFrame({
           // user is interacting with this document right now.
           if (!linkAllowed || !hasUserActivation(navigator)) return;
           if (frameRef.current === null || document.activeElement !== frameRef.current) return;
-          const open = onOpenLinkRef.current;
-          if (open) open(message.url);
-          else if (pendingLinkRef.current === null) {
+          if (pendingLinkRef.current === null) {
             pendingLinkRef.current = message.url;
             setPendingLink(message.url);
           }
@@ -135,7 +133,10 @@ export function DocumentFrame({
   const confirmLink = () => {
     const url = pendingLinkRef.current;
     closeLink();
-    if (url !== null) void openUrl(url).catch((err) => console.warn("openUrl failed:", err));
+    if (url === null) return;
+    const open = onOpenLinkRef.current;
+    if (open) open(url);
+    else void openUrl(url).catch((err) => console.warn("openUrl failed:", err));
   };
 
   const style = autoHeight && height !== null ? { height: `${height}px` } : undefined;
