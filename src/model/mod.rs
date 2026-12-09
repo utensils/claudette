@@ -10,6 +10,7 @@ mod chat_session;
 mod checkpoint;
 pub mod diff;
 mod end_reason;
+mod metric_detail;
 mod metrics;
 mod pinned_prompt;
 mod remote_connection;
@@ -28,6 +29,11 @@ pub use chat_message::{ChatMessage, ChatRole};
 pub use chat_session::{AttentionKind, ChatSession, SessionStatus, validate_session_name};
 pub use checkpoint::{CheckpointFile, CompletedTurnData, ConversationCheckpoint, TurnToolActivity};
 pub use end_reason::EndReason;
+pub use metric_detail::{
+    ChurnCounts, ChurnDetail, CommitRow, CommitsDetail, CostDetail, CostSource, DailyPoint,
+    EndReasonCount, FailedSessionRow, MetricDetail, MetricKind, MetricSplit, RepoSplit, RowList,
+    SessionRow, SessionsDetail, SuccessCounts, SuccessDetail, TokensDetail, UsageSessionRow,
+};
 pub use metrics::{
     AgentCommit, AgentSession, AnalyticsMetrics, DashboardMetrics, DeletedWorkspaceSummary,
     HeatmapCell, RepoLeaderRow, SessionDot, WorkspaceMetrics,
