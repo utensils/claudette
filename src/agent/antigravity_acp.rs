@@ -21,6 +21,7 @@ pub use super::acp::{
     AcpRpcMessage, AcpRpcNotification, AcpRpcRequest, AcpRpcResponse, AcpRpcServerResponse,
     acp_mcp_servers_from_claude_config, acp_server_request_to_control_event,
     build_acp_approval_response_payload as build_antigravity_approval_response_payload,
+    build_acp_approval_response_payload_with_option as build_antigravity_approval_response_payload_with_option,
     build_acp_initialize_request, build_acp_prompt_blocks,
     build_acp_server_response_from_control_response,
     build_acp_user_input_response_payload as build_antigravity_user_input_response_payload,
@@ -129,6 +130,22 @@ impl AntigravityAcpSession {
 
     pub async fn agent_version(&self) -> Option<String> {
         self.0.agent_version().await
+    }
+
+    pub async fn available_commands(&self) -> Vec<super::acp::AcpSlashCommand> {
+        self.0.available_commands().await
+    }
+
+    pub async fn update_session_config(
+        &self,
+        model: Option<&str>,
+        effort: Option<&str>,
+        permission_level: AntigravityPermissionLevel,
+        plan_mode: bool,
+    ) -> Result<(), String> {
+        self.0
+            .update_session_config(model, effort, permission_level, plan_mode)
+            .await
     }
 
     pub async fn list_sessions_probe(&self) -> Result<(), String> {

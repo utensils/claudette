@@ -45,13 +45,14 @@ export function taskTitle(task: ScheduledTask): string {
 export interface TaskContext {
   byId: ReadonlyMap<string, ScheduledTask>;
   statusOf: (task: ScheduledTask) => TaskStatus;
-  workspaceLabel: (id: string) => string;
+  workspaceLabel: (task: ScheduledTask) => string;
   targetLabel: (task: ScheduledTask) => string;
   backendLabel: (task: ScheduledTask) => string | null;
   sessionName: (workspaceId: string, sessionId: string) => string;
   busyId: string | null;
   onOpenSession: (workspaceId: string, sessionId: string) => void;
   onRun: (task: ScheduledTask) => void;
+  onEdit: (task: ScheduledTask) => void;
   onPause: (task: ScheduledTask) => void;
   onResume: (task: ScheduledTask) => void;
   onDelete: (task: ScheduledTask) => void;

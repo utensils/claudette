@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tauri::State;
 
 use claudette::agent::{
-    AgentSession, build_antigravity_approval_response_payload,
+    AgentSession, build_antigravity_approval_response_payload_with_option,
     build_antigravity_user_input_response_payload, build_codex_approval_response_payload,
     build_codex_user_input_response_payload, is_antigravity_acp_control_input,
     is_codex_approval_tool_name,
@@ -192,9 +192,14 @@ fn build_attention_response(
     pending: &PendingPermission,
     approved: bool,
     reason: Option<String>,
+    option_id: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     if is_antigravity_acp_control_input(&pending.original_input) {
-        return build_antigravity_approval_response_payload(&pending.original_input, approved);
+        return build_antigravity_approval_response_payload_with_option(
+            &pending.original_input,
+            approved,
+            option_id,
+        );
     }
     if is_codex_approval_tool_name(&pending.tool_name) {
         return build_codex_approval_response_payload(
@@ -244,6 +249,7 @@ async fn submit_approval_response(
     tool_use_id: String,
     approved: bool,
     reason: Option<String>,
+    option_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     // MCP-origin branch: a `request_review` verdict routes to the awaiting
@@ -312,7 +318,7 @@ async fn submit_approval_response(
         return Ok(());
     }
 
-    let response = build_attention_response(&pending, approved, reason)?;
+    let response = build_attention_response(&pending, approved, reason, option_id.as_deref())?;
     ps.expect("non-synthetic approvals require a persistent session")
         .send_control_response(&pending.request_id, response)
         .await
@@ -331,13 +337,13 @@ pub async fn submit_plan_approval(
     reason: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    submit_approval_response(session_id, tool_use_id, approved, reason, state).await
+    submit_approval_response(session_id, tool_use_id, approved, reason, None, state).await
 }
 
 #[tauri::command]
 #[tracing::instrument(
     target = "claudette::chat",
-    skip(reason, state),
+    skip(reason, option_id, state),
     fields(chat_session_id = %session_id, tool_use_id = %tool_use_id, approved),
 )]
 pub async fn submit_agent_approval(
@@ -345,9 +351,10 @@ pub async fn submit_agent_approval(
     tool_use_id: String,
     approved: bool,
     reason: Option<String>,
+    option_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    submit_approval_response(session_id, tool_use_id, approved, reason, state).await
+    submit_approval_response(session_id, tool_use_id, approved, reason, option_id, state).await
 }
 
 /// A new parent prompt does not cancel concurrently running child work.
@@ -399,7 +406,7 @@ pub(crate) async fn deny_drained_permissions(
     reason: &str,
 ) {
     for pending in drained {
-        let deny = build_attention_response(&pending, false, Some(reason.to_string()))
+        let deny = build_attention_response(&pending, false, Some(reason.to_string()), None)
             .unwrap_or_else(|_| {
                 serde_json::json!({
                     "behavior": "deny",

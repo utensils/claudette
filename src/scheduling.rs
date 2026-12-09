@@ -31,28 +31,45 @@ impl std::str::FromStr for ScheduledTaskKind {
 }
 
 /// Where a scheduled task dispatches when it fires. Chosen at creation and
-/// recorded on the row (`chat_session_id` + `create_new_session`).
+/// recorded on the row (`chat_session_id`, `workspace_id`, `repository_id`,
+/// `create_new_session`, `create_new_workspace`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScheduleTarget {
-    /// Reuse an existing chat session; its workspace is derived at creation.
+    /// Reuse an existing chat session; its workspace and repository are derived at creation.
     Session(String),
     /// Create a fresh chat session in this workspace each time the task fires
     /// (so a recurring cron gets a clean session per run).
     NewSessionInWorkspace(String),
+    /// Create a fresh workspace (worktree + branch + default chat session) in
+    /// this repository each time the task fires.
+    NewWorkspaceInRepository(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScheduledTask {
     pub id: String,
     /// Target session for reuse-mode tasks. `None` when `create_new_session`
-    /// is true — those rows have no session until the scheduler makes a fresh
-    /// one in `workspace_id` at fire time.
+    /// or `create_new_workspace` is true — those rows have no session until
+    /// the scheduler creates one at fire time.
     pub chat_session_id: Option<String>,
-    pub workspace_id: String,
+    /// Target workspace for session / new-session tasks. `None` when
+    /// `create_new_workspace` is true — those rows allocate a brand-new
+    /// workspace in `repository_id` at fire time.
+    pub workspace_id: Option<String>,
+    /// Owning repository. Always populated (derived from `workspace_id` for
+    /// workspace-scoped tasks, or chosen directly for `create_new_workspace`
+    /// tasks).
+    #[serde(default)]
+    pub repository_id: String,
     /// When true, the scheduler creates a brand-new chat session in
     /// `workspace_id` each time the task fires (so a recurring cron gets a
     /// clean session per run) instead of dispatching into `chat_session_id`.
     pub create_new_session: bool,
+    /// When true, the scheduler creates a brand-new workspace (git worktree +
+    /// branch + default chat session) in `repository_id` each time the task
+    /// fires instead of reusing an existing workspace.
+    #[serde(default)]
+    pub create_new_workspace: bool,
     pub kind: ScheduledTaskKind,
     pub name: Option<String>,
     pub prompt: String,
@@ -81,14 +98,30 @@ pub struct ScheduledTask {
     pub model: Option<String>,
 }
 
+/// Fields written when editing a scheduled task that has not yet run.
+#[derive(Debug, Clone)]
+pub struct ScheduledTaskUpdate<'a> {
+    pub target: &'a ScheduleTarget,
+    pub kind: ScheduledTaskKind,
+    pub name: Option<&'a str>,
+    pub prompt: &'a str,
+    pub fire_at: Option<DateTime<Utc>>,
+    pub cron_expr: Option<&'a str>,
+    pub recurring: bool,
+    pub backend_id: Option<&'a str>,
+    pub model: Option<&'a str>,
+}
+
 /// One recorded fire of a [`ScheduledTask`] — scheduled or manual ("Run
-/// now"). `chat_session_id` is the session the prompt landed in (a fresh one
-/// for new-session tasks); `None` when the fire failed before a session
-/// could take it.
+/// now"). `workspace_id` and `chat_session_id` record where the prompt landed
+/// (a fresh workspace/session for new-workspace / new-session tasks); `None`
+/// when the fire failed before one could take it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScheduledTaskRun {
     pub id: String,
     pub task_id: String,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
     pub chat_session_id: Option<String>,
     /// `"scheduled"` or `"manual"`.
     pub source: String,

@@ -7,6 +7,7 @@ import type { ChatMessage } from "../../types/chat";
 import { useAppStore } from "../../stores/useAppStore";
 import { isWorkspaceEnvironmentPreparing } from "../../utils/workspaceEnvironment";
 import { EMPTY_ACTIVITIES } from "./chatConstants";
+import { resolveSessionHarness } from "./resolveSessionHarness";
 
 const EMPTY_QUEUED_MESSAGES: QueuedMessage[] = [];
 // Stable empty transcript so a session with no messages doesn't hand the
@@ -220,6 +221,16 @@ export function useChatPanelStore() {
 
   const isMac = isMacHotkeyPlatform();
   const isRunning = activeSessionStatus === "Running";
+  const supportsMidTurnSteer = useAppStore((s) => {
+    if (!activeSessionId) return true;
+    const harness = resolveSessionHarness({
+      sessionId: activeSessionId,
+      selectedModelProvider: s.selectedModelProvider,
+      agentBackends: s.agentBackends,
+      defaultAgentBackendId: s.defaultAgentBackendId,
+    });
+    return harness !== "antigravity_acp" && harness !== "acp";
+  });
   const searchQuery = chatSearchOpen ? chatSearchQuery : "";
   const steerQueuedTooltip = tooltipWithHotkey(
     t("steer_queued"),
@@ -291,6 +302,7 @@ export function useChatPanelStore() {
     showThinkingBlocks,
     slashCommandsByWorkspace,
     steerQueuedTooltip,
+    supportsMidTurnSteer,
     toolDisplayMode,
     updateQueuedMessage,
     workspaceEnvironmentError,

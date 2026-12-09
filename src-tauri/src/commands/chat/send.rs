@@ -11,8 +11,7 @@ use claudette::agent::{
     AgentSettings, AntigravityAcpOptions, AntigravityAcpSession, AntigravityPermissionLevel,
     ClaudeCodeHarness, CodexAppServerOptions, CodexAppServerSession, CodexPermissionLevel,
     ControlRequestInner, FileAttachment, InnerStreamEvent, PersistentSessionStart,
-    StartContentBlock, StreamEvent, is_codex_approval_tool_name,
-    normalize_antigravity_reasoning_effort, normalize_codex_reasoning_effort,
+    StartContentBlock, StreamEvent, is_codex_approval_tool_name, normalize_codex_reasoning_effort,
 };
 use claudette::agent_backend::AgentBackendRuntimeHarness;
 use claudette::base64_decode;
@@ -423,7 +422,7 @@ async fn reset_persistent_session_after_auth_failure(
 
     if let Ok(db) = Database::open(db_path) {
         if let Some(sid) = ended_sid.as_deref() {
-            let _ = db.end_agent_session(sid, false);
+            let _ = db.end_agent_session(sid, claudette::model::EndReason::Error);
         }
         let _ = db.clear_chat_session_state(chat_session_id);
     }
@@ -1465,44 +1464,38 @@ pub async fn send_chat_message(
     // MCP nudges (scheduling always; `send_to_user` and the interaction tools
     // when their toggles are on) → per-repo instructions. Resume turns reuse
     // the persistent CLI process and never re-pass the prompt.
-    let nudge = claudette::agent_mcp::compose_mcp_nudge(claudette::agent_mcp::McpNudgeOptions {
-        send_to_user: send_to_user_enabled,
-        interaction: interaction_enabled,
-        rich_blocks: rich_blocks_enabled,
-        documents: claudette::agent_mcp::DocumentsNudge::from_settings(
-            &db,
-            backend_runtime.harness == AgentBackendRuntimeHarness::ClaudeCode,
-        ),
-    });
-    // Claude CLI exposes the interactive tools via the Claudette MCP bridge, so
-    // the rule block steers to ours (`mcp__claudette__ask_user`, …) when the
-    // experimental feature is on, falling back to the native AskUserQuestion
-    // mandate when it's off (the pre-feature behavior).
-    let claude_mcp_rules = claudette::agent_mcp::claude_code_mcp_rules(interaction_enabled);
+    let nudge = claudette::agent_mcp::compose_mcp_nudge_for_harness(
+        backend_runtime.harness,
+        claudette::agent_mcp::McpNudgeOptions {
+            send_to_user: send_to_user_enabled,
+            interaction: interaction_enabled,
+            rich_blocks: rich_blocks_enabled,
+            documents: claudette::agent_mcp::DocumentsNudge::from_settings(
+                &db,
+                backend_runtime.harness == AgentBackendRuntimeHarness::ClaudeCode,
+            ),
+        },
+    );
+    let harness_rules =
+        claudette::agent_mcp::harness_mcp_rules(backend_runtime.harness, interaction_enabled);
     let custom_instructions = claudette::global_prompt::compose_system_prompt(
         session.custom_instructions.as_deref(),
         Some(nudge.as_str()),
-        Some(claude_mcp_rules.as_str()),
+        harness_rules.as_deref(),
     );
     session.turn_count += 1;
     session.refresh_pending_attention();
 
     // backend_runtime / resolved_model were resolved up front (before
-    // persist). Reuse them here instead of re-resolving.
+    // persist). Reuse them here instead of re-resolving. ACP harnesses apply
+    // model/effort changes live via `session/set_config_option`, so only Codex
+    // folds reasoning effort into the respawn hash.
     if backend_runtime.harness == AgentBackendRuntimeHarness::CodexAppServer
         && let Some(codex_effort) = normalize_codex_reasoning_effort(effort.as_deref())
     {
         backend_runtime
             .hash
             .push_str(&format!("|codex-reasoning-effort:{codex_effort}"));
-    } else if matches!(
-        backend_runtime.harness,
-        AgentBackendRuntimeHarness::AntigravityAcp | AgentBackendRuntimeHarness::Acp
-    ) && let Some(agy_effort) = normalize_antigravity_reasoning_effort(effort.as_deref())
-    {
-        backend_runtime
-            .hash
-            .push_str(&format!("|acp-reasoning-effort:{agy_effort}"));
     }
 
     // Resolve user-toggled `claude --help` flags from the cached defs.
@@ -2161,6 +2154,25 @@ pub async fn send_chat_message(
         let local_user_message_uuid = uuid::Uuid::new_v4().to_string();
         session.active_pid = Some(reuse_pid);
         session.remember_local_user_message_uuid(local_user_message_uuid.clone());
+        if matches!(
+            ps.kind(),
+            claudette::agent::AgentHarnessKind::AntigravityAcp
+                | claudette::agent::AgentHarnessKind::Acp
+        ) {
+            let acp_perm = match codex_permission_level {
+                CodexPermissionLevel::Readonly => AcpPermissionLevel::Readonly,
+                CodexPermissionLevel::Standard => AcpPermissionLevel::Standard,
+                CodexPermissionLevel::Full => AcpPermissionLevel::Full,
+            };
+            let _ = ps
+                .update_acp_session_config(
+                    agent_settings.model.as_deref(),
+                    agent_settings.effort.as_deref(),
+                    acp_perm,
+                    agent_settings.plan_mode,
+                )
+                .await;
+        }
         let turn_result = if is_native_compact {
             ps.start_compact().await
         } else {
@@ -2744,38 +2756,23 @@ pub async fn send_chat_message(
                 if let Some(canonical_sid) = session_id.as_deref().map(str::trim)
                     && !canonical_sid.is_empty()
                 {
+                    // Under the agents lock, so a Stop that claims this turn
+                    // cannot interleave with the row reopen.
                     let app_state = app.state::<AppState>();
-                    let turn_count = {
-                        let mut agents = app_state.agents.write().await;
-                        if let Some(session) = agents.get_mut(&chat_session_id_for_stream) {
-                            if session
-                                .persistent_session
-                                .as_ref()
-                                .is_some_and(|ps| ps.pid() == spawned_pid)
-                                || session.active_pid == Some(spawned_pid)
-                            {
-                                if session.session_id != canonical_sid {
-                                    session.session_id = canonical_sid.to_string();
-                                }
-                                session.turn_count
-                            } else {
-                                0
-                            }
-                        } else {
-                            0
-                        }
-                    };
-                    if turn_count > 0
-                        && let Ok(db) = Database::open(&db_path)
-                    {
-                        let _ = db.save_chat_session_state(
-                            &chat_session_id_for_stream,
+                    let mut agents = app_state.agents.write().await;
+                    if let Some(session) = agents.get_mut(&chat_session_id_for_stream) {
+                        let db = Database::open(&db_path).ok();
+                        super::session_end::reconcile_init_session(
+                            session,
+                            spawned_pid,
                             canonical_sid,
-                            turn_count,
+                            super::session_end::InitIds {
+                                chat_session_id: &chat_session_id_for_stream,
+                                workspace_id: &ws_id,
+                                repository_id: &repo_id_for_mcp,
+                            },
+                            db.as_ref(),
                         );
-                        let _ = db.insert_agent_session(canonical_sid, &ws_id, &repo_id_for_mcp);
-                        let _ = db.reopen_agent_session(canonical_sid);
-                        let _ = db.update_agent_session_turn(canonical_sid, turn_count);
                     }
                 }
             }
@@ -3227,10 +3224,28 @@ pub async fn send_chat_message(
             // When a persistent turn completes (Result event), clear active_pid
             // so the workspace shows as idle. The persistent process stays alive
             // for the next turn — only active_pid is cleared, not persistent_session.
-            if let AgentEvent::Stream(StreamEvent::Result { subtype, .. }) = &event {
+            if let AgentEvent::Stream(StreamEvent::Result {
+                subtype,
+                is_error,
+                result,
+                ..
+            }) = &event
+            {
                 let app_state = app.state::<AppState>();
                 let (session_id_for_capture, needs_attention) = {
                     let mut agents = app_state.agents.write().await;
+                    // A turn that failed on a usage/context limit ends the
+                    // session (as Stop does; the next dispatch reopens it).
+                    if let Ok(db) = Database::open(&db_path) {
+                        super::session_end::end_session_on_limit_result(
+                            agents.get(&chat_session_id_for_stream),
+                            spawned_pid,
+                            subtype,
+                            *is_error,
+                            result.as_deref(),
+                            &db,
+                        );
+                    }
                     if let Some(session) = agents.get_mut(&chat_session_id_for_stream)
                         && session.active_pid == Some(spawned_pid)
                         && session.persistent_session.is_some()
@@ -3346,13 +3361,15 @@ pub async fn send_chat_message(
                     // trying --resume. Must be per-session (not
                     // workspace-scoped) because other tabs in this
                     // workspace may still be live.
-                    agents.remove(&chat_session_id_for_stream);
-                    if let Ok(db) = Database::open(&db_path) {
-                        let _ = db.clear_chat_session_state(&chat_session_id_for_stream);
-                        if let Some(ref sid) = ended_session_id {
-                            let _ = db.end_agent_session(sid, false);
-                        }
-                    }
+                    // A Stop that claimed the turn first records `stopped`
+                    // itself; a newer turn's session is left alone.
+                    let db = Database::open(&db_path).ok();
+                    super::session_end::end_session_on_pre_init_exit(
+                        &mut agents,
+                        &chat_session_id_for_stream,
+                        spawned_pid,
+                        db.as_ref(),
+                    );
                 } else if let Some(session) = agents.get_mut(&chat_session_id_for_stream)
                     && session.active_pid == Some(spawned_pid)
                 {
@@ -3389,8 +3406,8 @@ pub async fn send_chat_message(
                     && !sid.is_empty()
                     && let Ok(db) = Database::open(&db_path)
                 {
-                    let completed_ok = exit_code == Some(0);
-                    let _ = db.end_agent_session(sid, completed_ok);
+                    let reason = claudette::model::EndReason::from_process_exit(exit_code);
+                    let _ = db.end_agent_session(sid, reason);
                 }
                 // Metrics: final commit scrape on process exit. This catches
                 // anything that wasn't captured by the per-turn `Result`-event

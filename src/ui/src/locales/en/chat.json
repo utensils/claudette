@@ -57,6 +57,7 @@
   "missing_worktree_recreate_failed": "Failed to recreate worktree: {{error}}",
   "missing_worktree_archive_failed": "Failed to archive workspace: {{error}}",
   "agent_question_next": "Next",
+  "agent_question_skip": "Skip",
   "change_model": "Change model",
   "change_model_extra_usage": "Change model (extra usage: 1M context billed at API rates)",
   "fast_mode_enable": "Enable fast mode (faster output, same model)",
@@ -192,6 +193,10 @@
 
   "code_block_copy": "Copy code",
   "code_block_copied": "Copied",
+  "code_block_expand": "Expand",
+  "code_block_collapse": "Collapse",
+  "code_block_lines_one": "{{count}} line",
+  "code_block_lines_other": "{{count}} lines",
   "message_copy": "Copy message",
   "message_copied": "Copied",
   "attachment_close_lightbox": "Close image preview",

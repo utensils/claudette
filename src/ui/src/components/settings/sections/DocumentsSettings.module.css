@@ -61,7 +61,7 @@
   width: 100%;
   margin-top: var(--space-1);
   color: var(--accent-error);
-  font-size: 12px;
+  font-size: var(--type-caption-size);
   text-align: right;
 }
 
@@ -70,9 +70,4 @@
   flex-direction: column;
   gap: var(--space-1);
   min-width: 260px;
-}
-
-.disabledHint {
-  color: var(--text-dim);
-  font-size: 12px;
 }

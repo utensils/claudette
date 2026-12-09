@@ -10,6 +10,7 @@ mod commands;
 mod doc_protocol;
 mod document_events;
 mod ipc;
+mod ipc_documents;
 mod mdns;
 mod missing_cli;
 #[cfg(target_os = "macos")]
@@ -1269,6 +1270,7 @@ fn main() {
             commands::metrics::get_workspace_metrics_batch,
             commands::metrics::get_analytics_metrics,
             commands::metrics::get_workspace_usage_totals,
+            commands::metrics::get_metric_detail,
             // Diff
             commands::diff::load_diff_files,
             commands::diff::compute_workspace_merge_base,
@@ -1293,6 +1295,7 @@ fn main() {
             // Native agent scheduling
             commands::scheduling::schedule_wakeup,
             commands::scheduling::create_cron_routine,
+            commands::scheduling::update_scheduled_routine,
             commands::scheduling::list_scheduled_routines,
             commands::scheduling::delete_scheduled_routine,
             commands::scheduling::run_scheduled_routine,

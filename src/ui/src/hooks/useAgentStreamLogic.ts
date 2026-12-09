@@ -74,6 +74,24 @@ export function firstApprovalDetailString(
   return null;
 }
 
+export function parseAcpApprovalOptions(
+  raw: unknown,
+): Array<{ optionId: string; label: string; kind: string }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ optionId: string; label: string; kind: string }> = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const optionId = typeof rec.optionId === "string" ? rec.optionId.trim() : "";
+    const kind = typeof rec.kind === "string" ? rec.kind.trim() : "";
+    if (!optionId || !kind) continue;
+    const label =
+      typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : optionId;
+    out.push({ optionId, label, kind });
+  }
+  return out;
+}
+
 export function initialToolInputJson(input: unknown): string {
   if (input == null) return "";
   if (

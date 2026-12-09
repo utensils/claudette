@@ -8,6 +8,7 @@ import {
 } from "../../services/tauri";
 import {
   type TaskStatus,
+  canEdit,
   canResume,
   cycleProgress,
   formatAgo,
@@ -22,7 +23,8 @@ export interface TaskRowProps {
   status: TaskStatus;
   now: number;
   workspaceLabel: string;
-  /** Target session name, "new session each run", or a short id. */
+  workspaceNameById: (workspaceId: string) => string;
+  /** Target session name, "new session each run", "new workspace each run", or a short id. */
   targetLabel: string;
   backendLabel: string | null;
   busy: boolean;
@@ -31,6 +33,7 @@ export interface TaskRowProps {
   sessionName: (workspaceId: string, sessionId: string) => string;
   onOpenSession: (workspaceId: string, sessionId: string) => void;
   onRun: (task: ScheduledTask) => void;
+  onEdit: (task: ScheduledTask) => void;
   onPause: (task: ScheduledTask) => void;
   onResume: (task: ScheduledTask) => void;
   onDelete: (task: ScheduledTask) => void;
@@ -76,6 +79,7 @@ export function SchedulerTaskRow({
   status,
   now,
   workspaceLabel,
+  workspaceNameById,
   targetLabel,
   backendLabel,
   busy,
@@ -83,6 +87,7 @@ export function SchedulerTaskRow({
   sessionName,
   onOpenSession,
   onRun,
+  onEdit,
   onPause,
   onResume,
   onDelete,
@@ -122,7 +127,9 @@ export function SchedulerTaskRow({
     : task.human_schedule || task.cron_expr || t("schedule_unknown");
   const progress = cycleProgress(task, now);
   const lastRun = task.last_run;
-  const targetSessionId = task.create_new_session ? null : task.chat_session_id;
+  const lastRunWorkspaceId = lastRun?.workspace_id ?? task.workspace_id;
+  const targetSessionId =
+    task.create_new_workspace || task.create_new_session ? null : task.chat_session_id;
 
   return (
     <li className={`${styles.row} ${styles[`row_${status}`] ?? ""}`}>
@@ -167,6 +174,18 @@ export function SchedulerTaskRow({
           >
             <Icon name="play" size={14} />
           </button>
+          {canEdit(task) && (
+            <button
+              type="button"
+              className={styles.iconBtn}
+              onClick={() => onEdit(task)}
+              disabled={busy}
+              title={t("edit")}
+              aria-label={t("edit")}
+            >
+              <Icon name="edit" size={14} />
+            </button>
+          )}
           {task.enabled ? (
             <button
               type="button"
@@ -221,11 +240,11 @@ export function SchedulerTaskRow({
         <span className={styles.metaTarget}>
           {workspaceLabel}
           <span className={styles.metaSep}>›</span>
-          {targetSessionId ? (
+          {targetSessionId && task.workspace_id ? (
             <button
               type="button"
               className={styles.linkBtn}
-              onClick={() => onOpenSession(task.workspace_id, targetSessionId)}
+              onClick={() => onOpenSession(task.workspace_id!, targetSessionId)}
               title={t("open_session")}
             >
               {targetLabel}
@@ -254,11 +273,11 @@ export function SchedulerTaskRow({
               <Icon name="warning" size={12} className={styles.runErrorIcon} />
             ) : null}
             {t("last_run_ago", { time: formatAgo(lastRun.fired_at, now) })}
-            {lastRun.chat_session_id && (
+            {lastRun.chat_session_id && lastRunWorkspaceId && (
               <button
                 type="button"
                 className={styles.linkBtn}
-                onClick={() => onOpenSession(task.workspace_id, lastRun.chat_session_id!)}
+                onClick={() => onOpenSession(lastRunWorkspaceId, lastRun.chat_session_id!)}
                 title={t("open_last_run")}
               >
                 <Icon name="arrow-up-right" size={12} />
@@ -298,17 +317,25 @@ export function SchedulerTaskRow({
             <div className={styles.detailText}>{t("history_empty")}</div>
           ) : (
             <ul className={styles.runList}>
-              {runs.map((run) => (
-                <RunItem
-                  key={run.id}
-                  run={run}
-                  workspaceId={task.workspace_id}
-                  now={now}
-                  sessionName={sessionName}
-                  onOpenSession={onOpenSession}
-                  t={t}
-                />
-              ))}
+              {runs.map((run) => {
+                const runWsId = run.workspace_id ?? task.workspace_id ?? "";
+                return (
+                  <RunItem
+                    key={run.id}
+                    run={run}
+                    workspaceId={runWsId}
+                    workspaceLabel={
+                      task.create_new_workspace && run.workspace_id
+                        ? workspaceNameById(run.workspace_id)
+                        : undefined
+                    }
+                    now={now}
+                    sessionName={sessionName}
+                    onOpenSession={onOpenSession}
+                    t={t}
+                  />
+                );
+              })}
             </ul>
           )}
         </div>
@@ -320,6 +347,7 @@ export function SchedulerTaskRow({
 export function RunItem({
   run,
   workspaceId,
+  workspaceLabel,
   now,
   title,
   sessionName,
@@ -328,6 +356,8 @@ export function RunItem({
 }: {
   run: ScheduledTaskRun;
   workspaceId: string;
+  /** Workspace label to prefix the session link when each run creates its own workspace. */
+  workspaceLabel?: string;
   now: number;
   /** Task title, shown in the cross-task activity feed. */
   title?: string;
@@ -336,6 +366,11 @@ export function RunItem({
   t: TFunction<"scheduler">;
 }) {
   const sessionId = run.chat_session_id;
+  const linkText = sessionId && workspaceId
+    ? workspaceLabel
+      ? `${workspaceLabel} › ${sessionName(workspaceId, sessionId)}`
+      : sessionName(workspaceId, sessionId)
+    : null;
   return (
     <li className={styles.runItem}>
       <span
@@ -351,14 +386,14 @@ export function RunItem({
         </span>
       )}
       {title && <span className={styles.runTitle}>{title}</span>}
-      {sessionId && workspaceId && (
+      {linkText && sessionId && workspaceId && (
         <button
           type="button"
           className={styles.linkBtn}
           onClick={() => onOpenSession(workspaceId, sessionId)}
           title={t("open_session")}
         >
-          {sessionName(workspaceId, sessionId)}
+          {linkText}
         </button>
       )}
       {run.error && <span className={styles.runError}>{run.error}</span>}

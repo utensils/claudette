@@ -59,6 +59,7 @@ import {
   firstApprovalDetailString,
   initialToolInputJson,
   isSubagentTranscriptEvent,
+  parseAcpApprovalOptions,
 } from "./useAgentStreamLogic";
 import {
   clearPromptStartTimeIfWorkspaceIdle,
@@ -486,11 +487,15 @@ export function parseCodexApproval(
   // absent, the approval card falls back to the historical `Codex`
   // wording, preserving the existing Codex experience verbatim.
   const agentLabel = stringField(input, "codexAgentLabel") ?? undefined;
+  const securityWarning = stringField(input, "securityWarning") ?? undefined;
+  const options = parseAcpApprovalOptions(input.acpOptions);
   const baseApproval = {
     sessionId,
     toolUseId,
     supportsDenyReason: false,
     agentLabel,
+    ...(options.length > 0 ? { options } : {}),
+    ...(securityWarning ? { securityWarning } : {}),
   };
 
   if (toolName === CODEX_COMMAND_APPROVAL_TOOL && kind === "commandExecution") {
@@ -945,6 +950,21 @@ export function useAgentStream() {
               });
 
               updateWorkspace(wsId, { agent_status: "Running" });
+              break;
+            }
+            if (streamEvent.subtype === "acp_commands_updated") {
+              window.dispatchEvent(
+                new CustomEvent("claudette:acp-commands-updated", {
+                  detail: { sessionId },
+                }),
+              );
+              break;
+            }
+            if (
+              streamEvent.subtype === "acp_mode_changed" &&
+              typeof streamEvent.state === "string"
+            ) {
+              void setPlanModeAndPersist(sessionId, streamEvent.state === "plan");
               break;
             }
             // Other system subtypes (init, hook_*, etc.) — no action.

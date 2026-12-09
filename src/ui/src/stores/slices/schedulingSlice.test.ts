@@ -67,16 +67,30 @@ describe("schedulingSlice.loadScheduledTasks", () => {
   it("preloads sessions for task workspaces that aren't loaded yet", async () => {
     useAppStore.setState({ sessionsLoadedByWorkspace: { wsOpen: true } });
     mocks.listScheduledRoutines.mockResolvedValueOnce([
-      { id: "a", workspace_id: "wsOpen" },
-      { id: "b", workspace_id: "wsCold" },
-      { id: "c", workspace_id: "wsCold" },
+      { id: "a", workspace_id: "wsOpen", create_new_workspace: false },
+      { id: "b", workspace_id: "wsCold", create_new_workspace: false },
+      { id: "c", workspace_id: "wsCold", create_new_workspace: false },
+      {
+        id: "d",
+        workspace_id: null,
+        create_new_workspace: true,
+        last_run: { workspace_id: "wsFresh", chat_session_id: "sFresh" },
+      },
+      {
+        id: "e",
+        workspace_id: null,
+        create_new_workspace: true,
+        last_run: null,
+      },
     ]);
-    mocks.listChatSessions.mockResolvedValueOnce([{ id: "s1", workspace_id: "wsCold" }]);
+    mocks.listChatSessions.mockResolvedValue([{ id: "s1", workspace_id: "wsCold" }]);
     await useAppStore.getState().loadScheduledTasks();
-    await vi.waitFor(() =>
-      expect(useAppStore.getState().sessionsLoadedByWorkspace.wsCold).toBe(true),
-    );
-    expect(mocks.listChatSessions).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(useAppStore.getState().sessionsLoadedByWorkspace.wsCold).toBe(true);
+      expect(useAppStore.getState().sessionsLoadedByWorkspace.wsFresh).toBe(true);
+    });
+    expect(mocks.listChatSessions).toHaveBeenCalledTimes(2);
     expect(mocks.listChatSessions).toHaveBeenCalledWith("wsCold");
+    expect(mocks.listChatSessions).toHaveBeenCalledWith("wsFresh");
   });
 });

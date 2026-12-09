@@ -305,31 +305,7 @@ fn search(
         scope,
         ..Default::default()
     })?;
-    let results: Vec<Value> = hits
-        .into_iter()
-        .map(|h| {
-            let d = h.document;
-            json!({
-                "id": d.id,
-                "title": d.title,
-                "description": d.description,
-                "tags": d.tags,
-                "current_version": d.current_version,
-                "updated_at": d.updated_at,
-                "url": document_url(&d.id, d.current_version),
-                "snippet": h.snippet.map(|s| s.text),
-            })
-        })
-        .collect();
-    Ok((
-        json!({
-            "count": results.len(),
-            "scope": used,
-            "results": results,
-            "warnings": [],
-        }),
-        None,
-    ))
+    Ok((crate::documents::search::results_json(hits, used), None))
 }
 
 fn get(store: &DocumentStore<'_>, a: DocGetArgs) -> Handled {

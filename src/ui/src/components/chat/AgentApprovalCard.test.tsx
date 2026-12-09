@@ -139,4 +139,26 @@ describe("AgentApprovalCard", () => {
     );
     expect(container.textContent ?? "").toContain("Codex");
   });
+
+  it("renders securityWarning and forwards selected ACP optionId", async () => {
+    const onRespond = vi.fn();
+    const container = await render(
+      <AgentApprovalCard
+        approval={makeApproval({
+          agentLabel: "Antigravity",
+          securityWarning: "Command modifies git history",
+          options: [
+            { optionId: "allow_once", label: "Allow once", kind: "allow_once" },
+            { optionId: "allow_always", label: "Always allow", kind: "allow_always" },
+            { optionId: "reject_once", label: "Deny", kind: "reject_once" },
+          ],
+        })}
+        onRespond={onRespond}
+      />,
+    );
+
+    expect(container.textContent ?? "").toContain("Command modifies git history");
+    await click(buttonNamed(container, "Always allow"));
+    expect(onRespond).toHaveBeenCalledWith(true, undefined, "allow_always");
+  });
 });

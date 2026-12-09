@@ -256,13 +256,15 @@ workspaces:
 claudette routine list                                          # Wakeups + routines
 claudette routine create <session-id> "0 9 * * 1-5" "Check open PRs" --name weekday-prs
 claudette routine create <session-id> "30 14 28 2 *" "Review the checklist" --once
+claudette routine create --new-session <workspace-id> "0 9 * * 1-5" "Check open PRs"
+claudette routine create --new-workspace <repo-id> "0 9 * * 1-5" "Triage new issues" --backend anthropic --model opus
 claudette routine run weekday-prs                               # Fire immediately by id or name
 claudette routine pause weekday-prs                             # Stop firing until resumed
 claudette routine resume weekday-prs                            # Re-arm (also clears auto-disable)
 claudette routine delete weekday-prs                            # Delete by id or name
 ```
 
-`routine create` accepts literal prompts, `@file` prompts, and `-` for stdin, matching `chat send`. See [Agent Scheduling](/claudette/features/agent-scheduling/) for the cron semantics.
+`routine create` accepts literal prompts, `@file` prompts, and `-` for stdin, matching `chat send`. Use `--new-session` to target a workspace (fresh session per run) or `--new-workspace` to target a repository (fresh worktree workspace and session per run). See [Agent Scheduling](/claudette/features/agent-scheduling/) for the cron semantics.
 
 ## Tracking agent runs from scripts
 

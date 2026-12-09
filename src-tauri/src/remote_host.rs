@@ -8,7 +8,7 @@
 //! Wire protocol: method names and snake_case params match the standalone
 //! server (`src-server/src/handler.rs`), so a client behaves the same
 //! against a desktop host and a headless one. Methods not handled here fall
-//! through to the CLI's IPC dispatch (`ipc::dispatch_method`).
+//! through to the CLI's IPC dispatch (`ipc::dispatch_remote`).
 
 use std::sync::Mutex;
 
@@ -226,6 +226,11 @@ impl RpcHost for TauriRpcHost {
                         .get("reason")
                         .and_then(|v| v.as_str())
                         .map(String::from),
+                    params
+                        .get("option_id")
+                        .or_else(|| params.get("optionId"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
                     self.state(),
                 )
                 .await?;
@@ -281,7 +286,7 @@ impl RpcHost for TauriRpcHost {
                 {
                     obj.insert("repo_id".into(), repo_id);
                 }
-                crate::ipc::dispatch_method(app, method, &params).await
+                crate::ipc::dispatch_remote(app, method, &params).await
             }
         }
     }

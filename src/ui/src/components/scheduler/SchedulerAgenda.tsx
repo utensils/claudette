@@ -45,7 +45,7 @@ export const SchedulerAgenda = memo(function SchedulerAgenda({
       ? r.more > 0
         ? t("agenda_more", { count: r.more })
         : (task.human_schedule ?? task.cron_expr ?? "")
-      : `${ctx.workspaceLabel(task.workspace_id)} · ${ctx.targetLabel(task)}`;
+      : `${ctx.workspaceLabel(task)} · ${ctx.targetLabel(task)}`;
     const soon = r.atMs - now < 24 * 60 * 60 * 1000;
     return (
       <button
@@ -108,17 +108,21 @@ export const SchedulerAgenda = memo(function SchedulerAgenda({
                     {t("resume")}
                   </button>
                 )}
-                {task.last_run?.chat_session_id && (
-                  <button
-                    type="button"
-                    className={styles.link}
-                    onClick={() =>
-                      ctx.onOpenSession(task.workspace_id, task.last_run?.chat_session_id as string)
-                    }
-                  >
-                    {t("open_session")}
-                  </button>
-                )}
+                {task.last_run?.chat_session_id &&
+                  (task.last_run.workspace_id ?? task.workspace_id) && (
+                    <button
+                      type="button"
+                      className={styles.link}
+                      onClick={() =>
+                        ctx.onOpenSession(
+                          (task.last_run?.workspace_id ?? task.workspace_id) as string,
+                          task.last_run?.chat_session_id as string,
+                        )
+                      }
+                    >
+                      {t("open_session")}
+                    </button>
+                  )}
               </span>
             </div>
           ))}

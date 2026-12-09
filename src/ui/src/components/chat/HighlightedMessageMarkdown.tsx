@@ -1,4 +1,5 @@
 import { memo, useLayoutEffect, useRef } from "react";
+import { CodeBlockSearchContext } from "./codeBlockCollapse";
 import { MessageMarkdown } from "./MessageMarkdown";
 import { findAllRanges, nextSearchMatchId } from "../../utils/textSearch";
 
@@ -25,6 +26,7 @@ interface Props {
   query: string;
   onOpenFile?: (path: string) => boolean;
   resolveFilePath?: (path: string) => string | null;
+  collapsibleCodeBlocks?: boolean;
 }
 
 export const HighlightedMessageMarkdown = memo(function HighlightedMessageMarkdown({
@@ -32,6 +34,7 @@ export const HighlightedMessageMarkdown = memo(function HighlightedMessageMarkdo
   query,
   onOpenFile,
   resolveFilePath,
+  collapsibleCodeBlocks,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -51,11 +54,14 @@ export const HighlightedMessageMarkdown = memo(function HighlightedMessageMarkdo
 
   return (
     <div ref={containerRef} className="cc-highlight-wrap">
-      <MessageMarkdown
-        content={content}
-        onOpenFile={onOpenFile}
-        resolveFilePath={resolveFilePath}
-      />
+      <CodeBlockSearchContext.Provider value={query}>
+        <MessageMarkdown
+          content={content}
+          onOpenFile={onOpenFile}
+          resolveFilePath={resolveFilePath}
+          collapsibleCodeBlocks={collapsibleCodeBlocks}
+        />
+      </CodeBlockSearchContext.Provider>
     </div>
   );
 });
@@ -101,7 +107,10 @@ function applyHighlights(root: HTMLElement, query: string): void {
         if ((p as HTMLElement).classList?.contains(SEARCH_MARK_CLASS)) {
           return NodeFilter.FILTER_REJECT;
         }
-        if ((p as HTMLElement).hasAttribute?.("data-rich-block")) {
+        if (
+          (p as HTMLElement).hasAttribute?.("data-rich-block") ||
+          (p as HTMLElement).hasAttribute?.("data-search-ignore")
+        ) {
           return NodeFilter.FILTER_REJECT;
         }
         p = p.parentNode;

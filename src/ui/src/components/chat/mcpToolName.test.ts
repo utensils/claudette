@@ -34,4 +34,13 @@ describe("parseMcpToolName", () => {
     expect(isMcpToolName("mcp__datadog__search")).toBe(true);
     expect(isMcpToolName("Edit")).toBe(false);
   });
+
+  it("supports single-underscore Antigravity MCP tool names as a fallback", () => {
+    expect(parseMcpToolName("mcp_claudette_send_to_user")).toEqual({
+      server: "claudette",
+      tool: "send_to_user",
+    });
+    expect(isMcpToolName("mcp_claudette_send_to_user")).toBe(true);
+    expect(parseMcpToolName("mcp_claudette")).toBeNull();
+  });
 });

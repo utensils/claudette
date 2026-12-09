@@ -46,6 +46,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::ipc_documents::Caller;
 use crate::state::AppState;
 
 /// Wire-protocol identifier sent in the `capabilities` response. Distinct
@@ -58,7 +59,7 @@ const PROTOCOL_VERSION: u32 = 1;
 /// All methods this server accepts. Listed once so [`capabilities`]
 /// dispatch and the [`dispatch`] router stay in sync — adding a method
 /// means appending to this list and adding a match arm in `dispatch`.
-const METHODS: &[&str] = &[
+pub(crate) const METHODS: &[&str] = &[
     "capabilities",
     "version",
     "list_repositories",
@@ -92,6 +93,7 @@ const METHODS: &[&str] = &[
     "submit_plan_approval",
     "schedule_wakeup",
     "routine.create",
+    "routine.update",
     "routine.list",
     "routine.delete",
     "routine.run",
@@ -104,6 +106,8 @@ const METHODS: &[&str] = &[
     "child_run.update",
     "child_run.finish",
     "child_run.poll",
+    "doc.publish",
+    "doc.search",
 ];
 
 const DEFAULT_CHAT_SNAPSHOT_LIMIT: i64 = 50;
@@ -330,6 +334,57 @@ async fn run_listener(
 /// `content` body, capped well below this client-side).
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 
+/// Ceiling for a request that has already presented the right token on its
+/// first bytes. `doc.publish` carries up to 5,000,000 bytes of HTML, and
+/// JSON escapes a control character as six bytes, so the worst case is about
+/// 30 MB plus the envelope. Only an authenticated line may grow past
+/// [`MAX_REQUEST_BYTES`].
+const MAX_AUTHENTICATED_REQUEST_BYTES: u64 = 32 * 1024 * 1024;
+
+/// What [`read_request_line`] found.
+#[derive(Debug, PartialEq, Eq)]
+enum RequestLine {
+    /// The peer closed the connection.
+    Closed,
+    Line,
+    /// Over the ceiling that applies to this request.
+    TooLong(u64),
+}
+
+/// Read one request line into `line`. The CLI serializes the token as the
+/// first field, so a line that runs past [`MAX_REQUEST_BYTES`] is read on
+/// only if it starts with `{"token":"<expected>"`; anything else is cut off
+/// at the small limit as before.
+async fn read_request_line<R>(
+    reader: &mut R,
+    line: &mut Vec<u8>,
+    expected_token: &str,
+) -> std::io::Result<RequestLine>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    line.clear();
+    let mut n = reader
+        .take(MAX_REQUEST_BYTES + 1)
+        .read_until(b'\n', line)
+        .await?;
+    if n == 0 {
+        return Ok(RequestLine::Closed);
+    }
+    if n as u64 > MAX_REQUEST_BYTES && line.last() != Some(&b'\n') {
+        let prefix = format!("{{\"token\":{}", json!(expected_token));
+        if !line.starts_with(prefix.as_bytes()) {
+            return Ok(RequestLine::TooLong(MAX_REQUEST_BYTES));
+        }
+        let room = MAX_AUTHENTICATED_REQUEST_BYTES + 1 - n as u64;
+        n += reader.take(room).read_until(b'\n', line).await?;
+        if n as u64 > MAX_AUTHENTICATED_REQUEST_BYTES {
+            return Ok(RequestLine::TooLong(MAX_AUTHENTICATED_REQUEST_BYTES));
+        }
+    }
+    Ok(RequestLine::Line)
+}
+
 async fn handle_connection(
     conn: Stream,
     expected_token: String,
@@ -337,30 +392,26 @@ async fn handle_connection(
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(&conn);
     let mut writer = &conn;
-    let mut line = String::new();
+    let mut line = Vec::new();
 
     loop {
-        line.clear();
-        let n = (&mut reader)
-            .take(MAX_REQUEST_BYTES + 1)
-            .read_line(&mut line)
-            .await?;
-        if n == 0 {
-            return Ok(()); // peer closed
-        }
-        if n as u64 > MAX_REQUEST_BYTES {
-            let resp = RpcResponse::err(
-                serde_json::Value::Null,
-                format!("request exceeds {MAX_REQUEST_BYTES}-byte limit"),
-            );
-            let mut bytes = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
-            bytes.push(b'\n');
-            let _ = writer.write_all(&bytes).await;
-            let _ = writer.flush().await;
-            return Ok(());
+        match read_request_line(&mut reader, &mut line, &expected_token).await? {
+            RequestLine::Closed => return Ok(()), // peer closed
+            RequestLine::TooLong(limit) => {
+                let resp = RpcResponse::err(
+                    serde_json::Value::Null,
+                    format!("request exceeds {limit}-byte limit"),
+                );
+                let mut bytes = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
+                bytes.push(b'\n');
+                let _ = writer.write_all(&bytes).await;
+                let _ = writer.flush().await;
+                return Ok(());
+            }
+            RequestLine::Line => {}
         }
 
-        let response = match serde_json::from_str::<TokenedRequest>(line.trim()) {
+        let response = match serde_json::from_slice::<TokenedRequest>(line.trim_ascii()) {
             Err(e) => RpcResponse::err(serde_json::Value::Null, format!("bad request: {e}")),
             Ok(req) if req.token != expected_token => {
                 RpcResponse::err(req.request.id.clone(), "unauthorized")
@@ -391,20 +442,36 @@ struct TokenedRequest {
 /// unknown method returns an error that the client surfaces as-is.
 async fn dispatch(app: &AppHandle, req: RpcRequest) -> RpcResponse {
     let id = req.id.clone();
-    match dispatch_method(app, &req.method, &req.params).await {
+    match dispatch_method(app, Caller::LocalCli, &req.method, &req.params).await {
         Ok(value) => RpcResponse::ok(id, value),
         Err(msg) => RpcResponse::err(id, msg),
     }
 }
 
-/// Route one method call to its handler. Shared with the in-process
-/// remote host (`remote_host.rs`) so paired devices drive the same command
-/// core as the CLI.
-pub(crate) async fn dispatch_method(
+/// Route one method call from a paired remote device. The in-process remote
+/// host (`remote_host.rs`) calls this so paired devices drive the same
+/// command core as the CLI; the caller is fixed here, so no remote path can
+/// claim to be the local CLI.
+pub(crate) async fn dispatch_remote(
     app: &AppHandle,
     method: &str,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    let mut value = dispatch_method(app, Caller::PairedRemote, method, params).await?;
+    if method == "capabilities" {
+        crate::ipc_documents::hide_from_remote(&mut value);
+    }
+    Ok(value)
+}
+
+/// Route one method call.
+async fn dispatch_method(
+    app: &AppHandle,
+    caller: Caller,
+    method: &str,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    crate::ipc_documents::check_caller(caller, method)?;
     match method {
         "capabilities" => Ok(serde_json::to_value(&Capabilities {
             protocol: PROTOCOL_NAME.to_string(),
@@ -529,6 +596,7 @@ pub(crate) async fn dispatch_method(
         "submit_plan_approval" => handle_submit_plan_approval(app, params).await,
         "schedule_wakeup" => handle_schedule_wakeup(app, params).await,
         "routine.create" => handle_routine_create(app, params).await,
+        "routine.update" => handle_routine_update(app, params).await,
         "routine.list" => handle_routine_list(app).await,
         "routine.delete" => handle_routine_delete(app, params).await,
         "routine.run" => handle_routine_run(app, params).await,
@@ -541,6 +609,9 @@ pub(crate) async fn dispatch_method(
         "child_run.update" => crate::commands::chat::child_runs::ipc_update(app, params),
         "child_run.finish" => crate::commands::chat::child_runs::ipc_finish(app, params),
         "child_run.poll" => crate::commands::chat::child_runs::ipc_poll(app, params),
+        m @ ("doc.publish" | "doc.search") => {
+            crate::ipc_documents::handle(app, m, params.clone()).await
+        }
         other => Err(format!("Unknown method: {other}")),
     }
 }
@@ -556,7 +627,7 @@ where
     f(&db)
 }
 
-fn app_state(app: &AppHandle) -> Result<State<'_, AppState>, String> {
+pub(crate) fn app_state(app: &AppHandle) -> Result<State<'_, AppState>, String> {
     app.try_state::<AppState>()
         .ok_or_else(|| "AppState not initialised".to_string())
 }
@@ -1053,9 +1124,19 @@ async fn handle_schedule_wakeup(
         .or_else(|| params.get("workspaceId"))
         .and_then(|v| v.as_str())
         .map(ToOwned::to_owned);
+    let repository_id = params
+        .get("repository_id")
+        .or_else(|| params.get("repositoryId"))
+        .or_else(|| params.get("repo_id"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
     let create_new_session = params
         .get("create_new_session")
         .or_else(|| params.get("createNewSession"))
+        .and_then(|v| v.as_bool());
+    let create_new_workspace = params
+        .get("create_new_workspace")
+        .or_else(|| params.get("createNewWorkspace"))
         .and_then(|v| v.as_bool());
     let prompt = string_param(params, "prompt")?;
     let delay_seconds = params
@@ -1084,7 +1165,9 @@ async fn handle_schedule_wakeup(
     let value = crate::commands::scheduling::schedule_wakeup(
         session_id,
         workspace_id,
+        repository_id,
         create_new_session,
+        create_new_workspace,
         delay_seconds,
         fire_at,
         prompt,
@@ -1111,9 +1194,19 @@ async fn handle_routine_create(
         .or_else(|| params.get("workspaceId"))
         .and_then(|v| v.as_str())
         .map(ToOwned::to_owned);
+    let repository_id = params
+        .get("repository_id")
+        .or_else(|| params.get("repositoryId"))
+        .or_else(|| params.get("repo_id"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
     let create_new_session = params
         .get("create_new_session")
         .or_else(|| params.get("createNewSession"))
+        .and_then(|v| v.as_bool());
+    let create_new_workspace = params
+        .get("create_new_workspace")
+        .or_else(|| params.get("createNewWorkspace"))
         .and_then(|v| v.as_bool());
     let cron_expr = string_param(params, "cron_expr").or_else(|_| string_param(params, "cron"))?;
     let prompt = string_param(params, "prompt")?;
@@ -1135,7 +1228,92 @@ async fn handle_routine_create(
     let value = crate::commands::scheduling::create_cron_routine(
         session_id,
         workspace_id,
+        repository_id,
         create_new_session,
+        create_new_workspace,
+        name,
+        cron_expr,
+        prompt,
+        recurring,
+        backend_id,
+        model,
+        app.clone(),
+        state,
+    )
+    .await?;
+    serde_json::to_value(value).map_err(|e| e.to_string())
+}
+
+async fn handle_routine_update(
+    app: &AppHandle,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let id = string_param(params, "id")?;
+    let kind_raw = string_param(params, "kind")?;
+    let kind: claudette::scheduling::ScheduledTaskKind = kind_raw.parse()?;
+    let session_id = string_param(params, "session_id")
+        .or_else(|_| string_param(params, "chat_session_id"))
+        .or_else(|_| string_param(params, "session"))
+        .ok();
+    let workspace_id = params
+        .get("workspace_id")
+        .or_else(|| params.get("workspaceId"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let repository_id = params
+        .get("repository_id")
+        .or_else(|| params.get("repositoryId"))
+        .or_else(|| params.get("repo_id"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let create_new_session = params
+        .get("create_new_session")
+        .or_else(|| params.get("createNewSession"))
+        .and_then(|v| v.as_bool());
+    let create_new_workspace = params
+        .get("create_new_workspace")
+        .or_else(|| params.get("createNewWorkspace"))
+        .and_then(|v| v.as_bool());
+    let delay_seconds = params
+        .get("delay_seconds")
+        .or_else(|| params.get("delaySeconds"))
+        .and_then(|v| v.as_i64());
+    let fire_at = params
+        .get("fire_at")
+        .or_else(|| params.get("fireAt"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let name = params
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let cron_expr = params
+        .get("cron_expr")
+        .or_else(|| params.get("cron"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let prompt = string_param(params, "prompt")?;
+    let recurring = params.get("recurring").and_then(|v| v.as_bool());
+    let backend_id = params
+        .get("backend_id")
+        .or_else(|| params.get("backendId"))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let model = params
+        .get("model")
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let state = app_state(app)?;
+    let value = crate::commands::scheduling::update_scheduled_routine(
+        id,
+        kind,
+        session_id,
+        workspace_id,
+        repository_id,
+        create_new_session,
+        create_new_workspace,
+        delay_seconds,
+        fire_at,
         name,
         cron_expr,
         prompt,
@@ -1384,7 +1562,37 @@ async fn handle_submit_agent_approval(
     app: &AppHandle,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    handle_submit_plan_approval(app, params).await
+    let chat_session_id = param_chat_session_id(params)?;
+    let tool_use_id = params
+        .get("tool_use_id")
+        .or_else(|| params.get("toolUseId"))
+        .and_then(|v| v.as_str())
+        .ok_or("missing tool_use_id")?
+        .to_string();
+    let approved = params
+        .get("approved")
+        .and_then(|v| v.as_bool())
+        .ok_or("missing approved")?;
+    let reason = params
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let option_id = params
+        .get("option_id")
+        .or_else(|| params.get("optionId"))
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let state = app_state(app)?;
+    crate::commands::chat::interaction::submit_agent_approval(
+        chat_session_id,
+        tool_use_id,
+        approved,
+        reason,
+        option_id,
+        state,
+    )
+    .await?;
+    Ok(json!({ "ok": true }))
 }
 
 /// Delegates to the shared `commands::workspace::archive_workspace_inner`
@@ -2087,3 +2295,6 @@ mod tests {
         assert_eq!(parsed.model, None);
     }
 }
+
+#[cfg(test)]
+mod framing_tests;

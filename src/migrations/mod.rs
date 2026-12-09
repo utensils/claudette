@@ -330,8 +330,18 @@ pub const MIGRATIONS: &[Migration] = &[
         legacy_version: None,
     },
     Migration {
+        id: "20261208143541_agent_session_end_reason",
+        sql: include_str!("20261208143541_agent_session_end_reason.sql"),
+        legacy_version: None,
+    },
+    Migration {
         id: "20261208162653_documents",
         sql: include_str!("20261208162653_documents.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261209023826_agent_scheduled_tasks_new_workspace",
+        sql: include_str!("20261209023826_agent_scheduled_tasks_new_workspace.sql"),
         legacy_version: None,
     },
 ];
