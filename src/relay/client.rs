@@ -806,6 +806,7 @@ impl RelayClient {
         self.inner.pins.forget(account_id)?;
         if self.own_account() == Some(account_id) {
             *self.inner.own_account.write().expect("own account lock") = None;
+            self.inner.publish_presence(None);
             self.inner.tokens.discard().await?;
         }
         Ok(())
@@ -1149,6 +1150,9 @@ impl Inner {
         let online = self.tracker.lock().expect("lock").online();
         let me = self.identity.public_identity().device_id();
         let Some(pin) = pin else {
+            // No own pin (never enrolled, or forgotten): no devices, rather
+            // than the last account's list.
+            self.presence.send_replace(Vec::new());
             return;
         };
         let devices = pin

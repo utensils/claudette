@@ -19,8 +19,8 @@
 #
 # Needs: Postgres on localhost:5432, user and password postgres (as
 # relay/config/dev.exs), mix (Elixir from relay/mise.toml), cargo, curl,
-# python3 (free port) and psql (the key-substitution test writes to the
-# relay's database).
+# python3 (free port), lsof (port ownership) and psql (the key-substitution
+# tests write to the relay's database; cleanup drops it by name).
 
 set -euo pipefail
 
@@ -32,7 +32,7 @@ pg_url_base="postgres://postgres:postgres@localhost:5432"
 log() { printf '[relay-e2e] %s\n' "$*"; }
 die() { printf '[relay-e2e] error: %s\n' "$*" >&2; exit 1; }
 
-for tool in mix cargo curl python3 psql; do
+for tool in mix cargo curl python3 psql lsof; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool not found on PATH"
 done
 
@@ -71,7 +71,9 @@ cleanup() {
   fi
   stop_relay
   if [ "$db_created" = true ]; then
-    (cd "$relay_dir" && relay_env mix ecto.drop --force --force-drop >/dev/null 2>&1) \
+    # By its exact, unique name: never whatever the relay config resolves.
+    psql "$pg_url_base/postgres" -v ON_ERROR_STOP=1 -q \
+      -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" >/dev/null 2>&1 \
       || log "could not drop database $db; drop it by hand"
   fi
   if [ "$status" -ne 0 ]; then
@@ -94,6 +96,15 @@ relay_env() {
   env MIX_ENV=dev RELAY_DEV_DATABASE="$db" "$@"
 }
 
+# True if a listener on $1 belongs to the relay's process group.
+owns_port() {
+  local pid
+  for pid in $(lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null); do
+    [ "$(ps -o pgid= -p "$pid" | tr -d ' ')" = "$relay_pid" ] && return 0
+  done
+  return 1
+}
+
 free_port() {
   python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
 }
@@ -107,6 +118,12 @@ log "relay source: $relay_dir"
 log "database: $db"
 cd "$relay_dir"
 relay_env mix deps.get >/dev/null
+# A relay checkout whose config ignores RELAY_DEV_DATABASE (an older
+# release under RELAY_DIR) would create, migrate and serve the shared dev
+# database. Refuse unless the repo resolves to our throwaway name.
+resolved="$(relay_env mix run --no-start -e 'IO.puts("db=" <> to_string(ClaudetteRelay.Repo.config()[:database]))' | sed -n 's/^db=//p' | tail -n 1)"
+[ "$resolved" = "$db" ] \
+  || die "$relay_dir resolves its database to '$resolved', not $db (no RELAY_DEV_DATABASE support); refusing to touch it"
 db_created=true
 relay_env mix ecto.create
 relay_env mix ecto.migrate
@@ -129,8 +146,15 @@ for attempt in 1 2 3; do
   relay_pid=$!
   healthy=false
   for _ in $(seq 1 600); do
-    if curl -fsS "$url/healthz" >/dev/null 2>&1; then healthy=true; break; fi
     kill -0 "$relay_pid" 2>/dev/null || break
+    if curl -fsS "$url/healthz" >/dev/null 2>&1; then
+      # Healthy, still running, and the listener is ours: another process
+      # that took the port between the probe and the bind would also answer.
+      if kill -0 "$relay_pid" 2>/dev/null && owns_port "$port"; then
+        healthy=true
+      fi
+      break
+    fi
     sleep 0.2
   done
   if [ "$healthy" = true ]; then break; fi

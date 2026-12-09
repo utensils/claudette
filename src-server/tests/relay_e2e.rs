@@ -24,9 +24,11 @@ use claudette::db::Database;
 use claudette::device_identity::{DeviceIdentity, MemoryStore, SecretStore};
 use claudette::model::Repository;
 use claudette::relay::channels::ChannelsConfig;
-use claudette::relay::device_log::{DeviceKind, DeviceRecord, RecordBody, RevokeReason};
+use claudette::relay::device_log::{
+    DeviceKind, DeviceRecord, LogEntry, LogError, RecordBody, RevokeReason, TrustError,
+};
 use claudette::relay::encoding::{RelayOrigin, b64_decode_fixed};
-use claudette::relay::enrol::{EnrolQr, UserConfirmed};
+use claudette::relay::enrol::{EnrolQr, UserConfirmed, root_entry};
 use claudette::relay::http::ReqwestBackend;
 use claudette::relay::session::{RelayTransport, SessionError, SessionTimings, connect};
 use claudette::relay::signaling::RelayEvent;
@@ -676,7 +678,14 @@ async fn another_accounts_device_gets_no_session() {
     )
     .await
     .expect_err("no grant");
-    assert!(matches!(err, SessionError::Relay(_)), "{err:?}");
+    // Its own verified log does not list the host as an active device.
+    assert!(
+        matches!(
+            err,
+            SessionError::Relay(RelayError::Trust(TrustError::DeviceNotActive { .. }))
+        ),
+        "{err:?}"
+    );
     assert!(account.host.calls().is_empty());
     assert!(account.relay_host.sessions().list().is_empty());
     stranger.shutdown().await;
@@ -728,14 +737,7 @@ async fn a_key_substituted_in_the_relay_database_is_refused() {
         },
     }
     .sign(&mallory);
-    insert_log_entry(
-        &env,
-        account_id,
-        forged.seq,
-        &forged.record,
-        &forged.signature,
-    )
-    .await;
+    insert_log_entry(&env, account_id, &forged).await;
 
     // The guest fetches the log before asking and refuses it.
     let err = connect(
@@ -751,11 +753,9 @@ async fn a_key_substituted_in_the_relay_database_is_refused() {
     assert!(
         matches!(
             err,
-            SessionError::Relay(RelayError::Trust(
-                claudette::relay::device_log::TrustError::Invalid(
-                    claudette::relay::device_log::LogError::SignerNotActive { .. }
-                )
-            ))
+            SessionError::Relay(RelayError::Trust(TrustError::Invalid(
+                LogError::SignerNotActive { .. }
+            )))
         ),
         "{err:?}"
     );
@@ -766,7 +766,13 @@ async fn a_key_substituted_in_the_relay_database_is_refused() {
         .refresh_own_log()
         .await
         .expect_err("host refuses the substituted log");
-    assert!(matches!(host_err, RelayError::Trust(_)), "{host_err:?}");
+    assert!(
+        matches!(
+            host_err,
+            RelayError::Trust(TrustError::Invalid(LogError::SignerNotActive { .. }))
+        ),
+        "{host_err:?}"
+    );
     // The pins did not move.
     assert_eq!(
         account.desktop.own_pin().unwrap().unwrap().head().0,
@@ -792,29 +798,12 @@ async fn a_key_substituted_in_the_relay_database_is_refused() {
     account.stop().await;
 }
 
-/// Append a row to the relay's device log directly, as a compromised relay
-/// would (`Devices.append` without its checks).
-async fn insert_log_entry(
-    env: &Env,
-    account_id: Uuid,
-    seq: u64,
-    record: &[u8],
-    signature: &[u8; 64],
-) {
-    let mut joined = record.to_vec();
-    joined.extend_from_slice(signature);
-    let entry_hash = Sha256::digest(&joined);
-    let sql = format!(
-        "INSERT INTO device_log_entries (account_id, epoch, seq, record, signature, entry_hash, inserted_at) \
-         SELECT id, log_epoch, {seq}, '\\x{}', '\\x{}', '\\x{}', now() FROM accounts WHERE id = '{account_id}' \
-         RETURNING seq",
-        hex::encode(record),
-        hex::encode(signature),
-        hex::encode(entry_hash),
-    );
+/// Run one SQL statement on the relay's database, as a compromised relay
+/// could, and return its tuples-only output.
+async fn psql(env: &Env, sql: &str) -> String {
     let out = claudette::process::command(&env.psql)
         .arg(&env.database_url)
-        .args(["-v", "ON_ERROR_STOP=1", "-q", "-t", "-A", "-c", &sql])
+        .args(["-v", "ON_ERROR_STOP=1", "-q", "-t", "-A", "-c", sql])
         .output()
         .await
         .expect("psql runs");
@@ -823,9 +812,139 @@ async fn insert_log_entry(
         "psql failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Append a row to the relay's device log directly, as a compromised relay
+/// would (`Devices.append` without its checks).
+async fn insert_log_entry(env: &Env, account_id: Uuid, entry: &LogEntry) {
+    let mut joined = entry.record.clone();
+    joined.extend_from_slice(&entry.signature);
+    let entry_hash = Sha256::digest(&joined);
+    let sql = format!(
+        "INSERT INTO device_log_entries (account_id, epoch, seq, record, signature, entry_hash, inserted_at) \
+         SELECT id, log_epoch, {}, '\\x{}', '\\x{}', '\\x{}', now() FROM accounts WHERE id = '{account_id}' \
+         RETURNING seq",
+        entry.seq,
+        hex::encode(&entry.record),
+        hex::encode(entry.signature),
+        hex::encode(entry_hash),
+    );
     assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
-        seq.to_string(),
+        psql(env, &sql).await,
+        entry.seq.to_string(),
         "one row inserted for the account"
     );
+}
+
+/// Key substitution of the whole account: the relay's database swaps the
+/// account's log for one rooted at an attacker's key, one entry longer
+/// than the pinned log. The devices fetch from their pinned head, so they
+/// see the pinned entries replaced (`Fork`) and refuse; a full fetch shows
+/// the root itself changed (§6.7), which the user must re-verify. Nothing
+/// reaches the host.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a running relay: make relay-e2e"]
+async fn a_root_rewritten_in_the_relay_database_is_an_identity_change() {
+    let env = env();
+    let account = Account::new(&env, "E2E Rewritten").await;
+    let account_id = account.desktop.own_account().unwrap();
+    let pinned = account.desktop.own_pin().unwrap().unwrap();
+    let pinned_head = pinned.head().0;
+    let pinned_fingerprint = pinned.log().account_fingerprint();
+    let calls_before = account.host.calls().len();
+
+    let forger = DeviceIdentity::load_or_create_in(&MemoryStore::new(), "forger").unwrap();
+    let mut forged = vec![
+        root_entry(
+            &forger,
+            account_id,
+            DeviceKind::Desktop,
+            "desktop",
+            claudette::relay::encoding::now_ms(),
+        )
+        .unwrap(),
+    ];
+    while (forged.len() as u64) <= pinned_head + 1 {
+        let extra = DeviceIdentity::load_or_create_in(&MemoryStore::new(), "extra").unwrap();
+        let p = extra.public_identity();
+        let prev = forged.last().unwrap();
+        forged.push(
+            DeviceRecord {
+                account_id,
+                seq: forged.len() as u64,
+                prev_hash: prev.hash(),
+                created_at: claudette::relay::encoding::now_ms(),
+                signer: forger.public_identity().ed25519_public,
+                subject: p.ed25519_public,
+                body: RecordBody::Add {
+                    x25519_pub: p.x25519_public,
+                    binding_sig: p.binding_signature,
+                    kind: DeviceKind::Server,
+                    name: "e2e-host".into(),
+                },
+            }
+            .sign(&forger),
+        );
+    }
+    psql(
+        &env,
+        &format!("DELETE FROM device_log_entries WHERE account_id = '{account_id}'"),
+    )
+    .await;
+    for entry in &forged {
+        insert_log_entry(&env, account_id, entry).await;
+    }
+
+    let err = connect(
+        &account.desktop,
+        account.host_id(),
+        None,
+        "e2e-desktop",
+        APP_VERSION,
+        timings(),
+    )
+    .await
+    .expect_err("rewritten root refused");
+    assert!(
+        matches!(
+            err,
+            SessionError::Relay(RelayError::Trust(TrustError::Fork { .. }))
+        ),
+        "{err:?}"
+    );
+    let host_err = account
+        .relay_host
+        .client()
+        .refresh_own_log()
+        .await
+        .expect_err("host refuses the rewritten log");
+    assert!(
+        matches!(host_err, RelayError::Trust(TrustError::Fork { .. })),
+        "{host_err:?}"
+    );
+    // Fetched in full, the change is the account's root.
+    let change = account
+        .desktop
+        .identity_change(account_id)
+        .await
+        .expect("full log fetched")
+        .expect("the root changed");
+    assert!(change.is_own);
+    assert_eq!(change.pinned_fingerprint, pinned_fingerprint);
+    assert_ne!(change.new_fingerprint, pinned_fingerprint);
+    assert_eq!(
+        account.desktop.own_pin().unwrap().unwrap().head().0,
+        pinned_head
+    );
+    assert_eq!(
+        account.host.calls().len(),
+        calls_before,
+        "nothing reached the host"
+    );
+    println!(
+        "[relay-e2e] root rewrite refused: {err}; identity changed to {}",
+        change.new_fingerprint
+    );
+    account.stop().await;
 }

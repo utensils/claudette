@@ -211,6 +211,35 @@ async fn presence_is_kept_for_late_subscribers() {
     assert_eq!(devices[0].name, "Studio Mac");
 }
 
+/// Forgetting the own account clears presence, so a screen that
+/// subscribes afterwards does not list the forgotten account's devices.
+#[tokio::test]
+async fn forgetting_the_own_account_clears_presence() {
+    let phoenix = FakePhoenix::start().await;
+    phoenix
+        .relay
+        .lock()
+        .invites
+        .insert("7K3M9Q2XJ4PRAV8W".into());
+    let a = start_device(&phoenix, "aaaaaaaaaaaaaaaa").await;
+    a.client
+        .sign_in_with_invite("7k3m-9q2x-j4pr-av8w", "Sean")
+        .await
+        .unwrap();
+    a.client
+        .enrol_as_root(DeviceKind::Desktop, "Studio Mac")
+        .await
+        .unwrap();
+    a.client.connect().await.unwrap();
+    a.client.wait_ready(Duration::from_secs(10)).await.unwrap();
+    assert_eq!(a.client.presence().borrow().len(), 1);
+    let account = a.client.own_account().unwrap();
+    a.client.close().await;
+    a.client.forget_account(account).await.unwrap();
+    let devices = a.client.presence().borrow().clone();
+    assert!(devices.is_empty(), "{devices:?}");
+}
+
 /// Host A signs in with an invite and becomes the root; B enrols by QR
 /// through A; both connect; B asks A for a session and A accepts.
 #[tokio::test]

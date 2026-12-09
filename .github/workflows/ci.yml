@@ -325,10 +325,21 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: erlef/setup-beam@v1
+        id: beam
         with:
           otp-version: "29.1.2"
           elixir-version: "1.20.4"
           version-type: strict
+      # The harness runs the relay with MIX_ENV=dev: a separate cache from
+      # the Relay job's test build.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            relay/deps
+            relay/_build
+          key: relay-e2e-dev-${{ runner.os }}-otp${{ steps.beam.outputs.otp-version }}-elixir${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('relay/mix.lock') }}
+          restore-keys: |
+            relay-e2e-dev-${{ runner.os }}-otp${{ steps.beam.outputs.otp-version }}-elixir${{ steps.beam.outputs.elixir-version }}-
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Relay end to end
@@ -343,19 +354,6 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true' || needs.changes.outputs.relay == 'true') }}
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     steps:
       - uses: actions/checkout@v6
       - name: Find the latest relay release
@@ -390,6 +388,19 @@ jobs:
           else
             echo "::notice title=Relay skew::$RELAY_TAG predates the end-to-end harness; skipping."
           fi
+      # Postgres only when there is a release to test (a service container
+      # would start on every run).
+      - name: Start Postgres
+        if: steps.released.outputs.dir != ''
+        run: |
+          docker run -d --name relay-skew-postgres -p 5432:5432 \
+            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres postgres:17
+          for _ in $(seq 1 60); do
+            docker exec relay-skew-postgres pg_isready -h 127.0.0.1 -U postgres && exit 0
+            sleep 1
+          done
+          echo "Postgres did not start" >&2
+          exit 1
       - uses: erlef/setup-beam@v1
         if: steps.released.outputs.dir != ''
         with:
