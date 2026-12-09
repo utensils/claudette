@@ -97,6 +97,15 @@ pub struct FakeState {
     pub pushes: Vec<(String, String, Value)>,
     /// Rejoin payloads: the frames a socket sent, in order.
     pub frames: Vec<Value>,
+    /// `enrol_request` payloads sent to approving devices, in order.
+    pub enrol_pushes: Vec<Value>,
+    /// Lifetime of new enrolment tickets (600 s when `None`).
+    pub ticket_expires_in: Option<u64>,
+    /// Answers to `POST /login/poll`, in order (`"pending"`, `"denied"`,
+    /// or an error code such as `"slow_down"`); `pending` once empty.
+    pub oidc_script: std::collections::VecDeque<&'static str>,
+    /// When each `POST /login/poll` arrived.
+    pub oidc_polls: Vec<tokio::time::Instant>,
 }
 
 impl FakeState {
@@ -408,11 +417,18 @@ impl FakeRelay {
                         denied: false,
                     },
                 );
+                let payload = json!({"enrolment_id": enrolment_id, "via": "ticket", "ticket_id": ticket_id,
+                     "device": body["device"], "request": s("request"), "signature": s("signature"),
+                     "expires_in": 600});
+                st.enrol_pushes.push(payload.clone());
                 if let Some(tx) = st.sockets.get(&creator) {
-                    let push = json!([null, null, format!("device:{}", b64(&creator)), "enrol_request",
-                        {"enrolment_id": enrolment_id, "via": "ticket", "ticket_id": ticket_id,
-                         "device": body["device"], "request": s("request"), "signature": s("signature"),
-                         "expires_in": 600}]);
+                    let push = json!([
+                        null,
+                        null,
+                        format!("device:{}", b64(&creator)),
+                        "enrol_request",
+                        payload
+                    ]);
                     let _ = tx.send(Message::Text(push.to_string().into()));
                 }
                 ok(
@@ -449,6 +465,13 @@ impl FakeRelay {
                           "browser_url": url, "user_code": "482-913",
                           "expires_in": 600, "interval": 5}),
                 )
+            }
+            (Method::Post, "/api/v1/login/poll") => {
+                st.oidc_polls.push(tokio::time::Instant::now());
+                match st.oidc_script.pop_front().unwrap_or("pending") {
+                    status @ ("pending" | "denied") => ok(json!({"status": status})),
+                    code => err(400, code),
+                }
             }
             (Method::Post, "/api/v1/socket/nonce") => {
                 st.socket_nonce_calls += 1;
@@ -777,7 +800,7 @@ fn handle_push(
             );
             Ok(
                 json!({"ticket_id": ticket_id, "code": "K7QM-2XPA-9DRT", "secret": b64(&secret),
-                      "expires_in": 600}),
+                      "expires_in": st.ticket_expires_in.unwrap_or(600)}),
             )
         }
         "device_log_get" => {
@@ -864,6 +887,18 @@ fn handle_push(
             Ok(json!({}))
         }
         "connect_cancel" => Ok(json!({})),
+        "enrol_deny" => {
+            let id = payload["enrolment_id"].as_str().unwrap_or("").to_string();
+            if let Some(e) = st.enrolments.get_mut(&id) {
+                e.denied = true;
+            }
+            Ok(json!({}))
+        }
+        "enrol_ticket_revoke" => {
+            let id = payload["ticket_id"].as_str().unwrap_or("");
+            st.tickets.remove(id);
+            Ok(json!({}))
+        }
         _ => Err("invalid_request"),
     }
 }

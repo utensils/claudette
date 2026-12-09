@@ -36,11 +36,11 @@ use claudette::relay::session::{
 use claudette::relay::signaling::RelayEvent;
 use claudette::relay::{
     EnrolmentStatus, EnrolmentWaiter, RelayClient, RelayDeps, RelayError, RelaySettings,
-    SETTING_ENABLED, SETTING_URL, TicketInput,
+    SETTING_DIRECT, SETTING_ENABLED, SETTING_URL, TicketInput,
 };
 use claudette::remote_access::{AuthorizedCall, Role};
 use claudette::transport::Transport;
-use claudette_server::relay::{RelayHost, start_relay_host_with_direct};
+use claudette_server::relay::{RelayHost, start_relay_host_on, start_relay_host_with_direct};
 use claudette_server::relay_direct::DirectListenerConfig;
 use claudette_server::ws::ServerState;
 use claudette_server::{RpcHost, StandaloneHost};
@@ -792,6 +792,48 @@ async fn another_accounts_device_gets_no_session() {
     assert!(account.relay_host.sessions().list().is_empty());
     stranger.shutdown().await;
     account.stop().await;
+}
+
+/// The desktop start path (the shared client, as `relay_host.rs` uses it)
+/// opens a direct listener when direct connections are on, and none when
+/// the setting is off (#1150).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a running relay: make relay-e2e"]
+async fn the_desktop_host_opens_a_direct_listener_only_when_on() {
+    let env = env();
+    for (name, setting, expected) in [("desk-on", None, true), ("desk-off", Some("false"), false)] {
+        let device = Device::new(name, &env.origin);
+        if let Some(value) = setting {
+            Database::open(&device.db_path())
+                .unwrap()
+                .set_app_setting(SETTING_DIRECT, value)
+                .unwrap();
+        }
+        let client = Arc::new(sign_in_root(&env, &device, "E2E Desktop").await);
+        let (host, _) = seed_host(&device);
+        let relay_host = start_relay_host_on(
+            Arc::clone(&client),
+            &device.db_path(),
+            host,
+            "e2e-desktop".into(),
+            APP_VERSION,
+            DirectListenerConfig {
+                tls_dir: device.dir.path().join("tls"),
+                candidates: Some(vec!["127.0.0.1".parse().unwrap()]),
+                ..DirectListenerConfig::default()
+            },
+        )
+        .await
+        .expect("desktop host starts");
+        assert_eq!(
+            relay_host.direct_listener().is_some(),
+            expected,
+            "{name}: setting {setting:?}"
+        );
+        relay_host.stop().await;
+        drop(relay_host);
+        drop(client);
+    }
 }
 
 /// Key substitution against the real relay (§6.7, the protocol's

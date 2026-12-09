@@ -188,6 +188,15 @@ pub struct EnrolmentWaiter {
     pub expires_in: u64,
 }
 
+impl EnrolmentWaiter {
+    /// Whether the user must compare the account fingerprint after
+    /// approval (code and sign-in flows). A scanned QR carries the
+    /// approver's id, which authenticates the account without it.
+    pub fn needs_account_confirmation(&self) -> bool {
+        matches!(self.check, AccountCheck::UserConfirmsFingerprint)
+    }
+}
+
 /// An approved enrolment waiting for the account to be authenticated.
 #[derive(Debug, Clone)]
 pub struct ApprovedEnrolment {
@@ -897,6 +906,13 @@ impl RelayClient {
             code,
             expires_in: r.get("expires_in").and_then(Value::as_u64).unwrap_or(0),
         })
+    }
+
+    /// Forget a ticket's code and secret here without telling the relay
+    /// (it expired, or a request made with it was answered). A request
+    /// that still names it is then refused.
+    pub fn forget_enrol_ticket(&self, ticket_id: Uuid) {
+        self.inner.tickets.lock().expect("lock").remove(&ticket_id);
     }
 
     /// Revoke a ticket this device created.

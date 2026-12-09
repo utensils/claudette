@@ -1,0 +1,319 @@
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { actUi, cleanupUi, renderUi } from "../../ui/test-render";
+import { useAppStore } from "../../../stores/useAppStore";
+import { makeDevice, makeStatus } from "../../relay/relayTestFixtures";
+import type { RelayStatus } from "../../../types/relay";
+
+const services = vi.hoisted(() => ({
+  getRelayStatus: vi.fn(),
+  startRelay: vi.fn(() => Promise.resolve()),
+  setRelayEnabled: vi.fn(() => Promise.resolve()),
+  setRelayUrl: vi.fn(() => Promise.resolve()),
+  setRelayDirectConnections: vi.fn(() => Promise.resolve()),
+  clearRelayError: vi.fn(() => Promise.resolve()),
+  relaySignInWithInvite: vi.fn(() => Promise.resolve()),
+  relayStartOidc: vi.fn(() => Promise.resolve({ browser_url: "https://r/login", user_code: "482-913", expires_in: 600 })),
+  relayRedeem: vi.fn(() => Promise.resolve()),
+  relayConfirmAccount: vi.fn(() => Promise.resolve()),
+  relayCancelFlow: vi.fn(() => Promise.resolve()),
+  relayCreateTicket: vi.fn(() => Promise.resolve()),
+  relayRevokeTicket: vi.fn(() => Promise.resolve()),
+  relayApproveRequest: vi.fn(() => Promise.resolve()),
+  relayDenyRequest: vi.fn(() => Promise.resolve()),
+  relayRevokeDevice: vi.fn(() => Promise.resolve()),
+  relaySignOut: vi.fn((): Promise<void> => Promise.resolve()),
+  relayRemoveHere: vi.fn(() => Promise.resolve()),
+  openUrl: vi.fn(() => Promise.resolve()),
+}));
+vi.mock("../../../services/tauri", () => services);
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => undefined)) }));
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
+vi.mock("qrcode", () => ({ default: { toCanvas: vi.fn(() => Promise.resolve()) } }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+import { RelaySettings } from "./RelaySettings";
+
+const features = {
+  pipe: true,
+  direct_wss: false,
+  iroh: false,
+  push: false,
+  teams: false,
+  oidc: true,
+  invite_codes: true,
+};
+const relay = { version: 1, relay_versions: [1], server_version: "0.1.0", features, oidc_display_name: "Okta" };
+
+async function render(status: RelayStatus) {
+  services.getRelayStatus.mockResolvedValue(status);
+  useAppStore.setState({ relayStatus: status });
+  const view = await renderUi(<RelaySettings />);
+  return view.container;
+}
+
+function button(container: HTMLElement, text: string): HTMLButtonElement {
+  const found = [...container.querySelectorAll("button")].find((b) => b.textContent === text);
+  if (!found) throw new Error(`no button ${text}`);
+  return found as HTMLButtonElement;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useAppStore.setState({ relayStatus: null });
+});
+afterEach(async () => {
+  await cleanupUi();
+});
+
+describe("RelaySettings", () => {
+  it("with the relay off shows only the connection settings and starts nothing", async () => {
+    const c = await render(makeStatus({ enabled: false, phase: "off", url: "", devices: [] }));
+    expect(c.querySelector("[data-phase='off']")).not.toBeNull();
+    expect(c.textContent).toContain("relay_enabled");
+    expect(c.textContent).not.toContain("relay_status_group");
+    expect(c.textContent).not.toContain("relay_sign_in_group");
+    expect(services.startRelay).not.toHaveBeenCalled();
+  });
+
+  it("turning it on goes through the relay command", async () => {
+    const c = await render(makeStatus({ enabled: false, phase: "off" }));
+    const toggle = c.querySelector<HTMLButtonElement>("[role='switch'][aria-label='relay_enabled']");
+    await actUi(() => toggle?.click());
+    expect(services.setRelayEnabled).toHaveBeenCalledWith(true);
+  });
+
+  it("starts the client once when opened with the relay on", async () => {
+    await render(makeStatus({ phase: "not_started" }));
+    expect(services.startRelay).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers invite and single sign-on when the relay has them", async () => {
+    const c = await render(makeStatus({ phase: "signed_out", relay, connection: "offline", ready: false }));
+    expect(c.textContent).toContain("relay_sign_in_group");
+    expect(c.textContent).toContain("relay_invite_code");
+    expect(c.textContent).toContain("relay_sign_in_oidc");
+    expect(c.textContent).toContain("11111 22222 33333 44444 55555 66666");
+    await actUi(() => button(c, "relay_sign_in_oidc").click());
+    expect(services.relayStartOidc).toHaveBeenCalled();
+    expect(services.openUrl).toHaveBeenCalledWith("https://r/login");
+  });
+
+  it("hides sign-in methods the relay does not offer", async () => {
+    const c = await render(
+      makeStatus({
+        phase: "signed_out",
+        relay: { ...relay, features: { ...features, oidc: false, invite_codes: false } },
+      }),
+    );
+    expect(c.textContent).not.toContain("relay_invite_code");
+    expect(c.textContent).not.toContain("relay_sign_in_oidc");
+    expect(c.textContent).toContain("relay_join");
+  });
+
+  it("shows the browser code while signing in", async () => {
+    const c = await render(
+      makeStatus({ phase: "signing_in", relay, sign_in: { browser_url: "https://r/x", user_code: "482-913", expires_in: 600 } }),
+    );
+    expect(c.querySelector("[data-testid='relay-user-code']")?.textContent).toBe("482-913");
+    await actUi(() => button(c, "relay_cancel").click());
+    expect(services.relayCancelFlow).toHaveBeenCalled();
+  });
+
+  it("shows this device's fingerprint while waiting for approval", async () => {
+    const c = await render(makeStatus({ phase: "awaiting_approval", relay, enrolment: { enrolment_id: "e", account_fingerprint: null, expires_in: 600 } }));
+    expect(c.textContent).toContain("relay_awaiting_title");
+    expect(c.textContent).toContain("11111 22222 33333 44444 55555 66666");
+  });
+
+  it("asks to compare the account fingerprint and sends the answer", async () => {
+    const status = makeStatus({
+      phase: "confirm_account",
+      relay,
+      enrolment: { enrolment_id: "e", account_fingerprint: "98765 43210 98765 43210 98765 43210", expires_in: 600 },
+    });
+    const c = await render(status);
+    expect(c.textContent).toContain("98765 43210 98765 43210 98765 43210");
+    await actUi(() => button(c, "relay_confirm_mismatch").click());
+    expect(services.relayConfirmAccount).toHaveBeenLastCalledWith(false);
+    await actUi(() => button(c, "relay_confirm_match").click());
+    expect(services.relayConfirmAccount).toHaveBeenLastCalledWith(true);
+  });
+
+  it("when enrolled lists devices, approves requests and revokes after confirming", async () => {
+    const c = await render(
+      makeStatus({
+        relay,
+        account: { account_id: "acc", display_name: "Sean", fingerprint: "55555 44444 33333 22222 11111 00000" },
+        devices: [
+          makeDevice({ device_id: "self", name: "This Mac", is_self: true }),
+          makeDevice({ device_id: "laptop", name: "Laptop" }),
+        ],
+        requests: [
+          {
+            enrolment_id: "enr-1",
+            device_id: "new",
+            kind: "mobile",
+            name: "Pixel",
+            device_fingerprint: "13579 24680 13579 24680 13579 24680",
+            account_fingerprint: "55555 44444 33333 22222 11111 00000",
+          },
+        ],
+      }),
+    );
+    expect(c.textContent).toContain("Laptop");
+    expect(c.textContent).toContain("relay_device_this");
+    expect(c.querySelector("[data-testid='relay-request']")?.textContent).toContain(
+      "13579 24680 13579 24680 13579 24680",
+    );
+    await actUi(() => button(c, "relay_request_approve").click());
+    expect(services.relayApproveRequest).toHaveBeenCalledWith("enr-1", "new");
+
+    // One remove button: this device has none.
+    await actUi(() => button(c, "relay_device_revoke").click());
+    expect(services.relayRevokeDevice).not.toHaveBeenCalled();
+    const confirm = [...c.querySelectorAll("button")].filter((b) => b.textContent === "relay_device_revoke");
+    await actUi(() => confirm[confirm.length - 1].click());
+    expect(services.relayRevokeDevice).toHaveBeenCalledWith("laptop", "retired");
+  });
+
+  const enrolled = () =>
+    makeStatus({
+      relay,
+      connection: "offline",
+      account: { account_id: "acc", display_name: "Sean", fingerprint: "55555 44444 33333 22222 11111 00000" },
+      devices: [makeDevice({ device_id: "self", name: "This Mac", is_self: true })],
+    });
+
+  /** Click `label` inside `root`, then its confirm (the last button with that label). */
+  async function confirmIn(root: HTMLElement, label: string) {
+    await actUi(() => button(root, label).click());
+    const all = [...root.querySelectorAll("button")].filter((b) => b.textContent === label);
+    await actUi(() => all[all.length - 1].click());
+  }
+
+  it("removes the relay from this device locally after confirming, even offline", async () => {
+    const c = await render(enrolled());
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    await actUi(() => button(row, "relay_remove_here").click());
+    expect(services.relayRemoveHere).not.toHaveBeenCalled();
+    expect(row.textContent).toContain("relay_remove_here_confirm");
+    await confirmIn(row, "relay_remove_here");
+    expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the removal with the relay off while this device holds account data", async () => {
+    const c = await render(
+      makeStatus({ enabled: false, phase: "off", account: null, devices: [], local_account: true }),
+    );
+    expect(c.textContent).toContain("relay_this_device_group");
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    await confirmIn(row, "relay_remove_here");
+    expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no removal when this device holds no account data", async () => {
+    const c = await render(makeStatus({ enabled: false, phase: "off", account: null, devices: [], local_account: false }));
+    expect(c.querySelector("[data-testid='relay-remove-here']")).toBeNull();
+  });
+
+  it("shows one removal row when enrolled", async () => {
+    const c = await render(enrolled());
+    expect(c.querySelectorAll("[data-testid='relay-remove-here']")).toHaveLength(1);
+    expect(c.textContent).not.toContain("relay_this_device_group");
+  });
+
+  it("offers the local removal, with its confirm, when the relay refuses Sign out", async () => {
+    services.relaySignOut.mockRejectedValueOnce({ code: "not_connected", message: "not connected" });
+    const c = await render(enrolled());
+    await confirmIn(c, "relay_sign_out");
+    expect(services.relaySignOut).toHaveBeenCalledTimes(1);
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    expect(c.textContent).toContain("relay_remove_here_offer");
+    expect(row.textContent).toContain("relay_remove_here_confirm");
+    expect(services.relayRemoveHere).not.toHaveBeenCalled();
+    const all = [...row.querySelectorAll("button")].filter((b) => b.textContent === "relay_remove_here");
+    await actUi(() => all[all.length - 1].click());
+    expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not offer the local removal when Sign out fails for another reason", async () => {
+    services.relaySignOut.mockRejectedValueOnce({ code: "timeout", message: "timed out" });
+    const c = await render(enrolled());
+    await confirmIn(c, "relay_sign_out");
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    expect(c.textContent).not.toContain("relay_remove_here_offer");
+    expect(row.textContent).not.toContain("relay_remove_here_confirm");
+  });
+
+  it("shows a live ticket's code and QR, with no way to copy its secret link", async () => {
+    const c = await render(
+      makeStatus({
+        ticket: {
+          ticket_id: "t-1",
+          code: "K7QM-2XPA-9DRT",
+          qr_url: "https://relay.example.com/enrol#v=1&s=SECRET&d=x",
+          expires_in: 600,
+          expires_at_ms: Date.now() + 600_000,
+        },
+      }),
+    );
+    const ticket = c.querySelector("[data-testid='relay-ticket']");
+    expect(ticket?.textContent).toContain("K7QM-2XPA-9DRT");
+    expect(ticket?.querySelector("canvas")).not.toBeNull();
+    expect(c.textContent).not.toContain("relay_ticket_copy_link");
+    expect(c.textContent).not.toContain("SECRET");
+  });
+
+  it("hides an expired ticket's code and QR", async () => {
+    const c = await render(
+      makeStatus({
+        ticket: {
+          ticket_id: "t-1",
+          code: "K7QM-2XPA-9DRT",
+          qr_url: "https://relay.example.com/enrol#v=1&s=SECRET&d=x",
+          expires_in: 600,
+          expires_at_ms: Date.now() - 1,
+        },
+      }),
+    );
+    expect(c.querySelector("[data-testid='relay-ticket']")).toBeNull();
+    expect(c.querySelector("canvas")).toBeNull();
+    expect(c.textContent).not.toContain("K7QM-2XPA-9DRT");
+    expect(c.querySelector("[data-testid='relay-ticket-expired']")?.textContent).toBe("relay_ticket_expired");
+  });
+
+  it("shows rollback and unavailable logs as localized problems", async () => {
+    const c = await render(
+      makeStatus({
+        ready: false,
+        log_problem: { code: "device_log_rollback", message: "rollback" },
+        error: { code: "device_log_unavailable", message: "offline" },
+      }),
+    );
+    expect(c.textContent).toContain("relay_log_problem_title");
+    expect(c.textContent).toContain("relay_error_device_log_rollback");
+    expect(c.textContent).toContain("relay_error_device_log_unavailable");
+    expect(c.textContent).toContain("relay_connection_verifying");
+    await actUi(() => button(c, "relay_dismiss").click());
+    expect(services.clearRelayError).toHaveBeenCalled();
+  });
+
+  it("saves the URL through the relay command and shows its error", async () => {
+    services.setRelayUrl.mockRejectedValueOnce({ code: "invalid_url", message: "bad" });
+    const c = await render(makeStatus({ enabled: false, phase: "off", url: "" }));
+    const input = c.querySelector<HTMLInputElement>("input[type='url']");
+    if (!input) throw new Error("no url input");
+    await actUi(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "http://relay.example.com");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await actUi(() => button(c, "relay_url_save").click());
+    expect(services.setRelayUrl).toHaveBeenCalledWith("http://relay.example.com");
+    expect(c.textContent).toContain("relay_error_invalid_url");
+  });
+});

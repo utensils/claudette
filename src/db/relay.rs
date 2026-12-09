@@ -210,6 +210,24 @@ impl Database {
         stmt.query_map(params![relay_origin], |row| row.get(0))?
             .collect()
     }
+
+    /// Every own-account pin, on any relay: `(relay_origin, account_id)`.
+    pub fn relay_own_pins(&self) -> Result<Vec<(String, String)>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT relay_origin, account_id FROM relay_pins WHERE is_own = 1
+             ORDER BY relay_origin, account_id",
+        )?;
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
+
+    /// Every relay origin with at least one pin.
+    pub fn relay_pin_origins(&self) -> Result<Vec<String>, rusqlite::Error> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT relay_origin FROM relay_pins ORDER BY relay_origin")?;
+        stmt.query_map([], |row| row.get(0))?.collect()
+    }
 }
 
 fn insert_entries(

@@ -87,6 +87,9 @@ const KeyboardSettings = lazy(() =>
     default: m.KeyboardSettings,
   })),
 );
+const RelaySettings = lazy(() =>
+  import("./sections/RelaySettings").then((m) => ({ default: m.RelaySettings })),
+);
 const CliSettings = lazy(() =>
   import("./sections/CliSettings").then((m) => ({ default: m.CliSettings })),
 );
@@ -126,6 +129,7 @@ function SectionContent({
   if (section === "git") return <GitSettings />;
   if (section === "keyboard") return <KeyboardSettings />;
   if (section === "cli") return <CliSettings />;
+  if (section === "relay") return <RelaySettings />;
   if (section === "claude-flags")
     return <ClaudeFlagsSettings scope={{ kind: "global" }} />;
   if (section === "help") return <HelpSettings />;

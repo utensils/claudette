@@ -59,6 +59,7 @@ import {
   workspaceContextMenuLabels,
 } from "./workspaceContextMenu";
 import { RemoteSections } from "./RemoteSections";
+import { MyMachines } from "./MyMachines";
 import { JumpShortcutBadge } from "./JumpShortcutBadge";
 import { WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
 import { RepoAttentionCount } from "./RepoAttentionCount";
@@ -1104,6 +1105,7 @@ export const Sidebar = memo(function Sidebar() {
         )}
 
         <RemoteSections />
+        <MyMachines />
       </div>
 
       <UpdateBanner />

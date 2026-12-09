@@ -52,6 +52,7 @@ import {
   type RepositoriesSlice,
 } from "./slices/repositoriesSlice";
 import { createRemoteSlice, type RemoteSlice } from "./slices/remoteSlice";
+import { createRelaySlice, type RelaySlice } from "./slices/relaySlice";
 import { createScmSlice, type ScmSlice } from "./slices/scmSlice";
 import {
   createPinnedPromptsSlice,
@@ -134,6 +135,7 @@ export type AppState = RepositoriesSlice &
   SessionDirsSlice &
   SettingsSlice &
   RemoteSlice &
+  RelaySlice &
   SystemSlice &
   TabOrderSlice &
   WorkspaceClaudeFlagsSlice;
@@ -164,6 +166,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createSessionDirsSlice(...a),
   ...createSettingsSlice(...a),
   ...createRemoteSlice(...a),
+  ...createRelaySlice(...a),
   ...createSystemSlice(...a),
   ...createTabOrderSlice(...a),
   ...createWorkspaceClaudeFlagsSlice(...a),

@@ -177,5 +177,11 @@
   "child_runs_log_copied": "Chemin du journal copié",
   "child_runs_run_badge": "Exécution",
   "child_processes_show_all": "Afficher tous les processus ({{count}} de plus)",
-  "child_processes_show_agents": "Afficher uniquement les agents"
+  "child_processes_show_agents": "Afficher uniquement les agents",
+  "my_machines_section": "Mes machines",
+  "my_machines_connect": "Se connecter à {{name}} via le relais",
+  "my_machines_offline": "Hors ligne",
+  "my_machines_not_connectable": "N'accepte pas de connexions",
+  "my_machines_session_ended": "Session avec {{name}} terminée : {{reason}}",
+  "my_machines_connect_failed": "Impossible de se connecter à {{name}} : {{reason}}"
 }

@@ -1,17 +1,52 @@
 ---
 title: Relay
-description: An optional, self-hosted relay service for reaching your machines and your team's machines from anywhere. Experimental.
+description: Reach your own machines from anywhere through an optional relay you run yourself. Experimental.
 ---
 
 :::caution[Experimental]
-The relay is under construction. Nothing in the app uses it yet, and there is no hosted relay. A self-hosting guide will follow once there is something to connect to.
+The relay is new and there is no hosted relay: you run your own (see [Self-host a relay](#self-host-a-relay)). Teams and sharing machines with other people are not available yet.
 :::
 
-The relay is an optional service you run yourself. With a relay configured, you will be able to sign in, see which of your machines are online, open them from anywhere, and share them with teammates whose access each machine controls. Session traffic is end-to-end encrypted between your devices; the relay forwards bytes it cannot read.
+The relay is an optional service that lets you open your own Claudette machines from anywhere, not just on the same network. Each machine signs in to the relay, the relay tells your devices which of them are online, and sessions run through it end-to-end encrypted between your devices. The relay forwards bytes it cannot read.
 
-Without a relay, Claudette works exactly as it does today: [remote workspaces](/claudette/features/remote-workspaces/) over direct WSS, nearby discovery and QR pairing are unchanged.
+Without a relay, Claudette works exactly as before: [remote workspaces](/claudette/features/remote-workspaces/) over direct WSS, nearby discovery and QR pairing are unchanged, and nothing relay-related runs at launch.
 
-The service lives in [`relay/`](https://github.com/utensils/claudette/tree/main/relay) in the Claudette repository. Its README covers building the Docker image and the environment it reads.
+## Turn it on
+
+Open **Settings > Relay** (under System):
+
+1. Turn on **Use a relay**.
+2. Enter the **Relay URL**, for example `https://relay.example.com`, and choose **Save**. `http://` is accepted only for `localhost`.
+
+The **Status** card shows the relay's version and which features it offers. Sign-in methods the relay does not offer are hidden.
+
+The first time you open the Relay settings with the relay on, Claudette creates this device's key in the OS keychain (your system may ask for permission). At later launches the keychain is used only if this device is already in an account.
+
+## Sign in
+
+The first device you sign in creates your account and becomes its first device.
+
+- **Invite code**: enter the code you got from the person who runs the relay, and your name.
+- **Sign in with SSO** (the button carries your provider's name): opens your browser. The browser shows a code; check that it matches the one in Claudette, then approve in the browser. Claudette continues on its own.
+
+If you sign in with SSO to an account that already has devices, one of them has to approve this one, as below.
+
+## Add a device
+
+Every further device joins through one you already use.
+
+1. On a device that is already signed in, open **Settings > Relay > Add a device** and choose **Show a code**. It shows a one-time code and a QR code, valid for 10 minutes; both are hidden when it expires. For a headless `claudette-server`, use **Code for a headless server** (60 minutes). The QR code's link carries the code's secret, so Claudette doesn't offer to copy it.
+2. On the new device, turn the relay on, enter the same relay URL, and under **Add to an existing account** type the code. The mobile app scans the QR code instead.
+3. The new device shows its **fingerprint**: six groups of five digits. The first device shows a request under **Devices asking to join** with the fingerprint it received. Compare them digit by digit, then choose **Fingerprints match, approve**. Approving or denying uses up the code. If the relay changes a request after it is shown, Claudette withdraws it instead of approving something you didn't compare; ask the new device to try again.
+4. When you typed a code, the new device then shows your **account fingerprint**. Compare it with the one shown beside the request on the first device and choose **They match**. Choosing **They don't match** stops the enrolment and trusts nothing.
+
+The fingerprint checks are what stop a relay from swapping in a key of its own: the code only routes the request.
+
+## My machines
+
+Once this device is in an account, the sidebar shows **My machines**: your other devices, online ones first. Choose the arrow next to a machine to connect through the relay; its repositories and workspaces then appear under it, as for a [paired server](/claudette/features/remote-workspaces/). A machine that is offline, or not accepting connections, can't be opened.
+
+A machine you connect to must be running Claudette with the relay on and be in the same account. It accepts your devices as Owner.
 
 ## Direct connections
 
@@ -29,4 +64,32 @@ The machine starts listening for direct connections only when a session through 
 
 Sessions opened from the mobile app stay on the relay for now.
 
-Direct connections are on by default. To keep every session on the relay, set the `relay_direct_connections` app setting to `false` and restart Claudette. There is no Settings control for it yet; the relay has no Settings section while it is experimental.
+Direct connections are on by default. To keep every session on the relay, turn off **Settings > Relay > Direct connections**. The change takes effect at once. If this machine is serving through the relay, it reconnects to the relay to open or close its direct listener, which ends any sessions open to it.
+
+## Your devices, removing one, and signing out
+
+**Settings > Relay > Your devices** lists every device in the account with presence and fingerprint. **Remove** revokes a device: it loses access at once, and its open sessions end.
+
+**Sign out** removes this device from the account and replaces this device's relay key. Adding it back needs another device's approval.
+
+**Remove relay from this device** works offline and needs no relay. It's shown whenever this device holds account data from a relay, even with the relay turned off. It asks first, then:
+- stops the relay here;
+- deletes this device's relay key, its tokens and its copy of the account's device list, for every relay this device used (they share the key);
+- turns the relay off and clears the relay URL and Direct connections.
+
+The device stays listed in your account until you remove it from another device. Adding it back makes a new key. Use it when the relay no longer accepts this device, for example after another device removed it. If **Sign out** fails because the relay refuses this device, Claudette offers this instead, with the same confirmation.
+
+## When something doesn't check out
+
+Claudette keeps a verified copy of your account's device list and checks every list the relay serves against it.
+
+- **The relay served an older device list than this device has already seen** (`device_log_rollback`): nothing is trusted and the connection is refused. This can mean the relay is misbehaving. It shows as a warning in Settings and as the reason when a connection is refused.
+- **Your device list couldn't be fetched** (`device_log_unavailable`): the other machine reported a newer list that couldn't be fetched to check it. Only that connection is refused; try again.
+- **This device was removed from your account**: another device revoked this one. Claudette forgets the account only when the account's verified device list shows the removal; the relay's word alone is not enough. The relay usually stops serving a removed device at once, so this device often can't fetch that list. It then stays offline with this reason and keeps its account data until you choose **Remove relay from this device**. Add it again to come back.
+- **Offline, with a reason**: when the relay refuses this device for good, the **Connection** row says why instead of a bare "Offline": the device was removed, it needs to sign in again, or the relay needs a newer Claudette. Other refusals, such as a rejected socket signature, are retried and show as **Reconnecting**.
+
+## Self-host a relay
+
+The relay is a small Phoenix service backed by Postgres, shipped as one Docker image. Build it, configure it and create invite codes as described in [`relay/README.md`](https://github.com/utensils/claudette/blob/main/relay/README.md) in the Claudette repository. Run it behind a TLS-terminating reverse proxy, run one node, and switch on the features you want (`RELAY_FEATURE_PIPE` for relayed sessions, `RELAY_FEATURE_INVITE_CODES` or `RELAY_FEATURE_OIDC` for sign-in).
+
+The wire protocol is documented in [`relay/PROTOCOL.md`](https://github.com/utensils/claudette/blob/main/relay/PROTOCOL.md).
