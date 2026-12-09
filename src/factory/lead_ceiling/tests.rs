@@ -169,7 +169,7 @@ const LEAD_MAY: &[(&str, bool, bool)] = &[
         false,
     ),
     (
-        "git commit -m \"$(cat <<'EOF'\nfix: it's the parser's fault\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nfix: don't rm -rf ~/x\nEOF\n)\"",
         false,
         false,
     ),

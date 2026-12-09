@@ -281,6 +281,8 @@ pub(super) fn lex(text: &str) -> Lexed {
                                 i = end - 1;
                             }
                             None => {
+                                // Keep the rest for the unbalanced-text check.
+                                lx.word.extend(&chars[i..]);
                                 lx.balanced = false;
                                 i = chars.len();
                                 break;
@@ -320,6 +322,7 @@ pub(super) fn lex(text: &str) -> Lexed {
                     i = end - 1;
                 }
                 None => {
+                    lx.word.extend(&chars[i..]);
                     lx.balanced = false;
                     break;
                 }
