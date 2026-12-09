@@ -198,7 +198,7 @@ fn chart_colours_differ_in_lightness_and_stay_visible() {
             for (j, b) in cs.iter().enumerate().skip(i + 1) {
                 let d = (lightness(a) - lightness(b)).abs();
                 assert!(
-                    d >= 5.0,
+                    d >= 7.0,
                     "chart-{} and chart-{} differ by only {d:.1} L* in {mode:?}",
                     i + 1,
                     j + 1
@@ -287,17 +287,20 @@ fn guide_names_every_tool_and_the_limits() {
         assert!(g.contains(&format!("`{tool}`")), "guide omits {tool}");
     }
     for needle in [
-        "5,000,000",
-        &rules::MAX_TITLE_CHARS.to_string(),
-        &rules::MAX_DESCRIPTION_CHARS.to_string(),
-        &rules::MAX_CHANGE_SUMMARY_CHARS.to_string(),
-        &rules::MAX_TAG_CHARS.to_string(),
-        &rules::MAX_EDITS.to_string(),
-        "base_version",
-        "change_summary",
-        "version_conflict",
+        "HTML: at most 5,000,000 bytes".to_string(),
+        format!("Title: at most {} characters", rules::MAX_TITLE_CHARS),
+        format!("Description: at most {}", rules::MAX_DESCRIPTION_CHARS),
+        format!(
+            "Change summary: at most {}",
+            rules::MAX_CHANGE_SUMMARY_CHARS
+        ),
+        format!("Tags: at most {} characters each", rules::MAX_TAG_CHARS),
+        format!("takes at most {} edits", rules::MAX_EDITS),
+        "base_version".to_string(),
+        "change_summary".to_string(),
+        "version_conflict".to_string(),
     ] {
-        assert!(g.contains(needle), "guide omits {needle}");
+        assert!(g.contains(needle.as_str()), "guide omits {needle}");
     }
     assert_eq!(rules::MAX_HTML_BYTES, 5_000_000);
 }
@@ -353,4 +356,13 @@ fn fixture_scan_flags_a_host_off_the_allowlist() {
     let doc = FIXTURE.replace("/*THEME*/", THEME_CSS);
     let r = scan(&doc, &["unpkg.com".to_string()]);
     assert!(!r.warnings.is_empty());
+}
+
+#[test]
+fn bundle_stays_under_one_harness_result_cap() {
+    // doc_guide is not paged, and one harness cuts tool results at roughly
+    // 10K tokens, so the serialized bundle must stay well under 30,000 bytes.
+    let b = bundle(&default_cdn_allowlist());
+    let bytes = serde_json::to_string(&b).unwrap().len();
+    assert!(bytes < 30_000, "doc_guide bundle is {bytes} bytes");
 }

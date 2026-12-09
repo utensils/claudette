@@ -8,14 +8,14 @@ All tools are on the `claudette` server (`mcp__claudette__<name>`):
 
 | Tool | Use it to |
 |---|---|
-| `doc_search` | Find existing documents by text, title or tag. Always run it before creating. |
+| `doc_search` | Find existing documents by `query` and `tags`. It searches the current repository by default (`scope`: `session`, `workspace`, `repo` or `all`). Always run it before creating. |
 | `doc_guide` | Fetch this guide, the theme and the allowlist. Once per session. |
-| `doc_create` | Save a new document (title, HTML, optional description and tags). |
-| `doc_edit` | Change a document with exact find-and-replace edits. Preferred for any revision. |
-| `doc_replace` | Replace the whole HTML. Only for a genuine rewrite. |
-| `doc_get` | Read a document's current HTML and metadata, or a specific version. |
-| `doc_versions` | List a document's versions and their change summaries. |
-| `doc_update_meta` | Change title, description or tags without touching the HTML. |
+| `doc_create` | Save a new document (`title`, `html`, optional `description` and `tags`). |
+| `doc_edit` | Change a document with `edits` of exact `old_string` and `new_string`. Preferred for any revision. |
+| `doc_replace` | Replace the whole `html`. Only for a genuine rewrite. |
+| `doc_get` | Read a document's HTML and metadata, current or a specific `version`, in pages. |
+| `doc_versions` | List a document's versions (`number`, `change_summary`). |
+| `doc_update_meta` | Change `title`, `description` or `tags` without touching the HTML. |
 
 ## Format
 
@@ -41,12 +41,12 @@ All tools are on the `claudette` server (`mcp__claudette__<name>`):
 Every save returns a `warnings` list (possibly empty). A warning means something in the document will not load, so fix it and save again with `doc_edit`. Warnings are raised for:
 
 - a script, stylesheet, font or image from a host outside the allowlist;
-- any `http://` URL (only `https://` loads);
-- a relative URL (documents are self-contained);
+- a resource the document loads (script, stylesheet, font, image) from an `http://` URL (only `https://` loads);
+- a resource loaded from a relative URL (documents are self-contained);
 - a `data:` or `blob:` URL used for a script or stylesheet;
 - an absolute-URL `import` inside an inline module script.
 
-The document is saved anyway; the warning tells you what the reader will miss.
+The document is saved anyway; the warning tells you what the reader will miss. Ordinary `<a href>` links are not loaded resources, so they raise no warning. Give them `target="_blank"`. The app asks the reader to confirm the destination before opening any link, so make link text honest about where it goes.
 
 ## Use the theme
 
@@ -91,21 +91,22 @@ Skip the chart if a sentence or a three-row table says it better. Give each char
 ## Revising a document
 
 1. Run `doc_search` first. Update an existing document rather than creating a near-duplicate.
-2. Read it with `doc_get` right before you change it, and note its `version`.
-3. Use `doc_edit` with `base_version` set to that version and a real one-line `change_summary` saying what changed and why ("Added p99 to the latency toggle"). Each edit's `old_string` must match exactly once, byte for byte, against the document as it stands after the previous edit. If any edit fails, nothing is saved, and the error gives the 0-based edit index and the match count: copy the text again and add surrounding context until it is unique.
-4. Leave parts you were not asked to change alone, so the version history stays useful.
-5. Use `doc_replace` only for a real rewrite.
-6. Change title, description or tags with `doc_update_meta`, not by editing HTML. It creates no new version.
+2. Read it with `doc_get` right before you change it, and note its `version`. `doc_get` returns the HTML in pages of 30,000 bytes (`total_bytes`, `truncated`, `next_offset`). Call it again with `offset` set to `next_offset` until you have read every page. Do not edit from a partial read.
+3. Use `doc_edit` with `id`, `base_version` set to that version, `edits` and a real one-line `change_summary` saying what changed and why ("Added p99 to the latency toggle"). Each `old_string` must match the full stored HTML exactly once, byte for byte, as it stands after the previous edit. If any edit fails (`edit_failed`), nothing is saved, and the error gives the 0-based `index` and the number of `matches`: copy the text again and add surrounding context until it is unique.
+4. A successful save returns the new `version`; use it as `base_version` for your next change.
+5. Leave parts you were not asked to change alone, so the version history stays useful.
+6. Use `doc_replace` only for a real rewrite.
+7. Change title, description or tags with `doc_update_meta`, not by editing HTML. It creates no new version.
 
 ### Conflicts
 
-`base_version` must equal the current version. If it does not, you get `version_conflict` and nothing is saved: someone (the user, or another agent) saved a newer version first. The error lists the versions since yours and a line diff. Read the current version with `doc_get`, check whether your change still applies, then retry with the new `base_version`. Never reapply a full replacement over their work.
+`base_version` must equal the current version. If it does not, you get `version_conflict` and nothing is saved: someone (the user, or another agent) saved a newer version first. The error carries `current_version`, the versions saved since yours (`changes_since`) and a `+N −M` line count (`diff_summary`), but no diff content. Call `doc_get` to read the current version, check whether your change still applies, then retry with the new `base_version`. Never reapply a full replacement over their work.
 
 ## Before you save
 
 - Searched for an existing document first.
 - Specific title, one-sentence description, a few tags.
-- Only allowlisted hosts, pinned versions, no `http://` or relative URLs.
+- Only allowlisted hosts, pinned versions, no `http://` or relative URLs for loaded resources.
 - Looks right at phone width and in dark mode; colours come from tokens.
 - Data is current and its source is stated.
 - After saving, read the `warnings` and fix any.
