@@ -591,6 +591,7 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
               return (
                 <ToolActivityRow
                   key={`${turn.id}:${position}:${kind}:${activities[0].toolUseId}`}
+                  sessionId={sessionId}
                   activity={activities[0]}
                   searchQuery={searchQuery}
                   worktreePath={worktreePath}

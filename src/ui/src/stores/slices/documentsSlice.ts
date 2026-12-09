@@ -44,6 +44,9 @@ export const DEFAULT_DOCUMENTS_FILTERS: DocumentsFilters = {
 export interface OpenDocument {
   documentId: string;
   version: number | null;
+  /** A version to compare `version` against (a chat card's Compare); left
+   *  out when none was asked for. */
+  compareTo?: number;
 }
 
 /** Rows loaded for the library: the most the core returns in one call. */
@@ -113,7 +116,11 @@ export interface DocumentsSlice {
   setDocumentsFilters: (patch: Partial<DocumentsFilters>) => void;
   resetDocumentsFilters: () => void;
   setDocumentsViewMode: (mode: DocumentsViewMode) => void;
-  openDocumentInLibrary: (documentId: string, version?: number | null) => void;
+  openDocumentInLibrary: (
+    documentId: string,
+    version?: number | null,
+    compareTo?: number | null,
+  ) => void;
   closeDocumentInLibrary: () => void;
 }
 
@@ -208,8 +215,11 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
 
     setDocumentsViewMode: (mode) => set({ documentsViewMode: mode }),
 
-    openDocumentInLibrary: (documentId, version = null) =>
-      set({ openDocument: { documentId, version } }),
+    openDocumentInLibrary: (documentId, version = null, compareTo = null) =>
+      set({
+        openDocument:
+          compareTo === null ? { documentId, version } : { documentId, version, compareTo },
+      }),
 
     closeDocumentInLibrary: () => set({ openDocument: null }),
   };

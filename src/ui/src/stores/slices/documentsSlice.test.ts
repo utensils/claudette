@@ -245,6 +245,8 @@ describe("documentsSlice", () => {
     expect(useAppStore.getState().openDocument).toEqual({ documentId: "d1", version: null });
     useAppStore.getState().openDocumentInLibrary("d1", 3);
     expect(useAppStore.getState().openDocument).toEqual({ documentId: "d1", version: 3 });
+    useAppStore.getState().openDocumentInLibrary("d1", 3, 2);
+    expect(useAppStore.getState().openDocument).toEqual({ documentId: "d1", version: 3, compareTo: 2 });
     useAppStore.getState().closeDocumentInLibrary();
     expect(useAppStore.getState().openDocument).toBeNull();
   });

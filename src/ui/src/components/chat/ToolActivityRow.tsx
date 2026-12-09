@@ -38,6 +38,9 @@ import { parseMcpToolName } from "./mcpToolName";
 import { tryOpenAgentFileTab } from "../../utils/agentFiles";
 import type { DiffLayer } from "../../types/diff";
 import { parseAskUserQuestion } from "../../hooks/parseAgentQuestion";
+import { DocumentToolCard } from "./documents/DocumentToolCard";
+import { isDocCardActivity } from "./documents/docToolCall";
+import { documentRowSummary } from "./documents/docRowSummary";
 
 interface ToolActivityRowProps {
   activity: ToolActivity;
@@ -60,6 +63,8 @@ interface ToolActivityRowProps {
    *  it: a consultation with no result is in progress while the turn runs,
    *  and was cut off once the turn has ended. */
   live?: boolean;
+  /** The chat session the row belongs to (document cards act on it). */
+  sessionId?: string;
 }
 
 interface ToolDetails {
@@ -95,6 +100,9 @@ export const ToolActivityRow = memo(function ToolActivityRow(
         live={props.live}
       />
     );
+  }
+  if (isDocCardActivity(props.activity)) {
+    return <DocumentToolCard {...props} />;
   }
   return <GenericToolActivityRow {...props} />;
 });
@@ -153,7 +161,7 @@ function GenericToolActivityRow({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the fields it reads
     [activity.toolName, activity.inputJson],
   );
-  const summary = activitySummaryText(activity);
+  const summary = documentRowSummary(activity) ?? activitySummaryText(activity);
   const readLines = status ? toolCallReadLines(activity) : null;
   // Inside an MCP container the server is already in the group header, so
   // show just the bare tool name (`search_datadog_dashboards`) instead of

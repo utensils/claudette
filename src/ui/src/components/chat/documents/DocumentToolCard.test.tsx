@@ -1,0 +1,358 @@
+// @vitest-environment happy-dom
+
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "../../../stores/useAppStore";
+import type { DocumentRecord } from "../../../types/documents";
+import { cleanupUi, renderUi } from "../../ui/test-render";
+import { ToolActivityRow } from "../ToolActivityRow";
+import { ToolActivitiesSection } from "../ToolActivitiesSection";
+import { resetDocumentLookups } from "./useDocumentRecord";
+import {
+  DOC_ID,
+  conflictBody,
+  createInput,
+  createdBody,
+  docActivity,
+  editInput,
+  editedBody,
+  wrapResult,
+} from "./docToolFixtures.test-util";
+import "../../../i18n";
+
+const mocks = vi.hoisted(() => ({
+  getDocument: vi.fn(),
+  stopAgent: vi.fn(() => Promise.resolve()),
+  getDocumentsSettings: vi.fn(),
+  setDocumentsCdnAllowlist: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
+vi.mock("../../../services/tauri", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../services/tauri")>();
+  return { ...actual, ...mocks };
+});
+
+const SESSION_A = "session-a";
+const SESSION_B = "session-b";
+
+function record(overrides: Partial<DocumentRecord> = {}): DocumentRecord {
+  return {
+    id: DOC_ID,
+    title: "Checkout got slower in 2.4",
+    description: "",
+    tags: [],
+    current_version: 2,
+    pinned: false,
+    archived: false,
+    provenance: {
+      harness: "claude_code",
+      repository_id: null,
+      repository_name: null,
+      workspace_id: null,
+      workspace_name: null,
+      chat_session_id: null,
+      chat_message_id: null,
+    },
+    created_at: "2026-12-09T00:00:00Z",
+    updated_at: "2026-12-09T00:00:00Z",
+    ...overrides,
+  };
+}
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function button(container: HTMLElement, text: string): HTMLButtonElement {
+  const found = [...container.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === text,
+  );
+  if (!found) throw new Error(`no button "${text}" in: ${container.textContent}`);
+  return found;
+}
+
+async function click(el: HTMLElement) {
+  await act(async () => {
+    el.click();
+  });
+  await flush();
+}
+
+beforeEach(() => {
+  resetDocumentLookups();
+  mocks.getDocument.mockReset();
+  mocks.getDocument.mockResolvedValue(record());
+  mocks.stopAgent.mockClear();
+  mocks.getDocumentsSettings.mockReset();
+  mocks.setDocumentsCdnAllowlist.mockReset();
+  useAppStore.setState({
+    toolActivities: {},
+    completedTurns: {},
+    queuedMessages: {},
+    queuedMessageAutoDispatchPaused: {},
+    documentPane: null,
+    documentsOpen: false,
+    openDocument: null,
+    selectedSessionIdByWorkspaceId: { "ws-1": SESSION_B },
+  });
+});
+
+afterEach(async () => {
+  await cleanupUi();
+  document.body.innerHTML = "";
+});
+
+describe("writing card", () => {
+  it("shows the title, the streamed size and a Stop that stops only its own session", async () => {
+    const activity = docActivity(
+      "claude_code",
+      "doc_create",
+      '{"title":"Nightly flake report","html":"<p>abc',
+      "",
+    );
+    useAppStore.setState({
+      toolActivities: { [SESSION_A]: [activity] },
+      queuedMessages: {
+        [SESSION_A]: [{ id: "q1", content: "next" }],
+        [SESSION_B]: [{ id: "q2", content: "other" }],
+      },
+    });
+    const { container } = await renderUi(
+      <ToolActivitiesSection sessionId={SESSION_A} toolDisplayMode="grouped" searchQuery="" />,
+    );
+    const card = container.querySelector('[data-testid="document-card"]');
+    expect(card?.getAttribute("data-state")).toBe("writing");
+    expect(card?.textContent).toContain("Writing a document");
+    expect(card?.textContent).toContain("Nightly flake report");
+    expect(card?.textContent).toMatch(/\d+ B so far/);
+
+    await click(button(container, "Stop"));
+    expect(mocks.stopAgent).toHaveBeenCalledTimes(1);
+    expect(mocks.stopAgent).toHaveBeenCalledWith(SESSION_A);
+    const paused = useAppStore.getState().queuedMessageAutoDispatchPaused;
+    expect(paused[SESSION_A]).toBe(true);
+    expect(paused[SESSION_B]).toBeFalsy();
+  });
+
+  it("omits the counter when the harness delivers the input whole", async () => {
+    const activity = docActivity("codex", "doc_create", createInput(), "");
+    const { container } = await renderUi(
+      <ToolActivityRow activity={activity} sessionId={SESSION_A} searchQuery="" live />,
+    );
+    expect(container.textContent).toContain("Writing a document");
+    expect(container.textContent).not.toContain("so far");
+  });
+
+  it("shows no Stop button once the turn has ended", async () => {
+    const activity = docActivity("codex", "doc_create", createInput(), "");
+    const { container } = await renderUi(
+      <ToolActivityRow activity={activity} sessionId={SESSION_A} searchQuery="" />,
+    );
+    expect(container.querySelector('[data-state="interrupted"]')).toBeTruthy();
+    expect(container.querySelector("button")).toBeNull();
+  });
+});
+
+describe("published card", () => {
+  it("shows the summary, never the document, and opens it beside the chat or in the library", async () => {
+    const activity = docActivity("claude_code", "doc_create", createInput(), wrapResult("claude_code", [createdBody()]));
+    const { container } = await renderUi(<ToolActivityRow activity={activity} searchQuery="" />);
+    await flush();
+    const card = container.querySelector('[data-testid="document-card"]');
+    expect(card?.getAttribute("data-state")).toBe("published");
+    expect(card?.textContent).toContain("Checkout got slower in 2.4");
+    expect(card?.textContent).toContain("Address lookups explain the p95 jump.");
+    expect(card?.textContent).toContain("v1");
+    expect(card?.textContent).toContain("chart.js");
+    expect(card?.querySelector('[data-testid="document-card-thumbnail"]')).toBeTruthy();
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.innerHTML).not.toContain("<h1>Checkout</h1>");
+
+    await click(button(container, "Open"));
+    expect(useAppStore.getState().documentPane).toEqual({ documentId: DOC_ID, version: 1, compareTo: null });
+
+    await click(button(container, "Versions"));
+    expect(useAppStore.getState().documentsOpen).toBe(true);
+    expect(useAppStore.getState().openDocument).toEqual({ documentId: DOC_ID, version: 1 });
+  });
+
+  it("renders agent text as text", async () => {
+    const activity = docActivity(
+      "claude_code",
+      "doc_create",
+      createInput({ description: '<img src=x onerror="alert(1)">' }),
+      wrapResult("claude_code", [createdBody({ title: "<b>bold</b>" })]),
+    );
+    const { container } = await renderUi(<ToolActivityRow activity={activity} searchQuery="" />);
+    await flush();
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("b")).toBeNull();
+    expect(container.textContent).toContain("<b>bold</b>");
+  });
+
+  it("goes quiet when the document is gone, after one lookup per document", async () => {
+    mocks.getDocument.mockRejectedValue('{"error":"not_found"}');
+    const result = wrapResult("codex", [createdBody()]);
+    const one = docActivity("codex", "doc_create", createInput(), result);
+    const two = docActivity("codex", "doc_create", createInput(), result);
+    const { container, rerender } = await renderUi(
+      <>
+        <ToolActivityRow activity={one} searchQuery="" />
+        <ToolActivityRow activity={two} searchQuery="" />
+      </>,
+    );
+    await flush();
+    expect(container.querySelectorAll('[data-testid="document-card"]')).toHaveLength(2);
+    expect(container.textContent).toContain("This document is no longer available.");
+    expect(container.querySelector("button")).toBeNull();
+    expect(container.textContent).not.toMatch(/error/i);
+    await rerender(
+      <>
+        <ToolActivityRow activity={one} searchQuery="x" />
+        <ToolActivityRow activity={two} searchQuery="x" />
+      </>,
+    );
+    await flush();
+    expect(mocks.getDocument).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("revision card", () => {
+  it("shows the version step, churn and summary, and opens or compares", async () => {
+    const activity = docActivity("antigravity", "doc_edit", editInput(1), wrapResult("antigravity", [editedBody()]));
+    const { container } = await renderUi(<ToolActivityRow activity={activity} searchQuery="" />);
+    await flush();
+    const card = container.querySelector('[data-testid="document-card"]');
+    expect(card?.getAttribute("data-state")).toBe("revision");
+    expect(card?.textContent).toContain("v1 → v2");
+    expect(card?.textContent).toContain("+6 −1");
+    expect(card?.textContent).toContain("Add p99 to the latency toggle");
+
+    await click(button(container, "Open v2"));
+    expect(useAppStore.getState().documentPane).toEqual({ documentId: DOC_ID, version: 2, compareTo: null });
+
+    await click(button(container, "Compare"));
+    expect(useAppStore.getState().documentsOpen).toBe(true);
+    expect(useAppStore.getState().openDocument).toEqual({ documentId: DOC_ID, version: 2, compareTo: 1 });
+  });
+});
+
+describe("blocked host card", () => {
+  const warned = (host: string) =>
+    docActivity(
+      "claude_code",
+      "doc_create",
+      createInput(),
+      wrapResult("claude_code", [
+        createdBody({
+          warnings: [
+            { code: "blocked_script_host", message: `${host} is not on the allowlist, so its script did not load.`, host },
+          ],
+        }),
+      ]),
+    );
+
+  it("names the host, opens anyway, and allows the host after a confirm", async () => {
+    mocks.getDocumentsSettings.mockResolvedValue({
+      enabled: true,
+      available: true,
+      unavailable_reason: null,
+      cdn_allowlist: ["cdn.jsdelivr.net"],
+      default_cdn_allowlist: ["cdn.jsdelivr.net"],
+      claude_artifacts_mode: "agent_chooses",
+    });
+    mocks.setDocumentsCdnAllowlist.mockImplementation((hosts: string[]) => Promise.resolve(hosts));
+    const { container } = await renderUi(<ToolActivityRow activity={warned("cdn.plot.ly")} searchQuery="" />);
+    await flush();
+    expect(container.textContent).toContain("cdn.plot.ly is not on the allowlist");
+
+    await click(button(container, "Open anyway"));
+    expect(useAppStore.getState().documentPane?.documentId).toBe(DOC_ID);
+
+    await click(button(container, "Allow host"));
+    expect(mocks.setDocumentsCdnAllowlist).not.toHaveBeenCalled();
+    const dialogHost = document.body.querySelector('[data-testid="document-allow-host-name"]');
+    expect(dialogHost?.textContent).toBe("cdn.plot.ly");
+    const confirm = [...document.body.querySelectorAll("button")].find(
+      (b) => b.textContent === "Allow host" && b.closest('[role="dialog"]'),
+    );
+    expect(confirm).toBeTruthy();
+    await click(confirm as HTMLButtonElement);
+    expect(mocks.setDocumentsCdnAllowlist).toHaveBeenCalledWith(["cdn.jsdelivr.net", "cdn.plot.ly"]);
+    expect(container.textContent).toContain("Host allowed.");
+  });
+
+  it("shows the core's refusal inline", async () => {
+    mocks.getDocumentsSettings.mockResolvedValue({ cdn_allowlist: [] });
+    mocks.setDocumentsCdnAllowlist.mockRejectedValue("not a host name: cdn.plot.ly");
+    const { container } = await renderUi(<ToolActivityRow activity={warned("cdn.plot.ly")} searchQuery="" />);
+    await flush();
+    await click(button(container, "Allow host"));
+    const confirm = [...document.body.querySelectorAll('[role="dialog"] button')].find(
+      (b) => b.textContent === "Allow host",
+    ) as HTMLButtonElement;
+    await click(confirm);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("not a host name: cdn.plot.ly");
+  });
+
+  it("offers no Allow host for a host the allowlist would refuse", async () => {
+    const { container } = await renderUi(
+      <ToolActivityRow activity={warned("https://evil.example.com/x")} searchQuery="" />,
+    );
+    await flush();
+    expect(container.textContent).toContain("Open anyway");
+    expect(container.textContent).toContain("This host can't be allowed.");
+    expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Allow host")).toBe(false);
+  });
+});
+
+describe("conflict card", () => {
+  it("names the stale version, then links the retry's compare once it lands", async () => {
+    const conflict = docActivity("codex", "doc_edit", editInput(2), wrapResult("codex", [conflictBody(2, 3)], true));
+    useAppStore.setState({ toolActivities: { [SESSION_A]: [conflict] } });
+    const { container } = await renderUi(
+      <ToolActivityRow activity={conflict} sessionId={SESSION_A} searchQuery="" />,
+    );
+    await flush();
+    const card = container.querySelector('[data-testid="document-card"]');
+    expect(card?.getAttribute("data-state")).toBe("conflict");
+    expect(card?.textContent).toContain("v2 is stale");
+    expect(card?.textContent).toContain("Someone saved v3 first");
+    expect(container.querySelector("button")).toBeNull();
+
+    const retry = docActivity("codex", "doc_edit", editInput(3), wrapResult("codex", [editedBody({ version: 4 })]));
+    await act(async () => {
+      useAppStore.setState({ toolActivities: { [SESSION_A]: [conflict, retry] } });
+    });
+    await click(button(container, "Compare v3 → v4"));
+    expect(useAppStore.getState().openDocument).toEqual({ documentId: DOC_ID, version: 4, compareTo: 3 });
+  });
+});
+
+describe("compact rows", () => {
+  it("summarise read tools inside the claudette group without a card", async () => {
+    const search = docActivity(
+      "claude_code",
+      "doc_search",
+      '{"query":"checkout"}',
+      wrapResult("claude_code", [
+        JSON.stringify({ count: 1, results: [{ title: "Checkout latency, 2.3" }], scope: "repo", warnings: [] }),
+      ]),
+    );
+    const { container } = await renderUi(
+      <ToolActivitiesSection
+        sessionId={SESSION_A}
+        toolDisplayMode="inline"
+        searchQuery=""
+        activities={[search]}
+      />,
+    );
+    expect(container.querySelector('[data-testid="document-card"]')).toBeNull();
+    expect(container.textContent).toContain("1 hit · Checkout latency, 2.3");
+  });
+});
