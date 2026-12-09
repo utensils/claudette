@@ -3,7 +3,8 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 
 use claudette::agent::{
-    AgentSession, build_antigravity_approval_response_payload_with_option,
+    AgentSession, acp_approval_option_mismatch, acp_approval_response_allows,
+    build_antigravity_approval_response_payload_with_option,
     build_antigravity_user_input_response_payload, build_codex_approval_response_payload,
     build_codex_user_input_response_payload, is_antigravity_acp_control_input,
     is_codex_approval_tool_name,
@@ -318,6 +319,30 @@ fn build_attention_response(
     }
 }
 
+/// Judge an ACP prompt's explicit `option_id` by what it will send, before the
+/// pending entry is removed. A denial (`approved = false`) that names an
+/// option granting the request is checked against the review ceiling (the
+/// `approved = true` case already was), then refused as a mismatch for every
+/// session. Other prompt kinds ignore `option_id`, so they pass unchanged.
+fn check_explicit_option(
+    state: &AppState,
+    session_id: &str,
+    pending: &PendingPermission,
+    approved: bool,
+    option_id: Option<&str>,
+) -> Result<(), String> {
+    if approved || !is_antigravity_acp_control_input(&pending.original_input) {
+        return Ok(());
+    }
+    if acp_approval_response_allows(&pending.original_input, approved, option_id) {
+        check_review_approval_ceiling(state, session_id)?;
+    }
+    match acp_approval_option_mismatch(&pending.original_input, approved, option_id) {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
+
 fn is_user_approval_tool(pending: &PendingPermission) -> bool {
     pending.tool_name == "ExitPlanMode"
         || is_codex_approval_tool_name(&pending.tool_name)
@@ -373,7 +398,9 @@ async fn submit_approval_response_core(
 ) -> Result<(), String> {
     // Review ceiling: factory review and merge-review sessions stay read-only
     // and can never be approved for write, command, or plan escalation, even
-    // via raw IPC or MCP prompts. Check BEFORE touching pending state.
+    // via raw IPC or MCP prompts. Check BEFORE touching pending state. A
+    // denial whose explicit ACP option grants is caught by
+    // `check_explicit_option` once the pending entry is in hand.
     if approved {
         check_review_approval_ceiling(state, session_id)?;
     }
@@ -422,7 +449,10 @@ async fn submit_approval_response_core(
                     p.tool_name
                 ));
             }
-            Some(p) => is_synthetic_codex_plan_approval(p),
+            Some(p) => {
+                check_explicit_option(state, session_id, p, approved, option_id.as_deref())?;
+                is_synthetic_codex_plan_approval(p)
+            }
         };
         let ps = if is_synthetic {
             None
@@ -894,5 +924,98 @@ mod tests {
         let session = agents.get(rev_session).unwrap();
         assert!(session.pending_permissions.is_empty());
         assert!(!session.needs_attention);
+        drop(agents);
+
+        // An ACP prompt's explicit option id is judged by what it sends, not
+        // by `approved`. These sessions have no live agent, so a response
+        // that clears every check stops at "Agent session is not active"
+        // with the prompt still pending; a refusal names its check.
+        let plain_session = "plain-s";
+        let acp_input = serde_json::json!({
+            "acpMethod": "session/request_permission",
+            "acpOptions": [
+                { "optionId": "allow-1", "kind": "allow_once" },
+                { "optionId": "always-1", "kind": "allow_always" },
+                { "optionId": "reject-1", "kind": "reject_once" },
+            ],
+        });
+        for sid in [rev_session, plain_session] {
+            let mut session = test_session(sid);
+            session.needs_attention = true;
+            session.pending_permissions.insert(
+                "acp-1".to_string(),
+                PendingPermission {
+                    child_owned: false,
+                    request_id: "acp-req-1".to_string(),
+                    tool_name: "Bash".to_string(),
+                    original_input: acp_input.clone(),
+                },
+            );
+            state.agents.write().await.insert(sid.to_string(), session);
+        }
+        let respond = |sid: &'static str, approved: bool, option: Option<&'static str>| {
+            submit_approval_response_core(
+                None,
+                &state,
+                sid,
+                "acp-1",
+                approved,
+                None,
+                option.map(String::from),
+                true,
+            )
+        };
+        let not_active = "Agent session is not active";
+        for (sid, approved, option, expected) in [
+            // Review session: a denial naming an allow option is an approval.
+            (
+                rev_session,
+                false,
+                Some("allow-1"),
+                "review_permission_ceiling",
+            ),
+            (
+                rev_session,
+                false,
+                Some("always-1"),
+                "review_permission_ceiling",
+            ),
+            // Review session: rejecting by id, or an unknown id, still denies.
+            (rev_session, false, Some("reject-1"), not_active),
+            (rev_session, false, Some("missing"), not_active),
+            // Review session: `approved = true` stays refused whatever the option.
+            (
+                rev_session,
+                true,
+                Some("reject-1"),
+                "review_permission_ceiling",
+            ),
+            // Other sessions: the allow buttons work as before.
+            (plain_session, true, Some("allow-1"), not_active),
+            (plain_session, true, Some("always-1"), not_active),
+            (plain_session, true, Some("missing"), not_active),
+            // Other sessions: `approved` and the option must agree.
+            (
+                plain_session,
+                false,
+                Some("allow-1"),
+                "approval_option_mismatch",
+            ),
+            (plain_session, false, Some("reject-1"), not_active),
+            (plain_session, false, Some("missing"), not_active),
+        ] {
+            let err = respond(sid, approved, option).await.unwrap_err();
+            assert!(
+                err.contains(expected),
+                "{sid} approved={approved} option={option:?}: expected {expected}, got: {err}"
+            );
+        }
+        let agents = state.agents.read().await;
+        for sid in [rev_session, plain_session] {
+            assert!(
+                agents[sid].pending_permissions.contains_key("acp-1"),
+                "{sid} prompt must stay pending"
+            );
+        }
     }
 }

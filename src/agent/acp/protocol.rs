@@ -946,22 +946,84 @@ pub fn build_acp_approval_response_payload(
     build_acp_approval_response_payload_with_option(original_input, approved, None)
 }
 
+/// ACP permission option kinds that decline the request. Every other kind,
+/// including a missing or unknown one, grants it.
+const ACP_REJECT_OPTION_KINDS: &[&str] = &["reject_once", "reject_always"];
+
+/// The request option an explicit `optionId` names, or `None` when the id is
+/// blank or not one of the request's `acpOptions` (the response then falls
+/// back to choosing by `approved`).
+fn find_explicit_acp_option<'a>(
+    original_input: &'a Value,
+    explicit_option_id: Option<&str>,
+) -> Option<&'a Value> {
+    let requested_id = explicit_option_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    original_input
+        .get("acpOptions")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|opt| opt.get("optionId").and_then(Value::as_str) == Some(requested_id))
+}
+
+/// Whether the ACP approval response built from these arguments grants the
+/// request. An explicit option the request offers decides by its kind (only
+/// `reject_once` / `reject_always` decline); otherwise `approved` decides.
+/// Callers that gate approvals (the factory review ceiling) use this so they
+/// judge what will actually be sent, not the `approved` flag alone.
+pub fn acp_approval_response_allows(
+    original_input: &Value,
+    approved: bool,
+    explicit_option_id: Option<&str>,
+) -> bool {
+    match find_explicit_acp_option(original_input, explicit_option_id) {
+        Some(opt) => !opt
+            .get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| ACP_REJECT_OPTION_KINDS.contains(&kind)),
+        None => approved,
+    }
+}
+
+/// The error for a denial (`approved = false`) that names an option granting
+/// the request, or `None` when `approved` and the option agree. No UI sends
+/// that pair; refusing it keeps `approved` truthful for every caller.
+pub fn acp_approval_option_mismatch(
+    original_input: &Value,
+    approved: bool,
+    explicit_option_id: Option<&str>,
+) -> Option<String> {
+    (!approved && acp_approval_response_allows(original_input, approved, explicit_option_id)).then(
+        || {
+            format!(
+                "approval_option_mismatch: option {:?} grants the request but approved is false",
+                explicit_option_id.unwrap_or_default().trim()
+            )
+        },
+    )
+}
+
 /// Build the `send_control_response` payload for an ACP approval, optionally
 /// selecting an explicit ACP `optionId` (e.g. `allow_always` vs `allow_once`).
+/// A denial that names a granting option is refused (see
+/// [`acp_approval_option_mismatch`]).
 pub fn build_acp_approval_response_payload_with_option(
     original_input: &Value,
     approved: bool,
     explicit_option_id: Option<&str>,
 ) -> Result<Value, String> {
+    if let Some(err) = acp_approval_option_mismatch(original_input, approved, explicit_option_id) {
+        return Err(err);
+    }
     let options = original_input
         .get("acpOptions")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if let Some(requested_id) = explicit_option_id.map(str::trim).filter(|s| !s.is_empty())
-        && options
-            .iter()
-            .any(|opt| opt.get("optionId").and_then(Value::as_str) == Some(requested_id))
+    if let Some(requested_id) = find_explicit_acp_option(original_input, explicit_option_id)
+        .and_then(|opt| opt.get("optionId"))
+        .and_then(Value::as_str)
     {
         return Ok(json!({
             "acpMethod": "session/request_permission",
@@ -976,7 +1038,7 @@ pub fn build_acp_approval_response_payload_with_option(
     let preferred_kinds: &[&str] = if approved {
         &["allow_once", "allow_always"]
     } else {
-        &["reject_once", "reject_always"]
+        ACP_REJECT_OPTION_KINDS
     };
     let selected_id = preferred_kinds.iter().find_map(|wanted| {
         options.iter().find_map(|opt| {
@@ -1148,5 +1210,74 @@ pub(crate) async fn read_acp_message<R: AsyncBufRead + Unpin>(
         return serde_json::from_str::<AcpRpcMessage>(trimmed)
             .map(Some)
             .map_err(|e| format!("Failed to parse ACP JSON-RPC line: {e}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn permission_input() -> Value {
+        json!({
+            "acpMethod": "session/request_permission",
+            "acpOptions": [
+                { "optionId": "allow-1", "kind": "allow_once" },
+                { "optionId": "always-1", "kind": "allow_always" },
+                { "optionId": "reject-1", "kind": "reject_once" },
+                { "optionId": "never-1", "kind": "reject_always" },
+                { "optionId": "odd-1", "kind": "something_new" },
+            ],
+        })
+    }
+
+    fn selected(payload: &Value) -> &str {
+        payload["response"]["outcome"]["optionId"].as_str().unwrap()
+    }
+
+    /// The ceiling judges the option that will be sent: any option the request
+    /// offers grants unless its kind is a reject kind; an unknown or blank id
+    /// falls back to `approved`.
+    #[test]
+    fn acp_approval_response_allows_follows_the_explicit_option_kind() {
+        let input = permission_input();
+        for (approved, option, allows) in [
+            (false, Some("allow-1"), true),
+            (false, Some("always-1"), true),
+            (false, Some("odd-1"), true),
+            (true, Some("reject-1"), false),
+            (false, Some("never-1"), false),
+            (true, Some("missing"), true),
+            (false, Some("missing"), false),
+            (false, Some("  "), false),
+            (true, None, true),
+            (false, None, false),
+        ] {
+            assert_eq!(
+                acp_approval_response_allows(&input, approved, option),
+                allows,
+                "approved={approved} option={option:?}"
+            );
+        }
+    }
+
+    /// A denial naming a granting option is refused; every other pair builds
+    /// the payload it did before (allow-always button, reject by id, fallback).
+    #[test]
+    fn acp_approval_payload_refuses_a_denial_that_names_an_allow_option() {
+        let input = permission_input();
+        for option in ["allow-1", "always-1", "odd-1"] {
+            let err = build_acp_approval_response_payload_with_option(&input, false, Some(option))
+                .unwrap_err();
+            assert!(err.contains("approval_option_mismatch"), "{err}");
+        }
+        let build = |approved, option| {
+            build_acp_approval_response_payload_with_option(&input, approved, option).unwrap()
+        };
+        assert_eq!(selected(&build(true, Some("always-1"))), "always-1");
+        assert_eq!(selected(&build(true, Some("allow-1"))), "allow-1");
+        assert_eq!(selected(&build(false, Some("never-1"))), "never-1");
+        assert_eq!(selected(&build(true, Some("missing"))), "allow-1");
+        assert_eq!(selected(&build(false, Some("missing"))), "reject-1");
+        assert_eq!(selected(&build(false, None)), "reject-1");
     }
 }

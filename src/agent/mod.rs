@@ -25,6 +25,7 @@ use crate::agent_backend::AgentBackendRuntime;
 pub use crate::model::SubagentRunUpdate;
 pub use acp::{
     AcpDialect, AcpPermissionLevel, AcpSession, AcpSessionOptions, AcpSlashCommand,
+    acp_approval_option_mismatch, acp_approval_response_allows,
     build_acp_approval_response_payload, build_acp_user_input_response_payload,
     is_acp_control_input,
 };
