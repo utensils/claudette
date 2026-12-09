@@ -132,7 +132,7 @@ function Main({ route, dispatch, onSwitchMachine }: MainProps) {
         <FeatureTab connectionId={machine.id} machine={machine.name} feature={FACTORIES_FEATURE} name={t("tab_factories")} />
       ) : null}
       {tab === "usage" ? (
-        <FeatureTab connectionId={machine.id} machine={machine.name} feature={USAGE_FEATURE.usage} name={t("tab_usage")} />
+        <FeatureTab connectionId={machine.id} machine={machine.name} feature={USAGE_FEATURE.usageSummary} name={t("tab_usage")} />
       ) : null}
     </Screen>
   );

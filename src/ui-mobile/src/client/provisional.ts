@@ -384,6 +384,27 @@ export interface ModelList {
   default_backend_id: string;
 }
 
+/** One pickable model, flattened from a {@link ModelList}. */
+export interface ModelOption {
+  backend_id: string;
+  model: string;
+  display_name: string;
+}
+
+/**
+ * Every model the host lists, one entry per backend and model. The
+ * built-in Claude Code backend lists none (see {@link BackendEntry}).
+ */
+export function modelOptions(list: ModelList): ModelOption[] {
+  return list.backends.flatMap((b) =>
+    b.models.map((m) => ({
+      backend_id: b.id,
+      model: m.id,
+      display_name: `${b.label} · ${m.label}`,
+    })),
+  );
+}
+
 /** Host limits for `send_chat_photos` (PNG, JPEG, GIF or WebP, by content). */
 export const PHOTO_LIMITS = {
   maxBytesPerPhoto: 3_932_160,

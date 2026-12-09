@@ -14,6 +14,7 @@ import {
   useMobileClient,
   useSession,
   type ChatSnapshot,
+  modelOptions,
   type ModelOption,
 } from "../client";
 import { asRecord, str } from "../client/decode";
@@ -78,7 +79,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
   const canSend = useCan(machine.id, FEATURE.chat, "send_chat_message");
   const canStop = useCan(machine.id, FEATURE.chat, "stop_agent");
   const access = usePromptAccess(machine.id, FEATURE.chat);
-  const modelsGate = useFeatureGate(machine.id, USAGE_FEATURE.models);
+  const modelsGate = useFeatureGate(machine.id, USAGE_FEATURE.modelList);
   const linkUps = useLinkUps(machine.id);
   const connected = status?.state === "connected";
 
@@ -208,7 +209,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
     let alive = true;
     session.rpc
       .call("list_models", {})
-      .then((list) => alive && setModels(list))
+      .then((list) => alive && setModels(modelOptions(list)))
       .catch(() => undefined);
     return () => {
       alive = false;
