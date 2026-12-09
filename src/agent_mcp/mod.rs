@@ -200,6 +200,46 @@ pub fn compose_factory_subagent_mcp_nudge(
     parts.join("\n\n")
 }
 
+/// Harness-aware [`compose_factory_subagent_mcp_nudge`]. Antigravity registers
+/// MCP tools with single underscores (`mcp_claudette_*`), mirroring
+/// [`compose_mcp_nudge_for_harness`]; every other harness is unchanged.
+#[must_use]
+pub fn compose_factory_subagent_mcp_nudge_for_harness(
+    harness: crate::agent_backend::AgentBackendRuntimeHarness,
+    send_to_user_enabled: bool,
+    rich_blocks_enabled: bool,
+) -> String {
+    let base = compose_factory_subagent_mcp_nudge(send_to_user_enabled, rich_blocks_enabled);
+    if harness == crate::agent_backend::AgentBackendRuntimeHarness::AntigravityAcp {
+        base.replace("mcp__claudette__", "mcp_claudette_")
+    } else {
+        base
+    }
+}
+
+/// Harness-appropriate factory subagent rules, deciding which harnesses get
+/// rules exactly as [`harness_mcp_rules`] does: Claude Code gets
+/// [`claude_code_factory_subagent_rules`]; Antigravity gets the factory-lead
+/// routing rule without Claude's `ExitPlanMode` plan-mode reminder (it has no
+/// such tool); Codex and generic ACP get `None`.
+#[must_use]
+pub fn factory_subagent_rules(
+    harness: crate::agent_backend::AgentBackendRuntimeHarness,
+) -> Option<String> {
+    match harness {
+        crate::agent_backend::AgentBackendRuntimeHarness::ClaudeCode => {
+            Some(claude_code_factory_subagent_rules())
+        }
+        crate::agent_backend::AgentBackendRuntimeHarness::AntigravityAcp => {
+            Some(format!("## Rules\n\n{FACTORY_SUBAGENT_ROUTING_RULE}"))
+        }
+        crate::agent_backend::AgentBackendRuntimeHarness::CodexAppServer
+        | crate::agent_backend::AgentBackendRuntimeHarness::Acp => None,
+    }
+}
+
+const FACTORY_SUBAGENT_ROUTING_RULE: &str = "- You are a factory subagent. Do not address the human owner directly; make sensible defaults when unambiguous, and know that any question or approval prompt goes to the factory lead, not the human owner.";
+
 /// Claude-CLI-only prompt rules for a factory subagent session. Replaces the
 /// ordinary-chat "ask the user" mandate with factory-lead routing guidance
 /// while keeping the plan-mode reminder.
@@ -557,5 +597,30 @@ mod builtin_tests {
         assert!(!rules.contains("MUST use the `AskUserQuestion`"));
         assert!(!rules.contains("mcp__claudette__ask_user"));
         assert!(rules.contains("ExitPlanMode"));
+    }
+
+    #[test]
+    fn factory_subagent_harness_variants_match_harness_policy() {
+        use crate::agent_backend::AgentBackendRuntimeHarness as H;
+        // Claude output is byte-identical to the harness-agnostic originals.
+        assert_eq!(
+            compose_factory_subagent_mcp_nudge_for_harness(H::ClaudeCode, true, true),
+            compose_factory_subagent_mcp_nudge(true, true)
+        );
+        assert_eq!(
+            factory_subagent_rules(H::ClaudeCode),
+            Some(claude_code_factory_subagent_rules())
+        );
+        // Antigravity: single-underscore tools, no Claude-only plan mode.
+        let nudge = compose_factory_subagent_mcp_nudge_for_harness(H::AntigravityAcp, true, true);
+        assert!(nudge.contains("mcp_claudette_send_to_user"));
+        assert!(!nudge.contains("mcp__claudette__"));
+        let rules = factory_subagent_rules(H::AntigravityAcp).expect("antigravity rules");
+        assert!(rules.contains("factory lead"));
+        assert!(!rules.contains("ExitPlanMode"));
+        assert!(!rules.contains("mcp__claudette__"));
+        // Same None policy as harness_mcp_rules.
+        assert!(factory_subagent_rules(H::CodexAppServer).is_none());
+        assert!(factory_subagent_rules(H::Acp).is_none());
     }
 }

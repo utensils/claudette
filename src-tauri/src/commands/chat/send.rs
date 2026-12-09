@@ -1531,11 +1531,12 @@ pub async fn send_chat_message(
         || factory_session.reviewer;
     let (nudge, harness_rules) = if is_factory_subagent {
         (
-            claudette::agent_mcp::compose_factory_subagent_mcp_nudge(
+            claudette::agent_mcp::compose_factory_subagent_mcp_nudge_for_harness(
+                backend_runtime.harness,
                 send_to_user_enabled,
                 rich_blocks_enabled,
             ),
-            Some(claudette::agent_mcp::claude_code_factory_subagent_rules()),
+            claudette::agent_mcp::factory_subagent_rules(backend_runtime.harness),
         )
     } else {
         (
