@@ -191,6 +191,13 @@ describe("compare and annotate", () => {
     expect(c.textContent).toContain("content of b.rs");
   });
 
+  it("gives each text pane an accessible name", async () => {
+    const readTextFile = vi.fn(async () => ({ content: "x", is_binary: false, truncated: false }));
+    const c = await render("compare", { before: "a.rs", after: "b.rs", alt: ["old", "new"] }, makeHost({ readTextFile }));
+    const names = Array.from(c.querySelectorAll("pre[role='group']")).map((p) => p.getAttribute("aria-label"));
+    expect(names).toEqual(["rich_block_compare_before: old", "rich_block_compare_after: new"]);
+  });
+
   it("shows an error card when a side cannot be read", async () => {
     const c = await render(
       "compare",
@@ -270,6 +277,20 @@ describe("code", () => {
   it("hides Open in editor without an openFile host", async () => {
     const c = await render("code", SPEC, makeHost({ readCodeExcerpt: async () => EXCERPT }));
     expect(c.textContent).not.toContain("rich_block_code_open");
+  });
+});
+
+describe("source line: existing fences without a source (D23)", () => {
+  it("show the quiet line and still draw their data", async () => {
+    const metrics = await render("metrics", [{ label: "Flaky", value: 7 }]);
+    expect(metrics.querySelector("[data-source='missing']")).toBeTruthy();
+    expect(metrics.textContent).toContain("Flaky");
+    const chart = await render("chart", { type: "bar", x: ["a", "b"], series: [{ name: "Runs", values: [1, 2] }] });
+    expect(chart.querySelector("[data-source='missing']")).toBeTruthy();
+    expect(chart.querySelector("[role='img']")).toBeTruthy();
+    const table = await render("table", { columns: [{ key: "t", label: "Test" }], rows: [{ t: "alpha" }] });
+    expect(table.querySelector("[data-source='missing']")).toBeTruthy();
+    expect(table.querySelector("tbody td")?.textContent).toBe("alpha");
   });
 });
 

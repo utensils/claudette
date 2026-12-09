@@ -123,12 +123,6 @@ export function optStrMax(value: unknown, path: string, max: number): string | u
   return strMax(value, path, max);
 }
 
-/** A string that may be empty (table-like cells). */
-export function anyStr(value: unknown, path: string): string {
-  if (typeof value !== "string") fail(path, value, "text");
-  return value;
-}
-
 /** A whole number in `[min, max]`; `1.0` counts as 1. */
 export function int(value: unknown, path: string, min: number, max = Number.MAX_SAFE_INTEGER): number {
   if (typeof value !== "number" || !Number.isInteger(value)) fail(path, value, "a whole number");

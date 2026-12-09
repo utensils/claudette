@@ -14,7 +14,7 @@ export function AnnotateBlock({ spec, fallback }: { spec: AnnotateSpec; fallback
   if (image.status === "error") {
     return <RichBlockError kind="annotate" error={image.error} fallback={fallback} />;
   }
-    return (
+  return (
     <RichBlockFrame
       kind="annotate"
       caption={t("rich_block_caption_annotate")}

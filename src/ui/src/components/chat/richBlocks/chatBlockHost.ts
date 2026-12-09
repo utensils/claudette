@@ -26,9 +26,11 @@ export function useChatBlockHost(): BlockHost {
   // The kit's keys are plain strings (some are built per kind), so the
   // typed-key signature is widened here once.
   const t = translate as unknown as (key: string, params?: TranslateParams) => string;
+  const selectedId = useAppStore((s) => s.selectedWorkspaceId);
+  // Keyed on the workspace so a mounted block re-reads when it changes.
   return useMemo<BlockHost>(() => {
     const workspaceId = (path: string): string => {
-      const id = useAppStore.getState().selectedWorkspaceId;
+      const id = selectedId;
       // A SpecError shows its message as is, without "Couldn't read …".
       if (!id) throw new SpecError(t("rich_block_no_workspace", { path }));
       return id;
@@ -48,5 +50,5 @@ export function useChatBlockHost(): BlockHost {
       now: () => new Date(),
       copyText: (text) => writeText(text),
     };
-  }, [t]);
+  }, [t, selectedId]);
 }

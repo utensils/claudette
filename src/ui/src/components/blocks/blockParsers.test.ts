@@ -73,6 +73,11 @@ describe("choice", () => {
       "options[1].recommended",
     );
     bad("choice", { ...CHOICE, options: [CHOICE.options[0], { ...CHOICE.options[1], cells: ["x", 2] }] }, "options[1].cells[1]");
+    bad("choice", { ...CHOICE, options: [CHOICE.options[0], { ...CHOICE.options[1], cells: ["x", " "] }] }, "options[1].cells[1]");
+    bad("choice", { ...CHOICE, options: [{ ...CHOICE.options[0], name: "" }, CHOICE.options[1]] }, "options[0].name");
+    bad("choice", { ...CHOICE, criteria: ["", "Size"] }, "criteria[0]");
+    bad("choice", { ...CHOICE, options: ["A", CHOICE.options[1]] }, "options[0]");
+    bad("choice", { ...CHOICE, options: [CHOICE.options[0], { ...CHOICE.options[1], recommended: "yes" }] }, "options[1].recommended");
   });
 });
 
@@ -88,6 +93,9 @@ describe("decision", () => {
     bad("decision", { ...D, rejected: Array(7).fill("x") }, "rejected");
     bad("decision", { ...D, rejected: [1] }, "rejected[0]");
     bad("decision", { ...D, revisit_if: 1 }, "revisit_if");
+    bad("decision", { ...D, supersedes: 5 }, "supersedes");
+    bad("decision", { ...D, supersedes: " " }, "supersedes");
+    bad("decision", { ...D, supersedes: "x".repeat(65) }, "supersedes");
   });
 });
 
@@ -113,6 +121,9 @@ describe("plan", () => {
   });
   it("names the faulty field", () => {
     bad("plan", { ...PLAN, unit: "month" }, "unit");
+    bad("plan", { ...PLAN, caption: "" }, "caption");
+    bad("plan", { ...PLAN, steps: [{ name: "", start: 0, days: 1 }] }, "steps[0].name");
+    bad("plan", { ...PLAN, steps: [{ name: "a", start: 0, days: 1, visible: "yes" }] }, "steps[0].visible");
     bad("plan", { ...PLAN, steps: [] }, "steps");
     bad("plan", { ...PLAN, steps: Array(13).fill(PLAN.steps[0]) }, "steps");
     bad("plan", { ...PLAN, steps: [{ name: "a", start: "mon", days: 1 }] }, "steps[0].start");
@@ -173,6 +184,8 @@ describe("annotate", () => {
   });
   it("names the faulty field", () => {
     bad("annotate", { ...A, image: "/abs.png" }, "image");
+    bad("annotate", { ...A, alt: 5 }, "alt");
+    bad("annotate", { ...A, pins: [{ x: "5", y: 0, text: "n" }] }, "pins[0].x");
     bad("annotate", { ...A, pins: [] }, "pins");
     bad("annotate", { ...A, pins: Array(13).fill(A.pins[0]) }, "pins");
     bad("annotate", { ...A, pins: [{ x: 101, y: 0, text: "n" }] }, "pins[0].x");
@@ -206,6 +219,12 @@ describe("code", () => {
     bad("code", { ...C, highlight: [40, 44] }, "highlight[0]");
     bad("code", { ...C, highlight: [43, 48] }, "highlight[1]");
     bad("code", { ...C, diff: { from: "zz" } }, "diff.from");
+    bad("code", { ...C, diff: "abcdef0" }, "diff");
+    bad("code", { ...C, highlight: [44, 43] }, "highlight[1]");
+    bad("code", { ...C, commit: " 3f9c2a1" }, "commit");
+    bad("code", { ...C, commit: "3f9c2a1 " }, "commit");
+    bad("code", { ...C, diff: { from: " abcdef0" } }, "diff.from");
+    bad("code", { ...C, diff: { from: "abcdef0\n" } }, "diff.from");
   });
 });
 
@@ -222,6 +241,16 @@ describe("source and as_of", () => {
   });
   it("metrics rejects items and tiles together at tiles", () => {
     bad("metrics", { items: TILES, tiles: TILES }, "tiles");
+  });
+  it("metrics with neither items nor tiles fails at tiles", () => {
+    bad("metrics", { caption: "c" }, "tiles");
+  });
+  it("as_of is capped at 40 on every block that takes it", () => {
+    const long = "x".repeat(41);
+    const chart = { type: "bar", x: ["a"], series: [{ name: "s", values: [1] }] };
+    bad("chart", { ...chart, as_of: long }, "as_of");
+    bad("table", { columns: [{ key: "a" }], rows: [], as_of: long }, "as_of");
+    expect(ok("chart", { ...chart, as_of: "x".repeat(40) })).toMatchObject({ asOf: "x".repeat(40) });
   });
   it("tile faults name the key they were given under", () => {
     bad("metrics", { tiles: [{ value: 1 }] }, "tiles[0].label");

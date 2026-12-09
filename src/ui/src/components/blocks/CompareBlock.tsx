@@ -35,11 +35,11 @@ function useSides(spec: CompareSpec): HostLoad<Sides> {
   );
 }
 
-function Pane({ spec, data, alt }: { spec: CompareSpec; data: string; alt?: string }) {
+function Pane({ spec, data, name, alt }: { spec: CompareSpec; data: string; name: string; alt?: string }) {
   return spec.media === "image" ? (
     <img className={styles.image} src={data} alt={alt ?? ""} />
   ) : (
-    <pre className={styles.text} aria-label={alt}>
+    <pre className={styles.text} role="group" tabIndex={0} aria-label={alt ? `${name}: ${alt}` : name}>
       {data}
     </pre>
   );
@@ -72,7 +72,7 @@ export function CompareBlock({ spec, fallback }: { spec: CompareSpec; fallback: 
           {(["before", "after"] as const).map((side, i) => (
             <figure key={side} className={styles.pane} data-side={side}>
               <figcaption className={styles.label}>{names[i]}</figcaption>
-              <Pane spec={spec} data={side === "before" ? before : after} alt={alts?.[i]} />
+              <Pane spec={spec} data={side === "before" ? before : after} name={names[i]} alt={alts?.[i]} />
               {alts?.[i] && <p className={styles.alt}>{alts[i]}</p>}
             </figure>
           ))}
@@ -81,10 +81,10 @@ export function CompareBlock({ spec, fallback }: { spec: CompareSpec; fallback: 
         <div data-compare-mode="slider">
           <div className={styles.slider} style={{ "--compare-split": `${split}%` } as CSSProperties}>
             <div className={styles.layer} data-side="before">
-              <Pane spec={spec} data={before} alt={alts?.[0]} />
+              <Pane spec={spec} data={before} name={names[0]} alt={alts?.[0]} />
             </div>
             <div className={`${styles.layer} ${styles.top}`} data-side="after">
-              <Pane spec={spec} data={after} alt={alts?.[1]} />
+              <Pane spec={spec} data={after} name={names[1]} alt={alts?.[1]} />
             </div>
           </div>
           <input

@@ -129,7 +129,7 @@ export function parseMetrics(data: unknown): MetricsSpec {
     const hasItems = root.items !== undefined && root.items !== null;
     const hasTiles = root.tiles !== undefined && root.tiles !== null;
     if (hasItems && hasTiles) throw new SpecError("give items or tiles, not both", "tiles");
-    path = hasTiles ? "tiles" : "items";
+    path = hasItems ? "items" : "tiles";
     items = hasTiles ? root.tiles : root.items;
   }
   const tiles = list(items, path, 1, LIMITS.metricTiles).map((raw, i) => {

@@ -5,7 +5,6 @@
  */
 import {
   SpecError,
-  anyStr,
   fail,
   int,
   isObj,
@@ -44,6 +43,7 @@ export const BLOCK_LIMITS = {
   choiceOptionsMax: 4,
   optionId: 8,
   rejected: 6,
+  supersedes: 64,
   planSteps: 12,
   planDays: 14,
   planWeeks: 12,
@@ -86,7 +86,7 @@ export function parseChoice(data: unknown): ChoiceSpec {
       const name = str(opt.name, join(p, "name"));
       const cellsPath = join(p, "cells");
       const cells = list(opt.cells, cellsPath, 0, Number.MAX_SAFE_INTEGER).map((c, ci) =>
-        anyStr(c, join(cellsPath, ci)),
+        str(c, join(cellsPath, ci)),
       );
       if (cells.length !== criteria.length) {
         throw new SpecError(
@@ -119,7 +119,7 @@ export function parseDecision(data: unknown): DecisionSpec {
     because,
     rejected,
     revisitIf: optStr(o.revisit_if, "revisit_if"),
-    supersedes: optStr(o.supersedes, "supersedes"),
+    supersedes: optStrMax(o.supersedes, "supersedes", BLOCK_LIMITS.supersedes),
   };
 }
 
@@ -215,7 +215,7 @@ export function parseAnnotate(data: unknown): AnnotateSpec {
 }
 
 function hex(value: unknown, path: string): string {
-  const text = str(value, path).trim();
+  const text = str(value, path);
   if (!/^[0-9a-fA-F]+$/.test(text) || text.length < BLOCK_LIMITS.hexMin || text.length > BLOCK_LIMITS.hexMax) {
     fail(path, value, `a commit hash of ${BLOCK_LIMITS.hexMin} to ${BLOCK_LIMITS.hexMax} hex digits`);
   }

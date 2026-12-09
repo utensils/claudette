@@ -64,12 +64,13 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--accent-text);
+  color: var(--text-muted);
   font: inherit;
   cursor: pointer;
 }
 
 .link:hover {
+  color: var(--text-primary);
   text-decoration: underline;
 }
 
