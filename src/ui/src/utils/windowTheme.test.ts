@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "../stores/useAppStore";
 
 const setTheme = vi.fn<(t: "light" | "dark" | null) => Promise<void>>();
 vi.mock("@tauri-apps/api/window", () => ({
@@ -11,6 +14,7 @@ import {
   applyWindowTheme,
   clearWindowTheme,
   resolveSystemIsDark,
+  useWindowTheme,
   windowThemeFor,
 } from "./windowTheme";
 
@@ -68,28 +72,94 @@ describe("window theme sequencing", () => {
     expect(await resolveSystemIsDark()).toBe(true);
   });
 
-  it("de-duplicates and serializes calls in order", async () => {
-    const order: Array<"light" | "dark" | null> = [];
-    setTheme.mockImplementation(async (t) => {
-      await Promise.resolve();
-      order.push(t);
+  it("holds the second call until the first resolves, and ends on the last request", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    setTheme.mockImplementationOnce(async (t) => {
+      await held;
+      forced = t;
     });
-    void applyWindowTheme("dark");
-    void applyWindowTheme("dark");
-    void applyWindowTheme("light");
-    await clearWindowTheme();
-    expect(order).toEqual(["dark", "light", null]);
+    const first = applyWindowTheme("dark");
+    const second = applyWindowTheme("light");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(setTheme).toHaveBeenCalledTimes(1);
+    expect(setTheme).toHaveBeenLastCalledWith("dark");
+    release();
+    await Promise.all([first, second]);
+    expect(setTheme.mock.calls.map((c) => c[0])).toEqual(["dark", "light"]);
+    expect(forced).toBe("light");
   });
 
-  it("logs a failure once, stops calling, and does not throw", async () => {
+  it("de-duplicates repeated requests", async () => {
+    await applyWindowTheme("dark");
+    await applyWindowTheme("dark");
+    await clearWindowTheme();
+    await clearWindowTheme();
+    expect(setTheme.mock.calls.map((c) => c[0])).toEqual(["dark", null]);
+  });
+
+  it("logs a failure once and keeps the app working", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     setTheme.mockRejectedValue(new Error("not allowed"));
     await applyWindowTheme("dark");
     await applyWindowTheme("light");
-    expect(setTheme).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
-    // System detection still works and reads matchMedia.
-    expect(await resolveSystemIsDark()).toBe(false);
     warn.mockRestore();
+  });
+
+  it("after a failed clear, keeps the last known OS value and retries the clear", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    os = "light";
+    __resetWindowThemeForTests(); // learns OS = light while nothing is forced
+    await applyWindowTheme("dark"); // window now forced dark, matchMedia echoes dark
+    setTheme.mockRejectedValueOnce(new Error("boom"));
+    // The clear fails: matchMedia still says dark, but that is the forced value.
+    expect(await resolveSystemIsDark()).toBe(false);
+    expect(forced).toBe("dark");
+    // Next change retries the clear, and now the OS value is read for real.
+    os = "dark";
+    expect(await resolveSystemIsDark()).toBe(true);
+    expect(forced).toBeNull();
+    warn.mockRestore();
+  });
+});
+
+describe("useWindowTheme", () => {
+  async function mount(ready: boolean): Promise<(r: boolean) => Promise<void>> {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    function Probe({ ready }: { ready: boolean }) {
+      useWindowTheme(ready);
+      return null;
+    }
+    await act(async () => root.render(createElement(Probe, { ready })));
+    return async (r) => {
+      await act(async () => root.render(createElement(Probe, { ready: r })));
+    };
+  }
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    document.documentElement.style.colorScheme = "light";
+    useAppStore.setState({ themeMode: "dark", currentThemeId: "default-light" });
+  });
+
+  it("does not touch the window before the saved theme is applied", async () => {
+    const rerender = await mount(false);
+    expect(setTheme).not.toHaveBeenCalled();
+    await rerender(true);
+    expect(setTheme).toHaveBeenCalledTimes(1);
+    expect(setTheme).toHaveBeenCalledWith("light");
+  });
+
+  it("clears in system mode and follows later theme changes", async () => {
+    const rerender = await mount(true);
+    await rerender(true);
+    await act(async () => {
+      document.documentElement.style.colorScheme = "dark";
+      useAppStore.setState({ themeMode: "system", currentThemeId: "default-dark" });
+    });
+    expect(setTheme.mock.calls.map((c) => c[0])).toEqual(["light", null]);
   });
 });

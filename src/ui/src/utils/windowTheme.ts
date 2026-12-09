@@ -25,22 +25,41 @@ export function windowThemeFor(
   return colorScheme?.trim() === "light" ? "light" : "dark";
 }
 
-let current: WindowTheme | undefined; // last value requested; undefined = never set
-let queue: Promise<void> = Promise.resolve();
-let unsupported = false;
+const DARK_QUERY = "(prefers-color-scheme: dark)";
 
-/** Set (or clear with null) the window theme. Calls are serialized and
- *  de-duplicated. A failure is logged once and disables further calls; the
- *  app theme itself is unaffected. */
+function readMatchMedia(): boolean {
+  try {
+    return window.matchMedia(DARK_QUERY).matches;
+  } catch {
+    return false;
+  }
+}
+
+// What the window theme is believed to be: `undefined` until the first call
+// (nothing forced yet, so matchMedia is the real OS value), `null` once
+// cleared, "light"/"dark" while forced. A failed call leaves it unchanged.
+let current: WindowTheme | undefined;
+let queue: Promise<void> = Promise.resolve();
+let warned = false;
+// The last OS preference read while no theme was forced. Used when a clear
+// fails, because matchMedia then echoes the forced value, not the OS.
+let lastKnownOsDark = readMatchMedia();
+
+/** Set (or clear with null) the window theme. Calls are serialized (each
+ *  waits for the previous one) and de-duplicated. A failure is logged once,
+ *  leaves the believed state unchanged, and is retried on the next change;
+ *  the app theme is unaffected. */
 export function applyWindowTheme(theme: WindowTheme): Promise<void> {
   queue = queue.then(async () => {
-    if (unsupported || theme === current) return;
+    if (theme === current) return;
     try {
       await getCurrentWindow().setTheme(theme);
       current = theme;
     } catch (err) {
-      unsupported = true;
-      console.warn("Window theme is unavailable; documents will follow the OS theme:", err);
+      if (!warned) {
+        warned = true;
+        console.warn("Could not set the window theme; documents may follow the OS theme:", err);
+      }
     }
   });
   return queue;
@@ -49,17 +68,22 @@ export function applyWindowTheme(theme: WindowTheme): Promise<void> {
 export const clearWindowTheme = (): Promise<void> => applyWindowTheme(null);
 
 /** The real OS preference. Clears any forced window theme first, because
- *  while it is forced matchMedia reports the forced value. */
+ *  while it is forced matchMedia reports the forced value. If the clear
+ *  fails the window is still forced, so the last known OS value is returned
+ *  instead of an echo of the forced one. */
 export async function resolveSystemIsDark(): Promise<boolean> {
   await clearWindowTheme();
-  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  if (current === "light" || current === "dark") return lastKnownOsDark;
+  lastKnownOsDark = readMatchMedia();
+  return lastKnownOsDark;
 }
 
 /** Test-only: forget module state. */
 export function __resetWindowThemeForTests(): void {
   current = undefined;
   queue = Promise.resolve();
-  unsupported = false;
+  warned = false;
+  lastKnownOsDark = readMatchMedia();
 }
 
 /** Mirror the app theme onto the window theme. `ready` must stay false until
