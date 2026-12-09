@@ -51,6 +51,28 @@ pub fn is_document_tool(name: &str) -> bool {
     NAMES.contains(&name)
 }
 
+/// The doc tools to pre-approve in Claude Code's `--settings`, as Claude
+/// names them (`mcp__claudette__doc_*`): all eight when the `claudette` entry
+/// in `mcp_config` was launched with documents enabled, else none. Turning
+/// documents on in Settings is the user's consent, so the tools must not
+/// prompt on every call.
+///
+/// Call only after [`super::progress::has_trusted_claude_entry`] accepted the
+/// entry as Claudette's own; this reads only its documents gate.
+pub(crate) fn claude_preapproved(mcp_config: Option<&str>) -> Vec<String> {
+    use crate::agent_mcp::server::{ENV_DOCUMENTS_ENABLED, SERVER_NAME};
+    let enabled = mcp_config
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .is_some_and(|c| c["mcpServers"][SERVER_NAME]["env"][ENV_DOCUMENTS_ENABLED] == "true");
+    if !enabled {
+        return Vec::new();
+    }
+    NAMES
+        .iter()
+        .map(|n| format!("mcp__{SERVER_NAME}__{n}"))
+        .collect()
+}
+
 /// `doc_search` scope, relative to the calling chat session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -216,10 +238,19 @@ pub fn definitions() -> Vec<Value> {
     let change_summary =
         || string("What you changed and why, in one sentence (at most 255 characters).");
     let doc_id = || string("The document's id.");
+    // MCP tool annotations. Codex prompts for an unannotated tool unless
+    // its approval policy is `never`; these tell it the reads are read-only
+    // and the content writes only add a version (history is kept) and touch
+    // nothing outside Claudette.
+    let read_only = || json!({ "readOnlyHint": true, "openWorldHint": false });
+    let adds_a_version = || json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false });
+    // Overwrites title, description or tags with no version to go back to.
+    let changes_metadata = || json!({ "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false });
 
     vec![
         json!({
             "name": DOC_SEARCH,
+            "annotations": read_only(),
             "description": "Find Claudette documents by words in their title, description, tags or \
                 visible text. With no query, lists the most recently updated. Search before \
                 creating a document, so you revise an existing one instead of duplicating it. \
@@ -240,6 +271,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": DOC_GUIDE,
+            "annotations": read_only(),
             "description": "Read how to write a Claudette document: the writing guide, the theme \
                 stylesheet to inline, and the CDN hosts scripts, styles, fonts and images may \
                 load from. Call it once before your first doc_create in a session.",
@@ -247,6 +279,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": DOC_CREATE,
+            "annotations": adds_a_version(),
             "description": "Publish a new Claudette document: one self-contained HTML page (inline \
                 CSS and JS; external resources only from the CDN hosts doc_guide lists). The user \
                 sees it beside the chat. Returns the id, version 1, its URL and any warnings. To \
@@ -264,10 +297,12 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": DOC_EDIT,
+            "annotations": adds_a_version(),
             "description": "The preferred way to revise a document: exact find-and-replace edits \
                 on its HTML, saved as a new version on top of `base_version`. Each old_string must \
-                appear exactly once in the document as it stands after the previous edits; copy it \
-                from doc_get's HTML and add surrounding text until it is unique. Use an empty \
+                appear exactly once in the whole document (not just one doc_get page) as it stands \
+                after the previous edits; copy it from doc_get's HTML and add surrounding text \
+                until it is unique. Use an empty \
                 new_string to delete. Edits are all or nothing. If the document moved on since \
                 `base_version`, nothing is saved and the error says what changed.",
             "inputSchema": {
@@ -294,6 +329,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": DOC_REPLACE,
+            "annotations": adds_a_version(),
             "description": "Replace a document's whole HTML, saved as a new version on top of \
                 `base_version`. Prefer doc_edit for targeted changes.",
             "inputSchema": {
@@ -309,10 +345,13 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": DOC_GET,
+            "annotations": read_only(),
             "description": "Read a document: its metadata, current version and HTML. The HTML comes \
                 as a separate text block, byte for byte, so you can copy old_string from it. Long \
-                documents come in pieces: when `truncated` is true, call again with `offset` set \
-                to `next_offset`. Always read right before changing a document, and pass its \
+                documents come in pages of 30000 bytes: while `next_offset` is set, call again \
+                with `offset` set to it until you have the whole HTML. Read every page before \
+                editing: doc_edit's old_string must match exactly once in the full HTML, not just \
+                in the page you read. Always read right before changing a document, and pass its \
                 `current_version` as base_version.",
             "inputSchema": {
                 "type": "object",
@@ -327,6 +366,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": DOC_VERSIONS,
+            "annotations": read_only(),
             "description": "List a document's versions, newest first: number, who wrote it, how \
                 (mcp, cli or restore), the change summary and when.",
             "inputSchema": {
@@ -337,6 +377,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": DOC_UPDATE_META,
+            "annotations": changes_metadata(),
             "description": "Change a document's title, description or tags without creating a \
                 version. `tags` replaces the whole list. Needs no base_version.",
             "inputSchema": {

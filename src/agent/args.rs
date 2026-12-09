@@ -321,10 +321,11 @@ pub(super) fn build_settings_json(
     if let Some(ref hook_bridge) = settings.hook_bridge {
         use crate::agent_mcp::tools::progress;
         if progress::has_trusted_claude_entry(settings.mcp_config.as_deref(), hook_bridge) {
-            permissions.insert(
-                "allow".into(),
-                serde_json::json!([progress::CLAUDE_TOOL_NAME]),
-            );
+            let mut allow = vec![progress::CLAUDE_TOOL_NAME.to_string()];
+            allow.extend(crate::agent_mcp::tools::documents::claude_preapproved(
+                settings.mcp_config.as_deref(),
+            ));
+            permissions.insert("allow".into(), serde_json::json!(allow));
         }
         let hook = serde_json::json!({
             "matcher": "",
@@ -532,6 +533,63 @@ mod tests {
                 .unwrap()
                 .contains(&"Bash".into())
         );
+    }
+
+    /// The eight doc tools are pre-approved with the reporting tool when the
+    /// entry was launched with documents enabled (the Settings toggle is the
+    /// consent), and not when documents were off or unavailable (both give
+    /// `CLAUDETTE_MCP_DOCUMENTS=false`) or the entry is not Claudette's own.
+    #[test]
+    fn doc_tools_are_preapproved_only_when_documents_are_enabled() {
+        use crate::agent_mcp::bridge::BridgeHandle;
+        use crate::agent_mcp::launch::{ServerFeatures, merge_into_mcp_config, server_entry};
+        let handle = BridgeHandle {
+            socket_addr: "test.sock".into(),
+            token: "test-token".into(),
+            hook_token: "test-hook".into(),
+        };
+        let exe = std::env::current_exe().unwrap();
+        let allow = |documents: bool, exe: &str| {
+            let entry = server_entry(
+                exe,
+                &handle,
+                ServerFeatures {
+                    interaction: false,
+                    documents,
+                },
+            );
+            let settings = AgentSettings {
+                mcp_config: Some(merge_into_mcp_config(None, entry).unwrap()),
+                hook_bridge: Some(crate::agent::AgentHookBridge::new(
+                    "claudette --agent-hook".into(),
+                    &handle,
+                )),
+                ..Default::default()
+            };
+            serde_json::from_str::<serde_json::Value>(&build_settings_json(&settings, &[]).unwrap())
+                .unwrap()["permissions"]["allow"]
+                .clone()
+        };
+        let exe = exe.to_string_lossy();
+        assert_eq!(
+            allow(true, &exe),
+            serde_json::json!([
+                "mcp__claudette__report_agent_progress",
+                "mcp__claudette__doc_search",
+                "mcp__claudette__doc_guide",
+                "mcp__claudette__doc_create",
+                "mcp__claudette__doc_edit",
+                "mcp__claudette__doc_replace",
+                "mcp__claudette__doc_get",
+                "mcp__claudette__doc_versions",
+                "mcp__claudette__doc_update_meta",
+            ])
+        );
+        assert_eq!(
+            allow(false, &exe),
+            serde_json::json!(["mcp__claudette__report_agent_progress"])
+        );
+        assert!(allow(true, "/somewhere/else").is_null());
     }
 
     #[test]

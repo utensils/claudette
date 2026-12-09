@@ -321,10 +321,11 @@ mod mcp_inject_tests {
             claudette::agent::build_claude_args("s", "hi", false, &[], None, &settings, false);
         let at = args.iter().position(|a| a == "--settings").unwrap();
         let json: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
-        assert_eq!(
-            json["permissions"]["allow"],
-            serde_json::json!(["mcp__claudette__report_agent_progress"])
-        );
+        // Documents are on in this config, so the doc tools are granted too.
+        let allow = json["permissions"]["allow"].as_array().unwrap();
+        assert_eq!(allow[0], "mcp__claudette__report_agent_progress");
+        assert_eq!(allow.len(), 9);
+        assert!(allow.contains(&serde_json::json!("mcp__claudette__doc_edit")));
         assert!(!args.iter().any(|a| a.contains(&handle.hook_token)));
     }
 

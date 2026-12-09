@@ -524,6 +524,11 @@ async fn doc_get_pages_on_character_boundaries() {
             .await;
         let meta: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(meta["truncated"], true);
+        if offset == 0 {
+            let message = meta["message"].as_str().unwrap();
+            assert!(message.contains("with offset 2"), "{message}");
+            assert!(message.contains("full HTML"), "{message}");
+        }
         pieces.push(r["content"][1]["text"].as_str().unwrap().to_string());
         match meta["next_offset"].as_u64() {
             Some(next) => offset = next,
@@ -670,6 +675,12 @@ fn schemas_use_only_portable_keywords() {
     for (def, name) in defs.iter().zip(NAMES) {
         assert_eq!(def["name"], name);
         walk(&def["inputSchema"], name);
+    }
+    // Codex prompts for unannotated tools; reads must say read-only.
+    for (def, name) in defs.iter().zip(NAMES) {
+        let read_only = [DOC_SEARCH, DOC_GUIDE, DOC_GET, DOC_VERSIONS].contains(&name);
+        assert_eq!(def["annotations"]["readOnlyHint"], read_only, "{name}");
+        assert_eq!(def["annotations"]["openWorldHint"], false, "{name}");
     }
     let edits = &defs[3]["inputSchema"]["properties"]["edits"];
     assert_eq!(

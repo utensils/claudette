@@ -376,7 +376,9 @@ fn get(store: &DocumentStore<'_>, a: DocGetArgs) -> Handled {
     };
     if let Some(next) = next_offset {
         message.push_str(&format!(
-            " The HTML continues past byte {end} of {total}: call doc_get again with offset {next}."
+            " This is a page: the HTML continues past byte {end} of {total}. Call doc_get again \
+             with offset {next} and keep going until next_offset is null. Edits must match \
+             exactly once in the full HTML, not just this page."
         ));
     }
     Ok((
