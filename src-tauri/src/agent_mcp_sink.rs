@@ -119,6 +119,24 @@ async fn handle_payload(
     payload: BridgePayload,
 ) -> BridgeResponse {
     match payload {
+        payload @ (BridgePayload::DocSearch(_)
+        | BridgePayload::DocGuide
+        | BridgePayload::DocCreate(_)
+        | BridgePayload::DocEdit(_)
+        | BridgePayload::DocReplace(_)
+        | BridgePayload::DocGet(_)
+        | BridgePayload::DocVersions(_)
+        | BridgePayload::DocUpdateMeta(_)) => {
+            crate::agent_mcp_documents::handle_document_payload(
+                app,
+                db_path,
+                workspace_id,
+                chat_session_id,
+                harness,
+                payload,
+            )
+            .await
+        }
         BridgePayload::SendAttachment {
             file_path,
             media_type,
