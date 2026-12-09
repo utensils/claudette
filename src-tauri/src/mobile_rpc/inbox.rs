@@ -177,6 +177,18 @@ pub(crate) fn start(app: &AppHandle) {
 }
 
 /// A host stopped sharing: stop the watcher once no host needs it.
+/// Take a remote host's event listeners as it detaches. `None` once they
+/// are gone: the host has already detached and given back its count on the
+/// watcher, so a second detach must not call [`stop`] and take another
+/// host's count.
+pub(crate) fn take_attached<T>(listeners: &std::sync::Mutex<Vec<T>>) -> Option<Vec<T>> {
+    let mut listeners = listeners.lock().unwrap_or_else(|e| e.into_inner());
+    if listeners.is_empty() {
+        return None;
+    }
+    Some(std::mem::take(&mut *listeners))
+}
+
 pub(crate) fn stop(app: &AppHandle) {
     let Some(runtime) = app.try_state::<InboxRuntime>() else {
         return;
@@ -439,10 +451,52 @@ mod tests {
                 .contains("crate::mobile_rpc::inbox::start(&app)"),
             "attach does not start the inbox watcher"
         );
-        assert!(
-            section("pub fn detach(", "\n    }\n")
-                .contains("crate::mobile_rpc::inbox::stop(&self.app)"),
-            "detach does not stop the inbox watcher"
+        let detach = section("pub fn detach(", "\n    }\n");
+        let (taken, stopped) = (
+            detach.find("crate::mobile_rpc::inbox::take_attached(&self.listeners)"),
+            detach.find("crate::mobile_rpc::inbox::stop(&self.app)"),
         );
+        assert!(stopped.is_some(), "detach does not stop the inbox watcher");
+        assert!(
+            taken.is_some() && taken < stopped,
+            "detach must stop the watcher only after taking its listeners, \
+             so a second detach gives back nothing"
+        );
+    }
+
+    /// Each attached host holds one count on the shared watcher. Detaching
+    /// a host twice gives its count back once, so another host's feed
+    /// keeps running.
+    #[test]
+    fn a_host_detached_twice_gives_back_one_count() {
+        let (a, b) = (
+            std::sync::Mutex::new(vec![1, 2]),
+            std::sync::Mutex::new(vec![3]),
+        );
+        let mut hosts = 2;
+        for listeners in [&a, &a, &a, &b] {
+            if take_attached(listeners).is_some() {
+                hosts -= 1;
+            }
+            if std::ptr::eq(listeners, &a) {
+                assert_eq!(
+                    hosts, 1,
+                    "a repeated detach of one host took another's count"
+                );
+            }
+        }
+        assert_eq!(hosts, 0);
+        assert_eq!(take_attached(&a), None);
+
+        // A poisoned lock still detaches, once.
+        let c = std::sync::Arc::new(std::sync::Mutex::new(vec![4]));
+        let poison = std::sync::Arc::clone(&c);
+        let _ = std::thread::spawn(move || {
+            let _guard = poison.lock().unwrap();
+            panic!("poison");
+        })
+        .join();
+        assert_eq!(take_attached(&c), Some(vec![4]));
+        assert_eq!(take_attached(&c), None);
     }
 }

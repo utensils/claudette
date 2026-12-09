@@ -6,11 +6,17 @@
 //! (`authorize_session_call`, `scoped_result`, `may_receive`,
 //! `event_in_scope`), so these tests break if any of those protections or
 //! the feed's rows in their tables are removed.
+//!
+//! Waiting prompts belong to a real `PersistentSession` whose `claude` is a
+//! stand-in script (Unix only), so answers travel the real path to stdin.
+#![cfg(unix)]
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use claudette::agent::{AgentSettings, PersistentSession, resolve_claude_path_blocking};
 use claudette::db::Database;
 use claudette::model::capabilities::{self, HostKind, inbox::INBOX};
 use claudette::model::{AgentStatus, Repository, Workspace, WorkspaceStatus};
@@ -29,7 +35,7 @@ use claudette_server::{RpcHost, ServerOptions};
 use serde_json::{Value, json};
 
 struct Fixture {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     state: Arc<ServerState>,
     /// Chat ids in workspace `w-in` (repository `r-in`) and `w-out`
     /// (repository `r-out`).
@@ -94,7 +100,7 @@ fn setup() -> Fixture {
         PluginRegistry::discover(dir.path()),
     ));
     Fixture {
-        _dir: dir,
+        dir,
         state,
         chat_in,
         chat_out,
@@ -116,7 +122,71 @@ fn agent(workspace_id: &str, running: bool) -> AgentSessionState {
     }
 }
 
-/// Seed a waiting prompt, as the server's turn bridge records one.
+/// The stand-in `claude`: appends whatever it is sent on stdin to
+/// `stdin.log` in its working directory, and exits when stdin closes.
+///
+/// It is found the way the real CLI is, through `PATH`, so the directory is
+/// put first on this test process's `PATH` once, before the first lookup
+/// caches the path. Nothing else in this binary resolves `claude`, and the
+/// path is checked before anything is spawned, so the real CLI never runs.
+fn stand_in_claude() -> &'static Path {
+    static BIN: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
+    &BIN.get_or_init(|| {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("claude");
+        std::fs::write(&bin, "#!/bin/sh\nexec cat >> \"$PWD/stdin.log\"\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let joined = std::env::join_paths(
+            std::iter::once(dir.path().to_path_buf()).chain(std::env::split_paths(&path)),
+        )
+        .unwrap();
+        // SAFETY: done once, inside `get_or_init`, before this binary reads
+        // `PATH` for the agent; the other tests here never mutate the env.
+        unsafe { std::env::set_var("PATH", joined) };
+        let bin = bin.canonicalize().unwrap();
+        (dir, bin)
+    })
+    .1
+}
+
+/// A session with a live CLI, as the server holds one while a turn waits
+/// on a prompt. Its stand-in records what it is sent in `cwd/stdin.log`.
+async fn live_agent(workspace_id: &str, cwd: &Path) -> AgentSessionState {
+    let bin = stand_in_claude();
+    let resolved = PathBuf::from(resolve_claude_path_blocking());
+    assert_eq!(
+        resolved.canonicalize().ok().as_deref(),
+        Some(bin),
+        "`claude` must resolve to the stand-in"
+    );
+    let mut agent = agent(workspace_id, true);
+    let ps = PersistentSession::start(
+        cwd,
+        &agent.session_id,
+        false,
+        &[],
+        None,
+        &AgentSettings::default(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    agent.active_pid = Some(ps.pid());
+    agent.persistent_session = Some(Arc::new(ps));
+    agent
+}
+
+/// What the agent of `f` has been sent on stdin so far.
+fn sent(f: &Fixture) -> String {
+    std::fs::read_to_string(f.dir.path().join("stdin.log")).unwrap_or_default()
+}
+
+/// Seed a waiting prompt, as the server's turn bridge records one: the
+/// turn is blocked on it and the agent's CLI is there to take the answer.
 async fn ask(
     f: &Fixture,
     chat: &str,
@@ -125,20 +195,19 @@ async fn ask(
     tool: &str,
     input: Value,
 ) {
+    if !f.state.agents.read().await.contains_key(chat) {
+        let live = live_agent(workspace, f.dir.path()).await;
+        f.state.agents.write().await.insert(chat.to_string(), live);
+    }
     let mut agents = f.state.agents.write().await;
-    agents
-        .entry(chat.to_string())
-        // A turn blocked on the prompt: the agent process is still there.
-        .or_insert_with(|| agent(workspace, true))
-        .pending_permissions
-        .insert(
-            tool_use_id.to_string(),
-            PendingPermission {
-                request_id: format!("req-{tool_use_id}"),
-                tool_name: tool.to_string(),
-                original_input: input,
-            },
-        );
+    agents.get_mut(chat).unwrap().pending_permissions.insert(
+        tool_use_id.to_string(),
+        PendingPermission {
+            request_id: format!("req-{tool_use_id}"),
+            tool_name: tool.to_string(),
+            original_input: input,
+        },
+    );
 }
 
 async fn answered(f: &Fixture, chat: &str, tool_use_id: &str) {
@@ -632,7 +701,9 @@ async fn the_feature_is_absent_on_older_hosts_and_ignorable_by_older_phones() {
 #[tokio::test]
 async fn a_prompt_whose_agent_is_gone_is_left_out() {
     let f = setup();
-    let mut dead = agent("w-in", false);
+    // The turn's pid is still recorded, but the CLI that would take the
+    // answer is gone.
+    let mut dead = agent("w-in", true);
     dead.pending_permissions.insert(
         "q".into(),
         PendingPermission {
@@ -646,7 +717,11 @@ async fn a_prompt_whose_agent_is_gone_is_left_out() {
     let got = feed(&f).await;
     assert!(ids(&got).is_empty(), "{got}");
     assert_eq!(got["summary"]["needs_you"], 0);
-    assert_eq!(got["summary"]["workspaces"], json!([]));
+    // The recorded turn still counts as running; nothing is waiting.
+    assert_eq!(
+        got["summary"]["workspaces"],
+        json!([{"workspace_id": "w-in", "needs_you": 0, "running": 1}])
+    );
 
     let errors = [
         handle_submit_agent_answer(&f.state, &f.chat_in, "q", HashMap::new(), None).await,
@@ -667,28 +742,57 @@ async fn a_prompt_whose_agent_is_gone_is_left_out() {
 }
 
 /// The phone's main case, answering an item another client answered
-/// first, gets this server's "No pending permission request" text. The
-/// server checks for a live CLI before the pending entry, and tests cannot
-/// start one, so the handler's wording is pinned from its source instead:
-/// rewording any of these messages fails here.
-#[test]
-fn the_servers_no_longer_pending_messages_are_recognised() {
-    let handler = include_str!("../src/handler.rs");
-    let answered =
-        "No pending permission request for tool_use_id {tool_use_id} (pending: {pending_ids:?})";
-    assert_eq!(
-        handler.matches(answered).count(),
-        2,
-        "submit_agent_answer and the approval handler must both use: {answered}"
-    );
-    assert!(is_no_longer_pending(
-        "No pending permission request for tool_use_id tu-1 (pending: [])"
-    ));
-    for message in ["\"Session not found\"", "\"Agent session is not active\""] {
+/// first: the first answer reaches the agent once, and every later one
+/// gets this server's "No pending permission request" text, which the
+/// feed's classifier recognises. (The other two wordings are reached by
+/// the tests above: "Session not found" and "Agent session is not active".)
+#[tokio::test]
+async fn a_prompt_answered_twice_is_no_longer_pending() {
+    let f = setup();
+    let c = f.chat_in.clone();
+    ask(
+        &f,
+        &c,
+        "w-in",
+        "q",
+        "AskUserQuestion",
+        json!({"questions": []}),
+    )
+    .await;
+    ask(&f, &c, "w-in", "p", "ExitPlanMode", json!({"plan": "1. a"})).await;
+    assert_eq!(ids(&feed(&f).await).len(), 2);
+
+    handle_submit_agent_answer(&f.state, &c, "q", HashMap::new(), None)
+        .await
+        .unwrap();
+    handle_submit_approval(&f.state, &c, "p", true, None, ApprovalKind::PlanModeOnly)
+        .await
+        .unwrap();
+    assert!(ids(&feed(&f).await).is_empty());
+
+    let again = [
+        handle_submit_agent_answer(&f.state, &c, "q", HashMap::new(), None).await,
+        handle_submit_agent_answer(&f.state, &c, "p", HashMap::new(), None).await,
+        handle_submit_approval(&f.state, &c, "p", true, None, ApprovalKind::PlanModeOnly).await,
+        handle_submit_approval(&f.state, &c, "q", true, None, ApprovalKind::AnyApprovalTool).await,
+    ];
+    for e in again {
+        let e = e.unwrap_err();
         assert!(
-            handler.contains(message),
-            "handler.rs no longer says {message}"
+            e.starts_with("No pending permission request for tool_use_id "),
+            "{e}"
         );
-        assert!(is_no_longer_pending(message.trim_matches('"')));
+        assert!(is_no_longer_pending(&e), "not recognised: {e}");
     }
+
+    // Each prompt's answer was written to the agent exactly once.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !(sent(&f).contains("req-q") && sent(&f).contains("req-p"))
+        && tokio::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let log = sent(&f);
+    assert_eq!(log.matches("req-q").count(), 1, "{log}");
+    assert_eq!(log.matches("req-p").count(), 1, "{log}");
 }
