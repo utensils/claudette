@@ -390,7 +390,10 @@ async fn a_relayed_prompt_is_attributed_to_the_verified_account() {
     ok(&v);
     // The host was handed a message id to write the prompt under.
     let sent = w.calls_of("send_chat_message");
-    let id = sent[0]["message_id"].as_str().expect("message id").to_string();
+    let id = sent[0]["message_id"]
+        .as_str()
+        .expect("message id")
+        .to_string();
 
     let history = w.history(&w.chat_a);
     let msg = history.iter().find(|m| m.id == id).expect("prompt");
@@ -414,9 +417,17 @@ async fn a_relayed_prompt_is_attributed_to_the_verified_account() {
     }
 
     // The guest reads the author back through the host.
-    let v = call(&t, "load_chat_history", json!({"chat_session_id": w.chat_a})).await;
+    let v = call(
+        &t,
+        "load_chat_history",
+        json!({"chat_session_id": w.chat_a}),
+    )
+    .await;
     let listed = ok(&v).as_array().expect("messages");
-    assert_eq!(listed[0]["author"]["account_fingerprint"], w.kim_fingerprint);
+    assert_eq!(
+        listed[0]["author"]["account_fingerprint"],
+        w.kim_fingerprint
+    );
     assert!(!v.to_string().contains("FORGED"));
 }
 
@@ -537,7 +548,11 @@ async fn a_guest_that_leaves_is_dropped_from_presence() {
 
     // Ending the session drops it too.
     ok(&call(&t, "presence.update", json!({"workspace_id": "wa"})).await);
-    assert!(w.grants.revoke(w.kim_account, Some(w.acceptor.registry())).unwrap());
+    assert!(
+        w.grants
+            .revoke(w.kim_account, Some(w.acceptor.registry()))
+            .unwrap()
+    );
     tokio::time::timeout(Duration::from_secs(5), async {
         while !w.state.presence.snapshot("wa").participants.is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;

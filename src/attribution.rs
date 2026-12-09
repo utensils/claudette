@@ -316,7 +316,8 @@ pub fn claim(
             Err(ClaimMessageError::Db(e)) => return Err(ClaimError::Unrecorded(e.to_string())),
         }
     } else {
-        let Some(tool_use_id) = str_of(params, "tool_use_id").or_else(|| str_of(params, "toolUseId"))
+        let Some(tool_use_id) =
+            str_of(params, "tool_use_id").or_else(|| str_of(params, "toolUseId"))
         else {
             return Ok(None);
         };

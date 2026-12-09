@@ -36,9 +36,18 @@ fn a_report_shows_until_it_expires() {
     assert!(board.snapshot("w2", t0).participants.is_empty());
     // The same report again changes nothing.
     assert!(board.report("a", None, report("w1"), t0).is_empty());
-    assert!(board.expire(t0 + PRESENCE_TTL - Duration::from_millis(1)).is_empty());
+    assert!(
+        board
+            .expire(t0 + PRESENCE_TTL - Duration::from_millis(1))
+            .is_empty()
+    );
     assert_eq!(board.expire(t0 + PRESENCE_TTL), vec!["w1"]);
-    assert!(board.snapshot("w1", t0 + PRESENCE_TTL).participants.is_empty());
+    assert!(
+        board
+            .snapshot("w1", t0 + PRESENCE_TTL)
+            .participants
+            .is_empty()
+    );
     assert!(board.is_empty());
 }
 
@@ -89,8 +98,8 @@ fn what_a_role_cannot_do_is_dropped() {
 fn reports_need_a_workspace() {
     assert!(PresenceReport::from_params(&json!({})).is_err());
     assert!(PresenceReport::from_params(&json!({"workspace_id": ""})).is_err());
-    let r = PresenceReport::from_params(&json!({"workspace_id": "w", "chat_session_id": ""}))
-        .unwrap();
+    let r =
+        PresenceReport::from_params(&json!({"workspace_id": "w", "chat_session_id": ""})).unwrap();
     assert_eq!(r.chat_session_id, None);
 }
 
@@ -139,8 +148,10 @@ fn a_remote_report_uses_the_callers_identity_not_its_params() {
 #[test]
 fn a_chat_outside_the_reported_workspace_is_dropped() {
     let db = crate::db::test_support::setup_db_with_workspace();
-    db.insert_workspace(&crate::db::test_support::make_workspace("w2", "r1", "other"))
-        .unwrap();
+    db.insert_workspace(&crate::db::test_support::make_workspace(
+        "w2", "r1", "other",
+    ))
+    .unwrap();
     let chat_w1 = db.default_session_id_for_workspace("w1").unwrap().unwrap();
     let chat_w2 = db.default_session_id_for_workspace("w2").unwrap().unwrap();
     let hub = PresenceHub::new(|_| {});
@@ -162,7 +173,10 @@ fn a_chat_outside_the_reported_workspace_is_dropped() {
         &json!({"workspace_id": "w1", "chat_session_id": chat_w1}),
     )
     .unwrap();
-    assert_eq!(out["presence"]["participants"][0]["chat_session_id"], chat_w1);
+    assert_eq!(
+        out["presence"]["participants"][0]["chat_session_id"],
+        chat_w1
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -185,6 +199,10 @@ async fn the_hub_expires_reports_and_publishes_the_change() {
 #[test]
 fn droppable_events_are_only_presence() {
     use crate::remote_access::events::is_droppable;
-    assert!(is_droppable(&json!({"event": PRESENCE_EVENT, "payload": {}})));
-    assert!(!is_droppable(&json!({"event": "agent-stream", "payload": {}})));
+    assert!(is_droppable(
+        &json!({"event": PRESENCE_EVENT, "payload": {}})
+    ));
+    assert!(!is_droppable(
+        &json!({"event": "agent-stream", "payload": {}})
+    ));
 }

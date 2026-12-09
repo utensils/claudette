@@ -161,7 +161,10 @@ impl PresenceBoard {
         report: PresenceReport,
         now: Instant,
     ) -> Vec<String> {
-        let before = self.entries.get(key).map(|e| (e.workspace_id.clone(), e.shown(key, now)));
+        let before = self
+            .entries
+            .get(key)
+            .map(|e| (e.workspace_id.clone(), e.shown(key, now)));
         let typing_until = if report.typing {
             Some(now + TYPING_TTL)
         } else {

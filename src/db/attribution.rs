@@ -153,7 +153,10 @@ impl Database {
     }
 
     /// Every attribution of a chat, oldest first.
-    pub fn chat_attributions(&self, chat_session_id: &str) -> rusqlite::Result<Vec<AttributionRow>> {
+    pub fn chat_attributions(
+        &self,
+        chat_session_id: &str,
+    ) -> rusqlite::Result<Vec<AttributionRow>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {COLS} FROM chat_attributions WHERE chat_session_id = ?1 ORDER BY id"
         ))?;
