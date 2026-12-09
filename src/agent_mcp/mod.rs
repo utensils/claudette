@@ -615,6 +615,13 @@ mod builtin_tests {
         let nudge = compose_factory_subagent_mcp_nudge_for_harness(H::AntigravityAcp, true, true);
         assert!(nudge.contains("mcp_claudette_send_to_user"));
         assert!(!nudge.contains("mcp__claudette__"));
+        assert!(!nudge.contains("ExitPlanMode"));
+        // The Claude rules open with the shared routing rule, so the two
+        // copies of that sentence cannot drift apart.
+        assert!(
+            claude_code_factory_subagent_rules()
+                .starts_with(&format!("## Rules\n\n{FACTORY_SUBAGENT_ROUTING_RULE}\n"))
+        );
         let rules = factory_subagent_rules(H::AntigravityAcp).expect("antigravity rules");
         assert!(rules.contains("factory lead"));
         assert!(!rules.contains("ExitPlanMode"));
