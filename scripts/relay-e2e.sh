@@ -93,7 +93,7 @@ trap 'exit 143' TERM
 
 # The relay's environment: the throwaway database plus the given variables.
 relay_env() {
-  env MIX_ENV=dev RELAY_DEV_DATABASE="$db" "$@"
+  env MIX_ENV=dev RELAY_DEV_DATABASE="$db" RELAY_E2E=1 "$@"
 }
 
 # True if a listener on $1 belongs to the relay's process group.
