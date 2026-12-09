@@ -39,15 +39,30 @@ Agents see these as `mcp__claudette__doc_*`.
 | Tool | What it does | Arguments |
 |---|---|---|
 | `doc_search` | Finds documents by words in the title, description, tags or visible text. With no query, lists the most recently updated. | `query`, `tags` (all must match), `scope`: `session`, `workspace`, `repo` (default) or `all` |
-| `doc_guide` | Returns the writing guide, the theme stylesheet to inline and the allowed CDN hosts. Called once per session. | none |
+| `doc_guide` | Returns the writing guide, the theme stylesheet to inline, the allowed CDN hosts, the rich block names, the block kit's address and the status values. Called once per session. | none |
 | `doc_create` | Publishes a new document as version 1. | `title`, `html`, optional `description`, `tags` |
 | `doc_edit` | Revises a document with exact find-and-replace edits, saved as a new version. The preferred way to change a document. | `id`, `base_version`, `edits` (each `old_string` and `new_string`), `change_summary` |
 | `doc_replace` | Replaces the whole HTML as a new version. | `id`, `base_version`, `html`, `change_summary` |
 | `doc_get` | Reads a document's details and HTML, current or a given version, in pages. | `id`, optional `version`, `offset`, `max_bytes` |
 | `doc_versions` | Lists a document's versions, newest first: number, author, how it was made, summary and time. | `id` |
-| `doc_update_meta` | Changes the title, description or tags without making a version. `tags` replaces the whole list. | `id`, optional `title`, `description`, `tags` |
+| `doc_update_meta` | Changes the title, description, tags, status or metadata without making a version. Lists replace the whole list; an empty string clears `author`, `for` or `supersedes`. See [Status and metadata](#status-and-metadata). | `id`, optional `title`, `description`, `tags`, `status`, `author`, `for`, `reviewers`, `links`, `supersedes` |
 
 Every write returns the document id, the new version, its `claudette-doc://<id>/v<n>` address and a `warnings` list (see [Warnings](#warnings)).
+
+`doc_get` and `doc_search` results also carry each document's status and metadata.
+
+### Status and metadata
+
+Every document has a status: `draft`, `in-review`, `accepted` or `superseded`. Documents made before statuses existed are `draft`.
+
+| Who | What they can do |
+|---|---|
+| An agent (`doc_update_meta`) or anyone with the CLI (`claudette doc meta`) | Move between `draft` and `in-review`. Asking for `accepted` records it as proposed (`proposed_status: accepted`) and leaves the status alone. `superseded` is never settable, and an `accepted` or `superseded` document's status cannot be changed. |
+| You, in the app | Accept a `draft` or `in-review` document. |
+
+- Accepting records when and which version you accepted. If the document names an older one in `supersedes`, that one becomes `superseded` in the same step and points back at the new one. The accept is refused if the older document was already superseded by a different one.
+- Editing an accepted document (a new version from an agent, the CLI, or a restore) returns it to `in-review`, and the reply says so. Editing a superseded document leaves its status alone.
+- Metadata: `author` (up to 80 characters; shown instead of the harness that wrote version 1), `for` (who it is for, up to 200), `reviewers` (up to 10 names), `links` (up to 10 of `{kind, target, label}`, where `kind` is `document` with a document id, `workspace` with a path relative to the workspace, or `url` with an `https://` address) and `supersedes` (the id of the document this one replaces). `supersedes` cannot change once the document is accepted.
 
 ### Edit rules
 
@@ -164,7 +179,7 @@ A blocked-host warning means the document tried to load from a host that is not 
 
 ## From the command line
 
-`claudette doc` publishes and searches documents from any script or terminal. It needs the Claudette app running.
+`claudette doc` publishes and searches documents, and sets their status and metadata, from any script or terminal. It needs the Claudette app running.
 
 ```sh
 claudette doc publish report.html --title "Nightly flake report" --tag ci
@@ -172,6 +187,7 @@ claudette doc publish report.html --id <id> --summary "Tuesday run"
 claudette doc publish report.html --id <id> --base-version 3
 claudette doc search flake --tag ci
 claudette doc search --json
+claudette doc meta <id> --status in-review --reviewer Sam
 ```
 
 **`doc publish <file>`** reads a UTF-8 HTML file of at most 5,000,000 bytes.
@@ -187,7 +203,18 @@ It prints `published <id> v<n> · claudette-doc://<id>/v<n>` followed by one `wa
 
 **`doc search [query]`** searches across every repository and workspace and prints one line per document: id, current version, title and tags. `--tag` keeps only documents with every tag given. It works while publishing is switched off.
 
-Add `--json` to either command to print the result object. Publishing fails with a message while documents are switched off in Settings or unavailable on the platform. The `doc` commands are local only: they run on the machine where Claudette is running, and a paired remote device that calls them is refused. See the [CLI client](/claudette/features/cli-client/#documents) page for the rest of the CLI.
+**`doc meta <id>`** sets status and metadata under the same rules as an agent's `doc_update_meta` (see [Status and metadata](#status-and-metadata)). It never accepts a document: `--status accepted` is recorded as proposed.
+
+| Flag | Meaning |
+|---|---|
+| `--status` | `draft` or `in-review`; `accepted` only proposes acceptance. |
+| `--author`, `--for` | Who wrote it, and who it is for. An empty value clears it. |
+| `--reviewer`, `--link` | Repeat for several; given at least once, they replace the list. A link is `kind:target[:label]`, `kind` being `document`, `workspace` or `url`. The label is what follows the last colon, unless that is a port or the `//` of a URL. |
+| `--supersedes <id>` | The document this one replaces once you accept it. An empty value clears it. |
+
+It prints `updated <id> · <status>`, then the proposed status and a note when there is one.
+
+Add `--json` to any of these commands to print the result object. Publishing and `doc meta` fail with a message while documents are switched off in Settings or unavailable on the platform. The `doc` commands are local only: they run on the machine where Claudette is running, and a paired remote device that calls them is refused. See the [CLI client](/claudette/features/cli-client/#documents) page for the rest of the CLI.
 
 ## Claude artifacts
 

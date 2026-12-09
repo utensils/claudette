@@ -15,6 +15,21 @@ export interface DocumentProvenance {
   chat_message_id: string | null;
 }
 
+/** Lifecycle status (D5). Agents and the CLI set `draft` or `in-review` and
+ *  may propose `accepted`; only the user accepts (`acceptDocument`), and
+ *  only an accept marks another document `superseded`. */
+export type DocumentStatus = "draft" | "in-review" | "accepted" | "superseded";
+
+export type DocumentLinkKind = "document" | "workspace" | "url";
+
+/** A related document (by id), workspace file (relative path) or
+ *  `https://` page. */
+export interface DocumentLink {
+  kind: DocumentLinkKind;
+  target: string;
+  label?: string;
+}
+
 export interface DocumentRecord {
   id: string;
   title: string;
@@ -27,6 +42,23 @@ export interface DocumentRecord {
   provenance: DocumentProvenance;
   created_at: string;
   updated_at: string;
+  /** `draft` for documents from before statuses existed. */
+  status: DocumentStatus;
+  /** `accepted` when an agent or the CLI asked for acceptance. */
+  proposed_status: DocumentStatus | null;
+  /** Author override; fall back to `provenance.harness`. */
+  author: string | null;
+  /** Who the document is for. */
+  for: string | null;
+  reviewers: string[];
+  links: DocumentLink[];
+  /** Id of the document this one replaces once accepted. */
+  supersedes: string | null;
+  /** Id of the accepted document that replaced this one. */
+  superseded_by: string | null;
+  accepted_at: string | null;
+  /** The version that was current when the user accepted. */
+  accepted_version: number | null;
 }
 
 export type WarningCode =
@@ -76,10 +108,21 @@ export interface DocumentWriteResult {
   url: string;
   warnings: DocumentWarning[];
   diff_from_previous: DiffStats | null;
+  /** The document was accepted and this write moved it back to `in-review`. */
+  returned_to_review: boolean;
 }
 
 export interface DocumentMetaResult {
   document: DocumentRecord;
+  warnings: DocumentWarning[];
+  /** Set when a request for `accepted` was recorded as a proposal. */
+  notice?: string;
+}
+
+export interface DocumentAcceptResult {
+  document: DocumentRecord;
+  /** The older document this one superseded, when it still exists. */
+  superseded: DocumentRecord | null;
   warnings: DocumentWarning[];
 }
 
@@ -172,11 +215,19 @@ export interface DocumentFacets {
   pinned_count: number;
 }
 
-/** A field left out stays as it is; `tags` replaces the whole list. */
+/** A field left out stays as it is; `tags`, `reviewers` and `links` replace
+ *  the whole list; an empty `author`, `for` or `supersedes` clears it.
+ *  `status: "accepted"` only proposes acceptance; use `acceptDocument`. */
 export interface DocumentMetaUpdate {
   title?: string;
   description?: string;
   tags?: string[];
+  status?: Exclude<DocumentStatus, "superseded">;
+  author?: string;
+  for?: string;
+  reviewers?: string[];
+  links?: DocumentLink[];
+  supersedes?: string;
 }
 
 export type DocumentsUnavailableReason =

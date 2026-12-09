@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   DiffKind,
+  DocumentAcceptResult,
   DocumentDiff,
   DocumentFacets,
   DocumentMetaResult,
@@ -82,12 +83,19 @@ export function setDocumentArchived(id: string, archived: boolean): Promise<Docu
   return invoke("documents_set_archived", { id, archived });
 }
 
-/** Title, description or tags; creates no version. */
+/** Title, description, tags, status or metadata; creates no version. Status
+ *  follows the agent rules: `accepted` is only proposed. */
 export function updateDocumentMeta(
   id: string,
   update: DocumentMetaUpdate,
 ): Promise<DocumentMetaResult> {
   return invoke("documents_update_meta", { id, update });
+}
+
+/** The user accepts the document (from `draft` or `in-review`). When it
+ *  supersedes another, that one becomes `superseded` in the same step. */
+export function acceptDocument(id: string): Promise<DocumentAcceptResult> {
+  return invoke("documents_accept", { id });
 }
 
 /** The file name a save dialog should offer, e.g. `weekly-report-v3.html`. */

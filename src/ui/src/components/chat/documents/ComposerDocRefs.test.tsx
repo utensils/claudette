@@ -18,6 +18,7 @@ import {
 } from "./docRefBlock";
 import { parseMessageRefs } from "./composerRefs";
 import { DOCUMENT_MENTION_DEBOUNCE_MS } from "./useDocumentMentions";
+import { DRAFT_LIFECYCLE } from "../../documents/lifecycleFixture";
 
 const DOC = "3f1c2a4e-9b7d-4c1a-8e2f-0a1b2c3d4e5f";
 const WS = "ws-1";
@@ -50,6 +51,7 @@ function hit(title: string, version: number): DocumentSearchHit {
       },
       created_at: "2026-12-09T00:00:00Z",
       updated_at: "2026-12-09T00:00:00Z",
+      ...DRAFT_LIFECYCLE,
     },
     snippet: null,
     current: {

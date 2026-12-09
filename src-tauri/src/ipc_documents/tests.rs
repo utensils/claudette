@@ -84,14 +84,14 @@ fn error_body(e: &str) -> Value {
 
 #[test]
 fn doc_methods_are_listed_in_the_ipc_methods() {
-    for m in [PUBLISH, SEARCH] {
+    for m in [PUBLISH, SEARCH, META] {
         assert!(crate::ipc::METHODS.contains(&m), "{m} missing from METHODS");
     }
 }
 
 #[test]
 fn paired_remote_devices_are_refused_every_doc_method() {
-    for method in [PUBLISH, SEARCH, "doc.anything_later"] {
+    for method in [PUBLISH, SEARCH, META, "doc.anything_later"] {
         let err = check_caller(Caller::PairedRemote, method).unwrap_err();
         assert!(
             err.contains(method) && err.contains("local CLI"),
@@ -397,4 +397,81 @@ fn the_deepest_containing_worktree_wins_and_siblings_do_not_match() {
     assert_eq!(workspace_for_cwd(&all, &outer), Some("outer"));
     assert_eq!(workspace_for_cwd(&all[..1], &sibling), None);
     assert_eq!(workspace_for_cwd(&all[..1], dir.path()), None);
+}
+
+/// `doc.meta` runs the agent rules in the core: asking for `accepted`
+/// records a proposal and leaves the status, `superseded` is refused, and
+/// the metadata is set and returned.
+#[test]
+fn the_cli_cannot_accept_through_doc_meta() {
+    let f = Fixture::new();
+    let (created, _) = f
+        .publish(json!({ "html": "<p>x</p>", "title": "Plan" }))
+        .unwrap();
+    let id = created["id"].as_str().unwrap();
+
+    let (r, change) = meta(
+        &f.db(),
+        f.root(),
+        json!({
+            "id": id,
+            "status": "accepted",
+            "for": "Ops",
+            "reviewers": ["Sam"],
+            "links": [{ "kind": "url", "target": "https://example.com" }],
+        }),
+    )
+    .unwrap();
+    assert_eq!(r["status"], "draft");
+    assert_eq!(r["proposed_status"], "accepted");
+    assert_eq!(r["for"], "Ops");
+    assert!(
+        r["notice"]
+            .as_str()
+            .unwrap()
+            .contains("Only the user can accept")
+    );
+    assert_eq!(change.kind, DocumentChangeKind::Meta);
+
+    let err = meta(
+        &f.db(),
+        f.root(),
+        json!({ "id": id, "status": "superseded" }),
+    )
+    .unwrap_err();
+    assert_eq!(error_body(&err)["field"], "status");
+    let err = meta(&f.db(), f.root(), json!({ "id": id })).unwrap_err();
+    assert_eq!(error_body(&err)["error"], "invalid");
+    let err = meta(&f.db(), f.root(), json!({ "id": id, "accepted_at": "now" })).unwrap_err();
+    assert_eq!(error_body(&err)["field"], "params");
+
+    let doc = DocumentStore::new(&f.db(), f.root()).get(id).unwrap();
+    assert_eq!(doc.status, claudette::model::DocumentStatus::Draft);
+    assert_eq!(doc.accepted_at, None);
+}
+
+/// Accept is a GUI command only: neither the IPC router, the document IPC
+/// handler nor the remote host names it or calls the store's accept, and no
+/// IPC method is about accepting.
+#[test]
+fn accept_is_not_reachable_over_ipc_or_remote() {
+    for (name, src) in [
+        ("ipc.rs", include_str!("../ipc.rs")),
+        ("ipc_documents.rs", include_str!("../ipc_documents.rs")),
+        ("remote_host.rs", include_str!("../remote_host.rs")),
+        (
+            "src-server handler.rs",
+            include_str!("../../../src-server/src/handler.rs"),
+        ),
+    ] {
+        assert!(
+            !src.contains("documents_accept"),
+            "{name} names documents_accept"
+        );
+        assert!(!src.contains(".accept(&"), "{name} calls an accept");
+    }
+    assert!(
+        crate::ipc::METHODS.iter().all(|m| !m.contains("accept")),
+        "an IPC method mentions accept"
+    );
 }

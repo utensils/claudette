@@ -882,3 +882,122 @@ async fn an_empty_metadata_update_changes_nothing() {
     assert_eq!(f.kinds(), vec![DocumentChangeKind::Created]);
     assert_eq!(store.get(&id).unwrap().updated_at, before);
 }
+
+/// An agent asking for `accepted` over MCP gets a proposal, not an accept,
+/// and a message saying only the user can accept; `superseded` is refused.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn an_agent_cannot_accept_over_mcp() {
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let id = c.create("<p>x</p>").await;
+
+    let r = c
+        .ok(DOC_UPDATE_META, json!({ "id": id, "status": "accepted" }))
+        .await;
+    assert_eq!(r["status"], "draft");
+    assert_eq!(r["proposed_status"], "accepted");
+    assert_eq!(r["accepted_at"], Value::Null);
+    assert!(
+        r["message"]
+            .as_str()
+            .unwrap()
+            .contains("Only the user can accept"),
+        "{r}"
+    );
+
+    let body = c
+        .err(DOC_UPDATE_META, json!({ "id": id, "status": "superseded" }))
+        .await;
+    assert_eq!(
+        (body["error"].as_str(), body["field"].as_str()),
+        (Some("invalid"), Some("status"))
+    );
+
+    let db = f.db();
+    let d = crate::documents::store::DocumentStore::new(&db, f.sink.root.clone())
+        .get(&id)
+        .unwrap();
+    assert_eq!(d.status, crate::model::DocumentStatus::Draft);
+}
+
+/// `doc_update_meta` takes and returns the metadata; `doc_get` and
+/// `doc_search` carry it; `doc_guide` lists the blocks, kit and statuses;
+/// an edit after the user's accept says it returned to review.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn metadata_and_status_reach_every_read() {
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let id = c.create("<p>x</p>").await;
+
+    let r = c
+        .ok(
+            DOC_UPDATE_META,
+            json!({
+                "id": id,
+                "status": "in-review",
+                "author": "Sam",
+                "for": "Ops",
+                "reviewers": ["Ana"],
+                "links": [{ "kind": "url", "target": "https://example.com", "label": "Spec" }],
+            }),
+        )
+        .await;
+    assert_eq!(r["status"], "in-review");
+    assert_eq!(r["for"], "Ops");
+
+    let got = c.ok(DOC_GET, json!({ "id": id })).await;
+    assert_eq!(got["status"], "in-review");
+    assert_eq!(got["author"], "Sam");
+    assert_eq!(got["reviewers"], json!(["Ana"]));
+    assert_eq!(got["links"][0]["label"], "Spec");
+
+    let found = c.ok(DOC_SEARCH, json!({ "scope": "all" })).await;
+    assert_eq!(found["results"][0]["status"], "in-review");
+    assert_eq!(found["results"][0]["for"], "Ops");
+
+    let guide = c.ok(DOC_GUIDE, json!({})).await;
+    assert_eq!(guide["blocks"].as_array().unwrap().len(), 11);
+    assert_eq!(guide["kit"], "claudette-doc://kit/blocks.js");
+    assert_eq!(
+        guide["status"],
+        json!(["draft", "in-review", "accepted", "superseded"])
+    );
+
+    // The user accepts in the GUI; the agent's next edit reopens review.
+    let db = f.db();
+    crate::documents::store::DocumentStore::new(&db, f.sink.root.clone())
+        .accept(&id)
+        .unwrap();
+    let edited = c
+        .ok(
+            DOC_EDIT,
+            json!({
+                "id": id,
+                "base_version": 1,
+                "edits": [{ "old_string": "x", "new_string": "y" }],
+                "change_summary": "fix",
+            }),
+        )
+        .await;
+    assert_eq!(edited["status"], "in-review");
+    assert!(
+        edited["message"]
+            .as_str()
+            .unwrap()
+            .contains("returned it to in-review"),
+        "{edited}"
+    );
+}
+
+/// No document tool can accept: the tool list and the bridge payloads have
+/// no accept, and the sink never calls the store's accept.
+#[test]
+fn no_document_tool_reaches_accept() {
+    assert!(NAMES.iter().all(|n| !n.contains("accept")));
+    let sink = include_str!("../../documents.rs");
+    assert!(!sink.contains(".accept("));
+    let tools = include_str!("mod.rs");
+    assert!(!tools.contains(".accept("));
+}

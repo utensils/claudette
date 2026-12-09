@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actUi, cleanupUi, renderUi } from "../../ui/test-render";
 import type { DocumentFacets, DocumentRecord, DocumentSearchHit } from "../../../types/documents";
 import "../../../i18n";
+import { DRAFT_LIFECYCLE } from "../lifecycleFixture";
 
 const mocks = vi.hoisted(() => ({
   searchDocuments: vi.fn(),
@@ -55,6 +56,7 @@ function doc(id: string, patch: Partial<DocumentRecord> = {}): DocumentRecord {
     },
     created_at: "2026-12-09T10:00:00.000000Z",
     updated_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+    ...DRAFT_LIFECYCLE,
     ...patch,
   };
 }

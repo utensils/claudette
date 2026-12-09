@@ -175,3 +175,69 @@ fn publish_flags_parse_and_misuse_is_refused() {
     assert!(parse(&["publish", "r.html", "--base-version", "1"]).is_err());
     assert!(parse(&["publish"]).is_err());
 }
+
+#[test]
+fn link_flags_split_kind_target_and_label() {
+    assert_eq!(
+        parse_link("url:https://example.com/spec:Spec").unwrap(),
+        json!({"kind": "url", "target": "https://example.com/spec", "label": "Spec"})
+    );
+    // The :// of a URL and a port stay in the target.
+    assert_eq!(
+        parse_link("url:https://example.com").unwrap(),
+        json!({"kind": "url", "target": "https://example.com"})
+    );
+    assert_eq!(
+        parse_link("url:https://example.com:8080/x").unwrap(),
+        json!({"kind": "url", "target": "https://example.com:8080/x"})
+    );
+    assert_eq!(
+        parse_link("workspace:docs/adr.md:The ADR").unwrap(),
+        json!({"kind": "workspace", "target": "docs/adr.md", "label": "The ADR"})
+    );
+    assert!(parse_link("ftp:x").is_err());
+    assert!(parse_link("nocolon").is_err());
+    assert!(parse_link("document:").is_err());
+}
+
+#[test]
+fn meta_sends_only_the_flags_given() {
+    let Action::Meta {
+        id,
+        status,
+        author,
+        audience,
+        reviewers,
+        links,
+        supersedes,
+    } = parse(&[
+        "meta",
+        "d1",
+        "--status",
+        "accepted",
+        "--for",
+        "Ops",
+        "--reviewer",
+        "Sam",
+        "--reviewer",
+        "Ana",
+        "--link",
+        "url:https://x.io",
+    ])
+    .unwrap()
+    else {
+        panic!("not meta");
+    };
+    let p = meta_params(id, status, author, audience, reviewers, links, supersedes);
+    assert_eq!(
+        p,
+        json!({
+            "id": "d1",
+            "status": "accepted",
+            "for": "Ops",
+            "reviewers": ["Sam", "Ana"],
+            "links": [{"kind": "url", "target": "https://x.io"}],
+        })
+    );
+    assert!(parse(&["meta", "d1", "--status", "done"]).is_err());
+}

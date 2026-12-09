@@ -15,7 +15,13 @@ All tools are on the `claudette` server (`mcp__claudette__<name>`):
 | `doc_replace` | Replace the whole `html`. Only for a genuine rewrite. |
 | `doc_get` | Read a document's HTML and metadata, current or a specific `version`, in pages. |
 | `doc_versions` | List a document's versions (`number`, `change_summary`). |
-| `doc_update_meta` | Change `title`, `description` or `tags` without touching the HTML. |
+| `doc_update_meta` | Change title, description, tags, status or metadata without touching the HTML. |
+
+## Do and don't
+
+Do: open with the answer or the ask; give every number a source; cite code at a commit; write `[PLACEHOLDER]` for what you don't know; use a block before writing markup.
+
+Don't: write raw colours or `<style>` rules that colour with anything but theme tokens; load scripts from other hosts; paste tokens, keys or customer rows; hide the conclusion in a tab or a toggle; invent a component inside the page.
 
 ## Format
 
@@ -96,7 +102,11 @@ Skip the chart if a sentence or a three-row table says it better. Give each char
 4. A successful save returns the new `version`; use it as `base_version` for your next change.
 5. Leave parts you were not asked to change alone, so the version history stays useful.
 6. Use `doc_replace` only for a real rewrite.
-7. Change title, description or tags with `doc_update_meta`, not by editing HTML. It creates no new version.
+7. Change title, description, tags and metadata with `doc_update_meta`, not by editing HTML. It creates no new version.
+
+### Status and metadata
+
+You may set `status` to `draft` or `in-review`. Asking for `accepted` only proposes it; the user accepts. Editing an accepted document returns it to `in-review`. Metadata: `author`, `for`, `reviewers`, `links` and `supersedes`.
 
 ### Conflicts
 

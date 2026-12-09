@@ -468,6 +468,7 @@ mod tests {
                 title: None,
                 description: None,
                 tags: None,
+                ..Default::default()
             }),
             BridgePayload::FactoryToolList,
             BridgePayload::ProposeFactory {
