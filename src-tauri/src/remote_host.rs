@@ -316,6 +316,10 @@ impl RpcHost for TauriRpcHost {
         let agents = state.agents.read().await;
         live_agent_bypasses_approval(agents.get(chat_session_id)?)
     }
+
+    fn db_path(&self) -> Option<std::path::PathBuf> {
+        Some(self.state().db_path.clone())
+    }
 }
 
 impl TauriRpcHost {

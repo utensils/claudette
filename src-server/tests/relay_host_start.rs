@@ -173,6 +173,7 @@ mod direct {
                 candidates: Some(vec!["127.0.0.1".parse().unwrap()]),
                 ..DirectListenerConfig::default()
             },
+            None,
         );
         let t = connect_with(
             &*guest,

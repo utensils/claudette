@@ -9,17 +9,22 @@
 //! - [`CallerContext`]: the authenticated identity of one connection.
 //! - [`methods::REMOTE_METHODS`]: the method → minimum-role table. A method
 //!   not in it is refused for every remote caller (default deny).
-//! - [`authorize`]: the only way to obtain an [`AuthorizedCall`], which is
-//!   what a host's dispatch takes. A host therefore cannot be reached with
-//!   a call that skipped the check.
+//! - [`authorize`] and [`authorize_scoped`]: the only ways to obtain an
+//!   [`AuthorizedCall`], which is what a host's dispatch takes. A host
+//!   therefore cannot be reached with a call that skipped the check.
+//! - [`scope::Scope`]: what part of the machine the caller may see. Only
+//!   [`authorize_scoped`] admits a caller whose scope is narrower than the
+//!   whole machine (a person grant, #1126).
 //!
 //! Local callers (the CLI over IPC, the GUI itself) never pass through here.
 
 pub mod confine;
 pub mod events;
 pub mod methods;
+pub mod scope;
 
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -104,6 +109,9 @@ impl fmt::Display for Role {
 /// session in `server.toml`, or a relayed session). `#[non_exhaustive]`;
 /// build one with [`CallerContext::paired_session`] or
 /// [`CallerContext::relay_session`].
+///
+/// Paired devices and own-account devices see the whole machine. A person
+/// from another account sees what their grant names (`scope`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CallerContext {
@@ -116,6 +124,8 @@ pub struct CallerContext {
     pub device_id: Option<String>,
     /// Relayed sessions: the guest's relay account id.
     pub account_id: Option<String>,
+    /// What part of the machine the caller may see.
+    pub scope: Arc<scope::Scope>,
 }
 
 impl CallerContext {
@@ -131,6 +141,7 @@ impl CallerContext {
             role,
             device_id: None,
             account_id: None,
+            scope: Arc::new(scope::Scope::Machine),
         }
     }
 
@@ -139,11 +150,14 @@ impl CallerContext {
     /// `client_name` the device name from the verified device log. The
     /// role can change while the session is live, so hosts build a fresh
     /// context per request from the session's current role
-    /// ([`crate::relay::session::LogicalSession::caller`]).
+    /// ([`crate::relay::session::LogicalSession::caller`]), and likewise
+    /// the scope (own devices: the whole machine; another account's: what
+    /// its grant names).
     pub fn relay_session(
         session_id: impl Into<String>,
         client_name: impl Into<String>,
         role: Role,
+        scope: Arc<scope::Scope>,
         device_id: impl Into<String>,
         account_id: impl Into<String>,
     ) -> Self {
@@ -153,6 +167,7 @@ impl CallerContext {
             role,
             device_id: Some(device_id.into()),
             account_id: Some(account_id.into()),
+            scope,
         }
     }
 }
@@ -228,6 +243,8 @@ pub enum AccessDenied {
     /// A path or revision outside what this machine shares (see
     /// [`confine`]).
     OutsideSharedWorkspace { detail: String },
+    /// Outside what the caller's person grant covers (see [`scope`]).
+    NotGranted { detail: String },
 }
 
 impl fmt::Display for AccessDenied {
@@ -253,7 +270,10 @@ impl fmt::Display for AccessDenied {
                 "Forbidden: this chat's agent is running without tool approval; \
                  prompting it needs the Approver role, and this device is a {actual}"
             ),
-            AccessDenied::OutsideSharedWorkspace { detail } => write!(f, "Forbidden: {detail}"),
+            AccessDenied::OutsideSharedWorkspace { detail }
+            | AccessDenied::NotGranted { detail } => {
+                write!(f, "Forbidden: {detail}")
+            }
         }
     }
 }
@@ -281,6 +301,9 @@ impl AccessDenied {
             }
             AccessDenied::OutsideSharedWorkspace { .. } => {
                 data["reason"] = json!("outside_shared_workspace");
+            }
+            AccessDenied::NotGranted { .. } => {
+                data["reason"] = json!("not_granted");
             }
             AccessDenied::RunningWithoutApproval { actual } => {
                 data["reason"] = json!("running_without_approval");
@@ -345,10 +368,38 @@ pub fn check_prompt(
     })
 }
 
-/// Check one remote call against the caller's role. The only constructor
-/// of [`AuthorizedCall`]. May rewrite params (see [`clamp_permission_level`]);
-/// the call carries the rewritten ones.
+/// Check one remote call against the caller's role, for a caller that may
+/// see the whole machine. A caller with a narrower scope is refused here
+/// (fail closed): it needs [`authorize_scoped`]. May rewrite params (see
+/// [`clamp_permission_level`]); the call carries the rewritten ones.
 pub fn authorize(
+    caller: &CallerContext,
+    method: &str,
+    params: Value,
+) -> Result<AuthorizedCall, AccessDenied> {
+    if !caller.scope.is_machine() {
+        return Err(AccessDenied::NotGranted {
+            detail: format!("{method} could not be checked against what is shared with you"),
+        });
+    }
+    authorize_role(caller, method, params)
+}
+
+/// [`authorize`] for any caller: the role check, then the caller's scope
+/// ([`scope::check_call`]) against `env`. The only way a caller with a
+/// narrower scope than the whole machine reaches a host.
+pub fn authorize_scoped(
+    caller: &CallerContext,
+    method: &str,
+    params: Value,
+    env: &scope::ScopeEnv<'_>,
+) -> Result<AuthorizedCall, AccessDenied> {
+    let call = authorize_role(caller, method, params)?;
+    scope::check_call(&caller.scope, env, method, call.params())?;
+    Ok(call)
+}
+
+fn authorize_role(
     caller: &CallerContext,
     method: &str,
     mut params: Value,

@@ -1,0 +1,696 @@
+//! Person grants (#1126), end to end in process: a device of another
+//! account (Kim) connects over the in-process relay to a host serving its
+//! real database through the standalone host, with the real acceptor,
+//! grants and scope checks.
+//!
+//! The host has workspace A (granted in most tests) and workspace B, whose
+//! names carry `SECRET-B`. Nothing about B may reach Kim: not in a result,
+//! not in an event, and no call naming B may reach the host.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use claudette::db::Database;
+use claudette::device_identity::{DeviceIdentity, MemoryStore};
+use claudette::model::Repository;
+use claudette::relay::device_log::{DeviceKind, VerifiedLog};
+use claudette::relay::encoding::RelayOrigin;
+use claudette::relay::enrol::root_entry;
+use claudette::relay::grants::{GrantError, GrantScope, GrantTarget, GrantsAccess, PersonGrants};
+use claudette::relay::layouts::DenyReason;
+use claudette::relay::pins::PinStore;
+use claudette::relay::session::loopback::{LoopbackDevice, LoopbackRelay};
+use claudette::relay::session::{
+    AcceptorHandle, ConnectOptions, JoinApprovals, RelayTransport, SessionError, SessionTimings,
+    connect_to_contact, end_reason,
+};
+use claudette::remote_access::methods::REMOTE_METHODS;
+use claudette::remote_access::scope::{MethodScope, method_scope};
+use claudette::remote_access::{AuthorizedCall, FORBIDDEN_RPC_CODE, Role};
+use claudette::transport::{ServerEvent, Transport};
+use claudette_server::RpcHost;
+use claudette_server::host::StandaloneHost;
+use claudette_server::relay::start_acceptor;
+use claudette_server::relay_direct::DirectListenerConfig;
+use claudette_server::ws::ServerState;
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+const ORIGIN: &str = "https://relay.example.com";
+
+/// The standalone host, recording every call that reaches it.
+struct Recording {
+    inner: StandaloneHost,
+    calls: Mutex<Vec<(String, Value)>>,
+}
+
+#[async_trait::async_trait]
+impl RpcHost for Recording {
+    async fn dispatch(&self, call: AuthorizedCall) -> Result<Value, String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((call.method().to_string(), call.params().clone()));
+        self.inner.dispatch(call).await
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<Value> {
+        self.inner.subscribe()
+    }
+
+    async fn session_bypasses_approval(&self, id: &str) -> Option<bool> {
+        self.inner.session_bypasses_approval(id).await
+    }
+
+    fn db_path(&self) -> Option<PathBuf> {
+        self.inner.db_path()
+    }
+}
+
+fn identity() -> DeviceIdentity {
+    DeviceIdentity::load_or_create_in(&MemoryStore::new(), "t").unwrap()
+}
+
+fn timings() -> SessionTimings {
+    SessionTimings {
+        handshake: Duration::from_secs(5),
+        hello: Duration::from_secs(5),
+        keepalive_after: Duration::from_secs(2),
+        liveness: Duration::from_secs(10),
+        grace: Duration::from_millis(800),
+        connect: Duration::from_secs(10),
+        request: Duration::from_secs(10),
+        ..SessionTimings::default()
+    }
+}
+
+fn repo(id: &str, name: &str, path: &std::path::Path) -> Repository {
+    Repository {
+        id: id.into(),
+        name: name.into(),
+        path: path.to_string_lossy().into_owned(),
+        path_slug: name.into(),
+        icon: None,
+        created_at: "0".into(),
+        setup_script: None,
+        custom_instructions: None,
+        sort_order: 0,
+        branch_rename_preferences: None,
+        setup_script_auto_run: false,
+        archive_script: None,
+        archive_script_auto_run: false,
+        base_branch: Some("main".into()),
+        default_remote: None,
+        required_inputs: None,
+        path_valid: true,
+    }
+}
+
+fn workspace(
+    id: &str,
+    repo: &str,
+    name: &str,
+    wt: &std::path::Path,
+) -> claudette::model::Workspace {
+    claudette::model::Workspace {
+        id: id.into(),
+        repository_id: repo.into(),
+        name: name.into(),
+        branch_name: format!("{name}-branch"),
+        worktree_path: Some(wt.to_string_lossy().into_owned()),
+        status: claudette::model::WorkspaceStatus::Active,
+        agent_status: claudette::model::AgentStatus::Idle,
+        status_line: String::new(),
+        created_at: String::new(),
+        sort_order: 0,
+        input_values: None,
+        sleeping: false,
+    }
+}
+
+struct World {
+    _dir: tempfile::TempDir,
+    db_path: PathBuf,
+    wt_a: PathBuf,
+    wt_b: PathBuf,
+    chat_a: String,
+    chat_b: String,
+    host_id: [u8; 32],
+    host_account: Uuid,
+    kim: Arc<LoopbackDevice>,
+    kim_account: Uuid,
+    kim_fingerprint: String,
+    state: Arc<ServerState>,
+    host: Arc<Recording>,
+    grants: PersonGrants,
+    acceptor: AcceptorHandle,
+}
+
+impl World {
+    async fn new() -> Self {
+        Self::with_approvals(None).await
+    }
+
+    async fn with_approvals(approvals: Option<Arc<JoinApprovals>>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("claudette.db");
+        let wt_a = dir.path().join("wt-a");
+        let wt_b = dir.path().join("wt-b");
+        std::fs::create_dir_all(&wt_a).unwrap();
+        std::fs::create_dir_all(&wt_b).unwrap();
+        let (chat_a, chat_b) = {
+            let db = Database::open(&db_path).unwrap();
+            db.insert_repository(&repo("ra", "repo-a", &wt_a)).unwrap();
+            db.insert_repository(&repo("rb", "SECRET-B-repo", &wt_b))
+                .unwrap();
+            db.insert_workspace(&workspace("wa", "ra", "alpha", &wt_a))
+                .unwrap();
+            db.insert_workspace(&workspace("wb", "rb", "SECRET-B", &wt_b))
+                .unwrap();
+            (
+                db.default_session_id_for_workspace("wa").unwrap().unwrap(),
+                db.default_session_id_for_workspace("wb").unwrap().unwrap(),
+            )
+        };
+
+        let origin = RelayOrigin::parse(ORIGIN).unwrap();
+        let relay = LoopbackRelay::new(origin.clone());
+        let host_account = Uuid::new_v4();
+        let kim_account = Uuid::new_v4();
+        let (h, k) = (identity(), identity());
+        relay.set_log(
+            host_account,
+            vec![root_entry(&h, host_account, DeviceKind::Desktop, "Studio Mac", 1).unwrap()],
+        );
+        relay.set_log(
+            kim_account,
+            vec![root_entry(&k, kim_account, DeviceKind::Desktop, "Kim's laptop", 1).unwrap()],
+        );
+        let host_id = h.public_identity().ed25519_public;
+        let host_dev = relay.device(h, host_account).unwrap();
+        host_dev.pin_account(kim_account).unwrap();
+        let kim = relay.device(k, kim_account).unwrap();
+        kim.pin_account(host_account).unwrap();
+        // The host's database pins Kim too (what granting reads).
+        let kim_log = VerifiedLog::verify(kim_account, &relay.log(kim_account)).unwrap();
+        let kim_fingerprint = kim_log.account_fingerprint();
+        PinStore::new(db_path.clone(), origin.clone())
+            .pin_first(&kim_log, false, Some("Kim"))
+            .unwrap();
+
+        let state = Arc::new(ServerState::new(db_path.clone(), dir.path().join("base")));
+        let host = Arc::new(Recording {
+            inner: StandaloneHost {
+                state: Arc::clone(&state),
+            },
+            calls: Mutex::new(Vec::new()),
+        });
+        let grants = PersonGrants::new(db_path.clone(), origin);
+        let (acceptor, _) = start_acceptor(
+            &db_path,
+            host_dev,
+            host.clone(),
+            "Studio Mac".into(),
+            "test",
+            timings(),
+            DirectListenerConfig::default(),
+            Some(Arc::new(GrantsAccess::new(grants.clone(), approvals))),
+        );
+        Self {
+            _dir: dir,
+            db_path,
+            wt_a,
+            wt_b,
+            chat_a,
+            chat_b,
+            host_id,
+            host_account,
+            kim,
+            kim_account,
+            kim_fingerprint,
+            state,
+            host,
+            grants,
+            acceptor,
+        }
+    }
+
+    fn grant(&self, role: Role, targets: Vec<GrantTarget>) {
+        self.grants
+            .grant(
+                self.kim_account,
+                &self.kim_fingerprint,
+                role,
+                GrantScope::Targets { targets },
+                None,
+                Some(self.acceptor.registry()),
+            )
+            .unwrap();
+    }
+
+    async fn connect(&self) -> Result<RelayTransport, SessionError> {
+        connect_to_contact(
+            &*self.kim,
+            self.host_account,
+            self.host_id,
+            None,
+            "kim",
+            "test",
+            timings(),
+            ConnectOptions { direct_wss: false },
+        )
+        .await
+    }
+
+    fn calls_naming_b(&self) -> Vec<(String, Value)> {
+        self.host
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, p)| {
+                let p = p.to_string();
+                p.contains("\"wb\"")
+                    || p.contains(&self.chat_b)
+                    || p.contains("\"rb\"")
+                    || p.contains("wt-b")
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn emit(&self, event: &str, payload: Value) {
+        let _ = self
+            .state
+            .events
+            .send(json!({"event": event, "payload": payload}));
+    }
+}
+
+async fn call(t: &RelayTransport, method: &str, params: Value) -> Value {
+    t.send(json!({"method": method, "params": params}))
+        .await
+        .expect("response")
+}
+
+fn refused(v: &Value) -> bool {
+    v["error"]["code"] == FORBIDDEN_RPC_CODE
+}
+
+async fn ended_reason(t: &RelayTransport) -> Option<String> {
+    let mut closed = t.closed();
+    tokio::time::timeout(Duration::from_secs(5), closed.wait_for(|c| *c))
+        .await
+        .expect("closed in time")
+        .unwrap();
+    t.ended_reason()
+}
+
+async fn wait_until(mut f: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !f() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("condition");
+}
+
+/// Params naming B under every spelling a host reads.
+fn b_params(w: &World) -> Value {
+    json!({
+        "workspace_id": "wb",
+        "chat_session_id": w.chat_b,
+        "session_id": w.chat_b,
+        "repository_id": "rb",
+        "repo_id": "rb",
+        "worktree_path": w.wt_b.to_string_lossy(),
+        "cwd": w.wt_b.to_string_lossy(),
+        "file_path": "x",
+        "merge_base": "main",
+        "commit_hash": "abc",
+        "attachment_id": "att",
+        "pty_id": 1,
+        "path": w.wt_b.join(".claude/plans/p.md").to_string_lossy(),
+        "key": "theme",
+        "name": "x",
+        "content": "x",
+    })
+}
+
+#[tokio::test]
+async fn a_guest_with_no_grant_is_refused_and_sees_nothing() {
+    let w = World::new().await;
+    let err = w.connect().await.unwrap_err();
+    assert_eq!(err, SessionError::Denied(DenyReason::NoAccess));
+    assert!(w.acceptor.registry().list().is_empty());
+    assert!(w.host.calls.lock().unwrap().is_empty());
+    // Whole machine is its own choice: an empty target list is no grant.
+    let empty = w.grants.grant(
+        w.kim_account,
+        &w.kim_fingerprint,
+        Role::Viewer,
+        GrantScope::Targets { targets: vec![] },
+        None,
+        None,
+    );
+    assert_eq!(empty.unwrap_err(), GrantError::EmptyScope);
+    assert_eq!(
+        w.connect().await.unwrap_err(),
+        SessionError::Denied(DenyReason::NoAccess)
+    );
+}
+
+#[tokio::test]
+async fn a_grant_needs_the_fingerprint_the_user_compared() {
+    let w = World::new().await;
+    let wrong = "11111 22222 33333 44444 55555 66666";
+    let err = w
+        .grants
+        .grant(
+            w.kim_account,
+            wrong,
+            Role::Viewer,
+            GrantScope::WholeMachine,
+            None,
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(err, GrantError::FingerprintMismatch);
+    assert!(w.grants.get(w.kim_account).unwrap().is_none());
+    // Shown for comparison, in the usual six groups of five.
+    let shown = w.grants.account_fingerprint(w.kim_account).unwrap();
+    assert_eq!(shown, w.kim_fingerprint);
+    assert_eq!(shown.split(' ').count(), 6, "{shown}");
+    // Spaces are optional when typed back.
+    w.grants
+        .grant(
+            w.kim_account,
+            &shown.replace(' ', ""),
+            Role::Viewer,
+            GrantScope::WholeMachine,
+            None,
+            None,
+        )
+        .unwrap();
+    assert!(w.connect().await.is_ok());
+    // Own and unpinned accounts can't be granted.
+    assert_eq!(
+        w.grants
+            .grant(
+                Uuid::new_v4(),
+                wrong,
+                Role::Viewer,
+                GrantScope::WholeMachine,
+                None,
+                None
+            )
+            .unwrap_err(),
+        GrantError::NotPinned
+    );
+}
+
+#[tokio::test]
+async fn a_grant_given_to_another_identity_of_the_account_is_refused() {
+    let w = World::new().await;
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    // The stored grant names a different pinned identity (the account
+    // was re-pinned since).
+    let db = Database::open(&w.db_path).unwrap();
+    let mut row = db
+        .relay_grant_get(ORIGIN, &w.kim_account.to_string())
+        .unwrap()
+        .unwrap();
+    row.account_fingerprint = "00000 00000 00000 00000 00000 00000".into();
+    db.relay_grant_put(&row).unwrap();
+    assert_eq!(
+        w.connect().await.unwrap_err(),
+        SessionError::Denied(DenyReason::NoAccess)
+    );
+}
+
+/// The core of #1126: granted A, Kim cannot see or call anything in B.
+#[tokio::test]
+async fn a_guest_granted_one_workspace_cannot_see_or_call_another() {
+    let w = World::new().await;
+    w.grant(Role::Operator, vec![GrantTarget::Workspace("wa".into())]);
+    let t = w.connect().await.unwrap();
+    assert_eq!(*t.role().borrow(), Some(Role::Operator));
+    let listed = w.acceptor.registry().list();
+    assert_eq!(listed.len(), 1);
+    assert!(!listed[0].own_account);
+    assert_eq!(listed[0].account_fingerprint, w.kim_fingerprint);
+
+    // Initial data and listings: A only, no host paths.
+    let init = call(&t, "load_initial_data", json!({})).await;
+    let result = &init["result"];
+    assert!(!init.to_string().contains("SECRET-B"), "{init}");
+    assert_eq!(result["workspaces"].as_array().unwrap().len(), 1);
+    assert_eq!(result["workspaces"][0]["id"], "wa");
+    assert_eq!(result["worktree_base_dir"], "");
+    for m in ["list_workspaces", "list_repositories"] {
+        let v = call(&t, m, json!({})).await;
+        assert!(!v.to_string().contains("SECRET-B"), "{m}: {v}");
+    }
+
+    // Every method, naming B: refused before reaching the host.
+    for (method, _) in REMOTE_METHODS {
+        let rule = method_scope(method).unwrap();
+        if matches!(rule, MethodScope::NoHostData | MethodScope::Listing) {
+            continue;
+        }
+        let v = call(&t, method, b_params(&w)).await;
+        assert!(refused(&v), "{method} was not refused: {v}");
+        assert!(!v.to_string().contains("SECRET-B"), "{method}: {v}");
+    }
+    // A request naming A under one spelling and B under another.
+    let v = call(
+        &t,
+        "get_chat_snapshot",
+        json!({"chat_session_id": w.chat_a, "session_id": w.chat_b}),
+    )
+    .await;
+    assert!(refused(&v), "{v}");
+    assert!(w.calls_naming_b().is_empty(), "{:?}", w.calls_naming_b());
+
+    // A works.
+    let v = call(
+        &t,
+        "get_chat_snapshot",
+        json!({"chat_session_id": w.chat_a}),
+    )
+    .await;
+    assert!(!refused(&v), "{v}");
+    let v = call(&t, "list_chat_sessions", json!({"workspace_id": "wa"})).await;
+    assert!(!refused(&v), "{v}");
+
+    // Terminals: someone else's by id is refused; starting in A but
+    // pointing outside it is refused.
+    let v = call(&t, "write_pty", json!({"pty_id": 1, "data": [65]})).await;
+    assert!(refused(&v), "{v}");
+    let v = call(
+        &t,
+        "spawn_pty",
+        json!({"workspace_id": "wa", "cwd": w.wt_b.to_string_lossy()}),
+    )
+    .await;
+    assert!(refused(&v), "{v}");
+    // Diffs: a path under A's worktree is fine to ask for; B's is not.
+    let v = call(
+        &t,
+        "load_file_diff",
+        json!({"worktree_path": w.wt_a.to_string_lossy(), "file_path": "x", "merge_base": "main"}),
+    )
+    .await;
+    assert!(!refused(&v), "{v}");
+
+    // Events: only A's, and only this session's terminals.
+    let mut events = t.event_stream();
+    w.emit(
+        "agent-stream",
+        json!({"workspace_id": "wb", "chat_session_id": w.chat_b, "session_id": w.chat_b, "event": "SECRET-B"}),
+    );
+    w.emit(
+        "subagent-run-updated",
+        json!({"session_id": w.chat_b, "name": "SECRET-B"}),
+    );
+    w.emit("pty-output", json!({"pty_id": 1, "data": "SECRET-B"}));
+    w.emit(
+        "workspaces-changed",
+        json!({"workspace_id": "wb", "kind": "SECRET-B"}),
+    );
+    w.emit(
+        "agent-stream",
+        json!({"workspace_id": "wa", "chat_session_id": w.chat_a, "session_id": w.chat_a, "event": "marker-a"}),
+    );
+    let seen: ServerEvent = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let e = events.recv().await.unwrap();
+            assert!(!e.payload.to_string().contains("SECRET-B"), "leaked {e:?}");
+            if e.event == "agent-stream" {
+                return e;
+            }
+        }
+    })
+    .await
+    .expect("A's event");
+    assert_eq!(seen.payload["event"], "marker-a");
+}
+
+#[tokio::test]
+async fn removing_a_person_ends_their_sessions_at_once() {
+    let w = World::new().await;
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    let t = w.connect().await.unwrap();
+    assert!(
+        w.grants
+            .revoke(w.kim_account, Some(w.acceptor.registry()))
+            .unwrap()
+    );
+    assert_eq!(
+        ended_reason(&t).await.as_deref(),
+        Some(end_reason::ACCESS_REVOKED)
+    );
+    assert!(w.acceptor.registry().list().is_empty());
+    assert_eq!(
+        w.connect().await.unwrap_err(),
+        SessionError::Denied(DenyReason::NoAccess)
+    );
+}
+
+#[tokio::test]
+async fn a_role_downgrade_and_a_narrower_scope_apply_live() {
+    let w = World::new().await;
+    w.grant(
+        Role::Operator,
+        vec![
+            GrantTarget::Workspace("wa".into()),
+            GrantTarget::Repository("rb".into()),
+        ],
+    );
+    let t = w.connect().await.unwrap();
+    let v = call(&t, "list_chat_sessions", json!({"workspace_id": "wb"})).await;
+    assert!(!refused(&v), "{v}");
+
+    // Downgrade: the guest is told, and the next request uses it.
+    let mut role = t.role();
+    w.grants
+        .set_role(w.kim_account, Role::Viewer, Some(w.acceptor.registry()))
+        .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        role.wait_for(|r| *r == Some(Role::Viewer)),
+    )
+    .await
+    .expect("role_changed")
+    .unwrap();
+    let v = call(&t, "spawn_pty", json!({"workspace_id": "wa"})).await;
+    assert!(refused(&v), "{v}");
+    assert_eq!(v["error"]["data"]["reason"], "role");
+
+    // Narrow to A: B is refused from the next request, same session.
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    let v = call(&t, "list_chat_sessions", json!({"workspace_id": "wb"})).await;
+    assert!(refused(&v), "{v}");
+    let init = call(&t, "load_initial_data", json!({})).await;
+    assert!(!init.to_string().contains("SECRET-B"), "{init}");
+    assert_eq!(w.acceptor.registry().list()[0].role, Role::Viewer);
+}
+
+#[tokio::test]
+async fn ask_before_join_refuses_until_approved() {
+    let pending = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&pending);
+    let approvals = JoinApprovals::with_timeout(
+        move |p: &[claudette::relay::session::JoinRequest]| *seen.lock().unwrap() = p.to_vec(),
+        Duration::from_secs(5),
+    );
+    let w = World::with_approvals(Some(Arc::clone(&approvals))).await;
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    w.grants.set_ask_before_join(true).unwrap();
+
+    // Declined.
+    let w = Arc::new(w);
+    let attempt = tokio::spawn({
+        let w = Arc::clone(&w);
+        async move { w.connect().await.map(|_| ()) }
+    });
+    wait_until(|| !pending.lock().unwrap().is_empty()).await;
+    let request = pending.lock().unwrap()[0].clone();
+    // The prompt shows who, with the fingerprint to compare.
+    assert_eq!(request.account_fingerprint, w.kim_fingerprint);
+    assert_eq!(request.device_name, "Kim's laptop");
+    assert_eq!(request.role, Role::Viewer);
+    assert!(
+        w.acceptor.registry().list().is_empty(),
+        "no session before approval"
+    );
+    assert!(approvals.answer(&request.id, false));
+    assert_eq!(
+        attempt.await.unwrap().unwrap_err(),
+        SessionError::Denied(DenyReason::UserDeclined)
+    );
+
+    // Approved.
+    let attempt = tokio::spawn({
+        let w = Arc::clone(&w);
+        async move { w.connect().await.map(|t| t.session_id()) }
+    });
+    wait_until(|| !pending.lock().unwrap().is_empty()).await;
+    let id = pending.lock().unwrap()[0].id.clone();
+    assert!(approvals.answer(&id, true));
+    attempt.await.unwrap().expect("approved connect");
+    assert_eq!(w.acceptor.registry().list().len(), 1);
+}
+
+#[tokio::test]
+async fn ask_before_join_with_nobody_to_ask_refuses() {
+    let w = World::new().await;
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    w.grants.set_ask_before_join(true).unwrap();
+    assert_eq!(
+        w.connect().await.unwrap_err(),
+        SessionError::Denied(DenyReason::UserDeclined)
+    );
+}
+
+#[tokio::test]
+async fn an_invite_creates_a_grant_only_once_the_host_confirms() {
+    let w = World::new().await;
+    let invite = Uuid::new_v4();
+    w.grants
+        .propose_for_invite(
+            invite,
+            Role::Collaborator,
+            GrantScope::Targets {
+                targets: vec![GrantTarget::Workspace("wa".into())],
+            },
+            claudette::relay::encoding::now_ms() + 60_000,
+        )
+        .unwrap();
+    // Accepting alone grants nothing.
+    assert_eq!(
+        w.connect().await.unwrap_err(),
+        SessionError::Denied(DenyReason::NoAccess)
+    );
+    // A confirmation with the wrong fingerprint grants nothing either.
+    assert_eq!(
+        w.grants
+            .confirm_invite(invite, w.kim_account, "1", None, None)
+            .unwrap_err(),
+        GrantError::FingerprintMismatch
+    );
+    let grant = w
+        .grants
+        .confirm_invite(invite, w.kim_account, &w.kim_fingerprint, None, None)
+        .unwrap();
+    assert_eq!(grant.role, Role::Collaborator);
+    assert!(
+        w.grants.invite_proposal(invite).unwrap().is_none(),
+        "used up"
+    );
+    let t = w.connect().await.unwrap();
+    assert_eq!(*t.role().borrow(), Some(Role::Collaborator));
+}

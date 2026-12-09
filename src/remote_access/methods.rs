@@ -131,6 +131,18 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_sign_out",
     "relay_remove_here",
     "relay_connect_device",
+    // Person grants, connected people and join approvals (#1126): never
+    // remotely writable (D30).
+    "relay_list_people",
+    "relay_person_fingerprint",
+    "relay_grant_person",
+    "relay_set_person_role",
+    "relay_remove_person",
+    "relay_end_session",
+    "relay_set_ask_before_join",
+    "relay_answer_join_request",
+    "relay_propose_invite_grant",
+    "relay_confirm_invite_grant",
 ];
 
 /// The lowest role that may call `method` remotely, or `None` when no

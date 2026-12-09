@@ -52,6 +52,7 @@ pub async fn start_on(app: &AppHandle, client: Arc<RelayClient>) -> Result<(), S
         server_name,
         env!("CARGO_PKG_VERSION"),
         DirectListenerConfig::default(),
+        Some(crate::relay_people::approvals(app)),
     )
     .await
     {
@@ -65,6 +66,20 @@ pub async fn start_on(app: &AppHandle, client: Arc<RelayClient>) -> Result<(), S
             Err(e)
         }
     }
+}
+
+/// The running host's person grants and live sessions, if it runs.
+pub async fn running(
+    app: &AppHandle,
+) -> Option<(
+    claudette::relay::grants::PersonGrants,
+    Arc<claudette::relay::session::SessionRegistry>,
+)> {
+    let state = app.try_state::<RelayHostState>()?;
+    let guard = state.host.lock().await;
+    guard
+        .as_ref()
+        .map(|h| (h.relay.grants().clone(), Arc::clone(h.relay.sessions())))
 }
 
 /// Stop serving: end relayed sessions, stop being connectable, close the

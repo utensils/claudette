@@ -10,8 +10,11 @@
 //! - [`transport`]: [`RelayTransport`], the guest's
 //!   [`crate::transport::Transport`] over a session.
 //! - [`registry`]: the host's logical sessions: caller identity and a role
-//!   that can change while the session is live, terminals that outlive a
-//!   transport for the grace period, revocation.
+//!   and scope that can change while the session is live, terminals that
+//!   outlive a transport for the grace period, revocation.
+//! - [`access`]: person grants for other accounts' devices (#1126), the
+//!   host user's per-connect approval, and applying grant changes to live
+//!   sessions.
 //! - [`direct`]: the direct upgrade (§11.1 to §11.3): candidates and
 //!   single-use tokens sent inside Noise, the signed upgrade proof, and the
 //!   guest's probe of the host's WSS listener with the certificate pinned.
@@ -25,6 +28,7 @@
 //! the same role checks as a paired WSS connection.
 
 pub mod acceptor;
+pub mod access;
 pub mod direct;
 pub mod engine;
 pub mod frame;
@@ -48,12 +52,13 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 pub use acceptor::{AcceptorConfig, AcceptorHandle, SessionServer, run_acceptor};
+pub use access::{GuestAccess, JoinApprovals, JoinRequest, apply_to_sessions};
 pub use direct::{
     Candidate, DirectEndpoint, DirectOffer, TransportPath, UpgradeRefusal, UpgradeRequest,
     UpgradeTokens,
 };
 pub use engine::{Inbound, SecureChannel, TrySendError};
-pub use guest::{ConnectOptions, connect, connect_with};
+pub use guest::{ConnectOptions, connect, connect_to_contact, connect_with};
 pub use noise::{SessionBinding, Side};
 pub use pipe::{PipeEnd, memory_pipe};
 pub use registry::{

@@ -16,7 +16,7 @@
 //! revocation leaves nothing to resume. A session ending hands its
 //! terminals to the registry's cleanup channel, whose owner closes them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,7 @@ use uuid::Uuid;
 use super::SessionTimings;
 use super::direct::{TransportPath, UpgradeTokens};
 use crate::relay::encoding::b64;
+use crate::remote_access::scope::Scope;
 use crate::remote_access::{CallerContext, Role};
 
 /// What an attached transport is told about its place in the session.
@@ -137,9 +138,14 @@ pub struct LogicalSession {
     pub id: Uuid,
     pub guest: GuestIdentity,
     pub started_at_ms: u64,
+    /// Follows the role, for the transports' `role_changed` notices.
     role: watch::Sender<Role>,
+    /// The role and scope every request is checked with, changed together
+    /// (a person grant edited, #1126).
+    access: Mutex<(Role, Arc<Scope>)>,
     inner: Mutex<Inner>,
-    ptys: Mutex<HashSet<u64>>,
+    /// Terminals the session opened, with the workspace each was opened in.
+    ptys: Mutex<HashMap<u64, Option<String>>>,
     /// `Some(reason)` once the session ended. Every transport serving the
     /// session watches it, including a pipe still draining after a move.
     ended: watch::Sender<Option<&'static str>>,
@@ -160,6 +166,10 @@ pub struct SessionSummary {
     pub device_fingerprint: String,
     pub account_fingerprint: String,
     pub role: Role,
+    /// What part of the machine the session may see (#1126).
+    pub scope: Scope,
+    /// The guest is a device of the host's own account.
+    pub own_account: bool,
     pub attached: bool,
     /// The transport the session's events travel on (§11.3).
     pub transport: TransportPath,
@@ -174,23 +184,40 @@ impl LogicalSession {
     /// The caller every request is checked as: the identity fixed at
     /// connect, with the role as it is now.
     pub fn caller(&self) -> CallerContext {
-        self.caller_with_role(self.role())
+        let (role, scope) = self.access();
+        self.caller_with(role, scope)
     }
 
     /// [`Self::caller`] with another role (closing terminals at the end of
     /// a session whose role was lowered meanwhile).
     pub fn caller_with_role(&self, role: Role) -> CallerContext {
+        self.caller_with(role, self.scope())
+    }
+
+    fn caller_with(&self, role: Role, scope: Arc<Scope>) -> CallerContext {
         CallerContext::relay_session(
             self.id.to_string(),
             self.guest.device_name.clone(),
             role,
+            scope,
             b64(&self.guest.device_id),
             self.guest.account_id.to_string(),
         )
     }
 
     pub fn role(&self) -> Role {
-        *self.role.borrow()
+        lock(&self.access).0
+    }
+
+    /// What the session may see now.
+    pub fn scope(&self) -> Arc<Scope> {
+        Arc::clone(&lock(&self.access).1)
+    }
+
+    /// The role and scope, read together.
+    pub fn access(&self) -> (Role, Arc<Scope>) {
+        let a = lock(&self.access);
+        (a.0, Arc::clone(&a.1))
     }
 
     /// Follow role changes (each attached transport sends `role_changed`).
@@ -201,19 +228,51 @@ impl LogicalSession {
     /// Change the role from the next request on (§11.5). Requests already
     /// running finish under the old one.
     pub fn set_role(&self, role: Role) {
+        lock(&self.access).0 = role;
         self.role
             .send_if_modified(|r| std::mem::replace(r, role) != role);
     }
 
-    /// Record a terminal the session opened. `false` when the session has
-    /// already ended: the caller closes it at once, since nothing else
-    /// will.
-    pub fn track_pty(&self, pty_id: u64) -> bool {
+    /// Change the role and scope together from the next request on
+    /// (§11.5, #1126). Terminals opened in workspaces the new scope no
+    /// longer covers (`in_scope` says no) are untracked and returned, for
+    /// the caller to close.
+    pub fn set_access(
+        &self,
+        role: Role,
+        scope: Arc<Scope>,
+        in_scope: impl Fn(&Scope, &str) -> bool,
+    ) -> Vec<u64> {
+        {
+            let mut a = lock(&self.access);
+            *a = (role, Arc::clone(&scope));
+        }
+        self.role
+            .send_if_modified(|r| std::mem::replace(r, role) != role);
+        if scope.is_machine() {
+            return Vec::new();
+        }
+        let mut ptys = lock(&self.ptys);
+        let outside: Vec<u64> = ptys
+            .iter()
+            .filter(|(_, ws)| !ws.as_deref().is_some_and(|w| in_scope(&scope, w)))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &outside {
+            ptys.remove(id);
+        }
+        outside
+    }
+
+    /// Record a terminal the session opened, in `workspace_id`. `false`
+    /// when the session has already ended: the caller closes it at once,
+    /// since nothing else will.
+    pub fn track_pty(&self, pty_id: u64, workspace_id: Option<String>) -> bool {
         let inner = lock(&self.inner);
         if matches!(inner.state, State::Ended(_)) {
             return false;
         }
-        lock(&self.ptys).insert(pty_id);
+        lock(&self.ptys).insert(pty_id, workspace_id);
         true
     }
 
@@ -221,9 +280,14 @@ impl LogicalSession {
         lock(&self.ptys).remove(&pty_id);
     }
 
+    /// Whether the session opened terminal `pty_id` and holds it open.
+    pub fn owns_pty(&self, pty_id: u64) -> bool {
+        lock(&self.ptys).contains_key(&pty_id)
+    }
+
     /// Terminals the session holds open.
     pub fn ptys(&self) -> Vec<u64> {
-        let mut v: Vec<u64> = lock(&self.ptys).iter().copied().collect();
+        let mut v: Vec<u64> = lock(&self.ptys).keys().copied().collect();
         v.sort_unstable();
         v
     }
@@ -287,6 +351,8 @@ impl LogicalSession {
             device_fingerprint: self.guest.device_fingerprint.clone(),
             account_fingerprint: self.guest.account_fingerprint.clone(),
             role: self.role(),
+            scope: (*self.scope()).clone(),
+            own_account: self.guest.own_account,
             attached: self.is_attached(),
             transport: self.transport_path(),
             started_at_ms: self.started_at_ms,
@@ -331,19 +397,25 @@ impl SessionRegistry {
 
     /// A new session, detached until its first transport attaches; it
     /// ends if none does within the grace period.
-    pub fn create(self: &Arc<Self>, guest: GuestIdentity, role: Role) -> Arc<LogicalSession> {
+    pub fn create(
+        self: &Arc<Self>,
+        guest: GuestIdentity,
+        role: Role,
+        scope: Scope,
+    ) -> Arc<LogicalSession> {
         let session = Arc::new(LogicalSession {
             id: Uuid::new_v4(),
             guest,
             started_at_ms: crate::relay::encoding::now_ms(),
             role: watch::channel(role).0,
+            access: Mutex::new((role, Arc::new(scope))),
             inner: Mutex::new(Inner {
                 state: State::Detached { generation: 0 },
                 ever_attached: false,
                 next_generation: 1,
                 path: TransportPath::Pipe,
             }),
-            ptys: Mutex::new(HashSet::new()),
+            ptys: Mutex::new(HashMap::new()),
             ended: watch::channel(None).0,
             handoff: Mutex::new(None),
             timings: self.timings,
@@ -565,7 +637,7 @@ impl SessionRegistry {
                 },
             );
         }
-        let ptys: Vec<u64> = lock(&session.ptys).drain().collect();
+        let ptys: Vec<u64> = lock(&session.ptys).drain().map(|(id, _)| id).collect();
         let _ = self.cleanup.send(Cleanup {
             session: Arc::clone(session),
             ptys,
@@ -578,6 +650,18 @@ impl SessionRegistry {
             lock(&self.sessions).values().map(|s| s.summary()).collect();
         v.sort_by_key(|s| s.started_at_ms);
         v
+    }
+
+    /// Hand terminals a live session must no longer hold (its scope
+    /// narrowed) to the cleanup channel, whose owner closes them.
+    pub fn close_ptys(&self, session: &Arc<LogicalSession>, ptys: Vec<u64>) {
+        if ptys.is_empty() {
+            return;
+        }
+        let _ = self.cleanup.send(Cleanup {
+            session: Arc::clone(session),
+            ptys,
+        });
     }
 
     /// Live sessions of one guest account.

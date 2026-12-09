@@ -41,10 +41,14 @@ async fn next_cleanup(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cleanup>) ->
 #[tokio::test]
 async fn grace_expiry_ends_the_session_and_returns_its_terminals() {
     let (reg, mut cleanup) = SessionRegistry::new(timings());
-    let s = reg.create(guest(1, true), Role::Owner);
+    let s = reg.create(
+        guest(1, true),
+        Role::Owner,
+        crate::remote_access::scope::Scope::Machine,
+    );
     let a = reg.attach(&s).unwrap();
     assert!(!a.resumed);
-    assert!(s.track_pty(7));
+    assert!(s.track_pty(7, None));
     reg.detach(&s, a.generation);
     assert!(reg.get(&s.id).is_some(), "held during the grace period");
     let c = next_cleanup(&mut cleanup).await;
@@ -64,9 +68,13 @@ async fn grace_expiry_ends_the_session_and_returns_its_terminals() {
 #[tokio::test]
 async fn resume_within_the_grace_period_keeps_the_terminals() {
     let (reg, mut cleanup) = SessionRegistry::new(timings());
-    let s = reg.create(guest(1, true), Role::Owner);
+    let s = reg.create(
+        guest(1, true),
+        Role::Owner,
+        crate::remote_access::scope::Scope::Machine,
+    );
     let first = reg.attach(&s).unwrap();
-    s.track_pty(3);
+    s.track_pty(3, None);
     reg.detach(&s, first.generation);
     let held = reg
         .reserve_resume(&s.id, &[1; 32], &acct(1))
@@ -86,7 +94,11 @@ async fn resume_within_the_grace_period_keeps_the_terminals() {
 #[tokio::test]
 async fn a_new_transport_replaces_the_attached_one() {
     let (reg, mut cleanup) = SessionRegistry::new(timings());
-    let s = reg.create(guest(1, true), Role::Owner);
+    let s = reg.create(
+        guest(1, true),
+        Role::Owner,
+        crate::remote_access::scope::Scope::Machine,
+    );
     let old = reg.attach(&s).unwrap();
     let new = reg.attach(&s).unwrap();
     assert_eq!(*old.signal.borrow(), AttachSignal::Replaced);
@@ -103,9 +115,13 @@ async fn a_new_transport_replaces_the_attached_one() {
 #[tokio::test]
 async fn ending_a_session_is_immediate_and_final() {
     let (reg, mut cleanup) = SessionRegistry::new(timings());
-    let s = reg.create(guest(1, true), Role::Owner);
+    let s = reg.create(
+        guest(1, true),
+        Role::Owner,
+        crate::remote_access::scope::Scope::Machine,
+    );
     let a = reg.attach(&s).unwrap();
-    s.track_pty(9);
+    s.track_pty(9, None);
     assert!(reg.end(&s, end_reason::DEVICE_REVOKED));
     assert_eq!(
         *a.signal.borrow(),
@@ -129,7 +145,7 @@ async fn ending_a_session_is_immediate_and_final() {
     assert_eq!(s.end_reason(), Some(end_reason::DEVICE_REVOKED));
     assert!(reg.attach(&s).is_none());
     assert!(
-        !s.track_pty(10),
+        !s.track_pty(10, None),
         "a terminal started after the end is not kept"
     );
     assert!(!reg.end(&s, end_reason::DEVICE_REVOKED), "ends once");
@@ -139,7 +155,11 @@ async fn ending_a_session_is_immediate_and_final() {
 #[tokio::test]
 async fn the_caller_carries_the_current_role_and_identity() {
     let (reg, _cleanup) = SessionRegistry::new(timings());
-    let s = reg.create(guest(4, false), Role::Operator);
+    let s = reg.create(
+        guest(4, false),
+        Role::Operator,
+        crate::remote_access::scope::Scope::Machine,
+    );
     let changes = s.subscribe_role();
     assert_eq!(s.caller().role, Role::Operator);
     s.set_role(Role::Viewer);
@@ -168,9 +188,13 @@ async fn resume_racing_the_grace_timer_has_one_winner() {
     let mut resumed = 0;
     let mut expired = 0;
     for i in 0..60u64 {
-        let s = reg.create(guest(1, true), Role::Owner);
+        let s = reg.create(
+            guest(1, true),
+            Role::Owner,
+            crate::remote_access::scope::Scope::Machine,
+        );
         let a = reg.attach(&s).unwrap();
-        s.track_pty(i);
+        s.track_pty(i, None);
         reg.detach(&s, a.generation);
         tokio::time::sleep(Duration::from_micros(18_000 + (i % 5) * 1_000)).await;
         let reg2 = Arc::clone(&reg);
@@ -212,7 +236,11 @@ async fn resume_racing_the_grace_timer_has_one_winner() {
 #[tokio::test]
 async fn resume_requires_the_same_guest_account() {
     let (reg, _cleanup) = SessionRegistry::new(timings());
-    let s = reg.create(guest(1, true), Role::Owner);
+    let s = reg.create(
+        guest(1, true),
+        Role::Owner,
+        crate::remote_access::scope::Scope::Machine,
+    );
     let a = reg.attach(&s).unwrap();
     reg.detach(&s, a.generation);
     assert_eq!(

@@ -204,7 +204,11 @@ fn fingerprints_are_64_hex_digits() {
 #[tokio::test]
 async fn attaching_directly_moves_the_session_and_ending_reaches_every_transport() {
     let (reg, _cleanup) = SessionRegistry::new(timings());
-    let s = reg.create(guest(1), Role::Owner);
+    let s = reg.create(
+        guest(1),
+        Role::Owner,
+        crate::remote_access::scope::Scope::Machine,
+    );
     let pipe = reg.attach(&s).unwrap();
     assert_eq!(s.transport_path(), TransportPath::Pipe);
     let mut ended = s.ended_signal();
@@ -238,7 +242,11 @@ async fn attaching_directly_moves_the_session_and_ending_reaches_every_transport
 #[tokio::test]
 async fn attaching_directly_to_a_detached_session_has_no_handoff() {
     let (reg, _cleanup) = SessionRegistry::new(timings());
-    let s = reg.create(guest(2), Role::Owner);
+    let s = reg.create(
+        guest(2),
+        Role::Owner,
+        crate::remote_access::scope::Scope::Machine,
+    );
     let (_direct, handoff) = reg.attach_direct(&s).unwrap();
     assert!(handoff.is_none());
     let reg = Arc::clone(&reg);
@@ -328,7 +336,11 @@ fn only_unexpired_tokens_count_as_live() {
 #[tokio::test]
 async fn only_an_attached_direct_transport_counts_as_a_direct_attachment() {
     let (registry, _cleanup) = SessionRegistry::new(timings());
-    let session = registry.create(guest(1), Role::Owner);
+    let session = registry.create(
+        guest(1),
+        Role::Owner,
+        crate::remote_access::scope::Scope::Machine,
+    );
     let pipe = registry.attach(&session).unwrap();
     assert!(!registry.has_direct_attachment());
     let (direct, _handoff) = registry.attach_direct(&session).unwrap();

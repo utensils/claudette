@@ -2,9 +2,13 @@
 //! responder on each pipe, and hand established sessions to a
 //! [`SessionServer`] (`relay/PROTOCOL.md` §8.2, §8.5, §10, §11.4, §11.5).
 //!
-//! Who may connect (§8.2 step 4, phase 1): every active device of the
-//! host's own account is an Owner. Any other account has no grant yet and
-//! is denied (`no_access`) without asking the user. An offer that fails
+//! Who may connect (§8.2 step 4): every active device of the host's own
+//! account is an Owner of the whole machine. A device of another account
+//! gets the role and scope its person grant gives ([`GuestAccess`],
+//! #1126); without a grant it is denied (`no_access`) without asking the
+//! user. With "ask me before anyone joins" on, a person with a grant is
+//! also refused (`user_declined`) until the host user approves the
+//! connect. An offer that fails
 //! verification (bad signature, replay, clock, an unpinned account) gets
 //! no answer at all: the host cannot sign a response to a request it
 //! could not verify, and the relay times the request out (§8.4).
@@ -29,6 +33,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use super::access::{GuestAccess, JoinRequest, apply_to_session};
 use super::direct::{DIRECT_WSS, DirectContext, DirectOffer, hello_has, offer_for};
 use super::engine::{Inbound, SecureChannel};
 use super::noise::{SessionBinding, Side, handshake};
@@ -44,6 +49,7 @@ use crate::relay::encoding::parse_uuid;
 use crate::relay::layouts::{ConnectDecision, DenyReason};
 use crate::relay::signaling::{ConnectOffer, PipeReady, RelayEvent, VerifiedOffer};
 use crate::remote_access::Role;
+use crate::remote_access::scope::Scope;
 
 /// Serves established sessions. `claudette-server` implements it over its
 /// `RpcHost`.
@@ -75,6 +81,9 @@ pub struct AcceptorConfig {
     /// The direct WSS listener to offer guests (§11.1). `None`: sessions
     /// stay on the pipe, and the host's hello does not list `direct_wss`.
     pub direct: Option<Arc<dyn DirectOffer>>,
+    /// Person grants for devices of other accounts (#1126). `None`: every
+    /// other account is refused.
+    pub access: Option<Arc<dyn GuestAccess>>,
 }
 
 impl std::fmt::Debug for AcceptorConfig {
@@ -83,6 +92,7 @@ impl std::fmt::Debug for AcceptorConfig {
             .field("server_name", &self.server_name)
             .field("app_version", &self.app_version)
             .field("direct", &self.direct.is_some())
+            .field("access", &self.access.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -221,7 +231,7 @@ async fn event_loop(
             }
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
             _ = recheck.tick() => {
-                recheck_all(&registry, &signaling, &mut tasks);
+                recheck_all(&registry, &signaling, config.access.as_ref(), &mut tasks);
             }
             event = events.recv() => {
                 let event = match event {
@@ -231,7 +241,7 @@ async fn event_loop(
                         // may have been for a live session: re-check them
                         // all rather than wait for the next interval.
                         tracing::warn!(target: "claudette::relay", n, "acceptor missed relay events; re-checking live sessions");
-                        recheck_all(&registry, &signaling, &mut tasks);
+                        recheck_all(&registry, &signaling, config.access.as_ref(), &mut tasks);
                         continue;
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -247,8 +257,9 @@ async fn event_loop(
                         let signaling = Arc::clone(&signaling);
                         let pending = Arc::clone(&pending);
                         let floors = Arc::clone(&floors);
+                        let access = config.access.clone();
                         tasks.spawn(async move {
-                            answer_offer(registry, signaling, pending, floors, offer, slot).await;
+                            answer_offer(registry, signaling, pending, floors, access, offer, slot).await;
                         });
                     }
                     RelayEvent::PipeReady(ready) if ready.role == "responder" => {
@@ -284,6 +295,7 @@ async fn event_loop(
                             tasks.spawn(recheck_account(
                                 Arc::clone(&registry),
                                 Arc::clone(&signaling),
+                                config.access.clone(),
                                 account,
                             ));
                         }
@@ -301,6 +313,7 @@ async fn event_loop(
                             tasks.spawn(recheck_account(
                                 Arc::clone(&registry),
                                 Arc::clone(&signaling),
+                                config.access.clone(),
                                 account,
                             ));
                         }
@@ -328,6 +341,7 @@ async fn event_loop(
 fn recheck_all(
     registry: &Arc<SessionRegistry>,
     signaling: &Arc<dyn Signaling>,
+    access: Option<&Arc<dyn GuestAccess>>,
     tasks: &mut tokio::task::JoinSet<()>,
 ) {
     let accounts: HashSet<Uuid> = registry.all().iter().map(|s| s.guest.account_id).collect();
@@ -335,6 +349,7 @@ fn recheck_all(
         tasks.spawn(recheck_account(
             Arc::clone(registry),
             Arc::clone(signaling),
+            access.cloned(),
             account,
         ));
     }
@@ -355,9 +370,63 @@ pub(crate) enum Decision {
     Deny(DenyReason),
 }
 
-pub(crate) fn decide(registry: &Arc<SessionRegistry>, offer: &VerifiedOffer) -> Decision {
+/// The role and scope a verified offer's guest gets, or why not
+/// (§8.2 step 4): own devices are Owners of the whole machine; another
+/// account gets what its grant gives, after the host user's approval when
+/// "ask me before anyone joins" is on. A resume needs neither: the live
+/// session already carries its (live-updated) access.
+pub(crate) async fn admit(
+    registry: &Arc<SessionRegistry>,
+    access: Option<&Arc<dyn GuestAccess>>,
+    offer: &VerifiedOffer,
+) -> Result<(Role, Scope), DenyReason> {
+    if offer.own_account {
+        return Ok((Role::Owner, Scope::Machine));
+    }
+    let access = access.ok_or(DenyReason::NoAccess)?;
+    let account = offer.request.guest_account_id;
+    let (role, scope) = access
+        .resolve(account, &offer.guest_account_fingerprint)
+        .ok_or(DenyReason::NoAccess)?;
+    if offer.request.resume_session_id.is_some() {
+        return Ok((role, scope));
+    }
+    if registry.other_account_sessions(&account) >= MAX_SESSIONS_PER_OTHER_ACCOUNT {
+        return Err(DenyReason::Busy);
+    }
+    if access.ask_before_join() {
+        let request = JoinRequest {
+            id: Uuid::new_v4().to_string(),
+            account_id: account.to_string(),
+            display_name: offer.display_name.clone(),
+            account_fingerprint: offer.guest_account_fingerprint.clone(),
+            device_name: offer.guest.name.clone(),
+            device_fingerprint: offer.guest.fingerprint(),
+            role,
+            requested_at_ms: crate::relay::encoding::now_ms(),
+        };
+        if !access.approve_join(request).await {
+            return Err(DenyReason::UserDeclined);
+        }
+        // The grant may have changed while the prompt was up.
+        return access
+            .resolve(account, &offer.guest_account_fingerprint)
+            .ok_or(DenyReason::NoAccess);
+    }
+    Ok((role, scope))
+}
+
+pub(crate) fn decide(
+    registry: &Arc<SessionRegistry>,
+    offer: &VerifiedOffer,
+    admitted: Result<(Role, Scope), DenyReason>,
+) -> Decision {
     let guest_device = offer.request.guest_device_id;
     if let Some(resume) = offer.request.resume_session_id {
+        // No grant any more: nothing to resume.
+        if let Err(reason) = admitted {
+            return Decision::Deny(reason);
+        }
         return match registry.reserve_resume(
             &resume,
             &guest_device,
@@ -372,10 +441,9 @@ pub(crate) fn decide(registry: &Arc<SessionRegistry>, offer: &VerifiedOffer) -> 
             Err(_) => Decision::Deny(DenyReason::ResumeUnknown),
         };
     }
-    // Phase 1 grants: own devices are Owners; nobody else has a grant.
-    let role = offer.own_account.then_some(Role::Owner);
-    let Some(role) = role else {
-        return Decision::Deny(DenyReason::NoAccess);
+    let (role, scope) = match admitted {
+        Ok(a) => a,
+        Err(reason) => return Decision::Deny(reason),
     };
     let account = offer.request.guest_account_id;
     if !offer.own_account
@@ -393,6 +461,7 @@ pub(crate) fn decide(registry: &Arc<SessionRegistry>, offer: &VerifiedOffer) -> 
             account_fingerprint: offer.guest_account_fingerprint.clone(),
         },
         role,
+        scope,
     ))
 }
 
@@ -401,6 +470,7 @@ async fn answer_offer(
     signaling: Arc<dyn Signaling>,
     pending: Pending,
     floors: Arc<Floors>,
+    access: Option<Arc<dyn GuestAccess>>,
     offer: ConnectOffer,
     slot: tokio::sync::OwnedSemaphorePermit,
 ) {
@@ -425,6 +495,7 @@ async fn answer_offer(
         tokio::spawn(recheck_account(
             Arc::clone(&registry),
             Arc::clone(&signaling),
+            access.clone(),
             account,
         ));
     }
@@ -435,7 +506,8 @@ async fn answer_offer(
         return;
     }
     let request_id = verified.request.request_id;
-    let decision = match decide(&registry, &verified) {
+    let admitted = admit(&registry, access.as_ref(), &verified).await;
+    let decision = match decide(&registry, &verified, admitted) {
         Decision::Accept(session) => {
             let session_id = session.id;
             // Recorded before answering: the pipe ticket can follow the
@@ -536,7 +608,13 @@ async fn establish(
         match verify_peer_head(&*signaling, account, &guest_hello).await {
             Ok(PeerHead::Current) => {}
             Ok(PeerHead::Advanced) => {
-                recheck_account(Arc::clone(&registry), Arc::clone(&signaling), account).await;
+                recheck_account(
+                    Arc::clone(&registry),
+                    Arc::clone(&signaling),
+                    config.access.clone(),
+                    account,
+                )
+                .await;
             }
             Ok(PeerHead::Rollback(why)) => {
                 if let Ok((_, seq, hash)) = parse_head(&guest_hello) {
@@ -581,6 +659,16 @@ async fn establish(
                     .is_some()
             }) {
                 registry.end(&session, end_reason::DEVICE_REVOKED);
+            }
+        }
+        // And against the grant as it is now: one removed or narrowed
+        // between the offer and here applies before the first request.
+        if !session.is_ended() && !session.guest.own_account {
+            match config.access.as_deref() {
+                Some(access) => apply_to_session(&registry, access, &session),
+                None => {
+                    registry.end(&session, end_reason::ACCESS_REVOKED);
+                }
             }
         }
         tracing::info!(
@@ -631,10 +719,12 @@ async fn establish(
 }
 
 /// Re-validate one guest account and end the sessions of devices that are
-/// no longer active in it.
+/// no longer active in it, then re-apply its person grant to the sessions
+/// left (a change the host made while a live apply was missed).
 pub(crate) async fn recheck_account(
     registry: Arc<SessionRegistry>,
     signaling: Arc<dyn Signaling>,
+    access: Option<Arc<dyn GuestAccess>>,
     account: Uuid,
 ) {
     let sessions = registry.sessions_of_account(&account);
@@ -657,6 +747,17 @@ pub(crate) async fn recheck_account(
                     reason,
                     "ended a relayed session after an access change"
                 );
+            }
+        }
+    }
+    for s in registry.sessions_of_account(&account) {
+        if s.guest.own_account {
+            continue;
+        }
+        match access.as_deref() {
+            Some(access) => apply_to_session(&registry, access, &s),
+            None => {
+                registry.end(&s, end_reason::ACCESS_REVOKED);
             }
         }
     }

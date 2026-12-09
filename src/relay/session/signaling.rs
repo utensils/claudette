@@ -140,6 +140,20 @@ pub trait Signaling: Send + Sync + 'static {
         host_device_id: [u8; 32],
         resume_session_id: Option<Uuid>,
     ) -> Result<PendingConnect, RelayError>;
+    /// Ask a device of another, pinned account (phase 2: a person who
+    /// shared a machine). Clients that cannot yet reach other accounts
+    /// refuse.
+    async fn send_contact_connect_request(
+        &self,
+        host_account: Uuid,
+        host_device_id: [u8; 32],
+        resume_session_id: Option<Uuid>,
+    ) -> Result<PendingConnect, RelayError> {
+        let _ = (host_account, host_device_id, resume_session_id);
+        Err(RelayError::Mismatch(
+            "this client cannot connect to another account's devices",
+        ))
+    }
     async fn cancel_connect(&self, pending: &PendingConnect) -> Result<(), RelayError>;
     fn verify_connect_answer(
         &self,

@@ -18,6 +18,7 @@ mod pty;
 mod pty_tracker;
 #[cfg(feature = "server")]
 mod relay_host;
+mod relay_people;
 mod relay_ui;
 mod remote;
 #[cfg(feature = "server")]
@@ -667,6 +668,7 @@ fn main() {
         .manage(app_state)
         .manage(remote_manager)
         .manage(relay_ui::RelayUiState::default())
+        .manage(relay_people::RelayPeopleState::default())
         .manage(mcp_supervisor)
         .manage(claudette::process_watch::ChildProcessWatch::default());
     #[cfg(feature = "server")]
@@ -1422,6 +1424,16 @@ fn main() {
             commands::relay::relay_sign_out,
             commands::relay::relay_remove_here,
             commands::relay::relay_connect_device,
+            commands::relay_people::relay_list_people,
+            commands::relay_people::relay_person_fingerprint,
+            commands::relay_people::relay_grant_person,
+            commands::relay_people::relay_set_person_role,
+            commands::relay_people::relay_remove_person,
+            commands::relay_people::relay_end_session,
+            commands::relay_people::relay_set_ask_before_join,
+            commands::relay_people::relay_answer_join_request,
+            commands::relay_people::relay_propose_invite_grant,
+            commands::relay_people::relay_confirm_invite_grant,
             // Usage
             commands::usage::get_claude_code_usage,
             commands::usage::get_session_usage,
