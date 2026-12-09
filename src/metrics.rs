@@ -785,6 +785,7 @@ mod tests {
     use crate::db::Database;
 
     fn setup_db() -> (tempfile::TempDir, std::path::PathBuf) {
+        assert_holds_local_tz_lock();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("claudette.db");
         let _db = Database::open(&path).unwrap();
@@ -1346,10 +1347,40 @@ mod tests {
     // lock is never nested.
     pub(super) static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    thread_local! {
+        static HOLDS_TZ_LOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Proof that the current test thread holds [`ENV_MUTEX`]. Dropping it
+    /// clears the thread-local flag before the mutex is released.
+    pub(super) struct LocalTzLock {
+        _guard: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for LocalTzLock {
+        fn drop(&mut self) {
+            HOLDS_TZ_LOCK.with(|h| h.set(false));
+        }
+    }
+
     /// Holds [`ENV_MUTEX`] for the rest of the calling test. Poisoning is
     /// ignored: a panicking test must not cascade into every later one.
-    pub(super) fn local_tz_lock() -> std::sync::MutexGuard<'static, ()> {
-        ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner())
+    pub(super) fn local_tz_lock() -> LocalTzLock {
+        let guard = ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        HOLDS_TZ_LOCK.with(|h| h.set(true));
+        LocalTzLock { _guard: guard }
+    }
+
+    /// Fails the calling test unless it took [`local_tz_lock`] first. Every
+    /// test database is created through a `setup_db` that calls this, so a
+    /// test that forgets the lock fails on every run instead of racing the
+    /// TZ-override tests only when the scheduler happens to overlap them.
+    pub(super) fn assert_holds_local_tz_lock() {
+        assert!(
+            HOLDS_TZ_LOCK.with(|h| h.get()),
+            "metrics tests read the local time zone; take `local_tz_lock()` \
+             as the test's first statement"
+        );
     }
 
     #[cfg(unix)]
