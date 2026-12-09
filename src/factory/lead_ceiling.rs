@@ -46,6 +46,7 @@ use super::orchestration::{LEAD_RESPONDED, RUN_ATTENTION_CLEARED, RUN_NEEDS_ATTE
 use super::prompt_escalation::{PROMPT_ESCALATED, open_prompts};
 
 mod commands;
+mod lex;
 
 /// `data.event` of the note written when the lead's approval is refused.
 pub const LEAD_APPROVAL_REFUSED: &str = "lead_approval_refused";
@@ -515,6 +516,8 @@ pub fn scope_for_run(db: &Database, run: &FactoryRun) -> Result<ApprovalScope> {
         .and_then(|r| r.base_branch);
     let mut extra: Vec<&str> = Vec::new();
     if let Some(b) = base_branch.as_deref() {
+        // Stored as `origin/main`; a bare `release/2.x` is kept whole too.
+        extra.push(b.trim());
         extra.push(local_branch_of_remote(b));
     }
     if let Some(b) = factory.integration_branch.as_deref() {

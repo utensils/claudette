@@ -1,21 +1,26 @@
 //! Shell commands the lead may never approve (rule 1 of the module docs).
 //!
 //! A command is read with the review gate's own parsing
-//! (`permissions::shell_words`): shell wrappers are unwrapped, and a command
-//! that is one plain word list is judged word by word. Anything else (quotes,
-//! `&&`, pipes, redirects, substitutions) is scanned roughly: split into
-//! segments at the shell's operators, each judged like a plain command, and
-//! redirect targets checked. The scan over-splits on purpose and is used only
-//! to refuse; it never makes a command more trusted than its words.
+//! (`permissions::shell_words`) first: a simple shell wrapper around one
+//! plain word list is judged word by word. Anything else (quotes, Codex's
+//! shlex-quoted wrappers, `&&`, pipes, redirects, substitutions) is split by
+//! [`super::lex`] into its simple commands, quotes grouping words as the
+//! shell does; each command is judged like a plain one, nested scripts
+//! (`bash -c`, `eval`, substitutions) are judged in turn, and redirect
+//! targets are checked. Only text a reader cannot see (piped into a shell,
+//! a substitution run as code, an unbalanced line) is judged by what it
+//! mentions instead.
 
 use crate::permissions::shell_words::{WRAPPER_SHELLS, plain_words, unwrap_shell};
 
+use super::lex::{Segment, Sub, lex};
 use super::{ApprovalScope, Base, OwnerOnly, Place, place};
 
 type Verdict = Result<(), OwnerOnly>;
 
-/// How deep nested shell wrappers are unwrapped.
-const MAX_WRAPPERS: usize = 4;
+/// How deep commands may nest (`bash -c`, `eval`, substitutions) before
+/// the command is the owner's.
+const MAX_DEPTH: usize = 6;
 
 /// Judge one command line, run in `cwd` (the worktree when `None`).
 pub(super) fn judge(command: &str, cwd: Option<&str>, scope: &ApprovalScope) -> Verdict {
@@ -23,24 +28,23 @@ pub(super) fn judge(command: &str, cwd: Option<&str>, scope: &ApprovalScope) -> 
     if command.is_empty() {
         return Err(OwnerOnly::new("it does not show the command it would run"));
     }
-    let base = Base::start(cwd, scope);
-    let mut text = command;
-    let mut malformed = false;
-    for _ in 0..MAX_WRAPPERS {
-        match unwrap_shell(text) {
-            Some(inner) if inner != text => text = inner.trim(),
-            Some(_) => break,
-            None => {
-                malformed = true;
-                break;
-            }
-        }
+    let mut state = State::new(Base::start(cwd, scope));
+    judge_text(command, &mut state, scope)
+}
+
+/// Judge `text`, a command line, from `state`.
+fn judge_text(text: &str, state: &mut State, scope: &ApprovalScope) -> Verdict {
+    if state.depth > MAX_DEPTH {
+        return Err(OwnerOnly::new("it nests commands too deeply to read"));
     }
-    let mut state = State::new(base);
-    if !malformed && let Some(words) = plain_words(text) {
-        return judge_words(&words, &mut state, scope);
+    let text = text.trim();
+    // The review gate's path: one wrapper level around one plain command.
+    if let Some(inner) = unwrap_shell(text)
+        && let Some(words) = plain_words(inner)
+    {
+        return judge_words(&words, state, scope);
     }
-    rough(text, state, malformed, scope)
+    rough(text, state, scope)
 }
 
 /// What earlier segments of a compound command changed.
@@ -49,6 +53,10 @@ struct State {
     base: Base,
     /// A `git checkout`/`switch` to a protected branch came first.
     on_protected: bool,
+    /// The words of the command whose output this one reads (`a | b`).
+    feeder: Option<Vec<String>>,
+    /// How deep in nested scripts this command is.
+    depth: usize,
 }
 
 impl State {
@@ -56,11 +64,22 @@ impl State {
         Self {
             base,
             on_protected: false,
+            feeder: None,
+            depth: 0,
+        }
+    }
+
+    /// The state a nested script starts from.
+    fn nested(&self) -> Self {
+        Self {
+            base: self.base.clone(),
+            on_protected: self.on_protected,
+            feeder: None,
+            depth: self.depth + 1,
         }
     }
 }
 
-/// The command's name: its last path part, lower-cased, without `.exe`.
 fn command_name(word: &str) -> String {
     let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
     let name = name.to_ascii_lowercase();
@@ -84,13 +103,15 @@ fn is_assignment(word: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Drop leading assignments and the wrappers that run the rest as a
-/// command (`env X=1`, `nohup`, `time`, `xargs`, `bash -c`, ...). `sudo`
-/// and an `env` that only prints are refused here.
-fn strip_prefixes<'w, 'a>(mut words: &'w [&'a str]) -> Result<&'w [&'a str], OwnerOnly> {
+/// Drop leading assignments, shell keywords and the wrappers that run the
+/// rest as a command (`env X=1`, `nohup`, `time`, `xargs`, ...). `sudo` and
+/// an `env` that only prints are refused here. The flag is whether `xargs`
+/// was passed: the command's arguments then come from its input.
+fn strip_prefixes<'w, 'a>(mut words: &'w [&'a str]) -> Result<(&'w [&'a str], bool), OwnerOnly> {
+    let mut via_xargs = false;
     loop {
         let Some(first) = words.first() else {
-            return Ok(words);
+            return Ok((words, via_xargs));
         };
         if is_assignment(first) {
             words = &words[1..];
@@ -114,10 +135,8 @@ fn strip_prefixes<'w, 'a>(mut words: &'w [&'a str]) -> Result<&'w [&'a str], Own
                     ));
                 }
             }
-            // Shell keywords and groups lead the command they guard; `eval`
-            // runs its arguments as one.
-            "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "{" | "!" | "eval"
-            | "invoke-expression" | "iex" => {
+            // Shell keywords and groups lead the command they guard.
+            "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "{" | "!" => {
                 words = &words[1..];
             }
             "command" | "builtin" | "exec" | "nohup" | "time" | "nice" | "stdbuf"
@@ -129,24 +148,71 @@ fn strip_prefixes<'w, 'a>(mut words: &'w [&'a str]) -> Result<&'w [&'a str], Own
                 words = words.get(1..).unwrap_or_default();
             }
             "xargs" => {
+                via_xargs = true;
                 words = skip_flags(
                     &words[1..],
                     &["-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a"],
                 );
             }
-            _ if is_shell(&name)
-                && words.get(1).is_some_and(|f| {
-                    matches!(*f, "-c" | "-lc" | "-ic" | "/c" | "-Command" | "-command")
-                }) =>
-            {
-                words = &words[2..];
-            }
-            _ => return Ok(words),
+            _ => return Ok((words, via_xargs)),
         }
     }
 }
 
-/// `words` past its leading flags; a flag in `with_value` also takes the
+/// The flags that hand a shell its script.
+fn is_script_flag(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-c" | "-lc" | "-ic" | "-lic" | "/c" | "/C" | "-Command" | "-command"
+    )
+}
+
+/// Interpreters whose one-liners are judged by what they mention.
+fn is_interpreter(name: &str) -> bool {
+    name.starts_with("python")
+        || matches!(
+            name,
+            "node" | "nodejs" | "ruby" | "perl" | "php" | "deno" | "bun"
+        )
+}
+
+/// The code of an interpreter one-liner (`python -c <code>`, `node -e`, …).
+fn one_liner<'a>(args: &[&'a str]) -> Option<&'a str> {
+    let at = args
+        .iter()
+        .position(|a| matches!(*a, "-c" | "-e" | "-E" | "--eval" | "-p" | "--print" | "-r"))?;
+    args.get(at + 1).copied()
+}
+
+/// Commands that delete or overwrite the paths they are given.
+const OVERWRITE_VERBS: &[&str] = &[
+    "rm", "rmdir", "unlink", "shred", "truncate", "mv", "cp", "ln", "install", "rsync", "dd",
+    "tee", "chmod", "chown", "chgrp", "sed", "touch",
+];
+
+/// Whether the command feeding an `xargs` names only paths inside the
+/// worktree, and is one that lists paths.
+fn fed_from_worktree(state: &State, scope: &ApprovalScope) -> bool {
+    let Some(feeder) = &state.feeder else {
+        return false;
+    };
+    let words: Vec<&str> = feeder.iter().map(String::as_str).collect();
+    let Ok((words, _)) = strip_prefixes(&words) else {
+        return false;
+    };
+    let Some((first, args)) = words.split_first() else {
+        return false;
+    };
+    let lists = matches!(
+        command_name(first).as_str(),
+        "find" | "fd" | "ls" | "git" | "rg" | "grep" | "echo" | "printf"
+    );
+    lists
+        && positional(args)
+            .iter()
+            .all(|w| place(w, &state.base, scope) == Place::Inside)
+}
+
 /// next word.
 fn skip_flags<'w, 'a>(mut words: &'w [&'a str], with_value: &[&str]) -> &'w [&'a str] {
     while let Some(first) = words.first() {
@@ -200,16 +266,39 @@ fn judge_words(words: &[&str], state: &mut State, scope: &ApprovalScope) -> Verd
             return Err(OwnerOnly::new(format!("it reads {what}")));
         }
     }
-    let words = strip_prefixes(words)?;
+    let (words, via_xargs) = strip_prefixes(words)?;
     let Some((first, args)) = words.split_first() else {
         return Ok(());
     };
     let name = command_name(first);
+    if via_xargs && OVERWRITE_VERBS.contains(&name.as_str()) && !fed_from_worktree(state, scope) {
+        return Err(OwnerOnly::new(format!(
+            "it runs `{name}` on paths read from its input (`xargs`), which may be outside \
+             the run's worktree"
+        )));
+    }
     let pos = positional(args);
     match name.as_str() {
         "cd" | "pushd" | "chdir" | "set-location" | "sl" => {
             state.base = state.base.cd(pos.first().copied());
             Ok(())
+        }
+        "eval" | "invoke-expression" | "iex" => {
+            judge_text(&args.join(" "), &mut state.nested(), scope)
+        }
+        _ if is_shell(&name) && args.first().is_some_and(|f| is_script_flag(f)) => {
+            match args.get(1) {
+                Some(script) => judge_text(script, &mut state.nested(), scope),
+                None => Ok(()),
+            }
+        }
+        _ if is_interpreter(&name) => {
+            match one_liner(args).and_then(|code| code_mention(code, &state.base, scope)) {
+                Some(what) => Err(OwnerOnly::new(format!(
+                    "its `{name}` one-liner touches {what}"
+                ))),
+                None => Ok(()),
+            }
         }
         "git" => git(args, state, scope),
         "gh" => gh(args, scope),
@@ -225,6 +314,29 @@ fn judge_words(words: &[&str], state: &mut State, scope: &ApprovalScope) -> Verd
         "dd" => {
             let outs: Vec<&str> = args.iter().filter_map(|a| a.strip_prefix("of=")).collect();
             targets(&outs, "writes", state, scope)
+        }
+        "sed" => sed(args, state, scope),
+        "curl" => curl(args, state, scope),
+        "wget" => wget(args, state, scope),
+        "tar" | "bsdtar" | "gtar" => tar(args, state, scope),
+        "unzip" => {
+            let dir = args
+                .iter()
+                .position(|a| *a == "-d")
+                .and_then(|at| args.get(at + 1).copied())
+                .unwrap_or(".");
+            targets(&[dir], "extracts into", state, scope)
+        }
+        "chmod" | "chown" | "chgrp" => {
+            let recursive = args.iter().any(|a| {
+                *a == "--recursive"
+                    || (a.starts_with('-') && !a.starts_with("--") && a.contains('R'))
+            });
+            if recursive {
+                targets(pos.get(1..).unwrap_or_default(), "changes", state, scope)
+            } else {
+                Ok(())
+            }
         }
         "find" => find(args, state, scope),
         "printenv" => printenv(&pos),
@@ -251,6 +363,193 @@ fn judge_words(words: &[&str], state: &mut State, scope: &ApprovalScope) -> Verd
         "aws" | "gcloud" | "vault" | "op" => secrets_fetch(&name, args),
         _ => Ok(()),
     }
+}
+
+/// `sed -i`: the files it edits in place.
+fn sed(args: &[&str], state: &State, scope: &ApprovalScope) -> Verdict {
+    let in_place = args.iter().any(|a| {
+        a.starts_with("--in-place")
+            || (a.starts_with('-') && !a.starts_with("--") && a.contains('i'))
+    });
+    if !in_place {
+        return Ok(());
+    }
+    let mut has_script = false;
+    let mut pos = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match *arg {
+            "-e" | "-f" | "--expression" | "--file" => {
+                has_script = true;
+                iter.next();
+            }
+            a if a.starts_with("--expression=") || a.starts_with("--file=") => has_script = true,
+            a if a.starts_with('-') && a.len() > 1 => {}
+            a => pos.push(a),
+        }
+    }
+    let files = if has_script {
+        &pos[..]
+    } else {
+        pos.get(1..).unwrap_or_default()
+    };
+    targets(files, "edits in place", state, scope)
+}
+
+/// Where `curl` writes: `-o`/`--output`, and with `-O` the current (or
+/// `--output-dir`) directory.
+fn curl(args: &[&str], state: &State, scope: &ApprovalScope) -> Verdict {
+    let mut outs: Vec<&str> = Vec::new();
+    let mut remote_name = false;
+    let mut dir = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match *arg {
+            "--output" => outs.extend(iter.next().copied()),
+            "--output-dir" => dir = iter.next().copied(),
+            "--remote-name" | "--remote-name-all" => remote_name = true,
+            a if a.starts_with("--output=") => outs.push(&a["--output=".len()..]),
+            a if a.starts_with("--output-dir=") => dir = Some(&a["--output-dir=".len()..]),
+            a if a.starts_with('-') && !a.starts_with("--") => {
+                let flags = &a[1..];
+                remote_name |= flags.contains('O');
+                if let Some(at) = flags.find('o') {
+                    let rest = &flags[at + 1..];
+                    if rest.is_empty() {
+                        outs.extend(iter.next().copied());
+                    } else {
+                        outs.push(rest);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if remote_name {
+        outs.push(dir.unwrap_or("."));
+    }
+    outs.retain(|o| *o != "-");
+    targets(&outs, "downloads to", state, scope)
+}
+
+/// Where `wget` writes: `-O`/`--output-document`, else the current (or
+/// `-P`) directory.
+fn wget(args: &[&str], state: &State, scope: &ApprovalScope) -> Verdict {
+    let mut outs: Vec<&str> = Vec::new();
+    let mut dir = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match *arg {
+            "-O" | "--output-document" => outs.extend(iter.next().copied()),
+            "-P" | "--directory-prefix" => dir = iter.next().copied(),
+            a if a.starts_with("--output-document=") => {
+                outs.push(&a["--output-document=".len()..]);
+            }
+            a if a.starts_with("--directory-prefix=") => {
+                dir = Some(&a["--directory-prefix=".len()..]);
+            }
+            a if a.starts_with("-O") => outs.push(&a[2..]),
+            a if a.starts_with("-P") => dir = Some(&a[2..]),
+            _ => {}
+        }
+    }
+    if outs.is_empty() {
+        outs.push(dir.unwrap_or("."));
+    }
+    outs.retain(|o| *o != "-");
+    targets(&outs, "downloads to", state, scope)
+}
+
+/// `tar`: extracting writes into `-C` (or the current directory); creating
+/// writes the `-f` archive.
+fn tar(args: &[&str], state: &State, scope: &ApprovalScope) -> Verdict {
+    // Short flag clusters: the first word (old style `xzf`) and `-xzf`.
+    let clusters: Vec<(usize, &str)> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            (*i == 0 && !a.starts_with("--")) || (a.starts_with('-') && !a.starts_with("--"))
+        })
+        .map(|(i, a)| (i, a.trim_start_matches('-')))
+        .filter(|(_, a)| a.chars().all(|c| c.is_ascii_alphabetic()))
+        .collect();
+    let long = |names: &[&str]| args.iter().any(|a| names.contains(a));
+    let extract = long(&["--extract", "--get"]) || clusters.iter().any(|(_, c)| c.contains('x'));
+    let create = long(&["--create", "--append", "--update"])
+        || clusters.iter().any(|(_, c)| c.contains(['c', 'r', 'u']));
+    let mut dir = ".";
+    let mut file = None;
+    let mut iter = args.iter().enumerate();
+    while let Some((i, arg)) = iter.next() {
+        match *arg {
+            "-C" | "--directory" => {
+                if let Some((_, d)) = iter.next() {
+                    dir = d;
+                }
+            }
+            "--file" => file = iter.next().map(|(_, f)| *f),
+            a if a.starts_with("--directory=") => dir = &a["--directory=".len()..],
+            a if a.starts_with("--file=") => file = Some(&a["--file=".len()..]),
+            _ if clusters.iter().any(|(at, c)| *at == i && c.contains('f')) => {
+                file = args.get(i + 1).copied();
+            }
+            _ => {}
+        }
+    }
+    if extract {
+        targets(&[dir], "extracts into", state, scope)?;
+    }
+    if create && let Some(file) = file.filter(|f| *f != "-") {
+        targets(&[file], "writes", state, scope)?;
+    }
+    Ok(())
+}
+
+/// Directories a one-liner may name although they are outside the worktree.
+fn temp_path(path: &str) -> bool {
+    [
+        "/tmp",
+        "/private/tmp",
+        "/var/folders",
+        "/private/var/folders",
+        "/dev",
+    ]
+    .iter()
+    .any(|t| path == *t || path.starts_with(&format!("{t}/")))
+}
+
+/// What an interpreter one-liner's code reaches outside the worktree: the
+/// home folder, a credential, an absolute path (temp dirs aside) or a `..`
+/// escape.
+fn code_mention(code: &str, base: &Base, scope: &ApprovalScope) -> Option<String> {
+    let home = [
+        "$HOME",
+        "${HOME}",
+        "expanduser",
+        "homedir",
+        "Path.home",
+        "\"HOME\"",
+        "'HOME'",
+    ];
+    if home.iter().any(|m| code.contains(m)) {
+        return Some("your home folder".to_string());
+    }
+    let tokens = code.split(|c: char| !(c.is_ascii_alphanumeric() || "._~/-+@%:\\".contains(c)));
+    for token in tokens.filter(|t| !t.is_empty()) {
+        if let Some(what) = credential_path(token, base, scope) {
+            return Some(what);
+        }
+        if token.starts_with('~') {
+            return Some(format!("`{token}`, your home folder"));
+        }
+        let rooted = token.starts_with('/') && token.split('/').any(|p| !p.is_empty());
+        let escapes = token.split(['/', '\\']).any(|p| p == "..");
+        if ((rooted && !temp_path(token)) || escapes) && place(token, base, scope) == Place::Outside
+        {
+            return Some(format!("`{token}`, outside the run's worktree"));
+        }
+    }
+    None
 }
 
 /// The path a copy or link writes: `-t <dir>` / `--target-directory`,
@@ -304,7 +603,7 @@ fn find(args: &[&str], state: &mut State, scope: &ApprovalScope) -> Verdict {
             .iter()
             .position(|w| matches!(*w, ";" | "\\;" | "+"))
             .unwrap_or(command.len());
-        let mut inner = State::new(state.base.clone());
+        let mut inner = state.nested();
         judge_words(&command[..end], &mut inner, scope)?;
         rest = &command[end..];
     }
@@ -432,10 +731,12 @@ fn git(args: &[&str], state: &mut State, scope: &ApprovalScope) -> Verdict {
     let at = State {
         base: dir,
         on_protected: state.on_protected,
+        feeder: None,
+        depth: state.depth,
     };
     let pos = positional(rest);
     match sub {
-        "push" => push(rest, scope),
+        "push" => push(rest, scope, state.on_protected),
         "merge" if state.on_protected && !scope.permissions.merge_after_approval => {
             Err(OwnerOnly::new(
                 "it merges into a protected branch, and the factory's standing permission \
@@ -515,7 +816,7 @@ fn git(args: &[&str], state: &mut State, scope: &ApprovalScope) -> Verdict {
 
 /// `git push`: never forced, never to a protected branch, never a delete,
 /// and only with the standing permission to push branches.
-fn push(rest: &[&str], scope: &ApprovalScope) -> Verdict {
+fn push(rest: &[&str], scope: &ApprovalScope, on_protected: bool) -> Verdict {
     let force = || OwnerOnly::new("it force-pushes, which can overwrite history on the remote");
     let mut pos = Vec::new();
     let mut flags_done = false;
@@ -575,6 +876,13 @@ fn push(rest: &[&str], scope: &ApprovalScope) -> Verdict {
                 "it pushes to the protected branch `{dst}`"
             )));
         }
+    }
+    // After a checkout of a protected branch, a push of the current branch
+    // pushes that branch.
+    if on_protected && pos.iter().skip(1).all(|spec| *spec == "HEAD") {
+        return Err(OwnerOnly::new(
+            "it pushes the protected branch it checked out",
+        ));
     }
     if !scope.permissions.push_branches {
         return Err(OwnerOnly::new(
@@ -657,20 +965,8 @@ pub(super) fn credential_path(word: &str, base: &Base, scope: &ApprovalScope) ->
 }
 
 // ---------------------------------------------------------------------------
-// The rough scan
+// Compound command lines
 // ---------------------------------------------------------------------------
-
-/// One simple command of a compound command line.
-#[derive(Debug, Default)]
-struct Segment {
-    words: Vec<String>,
-    /// Paths written by `>`/`>>` redirects.
-    writes: Vec<String>,
-    /// Paths read by `<` redirects.
-    reads: Vec<String>,
-    /// It reads the previous segment's output (`a | b`).
-    piped: bool,
-}
 
 /// Redirect targets that write nowhere.
 fn harmless_device(target: &str) -> bool {
@@ -680,123 +976,42 @@ fn harmless_device(target: &str) -> bool {
     )
 }
 
-/// Split `text` into segments at `;`, `&`, `|`, newlines, parentheses and
-/// backticks; drop quotes (keeping what they quote); collect redirects.
-fn rough_segments(text: &str) -> Vec<Segment> {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Pending {
-        Word,
-        Write,
-        Read,
-    }
-    let mut segments = vec![Segment::default()];
-    let mut word = String::new();
-    let mut pending = Pending::Word;
-    let end_word = |segments: &mut Vec<Segment>, word: &mut String, pending: &mut Pending| {
-        if word.is_empty() {
-            return;
-        }
-        let seg = segments.last_mut().expect("one segment");
-        let w = std::mem::take(word);
-        match *pending {
-            Pending::Word => seg.words.push(w),
-            Pending::Write => seg.writes.push(w),
-            Pending::Read => seg.reads.push(w),
-        }
-        *pending = Pending::Word;
-    };
-    let chars: Vec<char> = text.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        match c {
-            '\'' | '"' => {}
-            '\\' => {
-                // An escape only before a character the shell treats
-                // specially, so `C:\Users` stays a Windows path.
-                match chars.get(i + 1) {
-                    Some(&n) if " \t;|&<>()'\"`$\\\n".contains(n) => {
-                        word.push(n);
-                        i += 1;
-                    }
-                    _ => word.push(c),
-                }
-            }
-            ' ' | '\t' => end_word(&mut segments, &mut word, &mut pending),
-            '&' if chars.get(i + 1) == Some(&'>') => {
-                end_word(&mut segments, &mut word, &mut pending);
-            }
-            '\n' | ';' | '|' | '&' | '(' | ')' | '`' => {
-                end_word(&mut segments, &mut word, &mut pending);
-                let piped = c == '|' && chars.get(i + 1) != Some(&'|');
-                if c == '|' || c == '&' {
-                    // `||`, `&&` and `|&` are one operator.
-                    while matches!(chars.get(i + 1), Some('|' | '&')) {
-                        i += 1;
-                    }
-                }
-                segments.push(Segment {
-                    piped,
-                    ..Segment::default()
-                });
-            }
-            '>' | '<' => {
-                if word.chars().all(|d| d.is_ascii_digit()) {
-                    word.clear();
-                } else {
-                    end_word(&mut segments, &mut word, &mut pending);
-                }
-                while matches!(chars.get(i + 1), Some('>' | '|')) {
-                    i += 1;
-                }
-                if chars.get(i + 1) == Some(&'&') {
-                    // `2>&1`, `>&-`: a descriptor, not a file.
-                    i += 1;
-                    while chars
-                        .get(i + 1)
-                        .is_some_and(|d| d.is_ascii_digit() || *d == '-')
-                    {
-                        i += 1;
-                    }
-                } else if chars.get(i + 1) == Some(&'(') {
-                    // Process substitution: its own segment.
-                } else {
-                    pending = if c == '>' {
-                        Pending::Write
-                    } else {
-                        Pending::Read
-                    };
-                }
-            }
-            _ => word.push(c),
-        }
-        i += 1;
-    }
-    end_word(&mut segments, &mut word, &mut pending);
-    segments
+/// The index of `words`' command once prefixes are dropped, and its name.
+fn command_at(words: &[&str]) -> Option<(usize, String)> {
+    let (rest, _) = strip_prefixes(words).ok()?;
+    let first = rest.first()?;
+    Some((words.len() - rest.len(), command_name(first)))
 }
 
-/// Words that make a command opaque when they lead a segment: it runs text
-/// the reader cannot see.
-fn runs_hidden_text(segment: &Segment) -> bool {
+/// Whether a segment runs what it reads on its input as code: a shell with
+/// no script flag, an interpreter with no one-liner, or `source`.
+fn runs_its_input(segment: &Segment) -> bool {
     let words: Vec<&str> = segment.words.iter().map(String::as_str).collect();
-    let rest = words
-        .iter()
-        .skip_while(|w| is_assignment(w))
-        .copied()
-        .collect::<Vec<_>>();
-    let Some(first) = rest.first() else {
+    let Some((at, name)) = command_at(&words) else {
         return false;
     };
-    let name = command_name(first);
-    matches!(
-        name.as_str(),
-        "eval" | "source" | "." | "invoke-expression" | "iex"
-    ) || (is_shell(&name) && (segment.piped || rest.len() == 1))
-        || (name == "xargs" && rest.iter().skip(1).any(|w| is_shell(&command_name(w))))
+    let args = &words[at + 1..];
+    (is_shell(&name) && !args.first().is_some_and(|f| is_script_flag(f)))
+        || (is_interpreter(&name) && one_liner(args).is_none())
+        || matches!(name.as_str(), "source" | ".")
 }
 
-/// Command words that make an opaque command the owner's.
+/// Whether a substitution's output runs as code: it stands in the command
+/// itself, or is handed to `eval`, `source` or a shell's script flag.
+fn runs_as_code(segment: &Segment, sub: &Sub) -> bool {
+    let words: Vec<&str> = segment.words.iter().map(String::as_str).collect();
+    let Some((at, name)) = command_at(&words) else {
+        return sub.word >= words.len().saturating_sub(1);
+    };
+    sub.word == at
+        || (sub.word > at
+            && (matches!(
+                name.as_str(),
+                "eval" | "invoke-expression" | "iex" | "source" | "."
+            ) || (is_shell(&name) && words.get(at + 1).is_some_and(|f| is_script_flag(f)))))
+}
+
+/// Command words that make hidden text the owner's.
 const SENSITIVE_WORDS: &[&str] = &[
     "sudo",
     "doas",
@@ -818,58 +1033,56 @@ const SENSITIVE_WORDS: &[&str] = &[
     "del",
 ];
 
-/// What sensitive thing an opaque command mentions, if any. A verb counts
-/// where it would run: as a segment's command, or anywhere in a segment
-/// whose output a shell runs (`echo … | sh`) or that `source`s a file. A
-/// verb inside a message (`git commit -m "merge …"`) does not. Paths count
-/// anywhere.
-fn sensitive_mention(segments: &[Segment], base: &Base, scope: &ApprovalScope) -> Option<String> {
-    for (i, segment) in segments.iter().enumerate() {
-        let words: Vec<&str> = segment.words.iter().map(String::as_str).collect();
-        let command = strip_prefixes(&words).ok().and_then(|w| w.first().copied());
-        let feeds_shell = segments
-            .get(i + 1)
-            .is_some_and(|next| next.piped && runs_hidden_text(next));
-        let sources = command.is_some_and(|c| matches!(command_name(c).as_str(), "source" | "."));
-        let verbs: Vec<&str> = if feeds_shell || sources {
-            words.clone()
-        } else {
-            command.into_iter().collect()
-        };
-        if let Some(verb) = verbs
-            .iter()
-            .find(|v| SENSITIVE_WORDS.contains(&command_name(v).as_str()))
-        {
-            return Some(format!("`{verb}`"));
-        }
-        let all = words
-            .iter()
-            .copied()
-            .chain(segment.writes.iter().map(String::as_str))
-            .chain(segment.reads.iter().map(String::as_str));
-        for word in all {
-            if let Some(what) = credential_path(word, base, scope) {
+/// What sensitive thing `words` (text that is not judged as commands)
+/// mention: a sensitive verb, a credential path, or a `~`/`..` path out of
+/// the worktree.
+fn mention_in<'a>(
+    words: impl IntoIterator<Item = &'a str>,
+    base: &Base,
+    scope: &ApprovalScope,
+) -> Option<String> {
+    for word in words {
+        for part in word.split_whitespace() {
+            if SENSITIVE_WORDS.contains(&command_name(part).as_str()) {
+                return Some(format!("`{part}`"));
+            }
+            if let Some(what) = credential_path(part, base, scope) {
                 return Some(what);
             }
-            let escapes = word.split(['/', '\\']).any(|p| p == "..");
-            if (word.starts_with('~') || escapes) && place(word, base, scope) != Place::Inside {
-                return Some(format!("`{word}`, outside the run's worktree"));
+            let escapes = part.split(['/', '\\']).any(|p| p == "..");
+            if (part.starts_with('~') || escapes) && place(part, base, scope) != Place::Inside {
+                return Some(format!("`{part}`, outside the run's worktree"));
             }
         }
     }
     None
 }
 
+/// Every word of `segment`, its redirects and its substitutions' text.
+fn all_words(segment: &Segment) -> Vec<&str> {
+    segment
+        .words
+        .iter()
+        .chain(&segment.writes)
+        .chain(&segment.reads)
+        .map(String::as_str)
+        .chain(segment.subs.iter().map(|s| s.text.as_str()))
+        .collect()
+}
+
+fn hidden(what: String) -> OwnerOnly {
+    OwnerOnly::new(format!(
+        "it runs text that cannot be read with confidence and mentions {what}"
+    ))
+}
+
 /// Judge a command line that is not one plain word list.
-fn rough(text: &str, mut state: State, malformed: bool, scope: &ApprovalScope) -> Verdict {
+fn rough(text: &str, state: &mut State, scope: &ApprovalScope) -> Verdict {
     let start = state.base.clone();
-    let segments = rough_segments(text);
-    let mut opaque = malformed
-        || text.contains("$(")
-        || text.contains('`')
-        || text.contains("<(")
-        || text.contains(">(");
-    for segment in &segments {
+    let lexed = lex(text);
+    let segments = &lexed.segments;
+    let mut previous: Option<Vec<String>> = None;
+    for (i, segment) in segments.iter().enumerate() {
         for read in &segment.reads {
             if let Some(what) = credential_path(read, &state.base, scope) {
                 return Err(OwnerOnly::new(format!("it reads {what}")));
@@ -881,15 +1094,34 @@ fn rough(text: &str, mut state: State, malformed: bool, scope: &ApprovalScope) -
             .map(String::as_str)
             .filter(|w| !harmless_device(w))
             .collect();
-        targets(&writes, "writes", &state, scope)?;
-        opaque |= runs_hidden_text(segment);
+        targets(&writes, "writes", state, scope)?;
+        state.feeder = if segment.piped { previous.take() } else { None };
         let words: Vec<&str> = segment.words.iter().map(String::as_str).collect();
-        judge_words(&words, &mut state, scope)?;
+        judge_words(&words, state, scope)?;
+        for sub in &segment.subs {
+            judge_text(&sub.text, &mut state.nested(), scope)?;
+            // The substitution's output, run as code, is hidden.
+            if runs_as_code(segment, sub)
+                && let Some(what) = mention_in([sub.text.as_str()], &state.base, scope)
+            {
+                return Err(hidden(what));
+            }
+        }
+        // What this segment prints, a shell runs: hidden.
+        if segments
+            .get(i + 1)
+            .is_some_and(|next| next.piped && runs_its_input(next))
+            && let Some(what) = mention_in(all_words(segment), &state.base, scope)
+        {
+            return Err(hidden(what));
+        }
+        previous = Some(segment.words.clone());
     }
-    if opaque && let Some(what) = sensitive_mention(&segments, &start, scope) {
-        return Err(OwnerOnly::new(format!(
-            "it cannot be read with confidence and mentions {what}"
-        )));
+    state.feeder = None;
+    if !lexed.balanced
+        && let Some(what) = mention_in(segments.iter().flat_map(all_words), &start, scope)
+    {
+        return Err(hidden(what));
     }
     Ok(())
 }

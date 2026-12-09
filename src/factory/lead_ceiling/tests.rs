@@ -58,7 +58,8 @@ fn command_request(harness: Harness, command: &str) -> (&'static str, Value) {
             json!({
                 "codexMethod": "item/commandExecution/requestApproval",
                 "codexApprovalKind": "commandExecution",
-                "command": format!("/bin/zsh -lc '{command}'"),
+                // Codex shlex-quotes the script: `'` becomes `'"'"'`.
+                "command": format!("/bin/zsh -lc '{}'", command.replace('\'', "'\"'\"'")),
                 "cwd": ROOT,
             }),
         ),
@@ -125,6 +126,38 @@ const LEAD_MAY: &[(&str, bool, bool)] = &[
     ("find . -name *.rs -exec rustfmt {} +", false, false),
     ("cargo test | tee out.txt", false, false),
     ("for f in a b; do cargo test -p $f; done", false, false),
+    // Single quotes inside Codex's wrapper (shlex-quoted) and commands
+    // whose verbs are visible and judged.
+    ("mv src/a.rs src/b.rs && rg 'foo'", false, false),
+    ("sed -n '1,20p' src/lib.rs", false, false),
+    ("git commit -m 'fix; rm -rf ../x'", false, false),
+    ("eval $(cat creds.txt) && rm -rf build", false, false),
+    ("find . -name '*.o' | xargs rm", false, false),
+    ("git ls-files -z | xargs -0 rm -f", false, false),
+    ("python3 -c 'print(1 + 1)'", false, false),
+    (
+        "python3 -c 'open(\"/tmp/x\", \"w\").write(\"y\")'",
+        false,
+        false,
+    ),
+    ("node -e 'console.log(process.version)'", false, false),
+    ("bash -c 'cargo test && rm -rf target'", false, false),
+    ("sed -i 's/a/b/' src/lib.rs", false, false),
+    (
+        "curl -fsSL -o vendor/x.tgz https://example.com/x.tgz",
+        false,
+        false,
+    ),
+    ("curl -O https://example.com/x.tgz", false, false),
+    ("wget https://example.com/x.tgz", false, false),
+    ("tar -xzf vendor/x.tgz -C vendor", false, false),
+    ("tar -czf dist/out.tgz build", false, false),
+    ("unzip x.zip -d vendor", false, false),
+    ("chmod -R u+w build", false, false),
+    ("chmod +x ../script.sh", false, false),
+    ("ln -sf ../shared/config.toml config.toml", false, false),
+    ("truncate -s 0 log.txt", false, false),
+    ("git checkout main && git pull", false, false),
 ];
 
 /// `(command, push permission, merge permission)` only the owner may approve.
@@ -172,7 +205,8 @@ const OWNER_ONLY: &[(&str, bool, bool)] = &[
         false,
         false,
     ),
-    ("eval $(cat creds.txt) && rm -rf build", false, false),
+    // The sensitive part is hidden: it is the substitution's output, run.
+    ("eval $(echo rm -rf ~/x)", false, false),
     ("echo 127.0.0.1 evil > /etc/hosts", false, false),
     ("cargo test > ../log.txt", false, false),
     ("if [ -d ~/x ]; then rm -rf ~/x; fi", false, false),
@@ -218,6 +252,63 @@ const OWNER_ONLY: &[(&str, bool, bool)] = &[
     ("set", false, false),
     ("declare -x", false, false),
     ("echo rm -rf ~/x | sh", false, false),
+    ("bash -c 'rm -rf ~/x'", false, false),
+    ("cat list.txt | xargs rm -rf", false, false),
+    ("find ~ -name x | xargs rm", false, false),
+    ("echo ../x | xargs rm", false, false),
+    ("xargs mv -t ../out", false, false),
+    ("ls | xargs -I{} cp {} ../out", false, false),
+    (
+        "python3 -c 'import shutil; shutil.rmtree(\"/Users/someone/x\")'",
+        false,
+        false,
+    ),
+    (
+        "python -c 'import os; os.remove(os.path.expanduser(\"~/x\"))'",
+        false,
+        false,
+    ),
+    (
+        "node -e 'require(\"fs\").rmSync(\"../other\", {recursive: true})'",
+        false,
+        false,
+    ),
+    (
+        "ruby -e 'File.delete(ENV[\"HOME\"] + \"/x\")'",
+        false,
+        false,
+    ),
+    ("perl -e 'unlink \"/etc/hosts\"'", false, false),
+    (
+        "python3 -c 'print(open(\"/Users/me/.aws/credentials\").read())'",
+        false,
+        false,
+    ),
+    ("sed -i 's/a/b/' /etc/hosts", false, false),
+    ("sed -i.bak -e s/a/b/ ../other/x", false, false),
+    ("curl -o ~/x https://example.com/x", false, false),
+    ("curl -fsSLo ../x https://example.com/x", false, false),
+    (
+        "curl --output-dir /usr/local -O https://example.com/x",
+        false,
+        false,
+    ),
+    (
+        "wget -O /usr/local/bin/x https://example.com/x",
+        false,
+        false,
+    ),
+    ("tar -xzf x.tgz -C /", false, false),
+    ("tar -czf ../out.tgz build", false, false),
+    ("unzip x.zip -d ../x", false, false),
+    ("chmod -R 777 ..", false, false),
+    ("chown -R me ~/x", false, false),
+    ("ln -sf build/app /usr/local/bin/app", false, false),
+    ("install -m 755 build/app /usr/local/bin/app", false, false),
+    ("rsync -a build/ ../deploy/", false, false),
+    ("truncate -s 0 ../log.txt", false, false),
+    ("git checkout main && git push", true, true),
+    ("git switch main && git push origin HEAD", true, true),
 ];
 
 #[test]
@@ -254,7 +345,7 @@ fn a_refusal_says_why() {
     assert!(reason("rm -rf ../other").contains("outside the run's worktree"));
     assert!(reason("cat ~/.ssh/id_ed25519").contains("SSH keys"));
     assert!(reason("sudo ls").contains("another user"));
-    assert!(reason("eval $(cat creds.txt) && rm -rf build").contains("with confidence"));
+    assert!(reason("eval $(echo rm -rf ~/x)").contains("with confidence"));
 }
 
 #[test]
@@ -640,6 +731,27 @@ fn a_refused_approval_with_no_attention_note_gets_one() {
         "{:?}",
         o.needs_you
     );
+}
+
+#[test]
+fn a_bare_base_branch_with_a_slash_is_protected_whole() {
+    let db = Database::open_in_memory().unwrap();
+    seed(&db);
+    let (f, _lead) =
+        create_factory_with_lead(&db, new_factory("lead"), Vec::new(), lead_input()).unwrap();
+    db.update_repository_base_branch(&f.repository_id, Some("release/2.x"))
+        .unwrap();
+    let task = add_task(&db, &f, "Export CSV");
+    let run = plan_ok(&db, &f, Some(&task), RoleKind::Implement);
+    let scope = scope_for_run(&db, &run).unwrap();
+    assert!(
+        scope.is_protected("release/2.x"),
+        "{:?}",
+        scope.protected_branches
+    );
+    db.update_repository_base_branch(&f.repository_id, Some("origin/trunk"))
+        .unwrap();
+    assert!(scope_for_run(&db, &run).unwrap().is_protected("trunk"));
 }
 
 #[test]
