@@ -1146,6 +1146,17 @@ impl Inner {
         }
     }
 
+    /// Publish presence against the stored own pin. Only a real "no pin"
+    /// clears the list; a failed read keeps the current value.
+    fn publish_presence_from_store(&self, account_id: Uuid) {
+        match self.pins.load(account_id) {
+            Ok(pin) => self.publish_presence(pin.as_ref()),
+            Err(e) => {
+                tracing::warn!(target: "claudette::relay", error = %e, "could not read the own pin; keeping presence");
+            }
+        }
+    }
+
     fn publish_presence(&self, pin: Option<&Pin>) {
         let online = self.tracker.lock().expect("lock").online();
         let me = self.identity.public_identity().device_id();
@@ -1326,8 +1337,7 @@ async fn pump_events(
                 (device_joined, user_joined, log_ok) = (false, false, false);
                 set_ready(false);
                 inner.tracker.lock().expect("lock").reset();
-                let pin = inner.pins.load(account_id).ok().flatten();
-                inner.publish_presence(pin.as_ref());
+                inner.publish_presence_from_store(account_id);
             }
             ChannelEvent::Joined { topic, .. } if topic == device_topic => {
                 let connectable = *inner.connectable.lock().expect("lock");
@@ -1367,8 +1377,7 @@ async fn pump_events(
                             t.apply_diff(&payload);
                         }
                     }
-                    let pin = inner.pins.load(account_id).ok().flatten();
-                    inner.publish_presence(pin.as_ref());
+                    inner.publish_presence_from_store(account_id);
                     continue;
                 }
                 match RelayEvent::parse(&topic, &event, &payload) {

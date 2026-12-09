@@ -340,6 +340,8 @@ jobs:
           key: relay-e2e-dev-${{ runner.os }}-otp${{ steps.beam.outputs.otp-version }}-elixir${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('relay/mix.lock') }}
           restore-keys: |
             relay-e2e-dev-${{ runner.os }}-otp${{ steps.beam.outputs.otp-version }}-elixir${{ steps.beam.outputs.elixir-version }}-
+      - name: Install lsof (the harness checks the relay owns its port)
+        run: sudo apt-get update && sudo apt-get install -y lsof
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Relay end to end
@@ -407,6 +409,9 @@ jobs:
           otp-version: "29.1.2"
           elixir-version: "1.20.4"
           version-type: strict
+      - name: Install lsof (the harness checks the relay owns its port)
+        if: steps.released.outputs.dir != ''
+        run: sudo apt-get update && sudo apt-get install -y lsof
       - uses: dtolnay/rust-toolchain@stable
         if: steps.released.outputs.dir != ''
       - uses: Swatinem/rust-cache@v2
