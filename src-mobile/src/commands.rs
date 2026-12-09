@@ -334,7 +334,7 @@ pub async fn connect_saved(
     let status = manager
         .ensure_supervised(direct_spec(&saved, &fingerprint), connector, link_env(&app))
         .await
-        .map_err(|reason| reason.message().to_string())?;
+        .map_err(|e| e.message().to_string())?;
     Ok(ConnectResult {
         connection: saved.info(),
         status,
@@ -473,7 +473,7 @@ pub async fn forget_connection(
     manager: tauri::State<'_, ConnectionManager>,
     id: String,
 ) -> Result<(), String> {
-    if let Some(conn) = manager.remove(&id).await
+    if let Some(conn) = manager.forget(&id).await
         && let Err(e) = conn.transport.close().await
     {
         tracing::warn!(target: "claudette::mobile", error = %e, "close transport on forget");

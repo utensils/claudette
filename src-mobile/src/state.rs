@@ -6,7 +6,7 @@
 //! lives in `claudette::transport::ws::WebSocketTransport` and
 //! [`crate::link`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -15,7 +15,7 @@ use tokio::sync::{Notify, RwLock, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::link::{
-    AuthFailure, ConnectionStatus, Connector, LinkEnv, LinkSpec, LinkState, Supervisor,
+    ConnectionStatus, Connector, LinkEnv, LinkSpec, LinkState, SuperviseError, Supervisor,
 };
 
 /// One live remote connection on the phone — either to a desktop GUI's
@@ -91,6 +91,9 @@ pub struct ConnectionManager {
     /// an await.
     links: Arc<Mutex<HashMap<String, Link>>>,
     next_generation: Arc<AtomicU64>,
+    /// Ids [`Self::forget`] removed. Never supervised again (ids are UUIDs
+    /// and never reused). Changed and checked only under the `links` lock.
+    forgotten: Arc<Mutex<HashSet<String>>>,
 }
 
 impl ConnectionManager {
@@ -110,6 +113,21 @@ impl ConnectionManager {
         self.stop_link(id).await;
         let mut map = self.inner.write().await;
         map.remove(id)
+    }
+
+    /// Forget `id` for good, then [`Self::remove`] it: a `supervise` of
+    /// `id` that was already under way (say a `connect_saved` that read the
+    /// record before it was deleted) is either stopped here or refused, so
+    /// no supervisor outlives the forget.
+    pub async fn forget(&self, id: &str) -> Option<Connection> {
+        {
+            let _links = self.links();
+            self.forgotten
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(id.to_string());
+        }
+        self.remove(id).await
     }
 
     pub async fn list(&self) -> Vec<Connection> {
@@ -142,7 +160,7 @@ impl ConnectionManager {
         connector: Arc<dyn Connector>,
         env: LinkEnv,
         initial: Option<Arc<dyn Transport>>,
-    ) -> Result<ConnectionStatus, AuthFailure> {
+    ) -> Result<ConnectionStatus, SuperviseError> {
         if let Some(old) = self.remove(&spec.id).await {
             let _ = old.transport.close().await;
         }
@@ -163,6 +181,16 @@ impl ConnectionManager {
         };
         let old = {
             let mut links = self.links();
+            // Checked under the lock `forget` marks under: either the mark
+            // is seen here, or this link is in place for `forget` to stop.
+            if self
+                .forgotten
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains(&id)
+            {
+                return Err(SuperviseError::Forgotten);
+            }
             // Spawned under the lock, so a concurrent `supervise` of the same
             // id either sees this link (and stops it) or is seen by it.
             let task = tokio::spawn(supervisor.run());
@@ -184,17 +212,15 @@ impl ConnectionManager {
             task.abort();
             let _ = task.await;
         }
-        // Only a supervisor replaced before settling drops `tx`: report what
-        // its replacement (or nobody) now says.
+        // `tx` is dropped unsent only when the supervisor was stopped before
+        // its first connect settled: replaced by another `supervise` (report
+        // what that one says), or removed or forgotten (an error: nothing
+        // supervises the id).
         match rx.await {
-            Ok(outcome) => outcome,
-            Err(_) => Ok(self
+            Ok(outcome) => outcome.map_err(SuperviseError::Auth),
+            Err(_) => self
                 .link_status(&id_for_status)
-                .unwrap_or_else(|| ConnectionStatus {
-                    connection_id: id_for_status.clone(),
-                    state: LinkState::Connecting,
-                    last_data_at: None,
-                })),
+                .ok_or(SuperviseError::Forgotten),
         }
     }
 
@@ -215,7 +241,7 @@ impl ConnectionManager {
         spec: LinkSpec,
         connector: Arc<dyn Connector>,
         env: LinkEnv,
-    ) -> Result<ConnectionStatus, AuthFailure> {
+    ) -> Result<ConnectionStatus, SuperviseError> {
         {
             let links = self.links();
             if let Some(link) = links.get(&spec.id)

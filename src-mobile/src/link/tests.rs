@@ -401,7 +401,7 @@ async fn a_first_connect_that_cannot_authenticate_ends_in_auth_failed_and_never_
         let result = manager
             .supervise(spec("c"), connector.clone(), env(sink.clone()), None)
             .await;
-        assert_eq!(result, Err(reason));
+        assert_eq!(result, Err(SuperviseError::Auth(reason)));
         let terminal = LinkState::AuthFailed { reason };
         assert_eq!(sink.last_state().unwrap().state, terminal, "terminal event");
         assert_eq!(
@@ -501,6 +501,75 @@ async fn a_server_that_closes_right_after_authenticating_is_backed_off() {
         "each brief link counts as a failure"
     );
     assert_eq!(sink.resumed_count(), 5);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connect_that_loses_the_race_with_forget_never_supervises() {
+    // `connect_saved` read the record, then `forget_connection` finished,
+    // then `connect_saved` got to supervise.
+    let manager = ConnectionManager::default();
+    let sink = Arc::new(Recorder::default());
+    let connector = FakeConnector::new([Outcome::Connect(FakeTransport::new())]);
+    manager.forget("c").await;
+    let result = manager
+        .ensure_supervised(spec("c"), connector.clone(), env(sink.clone()))
+        .await;
+    assert_eq!(result, Err(SuperviseError::Forgotten));
+    tokio::time::sleep(secs(600)).await;
+    assert_eq!(connector.count(), 0);
+    assert!(manager.statuses().is_empty() && manager.get("c").await.is_none());
+    assert!(
+        sink.states.lock().unwrap().is_empty(),
+        "no event for a forgotten id"
+    );
+
+    // Forgotten while its first connect is in flight.
+    let manager = ConnectionManager::default();
+    let sink = Arc::new(Recorder::default());
+    let gate = Arc::new(Notify::new());
+    let t = FakeTransport::new();
+    let connector = FakeConnector::new([Outcome::Gated(gate.clone(), t.clone())]);
+    let connecting = tokio::spawn({
+        let (manager, sink) = (manager.clone(), sink.clone());
+        async move {
+            manager
+                .supervise(spec("c"), connector, env(sink), None)
+                .await
+        }
+    });
+    settle().await;
+    manager.forget("c").await;
+    gate.notify_one();
+    assert_eq!(connecting.await.unwrap(), Err(SuperviseError::Forgotten));
+    let before = sink.states.lock().unwrap().len();
+    t.emit("agent-stream");
+    tokio::time::sleep(secs(600)).await;
+    assert!(manager.statuses().is_empty() && manager.get("c").await.is_none());
+    assert_eq!(sink.states.lock().unwrap().len(), before);
+    assert_eq!(sink.event_count(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn offline_since_is_the_current_outage_not_an_earlier_one() {
+    let t1 = FakeTransport::new();
+    let t2 = FakeTransport::new();
+    let (manager, _connector, sink) = start(
+        t1.clone(),
+        vec![
+            Outcome::Fail(ConnectError::Unreachable),
+            Outcome::Connect(t2.clone()),
+        ],
+    )
+    .await;
+    t1.drop_link(); // first outage, at 0 s; back at 1 s
+    tokio::time::sleep(secs(100)).await;
+    assert_eq!(manager.link_state("c"), Some(LinkState::Connected));
+    t2.drop_link(); // second outage, at 100 s
+    tokio::time::sleep(Duration::from_millis(31_500)).await;
+    match sink.last_state().unwrap().state {
+        LinkState::Offline { since, .. } => assert_eq!(since, EPOCH_MS + 100_000),
+        other => panic!("expected offline, got {other:?}"),
+    }
 }
 
 #[tokio::test(start_paused = true)]

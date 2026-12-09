@@ -101,6 +101,25 @@ pub struct ConnectionStatus {
     pub last_data_at: Option<i64>,
 }
 
+/// Why [`ConnectionManager::supervise`] did not leave a supervised link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuperviseError {
+    /// The server refused this phone; reported as `auth_failed`.
+    Auth(AuthFailure),
+    /// The connection was forgotten (before or while it was connecting);
+    /// nothing supervises it.
+    Forgotten,
+}
+
+impl SuperviseError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Auth(f) => f.message(),
+            Self::Forgotten => "This server was removed from this phone.",
+        }
+    }
+}
+
 /// Why a connect attempt failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectError {
@@ -325,9 +344,13 @@ impl Supervisor {
                     self.manager.detach(&self.spec.id, self.generation).await;
                     close_within(transport.as_ref()).await;
                     tracing::info!(target: "claudette::mobile", connection_id = %self.spec.id, "connection lost; reconnecting");
+                    let lost_at = self.env.clock.now_ms();
                     if up_at.elapsed() >= self.env.backoff.stable_after {
+                        // A stable link ends the earlier outage: this one
+                        // starts now.
                         failures = 0;
-                        down_since = Some(self.env.clock.now_ms());
+                        down_since = None;
+                        down_since.get_or_insert(lost_at);
                         self.set(LinkState::Reconnecting {
                             attempt: 1,
                             next_retry_at: self.env.clock.now_ms(),
