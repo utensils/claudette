@@ -41,7 +41,10 @@ pub struct JoinedTeam {
 fn is_transport(e: &RelayError) -> bool {
     matches!(
         e,
-        RelayError::Network(_) | RelayError::Timeout | RelayError::NotConnected | RelayError::Closed
+        RelayError::Network(_)
+            | RelayError::Timeout
+            | RelayError::NotConnected
+            | RelayError::Closed
     )
 }
 
@@ -68,7 +71,11 @@ impl RelayClient {
         Ok(own)
     }
 
-    async fn team_push(&self, event: &str, payload: serde_json::Value) -> Result<serde_json::Value, RelayError> {
+    async fn team_push(
+        &self,
+        event: &str,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, RelayError> {
         let r = self.push(event, payload).await;
         self.inner.teams.request_sync();
         r
@@ -79,7 +86,10 @@ impl RelayClient {
     pub async fn create_team(&self, name: &str) -> Result<Uuid, RelayError> {
         self.teams_account().await?;
         let r = self.team_push("team_create", json!({"name": name})).await?;
-        let id = r.get("team_id").and_then(serde_json::Value::as_str).unwrap_or_default();
+        let id = r
+            .get("team_id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
         Ok(crate::relay::encoding::parse_uuid("team_id", id)?)
     }
 
@@ -213,7 +223,9 @@ impl RelayClient {
     /// returned; the inviter then shows as a first contact.
     pub async fn redeem_invite_link(&self, link: &InviteLink) -> Result<JoinedTeam, RelayError> {
         if link.origin != self.inner.origin {
-            return Err(RelayError::Mismatch("team invite link is for another relay"));
+            return Err(RelayError::Mismatch(
+                "team invite link is for another relay",
+            ));
         }
         let own = self.teams_account().await?;
         let r = self
@@ -225,12 +237,18 @@ impl RelayClient {
         let reply = RedeemReply::parse(&r);
         let checked = match &reply {
             Ok(reply) => {
-                self.verify_redeemed(reply, &Redeemed::Link(link), own, Some(&link.inviter_fingerprint))
-                    .await
+                self.verify_redeemed(
+                    reply,
+                    &Redeemed::Link(link),
+                    own,
+                    Some(&link.inviter_fingerprint),
+                )
+                .await
             }
             Err(e) => Err(e.clone()),
         };
-        self.after_redeem(reply.ok().map(|r| r.team_id), checked).await
+        self.after_redeem(reply.ok().map(|r| r.team_id), checked)
+            .await
     }
 
     /// Accept a targeted invite (`team_invited`, or `team_list`'s
@@ -253,7 +271,8 @@ impl RelayClient {
             }
             Err(e) => Err(e.clone()),
         };
-        self.after_redeem(reply.ok().map(|r| r.team_id), checked).await
+        self.after_redeem(reply.ok().map(|r| r.team_id), checked)
+            .await
     }
 
     /// `team_invite_decline` (target only, #1166).
@@ -312,11 +331,10 @@ impl RelayClient {
             AccountStatus::Pinned(_) => true,
             // The link's fingerprint authenticated the account out of band.
             AccountStatus::FirstContact(c) if link_fingerprint.is_some() => {
-                let pin = self.inner.pins.pin_first(
-                    c.log(),
-                    false,
-                    c.display_name.as_deref(),
-                )?;
+                let pin = self
+                    .inner
+                    .pins
+                    .pin_first(c.log(), false, c.display_name.as_deref())?;
                 // `pin_first` keeps a pin someone stored meanwhile; it must
                 // be the account the link named.
                 check_fingerprint(&fingerprint, &pin.log().account_fingerprint())?;
@@ -349,11 +367,13 @@ impl RelayClient {
         account_id: Uuid,
         shown_fingerprint: &str,
     ) -> Result<Pin, RelayError> {
-        let contact: FirstContact = self
-            .inner
-            .teams
-            .first_contact(account_id)
-            .ok_or(RelayError::Mismatch("no first contact is waiting for this account"))?;
+        let contact: FirstContact =
+            self.inner
+                .teams
+                .first_contact(account_id)
+                .ok_or(RelayError::Mismatch(
+                    "no first contact is waiting for this account",
+                ))?;
         check_fingerprint(shown_fingerprint, &contact.account_fingerprint)?;
         let pin = self.trust_on_first_use(&contact)?;
         if pin.root() != contact.log().root() {
@@ -401,7 +421,9 @@ impl RelayClient {
         let change = self
             .identity_change(account_id)
             .await?
-            .ok_or(RelayError::Mismatch("this account's identity did not change"))?;
+            .ok_or(RelayError::Mismatch(
+                "this account's identity did not change",
+            ))?;
         check_fingerprint(new_fingerprint, &change.new_fingerprint)?;
         let pin = self.replace_pin_after_reverification(&change, None).await?;
         self.inner

@@ -87,9 +87,8 @@ impl InviteLink {
             *slot = Some(Zeroizing::new(val.into_owned()));
         }
         let k = k.ok_or_else(|| not_a_link("no secret"))?;
-        let secret = Zeroizing::new(
-            b64_decode_fixed::<32>("k", &k).map_err(|_| not_a_link("secret"))?,
-        );
+        let secret =
+            Zeroizing::new(b64_decode_fixed::<32>("k", &k).map_err(|_| not_a_link("secret"))?);
         let fp = fp.ok_or_else(|| not_a_link("no inviter fingerprint"))?;
         if fp.len() != 30 || !fp.bytes().all(|b| b.is_ascii_digit()) {
             return Err(not_a_link("inviter fingerprint"));

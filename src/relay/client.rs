@@ -38,12 +38,12 @@ use super::error::{ErrorCode, RelayError};
 use super::http::{HttpBackend, ReqwestBackend, Secret};
 use super::layouts::{ConnectDecision, socket_auth};
 use super::pins::{FirstContact, IdentityChange, PinCheck, PinStore};
-use super::teams::TeamsState;
 use super::signaling::{
     ConnectAnswer, ConnectOffer, ConnectOutcome, OnlineDevice, PendingConnect, PresenceTracker,
     RelayEvent, ReplayCache, VerifiedOffer, build_connect_request, build_connect_response,
     preverify_offer, verify_connect_answer,
 };
+use super::teams::TeamsState;
 use super::tokens::{Clock, TokenManager, TokenVault, token_account};
 use crate::db::Database;
 use crate::device_identity::{

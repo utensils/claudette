@@ -159,7 +159,9 @@ pub enum TeamPresence {
     Joined,
     /// The relay refused the join (`unauthorized_topic`,
     /// `feature_disabled`, ...). Retried after a reconnect.
-    Refused { code: String },
+    Refused {
+        code: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -209,6 +211,10 @@ struct St {
     join_refused: HashMap<Uuid, String>,
     proposals: HashMap<Uuid, Proposal>,
     proposed: HashMap<Uuid, Role>,
+    /// Bumped by every push or topic close applied to the cached list. A
+    /// sync that started before one is stale and is not committed (the
+    /// push already asked for another sync).
+    epoch: u64,
 }
 
 /// Teams state of one [`super::RelayClient`].
@@ -259,7 +265,12 @@ impl TeamsState {
     pub(super) fn start_worker(&self, inner: Arc<Inner>, channels: &Arc<ChannelsClient>) {
         let rx = channels.subscribe();
         let task = tokio::spawn(run_worker(inner, Arc::downgrade(channels), rx));
-        if let Some(old) = self.worker.lock().unwrap_or_else(|p| p.into_inner()).replace(task) {
+        if let Some(old) = self
+            .worker
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .replace(task)
+        {
             old.abort();
         }
     }
@@ -324,6 +335,7 @@ impl TeamsState {
                     st.live.remove(&team);
                     st.presence.remove(&team);
                     st.closed.insert(team);
+                    st.epoch += 1;
                     self.publish(&st);
                     drop(st);
                     self.request_sync();
@@ -400,6 +412,7 @@ impl TeamsState {
     /// Apply a push to the cached list at once (the worker re-reads it).
     fn apply_event(&self, e: &TeamEvent, own: Uuid) {
         let mut st = self.lock();
+        st.epoch += 1;
         match e {
             TeamEvent::Invited(inv) => {
                 if !st.list.invites.iter().any(|i| i.invite_id == inv.invite_id) {
@@ -468,6 +481,7 @@ impl TeamsState {
 
     fn set_contact(&self, account_id: Uuid, contact: Contact) {
         let mut st = self.lock();
+        st.epoch += 1;
         st.contacts.insert(account_id, contact);
         self.publish(&st);
     }
@@ -681,6 +695,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) {
         teams.publish(&st);
         return;
     }
+    let epoch = teams.lock().epoch;
     let reply = ch
         .push(&inner.device_topic(), "team_list", json!({}))
         .await
@@ -721,6 +736,10 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) {
     let listed: HashSet<Uuid> = list.teams.iter().map(|t| t.team_id).collect();
     let (to_join, to_leave) = {
         let mut st = teams.lock();
+        if st.epoch != epoch {
+            // A push changed things meanwhile and queued another sync.
+            return;
+        }
         st.own = Some(own);
         st.own_device = Some(inner.identity.public_identity().ed25519_public);
         st.own_pin = own_pin;
@@ -762,10 +781,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) {
         // A refusal comes back as `JoinFailed` through `observe`; a socket
         // that is down keeps the topic registered for the next connect.
         let _ = ch
-            .join(
-                &team_topic(t),
-                json!({"app_version": inner.app_version}),
-            )
+            .join(&team_topic(t), json!({"app_version": inner.app_version}))
             .await;
     }
 }

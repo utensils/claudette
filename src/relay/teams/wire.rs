@@ -181,7 +181,9 @@ fn de<T: serde::de::DeserializeOwned>(what: &str, v: &Value) -> Result<T, RelayE
 }
 
 fn opt_uuid(field: &'static str, v: Option<&str>) -> Result<Option<Uuid>, RelayError> {
-    v.map(|s| parse_uuid(field, s)).transpose().map_err(Into::into)
+    v.map(|s| parse_uuid(field, s))
+        .transpose()
+        .map_err(Into::into)
 }
 
 impl PendingInvite {
@@ -208,7 +210,10 @@ impl TeamList {
             let mut members = Vec::new();
             for m in t.members.into_iter().take(MAX_MEMBERS) {
                 let account_id = parse_uuid("account_id", &m.account_id)?;
-                if members.iter().any(|x: &TeamMember| x.account_id == account_id) {
+                if members
+                    .iter()
+                    .any(|x: &TeamMember| x.account_id == account_id)
+                {
                     continue;
                 }
                 members.push(TeamMember {

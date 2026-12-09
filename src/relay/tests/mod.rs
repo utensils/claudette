@@ -16,8 +16,10 @@ mod control;
 mod device_log;
 mod enrol;
 mod fake;
+mod fake_teams;
 mod pins;
 mod signaling;
+mod teams;
 mod tokens;
 mod vectors;
 
