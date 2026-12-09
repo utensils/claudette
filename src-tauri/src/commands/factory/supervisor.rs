@@ -11,8 +11,10 @@
 //! unanswered escalate to the owner (`prompt_escalation.rs`), and pending
 //! wakes are re-triggered.
 //!
-//! It touches no audio, microphone or other permission-prompting API, and
-//! never holds a DB connection across an await.
+//! It touches no microphone or other permission-prompting API, and never
+//! holds a DB connection across an await. Its only sound is an escalated
+//! prompt's attention notification, never at launch (`startup` does not
+//! escalate, and a restart leaves no session waiting).
 
 use std::time::Duration;
 
