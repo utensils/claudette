@@ -1137,6 +1137,67 @@ mod tests {
         );
     }
 
+    const END_REASON_MIGRATION: &str = "20261208143541_agent_session_end_reason";
+
+    #[test]
+    fn test_migrations_end_reason_column_on_fresh_db() {
+        let db = Database::open_in_memory().unwrap();
+        let (col_type, notnull, default): (String, i64, Option<String>) = db
+            .conn()
+            .query_row(
+                "SELECT type, \"notnull\", dflt_value FROM pragma_table_info('agent_sessions')
+                 WHERE name = 'end_reason'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(col_type, "TEXT");
+        assert_eq!(notnull, 0, "end_reason must be nullable");
+        assert_eq!(default, None, "end_reason must have no default");
+    }
+
+    #[test]
+    fn test_migrations_end_reason_leaves_existing_rows_null() {
+        // Build the schema as it stood before this migration, seed open and
+        // ended sessions, then apply the migration: no backfill, all NULL.
+        let mut conn = Connection::open_in_memory().unwrap();
+        Database::configure_connection(&mut conn, true).unwrap();
+        let db = Database { conn };
+        let pos = MIGRATIONS
+            .iter()
+            .position(|m| m.id == END_REASON_MIGRATION)
+            .expect("end_reason migration registered");
+        db.migrate_with(&MIGRATIONS[..pos]).unwrap();
+        db.conn()
+            .execute_batch(
+                "INSERT INTO agent_sessions (id, repository_id) VALUES ('open', 'r1');
+                 INSERT INTO agent_sessions (id, repository_id, ended_at, completed_ok)
+                     VALUES ('ok', 'r1', datetime('now'), 1);
+                 INSERT INTO agent_sessions (id, repository_id, ended_at, completed_ok)
+                     VALUES ('failed', 'r1', datetime('now'), 0);",
+            )
+            .unwrap();
+
+        db.migrate_with(MIGRATIONS).unwrap();
+        let conn = db.conn();
+
+        let rows: Vec<(String, Option<String>, i64)> = conn
+            .prepare("SELECT id, end_reason, completed_ok FROM agent_sessions ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("failed".to_string(), None, 0),
+                ("ok".to_string(), None, 1),
+                ("open".to_string(), None, 0),
+            ]
+        );
+    }
+
     #[test]
     fn test_migrate_is_idempotent() {
         let db = Database::open_in_memory().unwrap();

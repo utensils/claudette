@@ -3,7 +3,7 @@ use tauri::{AppHandle, Emitter, State};
 use claudette::agent::history_seeder::build_migration_prelude;
 use claudette::db::Database;
 use claudette::model::{
-    ChatMessage, ChatRole, CompletedTurnData, ConversationCheckpoint, TurnToolActivity,
+    ChatMessage, ChatRole, CompletedTurnData, ConversationCheckpoint, EndReason, TurnToolActivity,
 };
 use claudette::{agent, git, snapshot};
 
@@ -198,7 +198,7 @@ pub async fn rollback_to_checkpoint(
         snapshot.prior_session_id.clone()
     };
     if !prior_sid_for_cleanup.is_empty() {
-        let _ = db.end_agent_session(&prior_sid_for_cleanup, false);
+        let _ = db.end_agent_session(&prior_sid_for_cleanup, EndReason::RolledBack);
     }
     db.save_chat_session_state(&chat_session_id, &snapshot.new_session_id, 0)
         .map_err(|e| e.to_string())?;
@@ -283,7 +283,7 @@ pub async fn clear_conversation(
         agents.remove(&chat_session_id).map(|s| s.session_id)
     };
     if let Some(sid) = ended_sid.as_deref() {
-        let _ = db.end_agent_session(sid, false);
+        let _ = db.end_agent_session(sid, EndReason::RolledBack);
     }
     db.clear_chat_session_state(&chat_session_id)
         .map_err(|e| e.to_string())?;

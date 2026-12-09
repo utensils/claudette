@@ -718,6 +718,7 @@ impl AcpSession {
                             duration_ms,
                             usage,
                             model_usage: None,
+                            is_error: None,
                         })
                     } else if stop_reason == "refusal" {
                         AgentEvent::Stream(StreamEvent::Result {
@@ -727,6 +728,7 @@ impl AcpSession {
                             duration_ms,
                             usage,
                             model_usage: None,
+                            is_error: None,
                         })
                     } else {
                         if in_plan_mode
@@ -756,6 +758,7 @@ impl AcpSession {
                             duration_ms,
                             usage,
                             model_usage: None,
+                            is_error: None,
                         })
                     }
                 }
@@ -777,6 +780,7 @@ impl AcpSession {
                     duration_ms,
                     usage: None,
                     model_usage: None,
+                    is_error: None,
                 }),
                 Err(_) => AgentEvent::Stream(StreamEvent::Result {
                     subtype: "error".to_string(),
@@ -787,6 +791,7 @@ impl AcpSession {
                     duration_ms,
                     usage: None,
                     model_usage: None,
+                    is_error: None,
                 }),
             };
             let _ = event_tx.send(result_event);

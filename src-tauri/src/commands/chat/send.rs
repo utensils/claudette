@@ -422,7 +422,7 @@ async fn reset_persistent_session_after_auth_failure(
 
     if let Ok(db) = Database::open(db_path) {
         if let Some(sid) = ended_sid.as_deref() {
-            let _ = db.end_agent_session(sid, false);
+            let _ = db.end_agent_session(sid, claudette::model::EndReason::Error);
         }
         let _ = db.clear_chat_session_state(chat_session_id);
     }
@@ -2749,38 +2749,23 @@ pub async fn send_chat_message(
                 if let Some(canonical_sid) = session_id.as_deref().map(str::trim)
                     && !canonical_sid.is_empty()
                 {
+                    // Under the agents lock, so a Stop that claims this turn
+                    // cannot interleave with the row reopen.
                     let app_state = app.state::<AppState>();
-                    let turn_count = {
-                        let mut agents = app_state.agents.write().await;
-                        if let Some(session) = agents.get_mut(&chat_session_id_for_stream) {
-                            if session
-                                .persistent_session
-                                .as_ref()
-                                .is_some_and(|ps| ps.pid() == spawned_pid)
-                                || session.active_pid == Some(spawned_pid)
-                            {
-                                if session.session_id != canonical_sid {
-                                    session.session_id = canonical_sid.to_string();
-                                }
-                                session.turn_count
-                            } else {
-                                0
-                            }
-                        } else {
-                            0
-                        }
-                    };
-                    if turn_count > 0
-                        && let Ok(db) = Database::open(&db_path)
-                    {
-                        let _ = db.save_chat_session_state(
-                            &chat_session_id_for_stream,
+                    let mut agents = app_state.agents.write().await;
+                    if let Some(session) = agents.get_mut(&chat_session_id_for_stream) {
+                        let db = Database::open(&db_path).ok();
+                        super::session_end::reconcile_init_session(
+                            session,
+                            spawned_pid,
                             canonical_sid,
-                            turn_count,
+                            super::session_end::InitIds {
+                                chat_session_id: &chat_session_id_for_stream,
+                                workspace_id: &ws_id,
+                                repository_id: &repo_id_for_mcp,
+                            },
+                            db.as_ref(),
                         );
-                        let _ = db.insert_agent_session(canonical_sid, &ws_id, &repo_id_for_mcp);
-                        let _ = db.reopen_agent_session(canonical_sid);
-                        let _ = db.update_agent_session_turn(canonical_sid, turn_count);
                     }
                 }
             }
@@ -3232,10 +3217,28 @@ pub async fn send_chat_message(
             // When a persistent turn completes (Result event), clear active_pid
             // so the workspace shows as idle. The persistent process stays alive
             // for the next turn — only active_pid is cleared, not persistent_session.
-            if let AgentEvent::Stream(StreamEvent::Result { subtype, .. }) = &event {
+            if let AgentEvent::Stream(StreamEvent::Result {
+                subtype,
+                is_error,
+                result,
+                ..
+            }) = &event
+            {
                 let app_state = app.state::<AppState>();
                 let (session_id_for_capture, needs_attention) = {
                     let mut agents = app_state.agents.write().await;
+                    // A turn that failed on a usage/context limit ends the
+                    // session (as Stop does; the next dispatch reopens it).
+                    if let Ok(db) = Database::open(&db_path) {
+                        super::session_end::end_session_on_limit_result(
+                            agents.get(&chat_session_id_for_stream),
+                            spawned_pid,
+                            subtype,
+                            *is_error,
+                            result.as_deref(),
+                            &db,
+                        );
+                    }
                     if let Some(session) = agents.get_mut(&chat_session_id_for_stream)
                         && session.active_pid == Some(spawned_pid)
                         && session.persistent_session.is_some()
@@ -3351,13 +3354,15 @@ pub async fn send_chat_message(
                     // trying --resume. Must be per-session (not
                     // workspace-scoped) because other tabs in this
                     // workspace may still be live.
-                    agents.remove(&chat_session_id_for_stream);
-                    if let Ok(db) = Database::open(&db_path) {
-                        let _ = db.clear_chat_session_state(&chat_session_id_for_stream);
-                        if let Some(ref sid) = ended_session_id {
-                            let _ = db.end_agent_session(sid, false);
-                        }
-                    }
+                    // A Stop that claimed the turn first records `stopped`
+                    // itself; a newer turn's session is left alone.
+                    let db = Database::open(&db_path).ok();
+                    super::session_end::end_session_on_pre_init_exit(
+                        &mut agents,
+                        &chat_session_id_for_stream,
+                        spawned_pid,
+                        db.as_ref(),
+                    );
                 } else if let Some(session) = agents.get_mut(&chat_session_id_for_stream)
                     && session.active_pid == Some(spawned_pid)
                 {
@@ -3394,8 +3399,8 @@ pub async fn send_chat_message(
                     && !sid.is_empty()
                     && let Ok(db) = Database::open(&db_path)
                 {
-                    let completed_ok = exit_code == Some(0);
-                    let _ = db.end_agent_session(sid, completed_ok);
+                    let reason = claudette::model::EndReason::from_process_exit(exit_code);
+                    let _ = db.end_agent_session(sid, reason);
                 }
                 // Metrics: final commit scrape on process exit. This catches
                 // anything that wasn't captured by the per-turn `Result`-event
