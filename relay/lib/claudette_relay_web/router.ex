@@ -3,6 +3,15 @@ defmodule ClaudetteRelayWeb.Router do
 
   pipeline :api do
     plug :accepts, ["json"]
+    plug ClaudetteRelayWeb.Plugs.ClientIp
+  end
+
+  pipeline :bearer do
+    plug ClaudetteRelayWeb.Plugs.Bearer
+  end
+
+  pipeline :browser do
+    plug :accepts, ["html"]
   end
 
   # Unversioned, well-known paths: clients find these without knowing the
@@ -16,5 +25,52 @@ defmodule ClaudetteRelayWeb.Router do
   # Outside :api so probes that send no or any Accept header still get an answer.
   scope "/", ClaudetteRelayWeb do
     get "/healthz", HealthController, :show
+  end
+
+  # Protocol version 1 (relay/PROTOCOL.md). No token.
+  scope "/api/v1", ClaudetteRelayWeb.API do
+    pipe_through :api
+
+    post "/login/invite", LoginController, :invite
+    post "/login/oidc", LoginController, :oidc_start
+    post "/login/poll", LoginController, :poll
+    post "/tokens/refresh", TokenController, :refresh
+    post "/tokens/nonce", TokenController, :nonce
+    post "/tokens/device", TokenController, :device
+    post "/enrolments/redeem", EnrolmentController, :redeem
+    post "/enrolments/poll", EnrolmentController, :poll
+  end
+
+  # Version 1, bearer token (pre-enrolment or device-bound; each action checks).
+  scope "/api/v1", ClaudetteRelayWeb.API do
+    pipe_through [:api, :bearer]
+
+    get "/account", AccountController, :show
+    post "/devices/root", DeviceController, :root
+    post "/enrolments", EnrolmentController, :create
+    post "/tokens/revoke", TokenController, :revoke
+    post "/socket/nonce", SocketController, :nonce
+  end
+
+  scope "/api", ClaudetteRelayWeb.API do
+    pipe_through :api
+
+    match :*, "/*path", FallbackController, :not_found
+  end
+
+  # The blind pipe: a plain binary WebSocket, outside Channels (9.1).
+  scope "/pipe", ClaudetteRelayWeb do
+    get "/v1", PipeController, :upgrade
+  end
+
+  # Browser pages: OIDC sign-in (5.3) and the enrolment QR landing page (6.4).
+  scope "/", ClaudetteRelayWeb do
+    pipe_through :browser
+
+    get "/login/oidc/callback", OidcController, :callback
+    get "/login/oidc/:login_id", OidcController, :open
+    post "/login/oidc/:login_id/approve", OidcController, :approve
+    post "/login/oidc/:login_id/cancel", OidcController, :cancel
+    get "/enrol", EnrolPageController, :show
   end
 end

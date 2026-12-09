@@ -24,10 +24,20 @@ Dev and test use a local Postgres on `localhost:5432`, user `postgres`, database
 
 ## Layout
 
-- `lib/claudette_relay/`: contexts. `Accounts`, `Devices`, `Realtime`, `Pipe`, `Push` are shells until their issues land. `Capabilities` builds the `/.well-known/claudette-relay` document.
-- `lib/claudette_relay_web/`: endpoint, router, controllers. Unversioned well-known paths (`/.well-known/claudette-relay`, `/healthz`) sit at the root scope; versioned API paths go under the prefixes `PROTOCOL.md` names.
-- `config/runtime.exs`: all production config, from env.
-- `rel/`, `Dockerfile`: the release (`bin/server`, `bin/migrate`).
+- `lib/claudette_relay/`: contexts. `Accounts` (invites, recovery), `Tokens`, `TokenOps` (5.4), `Nonces`, `Oidc`, `Devices` (the log and its rules), `Enrolments`, `Realtime` (signalling; `Realtime.Signaling` holds pending connects), `Pipe` (one `Pipe.Server` per pipe, `Pipe.Quota`), `RateLimit`, `Sweeper` (deletes expired rows). `Push` is a shell. `Capabilities` builds the `/.well-known/claudette-relay` document.
+- `lib/claudette_relay/protocol/`: wire encodings (`Encoding`, strict base64url), keys and signature checks (`Keys`), and the fixed binary layouts (`Layouts`). Every layout has a test vector from `PROTOCOL.md` 19.
+- `lib/claudette_relay_web/`: endpoint, router, controllers, `channels/` (the control socket), `pipe_socket.ex` (the blind pipe, a plain `WebSock` handler) and `errors.ex` (every error code and status). Unversioned well-known paths (`/.well-known/claudette-relay`, `/healthz`) sit at the root scope; versioned API paths go under the prefixes `PROTOCOL.md` names.
+- `config/config.exs`: timeouts, policy limits and rate limits as keyword lists (`:timeouts`, `:policy`, `:rate_limits`), so tests can override one entry. `config/runtime.exs`: all production config, from env.
+- `rel/`, `Dockerfile`: the release (`bin/server`, `bin/migrate`, `bin/invite`).
+
+## Invariants
+
+- Every exactly-once action (invite and ticket redeem, refresh rotation, nonce use, enrolment approve and poll, OIDC transitions, pipe ticket claim) is one conditional `UPDATE` or `DELETE ... RETURNING`, or one call into a single process. Keep it that way; `test/claudette_relay/concurrency_test.exs` races each one outside the sandbox.
+- Appends to a device log take the account row `FOR UPDATE`; a unique index on `(account_id, epoch, seq)` backs it up.
+- No token outlives its device. Every token issuance takes the account row `FOR SHARE` (`Tokens.lock_account_shared/1`) and re-checks that the device is active, so it serializes with a revoke append. Lock order everywhere: account, then devices, then tokens. Do not lock a device row first: a token insert already holds `KEY SHARE` on the account through its foreign key, so that order deadlocks against an append.
+- Pipe flow control: a pipe end stops reading its socket once more than `pipe_inflight_bytes` are queued for its peer, and resumes at half. Every frame is charged its payload plus 64 bytes (to the in-flight counter, the byte cap and the daily quota), so empty frames are not free. While waiting, an end whose peer may be waiting on it (more than half the limit queued towards it) writes the peer's queued frames in one push instead of reading more input. Never forward a frame without charging it.
+- The sweeper must not change a response. A table whose lookups give expired rows a distinct code (tokens, tickets) keeps those rows past `expires_at`.
+- In-memory state (rate limits, quotas, presence, signalling, pipes) is single-node. The relay refuses to boot with `DNS_CLUSTER_QUERY` set.
 
 ## Rules
 
@@ -43,6 +53,7 @@ Dev and test use a local Postgres on `localhost:5432`, user `postgres`, database
 ## Testing
 
 - Controller tests use `ClaudetteRelayWeb.ConnCase`; data tests use `ClaudetteRelay.DataCase` (SQL sandbox). Tests that change application env are `async: false` and restore it with `on_exit`.
+- `ClaudetteRelay.RelayCase` is for anything that spans processes (channels, pipes, the endpoint): shared sandbox, limiter and quota reset, `start_listener/0` for a real Bandit port, and `put_keyword/2` to shorten a timeout. `ClaudetteRelay.WsClient` is a blocking WebSocket client; `ClaudetteRelay.MockIdp` is an OpenID provider served inside the suite; `ClaudetteRelay.TestDevice` plays a client device.
 - Every endpoint gets a test. Every protection (auth, caps, quotas, capability gating) gets a test that fails when the protection is removed.
 
 ## Elixir, Phoenix and Ecto guidelines

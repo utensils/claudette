@@ -7,16 +7,23 @@ defmodule ClaudetteRelay.Application do
 
   @impl true
   def start(_type, _args) do
-    children = [
-      ClaudetteRelayWeb.Telemetry,
-      ClaudetteRelay.Repo,
-      {DNSCluster, query: Application.get_env(:claudette_relay, :dns_cluster_query) || :ignore},
-      {Phoenix.PubSub, name: ClaudetteRelay.PubSub},
-      # Start a worker by calling: ClaudetteRelay.Worker.start_link(arg)
-      # {ClaudetteRelay.Worker, arg},
-      # Start to serve requests, typically the last entry
-      ClaudetteRelayWeb.Endpoint
-    ]
+    children =
+      [
+        ClaudetteRelayWeb.Telemetry,
+        ClaudetteRelay.Repo,
+        {Phoenix.PubSub, name: ClaudetteRelay.PubSub},
+        ClaudetteRelay.RateLimit,
+        ClaudetteRelay.Realtime.DeviceRegistry,
+        ClaudetteRelayWeb.Presence
+      ] ++
+        ClaudetteRelay.Pipe.child_specs() ++
+        [ClaudetteRelay.Realtime.Signaling] ++
+        ClaudetteRelay.Oidc.child_specs() ++
+        ClaudetteRelay.Sweeper.child_specs() ++
+        [
+          # Start to serve requests, typically the last entry
+          ClaudetteRelayWeb.Endpoint
+        ]
 
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options
