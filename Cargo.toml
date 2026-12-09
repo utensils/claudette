@@ -73,6 +73,9 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json", "registry"] }
 tracing-appender = "0.2"
 chrono = "0.4"
+# Line diffs between document versions (`documents::diff`). Zero
+# dependencies; `text` is off because only the slice API is used.
+similar = { version = "2", default-features = false }
 glob = "0.3"
 # HTTP client for the multi-provider usage source
 # (`src/usage/anthropic_oauth.rs` + `openrouter.rs`). `rustls` keeps the
@@ -113,6 +116,12 @@ libc = "0.2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+# Launches its own binary as the `--agent-mcp` stdio server, so `main`
+# dispatches that flag before running the tests.
+[[test]]
+name = "agent_mcp_harness_reach"
+harness = false
 
 [build-dependencies]
 # Probes PATH for direnv/mise/nix so env-provider integration tests

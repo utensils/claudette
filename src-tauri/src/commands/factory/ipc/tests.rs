@@ -1227,7 +1227,7 @@ fn the_cli_socket_sends_factory_methods_here_first_and_keeps_their_code() {
 #[test]
 fn paired_clients_reach_factory_methods_through_dispatch_method() {
     let ipc = include_str!("../../../ipc.rs");
-    let method = body(ipc, "pub(crate) async fn dispatch_method(");
+    let method = body(ipc, "async fn dispatch_method(");
     let ours = method
         .find("factory_ipc::dispatch(app, method, params)")
         .expect("dispatch_method routes factory methods here");
@@ -1240,7 +1240,11 @@ fn paired_clients_reach_factory_methods_through_dispatch_method() {
         include_str!("../../../remote_host.rs"),
         "async fn dispatch(&self, method: &str, mut params: Value)",
     );
-    assert!(remote.contains("crate::ipc::dispatch_method(app, method, &params)"));
+    // Paired clients enter through `dispatch_remote`, which fixes the caller
+    // (documents, D14) and hands every method to `dispatch_method`.
+    assert!(remote.contains("crate::ipc::dispatch_remote(app, method, &params)"));
+    let entry = body(ipc, "pub(crate) async fn dispatch_remote(");
+    assert!(entry.contains("dispatch_method(app, Caller::PairedRemote, method, params)"));
 }
 
 #[test]

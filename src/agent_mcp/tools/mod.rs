@@ -1,3 +1,4 @@
+pub mod documents;
 pub mod factory;
 pub mod factory_proposal;
 pub mod interaction;

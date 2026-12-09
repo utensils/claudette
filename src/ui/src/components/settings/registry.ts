@@ -11,6 +11,10 @@
 // the registry stays free of the i18n and store modules that file pulls in.
 const UI_FONT_SIZE_DEFAULT = 13;
 const TERMINAL_FONT_SIZE_DEFAULT = 11;
+// Mirrors `DEFAULT_CDN_ALLOWLIST` in `src/documents/settings.rs`, serialized the
+// way the core stores it, so an untouched or restored list is not "modified".
+const DEFAULT_DOCUMENTS_CDN_ALLOWLIST =
+  '["cdn.jsdelivr.net","cdnjs.cloudflare.com","unpkg.com"]';
 
 export type SettingsGroupId = "agents" | "workspaces" | "interface" | "system";
 
@@ -68,6 +72,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     labelKey: "nav_claude_cli_flags",
     legacyLabelKey: "nav_claude_flags",
     keywords: ["claude cli", "flags", "arguments", "permissions", "settings json"],
+  },
+  {
+    id: "documents",
+    group: "agents",
+    labelKey: "nav_documents",
+    keywords: ["html", "reports", "artifacts", "cdn", "publish", "claude artifacts"],
   },
   { id: "automation", group: "agents", labelKey: "nav_automation", keywords: ["schedule", "routines", "wakeups", "cron", "loops"] },
   { id: "experimental", group: "agents", labelKey: "nav_experimental", keywords: ["mcp", "labs", "beta", "claudette mcp"] },
@@ -553,6 +563,41 @@ export const SETTINGS: readonly SettingDef[] = [
     keys: bool("editor_reveal_active_file_in_tree", "true"),
     afterReset: (fx) => fx.setRevealActiveFileInTree(true),
   },
+  // Documents
+  {
+    id: "documents-enabled",
+    section: "documents",
+    labelKey: "documents_enabled",
+    descKey: "documents_enabled_desc",
+    keywords: ["publish", "html", "reports"],
+    kind: "bool",
+    keys: bool("documents_enabled", "true"),
+  },
+  {
+    id: "documents-cdn-allowlist",
+    section: "documents",
+    labelKey: "documents_cdn",
+    descKey: "documents_cdn_desc",
+    keywords: ["cdn", "scripts", "fonts", "hosts", "allowlist", "jsdelivr", "unpkg", "cdnjs"],
+    kind: "text",
+    // The three defaults, as the compact JSON the core stores (pinned in
+    // registry.test.ts).
+    keys: [{ key: "documents_cdn_allowlist", default: DEFAULT_DOCUMENTS_CDN_ALLOWLIST }],
+  },
+  {
+    id: "documents-claude-artifacts",
+    section: "documents",
+    labelKey: "documents_mode",
+    descKey: "documents_mode_desc",
+    keywords: ["claude artifacts", "artifact", "claude.ai", "prefer"],
+    kind: "enum",
+    keys: [{ key: "documents_claude_artifacts_mode", default: "prefer_documents" }],
+    optionLabelKeys: {
+      prefer_documents: "documents_mode_prefer",
+      agent_chooses: "documents_mode_agent_chooses",
+      artifacts_off: "documents_mode_off",
+    },
+  },
   // Notifications and sounds
   {
     id: "sound-source",
@@ -849,6 +894,14 @@ export function formatSettingValue(def: SettingDef, values: StoredValues, t: Tra
   if (def.optionLabelKeys) {
     const labelKey = def.optionLabelKeys[raw];
     if (labelKey) return t(labelKey);
+  }
+  if (def.id === "documents-cdn-allowlist") {
+    try {
+      const hosts: unknown = JSON.parse(raw);
+      if (Array.isArray(hosts)) return hosts.join(", ");
+    } catch {
+      // Not JSON: fall through to the raw value.
+    }
   }
   if (def.id === "sound-volume") return `${Math.round(Number(raw) * 100)}%`;
   if (def.kind === "number") return def.unit ? `${raw} ${def.unit}` : raw;

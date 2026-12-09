@@ -1,0 +1,29 @@
+.frame {
+  display: block;
+  width: 100%;
+  border: 0;
+}
+
+.fill {
+  height: 100%;
+}
+
+.auto {
+  min-height: 120px;
+}
+
+.linkUrl {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.linkHost {
+  color: var(--text-primary);
+  font-weight: 600;
+}

@@ -1,0 +1,23 @@
+.button {
+  position: relative;
+}
+
+/* A count, so neutral: coral is for a running agent only. */
+.badge {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+  font-variant-numeric: tabular-nums;
+  line-height: 12px;
+  text-align: center;
+  pointer-events: none;
+}

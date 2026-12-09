@@ -1,0 +1,58 @@
+/* Claudette document theme. Values mirror the app's default light and default
+   dark palettes, except that the app's coral accent is reserved for app chrome
+   and is deliberately absent here. */
+:root {
+  color-scheme: light dark;
+
+  --cd-bg: #fff8f0;
+  --cd-surface: #ffffff;
+  --cd-text: #2a2520;
+  --cd-muted: #686058;
+  --cd-border: #ddd5cc;
+  --cd-primary: #1d5f96;
+  --cd-primary-contrast: #ffffff;
+  --cd-success: #1a7f37;
+  --cd-warning: #8f5200;
+  --cd-danger: #c42020;
+
+  --cd-chart-1: #bf284e;
+  --cd-chart-2: #0b8676;
+  --cd-chart-3: #b98100;
+  --cd-chart-4: #19548c;
+  --cd-chart-5: #4d2d86;
+
+  --cd-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --cd-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --cd-radius: 12px;
+  --cd-radius-sm: 6px;
+  --cd-space-1: 4px;
+  --cd-space-2: 8px;
+  --cd-space-3: 12px;
+  --cd-space-4: 16px;
+  --cd-space-6: 24px;
+  --cd-space-8: 32px;
+  --cd-space-12: 48px;
+  --cd-measure: 68ch;
+  --cd-page-width: 1080px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --cd-bg: #1c1815;
+    --cd-surface: #2f2924;
+    --cd-text: #f0ebe5;
+    --cd-muted: #b8afa5;
+    --cd-border: #3d3832;
+    --cd-primary: #8cb8e0;
+    --cd-primary-contrast: #1c1815;
+    --cd-success: #6ccc80;
+    --cd-warning: #f0a050;
+    --cd-danger: #f07070;
+
+    --cd-chart-1: #f185a0;
+    --cd-chart-2: #6dcec1;
+    --cd-chart-3: #f5d485;
+    --cd-chart-4: #5295d4;
+    --cd-chart-5: #9063de;
+  }
+}

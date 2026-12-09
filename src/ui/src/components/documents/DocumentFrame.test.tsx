@@ -1,0 +1,307 @@
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { actUi, cleanupUi, renderUi } from "../ui/test-render";
+import "../../i18n";
+
+const openUrl = vi.fn((_url: string) => Promise.resolve());
+vi.mock("../../services/tauri", () => ({ openUrl: (url: string) => openUrl(url) }));
+
+const { DocumentFrame } = await import("./DocumentFrame");
+
+const ID = "0b8f5c1e-3a2d-4c6b-9e7f-1a2b3c4d5e6f";
+
+function frameOf(container: HTMLElement): HTMLIFrameElement {
+  return container.querySelector("iframe")!;
+}
+
+async function post(source: unknown, data: Record<string, unknown>) {
+  await actUi(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { claudetteDoc: 1, documentId: ID, version: 2, ...data },
+        source: source as MessageEventSource,
+        origin: "null",
+      }),
+    );
+  });
+}
+
+function setActivation(isActive: boolean | undefined) {
+  Object.defineProperty(navigator, "userActivation", {
+    configurable: true,
+    value: isActive === undefined ? undefined : { isActive, hasBeenActive: isActive },
+  });
+}
+
+// Which element the app document reports as focused. Clicking inside a
+// frame makes the frame element the parent's active element.
+let focused: Element | null = null;
+Object.defineProperty(document, "activeElement", {
+  configurable: true,
+  get: () => focused,
+});
+
+function button(label: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find((b) => b.textContent === label);
+  if (!found) throw new Error(`no button ${label}`);
+  return found;
+}
+
+function shownUrl(): HTMLElement | null {
+  return document.querySelector('[data-testid="document-open-link-url"]');
+}
+
+/** Renders a frame that has focus, and returns its window. */
+async function focusedFrame(props: { onOpenLink?: (url: string) => void } = {}) {
+  const { container } = await renderUi(
+    <DocumentFrame documentId={ID} version={2} title="Report" {...props} />,
+  );
+  const frame = frameOf(container);
+  focused = frame;
+  return frame.contentWindow;
+}
+
+// happy-dom would otherwise try to fetch the frame's URL over the network.
+const happyDom = (window as unknown as { happyDOM?: { settings: { disableIframePageLoading: boolean } } })
+  .happyDOM;
+if (happyDom) happyDom.settings.disableIframePageLoading = true;
+
+// With loading disabled happy-dom gives frames no window, so give each frame
+// element its own stand-in: the component only compares identities.
+const frameWindows = new WeakMap<HTMLIFrameElement, object>();
+Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
+  configurable: true,
+  get(this: HTMLIFrameElement) {
+    let w = frameWindows.get(this);
+    if (!w) {
+      w = { frame: true };
+      frameWindows.set(this, w);
+    }
+    return w;
+  },
+});
+
+beforeEach(() => {
+  openUrl.mockClear();
+  setActivation(true);
+  focused = null;
+  vi.useFakeTimers({ toFake: ["Date"] });
+});
+
+afterEach(async () => {
+  await cleanupUi();
+  vi.useRealTimers();
+});
+
+describe("DocumentFrame", () => {
+  it("frames the document sandboxed, without same-origin, forms or a referrer", async () => {
+    const { container } = await renderUi(<DocumentFrame documentId={ID} version={2} title="Report" />);
+    const frame = frameOf(container);
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-popups");
+    expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(frame.getAttribute("src")).toMatch(new RegExp(`^(claudette-doc://|http://claudette-doc\\.localhost/)${ID}/v2$`));
+    expect(frame.getAttribute("title")).toBe("Report");
+  });
+
+  it("acts only on messages from its own frame", async () => {
+    const onSelection = vi.fn();
+    const { container } = await renderUi(
+      <DocumentFrame documentId={ID} version={2} title="Report" autoHeight onSelection={onSelection} />,
+    );
+    const frame = frameOf(container);
+    expect(frame.contentWindow).not.toBeNull();
+
+    await post(window, { kind: "selection", quote: "forged" });
+    await post({}, { kind: "height", height: 500 });
+    expect(onSelection).not.toHaveBeenCalled();
+    expect(frame.style.height).toBe("");
+
+    await post(frame.contentWindow, { kind: "selection", quote: "real" });
+    await post(frame.contentWindow, { kind: "height", height: 500 });
+    expect(onSelection).toHaveBeenCalledWith({ quote: "real", documentId: ID, version: 2 });
+    expect(frameOf(container).style.height).toBe("500px");
+  });
+
+  it("ignores a message carrying another version", async () => {
+    const onSelection = vi.fn();
+    const { container } = await renderUi(
+      <DocumentFrame documentId={ID} version={2} title="Report" onSelection={onSelection} />,
+    );
+    await post(frameOf(container).contentWindow, { kind: "selection", quote: "old", version: 1 });
+    expect(onSelection).not.toHaveBeenCalled();
+  });
+
+  it("opens a link only with user activation, at most once a second", async () => {
+    const onOpenLink = vi.fn();
+    const source = await focusedFrame({ onOpenLink });
+
+    setActivation(false);
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    expect(onOpenLink).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1000);
+    setActivation(true);
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    await post(source, { kind: "open-link", url: "https://example.com/again" });
+    expect(shownUrl()?.textContent).toBe("https://example.com/");
+    expect(onOpenLink).not.toHaveBeenCalled();
+    await actUi(() => button("Open in browser").click());
+    expect(onOpenLink).toHaveBeenCalledTimes(1);
+    expect(onOpenLink).toHaveBeenCalledWith("https://example.com/");
+  });
+
+  it("a non-interactive frame ignores selections and links but still reports its height", async () => {
+    const onSelection = vi.fn();
+    const onOpenLink = vi.fn();
+    const { container } = await renderUi(
+      <DocumentFrame
+        documentId={ID}
+        version={2}
+        title=""
+        autoHeight
+        interactive={false}
+        onSelection={onSelection}
+        onOpenLink={onOpenLink}
+      />,
+    );
+    const frame = frameOf(container);
+    focused = frame;
+    expect(frame.getAttribute("tabindex")).toBe("-1");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-popups");
+
+    await post(frame.contentWindow, { kind: "selection", quote: "picked" });
+    await post(frame.contentWindow, { kind: "open-link", url: "https://example.com/" });
+    await post(frame.contentWindow, { kind: "height", height: 400 });
+
+    expect(onSelection).not.toHaveBeenCalled();
+    expect(onOpenLink).not.toHaveBeenCalled();
+    expect(shownUrl()).toBeNull();
+    expect(frameOf(container).style.height).toBe("400px");
+  });
+
+  it("refuses a link when the frame does not have focus, even with activation", async () => {
+    const onOpenLink = vi.fn();
+    const { container } = await renderUi(
+      <DocumentFrame documentId={ID} version={2} title="Report" onOpenLink={onOpenLink} />,
+    );
+    const elsewhere = document.createElement("button");
+    document.body.appendChild(elsewhere);
+    focused = elsewhere;
+    await post(frameOf(container).contentWindow, { kind: "open-link", url: "https://example.com/" });
+    expect(onOpenLink).not.toHaveBeenCalled();
+    elsewhere.remove();
+  });
+
+  it("refuses a link where the user activation API is missing", async () => {
+    const onOpenLink = vi.fn();
+    const source = await focusedFrame({ onOpenLink });
+    setActivation(undefined);
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    expect(onOpenLink).not.toHaveBeenCalled();
+  });
+
+  it("keeps refusing while refused posts keep arriving", async () => {
+    const onOpenLink = vi.fn();
+    const source = await focusedFrame({ onOpenLink });
+    // A flood of posts that each fail a check: no gesture, a bad URL, or
+    // the frame not focused. None opens anything.
+    for (let i = 0; i < 50; i++) {
+      setActivation(false);
+      await post(source, { kind: "open-link", url: "https://example.com/" });
+      setActivation(true);
+      await post(source, { kind: "open-link", url: "javascript:alert(1)" });
+      focused = null;
+      await post(source, { kind: "open-link", url: "https://example.com/" });
+      focused = document.querySelector("iframe");
+      vi.advanceTimersByTime(250);
+    }
+    expect(onOpenLink).not.toHaveBeenCalled();
+
+    // The refused posts spent the allowance: a post that passes every
+    // check right after the flood is refused too...
+    setActivation(false);
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    setActivation(true);
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    expect(onOpenLink).not.toHaveBeenCalled();
+
+    // ...until the window has passed.
+    expect(shownUrl()).toBeNull();
+    vi.advanceTimersByTime(1000);
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    expect(shownUrl()).not.toBeNull();
+  });
+
+  it("asks before opening and shows the full normalised URL", async () => {
+    const source = await focusedFrame();
+    await post(source, { kind: "open-link", url: "https://EXAMPLE.com:443/a/../b?q=1#f" });
+    expect(openUrl).not.toHaveBeenCalled();
+    expect(shownUrl()?.textContent).toBe("https://example.com/b?q=1#f");
+    expect(shownUrl()?.querySelector("strong")?.textContent).toBe("example.com");
+
+    await actUi(() => button("Open in browser").click());
+    expect(openUrl).toHaveBeenCalledWith("https://example.com/b?q=1#f");
+    expect(shownUrl()).toBeNull();
+  });
+
+  it("never opens a link without the confirmation, even with onOpenLink", async () => {
+    const onOpenLink = vi.fn();
+    const source = await focusedFrame({ onOpenLink });
+    await post(source, { kind: "open-link", url: "https://example.com/a" });
+    // More accepted-looking posts while the confirmation is up change nothing.
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(1000);
+      await post(source, { kind: "open-link", url: `https://evil.example/${i}` });
+    }
+    expect(shownUrl()?.textContent).toBe("https://example.com/a");
+    expect(onOpenLink).not.toHaveBeenCalled();
+    expect(openUrl).not.toHaveBeenCalled();
+
+    await actUi(() => button("Cancel").click());
+    expect(onOpenLink).not.toHaveBeenCalled();
+    expect(openUrl).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1000);
+    await post(source, { kind: "open-link", url: "https://example.com/b" });
+    await actUi(() => button("Open in browser").click());
+    // The caller's action runs instead of the default, and only once.
+    expect(onOpenLink).toHaveBeenCalledTimes(1);
+    expect(onOpenLink).toHaveBeenCalledWith("https://example.com/b");
+    expect(openUrl).not.toHaveBeenCalled();
+  });
+
+  it("opens nothing when the confirmation is cancelled", async () => {
+    const source = await focusedFrame();
+    await post(source, { kind: "open-link", url: "https://example.com/" });
+    expect(shownUrl()).not.toBeNull();
+    await actUi(() => button("Cancel").click());
+    expect(shownUrl()).toBeNull();
+    expect(openUrl).not.toHaveBeenCalled();
+  });
+
+  it("never opens a link that fails validation", async () => {
+    const { container } = await renderUi(<DocumentFrame documentId={ID} version={2} title="Report" />);
+    await post(frameOf(container).contentWindow, { kind: "open-link", url: "javascript:alert(1)" });
+    expect(openUrl).not.toHaveBeenCalled();
+  });
+
+  it("drops a flood of messages", async () => {
+    const onSelection = vi.fn();
+    const { container } = await renderUi(
+      <DocumentFrame documentId={ID} version={2} title="Report" onSelection={onSelection} />,
+    );
+    const source = frameOf(container).contentWindow;
+    await actUi(() => {
+      for (let i = 0; i < 1000; i++) {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { claudetteDoc: 1, documentId: ID, version: 2, kind: "selection", quote: `q${i}` },
+            source: source as MessageEventSource,
+          }),
+        );
+      }
+    });
+    expect(onSelection).toHaveBeenCalledTimes(60);
+  });
+});

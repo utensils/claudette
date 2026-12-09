@@ -1,0 +1,284 @@
+//! IPC methods `doc.publish` and `doc.search` (#1092): the CLI's way into
+//! the document store, under the same rules as the agent tools.
+//!
+//! Thin on purpose. Limits, warnings, conflicts and the disabled/unavailable
+//! gate are the store's (`claudette::documents`); this module parses params,
+//! supplies the provenance, and emits `document-changed` after a write.
+//!
+//! **Local only (D14).** Paired remote devices reach `ipc::dispatch_method`
+//! through `remote_host`, so the origin of every call is passed in and
+//! [`check_caller`] refuses `doc.*` for remote ones before any handler runs.
+
+use std::path::{Path, PathBuf};
+
+use claudette::agent_mcp::documents::{DocumentChange, DocumentChangeKind};
+use claudette::db::Database;
+use claudette::documents::error::DocumentError;
+use claudette::documents::settings;
+use claudette::documents::store::DocumentStore;
+use claudette::model::{
+    DocumentAuthor, DocumentSearch, DocumentWriteResult, NewDocument, SearchScope, WriteOrigin,
+    WriteSource,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tauri::AppHandle;
+
+use crate::document_events::{DocumentChangedPayload, emit_document_changed};
+
+pub(crate) const PUBLISH: &str = "doc.publish";
+pub(crate) const SEARCH: &str = "doc.search";
+/// Harness label stored on versions the CLI publishes (issue: "CLI").
+const CLI_HARNESS: &str = "CLI";
+
+/// Who sent an IPC call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Caller {
+    /// The `claudette` CLI on the local socket.
+    LocalCli,
+    /// A paired remote device, forwarded by `remote_host`.
+    PairedRemote,
+}
+
+pub(crate) fn is_document_method(method: &str) -> bool {
+    method.starts_with("doc.")
+}
+
+/// D14: `doc.*` methods are never available to paired remote devices.
+pub(crate) fn check_caller(caller: Caller, method: &str) -> Result<(), String> {
+    if caller == Caller::PairedRemote && is_document_method(method) {
+        return Err(format!(
+            "{method} is only available to the local CLI; documents cannot be used from a \
+             paired remote device"
+        ));
+    }
+    Ok(())
+}
+
+/// Take `doc.*` out of a `capabilities` answer for a paired remote device,
+/// which cannot call them.
+pub(crate) fn hide_from_remote(capabilities: &mut Value) {
+    if let Some(methods) = capabilities
+        .get_mut("methods")
+        .and_then(Value::as_array_mut)
+    {
+        methods.retain(|m| !m.as_str().is_some_and(is_document_method));
+    }
+}
+
+/// Route a `doc.*` method. The caller was already checked.
+pub(crate) async fn handle(app: &AppHandle, method: &str, params: Value) -> Result<Value, String> {
+    let state = crate::ipc::app_state(app)?;
+    let db_path = state.db_path.clone();
+    let method = method.to_string();
+    let root = claudette::path::documents_dir();
+    let (value, announce) = tokio::task::spawn_blocking(move || {
+        let db = Database::open(&db_path).map_err(|e| e.to_string())?;
+        match method.as_str() {
+            PUBLISH => {
+                publish(&db, root, params).map(|p| (p.value, Some((p.change, p.workspace_id))))
+            }
+            SEARCH => search(&db, root, params).map(|v| (v, None)),
+            other => Err(format!("Unknown method: {other}")),
+        }
+    })
+    .await
+    .map_err(|e| format!("The document call failed: {e}"))??;
+    if let Some((change, workspace_id)) = announce {
+        emit_document_changed(app, &DocumentChangedPayload::from_cli(change, workspace_id));
+    }
+    Ok(value)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublishParams {
+    html: String,
+    id: Option<String>,
+    title: Option<String>,
+    description: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    summary: Option<String>,
+    base_version: Option<u32>,
+    /// The CLI's working directory. Provenance is resolved from it here;
+    /// the caller never names a workspace.
+    cwd: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchParams {
+    query: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+/// Error text for the CLI: the store's JSON body, so a conflict keeps its
+/// structure.
+fn body(e: &DocumentError) -> String {
+    serde_json::to_string(&e.body()).unwrap_or_else(|_| e.to_string())
+}
+
+fn bad_params(e: serde_json::Error) -> String {
+    body(&DocumentError::Invalid {
+        field: "params",
+        message: e.to_string(),
+    })
+}
+
+/// A successful publish: the result, the change to announce, and the
+/// workspace the CLI ran in (if any).
+pub(crate) struct Published {
+    pub value: Value,
+    pub change: DocumentChange,
+    pub workspace_id: Option<String>,
+}
+
+/// Create (no `id`) or replace (`id`, on `base_version` or on the current
+/// version). Returns the result and the change to announce.
+pub(crate) fn publish(db: &Database, root: PathBuf, params: Value) -> Result<Published, String> {
+    let p: PublishParams = serde_json::from_value(params).map_err(bad_params)?;
+    let origin = cli_origin(db, p.cwd.as_deref());
+    let store = DocumentStore::new(db, root);
+    let (result, kind) = match (&p.id, p.base_version) {
+        (None, Some(_)) => {
+            return Err(body(&DocumentError::Invalid {
+                field: "base_version",
+                message: "needs a document id: a new document has no version to base on".into(),
+            }));
+        }
+        (None, None) => (
+            store.create(
+                &NewDocument {
+                    title: p.title,
+                    html: p.html,
+                    description: p.description,
+                    tags: p.tags,
+                    change_summary: p.summary,
+                },
+                &origin,
+            ),
+            DocumentChangeKind::Created,
+        ),
+        (Some(id), base) => {
+            if p.title.is_some() || p.description.is_some() || !p.tags.is_empty() {
+                return Err(body(&DocumentError::Invalid {
+                    field: "params",
+                    message: "title, description and tags apply to a new document only".into(),
+                }));
+            }
+            let r = match base {
+                Some(n) => store.replace(id, n, &p.html, p.summary.as_deref(), &origin),
+                None => store.replace_current(id, &p.html, p.summary.as_deref(), &origin),
+            };
+            (r, DocumentChangeKind::Replaced)
+        }
+    };
+    let r = result.map_err(|e| body(&e))?;
+    let change = DocumentChange {
+        document_id: r.document.id.clone(),
+        version: r.version.number,
+        kind,
+    };
+    Ok(Published {
+        value: write_json(&r),
+        change,
+        workspace_id: r.version.author.workspace_id.clone(),
+    })
+}
+
+/// The same keys the agent tools return for a write, minus their
+/// agent-facing `message`.
+fn write_json(r: &DocumentWriteResult) -> Value {
+    json!({
+        "id": r.document.id,
+        "version": r.version.number,
+        "url": r.url,
+        "title": r.document.title,
+        "warnings": r.warnings,
+        "diff_from_previous": r.diff_from_previous,
+    })
+}
+
+/// Search every document. Works while publishing is switched off; refused
+/// only where documents cannot run at all (D18).
+pub(crate) fn search(db: &Database, root: PathBuf, params: Value) -> Result<Value, String> {
+    let p: SearchParams = if params.is_null() {
+        SearchParams::default()
+    } else {
+        serde_json::from_value(params).map_err(bad_params)?
+    };
+    if let Some(reason) = settings::unavailable_reason() {
+        return Err(body(&DocumentError::Disabled {
+            reason: Some(reason),
+        }));
+    }
+    let hits = DocumentStore::new(db, root)
+        .search(&DocumentSearch {
+            query: p.query,
+            tags: p.tags,
+            scope: SearchScope::All,
+            ..Default::default()
+        })
+        .map_err(|e| body(&e))?;
+    Ok(claudette::documents::search::results_json(hits, "all"))
+}
+
+/// Source `cli`, harness `CLI`, and the workspace the CLI ran in, if any.
+fn cli_origin(db: &Database, cwd: Option<&str>) -> WriteOrigin {
+    let workspace_id = cwd.and_then(|cwd| {
+        let workspaces = db.list_workspaces().ok()?;
+        let dirs: Vec<(&str, &str)> = workspaces
+            .iter()
+            .filter_map(|w| Some((w.id.as_str(), w.worktree_path.as_deref()?)))
+            .collect();
+        workspace_for_cwd(&dirs, Path::new(cwd)).map(str::to_string)
+    });
+    WriteOrigin {
+        source: WriteSource::Cli,
+        author: DocumentAuthor {
+            harness: Some(CLI_HARNESS.into()),
+            workspace_id,
+            ..Default::default()
+        },
+    }
+}
+
+/// The workspace whose worktree contains `cwd`; the deepest one when
+/// worktrees nest. Compares whole path components, so `/w/app` does not
+/// contain `/w/app-2`.
+fn workspace_for_cwd<'a>(workspaces: &[(&'a str, &str)], cwd: &Path) -> Option<&'a str> {
+    let cwd = canonical(cwd);
+    workspaces
+        .iter()
+        .filter_map(|(id, dir)| {
+            let dir = canonical(Path::new(dir));
+            cwd.starts_with(&dir)
+                .then(|| (dir.components().count(), *id))
+        })
+        .max_by_key(|(depth, _)| *depth)
+        .map(|(_, id)| id)
+}
+
+/// Resolve symlinks (`/var` vs `/private/var` on macOS) in the part of
+/// `path` that exists; a missing tail is kept as written.
+fn canonical(path: &Path) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut head = path;
+    loop {
+        if let Ok(real) = head.canonicalize() {
+            return tail.iter().rev().fold(real, |p, part| p.join(part));
+        }
+        match (head.parent(), head.file_name()) {
+            (Some(parent), Some(name)) => {
+                tail.push(name);
+                head = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

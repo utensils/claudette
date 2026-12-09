@@ -13,6 +13,7 @@ pub mod community;
 pub mod config;
 pub mod db;
 pub mod diff;
+pub mod documents;
 pub mod env;
 pub mod env_provider;
 pub mod external_url;

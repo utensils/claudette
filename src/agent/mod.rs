@@ -117,6 +117,15 @@ pub struct AgentSettings {
     /// and forwarded to other harnesses via their native mechanisms.
     #[serde(default)]
     pub additional_dirs: Vec<String>,
+    /// When false, Claudette does not set `CLAUDE_CODE_ARTIFACT=1` (Settings →
+    /// Agents → Documents → "Turn Claude artifacts off"). True keeps the
+    /// pre-documents behavior.
+    #[serde(default = "default_claude_artifact_opt_in")]
+    pub claude_artifact_opt_in: bool,
+}
+
+fn default_claude_artifact_opt_in() -> bool {
+    true
 }
 
 impl Default for AgentSettings {
@@ -136,6 +145,7 @@ impl Default for AgentSettings {
             extra_claude_flags: Vec::new(),
             review_session: false,
             additional_dirs: Vec::new(),
+            claude_artifact_opt_in: true,
         }
     }
 }

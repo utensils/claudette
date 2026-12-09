@@ -19,6 +19,7 @@ import {
 import { createWorkspaceOrchestrated } from "../../hooks/useCreateWorkspace";
 import { Icon, LoadingLabel } from "../ui";
 import { SchedulerButton } from "./SchedulerButton";
+import { DocumentsButton } from "./DocumentsButton";
 import { RepoIcon } from "../shared/RepoIcon";
 import { useWorkspaceSleep } from "./useWorkspaceSleep";
 import { HelpMenu } from "./HelpMenu";
@@ -758,6 +759,7 @@ export const Sidebar = memo(function Sidebar() {
             <Icon name="dashboard" size={14} />
           </button>
           <SchedulerButton />
+          <DocumentsButton />
           <WorkspaceViewMenu />
         </div>
       </div>

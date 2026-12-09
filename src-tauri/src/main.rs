@@ -1,12 +1,16 @@
 // Prevents additional console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_mcp_documents;
 mod agent_mcp_sink;
 mod app_info;
 mod boot_probation;
 mod claude_teammate_bridge;
 mod commands;
+mod doc_protocol;
+mod document_events;
 mod ipc;
+mod ipc_documents;
 mod mdns;
 mod missing_cli;
 #[cfg(target_os = "macos")]
@@ -762,6 +766,8 @@ fn main() {
         });
     }
 
+    let builder = doc_protocol::register(builder, db_path.clone());
+
     let builder = builder
         .setup(move |app| {
             let boot_state = std::sync::Arc::clone(
@@ -770,6 +776,7 @@ fn main() {
             boot_probation::show_pending_report(app.handle(), &data_dir);
             boot_probation::start_monitor(app.handle().clone(), boot_state, data_dir.clone());
             commands::chat::child_runs::reconcile_on_start(app.handle());
+            doc_protocol::init_availability(app.handle());
 
             // Start mDNS browser to discover nearby claudette-server instances.
             if let Err(e) = mdns::start_mdns_browser(app.handle()) {
@@ -1051,6 +1058,11 @@ fn main() {
                 }
             });
 
+            commands::documents::spawn_startup_sweep(
+                app.state::<state::AppState>().db_path.clone(),
+                std::sync::Arc::clone(&app.state::<state::AppState>().boot_probation),
+            );
+
             // Start the local IPC server the `claudette` CLI talks to.
             // Spawned async on the Tauri runtime; the resulting
             // `IpcServer` + discovery file are managed so they live for
@@ -1182,6 +1194,11 @@ fn main() {
             commands::session_dirs::add_session_additional_dir,
             commands::session_dirs::remove_session_additional_dir,
             commands::session_dirs::clear_session_additional_dirs,
+            // Documents settings
+            commands::documents_settings::documents_settings_get,
+            commands::documents_settings::documents_set_enabled,
+            commands::documents_settings::documents_set_cdn_allowlist,
+            commands::documents_settings::documents_set_claude_artifacts_mode,
             // Pinned prompts
             commands::pinned_prompts::get_pinned_prompts,
             commands::pinned_prompts::list_pinned_prompts_in_scope,
@@ -1515,11 +1532,28 @@ fn main() {
             commands::remote::stop_local_server,
             commands::remote::reset_local_server_pairing,
             commands::remote::get_local_server_status,
+            doc_protocol::documents_availability,
+            commands::documents::documents_search,
+            commands::documents::documents_count,
+            commands::documents::documents_facets,
+            commands::documents::documents_get,
+            commands::documents::documents_get_version,
+            commands::documents::documents_versions,
+            commands::documents::documents_diff,
+            commands::documents::documents_restore,
+            commands::documents::documents_set_pinned,
+            commands::documents::documents_set_archived,
+            commands::documents::documents_update_meta,
+            commands::documents::documents_export_file_name,
+            commands::documents::documents_export_html,
+            commands::documents::documents_open_in_browser,
             // Debug (dev builds only — cfg-gated in commands/debug.rs)
             #[cfg(debug_assertions)]
             commands::debug::debug_eval_js,
             #[cfg(debug_assertions)]
             commands::debug::debug_eval_result,
+            #[cfg(debug_assertions)]
+            doc_protocol::debug_put_document,
         ]);
 
     builder

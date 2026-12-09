@@ -28,7 +28,7 @@ use crate::agent_mcp::protocol::{
 use crate::agent_mcp::tools::send_to_user::{
     ALLOWED_DOCUMENT_TYPES, ALLOWED_IMAGE_TYPES, allowed_text_types,
 };
-use crate::agent_mcp::tools::{factory, factory_proposal, interaction, progress};
+use crate::agent_mcp::tools::{documents, factory, factory_proposal, interaction, progress};
 
 pub const ENV_SOCKET_ADDR: &str = "CLAUDETTE_MCP_SOCKET";
 /// Full bridge token. Set only in the MCP server's `--mcp-config` env block,
@@ -43,6 +43,11 @@ pub const ENV_HOOK_TOKEN: &str = "CLAUDETTE_HOOK_TOKEN";
 /// whether to advertise + accept the interaction tools (`ask_user`,
 /// `request_review`, `present_conclusion`). Absent / any other value = off.
 pub const ENV_INTERACTION_ENABLED: &str = "CLAUDETTE_MCP_INTERACTION";
+/// Set to `"true"` by the parent when documents are enabled at launch
+/// (`documents::settings::documents_enabled`). The grandchild lists the
+/// `doc_*` tools only then; the parent checks the setting again on every
+/// call. Absent / any other value = off.
+pub const ENV_DOCUMENTS_ENABLED: &str = "CLAUDETTE_MCP_DOCUMENTS";
 pub const SEND_TO_USER_TOOL_NAME: &str = "send_to_user";
 pub const SCHEDULE_WAKEUP_TOOL_NAME: &str = "ScheduleWakeup";
 pub const CRON_CREATE_TOOL_NAME: &str = "CronCreate";
@@ -54,39 +59,44 @@ pub const REQUEST_REVIEW_TOOL_NAME: &str = "request_review";
 pub const PRESENT_CONCLUSION_TOOL_NAME: &str = "present_conclusion";
 pub const SERVER_NAME: &str = "claudette";
 
-/// Run the stdio MCP server until stdin EOFs.
-///
-/// Reads `CLAUDETTE_MCP_SOCKET` and `CLAUDETTE_MCP_TOKEN` from the environment
-/// (set by the `--mcp-config` env block) to know how to talk back to the parent. If either is missing, returns an
-/// error immediately so a misconfigured spawn fails loud.
-pub async fn run_stdio() -> io::Result<()> {
-    let socket_addr = std::env::var(ENV_SOCKET_ADDR)
-        .map_err(|_| io::Error::other(format!("{ENV_SOCKET_ADDR} not set")))?;
-    let token =
-        std::env::var(ENV_TOKEN).map_err(|_| io::Error::other(format!("{ENV_TOKEN} not set")))?;
-    let interaction_enabled = std::env::var(ENV_INTERACTION_ENABLED).as_deref() == Ok("true");
+/// What the stdio server reads from its env (the `--mcp-config` env block,
+/// see [`super::launch::server_entry`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerConfig {
+    pub socket_addr: String,
+    pub token: String,
+    pub interaction_enabled: bool,
+    pub documents_enabled: bool,
+}
 
+impl ServerConfig {
+    /// Read the config through `lookup` (the process env in the app). The
+    /// socket and token are required, so a misconfigured spawn fails loud.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> io::Result<Self> {
+        let required =
+            |key: &str| lookup(key).ok_or_else(|| io::Error::other(format!("{key} not set")));
+        let on = |key: &str| lookup(key).as_deref() == Some("true");
+        Ok(Self {
+            socket_addr: required(ENV_SOCKET_ADDR)?,
+            token: required(ENV_TOKEN)?,
+            interaction_enabled: on(ENV_INTERACTION_ENABLED),
+            documents_enabled: on(ENV_DOCUMENTS_ENABLED),
+        })
+    }
+}
+
+/// Run the stdio MCP server until stdin EOFs, configured from the process
+/// env ([`ServerConfig::from_lookup`]).
+pub async fn run_stdio() -> io::Result<()> {
+    let config = ServerConfig::from_lookup(|key| std::env::var(key).ok())?;
     let stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
-    serve(
-        BufReader::new(stdin),
-        &mut stdout,
-        &socket_addr,
-        &token,
-        interaction_enabled,
-    )
-    .await
+    serve(BufReader::new(stdin), &mut stdout, &config).await
 }
 
 /// Generic server loop, parameterised over the IO so we can unit-test it
 /// against in-memory pipes.
-pub async fn serve<R, W>(
-    mut reader: R,
-    writer: &mut W,
-    socket_addr: &str,
-    token: &str,
-    interaction_enabled: bool,
-) -> io::Result<()>
+pub async fn serve<R, W>(mut reader: R, writer: &mut W, config: &ServerConfig) -> io::Result<()>
 where
     R: AsyncBufReadExt + Unpin,
     W: AsyncWriteExt + Unpin,
@@ -109,7 +119,7 @@ where
                 error_codes::PARSE_ERROR,
                 format!("parse error: {e}"),
             )),
-            Ok(req) => handle_request(req, socket_addr, token, interaction_enabled).await,
+            Ok(req) => handle_request(req, config).await,
         };
 
         if let Some(resp) = response {
@@ -122,28 +132,22 @@ where
     }
 }
 
-async fn handle_request(
-    req: JsonRpcRequest,
-    socket_addr: &str,
-    token: &str,
-    interaction_enabled: bool,
-) -> Option<JsonRpcResponse> {
+async fn handle_request(req: JsonRpcRequest, config: &ServerConfig) -> Option<JsonRpcResponse> {
     // Notifications carry no id and expect no response.
     let id = req.id.clone()?;
 
     match req.method.as_str() {
         "initialize" => Some(JsonRpcResponse::success(
             id,
-            initialize_result(interaction_enabled),
+            initialize_result(config.interaction_enabled),
         )),
         "tools/list" => {
-            let mut result = tools_list_result(interaction_enabled);
-            append_factory_tools(&mut result, socket_addr, token).await;
+            let mut result =
+                tools_list_result(config.interaction_enabled, config.documents_enabled);
+            append_factory_tools(&mut result, &config.socket_addr, &config.token).await;
             Some(JsonRpcResponse::success(id, result))
         }
-        "tools/call" => {
-            Some(handle_tools_call(id, req.params, socket_addr, token, interaction_enabled).await)
-        }
+        "tools/call" => Some(handle_tools_call(id, req.params, config).await),
         _ => Some(JsonRpcResponse::error(
             id,
             error_codes::METHOD_NOT_FOUND,
@@ -196,7 +200,7 @@ fn initialize_result(interaction_enabled: bool) -> Value {
     })
 }
 
-fn tools_list_result(interaction_enabled: bool) -> Value {
+fn tools_list_result(interaction_enabled: bool, documents_enabled: bool) -> Value {
     let allowed_types: Vec<&str> = ALLOWED_IMAGE_TYPES
         .iter()
         .chain(ALLOWED_DOCUMENT_TYPES.iter())
@@ -386,16 +390,19 @@ fn tools_list_result(interaction_enabled: bool) -> Value {
             )
         });
     }
+    // The `doc_*` tools only when documents were enabled at launch.
+    if documents_enabled && let Some(tools) = result["tools"].as_array_mut() {
+        tools.extend(documents::definitions());
+    }
     result
 }
 
 async fn handle_tools_call(
     id: Value,
     params: Option<Value>,
-    socket_addr: &str,
-    token: &str,
-    interaction_enabled: bool,
+    config: &ServerConfig,
 ) -> JsonRpcResponse {
+    let (socket_addr, token) = (config.socket_addr.as_str(), config.token.as_str());
     let params = match params {
         Some(p) => p,
         None => {
@@ -416,12 +423,19 @@ async fn handle_tools_call(
         name,
         ASK_USER_TOOL_NAME | REQUEST_REVIEW_TOOL_NAME | PRESENT_CONCLUSION_TOOL_NAME
     );
-    if is_interaction_tool && !interaction_enabled {
+    if is_interaction_tool && !config.interaction_enabled {
         return JsonRpcResponse::error(
             id,
             error_codes::METHOD_NOT_FOUND,
             format!("no tool named {name:?}"),
         );
+    }
+    // Same for the document tools, which are hidden while documents are off.
+    if documents::is_document_tool(name) {
+        if !config.documents_enabled {
+            return documents::reply::disabled(id);
+        }
+        return documents::reply::call(id, name, args, socket_addr, token).await;
     }
     // Factory tools are always forwarded, listed or not: the parent decides
     // from the session, and a caller that may not use one gets a clear
@@ -985,15 +999,15 @@ mod tests {
         let token = token.to_string();
         let server_task = tokio::spawn(async move {
             let mut reader = BufReader::new(server);
-            super::serve(
-                &mut reader,
-                &mut server_out,
-                &socket_addr,
-                &token,
+            let config = ServerConfig {
+                socket_addr,
+                token,
                 interaction_enabled,
-            )
-            .await
-            .unwrap();
+                documents_enabled: false,
+            };
+            super::serve(&mut reader, &mut server_out, &config)
+                .await
+                .unwrap();
         });
 
         // Read all output.

@@ -49,6 +49,8 @@ import dashboardJa from "./locales/ja/dashboard.json";
 import dashboardZhCn from "./locales/zh-CN/dashboard.json";
 import dashboardDe from "./locales/de/dashboard.json";
 import dashboardFr from "./locales/fr/dashboard.json";
+import documentsEn from "./locales/en/documents.json";
+import documentsFr from "./locales/fr/documents.json";
 import factoryEn from "./locales/en/factory.json";
 import factoryRecipeEn from "./locales/en/factoryRecipe.json";
 import factoryOverviewEn from "./locales/en/factoryOverview.json";
@@ -125,6 +127,7 @@ void i18n.use(initReactI18next).init({
     "sidebar",
     "scheduler",
     "dashboard",
+    "documents",
     "factory",
     "factoryRecipe",
     "factoryOverview",
@@ -144,6 +147,7 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarEn,
       scheduler: schedulerEn,
       dashboard: dashboardEn,
+      documents: documentsEn,
       factory: factoryEn,
       factoryRecipe: factoryRecipeEn,
       factoryOverview: factoryOverviewEn,
@@ -246,6 +250,7 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarFr,
       scheduler: schedulerFr,
       dashboard: dashboardFr,
+      documents: documentsFr,
       factory: factoryFr,
       factoryRecipe: factoryRecipeFr,
       factoryOverview: factoryOverviewFr,

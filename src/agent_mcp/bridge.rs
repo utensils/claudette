@@ -387,6 +387,10 @@ mod tests {
     /// match makes a new variant fail to compile here until someone decides
     /// whether the hook credential may send it.
     fn non_hook_payloads() -> Vec<BridgePayload> {
+        use crate::agent_mcp::tools::documents::{
+            DocCreateArgs, DocEditArgs, DocGetArgs, DocReplaceArgs, DocSearchArgs,
+            DocUpdateMetaArgs, DocVersionsArgs,
+        };
         use crate::agent_mcp::tools::progress::{ProgressReport, ReportKind};
         let all = vec![
             BridgePayload::SendAttachment {
@@ -432,6 +436,39 @@ mod tests {
                 summary: "s".into(),
                 artifacts: None,
             },
+            BridgePayload::DocSearch(DocSearchArgs::default()),
+            BridgePayload::DocGuide,
+            BridgePayload::DocCreate(DocCreateArgs {
+                title: "t".into(),
+                html: "<p>x</p>".into(),
+                description: None,
+                tags: vec![],
+            }),
+            BridgePayload::DocEdit(DocEditArgs {
+                id: "d".into(),
+                base_version: 1,
+                edits: vec![],
+                change_summary: "s".into(),
+            }),
+            BridgePayload::DocReplace(DocReplaceArgs {
+                id: "d".into(),
+                base_version: 1,
+                html: "<p>y</p>".into(),
+                change_summary: "s".into(),
+            }),
+            BridgePayload::DocGet(DocGetArgs {
+                id: "d".into(),
+                version: None,
+                offset: None,
+                max_bytes: None,
+            }),
+            BridgePayload::DocVersions(DocVersionsArgs { id: "d".into() }),
+            BridgePayload::DocUpdateMeta(DocUpdateMetaArgs {
+                id: "d".into(),
+                title: None,
+                description: None,
+                tags: None,
+            }),
             BridgePayload::FactoryToolList,
             BridgePayload::ProposeFactory {
                 arguments: serde_json::json!({}),
@@ -454,6 +491,14 @@ mod tests {
                 | BridgePayload::AskUser { .. }
                 | BridgePayload::RequestReview { .. }
                 | BridgePayload::PresentConclusion { .. }
+                | BridgePayload::DocSearch(_)
+                | BridgePayload::DocGuide
+                | BridgePayload::DocCreate(_)
+                | BridgePayload::DocEdit(_)
+                | BridgePayload::DocReplace(_)
+                | BridgePayload::DocGet(_)
+                | BridgePayload::DocVersions(_)
+                | BridgePayload::DocUpdateMeta(_)
                 | BridgePayload::FactoryToolList
                 | BridgePayload::ProposeFactory { .. }
                 | BridgePayload::FactoryTool { .. } => {}
@@ -475,7 +520,7 @@ mod tests {
         let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
         let handle = session.handle().clone();
         let payloads = non_hook_payloads();
-        assert_eq!(payloads.len(), 13);
+        assert_eq!(payloads.len(), 21);
 
         for payload in payloads {
             let kind = kind(&payload);

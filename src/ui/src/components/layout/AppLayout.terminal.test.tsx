@@ -16,6 +16,8 @@ const store = vi.hoisted(() => ({
   terminalViewByWorkspace: {} as Record<string, boolean>,
   activeTerminalTabId: {} as Record<string, number | null>,
   schedulerOpen: false,
+  documentsOpen: false,
+  documentPane: null as { documentId: string; version: number | null; compareTo: number | null } | null,
   settingsOpen: false,
   fuzzyFinderOpen: false,
   commandPaletteOpen: false,
@@ -32,7 +34,7 @@ vi.mock("../../stores/useAppStore", () => ({
 
 vi.mock("../sidebar/Sidebar", () => ({ Sidebar: () => <div /> }));
 vi.mock("../chat/ChatPanel", () => ({ ChatPanel: () => <div /> }));
-vi.mock("../diff/DiffViewer", () => ({ DiffViewer: () => <div /> }));
+vi.mock("../diff/DiffViewer", () => ({ DiffViewer: () => <div data-testid="diff-viewer" /> }));
 vi.mock("../file-viewer/FileViewer", () => ({ FileViewer: () => <div /> }));
 vi.mock("../terminal/TerminalPanel", () => ({
   TerminalPanel: () => <div data-testid="terminal-panel" />,
@@ -42,7 +44,14 @@ vi.mock("../chat/SessionTabs", () => ({
   SessionTabs: () => <div data-testid="session-tabs" />,
 }));
 vi.mock("../scheduler/SchedulerPage", () => ({ SchedulerPage: () => <div /> }));
-vi.mock("../right-sidebar/RightSidebar", () => ({ RightSidebar: () => <div /> }));
+vi.mock("../right-sidebar/RightSidebar", () => ({
+  RightSidebar: () => <div data-testid="right-sidebar" />,
+}));
+vi.mock("../documents/pane/DocumentPane", () => ({
+  DocumentPane: ({ pane }: { pane: { documentId: string } }) => (
+    <div data-testid="document-pane" data-document-id={pane.documentId} />
+  ),
+}));
 vi.mock("../fuzzy-finder/FuzzyFinder", () => ({ FuzzyFinder: () => <div /> }));
 vi.mock("../command-palette/CommandPalette", () => ({ CommandPalette: () => <div /> }));
 vi.mock("./Dashboard", () => ({ Dashboard: () => <div /> }));
@@ -64,6 +73,10 @@ vi.mock("../../hooks/useWorkspaceFileWatcher", () => ({ useWorkspaceFileWatcher:
 vi.mock("../../hooks/useWorkspaceEnvironmentPreparation", () => ({
   useWorkspaceEnvironmentPreparation: vi.fn(),
 }));
+vi.mock("../documents/library/DocumentsLibrary", () => ({
+  DocumentsLibrary: () => <div data-testid="documents-library" />,
+}));
+vi.mock("../../hooks/useDocumentsSync", () => ({ useDocumentsSync: vi.fn() }));
 vi.mock("../../hooks/useQueuedMessageAutoDispatch", () => ({
   useQueuedMessageAutoDispatch: vi.fn(),
 }));
@@ -96,6 +109,9 @@ describe("AppLayout terminal owner", () => {
     store.selectedWorkspaceId = null;
     store.terminalViewByWorkspace = {};
     store.activeTerminalTabId = {};
+    store.documentsOpen = false;
+    store.documentPane = null;
+    store.diffSelectedFile = null;
   });
 
   it("keeps TerminalPanel mounted when no workspace is selected", async () => {
@@ -124,5 +140,49 @@ describe("AppLayout terminal owner", () => {
     expect(view?.getAttribute("aria-hidden")).toBe("false");
     expect(view?.querySelector('[data-testid="session-tabs"]')).not.toBeNull();
     expect(view?.querySelector('[data-testid="terminal-panel"]')).not.toBeNull();
+  });
+
+  it("shows the documents library in the center, hiding the terminal view", async () => {
+    store.selectedWorkspaceId = "ws-1";
+    store.documentsOpen = true;
+    const container = await renderAppLayout();
+
+    expect(container.querySelector('[data-testid="documents-library"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="terminal-view"]')?.getAttribute("aria-hidden"),
+    ).toBe("true");
+    expect(container.querySelector('[data-testid="document-pane"]')).toBeNull();
+  });
+
+  it("shows the document pane beside the chat only with a workspace and a pane", async () => {
+    store.selectedWorkspaceId = "ws-1";
+    store.documentPane = { documentId: "d1", version: null, compareTo: null };
+    let container = await renderAppLayout();
+    expect(container.querySelector('[data-testid="document-pane"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="documents-library"]')).toBeNull();
+
+    store.selectedWorkspaceId = null;
+    container = await renderAppLayout();
+    expect(container.querySelector('[data-testid="document-pane"]')).toBeNull();
+  });
+
+  it("keeps the document pane beside the diff view, left of the right sidebar", async () => {
+    // The diff (or file) view replaces the chat in the center as before; the
+    // pane stays to its right and the right sidebar stays at the far right.
+    store.selectedWorkspaceId = "ws-1";
+    store.diffSelectedFile = "src/a.ts";
+    store.documentPane = { documentId: "d1", version: null, compareTo: null };
+    const container = await renderAppLayout();
+
+    const diff = container.querySelector('[data-testid="diff-viewer"]');
+    const pane = container.querySelector('[data-testid="document-pane"]');
+    const sidebar = container.querySelector('[data-testid="right-sidebar"]');
+    expect(diff).not.toBeNull();
+    expect(pane).not.toBeNull();
+    expect(sidebar).not.toBeNull();
+    const follows = (a: Element, b: Element) =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(diff!, pane!)).toBe(true);
+    expect(follows(pane!, sidebar!)).toBe(true);
   });
 });

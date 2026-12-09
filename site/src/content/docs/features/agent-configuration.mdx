@@ -161,6 +161,8 @@ While an answer is still streaming, an unfinished block shows a placeholder. If 
 
 To turn data blocks off, switch off `Settings > Appearance > Draw data blocks`. The transcript then shows these blocks as raw JSON, and new agent sessions are no longer told about them. A session that is already running keeps its system prompt until it restarts.
 
+For a whole page the user will want to reopen, search and ask the agent to revise, agents publish a document instead. See [Documents](/claudette/features/documents/).
+
 ## Fast Mode
 
 Fast mode prioritizes speed over depth. When enabled, the agent uses quicker, more concise responses.
@@ -186,6 +188,8 @@ Toggle the Chrome chip in the chat header to enable the agent's browser tool for
 ## Claude Artifacts
 
 Claude Code agents can publish HTML artifacts to claude.ai, the same as in an interactive `claude` session. Claude Code turns its artifact tools off by default when it runs headless, which is how Claudette runs agents, so Claudette sets `CLAUDE_CODE_ARTIFACT=1` when it starts an agent.
+
+**Settings > Agents > Documents** can change this. With **Turn Claude artifacts off** selected, Claudette no longer sets `CLAUDE_CODE_ARTIFACT=1`, so Claude Code keeps its artifact tools off (your own `CLAUDE_CODE_ARTIFACT` value still wins). The choice applies only while document publishing is on. See [Documents](/claudette/features/documents/#claude-artifacts).
 
 A value you set yourself takes precedence. To keep the artifact tools off, set `CLAUDE_CODE_ARTIFACT=0` in your shell environment or in a workspace environment provider. Claude Code offers artifacts only when you're signed in to a claude.ai account; agents on third-party providers or custom backends don't get them.
 
@@ -259,6 +263,8 @@ Type `@` in the chat input to reference specific files in your workspace. A file
 This is useful for directing the agent's attention to specific files:
 
 > "Review the error handling in @src/api/handler.ts and suggest improvements"
+
+When documents are on, the picker also lists documents whose title matches, after the files. Choosing one adds a pill that points the agent at that document. See [Documents](/claudette/features/documents/#ask-about-this-and--mentions).
 
 ## Default Settings
 

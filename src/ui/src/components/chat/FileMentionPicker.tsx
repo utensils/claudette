@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { FileEntry } from "../../services/tauri";
 import { ADD_DIR_COMMAND_NAME } from "./addDirCommand";
@@ -19,6 +20,8 @@ interface FileMentionPickerProps {
   /** When true, prepends the `@add-dir` session-directory action at index 0. */
   showAddDirAction?: boolean;
   onSelectAddDir?: () => void;
+  /** More options listed after the files (documents). */
+  extraOptions?: ReactNode;
 }
 
 interface ScoredFileMatch extends FileMatchResult {
@@ -38,9 +41,10 @@ export function FileMentionPicker({
   onHover,
   showAddDirAction = false,
   onSelectAddDir,
+  extraOptions,
 }: FileMentionPickerProps) {
   const { t } = useTranslation("chat");
-  if (results.length === 0 && !showAddDirAction) return null;
+  if (results.length === 0 && !showAddDirAction && !extraOptions) return null;
 
   const fileIndexOffset = showAddDirAction ? 1 : 0;
 
@@ -86,6 +90,7 @@ export function FileMentionPicker({
           </div>
         );
       })}
+      {extraOptions}
     </div>
   );
 }

@@ -1,0 +1,4 @@
+<!doctype html><html><body><script>
+document.addEventListener("securitypolicyviolation", function (e) { parent.postMessage({ probe: "results", results: { policy: e.originalPolicy } }, "*"); });
+var i = new Image(); i.src = "http://127.0.0.1:18765/policy-check";
+</script></body></html>

@@ -47,6 +47,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::commands::factory::ipc as factory_ipc;
+use crate::ipc_documents::Caller;
 use crate::state::AppState;
 
 /// Wire-protocol identifier sent in the `capabilities` response. Distinct
@@ -59,7 +60,7 @@ const PROTOCOL_VERSION: u32 = 1;
 /// All methods this server accepts. Listed once so [`capabilities`]
 /// dispatch and the [`dispatch`] router stay in sync — adding a method
 /// means appending to this list and adding a match arm in `dispatch`.
-const METHODS: &[&str] = &[
+pub(crate) const METHODS: &[&str] = &[
     "capabilities",
     "version",
     "list_repositories",
@@ -106,6 +107,8 @@ const METHODS: &[&str] = &[
     "child_run.update",
     "child_run.finish",
     "child_run.poll",
+    "doc.publish",
+    "doc.search",
 ];
 
 const DEFAULT_CHAT_SNAPSHOT_LIMIT: i64 = 50;
@@ -333,6 +336,57 @@ async fn run_listener(
 /// `content` body, capped well below this client-side).
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 
+/// Ceiling for a request that has already presented the right token on its
+/// first bytes. `doc.publish` carries up to 5,000,000 bytes of HTML, and
+/// JSON escapes a control character as six bytes, so the worst case is about
+/// 30 MB plus the envelope. Only an authenticated line may grow past
+/// [`MAX_REQUEST_BYTES`].
+const MAX_AUTHENTICATED_REQUEST_BYTES: u64 = 32 * 1024 * 1024;
+
+/// What [`read_request_line`] found.
+#[derive(Debug, PartialEq, Eq)]
+enum RequestLine {
+    /// The peer closed the connection.
+    Closed,
+    Line,
+    /// Over the ceiling that applies to this request.
+    TooLong(u64),
+}
+
+/// Read one request line into `line`. The CLI serializes the token as the
+/// first field, so a line that runs past [`MAX_REQUEST_BYTES`] is read on
+/// only if it starts with `{"token":"<expected>"`; anything else is cut off
+/// at the small limit as before.
+async fn read_request_line<R>(
+    reader: &mut R,
+    line: &mut Vec<u8>,
+    expected_token: &str,
+) -> std::io::Result<RequestLine>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    line.clear();
+    let mut n = reader
+        .take(MAX_REQUEST_BYTES + 1)
+        .read_until(b'\n', line)
+        .await?;
+    if n == 0 {
+        return Ok(RequestLine::Closed);
+    }
+    if n as u64 > MAX_REQUEST_BYTES && line.last() != Some(&b'\n') {
+        let prefix = format!("{{\"token\":{}", json!(expected_token));
+        if !line.starts_with(prefix.as_bytes()) {
+            return Ok(RequestLine::TooLong(MAX_REQUEST_BYTES));
+        }
+        let room = MAX_AUTHENTICATED_REQUEST_BYTES + 1 - n as u64;
+        n += reader.take(room).read_until(b'\n', line).await?;
+        if n as u64 > MAX_AUTHENTICATED_REQUEST_BYTES {
+            return Ok(RequestLine::TooLong(MAX_AUTHENTICATED_REQUEST_BYTES));
+        }
+    }
+    Ok(RequestLine::Line)
+}
+
 async fn handle_connection(
     conn: Stream,
     expected_token: String,
@@ -340,30 +394,26 @@ async fn handle_connection(
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(&conn);
     let mut writer = &conn;
-    let mut line = String::new();
+    let mut line = Vec::new();
 
     loop {
-        line.clear();
-        let n = (&mut reader)
-            .take(MAX_REQUEST_BYTES + 1)
-            .read_line(&mut line)
-            .await?;
-        if n == 0 {
-            return Ok(()); // peer closed
-        }
-        if n as u64 > MAX_REQUEST_BYTES {
-            let resp = RpcResponse::err(
-                serde_json::Value::Null,
-                format!("request exceeds {MAX_REQUEST_BYTES}-byte limit"),
-            );
-            let mut bytes = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
-            bytes.push(b'\n');
-            let _ = writer.write_all(&bytes).await;
-            let _ = writer.flush().await;
-            return Ok(());
+        match read_request_line(&mut reader, &mut line, &expected_token).await? {
+            RequestLine::Closed => return Ok(()), // peer closed
+            RequestLine::TooLong(limit) => {
+                let resp = RpcResponse::err(
+                    serde_json::Value::Null,
+                    format!("request exceeds {limit}-byte limit"),
+                );
+                let mut bytes = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
+                bytes.push(b'\n');
+                let _ = writer.write_all(&bytes).await;
+                let _ = writer.flush().await;
+                return Ok(());
+            }
+            RequestLine::Line => {}
         }
 
-        let response = match serde_json::from_str::<TokenedRequest>(line.trim()) {
+        let response = match serde_json::from_slice::<TokenedRequest>(line.trim_ascii()) {
             Err(e) => RpcResponse::err(serde_json::Value::Null, format!("bad request: {e}")),
             Ok(req) if req.token != expected_token => {
                 RpcResponse::err(req.request.id.clone(), "unauthorized")
@@ -397,20 +447,36 @@ async fn dispatch(app: &AppHandle, req: RpcRequest) -> RpcResponse {
     if let Some(result) = factory_ipc::dispatch(app, &req.method, &req.params).await {
         return factory_ipc::rpc_response(id, result);
     }
-    match dispatch_method(app, &req.method, &req.params).await {
+    match dispatch_method(app, Caller::LocalCli, &req.method, &req.params).await {
         Ok(value) => RpcResponse::ok(id, value),
         Err(msg) => RpcResponse::err(id, msg),
     }
 }
 
-/// Route one method call to its handler. Shared with the in-process
-/// remote host (`remote_host.rs`) so paired devices drive the same command
-/// core as the CLI.
-pub(crate) async fn dispatch_method(
+/// Route one method call from a paired remote device. The in-process remote
+/// host (`remote_host.rs`) calls this so paired devices drive the same
+/// command core as the CLI; the caller is fixed here, so no remote path can
+/// claim to be the local CLI.
+pub(crate) async fn dispatch_remote(
     app: &AppHandle,
     method: &str,
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    let mut value = dispatch_method(app, Caller::PairedRemote, method, params).await?;
+    if method == "capabilities" {
+        crate::ipc_documents::hide_from_remote(&mut value);
+    }
+    Ok(value)
+}
+
+/// Route one method call.
+async fn dispatch_method(
+    app: &AppHandle,
+    caller: Caller,
+    method: &str,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    crate::ipc_documents::check_caller(caller, method)?;
     // Paired remote clients reach factory methods here, as "code: message".
     if let Some(result) = factory_ipc::dispatch(app, method, params).await {
         return result.map_err(|e| e.to_string());
@@ -544,6 +610,9 @@ pub(crate) async fn dispatch_method(
         "child_run.update" => crate::commands::chat::child_runs::ipc_update(app, params),
         "child_run.finish" => crate::commands::chat::child_runs::ipc_finish(app, params),
         "child_run.poll" => crate::commands::chat::child_runs::ipc_poll(app, params),
+        m @ ("doc.publish" | "doc.search") => {
+            crate::ipc_documents::handle(app, m, params.clone()).await
+        }
         other => Err(format!("Unknown method: {other}")),
     }
 }
@@ -573,7 +642,7 @@ where
     f(&db)
 }
 
-fn app_state(app: &AppHandle) -> Result<State<'_, AppState>, String> {
+pub(crate) fn app_state(app: &AppHandle) -> Result<State<'_, AppState>, String> {
     app.try_state::<AppState>()
         .ok_or_else(|| "AppState not initialised".to_string())
 }
@@ -2523,3 +2592,6 @@ mod tests {
         assert_eq!(parsed.model, None);
     }
 }
+
+#[cfg(test)]
+mod framing_tests;

@@ -33,6 +33,7 @@ import { autoDetectStartupAgentBackends } from "./components/settings/agentBacke
 import { findLeafByPtyId } from "./stores/terminalPaneTree";
 import type { CommandEvent } from "./types";
 import i18n, { isSupportedLanguage } from "./i18n";
+import { useWindowTheme } from "./utils/windowTheme";
 import "./styles/theme.css";
 
 function workspaceOrderModesFromRepoIds(
@@ -106,6 +107,8 @@ function App() {
     (s) => s.setManualWorkspaceOrderByRepo,
   );
   const [viewStateHydrated, setViewStateHydrated] = useState(false);
+  const [windowThemeReady, setWindowThemeReady] = useState(false);
+  useWindowTheme(windowThemeReady);
   // Separate flag for the boot-health heartbeat: only flips on the
   // *success* path of loadInitialData. The viewStateHydrated flag is
   // also set in the catch() branch so the UI can render a recovery
@@ -289,6 +292,7 @@ function App() {
         setThemeDark(darkId);
         setThemeLight(lightId);
 
+        // Startup: no window theme has been forced yet, so this is the real OS value.
         const systemIsDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
         const effectiveId =
           mode === "system" ? (systemIsDark ? darkId : lightId) :
@@ -297,6 +301,7 @@ function App() {
         const theme = findTheme(allThemes, effectiveId);
         setCurrentThemeId(theme.id);
         applyTheme(theme);
+        setWindowThemeReady(true);
 
         // Cache per-mode attrs for the pre-hydration script.
         cacheThemePreference(mode, getThemeDataAttr(darkTheme), getThemeDataAttr(lightTheme));

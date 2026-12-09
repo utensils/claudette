@@ -31,6 +31,29 @@ function readTool(payload: Record<string, unknown> | null | undefined): string |
   return typeof v === "string" && v.length > 0 ? v : null;
 }
 
+/** A document open beside the chat. */
+export interface DocumentPaneState {
+  documentId: string;
+  /** `null` is the current version. */
+  version: number | null;
+  /** A version to compare `version` against, or `null` for none. */
+  compareTo: number | null;
+}
+
+/** Starting width of the document pane beside the chat. */
+export const DEFAULT_DOCUMENT_PANE_WIDTH = 520;
+
+/** The document pane for the selected workspace, or `null`. A pane opened in
+ *  one workspace is never shown in another; switching back shows it again. */
+export function selectVisibleDocumentPane(s: {
+  documentPane: DocumentPaneState | null;
+  documentPaneWorkspaceId: string | null;
+  selectedWorkspaceId: string | null;
+}): DocumentPaneState | null {
+  if (s.documentPane === null || s.selectedWorkspaceId === null) return null;
+  return s.documentPaneWorkspaceId === s.selectedWorkspaceId ? s.documentPane : null;
+}
+
 export interface UiSlice {
   metaKeyHeld: boolean;
   setMetaKeyHeld: (held: boolean) => void;
@@ -129,6 +152,28 @@ export interface UiSlice {
     mode?: "wakeup" | "cron";
   }) => void;
   closeScheduler: () => void;
+
+  // Documents library. Like the scheduler it replaces the center view, and
+  // opening it closes Settings and the scheduler (and the reverse). Never
+  // persisted.
+  documentsOpen: boolean;
+  openDocuments: () => void;
+  closeDocuments: () => void;
+  /** The document shown beside the chat. `version: null` is the current
+   *  version; `compareTo` is a version to compare it against. */
+  documentPane: DocumentPaneState | null;
+  openDocumentPane: (
+    documentId: string,
+    version?: number | null,
+    compareTo?: number | null,
+  ) => void;
+  closeDocumentPane: () => void;
+  /** The workspace that was selected when `documentPane` was opened. The
+   *  pane shows only in that workspace (see `selectVisibleDocumentPane`). */
+  documentPaneWorkspaceId: string | null;
+  /** Width of the pane beside the chat, in pixels. UI-only, never persisted. */
+  documentPaneWidth: number;
+  setDocumentPaneWidth: (width: number) => void;
   /** UI-only, never persisted: the repository whose all-factories page is
    *  showing in place of the Dashboard (a click on a project's factory group
    *  header). Any navigation to a workspace, project or the Dashboard clears it. */
@@ -383,6 +428,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
       return {
         settingsOpen: true,
         schedulerOpen: false,
+        documentsOpen: false,
         settingsSection: nextSection,
         settingsFocus: focus,
         pluginSettingsIntent: resetMarketplaceIntent
@@ -406,12 +452,29 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
     set({
       schedulerOpen: true,
       settingsOpen: false,
+      documentsOpen: false,
       ...(prefill !== undefined
         ? { activeModal: "createScheduledTask", modalData: { ...prefill } }
         : {}),
     });
   },
   closeScheduler: () => set({ schedulerOpen: false }),
+
+  // Documents library
+  documentsOpen: false,
+  openDocuments: () =>
+    set({ documentsOpen: true, settingsOpen: false, schedulerOpen: false }),
+  closeDocuments: () => set({ documentsOpen: false }),
+  documentPane: null,
+  openDocumentPane: (documentId, version = null, compareTo = null) =>
+    set((s) => ({
+      documentPane: { documentId, version, compareTo },
+      documentPaneWorkspaceId: s.selectedWorkspaceId,
+    })),
+  closeDocumentPane: () => set({ documentPane: null, documentPaneWorkspaceId: null }),
+  documentPaneWorkspaceId: null,
+  documentPaneWidth: DEFAULT_DOCUMENT_PANE_WIDTH,
+  setDocumentPaneWidth: (width) => set({ documentPaneWidth: width }),
   factoryPortfolioRepoId: null,
   openFactoryPortfolio: (repositoryId) => {
     // Leaves the open workspace the way the Dashboard does, then marks the page.
