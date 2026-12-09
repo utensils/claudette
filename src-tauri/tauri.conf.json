@@ -39,6 +39,7 @@
           "permissions": [
             "core:default",
             "core:window:allow-start-dragging",
+            "core:window:allow-set-theme",
             "dialog:default",
             "clipboard-manager:allow-write-text",
             "clipboard-manager:allow-read-text",
