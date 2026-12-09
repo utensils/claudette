@@ -158,6 +158,8 @@ A paused, completed or archived factory reports only waiting on the owner, becau
 
 The threshold is 600 seconds (10 minutes) by default. Set it in **Settings → Factories**, under **Silence threshold (seconds)**: a whole number from 30 to 86400 (one day). A value outside that range is refused and the saved one is kept. The app setting behind it is `factory_silence_threshold_seconds`.
 
+**Escalation time.** When the lead leaves a worker's or reviewer's question, plan or approval request unanswered, the prompt moves to **Needs you** after 300 seconds (5 minutes) by default. The app setting is `factory_prompt_escalation_seconds`. It has no control in Settings. `0` turns escalation off, a value from 1 to 29 is raised to 30, and a value that is not a whole number or is negative uses the default. When it fires, you get one notification even with per-subagent notifications off, and `claudette factory events` records it. It fires once per request, including across restarts. See [Prompts the lead leaves unanswered](/claudette/features/factories/#prompts-the-lead-leaves-unanswered).
+
 **Where it shows.**
 
 - **Overview and board.** A stall line on the task, with its actions (see [Stall lines](#stall-lines)). A board card has the line and one action button (see [Stall lines](#stall-lines)). The `[stalled]` mark of `claudette factory show` is only for the no-run and silent causes: a task that waits on you or on a lease shows the line without it, because it is waiting, not stuck.

@@ -289,14 +289,41 @@ If an agent's turn ends without a report, Claudette sends it one reminder in the
 
 - **Stop.** Pressing Stop in a worker's or reviewer's session records its run as stopped. Stopping the lead's session does not end the lead's run. A Stop pressed while Claudette is still sending a run's first message waits for that send (up to two minutes) and then stops the agent; meanwhile the Stop button shows a spinner. For the first three seconds of the spinner further presses are ignored; after that each press sends the stop again.
 - **Errors.** A turn that ends in an error records the run as failed.
-- **Questions and approvals.** You interact only with the lead. When a worker or reviewer raises a question, plan, or approval request, the run is marked as needing attention and the lead is woken with the prompt's request id and summary so it can inspect (`run_pending_requests`) and answer (`run_respond`) on your behalf, escalating to you via `owner_action_add` only for genuine owner decisions. Reviewers stay strictly read-only: the lead can answer a reviewer's questions or deny with guidance, never approve file edits or arbitrary commands (`review_permission_ceiling`). Answering the last pending prompt immediately returns the run to running. While the factory is active with a healthy lead, routine subagent prompts stay out of your **Needs you** list; they only escalate to **Needs you** when the lead cannot answer (the factory is paused, held by budget, lead-stopped, or the lead session is missing).
+- **Questions and approvals.** You interact only with the lead. When a worker or reviewer raises a question, plan, or approval request, the run is marked as needing attention and the lead is woken with the prompt's request id and summary so it can inspect (`run_pending_requests`) and answer (`run_respond`) on your behalf, escalating to you via `owner_action_add` only for genuine owner decisions. Reviewers stay strictly read-only: the lead can answer a reviewer's questions or deny with guidance, never approve file edits or arbitrary commands (`review_permission_ceiling`). Answering the last pending prompt immediately returns the run to running. While the factory is active with a healthy lead, routine subagent prompts stay out of your **Needs you** list; they only escalate to **Needs you** when the lead cannot answer (the factory is paused, held by budget, lead-stopped, or the lead session is missing). A prompt the lead leaves unanswered for 5 minutes also moves to **Needs you** (see [Prompts the lead leaves unanswered](#prompts-the-lead-leaves-unanswered)), and a few requests the lead may never approve go there at once (see [What the lead may not approve](#what-the-lead-may-not-approve)).
 - **Deadlines.** Each role has a time limit: 45 minutes for implement and fix runs and 20 minutes for reviews in the default recipe, and none for the lead. Claudette checks every 30 seconds. An overdue run is recorded as timed out and its agent is stopped.
 
 ### Notifications
 
 Factory subagents (workers, fixers, reviewers, and review mergers) stay quiet by default: spinning up worker workspaces, completing turns, running `notification_command`, raising subagent prompts handled by the lead, updating the tray attention indicator, and marking worker workspaces unread are all suppressed while the factory runs. Routine autonomous lead wakes also skip the completion sound when they succeed.
 
-Instead, Claudette notifies you on high-signal factory milestones — new owner actions (approval requests, review-loop cap decisions, budget holds, setup or brief failures, missing lead session), factory completion, lead errors, and replies to messages you send the lead directly — and clicking a factory notification focuses the lead workspace. To opt back into per-subagent sounds, notifications, tray indicators, and unread badges, enable **Factory subagent notifications** in **Settings → Notifications and sounds**.
+Instead, Claudette notifies you on high-signal factory milestones — new owner actions (approval requests, review-loop cap decisions, budget holds, setup or brief failures, missing lead session), factory completion, lead errors, and replies to messages you send the lead directly — and clicking a factory notification focuses the lead workspace. To opt back into per-subagent sounds, notifications, tray indicators, and unread badges, enable **Factory subagent notifications** in **Settings → Notifications and sounds**. Two cases notify you even with that setting off: a member prompt the lead left unanswered past the escalation time, and a request the lead may not approve. Each fires one notification.
+
+### Prompts the lead leaves unanswered
+
+While the lead can answer prompts, a question, plan or approval request from a worker or reviewer goes to the lead and not to you. If the lead leaves one unanswered for 5 minutes, Claudette escalates it:
+
+- The run shows under **Needs you** on the Overview.
+- One notification fires, even with **Factory subagent notifications** off.
+- The factory's timeline records it (`claudette factory events`).
+
+It happens once per request, including across restarts of Claudette. Escalating changes nothing else: the lead can still answer, and so can you, in the run's chat. The wait is the app setting `factory_prompt_escalation_seconds`, and it has no control in Settings. The values are under the silence threshold on [Watching a factory](/claudette/features/factory-oversight/#stalled-work).
+
+### What the lead may not approve
+
+For implement and fix runs the lead answers approval requests itself, so you are not asked about every command. A short list of requests still belongs to you, whatever the lead says:
+
+- A push, pull request, ready-for-review or merge that the factory's standing permissions do not cover.
+- A force-push, a deletion of a remote branch, or a push to the default branch, the repository's base branch or the factory's integration branch, even when push permission is on.
+- Deleting or overwriting something outside the task's worktree. A temporary directory counts as outside for a plain command such as `rm /tmp/x`; only the code of an interpreter one-liner (`python3 -c`, `node -e`) may name `/tmp`, `/var/folders` or `/dev`.
+- Running as another user with `sudo`.
+- Reading credentials: `~/.ssh`, `~/.aws`, `~/.config/gh`, `gh auth token`, or `env` or `printenv` with no filter.
+- A command Claudette cannot read with confidence (a pipe into a shell, `eval`, command substitution) that also touches any of the above.
+- A file write or edit outside the worktree. A Codex file-change approval is always on the list, because the request does not name the files.
+- An "always allow" grant, or a request for more permissions than the session has.
+
+When the lead tries to approve one of these, nothing is sent to the worker and the request stays pending. It shows under **Needs you** at once, with one notification, and the lead is told to deny it or leave it to you. The lead can still deny it.
+
+This limits what the lead can approve. It is not a sandbox: a worker that runs a command without asking is not limited by it. Workers at the default `full` level raise no approval requests at all, so the list only matters for a worker role set to a lower level.
 
 ### Stalled work
 
@@ -321,10 +348,12 @@ Agent sessions get `CLAUDETTE_SESSION_ID`, and factory runs also get `CLAUDETTE_
 Reviewer roles normally run with the `review` permission. It lets an agent read the repository and run a few read-only commands, but not edit files or run arbitrary commands. A review role's permission is always shown as fixed in the recipe editor. A reviewer's session tab shows a fixed **Review** marker in the composer toolbar, because every message sent into it runs at `review`. A recipe role or the `--permission review` CLI flag assigns it. Each backend enforces it differently:
 
 - **Claude Code:** the `readonly` tools, the factory report tool, and a short list of read-only shell commands: `git diff`, `git log`, `git show`, `git status`, `git merge-base`, `git rev-parse`, `git ls-files`, `git blame`, `git branch --show-current`, `gh pr view`, `gh pr diff`, `gh pr checks` and `gh issue view`. Every shell command goes to Claudette, which allows one of these only as one plain command (no chaining, pipes, redirects, quotes, `$` or braces, no leading variable assignments or git options such as `-c` or `-C`) and only with flags on its list of print-only flags, such as `--stat`, `--name-only`, `--oneline`, `-n`, `-p`, `--format=%H` and `--json`. A `gh` command takes only a pull request or issue number of this repository: URLs, branch names and `--repo` are refused, so cross-repository `gh` reads are not available to reviewers. Flags that write a file, run a program or open a browser (`--output`, `--ext-diff`, `--textconv`, `--no-index`, `--web`, `--jq`, `--template`) are refused, and so is everything else, including `ls`, `cat` and `rg`: a reviewer reads files with Read, Grep and Glob. The repository's own git configuration and hooks are trusted, as in every other session: `git diff` can run an external diff driver, clean filters and an fsmonitor hook, `git status` an fsmonitor hook and the `post-index-change` hook, `git blame` textconv and clean filters and fsmonitor, and `git log -p` and `git show` textconv filters. On a standalone `claudette-server`, a shell command is neither denied nor approvable and the turn waits; `readonly` behaves the same way there. Every Claude Code session starts in an explicit permission mode (`default` for reviewers, or `plan` in plan mode), so a `defaultMode` such as `auto` in your Claude settings does not widen it. Review sessions ignore all extra Claude flags you set under **Settings → Claude flags**, globally or for a repository. Allow rules in your user settings or in the repository's `.claude/settings.json` cannot widen a reviewer's shell or file-edit tools (for example `Bash(gh:*)` no longer applies). Known limit: such allow rules still apply to other tools, such as an MCP server's tools.
-- **Codex:** the same read-only sandbox as `readonly`. Read-only commands run, but the sandbox blocks file writes and network access, so `gh` cannot reach GitHub and a Codex reviewer reads the change with git only. Anything that needs more asks you for approval.
-- **Antigravity:** the same mode as `readonly`. Antigravity's own permission flow sends commands and edits to you for approval, and Claudette never passes `--dangerously-skip-permissions`.
+- **Codex:** the same read-only sandbox as `readonly`. Read-only commands run, but the sandbox blocks file writes and network access, so `gh` cannot reach GitHub and a Codex reviewer reads the change with git only. Claudette answers the reviewer's approval requests itself: it may read and search files, run the read-only `git` and `gh` commands and submit its report, and nothing else is allowed, so it never waits for you.
+- **Antigravity:** the same mode as `readonly`. Claudette answers the reviewer's approval requests itself with the same rule as for Codex, so it never waits for you, and it never passes `--dangerously-skip-permissions`.
 
 On every backend, a reviewer's session cannot use the scheduling tools (`ScheduleWakeup`, `CronCreate`, `CronList`, `CronDelete`): a call gets an error telling the agent to finish the review and report. This holds for the session after the review ends too.
+
+Nobody can approve anything in a review or merge-review session: not you, not the lead, and not a paired device or a standalone `claudette-server` that shares the app's data directory. That includes a permission request that arrives as a question with allow and reject options. Rejecting still works, and genuine questions can still be answered.
 
 ## Reviews with several agents
 
@@ -357,7 +386,7 @@ The merge starts exactly once, even when the last two reviewers finish together 
 
 **No round waits forever.** A reviewer that never reports gets the one reminder and is then recorded as failed; one that runs past the role's time limit (20 minutes by default) is timed out. Both count as failed reviewers. A merge that cannot start or does not finish is recorded as failed, and the lead is told. If the budget is reached before the merge starts, the round resolves without it and the lead is pointed at the reviewers' reports; a paused factory starts the merge when it resumes.
 
-Unattended reviewers have limits on some backends. An Antigravity reviewer sends every command and edit to you for approval, and a Codex reviewer has no network access, so it reads the change with git only. A reviewer that waits on you shows as needing attention, and the lead is told.
+Unattended reviewers have limits on some backends. A Codex reviewer has no network access, so it reads the change with git only. Claudette answers a Codex or Antigravity reviewer's approval requests itself, so neither waits for you.
 
 ## Approvals
 
