@@ -262,6 +262,7 @@ async fn forward_remote_events(
                 Ok(event) if event.event == claudette::transport::EVENTS_DROPPED_EVENT => {
                     notify_events_lost(&app, &connection_id);
                 }
+                Ok(event) if !relayed_from_remotes(&event.event) => {}
                 Ok(event) => {
                     let manager = app.state::<RemoteConnectionManager>();
                     let Some(payload) = manager.with_pty_aliases(|a| {
@@ -304,6 +305,13 @@ async fn forward_remote_events(
     }
 }
 
+/// Whether a remote server's event is re-emitted locally. `factory-updated`
+/// names one of the remote machine's factories, which this app's factory
+/// views would try to load as a local one.
+fn relayed_from_remotes(event: &str) -> bool {
+    event != "factory-updated"
+}
+
 /// Event emitted on the local bus when some of a connection's events were
 /// lost (by this forwarder or by the server). The frontend resyncs that
 /// connection's state from snapshots.
@@ -336,6 +344,18 @@ pub struct DiscoveredServer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_remote_machines_factory_updates_stay_off_the_local_bus() {
+        assert!(!super::relayed_from_remotes("factory-updated"));
+        assert!(super::relayed_from_remotes("agent-stream"));
+        let src = include_str!("remote.rs");
+        let forward = &src[src.find("async fn forward_remote_events(").unwrap()..];
+        let skip = forward
+            .find("Ok(event) if !relayed_from_remotes(&event.event) => {}")
+            .expect("the forwarder skips them");
+        assert!(skip < forward.find("app.emit(&event.event, payload)").unwrap());
+    }
+
     use super::*;
     use serde_json::json;
 

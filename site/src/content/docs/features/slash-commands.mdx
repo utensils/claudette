@@ -22,6 +22,7 @@ Native commands ship with the app and always work. They split into two flavors:
 | `/status` | Show session/permission status. |
 | `/help` | Show available commands. |
 | `/init` | Generate a `CLAUDE.md` for the current repo. |
+| `/factory` `[goal \| status]` | Open the **Set up factory** sheet on this chat's project, with the goal filled in and this chat as context for the lead. `/factory status` opens the board of the project's active factory instead; it does not clear a refusal, so an agent still cannot propose again after it. It never sends a prompt to the agent and never starts anything: you finish the sheet. It also lets an agent propose a factory again in this chat after you chose **Keep working here**. Needs a local project. See [Starting a factory](/claudette/features/factories/#starting-a-factory). |
 | `/loop` `<interval> <prompt>` | Schedule a recurring cron routine on this chat session (e.g. `/loop 5m run the tests`). See [Agent Scheduling → Loops and Schedules view](/claudette/features/agent-scheduling/#loops-and-schedules-view). |
 | `/schedule` `[<when>] [<prompt>]` | Schedule a one-shot wakeup on this chat session, or open the New scheduled task dialog if args are missing. |
 | `/login` | Start sign-in for the active model provider. Claude models open the Claude Code browser/manual-code flow; Codex models run `codex login`. |
@@ -78,10 +79,16 @@ A "skill" is a slash command backed by a directory rather than a single file —
 |---|---|
 | `<plugin>/skills/` | Plugin-contributed |
 | `~/.claude/skills/<skill-name>/SKILL.md` | User-contributed |
+| `<repo>/.agents/skills/<skill-name>/SKILL.md` | `project` |
+| `<repo>/.claude/skills/<skill-name>/SKILL.md` | `project` |
+
+Project skills are listed in the picker, but loading one is up to the agent's harness: Claude Code reads `.claude/skills`, and an entry from `.agents/skills` only loads in harnesses that read that directory. A project skill never takes the name of a Claudette built-in command (such as `/plan`, `/review` or `/config`) or one of its aliases; the built-in keeps that name. Rename the skill directory if you want it in the picker.
 
 The skill's directory name is the command name; `SKILL.md` provides the seeded prompt and frontmatter.
 
 When the agent pulls in a skill mid-turn, the chat transcript shows a **Loaded skill** marker with the skill's name (book icon) as its own entry — not bundled into the collapsible "N tool calls" group, the same way agent runs and thinking blocks stand on their own — so you can see which skills shaped a response at a glance.
+
+A [factory recipe](/claudette/features/factories/#editing-a-recipe) can name a skill or command as a role's prompt. The recipe editor suggests the names discovered here, and a name the project does not have is refused before a run starts.
 
 ## Plugin-contributed commands
 
@@ -91,11 +98,12 @@ Enabled Claude Code plugins (managed via the **Plugins** settings panel) can shi
 
 When the same command name is contributed by multiple sources, the highest-priority one wins:
 
-1. **Built-ins** for `/login`, `/plugin`, and `/marketplace` — reserved; never shadowable.
+1. **Built-ins** for `/login`, `/plugin`, `/marketplace`, and `/factory` — reserved; never shadowable. A project command, user command, skill or plugin command named `factory` is hidden by the built-in `/factory`; rename yours.
 2. **Project commands** (`<repo>/.claude/commands/`) — your repo's customizations.
-3. **User commands** (`~/.claude/commands/`).
-4. **Plugin commands**.
-5. **Other built-ins** (`/review`, `/config`, ...) yield to a project- or user-defined command of the same name, so you can override them.
+3. **Project skills**: `<repo>/.claude/skills/`, then `<repo>/.agents/skills/`, except names that belong to a built-in (see above).
+4. **User skills** (`~/.claude/skills/`), then **user commands** (`~/.claude/commands/`).
+5. **Plugin commands** and skills.
+6. **Other built-ins** (`/review`, `/config`, ...) yield to a project command, or a user command or skill, of the same name, so you can override them. Project skills cannot override them.
 
 The picker shows the source label in muted text, so you can spot conflicts at a glance.
 
@@ -107,3 +115,4 @@ The picker sorts by recency of last use, then alphabetical. Use **Tab** to autoc
 
 - [Pinned Prompts](/claudette/features/pinned-prompts/) — for prompts you reuse but don't want polluting the slash-command namespace
 - [Per-Repo Settings](/claudette/features/per-repo-settings/) — `.claude/commands/` lives alongside other repo-scoped config
+- [Factories](/claudette/features/factories/) — recipes brief workers and reviewers from skills and commands; in a reviewer's tab `/permissions` cannot raise the `review` level

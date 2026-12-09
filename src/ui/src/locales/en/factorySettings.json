@@ -1,0 +1,9 @@
+{
+  "silence": {
+    "label": "Silence threshold (seconds)",
+    "description": "How long a factory run can say nothing before it counts as silent and the factory nudges it. Default {{default}}, minimum {{min}}.",
+    "too_low": "The silence threshold must be at least {{min}} seconds. The saved value is unchanged.",
+    "invalid": "Enter a whole number of seconds. The saved value is unchanged.",
+    "too_high": "The silence threshold can be at most {{max}} seconds (one day). The saved value is unchanged."
+  }
+}

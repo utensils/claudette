@@ -107,6 +107,10 @@ Above the cards:
 
 When no card matches, **Clear filters** resets the search and chips. Filters, grouping and collapsed groups last until you restart Claudette. Costs are hidden if the backend can't report them.
 
+### Factories tile
+
+When at least one [factory](/claudette/features/factories/) is active or paused, the dashboard shows a **Factories** tile under the metrics strip: how many factories are running, agents running now, tasks awaiting your approval, and spend today (since local midnight, "est." when part of it is estimated, a dash when nothing is priced). Each factory has a row that opens its board. With no active or paused factory the tile is not shown. Each factory's own dashboard is on its **Dashboard** tab.
+
 ### Per-workspace metrics
 
 Each workspace card's footer shows:
@@ -125,8 +129,29 @@ The collapsible analytics section exposes:
 - **Heatmap**: sessions per day over the last 13 weeks, like GitHub's contribution graph, with today highlighted.
 - **Turn histogram**: distribution of turn counts per session, with the median bucket.
 - **Top slash commands**: the commands you use most. Under a range it lists commands used in that period, with their all-time counts.
+- **Usage by model**: where tokens and money went, grouped by harness, backend and model (see below).
 
 These are designed to surface your *own* patterns. There's no telemetry; the queries run against your local database and never leave the machine.
+
+### Usage by model
+
+The **Usage by model** panel in Analytics reads the per-turn usage records below and shows one bar per harness and model, scaled by total tokens (input, output, cache and subagent). Each row lists its cost, token total and turn count. Use the range switch to look at the last 24 hours, 7 days or 30 days.
+
+- **Estimated costs** are prefixed with "est." when any part of a row's cost was estimated from public list prices rather than reported by the provider. Hover the cost to see the explanation.
+- **Unpriced turns:** a row whose turns have no known cost (local backends, models Claudette has no price for) shows "—" instead of a dollar figure. When only some of a row's turns are unpriced, the cost covers the priced turns and a note shows how many turns are unpriced.
+- **Unknown models:** turns that recorded no model are grouped under "unknown".
+- **Live updates:** the panel refreshes shortly after each turn finishes (at most once every two seconds), in addition to the dashboard's 30-second refresh.
+- Only turns recorded since per-turn usage records were introduced appear. Older turns are not backfilled.
+
+### Per-turn usage records
+
+Each completed assistant turn also records which backend, harness, model and effort did the work, with its token counts, cost and duration. The dollar figure is labelled by where it came from:
+
+- **Reported:** Claude Code turns carry the cost the `claude` CLI reports.
+- **Estimated:** Codex and Antigravity turns report no cost. When Claudette knows the model's public list price (OpenAI and Anthropic models, including Claude models served through Antigravity), it estimates one from the turn's tokens and marks it as estimated.
+- **None:** models Claudette has no price for (such as Antigravity's Gemini models), turns that ended without reporting token usage, and local backends such as Ollama record no cost rather than a guess.
+
+Turns you send from the composer, the follow-up turn Claudette sends when a background task finishes, and turns typed in Claude Remote Control are all recorded; the last two are attributed to the backend and model the session's agent was started with. Turns on a standalone `claudette-server` are recorded with their reported cost but no backend or model, so they show under "unknown" in **Usage by model**. Turns that produce no assistant text, and turns stopped before they finish, record nothing.
 
 ## Deleted-workspace summaries
 

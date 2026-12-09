@@ -177,5 +177,21 @@
   "child_runs_log_copied": "Log path copied",
   "child_runs_run_badge": "Run",
   "child_processes_show_all": "Show all processes ({{count}} more)",
-  "child_processes_show_agents": "Show agents only"
+  "child_processes_show_agents": "Show agents only",
+  "archive_workspace_failed": "Couldn't archive workspace: {{error}}",
+  "factory_collapse_aria": "Collapse factory {{name}}",
+  "factory_expand_aria": "Expand factory {{name}}",
+  "factory_running_pill_one": "{{count}} running",
+  "factory_running_pill_other": "{{count}} running",
+  "factory_attention_pill_one": "{{count}} needs you",
+  "factory_attention_pill_other": "{{count}} need you",
+  "factory_attention_pill_aria": "Open the first workspace in {{name}} that needs attention",
+  "factory_attention_pill_needs_you": "Workspaces with a session needing attention: {{attention}}. Waiting on you in the factory Overview: {{needs}}.",
+  "factory_workspace_count_one": "{{count}} workspace",
+  "factory_workspace_count_other": "{{count}} workspaces",
+  "factory_workers_aria": "Workers in {{name}}",
+  "context_rename_factory_lead_disabled": "Rename is not available for a factory lead",
+  "factory_unread_pill_one": "{{count}} done",
+  "factory_unread_pill_other": "{{count}} done",
+  "factory_unread_pill_aria": "Open the first workspace in {{name}} with a finished turn you have not seen"
 }

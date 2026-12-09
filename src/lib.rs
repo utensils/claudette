@@ -16,6 +16,7 @@ pub mod diff;
 pub mod env;
 pub mod env_provider;
 pub mod external_url;
+pub mod factory;
 pub mod file_expand;
 pub mod file_watcher;
 pub mod fork;

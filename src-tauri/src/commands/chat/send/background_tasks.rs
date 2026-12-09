@@ -1141,7 +1141,8 @@ pub(super) fn schedule_background_task_wake(
             );
             // The CLI's own turn holds `active_pid` (via the detached-turn
             // watcher), so leave it alone.
-            finish_background_wake(app, db_path, workspace_id, chat_session_id, &ps, None).await;
+            finish_background_wake(app, db_path, workspace_id, chat_session_id, &ps, None, None)
+                .await;
             return;
         }
 
@@ -1236,6 +1237,7 @@ pub(super) fn schedule_background_task_wake(
             chat_session_id,
             &ps,
             Some(wake_turn_wedged),
+            Some(recorder.into_factory_turn()),
         )
         .await;
     });
@@ -1247,7 +1249,9 @@ const CLI_SELF_CONTINUE_GRACE: Duration = Duration::from_millis(1500);
 
 /// Clear the in-flight wake and re-arm it while other tasks are still running.
 /// `wake_turn` is `Some(wedged)` when the wake ran its own turn (and so holds
-/// `active_pid`), `None` when it skipped its prompt.
+/// `active_pid`), `None` when it skipped its prompt. `factory_turn` is the
+/// wake turn's factory observer; its end is reported once the wake flags are
+/// cleared, so the factory sees the real state, and never for a wedged turn.
 async fn finish_background_wake(
     app: AppHandle,
     db_path: PathBuf,
@@ -1255,6 +1259,7 @@ async fn finish_background_wake(
     chat_session_id: String,
     ps: &std::sync::Arc<claudette::agent::AgentSession>,
     wake_turn: Option<bool>,
+    factory_turn: Option<crate::commands::factory::orchestrator::TurnObserver>,
 ) {
     let wake_turn_wedged = wake_turn.unwrap_or(false);
     let app_state = app.state::<AppState>();
@@ -1271,6 +1276,10 @@ async fn finish_background_wake(
         }
     };
     crate::tray::rebuild_tray(&app);
+    // After the wake flags are cleared, so the factory sees the real state.
+    if !wake_turn_wedged && let Some(factory_turn) = factory_turn {
+        factory_turn.finish(&app, &chat_session_id);
+    }
 
     // Skip the re-arm if the turn wedged: a duplicate wake stacked behind a
     // possibly-still-live turn would violate the single-turn invariant.

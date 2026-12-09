@@ -125,6 +125,7 @@ impl Database {
     }
 
     pub fn delete_repository(&self, id: &str) -> Result<(), rusqlite::Error> {
+        super::factory::refuse_if_running_factory_in_repo(&self.conn, id)?;
         let deleted = self
             .conn
             .execute("DELETE FROM repositories WHERE id = ?1", params![id])?;

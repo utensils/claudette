@@ -1,4 +1,4 @@
-import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { isAgentBusy } from "../../utils/agentStatus";
@@ -55,6 +55,14 @@ export interface WorkspaceRowProps {
   renaming: boolean;
   commandsExpanded: boolean;
   actions: WorkspaceRowActions;
+  /** Set for a factory worker nested under its lead: the row shows the task
+   *  title and a role chip in place of the branch name. */
+  child?: { title: string; chip: string; chipTitle?: string };
+  /** Set for a factory's lead workspace: the row is an ordinary workspace
+   *  row (status, badges, archive controls, context menu, drag) that shows
+   *  the factory name with a collapse chevron and roll-up pills in place of
+   *  the branch name and turn count. The name is not renamable in place. */
+  lead?: { name: string; chevron: ReactNode; pills: ReactNode };
 }
 
 function truncateCommand(cmd: string, maxLen: number): string {
@@ -77,6 +85,8 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   renaming,
   commandsExpanded,
   actions,
+  child,
+  lead,
 }: WorkspaceRowProps) {
   const { t } = useTranslation("sidebar");
   const ws = useAppStore((s) => s.workspaces.find((w) => w.id === workspaceId));
@@ -139,7 +149,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       data-drop-after={(dragEnabled && dropPlacement === "after") || undefined}
       data-tooltip={jumpTooltip}
       data-tooltip-placement="bottom"
-      className={`${styles.wsItem} ${selected ? styles.wsSelected : ""} ${badge ? styles.wsUnread : ""} ${isDragging ? styles.wsDragging : ""} ${ws.sleeping ? styles.wsSleeping : ""}`}
+      className={`${styles.wsItem} ${selected ? styles.wsSelected : ""} ${badge ? styles.wsUnread : ""} ${isDragging ? styles.wsDragging : ""} ${ws.sleeping ? styles.wsSleeping : ""}${child ? ` ${styles.wsChild}` : ""}${lead ? ` ${styles.factoryHeader}` : ""}`}
       onClick={() => actions.onClick(ws.id, dragEnabled)}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -151,6 +161,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       onPointerUp={dragEnabled ? (e) => actions.onPointer("up", ws.id, e) : undefined}
       onPointerCancel={dragEnabled ? (e) => actions.onPointer("cancel", ws.id, e) : undefined}
     >
+      {lead?.chevron}
       {badge ? (
         <span
           className={rowStyles.glyph}
@@ -234,6 +245,10 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             onCancel={actions.onRenameCancel}
             ariaLabel={t("rename_workspace_aria")}
           />
+        ) : lead ? (
+          <span className={styles.wsName} title={lead.name}>
+            <span className={styles.wsNameText}>{lead.name}</span>
+          </span>
         ) : (
           <span
             className={styles.wsName}
@@ -242,10 +257,16 @@ export const WorkspaceRow = memo(function WorkspaceRow({
               actions.onStartRename(ws.id);
             }}
           >
-            {ws.name}
+            {child ? <span className={styles.wsNameText}>{child.title || ws.name}</span> : ws.name}
           </span>
         )}
-        {showBranch && <span className={styles.wsBranch}>{ws.branch_name}</span>}
+        {child ? (
+          <span className={styles.wsRoleChip} title={child.chipTitle}>
+            {child.chip}
+          </span>
+        ) : lead ? null : (
+          showBranch && <span className={styles.wsBranch}>{ws.branch_name}</span>
+        )}
         {commandEntries.length > 0 && (
           <>
             <button
@@ -299,12 +320,13 @@ export const WorkspaceRow = memo(function WorkspaceRow({
           </>
         )}
       </div>
+      {lead?.pills}
       {running && (
         <span className={rowStyles.elapsed} aria-hidden="true">
           {formatElapsedCompact(elapsed)}
         </span>
       )}
-      {turnCount > 0 && (
+      {turnCount > 0 && !lead && (
         <span
           className={styles.turnCountBadge}
           title={t("turn_count_title", { count: turnCount })}

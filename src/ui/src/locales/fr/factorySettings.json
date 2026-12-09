@@ -1,0 +1,9 @@
+{
+  "silence": {
+    "label": "Seuil de silence (secondes)",
+    "description": "Durée pendant laquelle une exécution de la factory peut rester muette avant d'être considérée comme silencieuse et relancée. Par défaut {{default}}, minimum {{min}}.",
+    "too_low": "Le seuil de silence doit être d'au moins {{min}} secondes. La valeur enregistrée est inchangée.",
+    "invalid": "Saisissez un nombre entier de secondes. La valeur enregistrée est inchangée.",
+    "too_high": "Le seuil de silence ne peut pas dépasser {{max}} secondes (un jour). La valeur enregistrée est inchangée."
+  }
+}

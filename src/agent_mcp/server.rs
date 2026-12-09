@@ -28,7 +28,7 @@ use crate::agent_mcp::protocol::{
 use crate::agent_mcp::tools::send_to_user::{
     ALLOWED_DOCUMENT_TYPES, ALLOWED_IMAGE_TYPES, allowed_text_types,
 };
-use crate::agent_mcp::tools::{interaction, progress};
+use crate::agent_mcp::tools::{factory, factory_proposal, interaction, progress};
 
 pub const ENV_SOCKET_ADDR: &str = "CLAUDETTE_MCP_SOCKET";
 /// Full bridge token. Set only in the MCP server's `--mcp-config` env block,
@@ -136,10 +136,11 @@ async fn handle_request(
             id,
             initialize_result(interaction_enabled),
         )),
-        "tools/list" => Some(JsonRpcResponse::success(
-            id,
-            tools_list_result(interaction_enabled),
-        )),
+        "tools/list" => {
+            let mut result = tools_list_result(interaction_enabled);
+            append_factory_tools(&mut result, socket_addr, token).await;
+            Some(JsonRpcResponse::success(id, result))
+        }
         "tools/call" => {
             Some(handle_tools_call(id, req.params, socket_addr, token, interaction_enabled).await)
         }
@@ -422,6 +423,18 @@ async fn handle_tools_call(
             format!("no tool named {name:?}"),
         );
     }
+    // Factory tools are always forwarded, listed or not: the parent decides
+    // from the session, and a caller that may not use one gets a clear
+    // `{code, message}` error rather than "no such tool".
+    if factory::is_factory_tool(name) {
+        return handle_factory_tool(id, name, args, socket_addr, token).await;
+    }
+    // Like the factory tools, forwarded whether listed or not: the parent
+    // decides from the session.
+    if name == factory_proposal::NAME {
+        let payload = BridgePayload::ProposeFactory { arguments: args };
+        return forward_coded_tool(id, payload, socket_addr, token).await;
+    }
     match name {
         SEND_TO_USER_TOOL_NAME => handle_send_to_user_tool(id, args, socket_addr, token).await,
         SCHEDULE_WAKEUP_TOOL_NAME => {
@@ -702,6 +715,104 @@ async fn handle_present_conclusion_tool(
         token,
     )
     .await
+}
+
+/// How long `tools/list` waits for the parent to say which factory tools
+/// the session gets. Every session's `tools/list` asks, so a slow or stuck
+/// parent must never hold up (or empty) the ordinary tools.
+pub(crate) const FACTORY_LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Set once the grandchild has logged a failed factory-tool listing.
+static FACTORY_LIST_FAILURE_LOGGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Add the factory tools this session may use to a `tools/list` result.
+/// The grandchild has no database, so it asks the parent, which decides
+/// from the bridge's session. A timeout or any failure lists none (logged
+/// once to stderr, which the harness keeps): an ordinary session, or a
+/// broken bridge, sees no factory tools and keeps every other tool.
+async fn append_factory_tools(result: &mut Value, socket_addr: &str, token: &str) {
+    let req = BridgeRequest {
+        token: token.to_string(),
+        payload: BridgePayload::FactoryToolList,
+    };
+    let extra =
+        match tokio::time::timeout(FACTORY_LIST_TIMEOUT, send_to_bridge(socket_addr, &req)).await {
+            Ok(Ok(BridgeResponse {
+                ok: true,
+                data: Some(Value::Array(extra)),
+                ..
+            })) => extra,
+            other => {
+                let why = match other {
+                    Err(_) => "timed out".to_string(),
+                    Ok(Err(e)) => e.to_string(),
+                    Ok(Ok(resp)) => resp.error.unwrap_or_else(|| "malformed reply".into()),
+                };
+                if !FACTORY_LIST_FAILURE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    eprintln!("claudette agent-mcp: factory tools not listed: {why}");
+                }
+                return;
+            }
+        };
+    if let Some(tools) = result["tools"].as_array_mut() {
+        tools.extend(extra);
+    }
+}
+
+/// Forward a factory tool call to the parent. The result is compact JSON
+/// text; an error is the JSON text `{"code", "message"}`.
+async fn handle_factory_tool(
+    id: Value,
+    name: &str,
+    args: Value,
+    socket_addr: &str,
+    token: &str,
+) -> JsonRpcResponse {
+    let payload = BridgePayload::FactoryTool {
+        name: name.to_string(),
+        arguments: args,
+    };
+    forward_coded_tool(id, payload, socket_addr, token).await
+}
+
+/// Send `payload` to the parent and render its answer the factory way:
+/// compact JSON on success, the JSON text `{"code", "message"}` on error.
+async fn forward_coded_tool(
+    id: Value,
+    payload: BridgePayload,
+    socket_addr: &str,
+    token: &str,
+) -> JsonRpcResponse {
+    let req = BridgeRequest {
+        token: token.to_string(),
+        payload,
+    };
+    let (text, is_error) = match send_to_bridge(socket_addr, &req).await {
+        Ok(BridgeResponse { ok: true, data, .. }) => {
+            (data.unwrap_or(Value::Null).to_string(), false)
+        }
+        Ok(BridgeResponse {
+            error: Some(msg), ..
+        }) => (msg, true),
+        Ok(_) => (
+            factory::ToolError::new("bridge_failed", "bridge returned malformed response")
+                .to_json_string(),
+            true,
+        ),
+        Err(e) => (
+            factory::ToolError::new("bridge_failed", format!("bridge IPC failed: {e}"))
+                .to_json_string(),
+            true,
+        ),
+    };
+    JsonRpcResponse::success(
+        id,
+        json!({
+            "content": [{ "type": "text", "text": text }],
+            "isError": is_error,
+        }),
+    )
 }
 
 async fn handle_simple_bridge_tool(
@@ -1129,6 +1240,246 @@ mod tests {
             );
         }
         assert_eq!(sink.count.load(Ordering::SeqCst), 1);
+    }
+
+    /// A parent that grants `report_submit` (or nothing) and answers factory
+    /// calls with a fixed result, recording what it was asked.
+    struct FactorySink {
+        grant: Vec<Value>,
+        reply: BridgeResponse,
+        calls: tokio::sync::Mutex<Vec<(String, Value)>>,
+    }
+
+    impl Sink for FactorySink {
+        fn handle(
+            &self,
+            payload: BridgePayload,
+        ) -> Pin<Box<dyn Future<Output = BridgeResponse> + Send + '_>> {
+            Box::pin(async move {
+                match payload {
+                    BridgePayload::FactoryToolList => {
+                        BridgeResponse::data("tools", Value::Array(self.grant.clone()))
+                    }
+                    BridgePayload::FactoryTool { name, arguments } => {
+                        self.calls.lock().await.push((name, arguments));
+                        self.reply.clone()
+                    }
+                    BridgePayload::ProposeFactory { arguments } => {
+                        self.calls
+                            .lock()
+                            .await
+                            .push((factory_proposal::NAME.to_string(), arguments));
+                        self.reply.clone()
+                    }
+                    _ => BridgeResponse::err("unexpected"),
+                }
+            })
+        }
+    }
+
+    fn factory_sink(grant: Vec<Value>, reply: BridgeResponse) -> Arc<FactorySink> {
+        Arc::new(FactorySink {
+            grant,
+            reply,
+            calls: Default::default(),
+        })
+    }
+
+    fn listed(resps: &[Value]) -> Vec<String> {
+        resps[0]["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn tools_list_shows_only_the_factory_tools_the_parent_grants() {
+        let list = format!(
+            "{}\n",
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })
+        );
+        let report = factory::definitions()
+            .into_iter()
+            .find(|d| d.name == factory::REPORT_SUBMIT)
+            .unwrap()
+            .listing();
+        let sink = factory_sink(vec![report], BridgeResponse::message("unused"));
+        let session = McpBridgeSession::start(sink).await.unwrap();
+        let h = session.handle();
+        let names = listed(&drive_serve(&list, &h.socket_addr, &h.token, false).await);
+        assert!(names.contains(&factory::REPORT_SUBMIT.to_string()));
+        assert!(names.contains(&SEND_TO_USER_TOOL_NAME.to_string()));
+        assert!(!names.contains(&factory::RUN_SPAWN.to_string()));
+
+        // An ordinary session: the parent grants nothing, nothing is added.
+        let sink = factory_sink(Vec::new(), BridgeResponse::message("unused"));
+        let session = McpBridgeSession::start(sink).await.unwrap();
+        let h = session.handle();
+        let names = listed(&drive_serve(&list, &h.socket_addr, &h.token, false).await);
+        assert!(
+            names.iter().all(|n| !factory::is_factory_tool(n)),
+            "{names:?}"
+        );
+
+        // No parent at all: still no factory tools, and the list works.
+        let names = listed(&drive_serve(&list, "ignored", "ignored", false).await);
+        assert!(names.contains(&SEND_TO_USER_TOOL_NAME.to_string()));
+        assert!(
+            names.iter().all(|n| !factory::is_factory_tool(n)),
+            "{names:?}"
+        );
+    }
+
+    /// A parent that never answers a factory-tool listing.
+    struct StuckSink;
+
+    impl Sink for StuckSink {
+        fn handle(
+            &self,
+            _payload: BridgePayload,
+        ) -> Pin<Box<dyn Future<Output = BridgeResponse> + Send + '_>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stuck_parent_cannot_hang_or_empty_the_tool_list() {
+        let session = McpBridgeSession::start(Arc::new(StuckSink)).await.unwrap();
+        let h = session.handle();
+        let list = format!(
+            "{}\n",
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })
+        );
+        let started = std::time::Instant::now();
+        let resps = tokio::time::timeout(
+            FACTORY_LIST_TIMEOUT + std::time::Duration::from_secs(5),
+            drive_serve(&list, &h.socket_addr, &h.token, false),
+        )
+        .await
+        .expect("tools/list must not hang on a stuck parent");
+        assert!(started.elapsed() >= FACTORY_LIST_TIMEOUT);
+        let names = listed(&resps);
+        for tool in [
+            SEND_TO_USER_TOOL_NAME,
+            SCHEDULE_WAKEUP_TOOL_NAME,
+            MONITOR_TOOL_NAME,
+        ] {
+            assert!(names.contains(&tool.to_string()), "{names:?}");
+        }
+        assert!(
+            names.iter().all(|n| !factory::is_factory_tool(n)),
+            "{names:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn factory_calls_are_forwarded_even_when_unlisted_and_errors_are_code_and_message() {
+        let refusal = factory::ToolError::new("not_a_factory_lead", "not the lead");
+        let sink = factory_sink(Vec::new(), BridgeResponse::err(refusal.to_json_string()));
+        let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
+        let h = session.handle();
+        let call = json!({
+            "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+            "params": { "name": factory::RUN_STOP, "arguments": { "run_id": "r1" } }
+        });
+        let resps = drive_serve(&format!("{call}\n"), &h.socket_addr, &h.token, false).await;
+        assert_eq!(resps[0]["result"]["isError"], true);
+        let text = resps[0]["result"]["content"][0]["text"].as_str().unwrap();
+        let body: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(
+            body,
+            json!({ "code": "not_a_factory_lead", "message": "not the lead" })
+        );
+        assert_eq!(
+            *sink.calls.lock().await,
+            vec![(factory::RUN_STOP.to_string(), json!({ "run_id": "r1" }))]
+        );
+
+        // A broken bridge is an error in the same shape.
+        let resps = drive_serve(&format!("{call}\n"), "ignored", "ignored", false).await;
+        let text = resps[0]["result"]["content"][0]["text"].as_str().unwrap();
+        let body: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(body["code"], "bridge_failed");
+    }
+
+    #[tokio::test]
+    async fn a_granted_propose_factory_is_listed_as_the_parent_sent_it() {
+        let list = format!(
+            "{}\n",
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })
+        );
+        let sink = factory_sink(
+            vec![factory_proposal::definition()],
+            BridgeResponse::message("unused"),
+        );
+        let session = McpBridgeSession::start(sink).await.unwrap();
+        let h = session.handle();
+        let names = listed(&drive_serve(&list, &h.socket_addr, &h.token, false).await);
+        assert!(
+            names.contains(&factory_proposal::NAME.to_string()),
+            "{names:?}"
+        );
+        assert!(names.contains(&SEND_TO_USER_TOOL_NAME.to_string()));
+    }
+
+    #[tokio::test]
+    async fn propose_factory_is_forwarded_as_its_own_payload_with_coded_errors() {
+        let refusal = factory::ToolError::new("proposal_declined", "declined");
+        let sink = factory_sink(Vec::new(), BridgeResponse::err(refusal.to_json_string()));
+        let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
+        let h = session.handle();
+        let args = json!({ "goal": "g", "tasks": [{ "title": "a" }], "reason": "r" });
+        let call = json!({
+            "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": { "name": factory_proposal::NAME, "arguments": args }
+        });
+        let resps = drive_serve(&format!("{call}\n"), &h.socket_addr, &h.token, false).await;
+        assert_eq!(resps[0]["result"]["isError"], true);
+        let text = resps[0]["result"]["content"][0]["text"].as_str().unwrap();
+        let body: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(body["code"], "proposal_declined");
+        assert_eq!(
+            *sink.calls.lock().await,
+            vec![(factory_proposal::NAME.to_string(), args)]
+        );
+
+        // Success is the parent's data as compact JSON.
+        let sink = factory_sink(
+            Vec::new(),
+            BridgeResponse::data(
+                "ignored",
+                json!({ "message": factory_proposal::SHOWN_MESSAGE, "proposal_id": "p1" }),
+            ),
+        );
+        let session = McpBridgeSession::start(sink).await.unwrap();
+        let h = session.handle();
+        let resps = drive_serve(&format!("{call}\n"), &h.socket_addr, &h.token, false).await;
+        assert_eq!(resps[0]["result"]["isError"], false);
+        let text = resps[0]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("Nothing has started"), "{text}");
+        assert!(text.contains("p1"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn factory_results_are_compact_json() {
+        let sink = factory_sink(
+            Vec::new(),
+            BridgeResponse::data("ignored", json!({ "run_id": "r1", "status": "running" })),
+        );
+        let session = McpBridgeSession::start(sink).await.unwrap();
+        let h = session.handle();
+        let call = json!({
+            "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+            "params": { "name": factory::FACTORY_STATUS }
+        });
+        let resps = drive_serve(&format!("{call}\n"), &h.socket_addr, &h.token, false).await;
+        assert_eq!(resps[0]["result"]["isError"], false);
+        assert_eq!(
+            resps[0]["result"]["content"][0]["text"],
+            r#"{"run_id":"r1","status":"running"}"#
+        );
     }
 
     #[tokio::test]

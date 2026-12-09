@@ -165,5 +165,21 @@
   "child_runs_log_copied": "Caminho do log copiado",
   "child_runs_run_badge": "Execução",
   "child_processes_show_all": "Mostrar todos os processos (mais {{count}})",
-  "child_processes_show_agents": "Mostrar apenas agentes"
+  "child_processes_show_agents": "Mostrar apenas agentes",
+  "archive_workspace_failed": "Não foi possível arquivar o workspace: {{error}}",
+  "factory_collapse_aria": "Recolher a fábrica {{name}}",
+  "factory_expand_aria": "Expandir a fábrica {{name}}",
+  "factory_running_pill_one": "{{count}} em execução",
+  "factory_running_pill_other": "{{count}} em execução",
+  "factory_attention_pill_one": "{{count}} precisa de você",
+  "factory_attention_pill_other": "{{count}} precisam de você",
+  "factory_attention_pill_aria": "Abrir o primeiro workspace de {{name}} que precisa de atenção",
+  "factory_attention_pill_needs_you": "Workspaces com uma sessão que precisa de atenção: {{attention}}. Aguardando você na visão geral da factory: {{needs}}.",
+  "factory_workspace_count_one": "{{count}} workspace",
+  "factory_workspace_count_other": "{{count}} workspaces",
+  "factory_workers_aria": "Agentes de trabalho em {{name}}",
+  "context_rename_factory_lead_disabled": "Renomear não está disponível para o líder de uma fábrica",
+  "factory_unread_pill_one": "{{count}} concluído",
+  "factory_unread_pill_other": "{{count}} concluídos",
+  "factory_unread_pill_aria": "Abrir o primeiro workspace de {{name}} com um turno concluído não visto"
 }

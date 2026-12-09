@@ -43,6 +43,7 @@ import {
 import { debugChat } from "../utils/chatDebug";
 import { StreamDeltaBuffer } from "./streamDeltaBuffer";
 import { makeChatMessage } from "../utils/chatMessage";
+import { shouldSuppressFactoryUnread } from "../utils/factoryNotifications";
 import { extractLatestCallUsage } from "../utils/extractLatestCallUsage";
 import { buildCompactionSentinel } from "../utils/compactionSentinel";
 import { pickMeterUsageFromResult } from "./pickMeterUsageFromResult";
@@ -1241,7 +1242,17 @@ export function useAgentStream() {
             pruneForegroundAgentTasks(useAppStore.getState(), sessionId);
             syncWorkspaceTurnStatus(wsId);
             clearPromptStartTimeIfWorkspaceIdle(wsId);
-            useAppStore.getState().markWorkspaceAsUnread(wsId);
+            const currentState = useAppStore.getState();
+            if (
+              !shouldSuppressFactoryUnread(
+                wsId,
+                currentState.factories,
+                currentState.tasksByFactory,
+                currentState.factorySubagentNotifications,
+              )
+            ) {
+              currentState.markWorkspaceAsUnread(wsId);
+            }
             break;
           }
           case "user": {
