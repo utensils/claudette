@@ -335,7 +335,8 @@ cmd_verify() {
       # set, otherwise the profile's own team.
       local team signed_team
       team="${APPLE_DEVELOPMENT_TEAM:-$(plist_get "$decoded" TeamIdentifier:0 || true)}"
-      signed_team="$(codesign -d --verbose=2 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+      # An unsigned app makes codesign -d fail; the check below then reports it.
+      signed_team="$(codesign -d --verbose=2 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p' || true)"
       if [ -z "$team" ] || [ "$(plist_get "$decoded" Entitlements:application-identifier || true)" != "$team.$expect_id" ]; then
         echo "ios-sim: the profile's application-identifier is not <team>.$expect_id" >&2
         failed=1

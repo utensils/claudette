@@ -65,8 +65,44 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: "1"
 
 jobs:
+  # Pins the ref to one commit before anything else runs, so a reviewer
+  # approving the testflight job approves that commit, whatever the branch
+  # does afterwards. No checkout, no secrets, outside the environment.
+  resolve:
+    name: Resolve the ref
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - id: resolve
+        name: Resolve the ref to a commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)" || {
+            echo "::error title=Unknown ref::$REF is not a branch, tag or commit of $GITHUB_REPOSITORY."
+            exit 1
+          }
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve $REF to a commit"; exit 1; }
+          echo "Building $REF at $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # shellcheck disable=SC2016 # the backticks are Markdown
+          {
+            echo "### Commit to build ($MODE)"
+            echo
+            printf -- '- Ref: `%s`\n- Commit: `%s`\n' "$REF" "$sha"
+            if [ "$MODE" != simulator ]; then
+              echo
+              echo "Approve the testflight job only if this is the commit you mean to sign."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   simulator:
     name: Simulator build
+    needs: resolve
     if: inputs.mode == 'simulator'
     runs-on: macos-26
     timeout-minutes: 120
@@ -74,7 +110,7 @@ jobs:
       - name: Check out the ref to build
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
 
       - name: Check the ref has the TestFlight tooling
@@ -196,6 +232,7 @@ jobs:
 
   testflight:
     name: TestFlight (${{ inputs.mode }})
+    needs: resolve
     if: inputs.mode == 'testflight' || inputs.mode == 'testflight-dry-run'
     runs-on: macos-26
     timeout-minutes: 120
@@ -237,7 +274,7 @@ jobs:
       - name: Check out the ref to build
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
 
       - name: Check the ref has the TestFlight tooling

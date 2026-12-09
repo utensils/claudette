@@ -138,8 +138,9 @@ It signs automatically with an App Store Connect API key: Xcode gets the distrib
 #### One-time setup (owner)
 
 1. In App Store Connect, create the app record for the bundle ID `dev.claudette.mobile`, and an API key with Admin access (Users and Access → Integrations), which Tauri's iOS signing guide requires for automatic signing.
-2. In the repository, create an environment named `testflight` (**Settings → Environments → New environment**) and add yourself under **Required reviewers**.
-3. Add these four secrets to that environment, not as repository secrets:
+2. In the repository, create an environment named `testflight` (**Settings → Environments → New environment**) and add yourself under **Required reviewers**. Do this before anyone starts a `testflight-dry-run` or `testflight` run: if the environment does not exist yet, GitHub creates an unprotected `testflight` environment for that run, with no reviewer.
+3. Under the environment's **Deployment branches and tags**, choose **Selected branches and tags** and allow `main` only. This is recommended: it limits which runs of the workflow can use the environment.
+4. Add these four secrets to that environment, not as repository secrets:
 
 | Secret | What it holds |
 |---|---|
@@ -148,10 +149,13 @@ It signs automatically with an App Store Connect API key: Xcode gets the distrib
 | `APPLE_API_KEY_ID` | The key ID of the API key (10 characters). |
 | `APPLE_API_PRIVATE_KEY` | The full contents of that key's `.p8` file, including the `BEGIN` and `END` lines. Apple lets you download it only once. |
 
+5. Delete any repository secrets (**Settings → Secrets and variables → Actions**) with these four names. Any workflow job can read repository secrets without the environment's approval, so a copy there would bypass the reviewer.
+
 #### What a run does
 
 - A `simulator` run starts at once. Its job has no access to the environment or its secrets.
-- A `testflight-dry-run` or `testflight` run waits until a required reviewer approves it (**Review deployments** on the run). Only then does the job start and receive the secrets. Its first step, before any code from the ref runs, checks that all four secrets are set and well formed (for example, no trailing newline) and names any that are missing or malformed, without showing their values.
+- Every run first resolves **ref** to one commit and shows the ref and the commit SHA in the run's summary. All later steps build exactly that commit, even if the branch moves.
+- A `testflight-dry-run` or `testflight` run waits until a required reviewer approves it (**Review deployments** on the run). Before approving, check that the commit SHA in the run's summary is the one you mean to sign. Only then does the job start and receive the secrets. Its first step, before any code from the ref runs, checks that all four secrets are set and well formed (for example, no trailing newline) and names any that are missing or malformed, without showing their values.
 - It then checks the IPA's version, build number, bundle ID, export-compliance setting, code signature, and that its provisioning profile is an App Store one for this team and bundle ID, and uploads it in `testflight` mode. The run's summary shows the version and build number.
 - The signed job does not use the build cache, so nothing a build of another ref left behind can reach a signed build.
 
