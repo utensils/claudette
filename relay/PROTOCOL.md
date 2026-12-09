@@ -1,8 +1,8 @@
 # Claudette relay protocol, version 1
 
-Status: **draft for review** (issue #1115, tracking #1111). This is the contract that the Phoenix relay in `relay/`, the Rust clients (desktop app, `claudette-server`, CLI) and the mobile app are built against. When code and this document disagree, the document wins until it is amended by a reviewed PR.
+Status: **v1, amended to match phases 0 to 2 as built** (issue #1115, tracking #1111). [Section 20](#20-changelog) lists every amendment since the first draft. This is the contract that the Phoenix relay in `relay/`, the Rust clients (desktop app, `claudette-server`, CLI) and the mobile app are built against. When code and this document disagree, the document wins until it is amended by a reviewed PR.
 
-Sections marked **(phase 2)** or **(phase 4)** describe later work. They are specified here so that v1 leaves room for them. Implementations of phase 1 may skip them, but must not reuse their names for something else.
+Sections marked **(phase 2)** or **(phase 4)** describe later work. They are specified here so that v1 leaves room for them. The relay side of phase 2 (section 12) is built; its clients are not yet. Implementations of phase 1 may skip them, but must not reuse their names for something else.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -27,6 +27,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 17. [Threat model](#17-threat-model)
 18. [Libraries](#18-libraries)
 19. [Test vectors](#19-test-vectors)
+20. [Changelog](#20-changelog)
 
 ---
 
@@ -97,7 +98,7 @@ A new protocol version that changes any layout MUST use `v2` in the prefix, so a
 
 ### 2.3 Signatures
 
-All signatures are Ed25519 (RFC 8032, pure Ed25519, no prehash, no context string), 64 bytes. Clients MUST use strict verification, `ed25519_dalek::VerifyingKey::verify_strict`, which rejects small-order keys, small-order `R` and non-canonical `s`. The relay verifies every signature it stores or forwards, to keep junk out, with Erlang `:crypto.verify(:eddsa, :none, msg, sig, [pub, :ed25519])` after applying the weak-key checks in [section 4.1](#41-keys). The exact `Key` list form of that call is not confirmed verbatim in the OTP docs; the relay's tests against the vectors in section 19 settle it. That check may accept a few edge-case signatures that `verify_strict` rejects. This is harmless, because clients MUST NOT trust the relay's check and MUST verify everything again themselves.
+All signatures are Ed25519 (RFC 8032, pure Ed25519, no prehash, no context string), 64 bytes. Clients MUST use strict verification, `ed25519_dalek::VerifyingKey::verify_strict`, which rejects small-order keys, small-order `R` and non-canonical `s`. The relay verifies every signature it stores or forwards, to keep junk out, with Erlang `:crypto.verify(:eddsa, :none, msg, sig, [pub, :ed25519])` after applying the weak-key checks in [section 4.1](#41-keys). The exact `Key` list form of that call is not stated verbatim in the OTP docs; the relay's tests against the vectors in section 19 (`vectors_test.exs`) confirm it. That check may accept a few edge-case signatures that `verify_strict` rejects. This is harmless, because clients MUST NOT trust the relay's check and MUST verify everything again themselves.
 
 ### 2.4 Relay origin
 
@@ -146,7 +147,7 @@ No authentication. The response is `200`, `Content-Type: application/json`, `Cac
 | `versions` | integer array, ascending | Protocol versions the relay serves. Version `n` is served under `/api/v{n}`, `/socket/v{n}` and `/pipe/v{n}`. |
 | `server_version` | string | The relay's release version (its own release-please line, B2). Informational only. |
 | `features` | object of booleans | See 3.2. A missing key means `false`. Unknown keys are ignored. |
-| `limits` | object of integers | Limits in bytes or seconds. The defaults are shown above. A missing key means the default in [section 15](#15-limits-timeouts-and-rate-limits). `pipe_frame_max_bytes` is **fixed** at 65535, the Noise message maximum, and is listed for information only. The others are operator-configurable. |
+| `limits` | object of integers | Limits in bytes or seconds. Pipe byte limits are metered with a per-frame overhead (9.2). The defaults are shown above. A missing key means the default in [section 15](#15-limits-timeouts-and-rate-limits). `pipe_frame_max_bytes` is **fixed** at 65535, the Noise message maximum, and is listed for information only. The others are operator-configurable. |
 
 When a feature that has its own settings is on, the document gains an object of the same name next to `features`. For example, `"oidc": {"display_name": "Acme SSO"}` (5.3) and `"iroh": {"relay_url": "https://iroh.example.com"}` (14.1). Clients ignore unknown top-level keys.
 
@@ -191,6 +192,8 @@ Every client verifier MUST reject:
 - An X25519 public key that is **non-contributory**: X25519 of a fixed non-zero test scalar with that key gives the all-zero output. In `x25519-dalek`, that means `SharedSecret::was_contributory()` returns `false`. This covers all zeros and every low-order point. #1114 implements this check in its binding verification.
 
 Clients reject such keys when they verify a record, not only at the Noise handshake. The relay applies the same two checks (Ed25519 small-order: decompress and test whether multiplying by the cofactor 8 gives the identity; X25519: the all-zero-output test) with whatever primitive the relay issue chooses. Clients do not rely on the relay doing so.
+
+**What counts as one install.** On the desktop and `claudette-server`, an install is a data directory: the keychain item is named `relay-device-identity:<16 hex>`, from a hash of the canonical data directory path, so a dev or cloned instance never shares a key with another (D32). Moving the data directory therefore gives a new device (D34). On iOS the container path can change across app updates, so the item is named `relay-device-identity:install-<32 hex>` instead, from a random install id kept in the app's own relay database (D60). Updates keep the id. An uninstall removes it while the keychain item survives, so a reinstall makes a new key; reusing the old one would be refused by rule 7 of 6.3. The old key stays listed in the account until another device revokes it. iOS items use `AfterFirstUnlockThisDeviceOnly`, so they are never restored from a backup onto another phone. Platforms without a supported keychain (Android, for now) have no relay identity and no file fallback (B11).
 
 ### 4.2 X25519 binding signature
 
@@ -316,7 +319,7 @@ Each successful redeem creates a **new account**. An invite code never signs int
 - archives the old log (it is no longer served);
 - treats every device in the old log as revoked;
 - revokes all of the account's tokens except the new pre-enrolment pair;
-- closes those devices' control sockets and pipes (close code `4010`, `device_revoked`).
+- pushes `device_revoked` to those devices, then closes their control sockets (close code `4010`, reason `token_revoked`, as for every revocation in 5.1) and their pipes (close code `4010`, reason `revoked`, 9.3).
 
 Every peer that pinned the old root sees an identity change (6.7) and refuses until the user verifies the new fingerprint. Recovery is deliberately loud.
 
@@ -557,6 +560,10 @@ E MUST verify `binding_sig` and the request signature. It MUST check that the re
 
 For a ticket enrolment, **only the ticket's creator** may approve, and the add record MUST be signed by that device. A sign-in enrolment may be approved by any active device of the account. Before it appends the entry, the relay checks that it is an add record whose `subject_device_id`, `x25519_pub` and `binding_sig` equal those of the enrolment's device, and that its signer is the approving socket's device. Otherwise it rejects with `enrolment_mismatch`. The relay replies `{"status": "ok", "response": {"head": {"seq": 1, "hash": "..."}}}`, or an error (`seq_conflict`, `enrolment_expired`, `enrolment_mismatch`, `device_log_invalid`). On a deny, E sends `enrol_deny` with `{"enrolment_id": "..."}`.
 
+**The approver binds its decision to the device it showed.** The relay delivers `enrol_request`, so it must not be able to change a request between the user's fingerprint comparison and the user's answer. An approving client therefore keys each waiting request by `enrolment_id` **and** the device data it showed (`device_id`, `x25519_pub`, `binding_sig`, kind, name and both fingerprints). A repeat of a known `enrolment_id` with the same data refreshes it. A repeat with any different field withdraws the request, so neither version can be approved, and the client shows the user that the request changed; it never swaps the new one in silently. The user's approve or deny names both the `enrolment_id` and the `device_id` on screen, and the client refuses it if they no longer match. The wire messages are unchanged: the relay's own `enrolment_mismatch` check (above) still applies.
+
+**The approver's view of a ticket expires.** On receiving the `enrol_ticket_create` reply, the creating client turns `expires_in` into an absolute expiry time. At that time it stops showing the code and QR code and forgets the ticket, its secret included. It forgets it also once it has approved or denied a request made with it. An `enrol_request` naming a forgotten ticket is refused, because its `ticket_hash` can no longer be checked. The QR URL carries the ticket secret, so clients do not offer it as a link to copy. The wire reply still carries only `expires_in`.
+
 N polls, with no token, authorised by `poll_secret`:
 
 ```
@@ -602,6 +609,10 @@ Any active device can revoke any active device of the same account, including it
 
 When the relay accepts a revoke, it revokes all tokens bound to the subject, sends `device_revoked` on `device:<subject>`, closes the subject's control sockets and pipes (close code `4010`), and broadcasts `device_log_updated` (7.4).
 
+**The relay's word is not enough to forget an account.** A `device_revoked` push, a `4010` close, or a refused token is a hint from the relay, not a verified fact. A client MUST NOT forget its account, its pins or its key on any of these alone. It forgets only when its verified own log (6.6) shows this device revoked. Otherwise it goes offline, shows `device_revoked` as the reason, and keeps its pin (D63). In practice the relay revokes a revoked device's tokens and closes its sockets first, so that device usually cannot fetch the log that would confirm it (7.2 refuses it with `device_revoked`, and so does 5.4).
+
+**Local removal.** For that reason a client always offers a user-confirmed, local "remove the relay from this device" action that needs no relay round trip (D63). It stops the client, deletes the device key and this install's tokens for every relay the key was used with (the key is per install, not per relay), deletes its own-account pins for those relays, and resets its relay settings. The keychain delete runs first: if it fails, nothing else is deleted, so a retry finds the same state. A later enrolment makes a new key, as rule 7 of 6.3 requires. The old device stays listed in the account's log until another device revokes it. A successful sign-out (a self-revoke) also replaces the key in the same way, keeping the settings. A relay-triggered event never runs this action.
+
 ### 6.6 Fetching, pinning and rollback detection
 
 ```json
@@ -632,6 +643,20 @@ Pins are public data, not secrets. Keeping the verified entries is what lets the
 
 The pin catches a relay that shows a client an older list than one the client has already seen. A relay can still withhold new entries, such as a fresh revocation, from a client that has never seen them. To narrow that gap, the two ends of every Noise session exchange their own log heads in `hello` (10.5). A peer that learns a newer head than its pin fetches the log again. A peer that learns a head the relay will not serve treats it as a rollback.
 
+**Checking a reported head.** A peer's `hello` head (10.5) is checked against the pin of the peer's account:
+
+- At or behind the pin with the same entry at that `seq`: current.
+- Newer than the pin: the peer fetches the log, validates it, and advances its pin. A host then re-checks every live session of that account against the advanced pin before it serves the new one (11.5). A guest checks that the host device is still active in its advanced own log.
+- The relay serves a log that does not reach the reported head, or serves another entry at that `seq` (after one refetch): **rollback** (`device_log_rollback`).
+- The fetch shows a different root: identity change (6.7), and the session ends with `access_revoked`.
+- The log cannot be fetched at all (network or transport failure): `device_log_unavailable`. Missing log data never grants anything, but nothing else is concluded about the relay (D54).
+
+**What a host does with a rollback.** A rollback seen through a guest's `hello` ends **every** live session of that account, not only the connecting one, with `device_log_rollback` (D53). The head comes over a Noise-authenticated channel from a device of that same account, so the relay is shown to be withholding that account's log. The host also keeps the reported head in memory as a **rollback floor** for that account, for as long as its acceptor runs. While its pin does not contain that entry (same `seq`, same hash), offers from the account go unanswered (8.4 times them out) and no session of the account is served. The floor clears once the pin reaches it; stale data the relay sends again cannot clear it. A restart of the host clears it too. The cost is accepted: a buggy or compromised device of an account can lock that account out of a host this way until the relay serves the log or the host restarts. It gains nothing by it, since it already has its own account's access. `device_log_unavailable` refuses only the connecting session; other sessions continue, and the usual re-checks retry (11.5).
+
+**Incremental fetches and identity changes.** A client that fetches only from its pinned head (`since_seq`) never sees entry 0, so a rewritten root (an operator recovery, 5.2, or a substitution) shows up as a log that no longer reaches its pinned head, or has another entry there. The root check above still applies, so before it reports a rollback, a client MUST fetch from `seq = 0` and compare entry 0's subject with `root_device_id`. A different root is an identity change (6.7), which the user can re-verify; the same root is a rollback. **Known gap:** the current client does not refetch yet and reports a rewritten root as `device_log_rollback`. That also refuses, so it is safe, but the user never gets the re-verify path. It is tracked in #1149.
+
+**Teams and log access.** Read access through a shared team (phase 2) ends when the accounts no longer share a team. Access through a recent connect is independent of teams: for 24 hours after an offer or an accepted request it survives a team removal. `device_log_updated` is not pushed to teammates. They see a moved `head` in `team_list` (12.2) and fetch then.
+
 ### 6.7 Trust decisions
 
 | Situation | Client behaviour |
@@ -640,7 +665,7 @@ The pin catches a relay that shows a client an older list than one the client ha
 | Another account, first contact (team join, invite, or a connect offer from an unpinned account) | **TOFU**: show the account fingerprint and display name and ask the user to accept. Pin on accept. Invites carry the expected fingerprint (12.3), and a mismatch is a hard failure. |
 | Pinned account, new devices added by a valid chain | Trust them, because they were signed by a pinned chain. No prompt. |
 | Pinned account, root changed (recovery or substitution) | **Refuse**. Show "<name>'s identity changed" with the old and new fingerprints. The user must explicitly re-verify out of band and accept before any connection. |
-| Pinned account, rollback or fork | **Refuse** and show `device_log_rollback`. No user override in v1. |
+| Pinned account, rollback or fork | **Refuse** and show `device_log_rollback`. No user override in v1. A host that learns of it through a `hello` also ends the account's live sessions and keeps a rollback floor until its pin catches up (6.6). |
 | Device revoked in a valid chain | Refuse new sessions from it and end its existing sessions, relayed or direct (11.5). |
 
 The **acceptance test** for key substitution is: a relay that serves a log whose root differs from the pin, or whose new key is not signed by an active device in the pinned chain, MUST cause the client to refuse to connect.
@@ -704,6 +729,18 @@ Otherwise `connect/3` returns `{:error, reason}`, and the endpoint's websocket `
 
 A socket lives on after its access token expires. Revocation closes it actively (6.5, 5.1).
 
+**When a client stops reconnecting.** Most failures are retried with the backoff in 7.1. A client stops for good, and tells the user why, only when retrying cannot help:
+
+| Stop reason | Cause |
+|---|---|
+| `device_revoked` | The socket was refused with `403 device_revoked`, or 5.4 refused the device. 6.5 says what the client then keeps. |
+| `sign_in_required` | The relay refused the tokens (a `401` on refresh discards them, 5.1) and the device is not known to be enrolled, so 5.4 is not available. Only a new sign-in helps. |
+| `not_enrolled` | The device has no own-account pin for this relay. |
+| `incompatible` | No protocol version in common (3.3). |
+| `other` | Any further fatal failure. The current client produces none: everything else is retried. |
+
+Token failures (`token_invalid`, `token_expired`, `token_revoked`) first trigger a refresh or 5.4 and a retry. Every other refusal is retried, `signature_invalid` and `nonce_invalid` included. The app's own shutdown is not a stop reason the user sees.
+
 ### 7.3 Topics
 
 | Topic | Who may join | Purpose |
@@ -712,7 +749,7 @@ A socket lives on after its access token expires. Revocation closes it actively 
 | `user:<account_id>` | Any socket of an active device of that account | Presence of the account's own devices, and device-log update notices. |
 | `team:<team_id>` **(phase 2)** | Sockets of member accounts | Team presence for devices their owners chose to share (B8). |
 
-Joining any other topic fails with `{"status": "error", "response": {"code": "unauthorized_topic"}}`. A client joins `device:<self>` and `user:<own account>` right after connecting. **Readiness:** a client MUST NOT push any event on `device:<self>` until it has received the `ok` reply to that join. The relay delivers pushes to a device only through a joined `device:` topic. Pushes missed while a device was not joined (`connect_offer`, `enrol_request`, `pipe_ready`) are **not re-delivered** in v1. The guest's request times out (8.4), and the user retries. On every rejoin, a client re-fetches its own log and presence. Join payloads are `{}`, except where a section below says otherwise.
+Joining any other topic fails with `{"status": "error", "response": {"code": "unauthorized_topic"}}`. That includes a `team:` topic of a team the account is not in, or with a malformed id. When `teams` is off, a `team:` join fails with `feature_disabled` instead. A `team:` channel that ends because the account left or was removed gets `phx_close`, and the client MUST NOT rejoin it unless `team_list` shows the team again (12.2). A client joins `device:<self>` and `user:<own account>` right after connecting. **Readiness:** a client MUST NOT push any event on `device:<self>` until it has received the `ok` reply to that join. The relay delivers pushes to a device only through a joined `device:` topic. Pushes missed while a device was not joined (`connect_offer`, `enrol_request`, `pipe_ready`) are **not re-delivered** in v1. The guest's request times out (8.4), and the user retries. On every rejoin, a client re-fetches its own log and presence. Join payloads are `{}`, except where a section below says otherwise (`user:` in 7.5, `team:` in 12.2).
 
 ### 7.4 Events
 
@@ -746,6 +783,7 @@ Joining any other topic fails with `{"status": "error", "response": {"code": "un
 | `enrol_closed` | `{"enrolment_id", "reason": "approved_elsewhere" \| "denied"}`. Expiry sends no event: the approver learns of it on its next action (`enrolment_expired`), and the new device on its next poll. | 6.4 |
 | `device_revoked` | `{"device_id"}` | 6.5 |
 | `device_log_updated` | `{"account_id", "head"}`, for another account this device has a recent session with | 6.6 |
+| `team_invited`, `team_member_joined`, `team_member_left`, `team_renamed` **(phase 2)** | 12.2 | 12.2 |
 
 **On `user:<account_id>`, relay to client:** `presence_state` and `presence_diff` (standard `Phoenix.Presence`, 7.5), and `device_log_updated` with `{"account_id", "head": {"seq", "hash"}}`. A client that receives `device_log_updated` fetches with `device_log_get` and `since_seq = its pinned head_seq`, then validates.
 
@@ -757,7 +795,7 @@ Presence is keyed by `device_id`. Meta, set by the relay from the socket and the
 {"device_id": "A6EH...", "online_at": 1765300000000, "connectable": true, "app_version": "0.31.0"}
 ```
 
-`connectable` is `true` when the device accepts connect requests, that is, a host with relay sharing enabled. `app_version` comes from the join payload of `user:<account_id>`: `{"app_version": "0.31.0"}`. The device name and kind come from the verified device log, never from presence. The relay MUST NOT put anything else in presence. Standard Phoenix Presence frames:
+`connectable` is `true` when the device accepts connect requests, that is, a host with relay sharing enabled. `app_version` comes from the join payload of `user:<account_id>`: `{"app_version": "0.31.0"}`. The device name and kind come from the verified device log, never from presence. The relay MUST NOT put anything else in presence. A client keeps the current presence of each topic (the last `presence_state`, with every later `presence_diff` applied) and hands it to any part of the app that starts listening later, so a screen opened after the join does not start from an empty list. Standard Phoenix Presence frames:
 
 ```json
 [null, null, "user:0190f5a2-...", "presence_diff",
@@ -871,6 +909,8 @@ The host MUST:
 4. Decide the role from its local grants (B12; roles are defined by the roles issue, not here). Every active device of the host's **own** account (its own pinned log) gets **Owner**. Another account with no grant is denied without prompting the user, unless the host user has turned on "ask when someone without access connects".
 5. Apply its own per-guest-account budget: at most **4** concurrent logical sessions per guest account. The host's own account is exempt. Beyond that it denies with `busy` (2). The relay's pipe limits are charged to the guest (9.2), so this budget is the host's protection against one guest account holding many sessions open.
 
+An offer that fails steps 1 to 3 (bad signature, replay, clock, an unpinned account, a log that does not validate) gets **no answer**. The host cannot sign a response to a request it could not verify, and the relay times it out (8.4). An offer from an account in rollback (6.6) also goes unanswered. A pinned account with no grant gets a signed `no_access`. A host verifies at most **16** offers at once and drops the rest unanswered rather than queuing them.
+
 Wherever the host shows who is connected (prompts, session lists), it uses the guest device's **name from the verified device log** and the account fingerprint. It never uses `client_name` from `hello`, or the relay's `display_name`, on their own.
 
 ### 8.3 Connect response
@@ -948,18 +988,20 @@ WebSocket ping and pong frames are answered by the relay on each hop and are not
 | Limit | Default | Effect when reached |
 |---|---|---|
 | Frame size | 65535 bytes (`pipe_frame_max_bytes`, fixed, not configurable) | Close `4008`. |
-| Bytes per pipe, both directions | 1 GiB (`pipe_max_bytes`) | Close `4005`. |
+| Bytes per pipe, both directions | 1 GiB (`pipe_max_bytes`), metered | Close `4005`. |
 | Pipe duration | 4 h (`pipe_max_seconds`) | Close `4006`. The client reconnects with `resume_session_id` (11.4). |
-| Bytes per account per UTC day | 10 GiB (`account_daily_pipe_bytes`) | Close `4007`. New tickets are refused with `quota_exceeded` until 00:00 UTC. |
+| Bytes per account per UTC day | 10 GiB (`account_daily_pipe_bytes`), metered | Close `4007`. New tickets are refused with `quota_exceeded` until 00:00 UTC. |
 | Concurrent pipes per account | 8 | `connect_request` is refused with `too_many_pipes`. |
 
 **Attribution.** Pipe concurrency and bytes are charged to the **initiator's** (guest's) account only. `too_many_pipes` counts the pipes in which the requesting guest's account is the initiator. `account_daily_pipe_bytes` counts bytes in both directions of those pipes. A guest therefore cannot use up a host account's quota or pipe slots: the host account is charged only for pipes it initiates as a guest elsewhere. Hosts protect themselves against a busy guest with their per-guest-account session budget (8.2 step 5) and by denying.
+
+**Metering.** The relay charges each binary frame its payload **plus 64 bytes**, in both directions (D46). That metered size counts toward `pipe_max_bytes`, toward `account_daily_pipe_bytes`, and toward the in-flight limit of the flow control in 9.3. The overhead keeps a flood of empty or tiny frames from queuing without limit or from moving data for free. The two byte limits are therefore reached slightly before that many payload bytes have passed: a pipe of full 65535-byte frames carries about 0.1 % less payload than the limit. The bytes delivered are unchanged.
 
 ### 9.3 Close codes
 
 When one end closes or fails, the relay closes the other end with the code below and a short reason string. When an end **breaks a rule** (`4008`, `4009`), that end gets the code, and its peer gets `4004` at once, without waiting for the offender's close handshake. When a **cap** is hit (`4005`, `4006`, `4007`, `4010`, `4011`), both ends get the same code.
 
-**Backpressure.** Per direction, when 1 MiB (`pipe_inflight_bytes`) is queued at the relay for one end, the relay stops reading the sending end's socket until the queue drains to half that. TCP backpressure then reaches the sender. Delivered bytes are unchanged. A reader that never reads cannot grow relay memory: it eventually hits the idle or time cap.
+**Backpressure.** Per direction, when 1 MiB (`pipe_inflight_bytes`, metered as in 9.2) is queued at the relay for one end, the relay stops reading the sending end's socket until the queue drains to half that. TCP backpressure then reaches the sender. Delivered bytes are unchanged. A reader that never reads cannot grow relay memory: it eventually hits the idle or time cap. When both directions are full at once, a waiting end writes its peer's queued frames, in order, instead of reading more input, so the two ends cannot deadlock.
 
 | Code | Name | Meaning |
 |---|---|---|
@@ -1054,9 +1096,11 @@ Host to guest:
  "role": "operator", "features": ["direct_wss"]}
 ```
 
-- `head` is the sender's own account log head (6.6).
+- `head` is the sender's own account log head (6.6), and it is **required**. A `hello` without a `head` object, or whose `head.account_id` is not the sender's verified account, is a protocol error: the receiver sends `CONTROL {"type": "error", "code": "protocol_error"}` (the host) or fails the connect (the guest), and closes. Each side checks the other's head as described in 6.6 before any request is served.
+- Each side waits at most **15 s** for the peer's `hello`.
+- Instead of its `hello`, the host may send `session_ended` as the first control message, when the session ended before its transport arrived (for example the guest device was revoked between the answer and the pipe). The guest then fails the connect with that reason.
 - `role` is informational for the guest UI. The host enforces roles on every call (B12).
-- `features` lists the optional in-session features the sender supports, so that the two ends' versions can differ (`direct_wss`, `iroh`).
+- `features` lists the optional in-session features the sender supports, so that the two ends' versions can differ (`direct_wss`, `iroh`). A host lists `direct_wss` only when it can offer a direct listener (11.1); the list may be empty.
 - `server_name` plays the role of the `server_name` returned by today's `authenticate`.
 - `client_name` and `server_name` are self-asserted and are used for logs only. Both UIs show the peer device's name from its verified device log (8.2).
 
@@ -1067,7 +1111,7 @@ Other control messages:
 | `direct_candidates` | host to guest | `candidates`, `cert_fingerprint`, `upgrade_token`, `expires_in` | 11.1 |
 | `transport_moved` | host to guest, on the pipe | `to` (`"direct"` or `"iroh"`) | 11.3 |
 | `keepalive` | either | none: `{"type": "keepalive"}` | 9.1 |
-| `session_ended` | host to guest | `reason`: `"access_revoked"`, `"device_revoked"`, `"ended_by_host"`; the host then closes the transport | 11.5 |
+| `session_ended` | host to guest | `reason`: `"access_revoked"`, `"device_revoked"`, `"ended_by_host"`, `"device_log_rollback"`, `"device_log_unavailable"`; the host then closes the transport. Internal causes (a grace period that ran out, a protocol error) are sent as `ended_by_host`. | 6.6, 11.5 |
 | `role_changed` | host to guest | `role` | 11.5 |
 | `iroh_candidates` **(phase 4)** | host to guest | 14.3 | 14.3 |
 | `error` | either | `code`, `message` | 10.4 |
@@ -1156,7 +1200,8 @@ Cutover from pipe to direct:
 ### 11.4 Resume and fallback
 
 - When every transport of a logical session is gone, the host keeps the session for a **60 s grace period**. After that, it closes the session's PTYs and drops it, which matches today's per-connection behaviour, with a delay.
-- **Fallback.** If the direct socket drops, the guest sends a new `connect_request` with `resume_session_id = session_id`. If the host still holds that session for this guest device, it accepts with the **same** `session_id`, and its hello carries `"resumed": true`. If not, it denies with `resume_unknown` (4), and the guest starts a new session. On resume, the host sends `server-events-dropped` first if any event was emitted while no transport was attached, so the client resyncs from snapshots as it does today. A new direct upgrade may follow.
+- **Fallback.** If the direct socket drops, the guest sends a new `connect_request` with `resume_session_id = session_id`. If the host still holds that session for this guest device **and** this guest account, it accepts with the **same** `session_id`, and its hello carries `"resumed": true`. If the session ended because access went away (`access_revoked` or `device_revoked`), the host denies with `no_access` (1), so the guest does not start a new session only to be refused. Otherwise it denies with `resume_unknown` (4), and the guest starts a new session. The host remembers why a session ended for 10 minutes after dropping it, and tells only that session's own guest. On resume, the host sends `server-events-dropped` first, so the client resyncs from snapshots as it does today. The current host does not buffer events per detached session, so it always sends it on resume. A new direct upgrade may follow.
+- **The re-check on resume** (11.5) is part of the resume itself. Verifying the offer fetches the guest's log against the pin (8.2 step 3). The guest's `hello` head is then checked (6.6). Just before serving, the host checks the session against its pin **as it is at that moment**: the guest device must still be active, and the account must have no rollback floor. The last check also covers a new session whose offer was verified against an older pin. A session that fails it ends with `device_revoked` or `device_log_rollback`.
 - Direct probing is retried when new `direct_candidates` arrive or the guest's network changes, and at most once per 60 s. The current host sends candidates once per pipe attachment and does not yet re-send them after its own network changes; a resume brings a fresh offer.
 - Without a relay, or with a host that does not run the WSS listener, sessions stay on the pipe. This is fully functional, only slower.
 
@@ -1167,7 +1212,8 @@ The host is the authority (B12), so it MUST apply access changes to **every live
 - **Role change** (grant edited): the host re-applies the new role to the session's caller from the next request on, and sends `role_changed` `{"role": "viewer"}`. Requests already running finish under the old role.
 - **Grant removed**, guest device revoked in a verified log, or guest account identity changed: the host sends `session_ended` with the matching reason, closes every transport of the session, and closes its PTYs at once with no 60 s grace. It also refuses resume.
 - **On direct WSS** there is no Noise control channel, so the same notices are sent as ordinary events: `{"event": "relay-session-ended", "payload": {"reason": "access_revoked"}}` and `{"event": "relay-role-changed", "payload": {"role": "viewer"}}`. Older clients ignore unknown events, and the host closes the socket anyway. A direct socket also sends `relay-role-changed` once when it starts, with the role at that moment (11.3 step 1); a guest treats a role equal to the one it holds as no change.
-- **Detecting revocation:** the host re-validates the guest's log (6.6) when it receives `device_log_updated` for the guest account, on every resume (11.4), and at least every **10 minutes** while any session of that account is live. This matters most on direct transports, which the relay no longer sees. If the host cannot fetch the log, for example because the relay is down, existing sessions continue and the check is retried. Missing log data never grants access.
+- **Over a real relay, a revoked guest learns why from the relay.** The relay closes a revoked device's pipes with `4010` (6.5), usually before the host's `session_ended` can reach it. The guest therefore takes the reason from the `device_revoked` push on its own control socket and from its client's stop reason (7.2), not from the session (D58). The current guest transport does not read the pipe's close code after `paired`; it only sees the pipe close. Mapping "pipe closed, and own socket closed with `4010`" to `device_revoked` in one place, and making the in-process test relay model that ordering, is tracked in #1148.
+- **Detecting revocation:** the host re-validates the guest's log (6.6) when it receives `device_log_updated` for the guest account or `device_revoked` for one of its devices, on every resume (11.4, which describes how), whenever a fetch made while verifying an offer moved the account's pin, after it has missed relay events, and at least every **10 minutes** while any session of that account is live. This matters most on direct transports, which the relay no longer sees. If the host cannot fetch the log, for example because the relay is down, existing sessions continue and the check is retried. Missing log data never grants access: a new session or resume whose `hello` head cannot be checked is refused with `device_log_unavailable` (6.6).
 - **Session list:** the host keeps a list of live logical sessions (guest account, device name from the log, fingerprint, role, transport (`pipe` or `direct`), start time) that its UI can show. The user can end any session from it (reason `ended_by_host`).
 - **Implementation note:** the role code (#1112) resolves the caller once, at authentication. Hosts MUST make the caller's role in a live session updatable, for example through a shared per-session cell that each dispatch reads, so that these rules hold.
 
@@ -1177,28 +1223,48 @@ The host is the authority (B12), so it MUST apply access changes to **every live
 
 Teams are for visibility and reachability only. Roles stay on the host (B12). The relay stores:
 
-- `team(team_id, name, created_by_account_id, created_at)`
+- `team(team_id, name, created_by_account_id, owner_account_id, created_at)`
 - `membership(team_id, account_id, joined_at)`
-- `shared_device(team_id, device_id)`: devices whose owner chose to show them to the team. The default is none.
-- `invite(invite_id, team_id, inviter_device_id, target_account_id?, secret_hash?, expires_at, used_at)` plus the signed invite record.
+- `shared_device(team_id, device_id, account_id)`: devices whose owner chose to show them to the team. The default is none. A row hangs off its account's membership.
+- `invite(invite_id, team_id, inviter_account_id, inviter_device_id, target_account_id?, secret_hash?, expires_at, used_at, used_by_account_id, declined_at)` plus the signed invite record. Exactly one of `target_account_id` and `secret_hash` is set. A row hangs off its inviter's membership.
 
-The relay can see team names, membership, which devices are shared, and when members are online. It cannot see what members do in sessions.
+The relay can see team names, membership, the owner, which devices are shared, invites (who invited whom, used or declined), and when members are online. It cannot see what members do in sessions.
+
+**Owner (D50).** The creator starts as the team's owner. Only the owner may rename the team or remove members, and the owner cannot remove itself. Any member may invite and may share its own devices. An owner who leaves hands the team to the longest-standing member (earliest `joined_at`). The last member to leave deletes the team. Ownership controls relay-side membership and visibility only. It is not a host role and grants nothing on any device (B12): hosts still decide every session by their own grants.
+
+**Leaving and removal (D51).** One transaction deletes the membership, and with it the member's shared devices and the invites the member created. Unused invites addressed to the member go too. A removal also deletes every unused link invite of the team, since the removed member may hold another member's link. From that commit on, the former member has no team presence, no `team_list` entry, no team-based log reads (6.6) and no team-based reachability (8.2). The relay does **not** cancel pending connect requests or close live pipes between the former member and team devices. The host is the authority (11.5), and the former member may still reach some of those devices through another team.
+
+**Invite life.** A successful redeem deletes the joiner's other unused targeted invites to that team. An invite is void once its inviter device is no longer active in the inviter's current log epoch (revoked, or the account recovered, 5.2). Such invites are not deleted; a redeem refuses them. Expired invites are kept one more day, so a late redeem still gets `invite_expired`, then deleted.
 
 ### 12.2 Events on `device:<id>`
 
-| Event | Payload | Reply |
-|---|---|---|
-| `team_create` | `{"name"}` (1 to 64 bytes) | `{"team_id"}` |
-| `team_invite_create` | `{"team_id", "target_account_id"?, "invite": "<record b64url>", "signature"}` | `{"invite_id"}` |
-| `team_invite_redeem` | `{"invite_id", "secret"?}` | `{"team_id", "name", "invite": {...}, "inviter": {"account_id", "display_name"}}` |
-| `team_leave` | `{"team_id"}` | `{}` |
-| `team_share_device` | `{"team_id", "shared": true \| false}` | `{}` |
-| `team_list` | `{}` | `{"teams": [{"team_id", "name", "members": [{"account_id", "display_name", "head"}], "shared_devices": [{"account_id", "device_id"}]}]}` |
+| Event | Payload | Reply | Who may send it |
+|---|---|---|---|
+| `team_create` | `{"name"}` (1 to 64 bytes) | `{"team_id"}` | Any device. The caller's account becomes owner and only member. |
+| `team_rename` | `{"team_id", "name"}` (1 to 64 bytes) | `{}` | The owner. |
+| `team_invite_create` | `{"team_id", "target_account_id"?, "invite": "<record b64url>", "signature"}` | `{"invite_id"}` | A member's device; the record's inviter device is the sender. |
+| `team_invite_redeem` | `{"invite_id", "secret"?}` | `{"team_id", "name", "invite": {...}, "inviter": {"account_id", "display_name"}}` | The holder of the link secret, or the invite's target. |
+| `team_invite_decline` | `{"invite_id"}` | `{}` | The invite's target. |
+| `team_leave` | `{"team_id"}` | `{}` | A member. |
+| `team_remove_member` | `{"team_id", "account_id"}` | `{}` | The owner, for another member. |
+| `team_share_device` | `{"team_id", "shared": true \| false}` | `{}` | A member's device, for itself. |
+| `team_list` | `{}` | `{"teams": [{"team_id", "name", "owner_account_id", "members": [{"account_id", "display_name", "head"}], "shared_devices": [{"account_id", "device_id"}]}], "invites": [{"invite_id", "team_id", "name", "inviter": {"account_id", "display_name"}}]}` | Any device. |
+
+`team_list` returns only the caller's teams. `shared_devices` lists only devices active in their account's current log epoch. A member's `head` is `null` when that account's log is empty, for example right after a recovery and before the new root is posted. `invites` lists the caller's pending targeted invites: unused, undeclined and unexpired. Pushes are not re-delivered (7.3), so a client re-reads `team_list` on every (re)connect to see invites it missed.
 
 Relay pushes:
 
-- `team_invited` goes to every device of a targeted invite's account.
-- `team_member_joined` and `team_member_left` go to every device of every member.
+- `team_invited` `{"invite_id", "team_id", "name", "inviter": {"account_id", "display_name"}}` goes to every active device of a targeted invite's account.
+- `team_member_joined` `{"team_id", "account_id", "display_name", "head"}` and `team_renamed` `{"team_id", "name"}` go to every active device of every member.
+- `team_member_left` `{"team_id", "account_id", "reason", "owner_account_id"}` goes to every active device of every remaining member **and** of the former member. `reason` is `left` or `removed`. `owner_account_id` is the owner after the change, so a hand-over reaches the new owner and every client, or `null` when the last member left and the team was deleted.
+
+Errors, besides `feature_disabled` (3.2) and `rate_limited` (15):
+
+- A team id that is unknown, malformed or not the caller's team is `unauthorized`, so team ids cannot be probed. (`team_invite_create` answers a malformed team id with `invalid_request`.) So is an owner-only action by another member, a share by a non-member, and removing an account that is not a member. Removing oneself, or any malformed field, is `invalid_request`.
+- `team_create` and `team_invite_redeem` refuse with `too_many_teams` past the per-account cap (15).
+- `team_invite_create` checks, in this order of concern: the record parses exactly (12.3); its origin, team, inviter account and inviter device match the socket and payload; exactly one of target and secret hash is set, and the target matches `target_account_id`; `expires_at` is in the future and at most 7 days ahead (with the 120 s skew allowance of 2.5); the signature verifies under the sending device; the sender is a member; a target exists and is not yet a member (`already_member`); the team's open-invite cap, one open invite per (team, target), and the per-target cap across teams (all `too_many_invites`); the `invite_id` is not already stored. A record that does not match, an unknown target, an `invite_id` already stored or an expiry too far ahead is `invalid_request`; a bad signature is `signature_invalid`.
+- `team_invite_redeem` first requires the caller to hold the link secret (SHA-256 match) or be the target, before anything about the invite is revealed; otherwise, and for an unknown `invite_id`, it is `invalid_invite`. A targeted invite redeemed **with** a `secret` is refused the same way. Then, in order: used or declined is `invalid_invite`; expired is `invite_expired`; an inviter device no longer active (12.1) is `invalid_invite`; then `already_member`, `team_full` and `too_many_teams`, none of which use up the invite. Redeeming is exactly once.
+- `team_invite_decline` of an invite that is not the caller's, or is used, declined or expired, is `invalid_invite`.
 
 Examples:
 
@@ -1225,7 +1291,21 @@ Examples:
  {"team_id": "0190f5a6-0000-7000-8000-000000000001", "account_id": "0190f5a7-...", "display_name": "Kim",
   "head": {"seq": 0, "hash": "<entry_hash b64url>"}}]
 
-[null, null, "device:A6EH...", "team_member_left", {"team_id": "0190f5a6-0000-7000-8000-000000000001", "account_id": "0190f5a7-..."}]
+[null, null, "device:A6EH...", "team_member_left",
+ {"team_id": "0190f5a6-0000-7000-8000-000000000001", "account_id": "0190f5a7-...", "reason": "left",
+  "owner_account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e"}]
+
+["4", "57", "device:A6EH...", "team_rename", {"team_id": "0190f5a6-0000-7000-8000-000000000001", "name": "Platform team"}]
+["4", "57", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
+
+[null, null, "device:A6EH...", "team_renamed", {"team_id": "0190f5a6-0000-7000-8000-000000000001", "name": "Platform team"}]
+
+["4", "58", "device:A6EH...", "team_remove_member",
+ {"team_id": "0190f5a6-0000-7000-8000-000000000001", "account_id": "0190f5a7-0000-7000-8000-000000000009"}]
+["4", "58", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
+
+["4", "60", "device:JUO5...", "team_invite_decline", {"invite_id": "0190f5a6-0000-7000-8000-000000000004"}]
+["4", "60", "device:JUO5...", "phx_reply", {"status": "ok", "response": {}}]
 
 ["4", "53", "device:A6EH...", "team_share_device", {"team_id": "0190f5a6-0000-7000-8000-000000000001", "shared": true}]
 ["4", "53", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
@@ -1237,21 +1317,26 @@ Examples:
 ["4", "56", "device:A6EH...", "phx_reply",
  {"status": "ok", "response": {"teams": [
    {"team_id": "0190f5a6-0000-7000-8000-000000000001", "name": "Platform",
+    "owner_account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e",
     "members": [
       {"account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e", "display_name": "Sean", "head": {"seq": 1, "hash": "px5MxQeJYVaSG_fmMs3gSI914JyTNfdHGzR4Jq3O3No"}},
       {"account_id": "0190f5a7-0000-7000-8000-000000000009", "display_name": "Kim", "head": {"seq": 0, "hash": "<entry_hash b64url>"}}],
     "shared_devices": [
-      {"account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e", "device_id": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"}]}]}}]
+      {"account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e", "device_id": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"}]}],
+   "invites": []}}]
 
 ["4", "54", "device:A6EH...", "team_leave", {"team_id": "0190f5a6-0000-7000-8000-000000000001"}]
 ["4", "54", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
 
-["6", "1", "team:0190f5a6-0000-7000-8000-000000000001", "phx_join", {}]
+["6", "1", "team:0190f5a6-0000-7000-8000-000000000001", "phx_join", {"app_version": "0.31.0"}]
+["6", "1", "team:0190f5a6-0000-7000-8000-000000000001", "phx_reply", {"status": "ok", "response": {}}]
+
+["6", "6", "team:0190f5a6-0000-7000-8000-000000000001", "phx_close", {}]
 ```
 
 `team_share_device` applies to the sending device. In `team_list`, `display_name` and `head` are relay-supplied hints. Clients fetch and validate each member's log (6.6) before trusting any device, and use `head` only to notice that a pinned log has moved. A targeted invite has `target_account_id` set and is redeemed without `secret`.
 
-Team presence on `team:<team_id>` uses the same Phoenix Presence frames as 7.5, keyed by `device_id`, plus `account_id` in the meta. It contains only shared devices.
+Team presence on `team:<team_id>` uses the same Phoenix Presence frames as 7.5, keyed by `device_id`, plus `account_id` in the meta. It contains only shared devices. Any socket of a member account may join, and a client joins `team:<id>` for each of its teams to appear in team presence. The join payload may carry `{"app_version": "0.31.0"}`, as on `user:` (7.5); without it, `app_version` is `null`. `connectable` follows the device's `presence_update`. Unsharing drops the device from the team's presence at once, and the channel stays. Leaving or removal stops every `team:<id>` channel of that account with `phx_close` (7.3), which drops its presence.
 
 ### 12.3 Invite record and link
 
@@ -1267,13 +1352,13 @@ team_invite = prefix("team-invite")    bytes[31]
             || expires_at              ts_ms
 ```
 
-The inviter's device signs it. A **link invite** is single use and expires in at most 7 days:
+The inviter's device signs it. Every invite, link or targeted, is single use and expires in at most 7 days (the relay allows the 120 s skew of 2.5 on top). A **link invite** looks like:
 
 ```
 https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004#k=<secret b64url>&fp=805508403813966578202400048639
 ```
 
-The fragment (`k` = 32-byte secret, `fp` = inviter account fingerprint without spaces) never reaches the relay over HTTP. If the link is opened in a browser, the page tells the user to paste it into Claudette. There is no browser guest (B9). The recipient's app redeems with `secret`, then:
+The fragment (`k` = 32-byte secret, `fp` = inviter account fingerprint without spaces) never reaches the relay over HTTP. If the link is opened in a browser, `GET /i/<invite_id>` shows a page that only tells the user to paste it into Claudette, and says nothing about the invite or the team. With `teams` off it returns `404 feature_disabled` (3.2) instead. There is no browser guest (B9). The recipient's app redeems with `secret`, then:
 
 1. Fetches the inviter's log.
 2. Checks that the root's fingerprint equals `fp`, and **fails hard** if it does not.
@@ -1281,6 +1366,8 @@ The fragment (`k` = 32-byte secret, `fp` = inviter account fingerprint without s
 4. Pins the inviter's account.
 
 The inviter pins the new member on `team_member_joined` by TOFU (6.7) and shows the member's fingerprint for optional comparison.
+
+**Operator note on logs.** The relay filters the `invite` parameter from its logs, like `record` and `entry`, although the record is not secret. Phoenix filters by substring, so every parameter whose name contains `invite` (`invite_id` included) also shows as `[FILTERED]` in request and channel logs.
 
 ## 13. Push wake (phase 4)
 
@@ -1362,6 +1449,9 @@ All values are defaults, and the operator may change those marked as `limits` in
 | Pipe first frame | 10 s |
 | Wait for the other pipe end | 30 s |
 | Noise handshake | 15 s |
+| Peer `hello` after the handshake | 15 s |
+| Offers a host verifies at once | 16 (the rest are dropped unanswered) |
+| Pipe in flight per direction (relay flow control) | 1 MiB, metered at payload + 64 bytes per frame |
 | Pipe idle | 120 s |
 | WebSocket ping to relay (clients) | 15 s |
 | End-to-end liveness (decrypted frames) / keepalive after idle sending | 45 s / 30 s |
@@ -1371,14 +1461,16 @@ All values are defaults, and the operator may change those marked as `limits` in
 | Control socket frame | 1 MiB |
 | Pipe frame | 65535 bytes |
 | Reassembled RPC message | 16 MiB |
-| Pipe bytes / duration | 1 GiB / 4 h |
-| Account daily pipe bytes | 10 GiB |
+| Pipe bytes / duration | 1 GiB (metered, 9.2) / 4 h |
+| Account daily pipe bytes | 10 GiB (metered, 9.2) |
 | Concurrent pipes per account | 8 |
 | Upgrade token | 120 s, single use |
 | Direct probe | 5 s per candidate, 10 s total |
 | Cutover drain | 30 s, plus at most one request timeout while requests the moved pipe carried are still running |
 | Direct listener idle check | 30 s (stops when no session holds a live upgrade token or a direct connection) |
 | Logical session grace | 60 s (none after access removal or revocation) |
+| Why a session ended, remembered by the host for resume | 10 min |
+| Team invite (link or targeted) | at most 7 days, plus the 120 s skew allowance |
 | Token nonce (`/tokens/nonce`) | 60 s, single use |
 | Rekey | 65536 messages or 30 min per direction |
 
@@ -1393,10 +1485,6 @@ All values are defaults, and the operator may change those marked as `limits` in
 | `/pipe/v1` upgrades | 60 per minute per IP |
 | `POST /api/v1/devices/root` | 10 per hour per account |
 | Failed invite codes or enrolment codes | 20 per hour per IP, then a 1 h block |
-
-**Keying.** IPv4 clients are keyed by address, and IPv6 clients by their /64 prefix. The relay uses `X-Forwarded-For` only when the socket peer is in `RELAY_TRUSTED_PROXIES`, and otherwise the socket peer. Counters are fixed windows and may reset when the relay restarts.
-
-**Retention.** The relay keeps expired rows long enough that a late request still gets the precise code: expired tickets for 1 more day (`ticket_expired`, not `invalid_ticket`), and expired or revoked tokens for 60 more days, one refresh lifetime (`token_expired` or `token_revoked` rather than `token_invalid`, and refresh reuse is still detected). Nonces, login requests, enrolments and the 24 h connect records are deleted once expired.
 | `POST /api/v1/socket/nonce` | 30 per minute per device |
 | `connect_request` | 30 per minute per device; 5 pending per guest device; 20 pending per host device |
 | `enrol_ticket_create` | 10 per hour per account |
@@ -1405,6 +1493,24 @@ All values are defaults, and the operator may change those marked as `limits` in
 | `POST /api/v1/tokens/device` | 30 per hour per IP; 10 per hour per device, counting only calls whose signature verifies |
 | `device_log_get` | 60 per minute per device |
 | Push wakes | 1 per 60 s per target device |
+| `team_create` | 10 per hour per account |
+| `team_invite_create` | 30 per hour per account |
+| `team_invite_redeem` | 30 per hour per device |
+| Every other `team_*` event (`team_list`, `team_share_device`, `team_leave`, `team_rename`, `team_remove_member`, `team_invite_decline`) | 60 per minute per device |
+
+**Team caps** (relay, phase 2):
+
+| Cap | Value | Error |
+|---|---|---|
+| Teams per account | 50, exact (create and redeem lock the account) | `too_many_teams` |
+| Members per team | 100 | `team_full` |
+| Open (unused, undeclined, unexpired) invites per team | 50 | `too_many_invites` |
+| Open targeted invites per (team, target) | 1 | `too_many_invites` |
+| Open targeted invites per target account, across teams (`open_invites_per_target`) | 20, **best effort**: counted without a lock on the target, so concurrent invites from different teams can exceed it slightly | `too_many_invites` |
+
+**Keying.** IPv4 clients are keyed by address, and IPv6 clients by their /64 prefix. The relay uses `X-Forwarded-For` only when the socket peer is in `RELAY_TRUSTED_PROXIES`, and otherwise the socket peer. Counters are fixed windows and may reset when the relay restarts.
+
+**Retention.** The relay keeps expired rows long enough that a late request still gets the precise code: expired tickets for 1 more day (`ticket_expired`, not `invalid_ticket`), and expired or revoked tokens for 60 more days, one refresh lifetime (`token_expired` or `token_revoked` rather than `token_invalid`, and refresh reuse is still detected). Expired team invites are kept 1 more day (`invite_expired`, not `invalid_invite`). Nonces, login requests, enrolments and the 24 h connect records are deleted once expired.
 
 ## 16. Error codes
 
@@ -1420,11 +1526,13 @@ HTTP errors use the status code shown and this body:
 |---|---|---|
 | `unsupported_version` | HTTP 404 on an unknown `/api/vN` | Re-fetch discovery. |
 | `not_found` | HTTP 404 | An unknown path under a supported `/api/v1`. |
-| `feature_disabled` | HTTP 404, Channels | The endpoint or event belongs to a feature that is off in discovery (3.2). |
-| `unauthorized` | Channels | The device may not perform this action, for example `device_log_get` for a log it may not read (6.6). |
+| `feature_disabled` | HTTP 404, Channels, Channels join | The endpoint, event or topic (`team:`, 7.3) belongs to a feature that is off in discovery (3.2). |
+| `unauthorized` | Channels | The device may not perform this action, for example `device_log_get` for a log it may not read (6.6), a team the caller is not in, or an owner-only team action (12.2). |
 | `too_many_tickets` | Channels | 6.4 |
 | `invalid_request` | HTTP 400, Channels | Malformed JSON, a bad base64url value, or a wrong length. |
 | `invalid_invite`, `invite_expired` | HTTP 400 / 410 | 5.2 |
+| `invalid_invite`, `invite_expired` | Channels: `team_invite_redeem`; `invalid_invite` also for `team_invite_decline` | 12.2 |
+| `already_member`, `too_many_teams`, `team_full`, `too_many_invites` | Channels | 12.2, 15. `too_many_invites` covers the per-team cap, a second open invite to one target in one team, and the per-target cap. |
 | `login_expired`, `slow_down` | HTTP 410 / 429 | 5.3 |
 | `token_invalid`, `token_expired`, `token_revoked` | HTTP 401, socket 403 | 5.1 |
 | `refresh_reused` | HTTP 401 | 5.1 |
@@ -1435,13 +1543,13 @@ HTTP errors use the status code shown and this body:
 | `token_revoked` | WebSocket close `4010` on control sockets | 5.1 |
 | `invalid_ticket`, `ticket_expired`, `device_known` | HTTP 400 / 410 / 409 | 6.4 |
 | `enrolment_mismatch` | Channels | 6.4 |
-| `access_revoked`, `ended_by_host` (session end reasons) | Noise control, direct event | 11.5 |
+| `access_revoked`, `device_revoked`, `ended_by_host`, `device_log_rollback`, `device_log_unavailable` (session end reasons) | Noise control `session_ended`, direct event `relay-session-ended` | 6.6, 10.5, 11.5 |
 | `enrolment_expired`, `enrolment_closed` | HTTP 410, Channels | 6.4 |
 | `seq_conflict` | Channels | 6.3 |
 | `device_log_invalid` | Channels, client | 6.3 |
 | `device_log_rollback` | client | 6.6 |
 | `identity_changed` | client | 6.7 |
-| `device_revoked` | socket 403, Channels | 6.5 |
+| `device_revoked` | socket 403, Channels, HTTP 403 | 6.5, 5.4 |
 | `nonce_invalid`, `signature_invalid` | HTTP 403, socket 403, Channels; `signature_invalid` is HTTP 400 on `/enrolments/redeem` and `POST /enrolments` | 7.2, 5.4, 6.4 |
 | `clock_skew` | Channels, client | 2.5 |
 | `unauthorized_topic` | Channels join | 7.3 |
@@ -1449,6 +1557,8 @@ HTTP errors use the status code shown and this body:
 | `quota_exceeded` | Channels | 9.2 |
 | `rate_limited` | HTTP 429, Channels | 15 |
 | `handshake_timeout`, `message_too_large`, `unknown_frame` | client, Noise control | 10 |
+| `protocol_error` | Noise control | Any other session protocol violation, including a `hello` with a missing or wrong `head` (10.5). |
+| `device_log_unavailable` | client | 6.6 |
 
 ## 17. Threat model
 
@@ -1457,7 +1567,7 @@ HTTP errors use the status code shown and this body:
 - **Accounts:** display names, OIDC `iss`, `sub` and the claims used for the display name, and the IP addresses and times of every HTTP and socket connection.
 - **Devices:** public keys, names, kinds, enrolment and revocation history (the log is public to anyone allowed to read it), app versions and online times.
 - **Connections:** who tried to connect to which device and when, accept and deny decisions with reasons, and per-pipe byte counts, timing and frame sizes. That is traffic analysis, not content.
-- **Teams (phase 2):** names, membership and shared devices.
+- **Teams (phase 2):** names, owners, membership, shared devices, and invites (who invited whom, and whether it was used or declined).
 - **Never:** RPC content, chat, diffs, terminal output, LAN addresses or certificate fingerprints of hosts (they travel inside Noise), private keys, or role grants.
 
 ### 17.2 What a malicious relay can and cannot do
@@ -1468,7 +1578,7 @@ HTTP errors use the status code shown and this body:
 | Substitute a device key in a log | **Detected.** The add record must be signed by an active device in the pinned chain (6.3). A new root is an identity change, and the client refuses (6.7). This is the acceptance test. |
 | Substitute the new device's key during enrolment | **Detected** by the mandatory comparison of the new device's fingerprint on the approving device (6.4). |
 | Give a new device a fake account during enrolment | **Detected** by the QR `d` check, or by the mandatory account-fingerprint confirmation on the new device for the code, sign-in and headless flows (6.4). A user who confirms without comparing defeats it. |
-| Roll back a log to hide a revocation | **Detected** against a client's own pin (6.6). A relay that refuses to serve a guest's log does not end that guest's existing sessions: a host that cannot fetch the log keeps them and retries (11.5). It refuses new sessions and resumes until the log validates. Withholding an entry from a client that has never seen it is **only partly detectable**: through the `hello` head exchange and through any other device that has seen it. Revocation therefore also relies on the relay cutting the revoked device's sockets, which an honest relay does. |
+| Roll back a log to hide a revocation | **Detected** against a client's own pin (6.6). A relay that refuses to serve a guest's log does not end that guest's existing sessions: a host that cannot fetch the log keeps them and retries (11.5). It refuses new sessions and resumes until the log validates. Withholding an entry from a client that has never seen it is **only partly detectable**: through the `hello` head exchange and through any other device that has seen it. Once a host sees it through a `hello`, it ends every live session of that account and refuses the account until its pin catches up (6.6). Revocation therefore also relies on the relay cutting the revoked device's sockets, which an honest relay does. |
 | Forge a connect request or answer | **Cannot.** Both are signed. A forged offer is rejected before the host prompts its user. |
 | Replay a connect request | **Rejected** by the host's request-id cache and the ±120 s window. The relay-origin binding stops cross-relay replay. |
 | Redirect the direct upgrade to its own listener | **Cannot.** Candidates and certificate fingerprint arrive inside Noise. The upgrade proof signs the certificate fingerprint the guest saw. |
@@ -1491,7 +1601,7 @@ HTTP errors use the status code shown and this body:
 
 ### 17.4 DoS considerations
 
-The relay limits every unauthenticated endpoint per IP, and every authenticated action per device and account (15). Pipes are capped per pipe, per account and per day. A host limits pending offers it will prompt for (20) and drops offers from unpinned accounts without prompting by default (8.2). Signature verification happens only after cheap checks (lengths, rate limits, socket identity).
+The relay limits every unauthenticated endpoint per IP, and every authenticated action per device and account (15). Pipes are capped per pipe, per account and per day. The relay caps pending offers per host device (20, 15). A host verifies at most 16 offers at once, drops the rest unanswered, and drops offers from unpinned accounts without prompting by default (8.2). The relay meters every pipe frame with a 64-byte overhead (9.2), so floods of tiny frames are charged too. Signature verification happens only after cheap checks (lengths, rate limits, socket identity).
 
 ## 18. Libraries
 
@@ -1505,7 +1615,7 @@ Versions were checked against crates.io, hex.pm and the projects' current docs o
 | SHA-256, base64url, hex | `sha2` 0.10, `base64` 0.22, `hex` 0.4 | already in the workspace | |
 | Relay framework | Phoenix | 1.8.17 | Channels with `Phoenix.Socket.V2.JSONSerializer` (`vsn=2.0.0`). Socket `auth_token: true` (token in `Sec-WebSocket-Protocol`, read from `connect_info[:auth_token]`). Websocket `max_frame_size` and `error_handler` options. `Phoenix.Presence`. `Phoenix.Token` is **not** used for account tokens (5.1). |
 | Relay crypto | Erlang/OTP `:crypto` | OTP in mise (B3) | `:crypto.verify(:eddsa, :none, msg, sig, [pub, :ed25519])` and `:crypto.hash(:sha256, ...)`. The relay verifies but never signs device structures. |
-| OIDC (relay) | to be chosen by the relay OIDC issue | n/a | Must support discovery, JWKS, PKCE `S256` and nonce. The checks required are listed in 5.3. |
+| OIDC (relay) | `oidcc` (OpenID-certified, Erlang Ecosystem Foundation) | 3.9.2 (`~> 3.9`) | Discovery, JWKS, PKCE `S256` and nonce. The relay also checks `iss` and `iat` itself. The checks required are listed in 5.3. |
 | iroh (phase 4) | `iroh`, `iroh-relay` | 1.6.0 | `Builder::secret_key`, `SecretKey::from_bytes`. HTTP access callout as in 14.2. The header encoding is unconfirmed. |
 | Rust Channels client | small owned client, or a vetted crate (B10) | n/a | It must speak exactly the frames in 7.1. |
 
@@ -1613,3 +1723,56 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 **Direct upgrade proof by B** (token = 32 bytes of `0x55`, `session_id` `0190f5a3-0000-7000-8000-000000000002`, guest = B, host = A, certificate fingerprint `b00724f2cdfd2ddab21a9963967f35eaf8268c48360a4b656bce4d11a20a5afb`, the SHA-256 of the ASCII bytes `example cert`). It is 178 bytes:
 
 - `signature`: `mk7owXgCylC84Rjf1KOLrHSyWR8wGB9agEkfyJ5fH6ktoIXG19Ru8pIq0zTZDPp9kHGnmbOtPfgjSWsZfLWoCw`
+
+**Team invite by A** (12.3; a link invite, `invite_id` `0190f5a6-0000-7000-8000-000000000004`, `team_id` `0190f5a6-0000-7000-8000-000000000001`, inviter account `0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e`, no target, link secret = 32 bytes of `0xcc`, `expires_at` 1765904920000). `secret_hash` = SHA-256 of the secret = `c2f480d4dda9f4522b9f6d590011636d904accfe59f12f9d66a0221c2558e3a2`. It is 194 bytes:
+
+```
+636c617564657474652d72656c6179007465616d2d696e7669746500763100
+001968747470733a2f2f72656c61792e6578616d706c652e636f6d
+0190f5a6000070008000000000000004
+0190f5a6000070008000000000000001
+0190f5a27c3e7b1a9d2e3f4a5b6c7d8e
+03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8
+00000000000000000000000000000000
+c2f480d4dda9f4522b9f6d590011636d904accfe59f12f9d66a0221c2558e3a2
+0000019b2822adc0
+```
+
+- `signature`: `k9VqkETpDtlr8S1rk4F5K3Z513P7t-EL2k3MoLdOCrxuQkn5QN1hOj-kXBYFCJhHqFPDrYHM8nB1BhqE8PbuDQ`
+
+## 20. Changelog
+
+Amendments since the first reviewed draft (#1135), each made to match the code as built and merged on `feat/relay`. "D" numbers are lead decisions recorded on #1111.
+
+| Amendment | Sections | Source |
+|---|---|---|
+| Errors and close codes for disabled features, ticket cap, redeem clock skew, root post, reused `request_id`, data before `paired` (`4009`) and oversize frames (`1009`); revoked control sockets close with `4010 token_revoked`; `/login/poll` exempt from the login limit; extra per-IP and per-account rate limits keyed on IPv6 /64; canonical code form for ticket hashes; pipe backpressure; sweeper retention; serialized refreshes (D38); readiness and no re-delivery of missed pushes (D44, D45) | 3.2, 5.1, 5.2, 6.4, 7.3, 8.2, 9.1, 9.3, 15, 16 | #1139 and #1140, folded into #1135 before it merged (D44); listed for completeness |
+| Pipe frames are metered at payload + 64 bytes against `pipe_max_bytes`, the daily quota and the in-flight limit (D46); the both-full flow-control rule | 3.1, 9.2, 9.3, 15, 17.4 | #1139 |
+| Recovery closes sockets with reason `token_revoked` and pipes with `revoked`, after pushing `device_revoked` | 5.2 | #1139 (code), editorial |
+| `:crypto.verify` key form confirmed by the vector tests; OIDC library is `oidcc` 3.9 | 2.3, 18 | #1139 |
+| `hello` `head` is required; a missing head or one naming another account is `protocol_error`; peer `hello` timeout 15 s; `session_ended` may come instead of the host's `hello` | 10.5, 15, 16 | #1143 |
+| How a reported head is checked; `session_ended` reasons `device_log_rollback` and `device_log_unavailable` (D54) | 6.6, 10.5, 11.5, 16 | #1143 |
+| A rollback seen through a `hello` ends every live session of the account (D53), plus the in-memory rollback floor | 6.6, 6.7, 17.2 | #1143 |
+| A resume of a session that ended for `access_revoked` or `device_revoked` is denied `no_access`; resume matches device and account; end reasons remembered 10 min; `server-events-dropped` always sent on resume | 11.4, 15 | #1143 |
+| The re-check on resume is the offer's log fetch, the `hello` head check and a check against the pin just before serving | 11.4, 11.5 | #1143 |
+| Offers that fail verification, or come from an account in rollback, get no answer; at most 16 offers verified at once | 8.2, 15, 17.4 | #1143 |
+| A host lists `direct_wss` in `hello` only when it can offer a direct listener | 10.5 | #1143, #1150 |
+| Direct upgrade: relay-mode listener, IPv4 candidates, guest candidate filter, drain extension, `transport_moved` without a direct socket, `transport` in the session list, role on a new direct socket | 11.1 to 11.5, 15 | #1150 (amended there; checked for consistency here) |
+| Presence is kept for consumers that start listening later | 7.5 | #1146 |
+| A rewritten root must be told apart from a rollback by refetching from `seq = 0`; the current client reports it as a rollback (#1149) | 6.6 | #1146 |
+| Over a real relay a revoked guest learns why from `device_revoked` on its control socket, not from the session (D58, #1148) | 11.5 | #1146 |
+| When a client stops reconnecting, with typed stop reasons | 7.2 | #1145, #1153 |
+| The approver binds approve and deny to the `enrolment_id` and the device it showed; a changed re-push withdraws the request | 6.4 | #1153 |
+| The approver turns `expires_in` into an absolute expiry, forgets the ticket at expiry or once answered, and does not offer the QR link for copying | 6.4 | #1153 |
+| A `device_revoked` push, `4010` or refused token never makes a client forget its account without the verified log; local, user-confirmed removal (D63); sign-out replaces the key | 6.5 | #1153 |
+| What one install is: data directory on desktop and server (D32, D34), per-install id on iOS with `AfterFirstUnlockThisDeviceOnly` (D60) | 4.1 | #1145 |
+| Events `team_rename`, `team_remove_member`, `team_invite_decline`; push `team_renamed`; who may send each event | 7.4, 12.2 | #1166 |
+| `owner_account_id` in `team_list` and `team_member_left`; `invites` in `team_list`; `head` may be `null`; `reason` in `team_member_left`, which also reaches the former member | 12.2 | #1166 |
+| No rejoin after `phx_close` on `team:`; `feature_disabled` as a `team:` join error; optional `app_version` in the `team:` join | 7.3, 12.2, 16 | #1166 |
+| Store fields (`owner_account_id`, `inviter_account_id`, `used_by_account_id`, `declined_at`, the shared device's account); owner rules (D50); removal scope (D51); invite life | 12.1, 17.1 | #1166 |
+| Team errors and check order; `invalid_invite` and `invite_expired` as Channels codes; new codes `already_member`, `too_many_teams`, `team_full`, `too_many_invites` | 12.2, 16 | #1166 |
+| Team rate limits and caps, with the best-effort `open_invites_per_target`; invite retention; targeted invites also limited to 7 days | 12.3, 15 | #1166 |
+| `/i/<invite_id>` page, and `404 feature_disabled` with teams off; the `invite` log filter note | 12.3 | #1166 |
+| Team log access ends with the shared team, recent-connect access does not; no `device_log_updated` to teammates | 6.6 | #1166 |
+| `team-invite` test vector | 19 | #1166 (`team_invite_test.exs`), checked independently with Python `cryptography` 45.0.6 |
+| The rate-limit table in 15 was split by the Keying and Retention paragraphs; rows moved back into the table | 15 | editorial |
