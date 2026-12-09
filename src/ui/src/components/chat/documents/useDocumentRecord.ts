@@ -14,14 +14,27 @@ export type DocumentLookup =
 const lookups = new Map<string, Promise<DocumentLookup>>();
 const settled = new Map<string, DocumentLookup>();
 
+// `documents_get` rejects with `DocumentError`'s Display text. Only "not
+// found" is final; any other failure (database busy, store not ready at
+// boot) shows the quiet state now and is retried by the next card to mount.
+const NOT_FOUND_PREFIX = "No document with id ";
+
 function lookup(documentId: string): Promise<DocumentLookup> {
   let pending = lookups.get(documentId);
   if (!pending) {
     pending = getDocument(documentId).then(
-      (record): DocumentLookup => ({ state: "found", record }),
-      (): DocumentLookup => ({ state: "missing" }),
+      (record): DocumentLookup => {
+        const result: DocumentLookup = { state: "found", record };
+        settled.set(documentId, result);
+        return result;
+      },
+      (err: unknown): DocumentLookup => {
+        const result: DocumentLookup = { state: "missing" };
+        if (String(err).startsWith(NOT_FOUND_PREFIX)) settled.set(documentId, result);
+        else lookups.delete(documentId);
+        return result;
+      },
     );
-    pending.then((result) => settled.set(documentId, result));
     lookups.set(documentId, pending);
   }
   return pending;

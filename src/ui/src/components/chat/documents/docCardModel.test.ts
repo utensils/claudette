@@ -41,6 +41,16 @@ describe("docCardModel", () => {
     expect(docCardModel(whole, true)).toMatchObject({ kind: "writing", streamedBytes: null });
   });
 
+  it("knows a streamed revision's document before its input completes", () => {
+    const activity = docActivity(
+      "claude_code",
+      "doc_replace",
+      `{"id":"${DOC_ID}","base_version":2,"html":"<p>`,
+      "",
+    );
+    expect(docCardModel(activity, true)).toMatchObject({ kind: "writing", documentId: DOC_ID });
+  });
+
   it("is interrupted, not writing, for a call with no result outside the running turn", () => {
     const activity = docActivity("codex", "doc_create", createInput(), "");
     expect(docCardModel(activity, false)).toMatchObject({

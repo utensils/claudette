@@ -73,7 +73,7 @@ export function docCardModel(activity: ActivityShape, live: boolean): DocCardMod
   const call = normalizeDocToolCall(activity);
   if (!call) return null;
   const { tool, input, result } = call;
-  const inputId = idOrNull(stringField(input, "id"));
+  const inputId = idOrNull(stringField(input, "id") ?? partialStringField(activity.inputJson, "id"));
   const inputTitle = stringField(input, "title") ?? partialStringField(activity.inputJson, "title");
 
   if (result.state === "pending") {

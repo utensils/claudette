@@ -78,6 +78,15 @@ describe("normalizeDocToolCall", () => {
     }
   });
 
+  it("reads a Claude Code is_error result delivered as a bare string", () => {
+    // The CLI may send an error tool_result's content as a string, which
+    // useAgentStream stores as is.
+    const call = normalizeDocToolCall(
+      docActivity("claude_code", "doc_edit", "{}", conflictBody(1, 2)),
+    );
+    expect(call?.result.state).toBe("error");
+  });
+
   it("reads Antigravity rows persisted before name normalisation", () => {
     const call = normalizeDocToolCall(
       docActivity("antigravity", "doc_create", createInput(), createdBody(), {

@@ -196,7 +196,7 @@ describe("published card", () => {
   });
 
   it("goes quiet when the document is gone, after one lookup per document", async () => {
-    mocks.getDocument.mockRejectedValue('{"error":"not_found"}');
+    mocks.getDocument.mockRejectedValue(`No document with id ${DOC_ID}.`);
     const result = wrapResult("codex", [createdBody()]);
     const one = docActivity("codex", "doc_create", createInput(), result);
     const two = docActivity("codex", "doc_create", createInput(), result);
@@ -219,6 +219,19 @@ describe("published card", () => {
     );
     await flush();
     expect(mocks.getDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a lookup that failed for another reason on the next mount", async () => {
+    mocks.getDocument.mockRejectedValueOnce("database is locked");
+    const activity = docActivity("codex", "doc_create", createInput(), wrapResult("codex", [createdBody()]));
+    await renderUi(<ToolActivityRow activity={activity} searchQuery="" />);
+    await flush();
+    await cleanupUi();
+    const { container } = await renderUi(<ToolActivityRow activity={activity} searchQuery="" />);
+    await flush();
+    expect(mocks.getDocument).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain("no longer available");
+    expect(container.textContent).toContain("Versions");
   });
 });
 
