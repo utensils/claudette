@@ -792,8 +792,20 @@ mod tests {
     /// guard script stops one in the page. This pins the other half: the UI
     /// mentions the scheme only where it builds the frame's `src`, so the
     /// app never puts a document URL in its own location.
+    /// Whether UI code mentions the document scheme: the custom scheme
+    /// (`claudette-doc:`) or the WebView2 host (`claudette-doc.localhost`).
+    /// A longer name that merely starts with it (the chat's
+    /// `claudette-document-ref` tag) does not count.
+    fn mentions_document_scheme(code: &str) -> bool {
+        code.contains("claudette-doc:") || code.contains("claudette-doc.")
+    }
+
     #[test]
     fn only_the_frame_builds_document_urls_in_the_ui() {
+        assert!(mentions_document_scheme("claudette-doc://x/v1"));
+        assert!(mentions_document_scheme("http://claudette-doc.localhost/x"));
+        assert!(!mentions_document_scheme("<claudette-document-ref>"));
+
         fn walk(dir: &std::path::Path, hits: &mut Vec<String>) {
             for entry in std::fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
@@ -813,7 +825,7 @@ mod tests {
                         })
                         .collect::<Vec<_>>()
                         .join("\n");
-                    if code.contains("claudette-doc") {
+                    if mentions_document_scheme(&code) {
                         hits.push(path.display().to_string());
                     }
                 }

@@ -38,6 +38,8 @@ import styles from "./DocumentPane.module.css";
 export interface DocumentSelectionSlotProps {
   /** The latest non-empty selection the frame reported. Untrusted text. */
   selection: DocumentSelection;
+  /** The document and version on screen, to check the selection against. */
+  shown: { documentId: string; version: number | null; title: string | null };
   /** Hide the overlay until the document reports a new selection. */
   dismiss: () => void;
 }
@@ -352,7 +354,11 @@ function DocumentPaneView({
           {body}
           {selection !== null && renderSelectionActions && (
             <div className={styles.selectionSlot} data-testid="document-pane-selection-slot">
-              {renderSelectionActions({ selection, dismiss: () => setSelection(null) })}
+              {renderSelectionActions({
+                selection,
+                shown: { documentId, version: shown, title: record?.title ?? null },
+                dismiss: () => setSelection(null),
+              })}
             </div>
           )}
         </div>

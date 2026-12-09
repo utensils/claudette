@@ -9,6 +9,7 @@ import {
 } from "../../utils/attachmentDownload";
 import { detectFileReferences } from "../../utils/filePathLinks";
 import { ChatAuthFailureCallout } from "../auth/ChatAuthFailureCallout";
+import { MessageDocRefPills, useUserMessageDocRefs } from "./documents/MessageDocRefPills";
 import { cleanClaudeAuthError, isClaudeAuthError } from "../auth/claudeAuth";
 import styles from "./ChatPanel.module.css";
 import { HighlightedMessageMarkdown } from "./HighlightedMessageMarkdown";
@@ -76,11 +77,13 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
       isClaudeAuthError(msg.content),
     [msg.role, msg.content],
   );
+  // A user message's document blocks show as pills; `userText` is the rest.
+  const { userText, docRefs } = useUserMessageDocRefs(msg.role, msg.content);
   const plainTextNodes = useMemo(
     () =>
       shouldRenderAsMarkdown(msg.role)
         ? null
-        : renderFileLinkedPlainText(msg.content, {
+        : renderFileLinkedPlainText(userText, {
             animated: false,
             styles: {
               ultrathinkChar: styles.ultrathinkChar,
@@ -89,7 +92,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
             resolveFilePath,
             openFile,
           }),
-    [msg.role, msg.content, resolveFilePath, openFile],
+    [msg.role, userText, resolveFilePath, openFile],
   );
 
   return (
@@ -114,9 +117,9 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
           )}
         </div>
       )}
-      {msg.role === "User" && msg.content.length > 0 && (
+      {msg.role === "User" && userText.length > 0 && (
         <MessageCopyButton
-          text={msg.content}
+          text={userText}
           className={styles.userMessageCopyButton}
         />
       )}
@@ -136,6 +139,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
             onAttachmentContextMenu={onAttachmentContextMenu}
           />
         )}
+        <MessageDocRefPills refs={docRefs} />
         {isAuthFailureMessage && isLatestAuthFailure && !isResolvedAuthFailure ? (
           <ChatAuthFailureCallout error={msg.content} messageId={msg.id} />
         ) : isAuthFailureMessage ? (
@@ -174,7 +178,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
           // highlighted text so matches inside them get marked. The
           // ultrathink rainbow animation is suppressed in this mode —
           // searchability wins over the easter egg.
-          <HighlightedPlainText text={msg.content} query={searchQuery} />
+          <HighlightedPlainText text={userText} query={searchQuery} />
         ) : (
           plainTextNodes
         )}
