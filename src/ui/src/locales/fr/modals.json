@@ -281,5 +281,8 @@
   "auth_sign_in_failed": "Échec de la connexion.",
   "auth_sign_in_unverified": "La connexion n'a pas pu être vérifiée.",
   "auth_codex_sign_in_failed": "Échec de la connexion à Codex.",
-  "auth_codex_sign_in_unverified": "La connexion à Codex n'a pas pu être vérifiée."
+  "auth_codex_sign_in_unverified": "La connexion à Codex n'a pas pu être vérifiée.",
+  "document_open_link_title": "Ouvrir ce lien ?",
+  "document_open_link_body": "Un document demande à ouvrir cette adresse dans votre navigateur. Vérifiez sa destination avant de l'ouvrir.",
+  "document_open_link_confirm": "Ouvrir dans le navigateur"
 }

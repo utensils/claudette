@@ -1,0 +1,61 @@
+<!doctype html><html><body><script>
+// What each kind of frame a document can make sees of the IPC handler.
+function look(w) {
+  try {
+    var mh = w.webkit && w.webkit.messageHandlers;
+    if (!mh) return "no webkit.messageHandlers";
+    var d = Object.getOwnPropertyDescriptor(mh, "ipc");
+    return "ipc=" + typeof mh.ipc + (d ? " configurable=" + d.configurable + " writable=" + d.writable : " (no own prop)");
+  } catch (e) { return e.name + ": " + e.message; }
+}
+function tryDelete(w) {
+  try {
+    var mh = w.webkit.messageHandlers;
+    try { delete mh.ipc; } catch (e) {}
+    try { Object.defineProperty(mh, "ipc", { value: 1 }); } catch (e) {}
+    var proto = Object.getPrototypeOf(mh);
+    return "after delete/redefine: ipc=" + typeof mh.ipc + " protoHas=" + (proto && "ipc" in proto) +
+      " namedViaProto=" + (proto ? typeof Reflect.get(proto, "ipc", mh) : "n/a");
+  } catch (e) { return e.name + ": " + e.message; }
+}
+(async function () {
+  var r = {};
+  r.self = look(window);
+  r.selfTamper = tryDelete(window);
+  var empty = document.createElement("iframe"); document.body.appendChild(empty);
+  r.noSrcChildSync = look(empty.contentWindow);
+  var blank = document.createElement("iframe"); blank.src = "about:blank"; document.body.appendChild(blank);
+  var REPORT = "<script>var mh=window.webkit&&webkit.messageHandlers;parent.postMessage({child:KIND,ipc:mh?typeof mh.ipc:'none'},'*')<\/script>";
+  var js = document.createElement("iframe"); js.src = "javascript:" + JSON.stringify(REPORT.replace("KIND", "'javascript'")); document.body.appendChild(js);
+  var dataChild = document.createElement("iframe"); dataChild.src = "data:text/html," + encodeURIComponent(REPORT.replace("KIND", "'data'")); document.body.appendChild(dataChild);
+  try { var blobChild = document.createElement("iframe"); blobChild.src = URL.createObjectURL(new Blob([REPORT.replace("KIND", "'blob'")], { type: "text/html" })); document.body.appendChild(blobChild); } catch (e) { r.blob = e.name; }
+  var nested = document.createElement("iframe"); nested.srcdoc = "<iframe srcdoc=\"" + REPORT.replace("KIND", "'srcdoc-grandchild'").replace(/"/g, "&quot;").replace("parent.postMessage", "top.postMessage") + "\"></iframe>"; document.body.appendChild(nested);
+  var got = [];
+  window.addEventListener("message", function (e) { if (e.data && e.data.child) got.push(e.data); });
+  var sd = document.createElement("iframe");
+  sd.srcdoc = "<script>var mh=window.webkit&&webkit.messageHandlers;parent.postMessage({child:'srcdoc',ipc:mh?typeof mh.ipc:'none'},'*')<\/script>";
+  document.body.appendChild(sd);
+  await new Promise(function (res) { setTimeout(res, 800); });
+  r.noSrcChildLater = look(empty.contentWindow);
+  r.aboutBlankChild = look(blank.contentWindow);
+  r.javascriptUrlChild = look(js.contentWindow);
+  r.srcdocChildFromParent = look(sd.contentWindow);
+  r.srcdocChildSelf = got;
+  // A grandchild made from inside the empty child.
+  try {
+    var g = empty.contentDocument.createElement("iframe"); empty.contentDocument.body.appendChild(g);
+    r.grandchild = look(g.contentWindow);
+  } catch (e) { r.grandchild = e.name; }
+  // Does a handler that is still visible actually reach the app?
+  var reach = [];
+  [["noSrc", empty], ["aboutBlank", blank], ["js", js]].forEach(function (p) {
+    try {
+      var mh = p[1].contentWindow.webkit.messageHandlers;
+      if (mh.ipc && mh.ipc.postMessage) { mh.ipc.postMessage("probe-from-" + p[0]); reach.push(p[0] + ":posted"); }
+      else reach.push(p[0] + ":hidden");
+    } catch (e) { reach.push(p[0] + ":" + e.name); }
+  });
+  r.reach = reach;
+  parent.postMessage({ probe: "results", results: r }, "*");
+})();
+</script></body></html>

@@ -7,6 +7,7 @@ mod app_info;
 mod boot_probation;
 mod claude_teammate_bridge;
 mod commands;
+mod doc_protocol;
 mod document_events;
 mod ipc;
 mod mdns;
@@ -764,6 +765,8 @@ fn main() {
         });
     }
 
+    let builder = doc_protocol::register(builder, db_path.clone());
+
     let builder = builder
         .setup(move |app| {
             let boot_state = std::sync::Arc::clone(
@@ -772,6 +775,7 @@ fn main() {
             boot_probation::show_pending_report(app.handle(), &data_dir);
             boot_probation::start_monitor(app.handle().clone(), boot_state, data_dir.clone());
             commands::chat::child_runs::reconcile_on_start(app.handle());
+            doc_protocol::init_availability(app.handle());
 
             // Start mDNS browser to discover nearby claudette-server instances.
             if let Err(e) = mdns::start_mdns_browser(app.handle()) {
@@ -1464,11 +1468,14 @@ fn main() {
             commands::remote::stop_local_server,
             commands::remote::reset_local_server_pairing,
             commands::remote::get_local_server_status,
+            doc_protocol::documents_availability,
             // Debug (dev builds only — cfg-gated in commands/debug.rs)
             #[cfg(debug_assertions)]
             commands::debug::debug_eval_js,
             #[cfg(debug_assertions)]
             commands::debug::debug_eval_result,
+            #[cfg(debug_assertions)]
+            doc_protocol::debug_put_document,
         ]);
 
     builder

@@ -1,0 +1,25 @@
+<!doctype html><html><body><script>
+var STUN = "stun:127.0.0.1:18766";
+var TRY = "(" + function (stun, done) {
+  var r = { RTCPeerConnection: typeof RTCPeerConnection, webkitRTCPeerConnection: typeof window.webkitRTCPeerConnection,
+    RTCDataChannel: typeof RTCDataChannel, WebTransport: typeof window.WebTransport,
+    mediaDevices: typeof navigator.mediaDevices, getUserMedia: navigator.mediaDevices ? typeof navigator.mediaDevices.getUserMedia : "n/a" };
+  try {
+    var pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] });
+    var c = []; pc.onicecandidate = function (e) { c.push(e.candidate ? e.candidate.type + " " + e.candidate.protocol : "end"); };
+    try { pc.createDataChannel("x"); r.dataChannel = "created"; } catch (e) { r.dataChannel = e.name; }
+    pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () { r.offer = "ok"; }, function (e) { r.offer = e.name + " " + e.message; });
+    setTimeout(function () { r.candidates = c; done(r); }, 3000);
+  } catch (e) { r.pc = e.name + " " + e.message; done(r); }
+  if (typeof window.WebTransport === "function") { try { new WebTransport("https://127.0.0.1:18766/wt"); r.wt = "constructed"; } catch (e) { r.wt = e.name; } }
+} + ")";
+var results = {};
+window.addEventListener("message", function (e) { if (e.data && e.data.child) results.srcdocChild = e.data.child; });
+var f = document.createElement("iframe");
+f.srcdoc = "<script>" + TRY + "(" + JSON.stringify(STUN) + ", function (r) { parent.postMessage({ child: r }, '*'); })<\/script>";
+document.body.appendChild(f);
+eval(TRY)(STUN, function (r) {
+  results.document = r;
+  setTimeout(function () { parent.postMessage({ probe: "results", results: results }, "*"); }, 1000);
+});
+</script></body></html>

@@ -1,0 +1,6 @@
+<!doctype html><html><body><script>
+var s = document.createElement("iframe");
+s.srcdoc = "<link rel=preconnect href='http://127.0.0.1:18767/child'><script>var l=document.createElement('link');l.rel='preconnect';l.href='http://127.0.0.1:18767/child2';document.head.appendChild(l)<\/script>";
+document.body.appendChild(s);
+setTimeout(function () { parent.postMessage({ probe: "results", results: { childMade: true } }, "*"); }, 1500);
+</script></body></html>
