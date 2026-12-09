@@ -82,6 +82,19 @@ describe("controls render with a role and their label", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it("TextInputRow passes the code-field attributes through, and leaves them off otherwise", () => {
+    const { rerender } = render(
+      <TextInputRow label="Code" value="" onChange={() => {}} autoCapitalize="none" autoCorrect="off" spellCheck={false} inputMode="url" />,
+    );
+    const box = screen.getByRole("textbox", { name: "Code" });
+    expect(box).toHaveAttribute("autocapitalize", "none");
+    expect(box).toHaveAttribute("autocorrect", "off");
+    expect(box).toHaveAttribute("spellcheck", "false");
+    expect(box).toHaveAttribute("inputmode", "url");
+    rerender(<TextInputRow label="Code" value="" onChange={() => {}} />);
+    expect(screen.getByRole("textbox", { name: "Code" })).not.toHaveAttribute("autocapitalize");
+  });
+
   it("Meter is a meter with a clamped value and label", () => {
     render(<Meter value={140} label="Claude 5-hour window" valueText="62 percent used" />);
     const meter = screen.getByRole("meter", { name: "Claude 5-hour window" });
@@ -236,9 +249,20 @@ describe("BottomSheet", () => {
     await userEvent.tab();
     expect(next).toHaveFocus();
     await userEvent.tab();
+    // The close control for assistive tech is last in the sheet.
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    await userEvent.tab();
     expect(skip).toHaveFocus(); // wrapped past the last control, not to "Outside"
     await userEvent.tab({ shift: true });
-    expect(next).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+  });
+
+  it("has a Close button inside the dialog for VoiceOver, and the scrim is hidden from it", async () => {
+    render(<Harness />);
+    await userEvent.click(screen.getByRole("button", { name: "Open sheet" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

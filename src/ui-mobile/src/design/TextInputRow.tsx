@@ -14,6 +14,11 @@ export interface TextInputRowProps {
   trailing?: ReactNode;
   disabled?: boolean;
   className?: string;
+  /** Pass-through for code and URL fields: keep iOS from capitalising or "correcting" them. */
+  autoCapitalize?: "off" | "none" | "sentences" | "words" | "characters";
+  autoCorrect?: "on" | "off";
+  spellCheck?: boolean;
+  inputMode?: "text" | "url" | "email" | "numeric" | "search" | "none";
 }
 
 /** A one-line pill input with room for trailing buttons. The field's text is
@@ -27,6 +32,10 @@ export function TextInputRow({
   trailing,
   disabled = false,
   className,
+  autoCapitalize,
+  autoCorrect,
+  spellCheck,
+  inputMode,
 }: TextInputRowProps) {
   return (
     <div className={cx(styles.row, className)}>
@@ -37,6 +46,10 @@ export function TextInputRow({
         value={value}
         placeholder={placeholder}
         disabled={disabled}
+        autoCapitalize={autoCapitalize}
+        autoCorrect={autoCorrect}
+        spellCheck={spellCheck}
+        inputMode={inputMode}
         enterKeyHint={onSubmit ? "send" : undefined}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {

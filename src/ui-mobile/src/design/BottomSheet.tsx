@@ -70,7 +70,7 @@ export function BottomSheet({ open, onClose, label, children, className }: Botto
       <button
         type="button"
         className={styles.scrim}
-        aria-label={t("sheet_close")}
+        aria-hidden="true"
         tabIndex={-1}
         onClick={onClose}
       />
@@ -85,6 +85,9 @@ export function BottomSheet({ open, onClose, label, children, className }: Botto
       >
         <span className={styles.grabber} aria-hidden="true" />
         {children}
+        <button type="button" className={styles.srClose} onClick={onClose}>
+          {t("sheet_close")}
+        </button>
       </div>
     </div>
   );
