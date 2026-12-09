@@ -69,7 +69,7 @@ pub struct LiveSession {
 }
 
 /// What a needs-you item asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemKind {
     /// `AskUserQuestion`: answer with `submit_agent_answer`.
@@ -77,6 +77,7 @@ pub enum ItemKind {
     /// `ExitPlanMode`: answer with `submit_plan_approval`.
     Plan,
     /// Any other tool waiting for approval: `submit_agent_approval`.
+    #[default]
     Permission,
 }
 
@@ -99,14 +100,16 @@ impl ItemKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct QuestionOption {
     pub label: String,
     #[serde(default)]
     pub description: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Question {
     pub question: String,
     #[serde(default)]
@@ -118,7 +121,8 @@ pub struct Question {
 }
 
 /// One thing waiting for the user.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NeedsYouItem {
     /// `<chat_session_id>:<tool_use_id>`: stable while the prompt waits.
     pub id: String,
@@ -152,7 +156,8 @@ pub struct NeedsYouItem {
 }
 
 /// The tool a running agent used last.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LatestTool {
     pub name: String,
     #[serde(default)]
@@ -160,7 +165,8 @@ pub struct LatestTool {
 }
 
 /// One running agent.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RunningItem {
     pub workspace_id: String,
     pub workspace_name: String,
@@ -174,14 +180,16 @@ pub struct RunningItem {
     pub latest_tool: Option<LatestTool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WorkspaceCounts {
     pub workspace_id: String,
     pub running: u32,
     pub needs_you: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct InboxSummary {
     pub running: u32,
     pub needs_you: u32,
@@ -194,7 +202,8 @@ pub struct InboxSummary {
 }
 
 /// The `get_inbox` result.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct InboxFeed {
     /// Newest first.
     pub needs_you: Vec<NeedsYouItem>,
@@ -265,7 +274,9 @@ pub fn get_inbox(
 ) -> Result<Value, OpsError> {
     let params = InboxParams::from_value(params)?;
     let now = now_ms();
-    tracker.observe(live, now);
+    // Insert-only: a snapshot older than the watcher's last sample must
+    // not erase stamps (the watcher alone forgets what is gone).
+    tracker.stamp(live, now);
     let feed = if params.summary_only {
         InboxFeed {
             needs_you: Vec::new(),
@@ -653,13 +664,16 @@ pub fn changed_payload(workspace_id: &str) -> Value {
 /// - `No pending permission request for tool_use_id ...` (both hosts)
 /// - `No pending MCP interaction for tool_use_id ...` (desktop, Claudette
 ///   MCP prompts)
-/// - `Session not found` (the chat has no live agent session)
+/// - `Session not found` (the chat has no agent session at all)
+/// - `Agent session is not active` (its agent process is gone; the
+///   prompt can never be answered)
 ///
 /// A client that sees one drops the item and refetches the feed.
 pub fn is_no_longer_pending(error: &str) -> bool {
     error.starts_with("No pending permission request for tool_use_id ")
         || error.starts_with("No pending MCP interaction for tool_use_id ")
         || error == "Session not found"
+        || error == "Agent session is not active"
 }
 
 #[cfg(test)]

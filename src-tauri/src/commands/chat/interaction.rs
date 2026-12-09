@@ -149,7 +149,7 @@ pub async fn submit_agent_answer(
 /// handler's oneshot. Mirrors the validate-before-remove discipline of the CLI
 /// path, but there is no `persistent_session` to reply to — the agent is
 /// suspended inside its MCP tool call.
-pub(crate) async fn submit_mcp_answer(
+async fn submit_mcp_answer(
     state: &AppState,
     session_id: &str,
     tool_use_id: &str,
@@ -240,7 +240,7 @@ fn is_user_approval_tool(tool_name: &str) -> bool {
     tool_name == "ExitPlanMode" || is_codex_approval_tool_name(tool_name)
 }
 
-fn is_synthetic_codex_plan_approval(pending: &PendingPermission) -> bool {
+pub(crate) fn is_synthetic_codex_plan_approval(pending: &PendingPermission) -> bool {
     pending.tool_name == "ExitPlanMode"
         && pending
             .original_input
@@ -254,12 +254,12 @@ fn is_synthetic_codex_plan_approval(pending: &PendingPermission) -> bool {
 /// `call()` will save the plan and emit the real tool_result for Claude plan
 /// approvals, while Codex receives an app-server protocol response).
 /// `approved=false` → deny with the given reason (or a sensible default).
-async fn submit_approval_response(
+pub(crate) async fn submit_approval_response(
     session_id: String,
     tool_use_id: String,
     approved: bool,
     reason: Option<String>,
-    state: State<'_, AppState>,
+    state: &AppState,
 ) -> Result<(), String> {
     // MCP-origin branch: a `request_review` verdict routes to the awaiting
     // oneshot. The existing plan card surfaces "Approve" or a feedback textarea;
@@ -275,7 +275,7 @@ async fn submit_approval_response(
             (false, false) => "deny",
         };
         return submit_mcp_answer(
-            state.inner(),
+            state,
             &session_id,
             &tool_use_id,
             "ExitPlanMode",
@@ -346,7 +346,7 @@ pub async fn submit_plan_approval(
     reason: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    submit_approval_response(session_id, tool_use_id, approved, reason, state).await
+    submit_approval_response(session_id, tool_use_id, approved, reason, state.inner()).await
 }
 
 #[tauri::command]
@@ -362,7 +362,7 @@ pub async fn submit_agent_approval(
     reason: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    submit_approval_response(session_id, tool_use_id, approved, reason, state).await
+    submit_approval_response(session_id, tool_use_id, approved, reason, state.inner()).await
 }
 
 /// A new parent prompt does not cancel concurrently running child work.

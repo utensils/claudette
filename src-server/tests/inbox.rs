@@ -128,7 +128,8 @@ async fn ask(
     let mut agents = f.state.agents.write().await;
     agents
         .entry(chat.to_string())
-        .or_insert_with(|| agent(workspace, false))
+        // A turn blocked on the prompt: the agent process is still there.
+        .or_insert_with(|| agent(workspace, true))
         .pending_permissions
         .insert(
             tool_use_id.to_string(),
@@ -288,15 +289,21 @@ async fn the_summary_counts_running_and_waiting() {
         .insert("idle".into(), agent("w-in", false));
 
     let got = feed(&f).await;
-    assert_eq!(got["summary"]["running"], 1);
+    // Both chats run: `w-out` working, `w-in` blocked on its prompts.
+    assert_eq!(got["summary"]["running"], 2);
     assert_eq!(got["summary"]["needs_you"], 2);
     assert!(got["summary"]["server_time"].as_i64().unwrap() > 0);
-    assert_eq!(got["running"][0]["chat_session_id"], f.chat_out.as_str());
-    assert_eq!(got["running"][0]["workspace_name"], "w-out-name");
+    let out = got["running"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["chat_session_id"] == f.chat_out.as_str())
+        .unwrap();
+    assert_eq!(out["workspace_name"], "w-out-name");
     assert_eq!(
         got["summary"]["workspaces"],
         json!([
-            {"workspace_id": "w-in", "running": 0, "needs_you": 2},
+            {"workspace_id": "w-in", "running": 1, "needs_you": 2},
             {"workspace_id": "w-out", "running": 1, "needs_you": 0},
         ])
     );
@@ -403,9 +410,10 @@ async fn a_scoped_caller_sees_only_its_workspaces() {
         .await
         .unwrap();
     assert_eq!(ids(&got), ["mine"]);
-    assert_eq!(got["running"], json!([]));
+    assert_eq!(got["running"].as_array().unwrap().len(), 1);
+    assert_eq!(got["running"][0]["chat_session_id"], f.chat_in.as_str());
     assert_eq!(got["summary"]["needs_you"], 1);
-    assert_eq!(got["summary"]["running"], 0);
+    assert_eq!(got["summary"]["running"], 1);
     assert!(!got.to_string().contains("w-out"), "{got}");
 
     // A repository grant covers its workspaces.
@@ -616,4 +624,71 @@ async fn the_feature_is_absent_on_older_hosts_and_ignorable_by_older_phones() {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "-/:_".contains(c))
     );
+}
+
+/// A prompt whose agent process is gone (stopped, or its CLI died while
+/// blocked) is still recorded, but can never be answered: the feed leaves
+/// it out, and answering it is "no longer pending".
+#[tokio::test]
+async fn a_prompt_whose_agent_is_gone_is_left_out() {
+    let f = setup();
+    let mut dead = agent("w-in", false);
+    dead.pending_permissions.insert(
+        "q".into(),
+        PendingPermission {
+            request_id: "req-q".into(),
+            tool_name: "AskUserQuestion".into(),
+            original_input: json!({}),
+        },
+    );
+    f.state.agents.write().await.insert(f.chat_in.clone(), dead);
+
+    let got = feed(&f).await;
+    assert!(ids(&got).is_empty(), "{got}");
+    assert_eq!(got["summary"]["needs_you"], 0);
+    assert_eq!(got["summary"]["workspaces"], json!([]));
+
+    let errors = [
+        handle_submit_agent_answer(&f.state, &f.chat_in, "q", HashMap::new(), None).await,
+        handle_submit_approval(
+            &f.state,
+            &f.chat_in,
+            "q",
+            true,
+            None,
+            ApprovalKind::AnyApprovalTool,
+        )
+        .await,
+    ];
+    for e in errors {
+        let e = e.unwrap_err();
+        assert!(is_no_longer_pending(&e), "not recognised: {e}");
+    }
+}
+
+/// The phone's main case, answering an item another client answered
+/// first, gets this server's "No pending permission request" text. The
+/// server checks for a live CLI before the pending entry, and tests cannot
+/// start one, so the handler's wording is pinned from its source instead:
+/// rewording any of these messages fails here.
+#[test]
+fn the_servers_no_longer_pending_messages_are_recognised() {
+    let handler = include_str!("../src/handler.rs");
+    let answered =
+        "No pending permission request for tool_use_id {tool_use_id} (pending: {pending_ids:?})";
+    assert_eq!(
+        handler.matches(answered).count(),
+        2,
+        "submit_agent_answer and the approval handler must both use: {answered}"
+    );
+    assert!(is_no_longer_pending(
+        "No pending permission request for tool_use_id tu-1 (pending: [])"
+    ));
+    for message in ["\"Session not found\"", "\"Agent session is not active\""] {
+        assert!(
+            handler.contains(message),
+            "handler.rs no longer says {message}"
+        );
+        assert!(is_no_longer_pending(message.trim_matches('"')));
+    }
 }

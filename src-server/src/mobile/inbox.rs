@@ -44,6 +44,13 @@ async fn get_inbox(state: &Arc<ServerState>, params: &Value) -> Result<Value, St
 /// The server's agent map in the feed's host-neutral shape. Copied under
 /// the read lock, which is released before anything else happens.
 /// `with_input: false` leaves tool inputs out (change detection needs ids).
+///
+/// A prompt is listed only while an agent process can still receive its
+/// answer: the session has its persistent CLI, or a turn is running.
+/// (Every path that drops the CLI here also clears `active_pid`, so in
+/// practice this is "has its CLI"; the pid lets tests stand in for a
+/// process they cannot start.) Without either, answering fails with
+/// `Agent session is not active`, so the item would be a ghost.
 async fn live_sessions(state: &ServerState, with_input: bool) -> Vec<LiveSession> {
     let agents = state.agents.read().await;
     agents
@@ -55,6 +62,7 @@ async fn live_sessions(state: &ServerState, with_input: bool) -> Vec<LiveSession
             pending: agent
                 .pending_permissions
                 .iter()
+                .filter(|_| agent.persistent_session.is_some() || agent.active_pid.is_some())
                 .map(|(tool_use_id, p)| LivePending {
                     tool_use_id: tool_use_id.clone(),
                     tool_name: p.tool_name.clone(),

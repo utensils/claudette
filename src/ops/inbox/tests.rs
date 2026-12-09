@@ -326,7 +326,7 @@ fn no_longer_pending_errors_are_recognised() {
         "No pending MCP interaction for tool_use_id t"
     ));
     assert!(is_no_longer_pending("Session not found"));
-    assert!(!is_no_longer_pending("Agent session is not active"));
+    assert!(is_no_longer_pending("Agent session is not active"));
     assert!(!is_no_longer_pending(
         "Pending tool for t is ExitPlanMode, not AskUserQuestion"
     ));
@@ -392,4 +392,42 @@ fn the_feed_names_orders_and_classifies_items() {
     assert_eq!(feed.running.len(), 1);
     assert_eq!(feed.running[0].started_at, 10);
     assert_eq!((feed.summary.running, feed.summary.needs_you), (1, 3));
+}
+
+/// `get_inbox` stamps without forgetting: a snapshot taken before the
+/// watcher's latest sample cannot erase a wait the watcher recorded.
+#[test]
+fn a_stale_snapshot_never_erases_stamps() {
+    let t = InboxTracker::new();
+    t.observe(&[ask("c", "w", "t")], 100);
+    t.stamp(&[], 200);
+    assert_eq!(t.waiting_since("c", "t"), Some(100));
+    t.stamp(&[ask("c", "w", "u")], 300);
+    assert_eq!(t.waiting_since("c", "u"), Some(300));
+}
+
+/// A session without a workspace id is never announced (an event with an
+/// empty id would reach no scoped caller and tell the rest nothing).
+#[test]
+fn an_empty_workspace_id_is_never_announced() {
+    let mut d = ChangeDetector::new();
+    let live = [ask("c", "", "1")];
+    for _ in 0..6 {
+        assert!(d.sample(&live).is_empty());
+    }
+}
+
+/// A stream relayed from another machine is not this host's agent.
+#[test]
+fn a_relayed_stream_is_ignored() {
+    let t = InboxTracker::new();
+    t.observe(&[session("c", "w", true, vec![])], 1);
+    let mut payload = stream(
+        "c",
+        json!({"type": "content_block_start", "index": 0,
+               "content_block": {"type": "tool_use", "id": "tu", "name": "Bash"}}),
+    );
+    payload["remote_connection_id"] = json!("peer");
+    t.observe_stream_payload(&payload);
+    assert_eq!(t.latest_tool("c"), None);
 }

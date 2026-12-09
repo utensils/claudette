@@ -95,6 +95,7 @@ impl TauriRpcHost {
 
     /// Stop mirroring local events.
     pub fn detach(&self) {
+        crate::mobile_rpc::inbox::stop(&self.app);
         let ids = match self.listeners.lock() {
             Ok(mut listeners) => std::mem::take(&mut *listeners),
             Err(_) => return,

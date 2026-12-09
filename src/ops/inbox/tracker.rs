@@ -48,6 +48,26 @@ impl InboxTracker {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Stamp what is newly waiting or running at `now`, forgetting nothing.
+    /// For `get_inbox`, whose snapshot may be older than the watcher's.
+    pub fn stamp(&self, live: &[LiveSession], now: i64) {
+        let mut inner = self.lock();
+        for s in live {
+            for p in &s.pending {
+                inner
+                    .waiting_since
+                    .entry((s.chat_session_id.clone(), p.tool_use_id.clone()))
+                    .or_insert(now);
+            }
+            if s.running {
+                inner
+                    .running_since
+                    .entry(s.chat_session_id.clone())
+                    .or_insert(now);
+            }
+        }
+    }
+
     /// Stamp what is newly waiting or running at `now`, and forget what no
     /// longer is (a prompt answered and asked again is a new wait).
     pub fn observe(&self, live: &[LiveSession], now: i64) {
@@ -93,6 +113,10 @@ impl InboxTracker {
     /// `event` a serialized `AgentEvent`) for the session's latest tool.
     /// Anything else is ignored.
     pub fn observe_stream_payload(&self, payload: &Value) {
+        // A stream relayed from another machine is not this host's agent.
+        if payload.get("remote_connection_id").is_some() {
+            return;
+        }
         let Some(chat) = payload
             .get("chat_session_id")
             .and_then(Value::as_str)
@@ -242,7 +266,7 @@ impl ChangeDetector {
     pub fn sample(&mut self, live: &[LiveSession]) -> Vec<String> {
         let mut current: BTreeMap<String, Signature> = BTreeMap::new();
         for s in live {
-            if !s.running && s.pending.is_empty() {
+            if (!s.running && s.pending.is_empty()) || s.workspace_id.is_empty() {
                 continue;
             }
             let sig = current.entry(s.workspace_id.clone()).or_default();
