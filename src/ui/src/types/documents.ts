@@ -145,6 +145,28 @@ export interface SearchSnippet {
 export interface DocumentSearchHit {
   document: DocumentRecord;
   snippet: SearchSnippet | null;
+  /** Where the current version was written, with the names recorded then.
+   *  `document.provenance` is version 1's. */
+  current: DocumentProvenance;
+}
+
+/** A repository or workspace a document was written in, named as it was
+ *  at the time (documents outlive both). */
+export interface DocumentFacetEntry {
+  id: string;
+  name: string | null;
+  /** For a workspace, the repository it was written in. */
+  repository_id: string | null;
+}
+
+/** The values the library's filters can take: only those some document has. */
+export interface DocumentFacets {
+  repositories: DocumentFacetEntry[];
+  workspaces: DocumentFacetEntry[];
+  harnesses: string[];
+  tags: string[];
+  /** Pinned documents that are not archived. */
+  pinned_count: number;
 }
 
 /** A field left out stays as it is; `tags` replaces the whole list. */

@@ -68,6 +68,9 @@ vi.mock("../../hooks/useWorkspaceFileWatcher", () => ({ useWorkspaceFileWatcher:
 vi.mock("../../hooks/useWorkspaceEnvironmentPreparation", () => ({
   useWorkspaceEnvironmentPreparation: vi.fn(),
 }));
+vi.mock("../documents/library/DocumentsLibrary", () => ({
+  DocumentsLibrary: () => <div data-testid="documents-library" />,
+}));
 vi.mock("../../hooks/useDocumentsSync", () => ({ useDocumentsSync: vi.fn() }));
 vi.mock("../../hooks/useQueuedMessageAutoDispatch", () => ({
   useQueuedMessageAutoDispatch: vi.fn(),

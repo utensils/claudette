@@ -41,6 +41,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
 const { useAppStore } = await import("../../../stores/useAppStore");
 const { DocumentPane } = await import("./DocumentPane");
+const { openDocumentBesideChat } = await import("../../chat/documents/docCardActions");
 
 // happy-dom would otherwise try to load the frame's URL.
 const happyDom = (window as unknown as { happyDOM?: { settings: { disableIframePageLoading: boolean } } })
@@ -430,6 +431,58 @@ describe("DocumentPane frame sizing", () => {
   });
 });
 
+describe("DocumentPane opened from a chat card", () => {
+  async function renderWithCard() {
+    const { container } = await renderUi(
+      <div>
+        <div data-testid="center">
+          <button
+            type="button"
+            data-testid="card-open"
+            onClick={() => openDocumentBesideChat(ID, 2)}
+          >
+            Open v2
+          </button>
+          <textarea data-chat-input data-testid="composer" />
+        </div>
+        <Slot />
+      </div>,
+    );
+    await flush();
+    return container;
+  }
+
+  it("focuses the pane on open and returns focus to the card's button on close", async () => {
+    const container = await renderWithCard();
+    const card = container.querySelector<HTMLButtonElement>('[data-testid="card-open"]')!;
+    card.focus();
+    await actUi(() => card.click());
+    await flush();
+
+    expect(useAppStore.getState().documentPane).toEqual({
+      documentId: ID,
+      version: 2,
+      compareTo: null,
+    });
+    expect(document.activeElement).toBe(pane());
+
+    await actUi(() => buttonByLabel("Close document").click());
+    expect(document.activeElement).toBe(card);
+  });
+
+  it("returns focus to the composer when the card is gone", async () => {
+    const container = await renderWithCard();
+    const card = container.querySelector<HTMLButtonElement>('[data-testid="card-open"]')!;
+    card.focus();
+    await actUi(() => card.click());
+    await flush();
+    card.remove();
+
+    await actUi(() => buttonByLabel("Close document").click());
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="composer"]'));
+  });
+});
+
 describe("DocumentPane focus fallback", () => {
   it("focuses the chat composer when the trigger is gone", async () => {
     const container = await renderPane();
@@ -529,7 +582,11 @@ describe("DocumentPane header actions", () => {
     expect(docs.setDocumentPinned).toHaveBeenCalledWith(ID, true);
 
     await actUi(() => buttonByLabel("History").click());
-    expect(useAppStore.getState().openDocument).toEqual({ documentId: ID, version: 1 });
+    expect(useAppStore.getState().openDocument).toEqual({
+      documentId: ID,
+      version: 1,
+      compareTo: null,
+    });
     expect(useAppStore.getState().documentsOpen).toBe(true);
   });
 });

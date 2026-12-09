@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   searchDocuments: vi.fn(),
   countDocuments: vi.fn(),
   getDocumentsAvailability: vi.fn(),
+  getDocumentFacets: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
@@ -18,6 +19,7 @@ vi.mock("../services/tauri/documents", async (importOriginal) => ({
   searchDocuments: mocks.searchDocuments,
   countDocuments: mocks.countDocuments,
   getDocumentsAvailability: mocks.getDocumentsAvailability,
+  getDocumentFacets: mocks.getDocumentFacets,
 }));
 
 import { DOCUMENTS_REFRESH_DELAY_MS } from "../stores/slices/documentsSlice";
@@ -49,6 +51,13 @@ describe("useDocumentsSync", () => {
     });
     mocks.searchDocuments.mockReset().mockResolvedValue([]);
     mocks.countDocuments.mockReset().mockResolvedValue(0);
+    mocks.getDocumentFacets.mockReset().mockResolvedValue({
+      repositories: [],
+      workspaces: [],
+      harnesses: [],
+      tags: [],
+      pinned_count: 0,
+    });
     mocks.getDocumentsAvailability.mockReset().mockResolvedValue({ available: true, reason: null });
     useAppStore.setState({ documentsAvailability: null });
   });
@@ -71,6 +80,8 @@ describe("useDocumentsSync", () => {
     await vi.advanceTimersByTimeAsync(DOCUMENTS_REFRESH_DELAY_MS);
     expect(mocks.searchDocuments).toHaveBeenCalledTimes(2);
     expect(mocks.countDocuments).toHaveBeenCalledTimes(4);
+    // Each event reloads the filter choices (and the pinned count).
+    expect(mocks.getDocumentFacets).toHaveBeenCalledTimes(4);
     vi.useRealTimers();
 
     await cleanupUi();

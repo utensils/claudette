@@ -17,7 +17,7 @@ import { Dashboard } from "./Dashboard";
 import { ModalRouter } from "../modals/ModalRouter";
 import { SettingsPage } from "../settings/SettingsPage";
 import { SchedulerPage } from "../scheduler/SchedulerPage";
-import { DocumentsLibraryPlaceholder } from "../documents/DocumentsLibraryPlaceholder";
+import { DocumentsLibrary } from "../documents/library/DocumentsLibrary";
 import { DocumentPane } from "../documents/pane/DocumentPane";
 import { ResizeHandle } from "./ResizeHandle";
 import { ToastContainer } from "./Toast";
@@ -153,7 +153,7 @@ export function AppLayout() {
               {schedulerOpen ? (
                 <SchedulerPage />
               ) : documentsOpen ? (
-                <DocumentsLibraryPlaceholder />
+                <DocumentsLibrary />
               ) : selectedWorkspaceId ? (
                 <>
                   <div

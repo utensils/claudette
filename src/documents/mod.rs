@@ -3,6 +3,7 @@ pub mod csp;
 pub mod diff;
 pub mod error;
 pub mod export;
+pub mod facets;
 pub mod guide;
 pub mod html;
 pub mod protocol;

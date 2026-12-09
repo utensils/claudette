@@ -1484,6 +1484,7 @@ fn main() {
             doc_protocol::documents_availability,
             commands::documents::documents_search,
             commands::documents::documents_count,
+            commands::documents::documents_facets,
             commands::documents::documents_get,
             commands::documents::documents_get_version,
             commands::documents::documents_versions,
