@@ -28,7 +28,7 @@ ARGS ?=
 .PHONY: help setup dev run build docs-dev sidecar \
 	fmt fmt-check lint lint-rust lint-ui lint-tauri lint-mobile typecheck \
 	test test-rust test-ui test-tauri test-mobile check check-tauri coverage \
-	relay-setup relay-check relay-dev
+	relay-setup relay-check relay-dev relay-e2e
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -136,3 +136,8 @@ relay-check: ## Relay format check, warnings-as-errors compile, tests (CI: Relay
 relay-dev: ## Run the relay locally on PORT (default 4000)
 	cd $(RELAY) && $(RUN) mix ecto.setup
 	cd $(RELAY) && $(RUN) mix phx.server
+
+# Run from relay/ so mise merges relay/mise.toml (Elixir) with the root file
+# (Rust). RELAY_DIR=<path> runs another relay checkout (CI: Relay skew).
+relay-e2e: ## End-to-end: a real relay on a throwaway DB, the Rust client and a headless host
+	cd $(RELAY) && $(RUN) ../scripts/relay-e2e.sh

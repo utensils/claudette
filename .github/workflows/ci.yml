@@ -300,15 +300,62 @@ jobs:
       - run: mix compile --warnings-as-errors
       - run: mix test --warnings-as-errors
 
-  # Runs the current client against the last released relay (relay-v* tag),
-  # so a client change that breaks an older relay inside the compatibility
-  # window fails here. Until a relay release exists it explains why and
-  # passes.
+  # End to end (#1123): the relay from this commit on a throwaway Postgres
+  # database, driven by the Rust client and a headless host
+  # (scripts/relay-e2e.sh, src-server/tests/relay_e2e.rs). Runs when either
+  # side changes. Keep the BEAM versions in step with the Relay job.
+  relay-e2e:
+    name: Relay e2e
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true' || needs.changes.outputs.relay == 'true') }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29.1.2"
+          elixir-version: "1.20.4"
+          version-type: strict
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Relay end to end
+        run: make RUN= relay-e2e
+
+  # Runs the current client suite (the Relay e2e job's) against the last
+  # released relay (relay-v* tag), so a client change that breaks an older
+  # relay inside the compatibility window fails here. Until a relay release
+  # exists it explains why and passes.
   relay-skew:
     name: Relay skew
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true' || needs.changes.outputs.relay == 'true') }}
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v6
       - name: Find the latest relay release
@@ -327,16 +374,37 @@ jobs:
             echo "Latest relay release: $tag"
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Run the client suite against the released relay
+      - name: Check out the released relay
+        id: released
         if: steps.release.outputs.tag != ''
         env:
           RELAY_TAG: ${{ steps.release.outputs.tag }}
         run: |
-          # TODO(relay e2e): build relay/ at "$RELAY_TAG" (git worktree or
-          # its Docker image), start it with a Postgres service, and run the
-          # current client's relay suite against it. Until that suite exists
-          # this step only records which release it would test.
-          echo "::notice title=Relay skew::Client suite against $RELAY_TAG is not implemented yet."
+          git fetch --depth=1 origin "refs/tags/$RELAY_TAG:refs/tags/$RELAY_TAG"
+          git worktree add --detach "$RUNNER_TEMP/released" "$RELAY_TAG"
+          # The harness names its throwaway database through
+          # RELAY_DEV_DATABASE (relay/config/dev.exs, #1123); a release from
+          # before that cannot run it.
+          if grep -q RELAY_DEV_DATABASE "$RUNNER_TEMP/released/relay/config/dev.exs"; then
+            echo "dir=$RUNNER_TEMP/released/relay" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Relay skew::$RELAY_TAG predates the end-to-end harness; skipping."
+          fi
+      - uses: erlef/setup-beam@v1
+        if: steps.released.outputs.dir != ''
+        with:
+          otp-version: "29.1.2"
+          elixir-version: "1.20.4"
+          version-type: strict
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.released.outputs.dir != ''
+      - uses: Swatinem/rust-cache@v2
+        if: steps.released.outputs.dir != ''
+      - name: Run the client suite against the released relay
+        if: steps.released.outputs.dir != ''
+        env:
+          RELAY_DIR: ${{ steps.released.outputs.dir }}
+        run: make RUN= relay-e2e
 
   # Note: Windows is not built in this CI pipeline. Windows artifacts
   # are produced by the nightly (`.github/workflows/nightly.yml`) and

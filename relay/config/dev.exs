@@ -5,7 +5,9 @@ config :claudette_relay, ClaudetteRelay.Repo,
   username: "postgres",
   password: "postgres",
   hostname: "localhost",
-  database: "claudette_relay_dev",
+  # RELAY_DEV_DATABASE lets the end-to-end harness (scripts/relay-e2e.sh)
+  # run against a throwaway database without touching this one.
+  database: System.get_env("RELAY_DEV_DATABASE", "claudette_relay_dev"),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10
