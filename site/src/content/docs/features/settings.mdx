@@ -95,7 +95,7 @@ Lets agents publish self-contained HTML documents you can reopen, search and ask
 | Setting | Description | Default |
 |---------|-------------|---------|
 | Let agents publish documents | Adds the document tools and a short nudge to every agent harness. Turning it off removes both from new sessions, and running agents get a `documents_disabled` error from the tools; documents you already have stay as they are and stay searchable and restorable in the library. | On |
-| Allowed CDNs | Hosts a document's scripts, styles and fonts may load from. Add a bare lowercase host name such as `cdn.example.com` (no `https://`, port or path); an invalid host is refused with a message and nothing is saved. Remove a chip to stop allowing that host. Reset restores the three defaults. | `cdn.jsdelivr.net`, `cdnjs.cloudflare.com`, `unpkg.com` |
+| Allowed CDNs | Hosts a document's scripts, styles, fonts and images may load from. Add a bare lowercase host name such as `cdn.example.com` (no `https://`, port or path); an invalid host is refused with a message and nothing is saved. Remove a chip to stop allowing that host. Reset restores the three defaults. | `cdn.jsdelivr.net`, `cdnjs.cloudflare.com`, `unpkg.com` |
 | When Claude Code can also publish artifacts | **Prefer Claudette documents** tells Claude Code to publish a document when it could publish either. **Let the agent choose** adds no guidance. **Turn Claude artifacts off** stops Claudette from enabling Claude Code's own artifact tools; a `CLAUDE_CODE_ARTIFACT` value you set yourself still wins. Disabled while document publishing is off, when Claude artifacts behave as before. | Prefer Claudette documents |
 
 ### Automation

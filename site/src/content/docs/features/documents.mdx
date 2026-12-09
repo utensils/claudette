@@ -15,14 +15,14 @@ If Claudette cannot apply its webview protections when it starts, documents are 
 
 ## When an agent uses a document
 
-Claudette tells every agent about documents when they are on. The note is short: use a document for a report, explainer, plan or dashboard worth keeping, and reach for something else in these cases.
+Claudette tells every agent about documents when they are on. The note is short: use a document for a report, explainer, plan or dashboard worth keeping, a data block for a few numbers, and `send_to_user` for a file that already exists. Only the last row below involves Claude artifacts, and Claude Code is told about them only in the default "prefer documents" mode (see [Claude artifacts](#claude-artifacts)).
 
 | What the agent wants to hand over | What it uses |
 |---|---|
 | A few numbers inside its reply | A [data block](/claudette/features/agent-configuration/#data-blocks-in-chat) |
 | A file that already exists on disk | `send_to_user` |
 | A page you will want to reopen, search and ask it to revise | A document |
-| A page on claude.ai (Claude Code only) | A Claude artifact. See [Claude artifacts](#claude-artifacts) |
+| A page on claude.ai (Claude Code only, if you allow it) | A Claude artifact |
 
 The agent searches for an existing document before it creates one, reads a writing guide once per session, and revises with small find-and-replace edits instead of rewriting the page.
 
@@ -63,10 +63,11 @@ A `doc_create`, `doc_edit` or `doc_replace` call shows as a card instead of a to
 | Card | What it shows | Buttons |
 |---|---|---|
 | **Writing a document** | The title and how much has been written so far, while the agent works | **Stop** ends that session's turn |
-| **Published** | A small live preview, title, description, version, size and the libraries the page loads | **Open**, **Versions** |
+| **Published** | A small live preview, title, description, version, size and the script libraries the page loads | **Open**, **Versions** |
 | **Revision** | `v1 → v2`, the number of lines added and removed (`+N −M`), and the agent's change summary | **Open v2**, **Compare** |
-| **Blocked host** | The warning for each host the page loads from that is not allowed | **Open anyway**, **Allow host** |
 | **Conflict** | **v2 is stale**: someone saved a newer version first, so the edit was not saved. When the agent retries and succeeds, the card adds the comparison. | **Compare v2 → v3** |
+
+A **Published** or **Revision** card whose version has warnings is in a blocked-host state: it lists the warnings, **Open** becomes **Open anyway**, and **Allow host** appears for each host that is not on the allowlist.
 
 **Document not saved** appears when a call fails with a documented error, and **This document is no longer available** appears if the document can no longer be read. The other five tools, such as `doc_search` and `doc_get`, appear as ordinary tool rows with a one-line summary.
 
@@ -106,16 +107,16 @@ Select text in the document and a bar appears along the bottom of the pane with 
 
 To refer to a whole document, type `@` and part of its title in the composer. Files are listed first as before, then up to five documents from any workspace whose title matches, each marked with a `doc · vN` badge. Only the title is matched, so a word found only inside a document does not open the list. Choosing one adds a pill with no quote.
 
-- A message carries at most 10 document pills, and a document can be attached to a message once. A quote is at most 2,000 characters.
-- Documents are not sent with a native slash command, `/add-dir` or `@add-dir`, or in shell mode. The pills stay in the composer for your next message, and a note says so.
+- A message carries at most 10 document pills, and the same document, version and quote can be attached to a message only once. A quote is at most 2,000 characters.
+- Documents are not sent with a slash command (a built-in one or one from the workspace's command list), `@add-dir`, or in shell mode. The pills stay in the composer for your next message, and a note says so.
 - In a remote workspace only **Copy** is offered, and documents are not listed in the `@` picker, because that workspace's agent cannot read documents on this machine. The `@` picker also leaves documents out where they are unavailable on the platform.
 
 ## The library
 
-The **Documents** button in the sidebar header (a document icon with a count badge) opens the library in place of the chat. Click it again to go back.
+The **Documents** button in the sidebar header (a document icon with a count badge, shown as 99+ above 99) opens the library in place of the chat. Click it again to go back.
 
 - **Search** covers title, description, tags and the document's visible text, and highlights matches. Results are ordered by best match while you search, otherwise by most recently updated.
-- **Filters**: **Repository**, **Workspace**, **Made by** (the agent, including **CLI**), **Tag**, **Updated** (**Any time**, **Past day**, **Past week**, **Past month**), **Pinned** and **Archived**. The choices list only values that documents actually have. **Clear filters** resets them.
+- **Filters**: **Repository**, **Workspace**, **Made by** (the agent, including **CLI**), **Tag**, **Updated** (**Any time**, **Past 24 hours**, **Past 7 days**, **Past 30 days**), **Pinned** and **Archived**. The choices list only values that documents actually have. **Clear filters** resets them.
 - **Grid view** and **List view**, with live previews on cards.
 - **Pin** marks a document and counts it in the header. Pinned documents are not moved to the top.
 - **Archive** hides a document from the library. Turn on the **Archived** filter to see archived documents, and **Unarchive** to bring one back.
