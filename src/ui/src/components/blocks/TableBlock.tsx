@@ -1,10 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { LoadingLabel } from "../../ui";
+import { LoadingLabel } from "../ui";
 import { RichBlockError, RichBlockFrame } from "./RichBlockFrame";
 import { formatNumber, formatSigned, withUnit } from "./format";
 import { cellTone, isNumericColumn, nextSort, readCell, sortRows, toCsv } from "./tableData";
-import { useSourceRows } from "./useSourceRows";
+import { useSourceRows } from "../chat/richBlocks/useSourceRows";
 import type { CellValue, TableColumn, TableRow, TableSort, TableSpec } from "./types";
 import styles from "./TableBlock.module.css";
 
