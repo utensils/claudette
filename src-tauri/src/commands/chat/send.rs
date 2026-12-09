@@ -1466,9 +1466,15 @@ pub async fn send_chat_message(
     // the persistent CLI process and never re-pass the prompt.
     let nudge = claudette::agent_mcp::compose_mcp_nudge_for_harness(
         backend_runtime.harness,
-        send_to_user_enabled,
-        interaction_enabled,
-        rich_blocks_enabled,
+        claudette::agent_mcp::McpNudgeOptions {
+            send_to_user: send_to_user_enabled,
+            interaction: interaction_enabled,
+            rich_blocks: rich_blocks_enabled,
+            documents: claudette::agent_mcp::DocumentsNudge::from_settings(
+                &db,
+                backend_runtime.harness == AgentBackendRuntimeHarness::ClaudeCode,
+            ),
+        },
     );
     let harness_rules =
         claudette::agent_mcp::harness_mcp_rules(backend_runtime.harness, interaction_enabled);
@@ -1543,6 +1549,7 @@ pub async fn send_chat_message(
         hook_bridge: None,
         extra_claude_flags,
         additional_dirs,
+        claude_artifact_opt_in: claudette::documents::settings::claude_artifact_opt_in(&db),
     };
 
     // Tell the frontend toolbar what this turn is actually using so the input

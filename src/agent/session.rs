@@ -177,7 +177,7 @@ impl PersistentSession {
         }
         apply_hook_bridge_env(&mut cmd, settings.hook_bridge.as_ref());
 
-        apply_artifact_opt_in(&mut cmd);
+        apply_artifact_opt_in(&mut cmd, settings.claude_artifact_opt_in);
 
         apply_teammate_command_override(&mut cmd, settings.team_agent_session_tabs_enabled);
 

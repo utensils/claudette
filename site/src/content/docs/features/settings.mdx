@@ -88,6 +88,16 @@ Per-repo overrides are configured in **Settings > Repository > Claude CLI flags*
 
 See [Agent Configuration → Claude CLI Flags](/claudette/features/agent-configuration/#claude-cli-flags) for full details and the chat-header chip display.
 
+### Documents
+
+Lets agents publish self-contained HTML documents you can reopen, search and ask them to revise. Not available on Windows yet; the toggle is disabled there with the reason. Changes apply from the next session.
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| Let agents publish documents | Adds the document tools and a short nudge to every agent harness. Turning it off removes both from new sessions; documents you already have stay as they are. | On |
+| Allowed CDNs | Hosts a document's scripts, styles and fonts may load from. Add a bare lowercase host name such as `cdn.example.com` (no `https://`, port or path); an invalid host is refused with a message and nothing is saved. Remove a chip to stop allowing that host. Reset restores the three defaults. | `cdn.jsdelivr.net`, `cdnjs.cloudflare.com`, `unpkg.com` |
+| When Claude Code can also publish artifacts | **Prefer Claudette documents** tells Claude Code to publish a document when it could publish either. **Let the agent choose** adds no guidance. **Turn Claude artifacts off** stops Claudette from enabling Claude Code's own artifact tools; a `CLAUDE_CODE_ARTIFACT` value you set yourself still wins. Disabled while document publishing is off, when Claude artifacts behave as before. | Prefer Claudette documents |
+
 ### Automation
 
 Native agent wakeups and routines are managed by the scheduler described in [Agent Scheduling](/claudette/features/agent-scheduling/). Monitor and manage them from the **Loops and Schedules** view (clock icon in the sidebar), the `claudette routine` CLI, or agent tools; scheduled rows persist in the app database and re-arm when Claudette starts. Tasks whose workspace is archived or missing a worktree are switched off with a visible reason rather than retried in the background — resume them from the view or with `claudette routine resume`.
