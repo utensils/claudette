@@ -1,32 +1,34 @@
 name: TestFlight
 
-# Builds the iOS app (src-mobile) from any branch, tag or commit and uploads
-# it to TestFlight. Manual only: Actions > TestFlight > Run workflow. The
-# docs are site/src/content/docs/features/mobile-app.mdx ("Building the iOS
-# app") and src-mobile/README.md.
+# Builds the iOS app (src-mobile) from any branch, tag or commit, for the
+# simulator or for TestFlight. Manual only: Actions > TestFlight > Run
+# workflow. The docs are site/src/content/docs/features/mobile-app.mdx
+# ("Building the iOS app") and src-mobile/README.md.
 #
 # Every build step runs a script or make target from the checked-out ref, not
 # from this file's branch, so this file can live on main while it builds
-# feat/mobile. The ref must have the TestFlight tooling (#1192); the job
+# feat/mobile. The ref must have the TestFlight tooling (#1192); each job
 # checks for it.
 #
-# Two modes, chosen by the first job from which secrets are set:
-# - signed: all four secrets set. Automatic signing with an App Store Connect
-#   API key (no certificate or profile secrets), export method
-#   app-store-connect, build number = this workflow's run number. With
-#   `upload` on, the IPA goes to TestFlight; with it off, the IPA is attached
-#   to the run for three days instead.
-# - simulator: no secrets set and `upload` off. An unsigned debug simulator
-#   build, attached to the run, so CI can build the app on demand without an
-#   Apple account. A build that installs on an iPhone needs signing.
-# Any other combination fails at once, naming the missing secrets.
+# Modes (the `mode` input):
+# - simulator: an unsigned debug simulator build, attached to the run. Runs
+#   in the `simulator` job, which has no environment and no secrets, so it
+#   needs no approval and never runs a ref's scripts with the signing
+#   secrets. A build that installs on an iPhone needs signing.
+# - testflight-dry-run: a release IPA signed for App Store Connect and
+#   verified, not uploaded and not attached (the signed IPA carries the team
+#   ID). The verify output and the job summary are the proof.
+# - testflight: the same, then uploaded to App Store Connect / TestFlight.
+# Both testflight modes run in the `testflight` job, in the protected
+# `testflight` environment: the run waits for a required reviewer's approval,
+# and only then can the job read the secrets.
 #
-# Secrets (names only; values never reach a run: string, the log or an
-# artifact):
+# Environment secrets (names only; values never reach a run: string, the log
+# or an artifact):
 #   APPLE_DEVELOPMENT_TEAM  Apple team ID
 #   APPLE_API_ISSUER        App Store Connect API issuer ID
 #   APPLE_API_KEY_ID        App Store Connect API key ID
-#   APPLE_API_PRIVATE_KEY   contents of that key's AuthKey_<key ID>.p8
+#   APPLE_API_PRIVATE_KEY   contents of that key's .p8 file
 #
 # Action versions are pinned by commit SHA because this workflow handles
 # signing credentials.
@@ -39,20 +41,17 @@ on:
         type: string
         required: true
         default: feat/mobile
-      upload:
-        description: Upload to TestFlight (off - a dry run that attaches the build instead)
-        type: boolean
-        default: true
+      mode:
+        description: simulator (no secrets, no approval) / testflight-dry-run (signed, not uploaded) / testflight (signed and uploaded)
+        type: choice
+        options:
+          - simulator
+          - testflight-dry-run
+          - testflight
+        default: simulator
 
 permissions:
   contents: read
-
-# One run at a time, never cancelled: run numbers are build numbers, and a
-# later run's upload must not overtake an earlier one. GitHub keeps at most
-# one run waiting; a third dispatch replaces the waiting one.
-concurrency:
-  group: testflight
-  cancel-in-progress: false
 
 defaults:
   run:
@@ -60,64 +59,19 @@ defaults:
 
 env:
   CARGO_TERM_COLOR: always
+  # CFBundleVersion: a plain integer that grows with every run. A re-run
+  # keeps its run's number, so re-run only a run that did not upload.
+  IOS_BUILD_NUMBER: ${{ github.run_number }}
+  HOMEBREW_NO_AUTO_UPDATE: "1"
 
 jobs:
-  preflight:
-    name: Check secrets
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      mode: ${{ steps.check.outputs.mode }}
-    steps:
-      # Runs before any checkout, so no code from the ref sees the secrets
-      # here. Prints secret names only.
-      - id: check
-        name: Check the signing secrets
-        env:
-          UPLOAD: ${{ inputs.upload }}
-          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
-        run: |
-          names=(APPLE_DEVELOPMENT_TEAM APPLE_API_ISSUER APPLE_API_KEY_ID APPLE_API_PRIVATE_KEY)
-          missing=()
-          for name in "${names[@]}"; do
-            [ -n "${!name:-}" ] || missing+=("$name")
-          done
-
-          if [ "${#missing[@]}" -eq 0 ]; then
-            mode=signed
-          elif [ "${#missing[@]}" -eq "${#names[@]}" ] && [ "$UPLOAD" = false ]; then
-            mode=simulator
-            echo "No signing secrets are set and upload is off: building for the simulator."
-          else
-            for name in "${missing[@]}"; do
-              echo "::error title=Missing secret::$name is not set (Settings > Secrets and variables > Actions)."
-            done
-            if [ "${#missing[@]}" -eq "${#names[@]}" ]; then
-              echo "Uploading to TestFlight needs all four signing secrets. Run with upload off for an unsigned simulator build." >&2
-            else
-              echo "Some signing secrets are set and some are not; set the missing ones or remove the others." >&2
-            fi
-            exit 1
-          fi
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-
-  build:
-    name: Build iOS (${{ needs.preflight.outputs.mode }})
-    needs: preflight
+  simulator:
+    name: Simulator build
+    if: inputs.mode == 'simulator'
     runs-on: macos-26
     timeout-minutes: 120
-    env:
-      MODE: ${{ needs.preflight.outputs.mode }}
-      # CFBundleVersion: a plain integer that grows with every run. A re-run
-      # keeps its run's number, so re-run only a run that did not upload.
-      IOS_BUILD_NUMBER: ${{ github.run_number }}
-      HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
-      - id: checkout
-        name: Check out the ref to build
+      - name: Check out the ref to build
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.ref }}
@@ -152,10 +106,12 @@ jobs:
           toolchain: ${{ steps.pins.outputs.rust }}
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
+      # Only this job uses the cache; the testflight job neither restores
+      # nor saves one.
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ios
+          key: ios-sim
 
       - name: Install bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -172,9 +128,11 @@ jobs:
           bun pm bin -g >> "$GITHUB_PATH"
           PATH="$(bun pm bin -g):$PATH" tauri --version
 
-      # `tauri ios init` would install missing tools itself; scripts/ios-sim.sh
-      # refuses to let it, so install them here. Xcode ships the iOS platform
-      # separately, and the CLI needs a simulator runtime even for a device build.
+      # `tauri ios init` installs xcodegen, libimobiledevice and cocoapods
+      # with brew whenever they are missing (cargo-mobile2 apple/deps), so
+      # none can be skipped; scripts/ios-sim.sh refuses to let it, so install
+      # them here. Xcode ships the iOS platform separately, and the CLI needs
+      # a simulator runtime even for a device build.
       - name: Install Apple tools and the iOS platform
         run: |
           xcodebuild -version
@@ -195,10 +153,7 @@ jobs:
       - name: Build the mobile front end
         run: make RUN= build-ui-mobile 2>&1 | tee -a "$RUNNER_TEMP/ios-build.log"
 
-      # --- simulator mode: no secrets anywhere below ---------------------------
-
       - name: Build for the simulator
-        if: env.MODE == 'simulator'
         run: |
           {
             make RUN= ios-sim-build
@@ -208,7 +163,6 @@ jobs:
           } 2>&1 | tee -a "$RUNNER_TEMP/ios-build.log"
 
       - name: Attach the simulator app
-        if: env.MODE == 'simulator'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: claudette-ios-${{ github.run_number }}-simulator
@@ -216,58 +170,176 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-      # --- signed mode ---------------------------------------------------------
-
-      # The key file is named AuthKey_<key ID>.p8, the name altool looks for.
-      # Removed by the last step, whatever happens before it.
-      - name: Write the App Store Connect API key
-        if: env.MODE == 'signed'
+      - name: Summary
         env:
+          REF: ${{ inputs.ref }}
+        run: |
+          # shellcheck disable=SC2016 # the backticks are Markdown
+          {
+            echo "### iOS simulator build"
+            echo
+            printf -- '- Ref: `%s` at `%s`\n' "$REF" "$(git rev-parse --short HEAD)"
+            grep -E '^ios-sim: (CFBundleShortVersionString|CFBundleVersion) = ' "$RUNNER_TEMP/ios-build.log" \
+              | awk '!seen[$0]++' | sed -E 's/^ios-sim: (.*) = (.*)$/- \1: `\2`/' || true
+            echo "- Unsigned; the app is attached to this run for 3 days."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # No secrets exist in this job, so the log needs no redaction.
+      - name: Attach the build log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claudette-ios-${{ github.run_number }}-build-log
+          path: ${{ runner.temp }}/ios-build.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+  testflight:
+    name: TestFlight (${{ inputs.mode }})
+    if: inputs.mode == 'testflight' || inputs.mode == 'testflight-dry-run'
+    runs-on: macos-26
+    timeout-minutes: 120
+    # Required reviewers approve each run before the job starts; the four
+    # secrets exist only in this environment.
+    environment: testflight
+    # One signed build at a time, never cancelled: run numbers are build
+    # numbers, and a later run's upload must not overtake an earlier one.
+    concurrency:
+      group: testflight
+      cancel-in-progress: false
+    steps:
+      # Before any checkout, so no code from the ref has run yet. Prints
+      # secret names only, never values. The format checks catch a value
+      # pasted with a space or trailing newline.
+      - name: Check the signing secrets
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
         run: |
+          failed=0
+          for name in APPLE_DEVELOPMENT_TEAM APPLE_API_ISSUER APPLE_API_KEY_ID APPLE_API_PRIVATE_KEY; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error title=Missing secret::$name is not set in the testflight environment (Settings > Environments > testflight)."
+              failed=1
+            fi
+          done
+          [ "$failed" -eq 0 ] || exit 1
+          bad() { echo "::error title=Malformed secret::$1 $2 (value not shown; check for spaces or a trailing newline)."; failed=1; }
+          [[ "$APPLE_DEVELOPMENT_TEAM" =~ ^[A-Z0-9]{10}$ ]] || bad APPLE_DEVELOPMENT_TEAM "is not a 10-character team ID"
+          [[ "$APPLE_API_KEY_ID" =~ ^[A-Z0-9]{10}$ ]] || bad APPLE_API_KEY_ID "is not a 10-character key ID"
+          [[ "$APPLE_API_ISSUER" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || bad APPLE_API_ISSUER "is not an issuer ID (a UUID)"
+          [[ "$APPLE_API_PRIVATE_KEY" == *"-----BEGIN PRIVATE KEY-----"*"-----END PRIVATE KEY-----"* ]] \
+            || bad APPLE_API_PRIVATE_KEY "is not the contents of a .p8 file (BEGIN/END PRIVATE KEY lines)"
+          exit "$failed"
+
+      - name: Check out the ref to build
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Check the ref has the TestFlight tooling
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          if ! grep -qE '^  redact-log\)' scripts/ios-sim.sh 2>/dev/null; then
+            echo "::error title=Ref too old::$REF has no TestFlight support in scripts/ios-sim.sh (added by #1192). Build feat/mobile or a later ref."
+            exit 1
+          fi
+          echo "Building $REF at $(git rev-parse HEAD)"
+
+      - id: pins
+        name: Read toolchain pins from mise.toml
+        run: |
+          rust="$(sed -nE 's/^rust[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' mise.toml | head -1)"
+          tauri="$(sed -nE 's#^"npm:@tauri-apps/cli"[[:space:]]*=[[:space:]]*"([^"]+)".*#\1#p' mise.toml | head -1)"
+          for v in "$rust" "$tauri"; do
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::mise.toml has no exact rust or @tauri-apps/cli version (got \"$v\")"; exit 1; }
+          done
+          echo "Rust $rust, Tauri CLI $tauri"
+          { echo "rust=$rust"; echo "tauri=$tauri"; } >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ steps.pins.outputs.rust }}
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      # No Rust cache here: a cache saved by a build of any ref could
+      # otherwise feed a signed build.
+
+      - name: Install bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "latest"
+
+      - name: Install the Tauri CLI
+        env:
+          TAURI_CLI_VERSION: ${{ steps.pins.outputs.tauri }}
+        run: |
+          bun add --global "@tauri-apps/cli@$TAURI_CLI_VERSION"
+          bun pm bin -g >> "$GITHUB_PATH"
+          PATH="$(bun pm bin -g):$PATH" tauri --version
+
+      # See the simulator job: tauri ios init would install these itself.
+      - name: Install Apple tools and the iOS platform
+        run: |
+          xcodebuild -version
+          need=()
+          command -v xcodegen >/dev/null 2>&1 || need+=(xcodegen)
+          command -v pod >/dev/null 2>&1 || need+=(cocoapods)
+          command -v idevicesyslog >/dev/null 2>&1 || need+=(libimobiledevice)
+          if [ "${#need[@]}" -gt 0 ]; then brew install "${need[@]}"; fi
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          if ! xcrun simctl list runtimes available | grep -qE "^iOS ${sdk//./\\.} "; then
+            echo "Downloading the iOS $sdk platform"
+            xcodebuild -downloadPlatform iOS
+          fi
+
+      - name: Set up the iOS build
+        run: make RUN= ios-setup 2>&1 | tee -a "$RUNNER_TEMP/ios-build.log"
+
+      - name: Build the mobile front end
+        run: make RUN= build-ui-mobile 2>&1 | tee -a "$RUNNER_TEMP/ios-build.log"
+
+      # Removed by the last step, whatever happens before it. The file name
+      # carries no secret: altool gets the path with --p8-file-path.
+      - name: Write the App Store Connect API key
+        env:
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
           umask 077
-          mkdir -p "$RUNNER_TEMP/asc/private_keys"
-          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$RUNNER_TEMP/asc/private_keys/AuthKey_$APPLE_API_KEY_ID.p8"
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$RUNNER_TEMP/asc/api-key.p8"
 
       # Automatic signing: the Tauri CLI passes the API key to xcodebuild
       # (-allowProvisioningUpdates), which gets the distribution certificate
-      # and profile from Apple. `ios-archive` verifies the IPA's version,
-      # build number, bundle ID, export-compliance key and App Store profile.
+      # and profile from Apple. `ios-archive` verifies the IPA: version,
+      # build number, bundle ID, export-compliance key, code signature, and
+      # an App Store profile for this team and bundle ID.
       - name: Build and sign the IPA
-        if: env.MODE == 'signed'
         env:
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_KEY_PATH: ${{ runner.temp }}/asc/private_keys/AuthKey_${{ secrets.APPLE_API_KEY_ID }}.p8
+          APPLE_API_KEY_PATH: ${{ runner.temp }}/asc/api-key.p8
         run: make RUN= ios-archive 2>&1 | tee -a "$RUNNER_TEMP/ios-build.log"
 
       - name: Upload to TestFlight
-        if: env.MODE == 'signed' && inputs.upload
+        if: inputs.mode == 'testflight'
         env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_KEY_PATH: ${{ runner.temp }}/asc/private_keys/AuthKey_${{ secrets.APPLE_API_KEY_ID }}.p8
+          APPLE_API_KEY_PATH: ${{ runner.temp }}/asc/api-key.p8
         run: make RUN= ios-upload 2>&1 | tee -a "$RUNNER_TEMP/ios-build.log"
-
-      # Dry run only. A signed IPA carries the team ID in its signature and
-      # profile, as every distributed app does; it holds no API key value.
-      - name: Attach the IPA (dry run)
-        if: env.MODE == 'signed' && !inputs.upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: claudette-ios-${{ github.run_number }}-ipa
-          path: src-mobile/gen/apple/build/arm64/*.ipa
-          retention-days: 3
-          if-no-files-found: error
-
-      # --- both modes ----------------------------------------------------------
 
       - name: Summary
         env:
           REF: ${{ inputs.ref }}
-          UPLOAD: ${{ inputs.upload }}
+          MODE: ${{ inputs.mode }}
         run: |
           # shellcheck disable=SC2016 # the backticks are Markdown
           {
@@ -276,27 +348,27 @@ jobs:
             printf -- '- Ref: `%s` at `%s`\n' "$REF" "$(git rev-parse --short HEAD)"
             grep -E '^ios-sim: (CFBundleShortVersionString|CFBundleVersion) = ' "$RUNNER_TEMP/ios-build.log" \
               | awk '!seen[$0]++' | sed -E 's/^ios-sim: (.*) = (.*)$/- \1: `\2`/' || true
-            if [ "$MODE" = signed ] && [ "$UPLOAD" = true ]; then
+            if [ "$MODE" = testflight ]; then
               echo "- Uploaded to App Store Connect. It appears in TestFlight once Apple has processed it."
             else
-              echo "- Not uploaded; the build is attached to this run for 3 days."
+              echo "- Dry run: signed and verified, not uploaded. The IPA is not attached (it carries the team ID)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # The log of a signed build holds the team ID, key ID, issuer ID and key
-      # path; GitHub masks them on screen but not in an uploaded file. This
+      # The log of a signed build holds the team ID, key ID and issuer ID;
+      # GitHub masks them on screen but not in an uploaded file. This
       # replaces them with *** and fails, so the log is not attached, if any
       # value or any line of the key is still there.
       - id: redact
         name: Redact the build log
-        if: always() && steps.checkout.outcome == 'success'
+        if: always()
         env:
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_KEY_PATH: ${{ runner.temp }}/asc/private_keys/AuthKey_${{ secrets.APPLE_API_KEY_ID }}.p8
+          APPLE_API_KEY_PATH: ${{ runner.temp }}/asc/api-key.p8
         run: |
-          if [ ! -f "$RUNNER_TEMP/ios-build.log" ]; then
+          if [ ! -f "$RUNNER_TEMP/ios-build.log" ] || [ ! -f scripts/ios-sim.sh ]; then
             echo "No build log was written."
             exit 0
           fi
