@@ -63,6 +63,8 @@ export interface MetricDetailData {
   /** Legend figure per series key, in place of the summed daily values
    *  (a rate's total is not the sum of its days). */
   legendTotals?: Readonly<Record<string, string>>;
+  /** Lowest top for the chart's scale (100 for a percentage). */
+  chartMax?: number;
   /** Title over the list; defaults to "Sessions". */
   tableTitle?: string;
   /** Filter chips over the list, matched against `DetailRow.filter`. */

@@ -86,6 +86,11 @@
   padding-top: var(--space-3);
 }
 
+/* No data source yet: no list, not an empty one. */
+.tableSection[hidden] {
+  display: none;
+}
+
 .tableHead {
   display: flex;
   align-items: center;

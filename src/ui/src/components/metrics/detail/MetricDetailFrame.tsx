@@ -162,6 +162,7 @@ export function MetricDetailFrame({
         onDayClick={(d) => setDay((cur) => (cur === d ? null : d))}
         formatValue={formatValue}
         legendTotals={state.data.legendTotals}
+        minMax={state.data.chartMax}
       />
     );
   }
@@ -235,82 +236,80 @@ export function MetricDetailFrame({
 
       {data?.beforeTable}
 
-      {!data?.unavailable && (
-        <section className={styles.tableSection} aria-labelledby={tableTitleId}>
-          <div className={styles.tableHead}>
-            <h4 id={tableTitleId} className={styles.tableTitle}>
-              {data?.tableTitle ?? t("detail_table_title")}
-            </h4>
-            {data && allRows.length > 0 && (
-              <span className={styles.count}>
-                {t("workspaces_shown", { shown: rows.length, total: allRows.length })}
-              </span>
-            )}
-            {day && (
-              <Button size="sm" variant="ghost" className={styles.clearDay} onClick={() => setDay(null)}>
-                {t("detail_clear_day")}
-              </Button>
-            )}
-          </div>
-          {data?.filters && data.filters.options.length > 0 && (
-            <FilterChipGroup aria-label={data.filters.label}>
-              <FilterChip selected={filter === null} onSelect={() => setFilter(null)}>
-                {data.filters.allLabel}
+      <section className={styles.tableSection} aria-labelledby={tableTitleId} hidden={Boolean(data?.unavailable)}>
+        <div className={styles.tableHead}>
+          <h4 id={tableTitleId} className={styles.tableTitle}>
+            {data?.tableTitle ?? t("detail_table_title")}
+          </h4>
+          {data && allRows.length > 0 && (
+            <span className={styles.count}>
+              {t("workspaces_shown", { shown: rows.length, total: allRows.length })}
+            </span>
+          )}
+          {day && (
+            <Button size="sm" variant="ghost" className={styles.clearDay} onClick={() => setDay(null)}>
+              {t("detail_clear_day")}
+            </Button>
+          )}
+        </div>
+        {data?.filters && data.filters.options.length > 0 && (
+          <FilterChipGroup aria-label={data.filters.label}>
+            <FilterChip selected={filter === null} onSelect={() => setFilter(null)}>
+              {data.filters.allLabel}
+            </FilterChip>
+            {data.filters.options.map((o) => (
+              <FilterChip key={o.value} selected={filter === o.value} count={o.count} onSelect={() => setFilter(o.value)}>
+                {o.label}
               </FilterChip>
-              {data.filters.options.map((o) => (
-                <FilterChip key={o.value} selected={filter === o.value} count={o.count} onSelect={() => setFilter(o.value)}>
-                  {o.label}
-                </FilterChip>
-              ))}
-            </FilterChipGroup>
-          )}
-          {rows.length === 0 ? (
-            <p className={styles.note}>{state.status === "loading" ? PENDING : t("detail_table_empty")}</p>
-          ) : (
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  {shownColumns.map((c) => (
-                    <th key={c.key} scope="col" className={cx(c.numeric && styles.numeric)}>
-                      {c.label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => {
-                  // A deleted workspace or chat: listed, but nothing to open.
-                  const openable = row.openable !== false;
-                  return (
-                    <tr
-                      key={row.id}
-                      className={cx(openable ? styles.row : styles.rowStatic)}
-                      tabIndex={openable ? 0 : undefined}
-                      data-row-id={row.id}
-                      aria-disabled={openable ? undefined : true}
-                      title={openable ? undefined : row.hint}
-                      onClick={openable ? () => onOpenSession(row) : undefined}
-                      onKeyDown={openable ? (e) => onRowKey(e, row) : undefined}
-                    >
-                      {shownColumns.map((c, i) => {
-                        const raw = row.cells[c.key];
-                        return (
-                          <td key={c.key} className={cx(c.numeric && styles.numeric)}>
-                            {isEmptyCell(raw) ? PENDING : cellText(c, raw)}
-                            {i === 0 && !openable && row.hint && (
-                              <span className={styles.rowHint}>{row.hint}</span>
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </section>
-      )}
+            ))}
+          </FilterChipGroup>
+        )}
+        {rows.length === 0 ? (
+          <p className={styles.note}>{state.status === "loading" ? PENDING : t("detail_table_empty")}</p>
+        ) : (
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                {shownColumns.map((c) => (
+                  <th key={c.key} scope="col" className={cx(c.numeric && styles.numeric)}>
+                    {c.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                // A deleted workspace or chat: listed, but nothing to open.
+                const openable = row.openable !== false;
+                return (
+                  <tr
+                    key={row.id}
+                    className={cx(openable ? styles.row : styles.rowStatic)}
+                    tabIndex={openable ? 0 : undefined}
+                    data-row-id={row.id}
+                    aria-disabled={openable ? undefined : true}
+                    title={openable ? undefined : row.hint}
+                    onClick={openable ? () => onOpenSession(row) : undefined}
+                    onKeyDown={openable ? (e) => onRowKey(e, row) : undefined}
+                  >
+                    {shownColumns.map((c, i) => {
+                      const raw = row.cells[c.key];
+                      return (
+                        <td key={c.key} className={cx(c.numeric && styles.numeric)}>
+                          {isEmptyCell(raw) ? PENDING : cellText(c, raw)}
+                          {i === 0 && !openable && row.hint && (
+                            <span className={styles.rowHint}>{row.hint}</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </section>
 
       {data?.afterTable}
     </div>

@@ -34,6 +34,8 @@ export interface StackedDailyBarsProps {
   /** Legend figure per series key, in place of the formatted sum (a
    *  rate's total isn't the sum of its days). */
   legendTotals?: Readonly<Record<string, string>>;
+  /** Lowest top for the y scale, e.g. 100 so a rate chart is 0-100%. */
+  minMax?: number;
 }
 
 const HEIGHT = 100;
@@ -59,8 +61,9 @@ export function StackedDailyBars({
   formatValue = (n) => String(n),
   formatDate = (d) => d,
   legendTotals,
+  minMax,
 }: StackedDailyBarsProps) {
-  const max = chartMax(series, days, average?.value);
+  const max = Math.max(chartMax(series, days, average?.value), minMax ?? 0);
   const width = Math.max(1, days.length);
   const totals = seriesTotals(series, days);
   const markerIndex = marker ? days.findIndex((d) => d.date === marker.date) : -1;

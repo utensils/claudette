@@ -183,6 +183,8 @@ export function successDetailData(
         ? { value: avg * 100, label: t("detail_success_average", { value: formatRate(avg) }) }
         : undefined,
     legendTotals,
+    // Rates are drawn on a 0-100% scale, not stretched to the tallest day.
+    chartMax: 100,
     rows,
     tableTitle: t("detail_success_table_title"),
     filters,

@@ -220,6 +220,8 @@ describe("success detail", () => {
     expect(dialogText()).toContain("2 still running, not counted");
     expect(document.querySelector("[data-testid=chart-average]")).not.toBeNull();
     expect(dialogText()).toContain("67% average");
+    // A 0-100% scale: 60% fills 60 of the chart's 100 units, not the full height.
+    expect(Number(document.querySelector('g[data-date="2026-12-01"] rect')?.getAttribute("height"))).toBeCloseTo(60);
     // A rate's legend total is the range rate, not the sum of daily rates.
     const legend = document.querySelector('li[data-series="rate"]')!;
     expect(legend.textContent).toBe("Finished cleanly67%");
@@ -353,6 +355,7 @@ describe("cost detail", () => {
     expect(dialogText()).toContain("Cost per session isn't recorded yet.");
     expect(document.querySelector("[data-testid=detail-value]")?.textContent).toBe("$63.50");
     expect(document.querySelector("table")).toBeNull();
+    expect(document.querySelector("section[aria-labelledby]")?.hasAttribute("hidden")).toBe(true);
     expect(document.querySelector("li[data-series], [data-day]")).toBeNull();
     expect(dialogText()).not.toContain("Most expensive sessions");
     expect(dialogText()).not.toContain("Couldn't load these numbers.");
