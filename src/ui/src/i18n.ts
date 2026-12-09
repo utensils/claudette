@@ -49,6 +49,8 @@ import dashboardJa from "./locales/ja/dashboard.json";
 import dashboardZhCn from "./locales/zh-CN/dashboard.json";
 import dashboardDe from "./locales/de/dashboard.json";
 import dashboardFr from "./locales/fr/dashboard.json";
+import documentsEn from "./locales/en/documents.json";
+import documentsFr from "./locales/fr/documents.json";
 
 export const SUPPORTED_LANGUAGES = ["en", "es", "pt-BR", "ja", "zh-CN", "de", "fr"] as const;
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
@@ -61,7 +63,7 @@ void i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
   initAsync: false,
-  ns: ["common", "settings", "chat", "modals", "sidebar", "scheduler", "dashboard"],
+  ns: ["common", "settings", "chat", "modals", "sidebar", "scheduler", "dashboard", "documents"],
   defaultNS: "common",
   resources: {
     en: {
@@ -72,6 +74,7 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarEn,
       scheduler: schedulerEn,
       dashboard: dashboardEn,
+      documents: documentsEn,
     },
     es: {
       common: commonEs,
@@ -126,6 +129,7 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarFr,
       scheduler: schedulerFr,
       dashboard: dashboardFr,
+      documents: documentsFr,
     },
   },
   interpolation: {

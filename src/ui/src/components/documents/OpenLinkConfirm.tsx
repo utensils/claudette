@@ -17,13 +17,13 @@ export interface OpenLinkConfirmProps {
  * goes: the full normalised URL is shown, with the host emphasised.
  */
 export function OpenLinkConfirm({ url, onOpen, onCancel }: OpenLinkConfirmProps) {
-  const { t } = useTranslation("modals");
+  const { t } = useTranslation("documents");
   const { t: tCommon } = useTranslation("common");
   const parts = splitUrlForDisplay(url);
 
   return (
-    <Modal title={t("document_open_link_title")} onClose={onCancel}>
-      <p className={shared.hint}>{t("document_open_link_body")}</p>
+    <Modal title={t("open_link_title")} onClose={onCancel}>
+      <p className={shared.hint}>{t("open_link_body")}</p>
       <p className={styles.linkUrl} data-testid="document-open-link-url">
         {parts ? (
           <>
@@ -40,7 +40,7 @@ export function OpenLinkConfirm({ url, onOpen, onCancel }: OpenLinkConfirmProps)
           {tCommon("cancel")}
         </button>
         <button type="button" className={shared.btnPrimary} onClick={onOpen}>
-          {t("document_open_link_confirm")}
+          {t("open_link_confirm")}
         </button>
       </div>
     </Modal>

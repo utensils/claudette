@@ -17,6 +17,7 @@ export * from "./debug";
 export * from "./dialog";
 export * from "./files";
 export * from "./diff";
+export * from "./documents";
 export * from "./documentsSettings";
 export * from "./fileMentions";
 export * from "./initialData";

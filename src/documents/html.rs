@@ -188,6 +188,52 @@ pub(crate) fn tokenize<'a>(html: &'a str, mut f: impl FnMut(Token<'a>)) {
     }
 }
 
+/// Where a `<meta>` must go to land in the document's `<head>` as the HTML
+/// parser sees it: after a leading doctype, then after an `<html>` and a
+/// `<head>` start tag if those come next. Comments are never skipped: where
+/// one ends differs between `-->`, `--!>` and the `<!-->` forms, so the
+/// offset stops at the first comment and the parser puts a meta placed before
+/// it in the head. Anything else also starts the implicit head, so the offset
+/// is just before it. Start tags are read with the same rules as everywhere
+/// else here (a quoted `>` does not end a tag).
+pub(crate) fn head_insert_offset(html: &str) -> usize {
+    let bytes = html.as_bytes();
+    let mut i = if html.starts_with('\u{feff}') { 3 } else { 0 };
+    let mut at = i;
+    let mut seen_html = false;
+    let mut seen_doctype = false;
+    loop {
+        while i < bytes.len() && is_space(bytes[i]) {
+            i += 1;
+        }
+        if !seen_html
+            && !seen_doctype
+            && bytes
+                .get(i..i + 9)
+                .is_some_and(|d| d.eq_ignore_ascii_case(b"<!doctype"))
+        {
+            seen_doctype = true;
+            i = skip_past(bytes, i + 2, b'>');
+            at = i;
+            continue;
+        }
+        let starts_tag = bytes.get(i) == Some(&b'<')
+            && bytes.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic());
+        if starts_tag && let Some((tag, end)) = parse_start_tag(html, i + 1) {
+            if tag.name == "html" && !seen_html {
+                seen_html = true;
+                i = end;
+                at = i;
+                continue;
+            }
+            if tag.name == "head" {
+                return end;
+            }
+        }
+        return at;
+    }
+}
+
 /// Index just past the next `stop` at or after `from`, or the end.
 fn skip_past(bytes: &[u8], from: usize, stop: u8) -> usize {
     match bytes

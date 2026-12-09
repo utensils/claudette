@@ -278,8 +278,5 @@
   "auth_sign_in_failed": "Sign-in failed.",
   "auth_sign_in_unverified": "Sign-in could not be verified.",
   "auth_codex_sign_in_failed": "Codex sign-in failed.",
-  "auth_codex_sign_in_unverified": "Codex sign-in could not be verified.",
-  "document_open_link_title": "Open this link?",
-  "document_open_link_body": "A document asked to open this address in your browser. Check where it goes before opening it.",
-  "document_open_link_confirm": "Open in browser"
+  "auth_codex_sign_in_unverified": "Codex sign-in could not be verified."
 }

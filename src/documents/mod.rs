@@ -2,6 +2,7 @@ pub mod blob;
 pub mod csp;
 pub mod diff;
 pub mod error;
+pub mod export;
 pub mod guide;
 pub mod html;
 pub mod protocol;

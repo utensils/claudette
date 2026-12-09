@@ -1,0 +1,80 @@
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanupUi, renderUi } from "../components/ui/test-render";
+
+const mocks = vi.hoisted(() => ({
+  handlers: [] as Array<(event: { payload: unknown }) => void>,
+  unlisten: vi.fn(),
+  listen: vi.fn(),
+  searchDocuments: vi.fn(),
+  countDocuments: vi.fn(),
+  getDocumentsAvailability: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+vi.mock("../services/tauri/documents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../services/tauri/documents")>()),
+  searchDocuments: mocks.searchDocuments,
+  countDocuments: mocks.countDocuments,
+  getDocumentsAvailability: mocks.getDocumentsAvailability,
+}));
+
+import { DOCUMENTS_REFRESH_DELAY_MS } from "../stores/slices/documentsSlice";
+import { useAppStore } from "../stores/useAppStore";
+import { useDocumentsSync } from "./useDocumentsSync";
+
+function Probe() {
+  useDocumentsSync();
+  return null;
+}
+
+const changed = {
+  payload: {
+    document_id: "d1",
+    version: 2,
+    kind: "edited",
+    chat_session_id: "s1",
+    workspace_id: "w1",
+  },
+};
+
+describe("useDocumentsSync", () => {
+  beforeEach(() => {
+    mocks.handlers.length = 0;
+    mocks.unlisten.mockReset();
+    mocks.listen.mockReset().mockImplementation(async (name: string, handler) => {
+      if (name === "document-changed") mocks.handlers.push(handler);
+      return mocks.unlisten;
+    });
+    mocks.searchDocuments.mockReset().mockResolvedValue([]);
+    mocks.countDocuments.mockReset().mockResolvedValue(0);
+    mocks.getDocumentsAvailability.mockReset().mockResolvedValue({ available: true, reason: null });
+    useAppStore.setState({ documentsAvailability: null });
+  });
+
+  afterEach(async () => {
+    await cleanupUi();
+    vi.useRealTimers();
+  });
+
+  it("subscribes once, refreshes the list on a burst of events once, and unsubscribes", async () => {
+    await renderUi(<Probe />);
+    await vi.waitFor(() => expect(mocks.handlers).toHaveLength(1));
+    // The availability read loads the list once.
+    await vi.waitFor(() => expect(mocks.searchDocuments).toHaveBeenCalledTimes(1));
+
+    vi.useFakeTimers();
+    mocks.handlers[0](changed);
+    mocks.handlers[0](changed);
+    mocks.handlers[0](changed);
+    await vi.advanceTimersByTimeAsync(DOCUMENTS_REFRESH_DELAY_MS);
+    expect(mocks.searchDocuments).toHaveBeenCalledTimes(2);
+    expect(mocks.countDocuments).toHaveBeenCalledTimes(4);
+    vi.useRealTimers();
+
+    await cleanupUi();
+    await vi.waitFor(() => expect(mocks.unlisten).toHaveBeenCalledTimes(1));
+    expect(mocks.listen).toHaveBeenCalledTimes(1);
+  });
+});

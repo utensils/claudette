@@ -1,0 +1,17 @@
+{
+  "sidebar_entry": "Documents",
+  "count_one": "{{count}} document",
+  "count_many": "{{count}} de documents",
+  "count_other": "{{count}} documents",
+  "library_title": "Documents",
+  "library_placeholder": "La bibliothèque de documents arrive bientôt.",
+  "pane_title": "Document",
+  "pane_close": "Fermer le document",
+  "pane_placeholder": "Le volet de document arrive bientôt.",
+  "open_link_title": "Ouvrir ce lien ?",
+  "open_link_body": "Un document demande à ouvrir cette adresse dans votre navigateur. Vérifiez sa destination avant de l'ouvrir.",
+  "open_link_confirm": "Ouvrir dans le navigateur",
+  "sidebar_entry_with_count_one": "Documents : {{count}} document",
+  "sidebar_entry_with_count_many": "Documents : {{count}} de documents",
+  "sidebar_entry_with_count_other": "Documents : {{count}} documents"
+}
