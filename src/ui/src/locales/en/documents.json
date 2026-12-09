@@ -126,5 +126,20 @@
     "unarchive": "Unarchive",
     "update_failed": "Couldn't update the document.",
     "load_error": "Couldn't load this document."
+  },
+  "ask": {
+    "ask_about_this": "Ask about this",
+    "copy": "Copy",
+    "copied": "Copied",
+    "bar_label": "Selected text",
+    "too_many": "A message can carry at most 10 documents.",
+    "untitled": "Untitled document",
+    "pills_label": "Documents in this message",
+    "pill_version": "v{{version}}",
+    "pill_quote": "“{{quote}}”",
+    "pill_mention_title": "{{title}}, version {{version}}",
+    "pill_quote_title": "{{title}}, version {{version}}: “{{quote}}”",
+    "pill_remove": "Remove {{title}}",
+    "mention_badge": "doc · v{{version}}"
   }
 }

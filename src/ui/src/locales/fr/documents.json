@@ -134,5 +134,20 @@
     "unarchive": "Désarchiver",
     "update_failed": "Impossible de mettre à jour le document.",
     "load_error": "Impossible de charger ce document."
+  },
+  "ask": {
+    "ask_about_this": "Poser une question",
+    "copy": "Copier",
+    "copied": "Copié",
+    "bar_label": "Texte sélectionné",
+    "too_many": "Un message peut contenir au plus 10 documents.",
+    "untitled": "Document sans titre",
+    "pills_label": "Documents de ce message",
+    "pill_version": "v{{version}}",
+    "pill_quote": "« {{quote}} »",
+    "pill_mention_title": "{{title}}, version {{version}}",
+    "pill_quote_title": "{{title}}, version {{version}} : « {{quote}} »",
+    "pill_remove": "Retirer {{title}}",
+    "mention_badge": "doc · v{{version}}"
   }
 }
