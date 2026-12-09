@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { errorMessage } from "../client/errors";
 
 interface QuestionOption {
   label: string;
@@ -66,7 +67,7 @@ export function AskQuestionSheet({ input, onSubmit, onDismiss }: Props) {
       });
       await onSubmit(wire);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
