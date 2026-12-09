@@ -58,7 +58,7 @@ app_bg="#1c1815"
 icon_source="$repo_root/assets/logo.png"
 
 die() { echo "ios-sim: $*" >&2; exit 1; }
-usage() { sed -n '2,40p' "$0" >&2; }
+usage() { sed -n '2,37p' "$0" >&2; }
 
 [ "$(uname -s)" = Darwin ] || die "iOS builds need macOS with Xcode"
 

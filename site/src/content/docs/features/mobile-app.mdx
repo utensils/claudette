@@ -6,7 +6,7 @@ description: Pair your iPhone with a running Claudette desktop or headless serve
 Claudette ships a first-party iOS client (built with Tauri 2 Mobile) that pairs with a running Claudette desktop or a headless `claudette-server` and lets you drive chat sessions from your phone — browse workspaces, send prompts, watch agents stream replies, answer `AskUserQuestion` prompts, and approve `ExitPlanMode` plans.
 
 :::note[Status]
-The mobile app is being built incrementally. The iOS foundation — pair, browse, chat, and approve over WSS — is in place, and the app can be built for the simulator and distributed to testers through TestFlight (see [Building the iOS app](#building-the-ios-app)). It is not on the App Store. See the [project tracker](https://github.com/utensils/Claudette/pulls) for live status.
+The mobile app is being built incrementally. The iOS foundation — pair, browse, chat, and approve over WSS — is in place, the app builds for the simulator, and maintainers can publish builds to TestFlight testers with a workflow (see [Building the iOS app](#building-the-ios-app)). It is not on the App Store. See the [project tracker](https://github.com/utensils/Claudette/pulls) for live status.
 :::
 
 ## What's there today
@@ -100,7 +100,7 @@ These are tracked but intentionally out of scope for the first release:
 - **No diff viewer / terminal / file editor / voice.** These desktop features stay on the desktop; the mobile app focuses on chat.
 - **No file-mention attachments.** Sending images, screenshots, or files alongside a prompt isn't wired yet.
 - **No push notifications.** Agent-finished and `AskUserQuestion` events come in over the active WSS connection only; close the app and you'll miss prompts until you reopen.
-- **No App Store release.** Builds reach testers through TestFlight only; see [Building the iOS app](#building-the-ios-app).
+- **No App Store release.** Maintainers can publish builds to TestFlight testers; see [Building the iOS app](#building-the-ios-app).
 
 ## Building the iOS app
 
@@ -125,7 +125,7 @@ The version testers see (`CFBundleShortVersionString`) is the `version` in `src-
 
 ### TestFlight
 
-The **TestFlight** workflow (`.github/workflows/testflight.yml`) builds the app on a macOS runner and uploads it to App Store Connect, where it appears in TestFlight once Apple has processed it. It only runs when started by hand: **Actions → TestFlight → Run workflow**, with two inputs:
+The **TestFlight** workflow (`.github/workflows/testflight.yml`) builds the app on a macOS runner and uploads it to App Store Connect, where it appears in TestFlight once Apple has processed it. It only runs when started by hand: **Actions → TestFlight → Run workflow**, which GitHub offers once the workflow file is on the default branch (`main`). It has two inputs:
 
 - **ref**: the branch, tag or commit to build (default `feat/mobile`). The build uses that ref's scripts and toolchain pins (`mise.toml`).
 - **upload**: on to upload to TestFlight. Off for a dry run that attaches the build to the run for three days instead.
@@ -144,7 +144,7 @@ The app record for the bundle ID `dev.claudette.mobile` must exist in App Store 
 What a run does:
 
 - With all four secrets set, it builds a release IPA signed for App Store Connect, checks the IPA's version, build number, bundle ID, export-compliance setting and App Store provisioning profile, then uploads it (or attaches it, with **upload** off). The run's summary shows the version and build number.
-- With no secrets set and **upload** off, it makes an unsigned simulator build and attaches it, so the app can be built in CI without an Apple account. A build for a real iPhone cannot be made without signing.
+- With no secrets set and **upload** off, it makes an unsigned simulator build and attaches it, so the app can be built in CI without an Apple account. A build that installs on a real iPhone needs signing.
 - Otherwise it stops at its first step and names each missing secret.
 
 The run also attaches its build log for seven days, after replacing the team ID, key ID, issuer ID and key path with `***`; if any of them, or any part of the key, would remain, the log is not attached. The key file exists only in the runner's temporary directory during the run and is deleted at the end, whether the run succeeded or not. The app declares that it uses only exempt encryption (`ITSAppUsesNonExemptEncryption` is `false`), so App Store Connect does not ask the export-compliance questions for each build.

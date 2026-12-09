@@ -18,7 +18,7 @@ name: TestFlight
 #   to the run for three days instead.
 # - simulator: no secrets set and `upload` off. An unsigned debug simulator
 #   build, attached to the run, so CI can build the app on demand without an
-#   Apple account. A device build cannot be produced without signing.
+#   Apple account. A build that installs on an iPhone needs signing.
 # Any other combination fails at once, naming the missing secrets.
 #
 # Secrets (names only; values never reach a run: string, the log or an
