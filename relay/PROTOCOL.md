@@ -663,7 +663,7 @@ The pin catches a relay that shows a client an older list than one the client ha
 | Situation | Client behaviour |
 |---|---|
 | Own account, valid chain from the pinned root | Trust every active device. |
-| Another account, first contact through a team (team join or invite) | Pin the account from its verified log. Invites carry the expected fingerprint (12.3), and a mismatch is a hard failure. The member's fingerprint is shown for optional comparison. Pinning grants nothing: what the account may do on a host comes only from that host's grants (8.2 step 4). |
+| Another account, first contact through a team (team join or invite) | Pin the account from its verified log. Link invites carry the expected fingerprint (12.3), and a mismatch is a hard failure. Targeted invites and team joins carry none; the member's fingerprint is shown for optional comparison. Pinning grants nothing: trust is conferred only when the host user grants the account a role, and the grant UI shows the account's fingerprint for comparison (8.2 step 4). |
 | Another account, connect offer from an unpinned account | **No prompt and no answer** (D66). The host does not pin it and does not ask the user; the relay times the request out (8.4). Another account is trusted only through team membership, pinned through its log, and host grants. |
 | Pinned account, new devices added by a valid chain | Trust them, because they were signed by a pinned chain. No prompt. |
 | Pinned account, root changed (recovery or substitution) | **Refuse**. Show "<name>'s identity changed" with the old and new fingerprints. The user must explicitly re-verify out of band and accept before any connection. |
@@ -909,12 +909,12 @@ The host MUST:
 1. Parse `request`, verify `signature` under `guest_device_id`, and check that `host_device_id` is its own id and `relay_origin` is its configured relay.
 2. Check `issued_at` within ±120 s, and that `request_id` has not been seen in the last 10 minutes. It keeps a replay cache for that long.
 3. Obtain the guest account's log (its own account, or `device_log_get`), validate it against its pin (6.6, 6.7), and confirm that `guest_device_id` is active in it.
-4. Decide the role from its local grants (B12; roles are defined by the roles issue, not here). Every active device of the host's **own** account (its own pinned log) gets **Owner**. Another pinned account with no grant is denied with `no_access`, without prompting the user. An unpinned account is never prompted for: its offer fails step 3 and gets no answer (below, D66).
+4. Decide the role from its local grants (B12; roles are defined by the roles issue, not here). Every active device of the host's **own** account (its own pinned log) gets **Owner**. Another pinned account with no grant is denied with `no_access`, without prompting the user. Trust in another account is conferred only when the host user grants it a role, and the grant UI MUST show that account's fingerprint (4.3) for the user to compare out of band. An unpinned account is never prompted for: its offer fails step 3 and gets no answer (below, D66).
 5. Apply its own per-guest-account budget: at most **4** concurrent logical sessions per guest account. The host's own account is exempt. Beyond that it denies with `busy` (2). The relay's pipe limits are charged to the guest (9.2), so this budget is the host's protection against one guest account holding many sessions open.
 
 An offer that fails steps 1 to 3 (bad signature, replay, clock, an unpinned account, a log that does not validate) gets **no answer**, and the host never prompts its user about it (D66). The host cannot sign a response to a request it could not verify, and the relay times it out (8.4). An offer from an account in rollback (6.6) also goes unanswered. A pinned account with no grant gets a signed `no_access`. A host verifies at most **16** offers at once and drops the rest unanswered rather than queuing them.
 
-Wherever the host shows who is connected (prompts, session lists), it uses the guest device's **name from the verified device log** and the account fingerprint. It never uses `client_name` from `hello`, or the relay's `display_name`, on their own.
+Wherever the host shows who is connected or who may connect (session lists, the grant UI), it uses the guest device's **name from the verified device log** and the account fingerprint. It never uses `client_name` from `hello`, or the relay's `display_name`, on their own.
 
 ### 8.3 Connect response
 
@@ -1582,7 +1582,7 @@ HTTP errors use the status code shown and this body:
 | Substitute the new device's key during enrolment | **Detected** by the mandatory comparison of the new device's fingerprint on the approving device (6.4). |
 | Give a new device a fake account during enrolment | **Detected** by the QR `d` check, or by the mandatory account-fingerprint confirmation on the new device for the code, sign-in and headless flows (6.4). A user who confirms without comparing defeats it. |
 | Roll back a log to hide a revocation | **Detected** against a client's own pin (6.6). A relay that refuses to serve a guest's log does not end that guest's existing sessions: a host that cannot fetch the log keeps them and retries (11.5). It refuses new sessions and resumes until the log validates. Withholding an entry from a client that has never seen it is **only partly detectable**: through the `hello` head exchange and through any other device that has seen it. Once a host sees it through a `hello`, it ends every live session of that account and refuses the account until its pin catches up (6.6). Revocation therefore also relies on the relay cutting the revoked device's sockets, which an honest relay does. |
-| Forge a connect request or answer | **Cannot.** Both are signed. A forged offer is rejected before the host prompts its user. |
+| Forge a connect request or answer | **Cannot.** Both are signed. A forged offer is rejected before the host acts on it. |
 | Replay a connect request | **Rejected** by the host's request-id cache and the ±120 s window. The relay-origin binding stops cross-relay replay. |
 | Redirect the direct upgrade to its own listener | **Cannot.** Candidates and certificate fingerprint arrive inside Noise. The upgrade proof signs the certificate fingerprint the guest saw. |
 | Bridge two unrelated connects | **Fails.** The prologue binds `pipe_id`, `request_id`, `session_id` and both device ids. |
@@ -1784,3 +1784,4 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | Non-token socket refusals stop after N consecutive attempts with the typed stop reason `relay_refused`; client gap tracked in #1169 | 7.2 | lead decision on #1167 |
 | A sender MUST NOT send a `null` hello head; `too_many_invites` must name the cap hit; both tracked in #1170 | 10.5, 16 | lead decision on #1167 |
 | Team invites may expire up to 7 days plus the 120 s skew allowance, as intended | 12.3, 15 | lead decision on #1167 |
+| Only link invites carry the expected fingerprint; trust in another account is conferred by a host grant, and the grant UI shows the account's fingerprint; leftover prompt wording removed | 6.7, 8.2, 17.2 | review of #1167 |
