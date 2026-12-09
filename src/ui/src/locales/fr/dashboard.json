@@ -132,7 +132,7 @@
   "detail_sessions_series_total": "Sessions",
   "detail_sessions_col_status": "État",
   "detail_sessions_col_turns": "Tours",
-  "detail_sessions_col_started": "Début",
+  "detail_sessions_col_started": "Démarrée",
   "detail_sessions_status_running": "En cours",
   "detail_sessions_status_ok": "Terminée proprement",
   "detail_sessions_status_failed": "Pas terminée proprement",

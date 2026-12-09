@@ -132,7 +132,7 @@
   "detail_sessions_series_total": "会话",
   "detail_sessions_col_status": "状态",
   "detail_sessions_col_turns": "轮次",
-  "detail_sessions_col_started": "开始时间",
+  "detail_sessions_col_started": "开始",
   "detail_sessions_status_running": "运行中",
   "detail_sessions_status_ok": "正常结束",
   "detail_sessions_status_failed": "未正常结束",

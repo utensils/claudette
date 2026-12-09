@@ -1,5 +1,5 @@
 .cap {
-  margin: calc(-1 * var(--space-2)) 0 0;
+  margin: var(--space-2) 0 0;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--type-caption-size);

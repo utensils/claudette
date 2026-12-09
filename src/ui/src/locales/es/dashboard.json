@@ -132,7 +132,7 @@
   "detail_sessions_series_total": "Sesiones",
   "detail_sessions_col_status": "Estado",
   "detail_sessions_col_turns": "Turnos",
-  "detail_sessions_col_started": "Inicio",
+  "detail_sessions_col_started": "Iniciada",
   "detail_sessions_status_running": "En curso",
   "detail_sessions_status_ok": "Terminó bien",
   "detail_sessions_status_failed": "No terminó bien",
