@@ -30,6 +30,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -200,6 +201,10 @@ struct TokenState {
     /// Keyed by SHA-256 of the token, so the table holds no usable token.
     by_hash: HashMap<[u8; 32], Binding>,
     by_session: HashMap<Uuid, [u8; 32]>,
+    /// Every token minted, raw, so tests can look for it on the wire.
+    /// Test builds only.
+    #[cfg(any(test, feature = "relay-test-support"))]
+    minted: Vec<[u8; 32]>,
 }
 
 /// The host's live upgrade tokens: single use, short-lived, one per
@@ -235,7 +240,15 @@ impl UpgradeTokens {
                 expires: now + ttl,
             },
         );
+        #[cfg(any(test, feature = "relay-test-support"))]
+        s.minted.push(token);
         UpgradeToken(token)
+    }
+
+    /// Every token minted so far, raw (tests look for them on the wire).
+    #[cfg(any(test, feature = "relay-test-support"))]
+    pub fn minted(&self) -> Vec<[u8; 32]> {
+        self.state().minted.clone()
     }
 
     /// Consume `token` and check it was minted for `session_id` and
@@ -272,6 +285,17 @@ impl UpgradeTokens {
         if let Some(hash) = s.by_session.remove(session_id) {
             s.by_hash.remove(&hash);
         }
+    }
+
+    /// Whether any token can still be redeemed. Expired ones are dropped.
+    pub fn any_live(&self) -> bool {
+        let now = Instant::now();
+        let mut guard = self.state();
+        let s = &mut *guard;
+        s.by_hash.retain(|_, b| b.expires > now);
+        let by_hash = &s.by_hash;
+        s.by_session.retain(|_, h| by_hash.contains_key(h));
+        !s.by_hash.is_empty()
     }
 
     /// Live tokens (tests).
@@ -519,12 +543,60 @@ pub(crate) fn hello_has(hello: &Value, feature: &str) -> bool {
         .is_some_and(|f| f.iter().any(|x| x.as_str() == Some(feature)))
 }
 
+#[cfg(any(test, feature = "relay-test-support"))]
+static ALLOW_LOOPBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Let guests probe a `127.0.0.1` candidate, for in-process tests whose
+/// listener is on loopback. Test builds only: a shipped guest never
+/// probes loopback.
+#[cfg(any(test, feature = "relay-test-support"))]
+pub fn allow_loopback_candidates(allow: bool) {
+    ALLOW_LOOPBACK.store(allow, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn loopback_allowed() -> bool {
+    #[cfg(any(test, feature = "relay-test-support"))]
+    {
+        ALLOW_LOOPBACK.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(not(any(test, feature = "relay-test-support")))]
+    {
+        false
+    }
+}
+
+/// The candidates a guest probes. An IP literal that cannot be another
+/// machine on the network (loopback, link-local, unspecified, multicast)
+/// is dropped, so a host cannot point its guest at the guest's own
+/// services. `allow_loopback` admits `127.0.0.1` only (tests).
+pub fn probe_targets(candidates: &[Candidate], allow_loopback: bool) -> Vec<Candidate> {
+    candidates
+        .iter()
+        .filter(|c| match c.host.parse::<IpAddr>() {
+            Ok(ip) if allow_loopback && ip == IpAddr::V4(Ipv4Addr::LOCALHOST) => true,
+            Ok(ip) => {
+                let link_local = match ip {
+                    IpAddr::V4(v4) => v4.is_link_local(),
+                    IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+                };
+                !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || link_local)
+            }
+            Err(_) => true,
+        })
+        .cloned()
+        .collect()
+}
+
 /// Guest: connect to every candidate at once with the fingerprint pinned;
 /// the first that passes wins and the others are closed (§11.2).
 async fn probe(offer: &DirectCandidates, timings: &SessionTimings) -> Option<ConnectionResult> {
+    let targets = probe_targets(&offer.candidates, loopback_allowed());
+    if targets.is_empty() {
+        return None;
+    }
     let expected = hex::encode(offer.cert_fingerprint);
     let mut set = tokio::task::JoinSet::new();
-    for c in &offer.candidates {
+    for c in &targets {
         let host = c.url_host();
         let port = c.port;
         let expected = expected.clone();

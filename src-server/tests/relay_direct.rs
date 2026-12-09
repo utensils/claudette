@@ -54,6 +54,8 @@ struct RecordingHost {
     /// While set, `load_initial_data` waits on it.
     hold: Mutex<Option<Arc<Semaphore>>>,
     running: AtomicUsize,
+    /// `subscribe()` calls.
+    subscribes: AtomicUsize,
 }
 
 impl RecordingHost {
@@ -64,6 +66,7 @@ impl RecordingHost {
             events: broadcast::channel(4096).0,
             hold: Mutex::new(None),
             running: AtomicUsize::new(0),
+            subscribes: AtomicUsize::new(0),
         })
     }
 
@@ -116,6 +119,7 @@ impl RpcHost for RecordingHost {
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Value> {
+        self.subscribes.fetch_add(1, Ordering::SeqCst);
         self.events.subscribe()
     }
 
@@ -133,6 +137,8 @@ struct Offer {
     fingerprint: Option<[u8; 32]>,
     /// Offer these candidates instead of the listener's.
     candidates: Option<Vec<Candidate>>,
+    /// The listener's idle check (default 30 s).
+    idle_check: Option<Duration>,
 }
 
 struct TestOffer {
@@ -225,6 +231,8 @@ struct World {
 
 impl World {
     async fn new(offer: Offer) -> Self {
+        // The listener is on loopback, which a shipped guest never probes.
+        claudette::relay::session::direct::allow_loopback_candidates(true);
         let relay = LoopbackRelay::new(RelayOrigin::parse("https://relay.example.com").unwrap());
         let account = Uuid::new_v4();
         let a_store = MemoryStore::new();
@@ -242,10 +250,10 @@ impl World {
             host.clone(),
             "Studio Mac".into(),
             DirectListenerConfig {
-                bind: "127.0.0.1".parse().unwrap(),
                 port: 0,
                 tls_dir: tls.path().to_path_buf(),
-                candidates: Some(vec!["127.0.0.1".into()]),
+                candidates: Some(vec!["127.0.0.1".parse().unwrap()]),
+                idle_check: offer.idle_check.unwrap_or(Duration::from_secs(30)),
             },
         ));
         let acceptor = run_acceptor(
@@ -996,114 +1004,192 @@ async fn a_move_the_guest_did_not_complete_closes_the_session_for_a_resume() {
 }
 
 /// The upgrade secret and the listener's addresses exist only inside the
-/// Noise session: no relay event any device received carries them.
+/// Noise session: neither the bytes the relay forwarded on the pipe nor
+/// any signaling message it delivered carry the token (raw or base64url),
+/// the certificate fingerprint (raw or hex) or the listener's port.
 #[tokio::test]
 async fn candidates_and_token_never_reach_the_relay() {
     let w = World::new(Offer::default()).await;
-    let mut seen_by_b = Signaling::events(&*w.b);
-    let mut seen_by_host = Signaling::events(&*w.host_dev);
+    let t = w.connect(&w.b, true).await;
+    let tokens = w.acceptor.registry().upgrade_tokens();
+    wait_until(|| !tokens.minted().is_empty()).await;
+    // Checked before the move completes too, so a leak that breaks the
+    // session still fails here.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let (_, fp) = w.listening().await;
+    let port = w.listener.port().await.unwrap();
+    let check = || {
+        let wire = w.relay.pipes()[0].wire_bytes();
+        let signaling = w.relay.signaling_log().join("\n");
+        assert!(!wire.is_empty(), "the session went through the pipe");
+        assert!(!signaling.is_empty(), "the connect went through the relay");
+        let mut secrets: Vec<Vec<u8>> = vec![
+            fp.to_vec(),
+            hex::encode(fp).into_bytes(),
+            hex::encode_upper(fp).into_bytes(),
+            format!("\"port\":{port}").into_bytes(),
+            format!(":{port}").into_bytes(),
+            b"direct_candidates".to_vec(),
+            b"upgrade_token".to_vec(),
+        ];
+        for token in tokens.minted() {
+            secrets.push(token.to_vec());
+            secrets.push(claudette::relay::encoding::b64(&token).into_bytes());
+        }
+        for secret in &secrets {
+            let shown = String::from_utf8_lossy(secret);
+            assert!(
+                !wire.windows(secret.len()).any(|w| w == secret.as_slice()),
+                "on the pipe outside Noise: {shown}"
+            );
+            assert!(
+                !signaling
+                    .as_bytes()
+                    .windows(secret.len())
+                    .any(|w| w == secret.as_slice()),
+                "in signaling: {shown}"
+            );
+        }
+    };
+    check();
+    wait_path(&t, TransportPath::Direct).await;
+    check();
+}
+
+/// The move hands the pipe's own event subscription to the direct socket:
+/// the host is subscribed once per session, not again by the upgrade
+/// (which would open a window where events are missed or duplicated).
+#[tokio::test]
+async fn the_upgrade_takes_over_the_pipes_subscription() {
+    let w = World::new(Offer::default()).await;
     let t = w.connect(&w.b, true).await;
     wait_path(&t, TransportPath::Direct).await;
-    let port = w.listener.port().await.unwrap().to_string();
-    let (_, fp) = w.listening().await;
-    let fp_hex = hex::encode(fp);
-    let mut seen = 0;
-    for rx in [&mut seen_by_b, &mut seen_by_host] {
-        while let Ok(e) = rx.try_recv() {
-            seen += 1;
-            let text = format!("{e:?}");
-            assert!(!text.contains("direct_candidates"), "{text}");
-            assert!(!text.contains("upgrade_token"), "{text}");
-            assert!(!text.contains(&fp_hex), "{text}");
-            assert!(!text.contains(&format!(":{port}")), "{text}");
+    let r = call(&t, "load_initial_data", json!({})).await;
+    assert_eq!(r["result"], json!({"ok": true}));
+    assert_eq!(w.host.subscribes.load(Ordering::SeqCst), 1);
+}
+
+/// A pipe session served by the host's real serving loop, with a guest
+/// end the test drives by hand (it never closes the pipe on its own).
+struct RawPipe {
+    guest: claudette::relay::session::SecureChannel,
+    guest_in: tokio::sync::mpsc::Receiver<claudette::relay::session::Inbound>,
+    registry: Arc<claudette::relay::session::SessionRegistry>,
+    session: Arc<claudette::relay::session::LogicalSession>,
+    host: Arc<RecordingHost>,
+    serving: tokio::task::JoinHandle<()>,
+    _cleanup: tokio::sync::mpsc::UnboundedReceiver<claudette::relay::session::Cleanup>,
+}
+
+impl RawPipe {
+    async fn new(timings: SessionTimings) -> Self {
+        use claudette::relay::session::noise::handshake;
+        use claudette::relay::session::{
+            GuestIdentity, Inbound, SecureChannel, SessionBinding, SessionRegistry, SessionServer,
+            Side, memory_pipe,
+        };
+        let (a, b) = (identity(), identity());
+        let (mut g, mut h) = memory_pipe();
+        let binding = SessionBinding {
+            pipe_id: Uuid::new_v4(),
+            request_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            guest_device_id: id_of(&b),
+            host_device_id: id_of(&a),
+        };
+        let (gt, ht) = tokio::join!(
+            handshake(
+                &mut g,
+                &b,
+                &a.public_identity().x25519_public,
+                &binding,
+                Side::Initiator,
+                Duration::from_secs(5)
+            ),
+            handshake(
+                &mut h,
+                &a,
+                &b.public_identity().x25519_public,
+                &binding,
+                Side::Responder,
+                Duration::from_secs(5)
+            ),
+        );
+        let (guest, mut guest_in) = SecureChannel::start(g, gt.unwrap(), timings);
+        let (host_ch, mut host_in) = SecureChannel::start(h, ht.unwrap(), timings);
+        let hello = json!({"type": "hello", "v": 1});
+        guest.send_control(hello.clone()).await.unwrap();
+        host_ch.send_control(hello).await.unwrap();
+        assert!(matches!(host_in.recv().await, Some(Inbound::Control(_))));
+        assert!(matches!(guest_in.recv().await, Some(Inbound::Control(_))));
+
+        let (registry, cleanup) = SessionRegistry::new(timings);
+        let session = registry.create(
+            GuestIdentity {
+                device_id: id_of(&b),
+                account_id: Uuid::new_v4(),
+                own_account: true,
+                device_name: "Pixel".into(),
+                device_fingerprint: String::new(),
+                account_fingerprint: String::new(),
+            },
+            Role::Owner,
+        );
+        let attachment = registry.attach(&session).unwrap();
+        let host = RecordingHost::new();
+        let server = RpcSessionServer::new(host.clone());
+        let serving = {
+            let session = Arc::clone(&session);
+            tokio::spawn(async move { server.serve(session, attachment, host_ch, host_in).await })
+        };
+        Self {
+            guest,
+            guest_in,
+            registry,
+            session,
+            host,
+            serving,
+            _cleanup: cleanup,
         }
     }
-    assert!(seen > 0, "the connect went through the relay");
+
+    /// Move the session to a direct transport (as an accepted upgrade
+    /// does) and read the pipe's `transport_moved`. Returns the direct
+    /// attachment, which keeps the session on the direct path.
+    async fn move_direct(&mut self) -> claudette::relay::session::Attachment {
+        use claudette::relay::session::Inbound;
+        let (direct, handoff) = self.registry.attach_direct(&self.session).unwrap();
+        let handed = tokio::time::timeout(Duration::from_secs(5), handoff.unwrap())
+            .await
+            .unwrap();
+        assert!(handed.is_ok());
+        loop {
+            let moved = tokio::time::timeout(Duration::from_secs(5), self.guest_in.recv())
+                .await
+                .unwrap();
+            match moved {
+                Some(Inbound::Control(c)) if c["type"] == "transport_moved" => return direct,
+                Some(_) => {}
+                None => panic!("pipe closed before transport_moved"),
+            }
+        }
+    }
 }
 
 /// The host does not rely on the guest to close a pipe after a move: a
 /// guest that keeps its moved pipe open still loses it as soon as the
-/// session ends, well inside the 30 s drain window, and nothing it sends
+/// session ends, well inside the drain window, and nothing it sends
 /// there afterwards is served.
 #[tokio::test]
 async fn a_moved_pipe_held_open_by_the_guest_ends_with_the_session() {
-    use claudette::relay::session::noise::handshake;
-    use claudette::relay::session::{
-        GuestIdentity, Inbound, SecureChannel, SessionBinding, SessionRegistry, SessionServer,
-        Side, memory_pipe,
-    };
-    let (a, b) = (identity(), identity());
-    let (mut g, mut h) = memory_pipe();
-    let binding = SessionBinding {
-        pipe_id: Uuid::new_v4(),
-        request_id: Uuid::new_v4(),
-        session_id: Uuid::new_v4(),
-        guest_device_id: id_of(&b),
-        host_device_id: id_of(&a),
-    };
-    let (gt, ht) = tokio::join!(
-        handshake(
-            &mut g,
-            &b,
-            &a.public_identity().x25519_public,
-            &binding,
-            Side::Initiator,
-            Duration::from_secs(5)
-        ),
-        handshake(
-            &mut h,
-            &a,
-            &b.public_identity().x25519_public,
-            &binding,
-            Side::Responder,
-            Duration::from_secs(5)
-        ),
-    );
-    let (guest, mut guest_in) = SecureChannel::start(g, gt.unwrap(), timings());
-    let (host_ch, mut host_in) = SecureChannel::start(h, ht.unwrap(), timings());
-    let hello = json!({"type": "hello", "v": 1});
-    guest.send_control(hello.clone()).await.unwrap();
-    host_ch.send_control(hello).await.unwrap();
-    assert!(matches!(host_in.recv().await, Some(Inbound::Control(_))));
-    assert!(matches!(guest_in.recv().await, Some(Inbound::Control(_))));
-
-    let (registry, _cleanup) = SessionRegistry::new(timings());
-    let session = registry.create(
-        GuestIdentity {
-            device_id: id_of(&b),
-            account_id: Uuid::new_v4(),
-            own_account: true,
-            device_name: "Pixel".into(),
-            device_fingerprint: String::new(),
-            account_fingerprint: String::new(),
-        },
-        Role::Owner,
-    );
-    let attachment = registry.attach(&session).unwrap();
-    let host = RecordingHost::new();
-    let server = RpcSessionServer::new(host.clone());
-    let serving = {
-        let session = Arc::clone(&session);
-        tokio::spawn(async move { server.serve(session, attachment, host_ch, host_in).await })
-    };
-    // Move the session; the pipe says so and hands its events over.
-    let (_direct, handoff) = registry.attach_direct(&session).unwrap();
-    let handed = tokio::time::timeout(Duration::from_secs(5), handoff.unwrap())
-        .await
-        .unwrap();
-    assert!(handed.is_ok());
-    let moved = tokio::time::timeout(Duration::from_secs(5), guest_in.recv())
-        .await
-        .unwrap();
-    assert!(
-        matches!(&moved, Some(Inbound::Control(c)) if c["type"] == "transport_moved"),
-        "{moved:?}"
-    );
+    use claudette::relay::session::Inbound;
+    let mut p = RawPipe::new(timings()).await;
+    let _direct = p.move_direct().await;
     // The guest keeps the pipe open. The session ends.
-    registry.end(&session, end_reason::DEVICE_REVOKED);
+    p.registry.end(&p.session, end_reason::DEVICE_REVOKED);
     let ended = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            match guest_in.recv().await {
+            match p.guest_in.recv().await {
                 Some(Inbound::Control(c)) if c["type"] == "session_ended" => return Some(c),
                 Some(_) => {}
                 None => return None,
@@ -1113,13 +1199,287 @@ async fn a_moved_pipe_held_open_by_the_guest_ends_with_the_session() {
     .await
     .expect("the host ended the moved pipe at once");
     assert_eq!(ended.unwrap()["reason"], end_reason::DEVICE_REVOKED);
-    tokio::time::timeout(Duration::from_secs(3), serving)
+    tokio::time::timeout(Duration::from_secs(3), p.serving)
         .await
         .expect("the pipe's serving loop stopped")
         .unwrap();
-    let _ = guest
+    let _ = p
+        .guest
         .send_json(&json!({"id": 1, "method": "load_initial_data", "params": {}}))
         .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(host.calls.lock().unwrap().is_empty());
+    assert!(p.host.calls.lock().unwrap().is_empty());
+}
+
+fn short_drain(request: Duration) -> SessionTimings {
+    SessionTimings {
+        cutover_drain: Duration::from_millis(300),
+        request,
+        ..timings()
+    }
+}
+
+/// With nothing outstanding, a moved pipe the guest keeps open closes when
+/// the session's `cutover_drain` runs out, not before and not at a fixed
+/// 30 s.
+#[tokio::test]
+async fn an_idle_moved_pipe_closes_when_the_drain_runs_out() {
+    let mut p = RawPipe::new(short_drain(Duration::from_secs(10))).await;
+    let _direct = p.move_direct().await;
+    let moved = tokio::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(3), &mut p.serving)
+        .await
+        .expect("closed at the end of the drain")
+        .unwrap();
+    assert!(
+        moved.elapsed() >= Duration::from_millis(250),
+        "closed before the drain ran out: {:?}",
+        moved.elapsed()
+    );
+}
+
+/// A request the pipe carried that is still running when the drain runs
+/// out keeps the pipe open until it is answered there.
+#[tokio::test]
+async fn a_request_running_at_the_end_of_the_drain_is_still_answered_on_the_pipe() {
+    use claudette::relay::session::Inbound;
+    let mut p = RawPipe::new(short_drain(Duration::from_secs(10))).await;
+    let hold = Arc::new(Semaphore::new(0));
+    *p.host.hold.lock().unwrap() = Some(Arc::clone(&hold));
+    p.guest
+        .send_json(&json!({"id": 7, "method": "load_initial_data", "params": {}}))
+        .await
+        .unwrap();
+    let running = Arc::clone(&p.host);
+    wait_until(|| running.running.load(Ordering::SeqCst) == 1).await;
+    let _direct = p.move_direct().await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(!p.serving.is_finished(), "closed with a request running");
+    hold.add_permits(1);
+    let answer = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match p.guest_in.recv().await {
+                Some(Inbound::Message(m)) if m["id"] == 7 => return m,
+                Some(_) => {}
+                None => panic!("pipe closed before the answer"),
+            }
+        }
+    })
+    .await
+    .expect("answered on the pipe");
+    assert_eq!(answer["result"], json!({"ok": true}));
+    tokio::time::timeout(Duration::from_secs(3), &mut p.serving)
+        .await
+        .expect("closed once answered")
+        .unwrap();
+}
+
+/// The extension is bounded: past one `request` timeout more, the pipe
+/// closes whatever is still running.
+#[tokio::test]
+async fn the_drain_extension_ends_after_one_request_timeout() {
+    let mut p = RawPipe::new(short_drain(Duration::from_millis(600))).await;
+    let hold = Arc::new(Semaphore::new(0));
+    *p.host.hold.lock().unwrap() = Some(Arc::clone(&hold));
+    p.guest
+        .send_json(&json!({"id": 7, "method": "load_initial_data", "params": {}}))
+        .await
+        .unwrap();
+    let running = Arc::clone(&p.host);
+    wait_until(|| running.running.load(Ordering::SeqCst) == 1).await;
+    let _direct = p.move_direct().await;
+    let moved = tokio::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(3), &mut p.serving)
+        .await
+        .expect("closed after the extension")
+        .unwrap();
+    assert!(
+        moved.elapsed() >= Duration::from_millis(800),
+        "closed before drain + request: {:?}",
+        moved.elapsed()
+    );
+    hold.add_permits(1);
+}
+
+// ---- The listener's lifetime and exposure ----
+
+/// An upgrade cancelled while it waits for the pipe's handoff (here: the
+/// listener stops) still detaches the socket it attached, so the session
+/// gets its grace period instead of staying attached to nothing.
+#[tokio::test]
+async fn an_upgrade_dropped_mid_handoff_leaves_the_session_to_its_grace() {
+    use claudette::relay::session::GuestIdentity;
+    let w = World::new(Offer::default()).await;
+    let registry = Arc::clone(w.acceptor.registry());
+    let session = registry.create(
+        GuestIdentity {
+            device_id: w.b.device_id(),
+            account_id: w.account,
+            own_account: true,
+            device_name: "Pixel".into(),
+            device_fingerprint: String::new(),
+            account_fingerprint: String::new(),
+        },
+        Role::Owner,
+    );
+    // A pipe attachment nobody serves: the handoff never comes.
+    let _pipe = registry.attach(&session).unwrap();
+    let (port, fp) = w.listening().await;
+    let token =
+        registry
+            .upgrade_tokens()
+            .mint(session.id, w.b.device_id(), Duration::from_secs(60));
+    let params = upgrade_params(&w.b.identity(), &token, session.id, &w.host_id, &fp);
+    let upgrading = tokio::spawn(async move {
+        let conn = WebSocketTransport::connect("127.0.0.1", port, Some(&hex::encode(fp)))
+            .await
+            .expect("pinned connection");
+        let _ = conn
+            .transport
+            .send(json!({"method": "authenticate", "params": params}))
+            .await;
+    });
+    wait_until(|| session.transport_path() == TransportPath::Direct).await;
+    assert!(session.is_attached());
+    w.listener.stop().await;
+    wait_until(|| !session.is_attached()).await;
+    wait_until(|| registry.get(&session.id).is_none()).await;
+    upgrading.abort();
+}
+
+/// The listener binds only the addresses it offers, never the wildcard.
+#[tokio::test]
+async fn the_listener_binds_only_the_offered_addresses() {
+    let w = World::new(Offer::default()).await;
+    let (port, _) = w.listening().await;
+    let bound = w.listener.addresses().await;
+    assert_eq!(
+        bound,
+        vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))]
+    );
+    assert!(bound.iter().all(|a| !a.ip().is_unspecified()));
+}
+
+/// The listener stops once no session holds a live upgrade token or a
+/// direct connection, and starts again on the next offer.
+#[tokio::test]
+async fn an_idle_listener_stops_and_starts_again_on_the_next_offer() {
+    let check = Duration::from_millis(150);
+    let w = World::new(Offer {
+        idle_check: Some(check),
+        ..Offer::default()
+    })
+    .await;
+    let registry = Arc::clone(w.acceptor.registry());
+
+    // Started with nothing to wait for: it stops.
+    w.listening().await;
+    wait_until_async(&w.listener, false, "idle from the start").await;
+
+    // A live token keeps it up.
+    w.listening().await;
+    let t = w.connect(&w.b, false).await;
+    let _token =
+        registry
+            .upgrade_tokens()
+            .mint(t.session_id(), w.b.device_id(), Duration::from_millis(800));
+    tokio::time::sleep(check * 4).await;
+    assert!(
+        w.listener.port().await.is_some(),
+        "stopped with a live token"
+    );
+    // Once it expires, the listener goes.
+    wait_until_async(&w.listener, false, "token expired").await;
+
+    // A direct connection keeps it up after its token is used.
+    let d = w.connect(&w.c, true).await;
+    wait_path(&d, TransportPath::Direct).await;
+    assert!(registry.upgrade_tokens().is_empty());
+    tokio::time::sleep(check * 4).await;
+    assert!(
+        w.listener.port().await.is_some(),
+        "stopped under a direct connection"
+    );
+    let r = call(&d, "load_initial_data", json!({})).await;
+    assert_eq!(r["result"], json!({"ok": true}));
+    // The direct connection goes: so does the listener.
+    drop(d);
+    wait_until_async(&w.listener, false, "direct connection gone").await;
+    // And the next offer starts it again.
+    w.listening().await;
+    assert!(w.listener.port().await.is_some());
+}
+
+async fn wait_until_async(listener: &DirectListener, running: bool, what: &str) {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while listener.port().await.is_some() != running {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("listener running={running}: {what}"));
+}
+
+/// A role changed while the session is between transports (the pipe has
+/// stopped carrying notices, the direct socket has not started) still
+/// reaches the guest: the direct socket states the role when it starts.
+#[tokio::test]
+async fn a_role_change_during_the_cutover_reaches_the_direct_socket() {
+    use claudette::relay::session::GuestIdentity;
+    let w = World::new(Offer::default()).await;
+    let registry = Arc::clone(w.acceptor.registry());
+    let session = registry.create(
+        GuestIdentity {
+            device_id: w.b.device_id(),
+            account_id: w.account,
+            own_account: true,
+            device_name: "Pixel".into(),
+            device_fingerprint: String::new(),
+            account_fingerprint: String::new(),
+        },
+        Role::Owner,
+    );
+    // A pipe attachment nobody serves: the upgrade waits out its handoff,
+    // which leaves time to change the role mid-cutover.
+    let _pipe = registry.attach(&session).unwrap();
+    let (port, fp) = w.listening().await;
+    let token =
+        registry
+            .upgrade_tokens()
+            .mint(session.id, w.b.device_id(), Duration::from_secs(60));
+    let params = upgrade_params(&w.b.identity(), &token, session.id, &w.host_id, &fp);
+    let conn = WebSocketTransport::connect("127.0.0.1", port, Some(&hex::encode(fp)))
+        .await
+        .expect("pinned connection");
+    let mut events = conn.transport.event_stream();
+    let authenticating = {
+        let transport = Arc::new(conn.transport);
+        let t = Arc::clone(&transport);
+        (
+            tokio::spawn(async move {
+                t.send(json!({"method": "authenticate", "params": params}))
+                    .await
+            }),
+            transport,
+        )
+    };
+    wait_until(|| session.transport_path() == TransportPath::Direct).await;
+    session.set_role(Role::Viewer);
+    let r = tokio::time::timeout(Duration::from_secs(10), authenticating.0)
+        .await
+        .expect("authenticated")
+        .unwrap()
+        .expect("response");
+    assert!(r.get("result").is_some(), "{r}");
+    let changed = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let e = events.recv().await.expect("event stream open");
+            if e.event == claudette::relay::session::ROLE_CHANGED_EVENT {
+                return e;
+            }
+        }
+    })
+    .await
+    .expect("the role was stated on the direct socket");
+    assert_eq!(changed.payload["role"], "viewer");
 }

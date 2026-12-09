@@ -102,3 +102,99 @@ async fn an_enabled_relay_on_an_enrolled_device_opens_the_keychain() {
     assert!(called, "deps built for an enrolled device");
     assert!(r.unwrap_err().contains("not in tests"));
 }
+
+// ---- Direct connections (`relay_direct_connections`, #1120) ----
+
+mod direct {
+    use super::*;
+    use claudette::relay::device_log::{DeviceRecord, LogEntry, RecordBody};
+    use claudette::relay::session::loopback::LoopbackRelay;
+    use claudette::relay::session::{ConnectOptions, SessionTimings, connect_with};
+    use claudette_server::relay::start_acceptor;
+    use claudette_server::relay_direct::DirectListenerConfig;
+
+    fn log(account: Uuid, root: &DeviceIdentity, guest: &DeviceIdentity) -> Vec<LogEntry> {
+        let first = root_entry(root, account, DeviceKind::Desktop, "Mac", 1).unwrap();
+        let p = guest.public_identity();
+        let second = DeviceRecord {
+            account_id: account,
+            seq: 1,
+            prev_hash: first.hash(),
+            created_at: 2,
+            signer: root.public_identity().ed25519_public,
+            subject: p.ed25519_public,
+            body: RecordBody::Add {
+                x25519_pub: p.x25519_public,
+                binding_sig: p.binding_signature,
+                kind: DeviceKind::Mobile,
+                name: "Pixel".into(),
+            },
+        }
+        .sign(root);
+        vec![first, second]
+    }
+
+    /// Start the acceptor the way the host does, with `setting` stored for
+    /// `relay_direct_connections` (`None`: never set), and connect a
+    /// guest that allows direct connections. Returns whether the host set
+    /// up a direct listener and whether its hello offered `direct_wss`.
+    async fn hello_offers_direct(setting: Option<&str>) -> (bool, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(dir.path(), true);
+        if let Some(v) = setting {
+            Database::open(&path)
+                .unwrap()
+                .set_app_setting(claudette::relay::SETTING_DIRECT, v)
+                .unwrap();
+        }
+        let relay = LoopbackRelay::new(RelayOrigin::parse(ORIGIN).unwrap());
+        let account = Uuid::new_v4();
+        let host_id = DeviceIdentity::load_or_create_in(&MemoryStore::new(), "a").unwrap();
+        let guest_id = DeviceIdentity::load_or_create_in(&MemoryStore::new(), "b").unwrap();
+        relay.set_log(account, log(account, &host_id, &guest_id));
+        let host_device = host_id.public_identity().ed25519_public;
+        let host_dev = relay.device(host_id, account).unwrap();
+        let guest = relay.device(guest_id, account).unwrap();
+        let tls = tempfile::tempdir().unwrap();
+        let (acceptor, listener) = start_acceptor(
+            &path,
+            host_dev,
+            Arc::new(NullHost(broadcast::channel(4).0)),
+            "Mac".into(),
+            "v",
+            SessionTimings::default(),
+            DirectListenerConfig {
+                tls_dir: tls.path().to_path_buf(),
+                candidates: Some(vec!["127.0.0.1".parse().unwrap()]),
+                ..DirectListenerConfig::default()
+            },
+        );
+        let t = connect_with(
+            &*guest,
+            host_device,
+            None,
+            "guest",
+            "v",
+            SessionTimings::default(),
+            ConnectOptions { direct_wss: true },
+        )
+        .await
+        .expect("relayed session");
+        let offered = t.host_offers_direct();
+        if let Some(l) = &listener {
+            l.stop().await;
+        }
+        acceptor.stop().await;
+        (listener.is_some(), offered)
+    }
+
+    #[tokio::test]
+    async fn with_direct_connections_off_the_host_offers_no_direct_path() {
+        assert_eq!(hello_offers_direct(Some("false")).await, (false, false));
+    }
+
+    #[tokio::test]
+    async fn direct_connections_are_offered_by_default() {
+        assert_eq!(hello_offers_direct(None).await, (true, true));
+    }
+}

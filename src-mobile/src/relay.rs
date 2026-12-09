@@ -44,7 +44,7 @@ use claudette::relay::encoding::{RelayOrigin, b64_decode_fixed};
 use claudette::relay::enrol::{EnrolQr, UserConfirmed};
 use claudette::relay::error::ErrorCode;
 use claudette::relay::http::ReqwestBackend;
-use claudette::relay::session::{RelayTransport, SessionTimings, Signaling};
+use claudette::relay::session::{ConnectOptions, RelayTransport, SessionTimings, Signaling};
 use claudette::relay::tokens::token_account;
 use claudette::relay::{
     ApprovedEnrolment, EnrolmentStatus, EnrolmentWaiter, OwnDevice, RelayClient, RelayDeps,
@@ -1196,6 +1196,11 @@ pub fn hosts(devices: Vec<OwnDevice>) -> Vec<OwnDevice> {
 
 /// Ask `device_id` (base64url) for a session through `signaling` and
 /// return the guest transport.
+///
+/// Direct connections (`relay/PROTOCOL.md` §11) are not offered from the
+/// phone yet: it has no setting to turn them off, and probing LAN
+/// addresses would raise the iOS Local Network prompt. Its sessions stay
+/// on the relay until it has one.
 pub async fn open_session(
     signaling: &dyn Signaling,
     device_id: &str,
@@ -1204,13 +1209,14 @@ pub async fn open_session(
 ) -> Result<RelayTransport, String> {
     let host: [u8; 32] =
         b64_decode_fixed("device_id", device_id).map_err(|e| format!("Device id: {e}"))?;
-    claudette::relay::session::connect(
+    claudette::relay::session::connect_with(
         signaling,
         host,
         None,
         client_name,
         env!("CARGO_PKG_VERSION"),
         timings,
+        ConnectOptions { direct_wss: false },
     )
     .await
     .map_err(|e| format!("Could not open a session through the relay: {e}"))

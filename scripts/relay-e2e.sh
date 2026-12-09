@@ -141,7 +141,7 @@ for attempt in 1 2 3; do
   url="http://127.0.0.1:$port"
   log "starting relay on $url (attempt $attempt)"
   relay_env PORT="$port" RELAY_ORIGIN="$url" \
-    RELAY_FEATURE_PIPE=true RELAY_FEATURE_INVITE_CODES=true \
+    RELAY_FEATURE_PIPE=true RELAY_FEATURE_DIRECT_WSS=true RELAY_FEATURE_INVITE_CODES=true \
     mix phx.server </dev/null >>"$relay_log" 2>&1 &
   relay_pid=$!
   healthy=false

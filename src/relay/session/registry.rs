@@ -146,6 +146,8 @@ pub struct LogicalSession {
     /// Set while a move to a direct transport waits for the old
     /// transport's event subscription.
     handoff: Mutex<Option<oneshot::Sender<EventHandoff>>>,
+    /// The registry's timings, for the transports serving this session.
+    timings: SessionTimings,
 }
 
 /// A live session as a host UI lists it (§11.5).
@@ -224,6 +226,12 @@ impl LogicalSession {
         let mut v: Vec<u64> = lock(&self.ptys).iter().copied().collect();
         v.sort_unstable();
         v
+    }
+
+    /// The timings of the registry this session belongs to (drain
+    /// windows, request bound).
+    pub fn timings(&self) -> SessionTimings {
+        self.timings
     }
 
     pub fn is_ended(&self) -> bool {
@@ -338,6 +346,7 @@ impl SessionRegistry {
             ptys: Mutex::new(HashSet::new()),
             ended: watch::channel(None).0,
             handoff: Mutex::new(None),
+            timings: self.timings,
         });
         lock(&self.sessions).insert(session.id, Arc::clone(&session));
         self.start_grace(&session, 0);
@@ -581,6 +590,13 @@ impl SessionRegistry {
     }
 
     /// Every live session.
+    /// Whether a session is attached to a direct transport right now.
+    pub fn has_direct_attachment(&self) -> bool {
+        self.all()
+            .iter()
+            .any(|s| s.is_attached() && s.transport_path() == TransportPath::Direct)
+    }
+
     pub fn all(&self) -> Vec<Arc<LogicalSession>> {
         lock(&self.sessions).values().cloned().collect()
     }

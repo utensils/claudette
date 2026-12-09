@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use claudette::relay::session::direct::{
-    DirectContext, UpgradeRefusal, UpgradeRequest, parse_fingerprint, verify_upgrade,
+    DirectContext, UpgradeRefusal, UpgradeRequest, verify_upgrade,
 };
 use claudette::relay::session::{
     Attachment, Candidate, DirectEndpoint, DirectOffer, LogicalSession, ROLE_CHANGED_EVENT,
@@ -81,6 +81,14 @@ impl RelayUpgrades {
             .registry
             .attach_direct(&session)
             .ok_or(UpgradeRefusal::SessionGone)?;
+        // From here the session is attached to this socket: dropping this
+        // future (the listener stopping, the auth deadline) must still
+        // detach it, so it gets its grace period.
+        let detach = DetachOnDrop {
+            registry: Arc::clone(&self.ctx.registry),
+            session: Arc::clone(&session),
+            generation: attachment.generation,
+        };
         let (events, dropped) = match handoff {
             Some(rx) => match tokio::time::timeout(HANDOFF_WAIT, rx).await {
                 Ok(Ok(h)) => (h.events, h.dropped),
@@ -97,11 +105,7 @@ impl RelayUpgrades {
             "relayed session moved to a direct connection"
         );
         Ok(DirectStart {
-            _detach: DetachOnDrop {
-                registry: Arc::clone(&self.ctx.registry),
-                session: Arc::clone(&session),
-                generation: attachment.generation,
-            },
+            _detach: detach,
             session,
             attachment,
             events,
@@ -208,6 +212,10 @@ impl SessionLink for WsLink {
     fn try_role_notice(&self, role: Role) -> bool {
         self.try_send(&json!({"event": ROLE_CHANGED_EVENT, "payload": {"role": role.as_str()}}))
             .is_ok()
+    }
+
+    fn announce_role_at_start(&self) -> bool {
+        true
     }
 
     fn end_with(&self, reason: &'static str) {
@@ -371,36 +379,79 @@ pub(crate) async fn serve_direct(
 /// Where a [`DirectListener`] binds and what it offers.
 #[derive(Debug, Clone)]
 pub struct DirectListenerConfig {
-    pub bind: IpAddr,
-    /// `0` picks a free port.
+    /// `0` picks a free port for each address.
     pub port: u16,
     /// Where `cert.pem` / `key.pem` live (shared with "Share this
     /// machine", so both present the same certificate).
     pub tls_dir: PathBuf,
-    /// Candidates to offer instead of this machine's LAN addresses
-    /// (tests).
-    pub candidates: Option<Vec<String>>,
+    /// Addresses to offer (and bind) instead of this machine's LAN
+    /// addresses (tests).
+    pub candidates: Option<Vec<IpAddr>>,
+    /// How often a running listener checks whether it is still needed. It
+    /// stops once no session holds a live upgrade token or a direct
+    /// connection, and nothing was offered for this long.
+    pub idle_check: Duration,
 }
 
 impl Default for DirectListenerConfig {
     fn default() -> Self {
         Self {
-            bind: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             port: 0,
             tls_dir: crate::config_dir(),
             candidates: None,
+            idle_check: Duration::from_secs(30),
         }
     }
 }
 
 struct Running {
-    port: u16,
+    /// The addresses bound, each with its own port.
+    bound: Vec<SocketAddr>,
     fingerprint: [u8; 32],
-    shutdown: watch::Sender<bool>,
-    task: tokio::task::JoinHandle<()>,
+    shutdown: Arc<watch::Sender<bool>>,
+    accept_tasks: Vec<tokio::task::JoinHandle<()>>,
+    idle_task: tokio::task::JoinHandle<()>,
+    conn: crate::ws::ConnectionContext,
+    acceptor: tokio_rustls::TlsAcceptor,
+    last_offer: Arc<std::sync::Mutex<tokio::time::Instant>>,
 }
 
-/// The relay-mode WSS listener, started on first use.
+impl Running {
+    fn stopped(&self) -> bool {
+        *self.shutdown.borrow() || self.idle_task.is_finished()
+    }
+
+    /// Bind `ip` and accept on it. Only the addresses offered are bound,
+    /// never the wildcard.
+    async fn bind(&mut self, ip: IpAddr, port: u16) -> Result<(), String> {
+        let listener = tokio::net::TcpListener::bind(SocketAddr::new(ip, port))
+            .await
+            .map_err(|e| format!("bind: {e}"))?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        self.accept_tasks.push(tokio::spawn(crate::accept_loop(
+            listener,
+            self.acceptor.clone(),
+            self.conn.clone(),
+            self.shutdown.subscribe(),
+        )));
+        self.bound.push(addr);
+        Ok(())
+    }
+
+    async fn stop(self) {
+        self.shutdown.send_replace(true);
+        let _ = tokio::time::timeout(Duration::from_secs(3), async {
+            for t in self.accept_tasks {
+                let _ = t.await;
+            }
+        })
+        .await;
+        self.idle_task.abort();
+    }
+}
+
+/// The relay-mode WSS listener, started on first use and stopped again
+/// when idle.
 pub struct DirectListener {
     host: Arc<dyn RpcHost>,
     server_name: String,
@@ -418,38 +469,47 @@ impl DirectListener {
         }
     }
 
-    /// The bound port while the listener runs.
+    /// The first bound port while the listener runs.
     pub async fn port(&self) -> Option<u16> {
+        self.addresses().await.first().map(SocketAddr::port)
+    }
+
+    /// The bound addresses while the listener runs.
+    pub async fn addresses(&self) -> Vec<SocketAddr> {
         self.running
             .lock()
             .await
             .as_ref()
-            .filter(|r| !r.task.is_finished())
-            .map(|r| r.port)
+            .filter(|r| !r.stopped())
+            .map(|r| r.bound.clone())
+            .unwrap_or_default()
     }
 
     /// Stop listening and close every direct connection. Idempotent.
     pub async fn stop(&self) {
         let running = self.running.lock().await.take();
         if let Some(r) = running {
-            let _ = r.shutdown.send(true);
-            let _ = tokio::time::timeout(Duration::from_secs(3), r.task).await;
+            r.stop().await;
         }
     }
 
-    async fn start(&self, ctx: &DirectContext) -> Result<Running, String> {
+    fn offered(&self) -> Vec<IpAddr> {
+        // Read each time, so an offer after a network change carries the
+        // current addresses.
+        let mut ips = match &self.config.candidates {
+            Some(fixed) => fixed.clone(),
+            None => local_addresses(),
+        };
+        ips.truncate(claudette::relay::session::direct::MAX_CANDIDATES);
+        ips
+    }
+
+    async fn start(&self, ctx: &DirectContext, ips: &[IpAddr]) -> Result<Running, String> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let tls =
-            crate::tls::load_or_generate_tls(&self.config.tls_dir).map_err(|e| e.to_string())?;
-        let fingerprint = crate::tls::cert_fingerprint(&self.config.tls_dir)
-            .map_err(|e| e.to_string())
-            .and_then(|f| parse_fingerprint(&f).ok_or_else(|| "bad fingerprint".to_string()))?;
-        let listener =
-            tokio::net::TcpListener::bind(SocketAddr::new(self.config.bind, self.config.port))
-                .await
-                .map_err(|e| format!("bind: {e}"))?;
-        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let (tls, fingerprint) = crate::tls::load_or_generate_tls_pinned(&self.config.tls_dir)
+            .map_err(|e| e.to_string())?;
         let (shutdown, shutdown_rx) = watch::channel(false);
+        let shutdown = Arc::new(shutdown);
         let conn = crate::ws::ConnectionContext {
             host: Arc::clone(&self.host),
             pairing: None,
@@ -460,27 +520,79 @@ impl DirectListener {
             ))),
             shutdown: shutdown_rx.clone(),
         };
-        let acceptor = tokio_rustls::TlsAcceptor::from(tls);
-        let task = tokio::spawn(crate::accept_loop(listener, acceptor, conn, shutdown_rx));
-        tracing::info!(target: "claudette::relay", port, "direct connections: listening");
-        Ok(Running {
-            port,
+        let last_offer = Arc::new(std::sync::Mutex::new(tokio::time::Instant::now()));
+        let idle_task = tokio::spawn(stop_when_idle(
+            Arc::clone(&ctx.registry),
+            Arc::clone(&last_offer),
+            self.config.idle_check,
+            Arc::clone(&shutdown),
+        ));
+        let mut running = Running {
+            bound: Vec::new(),
             fingerprint,
             shutdown,
-            task,
-        })
+            accept_tasks: Vec::new(),
+            idle_task,
+            conn,
+            acceptor: tokio_rustls::TlsAcceptor::from(tls),
+            last_offer,
+        };
+        for ip in ips {
+            if let Err(e) = running.bind(*ip, self.config.port).await {
+                tracing::debug!(target: "claudette::relay", error = %e, "direct connections: an address could not be bound");
+            }
+        }
+        if running.bound.is_empty() {
+            running.stop().await;
+            return Err("no address could be bound".into());
+        }
+        tracing::info!(target: "claudette::relay", addresses = running.bound.len(), "direct connections: listening");
+        Ok(running)
+    }
+}
+
+/// Stop the listener once nothing can use it: no live upgrade token, no
+/// direct connection, and no offer within the last `every`.
+async fn stop_when_idle(
+    registry: Arc<SessionRegistry>,
+    last_offer: Arc<std::sync::Mutex<tokio::time::Instant>>,
+    every: Duration,
+    shutdown: Arc<watch::Sender<bool>>,
+) {
+    let mut stop = shutdown.subscribe();
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(every) => {}
+            _ = crate::ws::stopped(&mut stop) => return,
+        }
+        let offered = *last_offer.lock().unwrap_or_else(|p| p.into_inner());
+        if offered.elapsed() < every
+            || registry.upgrade_tokens().any_live()
+            || registry.has_direct_attachment()
+        {
+            continue;
+        }
+        tracing::info!(target: "claudette::relay", "direct connections: idle, listener stopped");
+        shutdown.send_replace(true);
+        return;
     }
 }
 
 #[async_trait::async_trait]
 impl DirectOffer for DirectListener {
     async fn endpoint(&self, ctx: &DirectContext) -> Option<DirectEndpoint> {
+        let ips = self.offered();
+        if ips.is_empty() {
+            return None;
+        }
         let mut running = self.running.lock().await;
-        if running.as_ref().is_some_and(|r| r.task.is_finished()) {
-            *running = None;
+        if running.as_ref().is_some_and(Running::stopped)
+            && let Some(r) = running.take()
+        {
+            r.stop().await;
         }
         if running.is_none() {
-            match self.start(ctx).await {
+            match self.start(ctx, &ips).await {
                 Ok(r) => *running = Some(r),
                 Err(e) => {
                     tracing::warn!(target: "claudette::relay", error = %e, "direct connections: listener did not start; sessions stay on the relay");
@@ -488,19 +600,29 @@ impl DirectOffer for DirectListener {
                 }
             }
         }
-        let r = running.as_ref()?;
-        // Read each time, so an offer after a network change carries the
-        // current addresses.
-        let hosts = match &self.config.candidates {
-            Some(fixed) => fixed.clone(),
-            None => local_addresses(),
-        };
+        let r = running.as_mut()?;
+        *r.last_offer.lock().unwrap_or_else(|p| p.into_inner()) = tokio::time::Instant::now();
+        // An address that appeared since the listener started.
+        for ip in &ips {
+            if !r.bound.iter().any(|a| a.ip() == *ip)
+                && let Err(e) = r.bind(*ip, self.config.port).await
+            {
+                tracing::debug!(target: "claudette::relay", error = %e, "direct connections: an address could not be bound");
+            }
+        }
+        let candidates: Vec<Candidate> = ips
+            .iter()
+            .filter_map(|ip| r.bound.iter().find(|a| a.ip() == *ip))
+            .map(|a| Candidate {
+                host: a.ip().to_string(),
+                port: a.port(),
+            })
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
         Some(DirectEndpoint {
-            candidates: hosts
-                .into_iter()
-                .map(|host| Candidate { host, port: r.port })
-                .take(claudette::relay::session::direct::MAX_CANDIDATES)
-                .collect(),
+            candidates,
             cert_fingerprint: r.fingerprint,
         })
     }
@@ -508,10 +630,9 @@ impl DirectOffer for DirectListener {
 
 /// This machine's IPv4 LAN addresses, private ranges first. Loopback and
 /// link-local addresses are left out: a guest on another machine cannot
-/// use them. IPv6 is left out because the listener binds IPv4, like the
-/// "Share this machine" server. Reading interfaces sends nothing on the
-/// network.
-fn local_addresses() -> Vec<String> {
+/// use them. IPv6 is left out, like the "Share this machine" server.
+/// Reading interfaces sends nothing on the network.
+fn local_addresses() -> Vec<IpAddr> {
     let Ok(ifaces) = if_addrs::get_if_addrs() else {
         return Vec::new();
     };
@@ -523,7 +644,8 @@ fn local_addresses() -> Vec<String> {
             _ => None,
         })
         .collect();
-    v4.sort_by_key(|ip| !ip.is_private());
+    // Sorted fully so equal addresses are adjacent for `dedup`.
+    v4.sort_by_key(|ip| (!ip.is_private(), *ip));
     v4.dedup();
-    v4.into_iter().map(|ip| ip.to_string()).collect()
+    v4.into_iter().map(IpAddr::V4).collect()
 }

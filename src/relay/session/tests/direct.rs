@@ -268,3 +268,67 @@ fn direct_connections_default_on_and_only_false_turns_them_off() {
         assert_eq!(crate::relay::direct_connections_enabled(&db), on, "{v}");
     }
 }
+
+#[test]
+fn a_guest_probes_no_address_that_cannot_be_another_machine() {
+    use crate::relay::session::direct::probe_targets;
+    let c = |host: &str| Candidate {
+        host: host.into(),
+        port: 443,
+    };
+    let offered = vec![
+        c("127.0.0.1"),
+        c("127.0.0.2"),
+        c("::1"),
+        c("169.254.10.1"),
+        c("fe80::1"),
+        c("0.0.0.0"),
+        c("::"),
+        c("224.0.0.251"),
+        c("ff02::fb"),
+        c("192.168.1.20"),
+        c("10.0.0.5"),
+        c("fd00::5"),
+        c("studio.local"),
+    ];
+    let hosts = |v: Vec<Candidate>| v.into_iter().map(|c| c.host).collect::<Vec<_>>();
+    assert_eq!(
+        hosts(probe_targets(&offered, false)),
+        ["192.168.1.20", "10.0.0.5", "fd00::5", "studio.local"]
+    );
+    // The test allowance admits 127.0.0.1 and nothing else.
+    assert_eq!(
+        hosts(probe_targets(&offered, true)),
+        [
+            "127.0.0.1",
+            "192.168.1.20",
+            "10.0.0.5",
+            "fd00::5",
+            "studio.local"
+        ]
+    );
+}
+
+#[test]
+fn only_unexpired_tokens_count_as_live() {
+    let tokens = UpgradeTokens::default();
+    assert!(!tokens.any_live());
+    tokens.mint(Uuid::new_v4(), [1; 32], Duration::from_millis(30));
+    assert!(tokens.any_live());
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(!tokens.any_live());
+    assert!(tokens.is_empty(), "expired tokens are dropped");
+}
+
+#[tokio::test]
+async fn only_an_attached_direct_transport_counts_as_a_direct_attachment() {
+    let (registry, _cleanup) = SessionRegistry::new(timings());
+    let session = registry.create(guest(1), Role::Owner);
+    let pipe = registry.attach(&session).unwrap();
+    assert!(!registry.has_direct_attachment());
+    let (direct, _handoff) = registry.attach_direct(&session).unwrap();
+    drop(pipe);
+    assert!(registry.has_direct_attachment());
+    registry.detach(&session, direct.generation);
+    assert!(!registry.has_direct_attachment());
+}

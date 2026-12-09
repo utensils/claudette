@@ -23,7 +23,8 @@
 //!   gap is reported as `server-events-dropped` and the buffer is
 //!   delivered;
 //! - the pipe is closed once `transport_moved` arrived and no pipe request
-//!   is outstanding, or after `cutover_drain`.
+//!   is outstanding, or after `cutover_drain` (plus one `request` timeout
+//!   while requests are still outstanding then).
 //!
 //! Any failure leaves the session on the pipe. [`Transport::closed`] and
 //! [`Transport::is_connected`] describe the logical session: it closes
@@ -139,7 +140,13 @@ impl Shared {
                     .and_then(Value::as_str)
                     .and_then(|r| r.parse::<Role>().ok())
                 {
-                    let _ = self.role_tx.send(Some(r));
+                    // A direct socket restates the role when it starts:
+                    // only a real change wakes the watchers.
+                    self.role_tx.send_if_modified(|cur| {
+                        let changed = *cur != Some(r);
+                        *cur = Some(r);
+                        changed
+                    });
                 }
             }
             _ => {}
@@ -193,12 +200,23 @@ pub struct RelayTransport {
     server_name: String,
     role: watch::Receiver<Option<Role>>,
     path: watch::Receiver<TransportPath>,
+    host_offers_direct: bool,
 }
 
 impl Drop for RelayTransport {
     fn drop(&mut self) {
         for t in lock(&self.shared.tasks).drain(..) {
             t.abort();
+        }
+        // A direct socket's reader outlives the transport object; close it
+        // so the host sees the guest leave now (and starts the grace
+        // period) instead of at the liveness timeout.
+        if let Some(ws) = self.shared.direct()
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            rt.spawn(async move {
+                let _ = ws.close().await;
+            });
         }
     }
 }
@@ -272,6 +290,7 @@ impl RelayTransport {
                 .to_string(),
             role: role_rx,
             path: path_rx,
+            host_offers_direct: super::direct::hello_has(host_hello, super::direct::DIRECT_WSS),
         }
     }
 
@@ -301,6 +320,13 @@ impl RelayTransport {
     /// The `session_ended` reason, once the host ended the session.
     pub fn ended_reason(&self) -> Option<String> {
         lock(&self.shared.ended_reason).clone()
+    }
+
+    /// Whether the host's hello offered direct connections (`direct_wss`,
+    /// §11). Advisory: the upgrade still needs the guest and relay to
+    /// agree.
+    pub fn host_offers_direct(&self) -> bool {
+        self.host_offers_direct
     }
 
     /// The transport new requests go on: the relay pipe, or direct WSS
@@ -474,12 +500,16 @@ async fn commit(shared: &Arc<Shared>, upgraded: Upgraded) -> bool {
     let _ = shared.path_tx.send(TransportPath::Direct);
     let pump_task = tokio::spawn(pump(Arc::clone(shared), Arc::clone(&ws), events));
     shared.track(&pump_task);
-    // The pipe closes once drained, or after the drain window whatever is
-    // outstanding (its requests then fail with -3).
+    // The pipe closes once drained. Past the drain window, requests still
+    // outstanding get one request timeout more (as on the host); whatever
+    // is left then fails with -3.
     let drain = {
         let shared = Arc::clone(shared);
         tokio::spawn(async move {
             tokio::time::sleep(shared.timings.cutover_drain).await;
+            if !shared.pending.lock().await.is_empty() {
+                tokio::time::sleep(shared.timings.request).await;
+            }
             shared.channel.close().await;
         })
     };

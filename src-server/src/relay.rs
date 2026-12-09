@@ -139,6 +139,12 @@ pub(crate) trait SessionLink: Clone + Send + Sync + 'static {
     fn try_event(&self, value: &Value) -> Result<(), TrySendError>;
     /// Tell the guest its role changed. `false` when the queue is full.
     fn try_role_notice(&self, role: Role) -> bool;
+    /// Send the current role once when serving starts: a transport that
+    /// takes over a session (a direct socket) cannot know whether the
+    /// role changed during the cutover.
+    fn announce_role_at_start(&self) -> bool {
+        false
+    }
     /// Say why the session ended as the last message, then close.
     fn end_with(&self, reason: &'static str);
     /// Say `transport_moved` as the last event (§11.3). `false` when it
@@ -256,14 +262,20 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
     let mut signal_open = true;
     let mut ended_signal = session.ended_signal();
     let mut role = session.subscribe_role();
-    role.borrow_and_update();
+    // The role as of now, marked seen in the same step, so a change
+    // between the move and here is never lost.
+    let current_role = *role.borrow_and_update();
     let mut role_open = true;
-    let mut role_notice: Option<Role> = None;
+    let mut role_notice: Option<Role> = link.announce_role_at_start().then_some(current_role);
     let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS));
     let mut slot: Option<OwnedSemaphorePermit> = None;
+    let timings = session.timings();
     // Set once the session moved to a direct transport: this one then
-    // only answers the requests it already carried.
+    // only answers the requests it already carried, for `cutover_drain`.
     let mut drain_until: Option<tokio::time::Instant> = None;
+    // Past `cutover_drain` with requests still running: wait for them,
+    // for at most one `request` timeout more, reading nothing new.
+    let mut overtime = false;
     loop {
         // Checked first so a session that ended between attaching and
         // here never serves a request, and a moved transport still stops
@@ -304,7 +316,7 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
                         link.abort();
                         break;
                     }
-                    drain_until = Some(tokio::time::Instant::now() + DRAIN_AFTER_MOVE);
+                    drain_until = Some(tokio::time::Instant::now() + timings.cutover_drain);
                 }
                 AttachSignal::Moved => {}
             }
@@ -339,7 +351,20 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
             }
             _ = ended_signal.changed() => {}
             _ = link.ended() => break,
-            _ = tokio::time::sleep_until(drain_at), if drain_until.is_some() => break,
+            _ = tokio::time::sleep_until(drain_at), if drain_until.is_some() => {
+                // The slot is a permit taken ahead of a request, not one
+                // running.
+                let running = MAX_IN_FLIGHT_REQUESTS
+                    - in_flight.available_permits()
+                    - usize::from(slot.is_some());
+                if overtime || running == 0 {
+                    break;
+                }
+                overtime = true;
+                slot = None;
+                drain_until = Some(tokio::time::Instant::now() + timings.request);
+            }
+            _ = Arc::clone(&in_flight).acquire_many_owned(MAX_IN_FLIGHT_REQUESTS as u32), if overtime => break,
             changed = role.changed(), if role_open => {
                 if changed.is_err() {
                     role_open = false;
@@ -349,7 +374,7 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
                 // full; the role itself already applies.
                 role_notice = Some(*role.borrow_and_update());
             }
-            permit = Arc::clone(&in_flight).acquire_owned(), if slot.is_none() => {
+            permit = Arc::clone(&in_flight).acquire_owned(), if slot.is_none() && !overtime => {
                 slot = permit.ok();
             }
             msg = requests.next_request(), if slot.is_some() => match msg {
@@ -383,11 +408,6 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
     }
     link.close().await;
 }
-
-/// How long a moved transport keeps answering the requests it carried
-/// before the host closes it (§11.3 step 4, §15). The guest normally
-/// closes it sooner, once those are answered.
-pub const DRAIN_AFTER_MOVE: std::time::Duration = std::time::Duration::from_secs(30);
 
 async fn handle_request<L: SessionLink>(
     host: Arc<dyn RpcHost>,
@@ -449,6 +469,46 @@ async fn handle_request<L: SessionLink>(
         _ => {}
     }
     link.respond(&handler::rpc_envelope(id, result)).await;
+}
+
+/// Accept relayed sessions through `signaling` for `host`. The direct
+/// listener is set up (not started: it binds on a session's first offer)
+/// only when `relay_direct_connections` is on in `db_path`; otherwise the
+/// host's hello does not offer `direct_wss`. Separate from
+/// [`start_relay_host_with_direct`] so tests can run it on an in-process
+/// relay.
+pub fn start_acceptor(
+    db_path: &Path,
+    signaling: Arc<dyn Signaling>,
+    host: Arc<dyn RpcHost>,
+    server_name: String,
+    app_version: &str,
+    timings: SessionTimings,
+    direct_config: DirectListenerConfig,
+) -> (AcceptorHandle, Option<Arc<DirectListener>>) {
+    let direct_on = Database::open(db_path)
+        .map(|db| claudette::relay::direct_connections_enabled(&db))
+        .unwrap_or(true);
+    let direct = direct_on.then(|| {
+        Arc::new(DirectListener::new(
+            Arc::clone(&host),
+            server_name.clone(),
+            direct_config,
+        ))
+    });
+    let acceptor = run_acceptor(
+        signaling,
+        Arc::new(RpcSessionServer::new(host)),
+        AcceptorConfig {
+            server_name,
+            app_version: app_version.to_string(),
+            timings,
+            direct: direct
+                .clone()
+                .map(|d| d as Arc<dyn claudette::relay::session::DirectOffer>),
+        },
+    );
+    (acceptor, direct)
 }
 
 /// The relay host of a running app or server: the relay client and the
@@ -576,27 +636,14 @@ pub async fn start_relay_host_with_direct(
     let _ = client.set_connectable(true).await;
     let client = Arc::new(client);
     let signaling: Arc<dyn Signaling> = Arc::clone(&client) as Arc<dyn Signaling>;
-    let direct_on = Database::open(db_path)
-        .map(|db| claudette::relay::direct_connections_enabled(&db))
-        .unwrap_or(true);
-    let direct = direct_on.then(|| {
-        Arc::new(DirectListener::new(
-            Arc::clone(&host),
-            server_name.clone(),
-            direct_config,
-        ))
-    });
-    let acceptor = run_acceptor(
+    let (acceptor, direct) = start_acceptor(
+        db_path,
         signaling,
-        Arc::new(RpcSessionServer::new(host)),
-        AcceptorConfig {
-            server_name,
-            app_version: app_version.to_string(),
-            timings: SessionTimings::default(),
-            direct: direct
-                .clone()
-                .map(|d| d as Arc<dyn claudette::relay::session::DirectOffer>),
-        },
+        host,
+        server_name,
+        app_version,
+        SessionTimings::default(),
+        direct_config,
     );
     tracing::info!(target: "claudette::relay", origin = %client.origin().as_str(), "accepting relayed sessions");
     Ok(Some(RelayHost {
