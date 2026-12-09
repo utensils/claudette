@@ -26,10 +26,7 @@ export function useChatTarget(version: DocumentVersion | undefined): ChatTarget 
     getChatSession(sessionId)
       .then((session) => {
         if (!stale) {
-          setProbed({
-            sessionId,
-            probe: { kind: "found", status: session.status === "Archived" ? "Archived" : "Active" },
-          });
+          setProbed({ sessionId, probe: { kind: "found", session } });
         }
       })
       .catch((err: unknown) => {

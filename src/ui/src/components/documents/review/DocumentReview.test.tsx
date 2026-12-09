@@ -295,6 +295,15 @@ describe("DocumentReview: history and selection", () => {
     expect(mocks.diffDocumentVersions).toHaveBeenCalledWith(DOC, 2, 3, "text");
   });
 
+  it("deep link: the pane's History button (open, then show the library) lands on the shown version", async () => {
+    const s = useAppStore.getState();
+    s.openDocumentInLibrary(DOC, 2);
+    s.openDocuments();
+    expect(useAppStore.getState().openDocument).toEqual({ documentId: DOC, version: 2, compareTo: null });
+    await mount();
+    expect(frames().map((f) => f.dataset.version)).toEqual(["2"]);
+  });
+
   it("falls back to the current version for a version that does not exist", async () => {
     show(9, 8);
     await mount();
@@ -630,6 +639,18 @@ describe("DocumentReview: open chat", () => {
     expect(s.selectedWorkspaceId).toBe("w1");
     expect(s.selectedSessionIdByWorkspaceId.w1).toBe("s1");
     expect(s.documentsOpen).toBe(false);
+    // Sessions the store had not loaded are added, as the scheduler's open does.
+    expect(s.sessionsByWorkspace.w1?.map((x) => x.id)).toEqual(["s1"]);
+  });
+
+  it("deactivates the workspace's file tab so the chat is what shows, like a chat tab click", async () => {
+    const clearActiveFileTab = vi.fn();
+    useAppStore.setState({ clearActiveFileTab });
+    mocks.getChatSession.mockResolvedValue({ id: "s1", workspace_id: "w1", status: "Active" });
+    show(2);
+    await mount();
+    await actUi(() => openChat().click());
+    expect(clearActiveFileTab).toHaveBeenCalledExactlyOnceWith("w1");
   });
 
   it("uses the shown version's session, not the document's first", async () => {
@@ -714,6 +735,30 @@ describe("DocumentReview: tags, actions and events", () => {
     await actUi(() => button("Add").click());
     await settle();
     expect(mocks.updateDocumentMeta).toHaveBeenCalledExactlyOnceWith(DOC, { tags: ["perf", "ci"] });
+  });
+
+  it("stays disabled until the reload lands, so a second edit cannot be built from the old list", async () => {
+    mocks.getDocument.mockResolvedValue(record({ tags: ["perf", "ci"] }));
+    mocks.updateDocumentMeta.mockResolvedValue({ document: record(), warnings: [] });
+    show();
+    await mount();
+    const remove = (tag: string) =>
+      document.querySelector<HTMLButtonElement>(`button[aria-label="Remove tag ${tag}"]`)!;
+    let release!: (r: DocumentRecord) => void;
+    mocks.getDocument.mockReturnValueOnce(new Promise<DocumentRecord>((r) => (release = r)));
+    await actUi(() => remove("perf").click());
+    await settle();
+    expect(mocks.updateDocumentMeta).toHaveBeenCalledExactlyOnceWith(DOC, { tags: ["ci"] });
+    // The update is done but the reload has not landed: the list on screen is still old.
+    expect(remove("ci").disabled).toBe(true);
+    await actUi(() => remove("ci").click());
+    expect(mocks.updateDocumentMeta).toHaveBeenCalledTimes(1);
+
+    await actUi(() => release(record({ tags: ["ci"] })));
+    await settle();
+    expect(remove("ci").disabled).toBe(false);
+    await actUi(() => remove("ci").click());
+    expect(mocks.updateDocumentMeta).toHaveBeenLastCalledWith(DOC, { tags: [] });
   });
 
   it("removes a tag", async () => {

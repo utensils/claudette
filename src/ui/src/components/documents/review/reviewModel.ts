@@ -3,6 +3,7 @@ import type {
   DocumentProvenance,
   DocumentVersion,
 } from "../../../types/documents";
+import type { ChatSession } from "../../../types/chat";
 import type { OpenDocument } from "../../../stores/slices/documentsSlice";
 
 /** The most diff rows the review view draws. The core stops sending rows
@@ -140,7 +141,7 @@ export type ChatTargetReason =
 
 export type ChatTarget =
   | { kind: "checking" }
-  | { kind: "ok"; workspaceId: string; sessionId: string }
+  | { kind: "ok"; workspaceId: string; session: ChatSession }
   | { kind: "unavailable"; reason: ChatTargetReason };
 
 /** The shape of a workspace the check needs. */
@@ -152,7 +153,7 @@ export interface WorkspaceLike {
 /** What can be learned about the session without asking again. */
 export type SessionProbe =
   | { kind: "unknown" }
-  | { kind: "found"; status: "Active" | "Archived" }
+  | { kind: "found"; session: ChatSession }
   | { kind: "missing" }
   | { kind: "failed" };
 
@@ -183,8 +184,8 @@ export function chatTarget(
     case "failed":
       return { kind: "unavailable", reason: "check_failed" };
     case "found":
-      return probe.status === "Active"
-        ? { kind: "ok", workspaceId, sessionId }
+      return probe.session.status === "Active"
+        ? { kind: "ok", workspaceId, session: probe.session }
         : { kind: "unavailable", reason: "session_archived" };
   }
 }

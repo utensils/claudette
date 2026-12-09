@@ -13,7 +13,7 @@ export interface ProvenancePanelProps {
   version: DocumentVersion | undefined;
   chat: ChatTarget;
   onOpenChat: () => void;
-  onTagsUpdated: () => void;
+  onTagsUpdated: () => Promise<void>;
   /** The version Restore would copy, or `null` for the current version. */
   restoreFrom: number | null;
   /** The number the restored copy would get. */

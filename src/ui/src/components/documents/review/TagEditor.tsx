@@ -11,7 +11,7 @@ export interface TagEditorProps {
    *  a copy this component keeps. */
   tags: readonly string[];
   /** The core accepted the edit. */
-  onUpdated: () => void;
+  onUpdated: () => Promise<void>;
 }
 
 /** Add and remove tags through the core's update (it dedupes and limits;
@@ -32,7 +32,9 @@ export function TagEditor({ documentId, tags, onUpdated }: TagEditorProps) {
     setError(null);
     try {
       await updateDocumentMeta(documentId, { tags: next });
-      onUpdated();
+      // Stay disabled until the reload lands: a second edit built from the
+      // old list could bring back a tag that was just removed.
+      await onUpdated();
       return true;
     } catch (err) {
       setError(t("review.tag_failed", { message: err instanceof Error ? err.message : String(err) }));

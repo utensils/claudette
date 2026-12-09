@@ -127,9 +127,17 @@ function ReviewView({ open }: { open: OpenDocument }) {
 
   const onOpenChat = () => {
     if (chat.kind !== "ok") return;
+    // The same steps as opening a session from the scheduler, then a chat
+    // tab click: the store may not have loaded this workspace's sessions,
+    // and an active file tab would keep the chat out of view.
     const state = useAppStore.getState();
-    state.selectWorkspace(chat.workspaceId);
-    state.selectSession(chat.workspaceId, chat.sessionId);
+    const { workspaceId, session } = chat;
+    if (!state.sessionsByWorkspace[workspaceId]?.some((s) => s.id === session.id)) {
+      state.addChatSession(session);
+    }
+    state.selectWorkspace(workspaceId);
+    state.clearActiveFileTab(workspaceId);
+    state.selectSession(workspaceId, session.id);
     state.closeDocuments();
   };
 
@@ -168,7 +176,7 @@ function ReviewView({ open }: { open: OpenDocument }) {
           version={shownVersion}
           chat={chat}
           onOpenChat={onOpenChat}
-          onTagsUpdated={() => void reload()}
+          onTagsUpdated={reload}
           restoreFrom={target}
           restoreAs={current + 1}
           restoring={restoring}
