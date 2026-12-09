@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { GroupedList, ListRow, NavBar, PillButton, PillRow, SectionHeader, TextInputRow } from "../design";
+import { Screen } from "../shell/Screen";
+import styles from "./RelayScreen.module.css";
 import {
   relayBeginEnrol,
   relayCancel,
@@ -46,13 +50,12 @@ type Phase =
 
 const ENROL_POLL_MS = 2000;
 const DEVICES_REFRESH_MS = 10000;
-// Where the desktop shows enrolment QR codes and codes (#1121).
-const ADD_A_DEVICE = "Settings → Relay → Add a device → Show a code";
 
 // Relay sign-in, enrolment and the account's machines (#1122). Every
 // relay operation runs in Rust core; this screen only steps through it and
 // never interprets error text: progress states say whether to go on.
 export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
+  const { t } = useTranslation("relay");
   const [status, setStatus] = useState<RelayStatus | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [devices, setDevices] = useState<RelayDevice[]>([]);
@@ -169,10 +172,10 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
           setError(null);
           break;
         case "retrying":
-          setError(`${p.message} Retrying…`);
+          setError(t("retrying", { message: p.message }));
           break;
         case "denied":
-          setError("The other device declined this phone.");
+          setError(t("declined"));
           setPhase({ kind: "choose" });
           break;
         case "failed":
@@ -191,7 +194,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
           break;
       }
     },
-    [enrolled],
+    [enrolled, t],
   );
 
   // Poll the enrolment while it waits for the other device: one request
@@ -204,7 +207,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
     const timer = window.setInterval(() => {
       if (inFlight || cancelled) return;
       if (Date.now() > deadline) {
-        setError("The request expired before it was approved. Start again.");
+        setError(t("expired"));
         void relayCancel();
         setPhase({ kind: "choose" });
         return;
@@ -227,7 +230,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [phase, applyEnrolProgress]);
+  }, [phase, applyEnrolProgress, t]);
 
   // Poll single sign-on at the interval the relay asked for, the same way.
   useEffect(() => {
@@ -239,7 +242,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
     const timer = window.setInterval(() => {
       if (inFlight || cancelled) return;
       if (Date.now() > deadline) {
-        setError("Sign-in expired. Start again.");
+        setError(t("signin_expired"));
         void relayCancel();
         setPhase({ kind: "choose" });
         return;
@@ -253,10 +256,10 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
               setError(null);
               break;
             case "retrying":
-              setError(`${p.message} Retrying…`);
+              setError(t("retrying", { message: p.message }));
               break;
             case "denied":
-              setError("Sign-in was declined.");
+              setError(t("signin_declined"));
               setPhase({ kind: "choose" });
               break;
             case "failed":
@@ -282,7 +285,7 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [phase]);
+  }, [phase, t]);
 
   // Keep the machine list current while it is shown.
   useEffect(() => {
@@ -296,14 +299,12 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
 
   const handleScan = async () => {
     setError(null);
-    const content = await scanQr();
-    if (!content) {
-      setError(
-        "No QR detected. Try again, or enter the relay address and code.",
-      );
+    const outcome = await scanQr();
+    if (!outcome.ok) {
+      setError(outcome.reason === "denied" ? t("camera_denied") : t("no_qr"));
       return;
     }
-    void begin(content);
+    void begin(outcome.content);
   };
 
   const handleSignIn = async () => {
@@ -399,104 +400,60 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
       await navigator.clipboard.writeText(url);
       setError(null);
     } catch {
-      setError("Could not copy. Select the link and copy it instead.");
+      setError(t("copy_failed"));
     }
   };
 
+  const fingerprint = (value: string) => <p className={styles.fingerprint}>{value}</p>;
+  const hint = (text: string) => <p className={styles.hint}>{text}</p>;
+
   return (
-    <div className="shell">
-      <header className="header header-row">
-        <div>
-          <h1>Relay</h1>
-          <p className="subtitle">
-            {status?.relay_url ?? "Reach your machines from anywhere"}
-          </p>
-        </div>
-        <button className="ghost-btn" onClick={onBack}>
-          Back
-        </button>
-      </header>
-      <main className="main">
-        {phase.kind === "loading" && <p className="status">Loading…</p>}
+    <Screen header={<NavBar variant="compact" title={t("title")} subtitle={status?.relay_url ?? t("subtitle")} onBack={onBack} />}>
+      {phase.kind === "loading" ? hint(t("loading")) : null}
 
-        {status && !status.supported && (
-          <p className="hint">{status.unsupported_reason}</p>
-        )}
+      {status && !status.supported ? hint(status.unsupported_reason ?? "") : null}
 
-        {phase.kind === "choose" && status?.supported && (
-          <>
-            <section className="connect-section">
-              <h2 className="section-title">Add this phone to your account</h2>
-              <p className="hint">
-                On your desktop, open {ADD_A_DEVICE}, then scan the QR code it
-                shows.
-              </p>
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() => void handleScan()}
-              >
-                Scan QR code
-              </button>
-            </section>
-            <section className="connect-section">
-              <h2 className="section-title">Or enter it by hand</h2>
-              <input
-                className="paste-input"
-                placeholder="relay.example.com"
-                value={relayUrl}
-                onChange={(e) => setRelayUrl(e.target.value)}
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-              <input
-                className="paste-input"
-                placeholder="Code from Show a code"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                autoCapitalize="characters"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-              <button
-                className="secondary"
+      {phase.kind === "choose" && status?.supported ? (
+        <>
+          <section className={styles.section}>
+            <SectionHeader title={t("add_title")} />
+            {hint(t("add_body"))}
+            <PillRow>
+              <PillButton label={t("scan")} variant="primary" disabled={busy} onPress={() => void handleScan()} />
+            </PillRow>
+          </section>
+          <section className={styles.section}>
+            <SectionHeader title={t("by_hand")} />
+            <TextInputRow label={t("relay_address")} placeholder={t("relay_address_placeholder")} value={relayUrl} onChange={setRelayUrl} />
+            <TextInputRow label={t("code_label")} placeholder={t("code_placeholder")} value={code} onChange={setCode} />
+            <PillRow>
+              <PillButton
+                label={t("use_code")}
                 disabled={busy || !relayUrl.trim() || !code.trim()}
-                onClick={() => void begin(relayUrl, code)}
-              >
-                Use code
-              </button>
-              <button
-                className="secondary"
+                onPress={() => void begin(relayUrl, code)}
+              />
+              <PillButton
+                label={t("sso")}
+                variant="ghost"
                 disabled={busy || !relayUrl.trim()}
-                onClick={() => void handleSignIn()}
-              >
-                Sign in with single sign-on
-              </button>
-            </section>
-          </>
-        )}
+                onPress={() => void handleSignIn()}
+              />
+            </PillRow>
+          </section>
+        </>
+      ) : null}
 
-        {phase.kind === "already" && (
-          <section className="connect-section">
-            <h2 className="section-title">Already in a relay account</h2>
-            <p className="hint">
-              This phone is already in a relay account: {status?.relay_url}.
-              To use this code instead, remove the relay from this phone and
-              add it again. The phone gets a new key; revoke its old entry from
-              your desktop.
-            </p>
-            <button
-              className="primary"
+      {phase.kind === "already" ? (
+        <section className={styles.section}>
+          <SectionHeader title={t("already_title")} />
+          {hint(t("already_body", { url: status?.relay_url ?? "" }))}
+          <PillRow>
+            <PillButton label={t("replace")} disabled={busy} onPress={() => void handleReplace(phase.link)} />
+            <PillButton
+              label={t("keep")}
+              variant="ghost"
               disabled={busy}
-              onClick={() => void handleReplace(phase.link)}
-            >
-              Remove relay from this phone and add it again
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
+              onPress={() =>
                 setPhase(
                   status?.removed
                     ? { kind: "removed", reason: status.removed }
@@ -505,171 +462,102 @@ export function RelayScreen({ initialLink, onConnected, onBack }: Props) {
                       : { kind: "devices" },
                 )
               }
-            >
-              Keep the current account
-            </button>
-          </section>
-        )}
+            />
+          </PillRow>
+        </section>
+      ) : null}
 
-        {phase.kind === "removed" && (
-          <section className="connect-section">
-            <h2 className="section-title">The relay needs attention</h2>
-            <p className="hint">{phase.reason}</p>
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => void handleReset()}
-            >
-              Remove relay from this phone
-            </button>
-          </section>
-        )}
+      {phase.kind === "removed" ? (
+        <section className={styles.section}>
+          <SectionHeader title={t("removed_title")} />
+          {hint(phase.reason)}
+          <PillRow>
+            <PillButton label={t("remove")} disabled={busy} onPress={() => void handleReset()} />
+          </PillRow>
+        </section>
+      ) : null}
 
-        {phase.kind === "off" && (
-          <section className="connect-section">
-            <h2 className="section-title">The relay is turned off</h2>
-            <p className="hint">
-              This phone is still in your relay account. Turn the relay back on
-              to reach your machines. To remove the phone from the account,
-              revoke it from your desktop.
-            </p>
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => void handleTurnOn()}
-            >
-              Turn the relay on
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => void handleReset()}
-            >
-              Remove relay from this phone
-            </button>
-          </section>
-        )}
+      {phase.kind === "off" ? (
+        <section className={styles.section}>
+          <SectionHeader title={t("off_title")} />
+          {hint(t("off_body"))}
+          <PillRow>
+            <PillButton label={t("turn_on")} disabled={busy} onPress={() => void handleTurnOn()} />
+            <PillButton label={t("remove")} variant="ghost" disabled={busy} onPress={() => void handleReset()} />
+          </PillRow>
+        </section>
+      ) : null}
 
-        {phase.kind === "signing-in" && (
-          <section className="connect-section">
-            <h2 className="section-title">Finish signing in</h2>
-            <p className="hint">
-              Open this link in your browser and check that it shows the code{" "}
-              <strong className="fingerprint">{phase.started.user_code}</strong>.
-            </p>
-            <a
-              className="relay-link"
-              href={phase.started.browser_url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {phase.started.browser_url}
-            </a>
-            <button
-              className="secondary"
-              onClick={() => void copyLink(phase.started.browser_url)}
-            >
-              Copy link
-            </button>
-            <p className="status">Waiting for sign-in…</p>
-            <button className="secondary" onClick={() => void handleCancel()}>
-              Cancel
-            </button>
-          </section>
-        )}
+      {phase.kind === "signing-in" ? (
+        <section className={styles.section}>
+          <SectionHeader title={t("signin_title")} />
+          {hint(t("signin_body"))}
+          {fingerprint(phase.started.user_code)}
+          <a className={styles.link} href={phase.started.browser_url} target="_blank" rel="noreferrer">
+            {phase.started.browser_url}
+          </a>
+          {hint(t("signin_waiting"))}
+          <PillRow>
+            <PillButton label={t("copy_link")} variant="ghost" onPress={() => void copyLink(phase.started.browser_url)} />
+            <PillButton label={t("cancel")} variant="ghost" onPress={() => void handleCancel()} />
+          </PillRow>
+        </section>
+      ) : null}
 
-        {phase.kind === "waiting" && (
-          <section className="connect-section">
-            <h2 className="section-title">Approve on your other device</h2>
-            <p className="hint">
-              Your desktop shows a request from this phone. Approve it only if
-              it shows this fingerprint:
-            </p>
-            <p className="fingerprint">{phase.started.device_fingerprint}</p>
-            <p className="status">Waiting for approval…</p>
-            <button className="secondary" onClick={() => void handleCancel()}>
-              Cancel
-            </button>
-          </section>
-        )}
+      {phase.kind === "waiting" ? (
+        <section className={styles.section}>
+          <SectionHeader title={t("approve_title")} />
+          {hint(t("approve_body"))}
+          {fingerprint(phase.started.device_fingerprint)}
+          {hint(t("approve_waiting"))}
+          <PillRow>
+            <PillButton label={t("cancel")} variant="ghost" onPress={() => void handleCancel()} />
+          </PillRow>
+        </section>
+      ) : null}
 
-        {phase.kind === "confirm" && (
-          <section className="connect-section">
-            <h2 className="section-title">Check the account</h2>
-            <p className="hint">
-              Does the device that approved this phone show this account
-              fingerprint?
-            </p>
-            <p className="fingerprint">{phase.accountFingerprint}</p>
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => void handleConfirm(true)}
-            >
-              They match
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => void handleConfirm(false)}
-            >
-              They don't match
-            </button>
-          </section>
-        )}
+      {phase.kind === "confirm" ? (
+        <section className={styles.section}>
+          <SectionHeader title={t("confirm_title")} />
+          {hint(t("confirm_body"))}
+          {fingerprint(phase.accountFingerprint)}
+          <PillRow>
+            <PillButton label={t("match")} variant="primary" disabled={busy} onPress={() => void handleConfirm(true)} />
+            <PillButton label={t("no_match")} variant="ghost" disabled={busy} onPress={() => void handleConfirm(false)} />
+          </PillRow>
+        </section>
+      ) : null}
 
-        {phase.kind === "devices" && (
-          <section className="connect-section">
-            <h2 className="section-title">Your machines</h2>
-            {devices.length === 0 && !busy && !error && (
-              <p className="hint">
-                No other machines in this account yet. Turn on the relay on
-                your desktop to see it here.
-              </p>
-            )}
-            <ul className="conn-list">
-              {devices.map((d) => {
-                const reachable = d.online?.connectable === true;
-                return (
-                  <li key={d.device_id} className="conn-row">
-                    <button
-                      className="conn-row-main"
-                      disabled={busy || !reachable}
-                      onClick={() => void handleConnect(d)}
-                    >
-                      <span className="conn-name">{d.name}</span>
-                      <span className="conn-host">
-                        {d.kind} ·{" "}
-                        {reachable
-                          ? "online"
-                          : d.online
-                            ? "online, not accepting sessions"
-                            : "offline"}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => void loadDevices()}
-            >
-              {busy ? "Working…" : "Refresh"}
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => void handleTurnOff()}
-            >
-              Turn off the relay on this phone
-            </button>
-          </section>
-        )}
+      {phase.kind === "devices" ? (
+        <section className={styles.section}>
+          <SectionHeader title={t("machines")} />
+          {devices.length === 0 && !busy && !error ? hint(t("no_machines")) : null}
+          <GroupedList label={t("machines")}>
+            {devices.map((d) => {
+              const reachable = d.online?.connectable === true;
+              const state = reachable ? t("online") : d.online ? t("online_busy") : t("offline");
+              return (
+                <ListRow
+                  key={d.device_id}
+                  title={d.name}
+                  subtitle={`${d.kind} · ${state}`}
+                  onPress={busy || !reachable ? undefined : () => void handleConnect(d)}
+                />
+              );
+            })}
+          </GroupedList>
+          <PillRow>
+            <PillButton label={busy ? t("working") : t("refresh")} variant="ghost" disabled={busy} onPress={() => void loadDevices()} />
+            <PillButton label={t("turn_off")} variant="ghost" disabled={busy} onPress={() => void handleTurnOff()} />
+          </PillRow>
+        </section>
+      ) : null}
 
-        {error && <div className="error">{error}</div>}
-      </main>
-    </div>
+      {error ? (
+        <p role="alert" className={styles.hint}>
+          {error}
+        </p>
+      ) : null}
+    </Screen>
   );
 }

@@ -6,8 +6,8 @@
 //
 // Differences from the desktop script:
 //   * plain `.css` files are scanned too (this package has no `.module`-only rule);
-//   * the legacy screens' stylesheet is exempt until item D replaces it
-//     (LEGACY_FILES below; do not extend it, shrink it);
+//   * LEGACY_FILES lists stylesheets exempt from the rule; it is empty now
+//     that the old screens (and src/styles.css) are gone. Do not extend it;
 //   * comment lines are skipped, so issue references like `(#1122)` are not
 //     mistaken for a short hex colour.
 //
@@ -24,7 +24,7 @@ const scanRoot = resolve(root, "src");
 const EXTENSIONS = [".css", ".tsx", ".ts"];
 const THEME_FILE = "src/design/theme.css";
 // Written before the design system; replaced by item D. Exact files only.
-const LEGACY_FILES = new Set(["src/styles.css"]);
+const LEGACY_FILES = new Set([]);
 
 const HEX_RE = /#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/;
 const FUNC_RE = /\b(rgba?|hsla?)\(/;

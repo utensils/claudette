@@ -16,5 +16,6 @@
   "model_source_provider": "reported by the provider",
   "client_not_connected": "Not connected to the server.",
   "client_inbox_unreadable": "The host sent an inbox this app can't read.",
-  "client_answer_kind_mismatch": "This answer doesn't match the item it was sent for."
+  "client_answer_kind_mismatch": "This answer doesn't match the item it was sent for.",
+  "selected": "Selected"
 }

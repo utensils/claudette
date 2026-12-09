@@ -1,0 +1,68 @@
+.intro {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding-top: calc(var(--space-6) + var(--safe-top));
+}
+
+.title {
+  margin: 0;
+  font-size: min(var(--type-display-size), 44px);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: var(--type-display-lh);
+  overflow-wrap: anywhere;
+}
+
+.body,
+.hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  overflow-wrap: anywhere;
+}
+
+.scan {
+  gap: var(--space-3);
+}
+
+.code,
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.alert {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.error {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  overflow-wrap: anywhere;
+}
+
+.footnote {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+}
+
+.sheetTitle {
+  margin: 0;
+  font-size: var(--type-sheet-size);
+  font-weight: 600;
+  line-height: var(--type-sheet-lh);
+}
