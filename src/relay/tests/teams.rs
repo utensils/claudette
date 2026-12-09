@@ -458,7 +458,186 @@ async fn a_rewritten_invite_record_is_refused() {
         "{err:?}"
     );
 
+    // 5-7. A record Sean's device really signed, for another relay, for
+    //    another invite id, or a reply naming another inviter account.
+    let sean_dev = device_a().public_identity().ed25519_public;
+    let signed = |origin: &str, invite_id: Uuid, link: &InviteLink, expires_at: u64| {
+        let rec = TeamInviteRecord {
+            relay_origin: origin.to_string(),
+            invite_id,
+            team_id: team,
+            inviter_account_id: sean_id,
+            inviter_device_id: sean_dev,
+            audience: InviteAudience::Link {
+                secret_hash: Sha256::digest(link.secret()).into(),
+            },
+            expires_at,
+        }
+        .to_bytes();
+        let sig = device_a().sign(&rec);
+        (rec, sig)
+    };
+    let origin = phoenix.relay.origin.as_str().to_string();
+    for case in ["origin", "invite id", "inviter"] {
+        let invite = a.client.create_link_invite(team, None).await.unwrap();
+        let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
+        let (rec, sig) = match case {
+            "origin" => signed(
+                "https://relay.example.com",
+                invite.invite_id,
+                &link,
+                invite.expires_at,
+            ),
+            "invite id" => signed(&origin, Uuid::new_v4(), &link, invite.expires_at),
+            _ => signed(&origin, invite.invite_id, &link, invite.expires_at),
+        };
+        let other = Uuid::new_v4().to_string();
+        phoenix.relay.lock().teams_fake.tamper_redeem = Some(Box::new(move |r| {
+            r["invite"]["record"] = json!(b64(&rec));
+            r["invite"]["signature"] = json!(b64(&sig));
+            if case == "inviter" {
+                r["inviter"]["account_id"] = json!(other);
+            }
+        }));
+        let err = b.client.redeem_invite_link(&link).await.unwrap_err();
+        let want = match case {
+            "origin" => "team invite is for another relay",
+            "invite id" => "team invite id",
+            _ => "team invite inviter",
+        };
+        assert_eq!(err, RelayError::Mismatch(want), "{case}");
+    }
+
     assert!(b.client.pin(sean_id).unwrap().is_none());
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// A targeted invite the relay serves to the wrong account: the record,
+/// though Sean signed it, targets someone else, so accepting it is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_targeted_invite_for_another_account_is_refused() {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (a, sean_id) = sean(&phoenix).await;
+    let (b, kim_id) = kim(&phoenix).await;
+    let team = a.client.create_team("Platform").await.unwrap();
+    let invite = a
+        .client
+        .create_targeted_invite(team, kim_id, None)
+        .await
+        .unwrap();
+    let rec = TeamInviteRecord {
+        relay_origin: phoenix.relay.origin.as_str().to_string(),
+        invite_id: invite.invite_id,
+        team_id: team,
+        inviter_account_id: sean_id,
+        inviter_device_id: device_a().public_identity().ed25519_public,
+        audience: InviteAudience::Account(Uuid::new_v4()),
+        expires_at: invite.expires_at,
+    }
+    .to_bytes();
+    let sig = device_a().sign(&rec);
+    phoenix.relay.lock().teams_fake.tamper_redeem = Some(Box::new(move |r| {
+        r["invite"]["record"] = json!(b64(&rec));
+        r["invite"]["signature"] = json!(b64(&sig));
+    }));
+    let err = b
+        .client
+        .accept_team_invite(invite.invite_id)
+        .await
+        .unwrap_err();
+    assert_eq!(err, RelayError::Mismatch("team invite audience"));
+    assert!(b.client.pin(sean_id).unwrap().is_none());
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// A link's fingerprint is checked even when the inviter is already
+/// pinned: a wrong one is refused, not waved through by the pin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wrong_link_fingerprint_is_refused_for_a_pinned_inviter() {
+    let phoenix = FakePhoenix::start().await;
+    let (a, sean_id, b, _, _) = platform(&phoenix).await;
+    assert!(b.client.pin(sean_id).unwrap().is_some());
+    let team = a.client.create_team("Infra").await.unwrap();
+    let invite = a.client.create_link_invite(team, None).await.unwrap();
+    let url = invite.url.as_ref().unwrap().expose().to_string();
+    let wrong = fingerprint_digits(&device_mallory().public_identity().fingerprint);
+    let (head, _) = url.split_once("&fp=").unwrap();
+    let link = InviteLink::parse(&format!("{head}&fp={wrong}")).unwrap();
+    let err = b.client.redeem_invite_link(&link).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            RelayError::Trust(TrustError::FingerprintMismatch { .. })
+        ),
+        "{err:?}"
+    );
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// While a redeem runs, no teammate is pinned on first use: the team the
+/// redeem joins already lists the inviter before its checks have run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_first_use_pin_while_a_redeem_runs() {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (a, sean_id) = sean(&phoenix).await;
+    let (b, kim_id) = kim(&phoenix).await;
+    let team = a.client.create_team("Platform").await.unwrap();
+    let hold = b.client.inner.teams.begin_redeem();
+    phoenix
+        .relay
+        .lock()
+        .teams_fake
+        .teams
+        .get_mut(&team)
+        .unwrap()
+        .members
+        .push(kim_id);
+    b.client.refresh_teams();
+    wait_teams(&b, "Sean waiting", |s| {
+        contact(s, sean_id).is_some_and(|c| matches!(c.status, ContactStatus::Unavailable { .. }))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(b.client.pin(sean_id).unwrap().is_none());
+    drop(hold);
+    wait_teams(&b, "Sean pinned", |s| {
+        contact(s, sean_id).is_some_and(|c| c.status == ContactStatus::Pinned)
+    })
+    .await;
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// A pin stored meanwhile (a race with another path) is never replaced by
+/// a first-use pin of another root: it is an identity change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_use_pin_never_replaces_another_root() {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (a, sean_id) = sean(&phoenix).await;
+    let (b, _) = kim(&phoenix).await;
+    let m = device_mallory();
+    let other = crate::relay::device_log::VerifiedLog::verify(
+        sean_id,
+        &[add_record(sean_id, &m, &m, 0, [0; 32], "Sean's Mac")],
+    )
+    .unwrap();
+    b.client.inner.pins.pin_first(&other, false, None).unwrap();
+    let real = a.client.own_pin().unwrap().unwrap().log().clone();
+    let err = crate::relay::teams::pin_teammate(&b.client.inner, sean_id, &real, None).unwrap_err();
+    assert!(
+        matches!(err, RelayError::Trust(TrustError::IdentityChanged { .. })),
+        "{err:?}"
+    );
+    assert_eq!(
+        b.client.pin(sean_id).unwrap().unwrap().root(),
+        m.public_identity().ed25519_public
+    );
     a.client.shutdown().await;
     b.client.shutdown().await;
 }
@@ -470,14 +649,20 @@ async fn a_device_listed_in_a_team_its_owner_is_not_in_is_hidden() {
     let phoenix = FakePhoenix::start().await;
     let (a, sean_id, b, _, team) = platform(&phoenix).await;
     let sean_dev = b64(&device_a().public_identity().ed25519_public);
+    let forged = b64(&device_mallory().public_identity().ed25519_public);
     phoenix.relay.lock().teams_fake.tamper_list = Some(Box::new(move |r| {
         for t in r["teams"].as_array_mut().unwrap() {
-            if t["name"] == "Solo" {
-                t["shared_devices"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"account_id": sean_id.to_string(), "device_id": sean_dev}));
-            }
+            let dev = if t["name"] == "Solo" {
+                &sean_dev
+            } else {
+                // Also a device that is in no log of Sean's, in a team
+                // Sean is in.
+                &forged
+            };
+            t["shared_devices"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"account_id": sean_id.to_string(), "device_id": dev}));
         }
     }));
     let solo = b.client.create_team("Solo").await.unwrap();
@@ -490,6 +675,12 @@ async fn a_device_listed_in_a_team_its_owner_is_not_in_is_hidden() {
                 .any(|t| t.team_id == team && t.devices.iter().any(|d| d.account_id == sean_id))
     })
     .await;
+    let platform = s.teams.iter().find(|t| t.team_id == team).unwrap();
+    assert_eq!(platform.devices.len(), 1, "{:?}", platform.devices);
+    assert_eq!(
+        platform.devices[0].device_id,
+        device_a().public_identity().device_id()
+    );
     let solo = s.teams.iter().find(|t| t.team_id == solo).unwrap();
     assert!(solo.devices.is_empty(), "{:?}", solo.devices);
     a.client.shutdown().await;

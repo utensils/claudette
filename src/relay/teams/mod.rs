@@ -847,9 +847,8 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
 
 /// Pin an account met through a team for the first time, from its verified
 /// log (§6.7, D66), unless [`TeamsState::may_pin_first`] objects.
-/// `pin_first` keeps a pin stored meanwhile; one for another root is not
-/// this log's, so it is refused here and the next check classifies it
-/// against the pin.
+/// `pin_first` keeps a pin stored meanwhile and checks this log against
+/// it, so a pin for another root is never replaced (`identity_changed`).
 pub(super) fn pin_teammate(
     inner: &Inner,
     account_id: Uuid,
@@ -857,13 +856,7 @@ pub(super) fn pin_teammate(
     display_name: Option<&str>,
 ) -> Result<Pin, RelayError> {
     inner.teams.may_pin_first(account_id, log)?;
-    let pin = inner.pins.pin_first(log, false, display_name)?;
-    if pin.root() != log.root() {
-        return Err(RelayError::Mismatch(
-            "another pin was stored for this account meanwhile",
-        ));
-    }
-    Ok(pin)
+    inner.pins.pin_first(log, false, display_name)
 }
 
 /// Check one teammate's log against its pin. The relay's `head` only
