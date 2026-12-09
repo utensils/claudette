@@ -439,6 +439,7 @@ async fn fetch_usage(access_token: &str) -> Result<UsageData, String> {
 /// usage API which requires full OAuth scopes.
 async fn resolve_token(
     cache: &RwLock<Option<UsageCacheEntry>>,
+    credentials: CredentialRead,
 ) -> Result<(String, Option<String>, Option<String>), String> {
     let now = now_millis();
 
@@ -456,7 +457,10 @@ async fn resolve_token(
         }
     }
 
-    // 2. Read from platform keychain / credentials file.
+    // 2. Read from platform keychain / credentials file, if allowed.
+    if credentials == CredentialRead::CacheOnly {
+        return Err(CREDENTIALS_NOT_LOADED_ERROR.to_string());
+    }
     let creds = read_credentials_platform().await?;
     let oauth = &creds.claude_ai_oauth;
 
@@ -498,7 +502,32 @@ async fn resolve_token(
 // Public API
 // ---------------------------------------------------------------------------
 
+/// Where [`get_usage_with`] may look for the OAuth access token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialRead {
+    /// The in-memory cache, then the platform keychain / credentials file
+    /// (the desktop's own panels).
+    CacheThenPlatform,
+    /// Only a token already in the in-memory cache. Never touches the
+    /// keychain or the credentials file, so it can't raise a prompt on
+    /// the host (remote callers).
+    CacheOnly,
+}
+
+/// Returned by [`CredentialRead::CacheOnly`] when no token is cached yet.
+pub const CREDENTIALS_NOT_LOADED_ERROR: &str =
+    "Claude usage has not been loaded on this machine yet.";
+
 pub async fn get_usage(cache: &RwLock<Option<UsageCacheEntry>>) -> Result<ClaudeCodeUsage, String> {
+    get_usage_with(cache, CredentialRead::CacheThenPlatform).await
+}
+
+/// [`get_usage`] with an explicit credential policy. Same caching, TTLs
+/// and error backoff either way.
+pub async fn get_usage_with(
+    cache: &RwLock<Option<UsageCacheEntry>>,
+    credentials: CredentialRead,
+) -> Result<ClaudeCodeUsage, String> {
     let now = now_millis();
 
     // Return cached data or respect error backoff.
@@ -522,7 +551,7 @@ pub async fn get_usage(cache: &RwLock<Option<UsageCacheEntry>>) -> Result<Claude
         }
     }
 
-    let (access_token, sub_type, tier) = resolve_token(cache).await?;
+    let (access_token, sub_type, tier) = resolve_token(cache, credentials).await?;
 
     match fetch_usage(&access_token).await {
         Ok(usage_data) => {
@@ -640,7 +669,7 @@ pub fn snapshot_from_usage(
 /// Bucket key and English label for an unmodelled API limit field:
 /// `seven_day_fable` -> (`week_fable`, `Week (Fable)`),
 /// `five_hour_fable` -> (`session_5h_fable`, `Session (5h, Fable)`).
-fn other_limit_key_and_label(api_key: &str) -> (String, String) {
+pub(crate) fn other_limit_key_and_label(api_key: &str) -> (String, String) {
     fn title(part: &str) -> String {
         part.split('_')
             .filter(|w| !w.is_empty())
@@ -1027,6 +1056,30 @@ mod tests {
         let result = rt.block_on(get_usage(&cache));
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("temporarily unavailable"));
+    }
+
+    /// A remote caller's fetch never reads the keychain or the
+    /// credentials file: with nothing cached it reports "not loaded".
+    #[test]
+    fn cache_only_never_reads_platform_credentials() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let cache = RwLock::new(None);
+        let err = rt
+            .block_on(get_usage_with(&cache, CredentialRead::CacheOnly))
+            .unwrap_err();
+        assert_eq!(err, CREDENTIALS_NOT_LOADED_ERROR);
+        assert!(rt.block_on(cache.read()).is_none());
+    }
+
+    /// A cached token with fresh usage is served the same either way.
+    #[test]
+    fn cache_only_serves_fresh_cached_usage() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let cache = make_cache_with_usage(now_millis());
+        let usage = rt
+            .block_on(get_usage_with(&cache, CredentialRead::CacheOnly))
+            .unwrap();
+        assert_eq!(usage.subscription_type.as_deref(), Some("max"));
     }
 
     // -- User-Agent detection -------------------------------------------------
