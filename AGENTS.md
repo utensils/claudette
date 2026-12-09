@@ -36,9 +36,10 @@ make test-ui T=<path>       # one vitest file or pattern
 make check-tauri            # clippy + tests for claudette-tauri, which CI never runs
 make build                  # release build
 make relay-check            # relay/ (Phoenix): format check, warnings-as-errors compile, tests; needs local Postgres
+make relay-e2e              # real relay + Rust client + headless host, end to end; needs local Postgres and psql
 ```
 
-`make check` covers the app only. The relay in `relay/` has its own targets (`relay-setup`, `relay-check`, `relay-dev`) and its own CI job.
+`make check` covers the app only. The relay in `relay/` has its own targets (`relay-setup`, `relay-check`, `relay-dev`, `relay-e2e`) and its own CI jobs.
 
 One integration test file: `cargo test -p claudette --test grants_enforcement`. CI sets `RUSTFLAGS=-Dwarnings`; the make targets pass `-D warnings` to clippy instead, so local builds keep their cache.
 
@@ -50,7 +51,7 @@ Run what applies to what you touched:
 - **`src-tauri/`:** also `make check-tauri`. CI neither lints that crate nor runs its tests.
 - **TypeScript or CSS:** `make typecheck lint-ui test-ui`. Run `make typecheck` after any TS change, tests included.
 - **Everything CI checks on a PR, minus the platform jobs:** `make check`.
-- **`relay/`:** `make relay-check` (not part of `make check`).
+- **`relay/`:** `make relay-check` (not part of `make check`). Also `make relay-e2e` when you change the relay's wire behaviour, `src/relay/` or `src-server/src/relay.rs`.
 - **User-visible change:** a docs update in the same PR (see Documentation discipline).
 - **Lockfiles:** CI runs `bun install --frozen-lockfile`; don't change `bun.lock` unless you meant to.
 

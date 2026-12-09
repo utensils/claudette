@@ -806,6 +806,7 @@ impl RelayClient {
         self.inner.pins.forget(account_id)?;
         if self.own_account() == Some(account_id) {
             *self.inner.own_account.write().expect("own account lock") = None;
+            self.inner.publish_presence(None);
             self.inner.tokens.discard().await?;
         }
         Ok(())
@@ -1145,10 +1146,24 @@ impl Inner {
         }
     }
 
+    /// Publish presence against the stored own pin. Only a real "no pin"
+    /// clears the list; a failed read keeps the current value.
+    fn publish_presence_from_store(&self, account_id: Uuid) {
+        match self.pins.load(account_id) {
+            Ok(pin) => self.publish_presence(pin.as_ref()),
+            Err(e) => {
+                tracing::warn!(target: "claudette::relay", error = %e, "could not read the own pin; keeping presence");
+            }
+        }
+    }
+
     fn publish_presence(&self, pin: Option<&Pin>) {
         let online = self.tracker.lock().expect("lock").online();
         let me = self.identity.public_identity().device_id();
         let Some(pin) = pin else {
+            // No own pin (never enrolled, or forgotten): no devices, rather
+            // than the last account's list.
+            self.presence.send_replace(Vec::new());
             return;
         };
         let devices = pin
@@ -1167,7 +1182,9 @@ impl Inner {
                 }
             })
             .collect();
-        let _ = self.presence.send(devices);
+        // `send_replace`, not `send`: `send` drops the value when nobody
+        // is subscribed, so a screen that subscribed later saw an empty list.
+        self.presence.send_replace(devices);
     }
 }
 
@@ -1320,8 +1337,7 @@ async fn pump_events(
                 (device_joined, user_joined, log_ok) = (false, false, false);
                 set_ready(false);
                 inner.tracker.lock().expect("lock").reset();
-                let pin = inner.pins.load(account_id).ok().flatten();
-                inner.publish_presence(pin.as_ref());
+                inner.publish_presence_from_store(account_id);
             }
             ChannelEvent::Joined { topic, .. } if topic == device_topic => {
                 let connectable = *inner.connectable.lock().expect("lock");
@@ -1361,8 +1377,7 @@ async fn pump_events(
                             t.apply_diff(&payload);
                         }
                     }
-                    let pin = inner.pins.load(account_id).ok().flatten();
-                    inner.publish_presence(pin.as_ref());
+                    inner.publish_presence_from_store(account_id);
                     continue;
                 }
                 match RelayEvent::parse(&topic, &event, &payload) {

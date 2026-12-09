@@ -11,6 +11,7 @@ make relay-setup            # deps.get + create and migrate the dev database
 make relay-check            # format check, compile --warnings-as-errors (MIX_ENV=test), tests (CI: Relay)
 make relay-check T=test/claudette_relay_web/controllers/capability_controller_test.exs
 make relay-dev              # run on PORT (default 4000)
+make relay-e2e              # end to end with the Rust client and a headless host (below)
 docker build relay/         # release image; never push it
 ```
 
@@ -55,6 +56,20 @@ Dev and test use a local Postgres on `localhost:5432`, user `postgres`, database
 - Controller tests use `ClaudetteRelayWeb.ConnCase`; data tests use `ClaudetteRelay.DataCase` (SQL sandbox). Tests that change application env are `async: false` and restore it with `on_exit`.
 - `ClaudetteRelay.RelayCase` is for anything that spans processes (channels, pipes, the endpoint): shared sandbox, limiter and quota reset, `start_listener/0` for a real Bandit port, and `put_keyword/2` to shorten a timeout. `ClaudetteRelay.WsClient` is a blocking WebSocket client; `ClaudetteRelay.MockIdp` is an OpenID provider served inside the suite; `ClaudetteRelay.TestDevice` plays a client device.
 - Every endpoint gets a test. Every protection (auth, caps, quotas, capability gating) gets a test that fails when the protection is removed.
+
+### End to end (`make relay-e2e`)
+
+`scripts/relay-e2e.sh` runs this relay for real against the Rust client (#1123). It needs the local Postgres above, plus `psql`, `curl`, `lsof` and `python3`. It:
+
+1. builds `src-server/tests/relay_e2e.rs`;
+2. creates a throwaway database `claudette_relay_e2e_<time>_<pid>_<random>` (through `RELAY_DEV_DATABASE`, read by `config/dev.exs`), refuses to go on unless the relay's repo actually resolves to that name (an older checkout that ignores the variable would otherwise use, and clean up, the shared dev database), migrates it and mints an invite code;
+3. starts the relay (`MIX_ENV=dev`, `RELAY_FEATURE_PIPE` and `RELAY_FEATURE_INVITE_CODES` on, `RELAY_ORIGIN=http://127.0.0.1:<free port>`) in its own process group and waits until `/healthz` answers from a listener in that process group;
+4. runs the suite (`cargo test ... -- --ignored --test-threads=1`) and fails if no test ran;
+5. on any exit, including Ctrl-C or TERM, stops the test run's and the relay's process groups and drops the database by its exact name. Logs are kept, and their path printed, only on failure.
+
+Each device in the suite is its own `RelayClient` with its own data directory and an in-memory keychain (`MemoryStore`); the user's keychain is never touched. The host is `claudette-server`'s relay host (`start_relay_host_with`) over a real `StandaloneHost`. The suite covers invite sign-in, root enrolment, a server enrolled by ticket code and a laptop by QR (fingerprints compared on both sides), presence, a relayed session as Owner running `load_initial_data`, a revocation that ends a live session, another account's device refused by its own client (its log does not list the host), and key substitution: it inserts a forged add record straight into `device_log_entries`, as a compromised relay would, and checks that both devices refuse the log (`SignerNotActive`); it also swaps the whole log for one under another root, which the devices refuse as a fork and a full fetch shows as an identity change. It prints the time to the first RPC over the pipe. Invite with role (#1129) and the direct upgrade (#1120) are marked `SKIPPED` until they land.
+
+Pass `RELAY_E2E_TESTS="--exact <test name>"` to run one test, and `RELAY_DIR=<path>` to run another relay checkout. The `Relay e2e` CI job runs it on every app or relay change; the `Relay skew` job runs the same suite against the last `relay-v*` release once one exists.
 
 ## Elixir, Phoenix and Ecto guidelines
 
