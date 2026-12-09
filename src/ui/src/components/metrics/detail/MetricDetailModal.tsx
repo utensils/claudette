@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import { Modal } from "../../modals/Modal";
 import { MetricDetailFrame } from "./MetricDetailFrame";
+import { METRIC_DETAIL_SOURCES } from "./metricSources";
+import { SourcedMetricDetail } from "./SourcedMetricDetail";
 import { detailColumns, METRIC_DETAIL_CONFIGS, metricHeadline, splitOptions } from "./metricConfigs";
 import {
   DETAIL_RANGES,
@@ -28,7 +30,7 @@ const placeholderLoad: MetricDetailLoader = () => Promise.resolve(EMPTY_DETAIL);
 
 /** A dashboard tile's detail modal: the shared frame with that tile's
  *  title, split choices, columns and current number. */
-export function MetricDetailModal({ load = placeholderLoad }: { load?: MetricDetailLoader } = {}) {
+export function MetricDetailModal({ load }: { load?: MetricDetailLoader } = {}) {
   const { t } = useTranslation("dashboard");
   const modalData = useAppStore((s) => s.modalData);
   const dashboardRange = useAppStore((s) => s.dashboardRange);
@@ -54,6 +56,9 @@ export function MetricDetailModal({ load = placeholderLoad }: { load?: MetricDet
 
   const openSession = useCallback(
     (row: DetailRow) => {
+      // A row with no chat to return to (deleted workspace, moved chat)
+      // carries empty ids and stays put.
+      if (!row.workspaceId || !row.sessionId) return;
       navigated.current = true;
       closeModal();
       selectWorkspace(row.workspaceId);
@@ -66,21 +71,36 @@ export function MetricDetailModal({ load = placeholderLoad }: { load?: MetricDet
   const config = METRIC_DETAIL_CONFIGS[metric];
   const headline = metricHeadline(metric, metrics, t);
   const title = t(config.titleKey);
+  // An explicit `load` wins; otherwise a metric wired to get_metric_detail
+  // uses its source, and the rest keep the placeholder.
+  const source = load ? undefined : METRIC_DETAIL_SOURCES[metric];
 
   return (
     <Modal title={title} onClose={closeModal} bodyScroll cardClassName={styles.card}>
-      <MetricDetailFrame
-        value={headline.value}
-        context={headline.context}
-        initialRange={initialRange}
-        splitOptions={splitOptions(config, t)}
-        load={load}
-        columns={detailColumns(config, t)}
-        chartTitle={t("detail_chart_title", { metric: title })}
-        formatValue={config.formatValue}
-        onOpenSession={openSession}
-        onClose={closeModal}
-      />
+      {source ? (
+        <SourcedMetricDetail
+          source={source}
+          value={headline.value}
+          context={headline.context}
+          initialRange={initialRange}
+          chartTitle={t("detail_chart_title", { metric: title })}
+          onOpenSession={openSession}
+          onClose={closeModal}
+        />
+      ) : (
+        <MetricDetailFrame
+          value={headline.value}
+          context={headline.context}
+          initialRange={initialRange}
+          splitOptions={splitOptions(config, t)}
+          load={load ?? placeholderLoad}
+          columns={detailColumns(config, t)}
+          chartTitle={t("detail_chart_title", { metric: title })}
+          formatValue={config.formatValue}
+          onOpenSession={openSession}
+          onClose={closeModal}
+        />
+      )}
     </Modal>
   );
 }

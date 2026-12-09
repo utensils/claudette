@@ -87,7 +87,16 @@ Each tile opens a detail view: click it, or focus it and press **Enter** or **Sp
 - a list of sessions. Click a row to open that session. Columns that have no values for any session are left out;
 - **Copy CSV**, which copies the rows shown in the list.
 
-Press **Escape** or the close button to return to the tile you opened it from. The per-session chart and list are still being filled in: until they are, the detail view shows the tile's number and an empty chart and list.
+Press **Escape** or the close button to return to the tile you opened it from. The Cost and Success charts and lists are still being filled in: until they are, those detail views show the tile's number and an empty chart and list.
+
+The Sessions, Commits and Churn views split their chart by **Total** or **Repository**, and list each repository's share under the list:
+
+- **Sessions**: sessions started per day. The list shows each session's workspace, repository, status (running, finished cleanly or didn't finish cleanly), turns and start time, newest first.
+- **Commits**: commits agents made per day. The list shows each commit's short SHA, workspace, repository, time and lines added and removed, newest first.
+- **Churn**: lines added and removed per day, stacked; split by repository, each repository's lines changed. The list shows commits with the most lines changed first.
+- **Tokens**: split by model, backend, repository or effort, with days before per-turn usage was recorded in a **No model recorded** part and a marker where per-turn usage starts. Until Claudette records usage per turn, this view shows the tile's number and a note that the breakdown isn't recorded yet, never an estimate.
+
+Lists hold at most 200 rows. When there are more, a line under the list says how many it shows out of the total (for example "Showing the newest 200 of 312 sessions"). A row whose chat can't be reopened, because its workspace was deleted or the chat has since moved to a new agent session, is marked "workspace deleted" or "chat can't be opened" next to the workspace name, and clicking it does nothing.
 
 **New workspace** creates a workspace in the project you used most recently.
 
