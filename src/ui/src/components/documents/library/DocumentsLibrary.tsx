@@ -163,15 +163,15 @@ function LibraryBrowser() {
           ]}
         />
         {tab === "documents" && (
-        <LibraryFilters
-          filters={filters}
-          facets={facets}
-          view={view}
-          ranked={ranked}
-          onChange={setFilters}
-          onReset={resetFilters}
-          onViewChange={setView}
-        />
+          <LibraryFilters
+            filters={filters}
+            facets={facets}
+            view={view}
+            ranked={ranked}
+            onChange={setFilters}
+            onReset={resetFilters}
+            onViewChange={setView}
+          />
         )}
       </header>
 

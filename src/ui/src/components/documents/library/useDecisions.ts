@@ -7,7 +7,12 @@ import { decisionsFilter, type DecisionsViewFilters } from "./decisionsModel";
 export type DecisionsData =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; decisions: DocumentDecision[] };
+  | {
+      status: "ready";
+      decisions: DocumentDecision[];
+      /** The last reload failed, so these rows may be out of date. */
+      stale: boolean;
+    };
 
 /** The decisions index for `filters`, reloaded when they change and on
  *  every `document-changed` event (a create, edit, accept or meta change can
@@ -26,11 +31,18 @@ export function useDecisions(filters: DecisionsViewFilters): {
     try {
       const decisions = await listDocumentDecisions(decisionsFilter({ status, repositoryId }));
       if (mine !== seq.current) return;
-      setData({ status: "ready", decisions: Array.isArray(decisions) ? decisions : [] });
+      setData({
+        status: "ready",
+        decisions: Array.isArray(decisions) ? decisions : [],
+        stale: false,
+      });
     } catch (err) {
       if (mine !== seq.current) return;
       const message = err instanceof Error ? err.message : String(err);
-      setData((prev) => (prev.status === "ready" ? prev : { status: "error", message }));
+      // Rows already shown stay, marked as possibly out of date.
+      setData((prev) =>
+        prev.status === "ready" ? { ...prev, stale: true } : { status: "error", message },
+      );
     }
   }, [status, repositoryId]);
 

@@ -294,6 +294,7 @@
     "no_results_title": "Aucune décision correspondante",
     "no_results_body": "Essayez un autre statut, ou affichez tous les dépôts.",
     "load_failed": "Impossible de charger les décisions : {{message}}",
-    "showing_first": "Affichage des {{count}} décisions les plus récentes"
+    "showing_first": "Affichage des {{count}} décisions les plus récentes",
+    "stale": "La liste est peut-être obsolète : la dernière actualisation a échoué."
   }
 }

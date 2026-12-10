@@ -101,11 +101,14 @@ describe("Decisions view", () => {
     const heads = [...document.querySelectorAll("thead th")].map((th) => th.textContent);
     expect(heads).toEqual(["Decision", "Status", "Document", "Written by", "Date", "Superseded by"]);
     const rows = [...document.querySelectorAll("tbody tr")];
-    expect(rows.map((r) => r.querySelector("th")?.textContent)).toEqual([
+    expect(rows.map((r) => r.querySelector("th button")?.textContent)).toEqual([
       "Decided a",
       "Decided b",
       "Decided c",
     ]);
+    // The reason is in the row, under the decision, and not in the link's name.
+    expect(rows[0].querySelector("th")?.textContent).toContain("Because");
+    expect(rows[0].querySelector("th button")?.textContent).not.toContain("Because");
     expect(rows[0].textContent).toContain("Doc a");
     expect(rows[0].textContent).toContain("Claude Code");
     expect(rows[0].textContent).toContain("Accepted");
@@ -212,6 +215,55 @@ describe("Decisions view", () => {
         cb({ payload: { document_id: "b", version: 1, kind: "created" } });
     });
     expect(rowFor("Decided b")).toBeTruthy();
+  });
+
+  it("keeps the newest answer when an older load finishes last", async () => {
+    const pending: Array<(rows: DocumentDecision[]) => void> = [];
+    mocks.listDocumentDecisions.mockImplementation(
+      () => new Promise<DocumentDecision[]>((resolve) => pending.push(resolve)),
+    );
+    await mount();
+    // A document change starts a second load while the first is in flight.
+    await actUi(async () => {
+      for (const cb of [...mocks.listeners])
+        cb({ payload: { document_id: "b", version: 1, kind: "created" } });
+    });
+    expect(pending).toHaveLength(2);
+    await actUi(async () => pending[1]([decision("new")]));
+    await actUi(async () => pending[0]([decision("old")]));
+    expect(rowFor("Decided new")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Decided old");
+  });
+
+  it("says the list may be out of date when a reload fails, and clears it on success", async () => {
+    mocks.listDocumentDecisions.mockResolvedValueOnce([decision("a")]);
+    await mount();
+    expect(document.querySelector('[role="status"]')).toBeNull();
+    mocks.listDocumentDecisions.mockRejectedValueOnce(new Error("boom"));
+    const change = async () => {
+      await actUi(async () => {
+        for (const cb of [...mocks.listeners])
+          cb({ payload: { document_id: "a", version: 2, kind: "edited" } });
+      });
+    };
+    await change();
+    expect(rowFor("Decided a")).toBeTruthy();
+    expect(document.querySelector('[role="status"]')?.textContent).toContain("out of date");
+    mocks.listDocumentDecisions.mockResolvedValueOnce([decision("a")]);
+    await change();
+    expect(document.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("keeps table roles on every part, for the stacked layout", async () => {
+    mocks.listDocumentDecisions.mockResolvedValue([decision("a")]);
+    await mount();
+    const roles = (sel: string) => [...document.querySelectorAll(sel)].map((e) => e.getAttribute("role"));
+    expect(roles("table")).toEqual(["table"]);
+    expect(roles("thead, tbody")).toEqual(["rowgroup", "rowgroup"]);
+    expect(new Set(roles("tr"))).toEqual(new Set(["row"]));
+    expect(new Set(roles("thead th"))).toEqual(new Set(["columnheader"]));
+    expect(roles("tbody th")).toEqual(["rowheader"]);
+    expect(new Set(roles("tbody td"))).toEqual(new Set(["cell"]));
   });
 
   it("switches between the documents grid and the decisions table", async () => {

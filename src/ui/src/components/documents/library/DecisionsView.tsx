@@ -84,6 +84,12 @@ export function DecisionsView({
         </div>
       )}
 
+      {data.status === "ready" && data.stale && (
+        <p className={styles.error} role="status">
+          {t("decisions.stale")}
+        </p>
+      )}
+
       {data.status === "ready" && data.decisions.length > 0 && (
         <>
           {data.decisions.length >= DECISIONS_LIMIT && (
@@ -91,18 +97,18 @@ export function DecisionsView({
               {t("decisions.showing_first", { count: data.decisions.length })}
             </p>
           )}
-          <table className={styles.table} aria-label={t("decisions.table_label")}>
-            <thead>
-              <tr>
-                <th scope="col">{t("decisions.col_decision")}</th>
-                <th scope="col">{t("decisions.col_status")}</th>
-                <th scope="col">{t("decisions.col_document")}</th>
-                <th scope="col">{t("decisions.col_written_by")}</th>
-                <th scope="col">{t("decisions.col_date")}</th>
-                <th scope="col">{t("decisions.col_superseded_by")}</th>
+          <table className={styles.table} role="table" aria-label={t("decisions.table_label")}>
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">{t("decisions.col_decision")}</th>
+                <th scope="col" role="columnheader">{t("decisions.col_status")}</th>
+                <th scope="col" role="columnheader">{t("decisions.col_document")}</th>
+                <th scope="col" role="columnheader">{t("decisions.col_written_by")}</th>
+                <th scope="col" role="columnheader">{t("decisions.col_date")}</th>
+                <th scope="col" role="columnheader">{t("decisions.col_superseded_by")}</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {data.decisions.map((d) => (
                 <DecisionRow
                   key={decisionKey(d)}
@@ -130,31 +136,33 @@ function DecisionRow({
 }) {
   const { t } = useTranslation("documents");
   return (
-    <tr className={styles.row} data-superseded={isSupersededDecision(d) ? "true" : undefined}>
-      <th scope="row" className={styles.decision} data-label={t("decisions.col_decision")}>
-        <button
-          type="button"
-          className={styles.link}
-          data-doc-id={d.document.id}
-          title={d.because}
-          onClick={() => onOpen(d.document.id)}
-        >
-          {d.decided}
-        </button>
+    <tr role="row" className={styles.row} data-superseded={isSupersededDecision(d) ? "true" : undefined}>
+      <th scope="row" role="rowheader" className={styles.decision} data-label={t("decisions.col_decision")}>
+        <div className={styles.decisionBody}>
+          <button
+            type="button"
+            className={styles.link}
+            data-doc-id={d.document.id}
+            onClick={() => onOpen(d.document.id)}
+          >
+            {d.decided}
+          </button>
+          <span className={styles.because}>{d.because}</span>
+        </div>
       </th>
-      <td data-label={t("decisions.col_status")}>
+      <td role="cell" data-label={t("decisions.col_status")}>
         <StatusChip status={d.status} />
       </td>
-      <td className={styles.documentCell} data-label={t("decisions.col_document")}>
+      <td role="cell" className={styles.documentCell} data-label={t("decisions.col_document")}>
         <span className={styles.docTitle}>{d.document.title}</span>
       </td>
-      <td data-label={t("decisions.col_written_by")}>
+      <td role="cell" data-label={t("decisions.col_written_by")}>
         {d.written_by ? harnessLabel(d.written_by) : <Dash label={t("decisions.unknown_author")} />}
       </td>
-      <td className={styles.mono} data-label={t("decisions.col_date")}>
+      <td role="cell" className={styles.mono} data-label={t("decisions.col_date")}>
         <time dateTime={d.written_at}>{formatDecisionDate(d.written_at, locale)}</time>
       </td>
-      <td data-label={t("decisions.col_superseded_by")}>
+      <td role="cell" data-label={t("decisions.col_superseded_by")}>
         {d.superseded_by ? (
           <button
             type="button"

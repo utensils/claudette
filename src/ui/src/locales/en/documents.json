@@ -280,6 +280,7 @@
     "no_results_title": "No matching decisions",
     "no_results_body": "Try another status, or show every repository.",
     "load_failed": "Could not load decisions: {{message}}",
-    "showing_first": "Showing the newest {{count}} decisions"
+    "showing_first": "Showing the newest {{count}} decisions",
+    "stale": "The list may be out of date: the last refresh failed."
   }
 }

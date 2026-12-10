@@ -133,6 +133,22 @@
   border-radius: var(--radius-xs);
 }
 
+.decisionBody {
+  min-width: 0;
+}
+
+.because {
+  display: -webkit-box;
+  margin-top: var(--space-1);
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
 .docTitle {
   color: var(--text-muted);
 }
@@ -178,6 +194,10 @@
     display: block;
   }
 
+  .select {
+    min-height: 28px;
+  }
+
   .table thead {
     position: absolute;
     width: 1px;
@@ -214,6 +234,8 @@
   .table tbody td::before {
     content: attr(data-label);
     color: var(--text-dim);
+    font-family: var(--font-sans);
     font-size: var(--type-caption-size);
+    font-variant-numeric: normal;
   }
 }
