@@ -1193,6 +1193,9 @@ fn only_the_page_commands_reach_outgoing_pages() {
             // call (`page_publish(` and `page_republish(` above cover theirs).
             ".page_unpublish(",
             ".pages(",
+            // The desktop's page commands module, which a helper could
+            // otherwise be called through.
+            "relay_pages::",
         ] {
             if text.contains(needle) {
                 return Some(needle);
@@ -1230,6 +1233,10 @@ fn only_the_page_commands_reach_outgoing_pages() {
         reaches_pages(r#""page.list" => relay_ui::control(&app)?.pages().await,"#),
         Some(".pages(")
     );
+    assert_eq!(
+        reaches_pages(r#""page.list" => crate::commands::relay_pages::list(&app).await,"#),
+        Some("relay_pages::")
+    );
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let allowed = [
@@ -1237,6 +1244,11 @@ fn only_the_page_commands_reach_outgoing_pages() {
         "src/relay/tests/",
         "src/relay/control/pages.rs",
         "src-tauri/src/commands/relay_pages.rs",
+        // Registers the page commands.
+        "src-tauri/src/main.rs",
+        // Re-exports the page rows of its own `relay_pages` table module.
+        "src/db/mod.rs",
+        "src/db/relay_pages.rs",
     ];
     let mut scanned = 0;
     for top in [
