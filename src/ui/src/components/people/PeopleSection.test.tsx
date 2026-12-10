@@ -90,6 +90,9 @@ describe("PeopleSection", () => {
     const badge = c.querySelector<HTMLElement>('[data-testid="people-verified-by"]');
     expect(badge?.textContent).toBe("people_verified_link");
     expect(badge?.title).toBe("people_verified_link_hint");
+    const hintId = badge?.getAttribute("aria-describedby");
+    expect(hintId).toBeTruthy();
+    expect(document.getElementById(hintId!)?.textContent).toBe("people_verified_link_hint");
     await click(buttonByText("Sean"));
     expect(c.querySelector('[data-testid="people-fingerprint"]')?.textContent).toBe(SEAN_FP);
     const open = c.querySelector<HTMLButtonElement>('[data-testid="people-connect"]');
@@ -189,7 +192,7 @@ describe("PeopleSection", () => {
     expect(c.querySelector('[data-testid="people-join-request"]')?.textContent).toContain(SEAN_FP);
   });
 
-  it("shows both fingerprints for a teammate a link's fingerprint refuses, and forgets it", async () => {
+  it("shows both fingerprints for a teammate a link's fingerprint refuses, and forgets it for a typed one", async () => {
     services.relayForgetBinding.mockResolvedValue(true);
     const refused = makeContact({
       fingerprint: null,
@@ -208,10 +211,36 @@ describe("PeopleSection", () => {
     const conflict = c.querySelector('[data-testid="people-binding-conflict"]');
     expect(conflict?.textContent).toContain(NEW_FP);
     expect(conflict?.textContent).toContain(SEAN_FP);
+    expect(conflict?.textContent).toContain("people_binding_served");
     expect(services.relayForgetBinding).not.toHaveBeenCalled();
+    await typeInto(c.querySelector<HTMLInputElement>('[data-testid="people-forget-fingerprint"]')!, SEAN_FP);
     await click(buttonByText("people_forget_link_fp"));
     await settle();
-    expect(services.relayForgetBinding).toHaveBeenCalledWith(SEAN);
+    expect(services.relayForgetBinding).toHaveBeenCalledWith(SEAN, SEAN_FP);
+  });
+
+  it("shows why a forget changed nothing when the typed fingerprint is the link's", async () => {
+    services.relayForgetBinding.mockRejectedValue({ code: "served_key_differs", message: "differs" });
+    const refused = makeContact({
+      fingerprint: null,
+      verified_by: null,
+      status: {
+        state: "refused",
+        code: "mismatch",
+        message: "fingerprint mismatch",
+        bound_fingerprint: NEW_FP,
+        served_fingerprint: SEAN_FP,
+      },
+    });
+    const c = await render(makeTeamsStatus(refused));
+    await settle();
+    await click(buttonByText("Sean"));
+    await typeInto(c.querySelector<HTMLInputElement>('[data-testid="people-forget-fingerprint"]')!, NEW_FP);
+    await click(buttonByText("people_forget_link_fp"));
+    await settle();
+    expect(services.relayForgetBinding).toHaveBeenCalledWith(SEAN, NEW_FP);
+    const conflict = c.querySelector('[data-testid="people-binding-conflict"]');
+    expect(conflict?.querySelector('[data-testid="people-forget-error"]')?.textContent).toBe("relay_error_served_key_differs");
   });
 
   it("shows both fingerprints when a targeted accept hits a link's binding", async () => {
@@ -238,9 +267,10 @@ describe("PeopleSection", () => {
     const conflict = c.querySelector('[data-testid="people-binding-conflict"]');
     expect(conflict?.textContent).toContain(NEW_FP);
     expect(conflict?.textContent).toContain(SEAN_FP);
+    await typeInto(c.querySelector<HTMLInputElement>('[data-testid="people-forget-fingerprint"]')!, SEAN_FP);
     await click(buttonByText("people_forget_link_fp"));
     await settle();
-    expect(services.relayForgetBinding).toHaveBeenCalledWith(SEAN);
+    expect(services.relayForgetBinding).toHaveBeenCalledWith(SEAN, SEAN_FP);
     expect(c.querySelector('[data-testid="people-binding-conflict"]')).toBeNull();
   });
 

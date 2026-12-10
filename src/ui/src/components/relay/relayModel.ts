@@ -69,6 +69,9 @@ const ERROR_KEYS = {
   proposal_wrong_person: "relay_error_proposal_wrong_person",
   proposal_not_in_team: "relay_error_proposal_not_in_team",
   proposal_existing_member: "relay_error_proposal_existing_member",
+  // Typed forget (issue 1268, D74): `contact_forget_binding` in src/relay/control/contacts.rs.
+  served_key_differs: "relay_error_served_key_differs",
+  fingerprint_not_served: "relay_error_fingerprint_not_served",
   unknown: "relay_error_unknown",
 } as const satisfies Record<string, SettingsKey>;
 

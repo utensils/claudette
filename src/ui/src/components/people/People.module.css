@@ -288,3 +288,16 @@
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--border-subtle);
 }
+
+/* Text for screen readers only: the verified badge's hint (issue 1268). */
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { relayForgetBinding, relayInspectLink, relayRedeemLink } from "../../services/tauri";
+import { relayInspectLink, relayRedeemLink } from "../../services/tauri";
 import type { RelayJoinedTeam, RelayLinkPreview } from "../../types/relay";
 import { Modal } from "../modals/Modal";
 import { Button } from "../ui";
 import { relayErrorText, toRelayUiError } from "../relay/relayModel";
 import { bindingConflict } from "./peopleModel";
+import { ForgetBindingForm } from "./ForgetBindingForm";
 import styles from "./People.module.css";
 
 /**
@@ -60,11 +61,7 @@ export function JoinLinkDialog({ onClose }: { onClose: () => void }) {
       }
     });
 
-  const forget = (accountId: string) =>
-    run(async () => {
-      await relayForgetBinding(accountId);
-      setPreview(await relayInspectLink(link.trim()));
-    });
+  const reinspect = () => run(async () => setPreview(await relayInspectLink(link.trim())));
 
   if (joined) {
     return (
@@ -130,16 +127,10 @@ export function JoinLinkDialog({ onClose }: { onClose: () => void }) {
             {conflict ? (
               <div className={styles.warning} role="alert">
                 <div className={styles.hint}>{t("people_join_conflict")}</div>
-                <div className={styles.actions}>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    disabled={busy}
-                    onClick={() => void forget(preview.inviter_account_id)}
-                  >
-                    {t("people_forget_binding")}
-                  </Button>
-                </div>
+                <ForgetBindingForm
+                  accountId={preview.inviter_account_id}
+                  onForgotten={() => void reinspect()}
+                />
               </div>
             ) : (
               <div className={styles.hint}>{t("people_join_compare")}</div>

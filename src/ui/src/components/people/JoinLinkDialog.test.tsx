@@ -84,7 +84,7 @@ describe("JoinLinkDialog", () => {
     expect(buttonByText("people_join").disabled).toBe(true);
   });
 
-  it("shows both fingerprints for a confirmed binding and forgets it only on request", async () => {
+  it("shows both fingerprints for a confirmed binding and forgets it only for a typed fingerprint", async () => {
     services.relayInspectLink
       .mockResolvedValueOnce(preview({ link_fingerprint: NEW_FP, bound_fingerprint: SEAN_FP, bound_confirmed: true }))
       .mockResolvedValueOnce(preview({ link_fingerprint: NEW_FP }));
@@ -96,9 +96,14 @@ describe("JoinLinkDialog", () => {
     expect(buttonByText("people_join").disabled).toBe(true);
     expect(services.relayForgetBinding).not.toHaveBeenCalled();
 
-    await click(buttonByText("people_forget_binding"));
+    expect(buttonByText("people_forget_link_fp").disabled).toBe(true);
+    const input = document.querySelector<HTMLInputElement>('[data-testid="people-forget-fingerprint"]');
+    expect(input?.getAttribute("aria-label")).toBe("people_forget_type_label");
+    await typeInto(input!, ` ${NEW_FP} `);
+    await click(buttonByText("people_forget_link_fp"));
     await settle();
-    expect(services.relayForgetBinding).toHaveBeenCalledWith(SEAN);
+    expect(services.relayForgetBinding).toHaveBeenCalledWith(SEAN, NEW_FP);
+    expect(services.relayInspectLink).toHaveBeenCalledTimes(2);
     expect(document.querySelector('[data-testid="people-bound-fingerprint"]')).toBeNull();
     expect(buttonByText("people_join").disabled).toBe(false);
   });
@@ -113,6 +118,21 @@ describe("JoinLinkDialog", () => {
     await settle();
     expect(document.body.textContent).toContain("relay_error_fingerprint_bound");
     expect(document.querySelector('[data-testid="people-bound-fingerprint"]')?.textContent).toBe(SEAN_FP);
-    expect(buttonByText("people_forget_binding")).toBeTruthy();
+    expect(document.querySelector('[data-testid="people-forget-fingerprint"]')).toBeTruthy();
+  });
+
+  it("keeps the binding and says why when the typed fingerprint is the link's", async () => {
+    services.relayInspectLink.mockResolvedValue(
+      preview({ link_fingerprint: NEW_FP, bound_fingerprint: SEAN_FP, bound_confirmed: true }),
+    );
+    services.relayForgetBinding.mockRejectedValue({ code: "served_key_differs", message: "differs" });
+    await openAndCheck();
+    await typeInto(document.querySelector<HTMLInputElement>('[data-testid="people-forget-fingerprint"]')!, SEAN_FP);
+    await click(buttonByText("people_forget_link_fp"));
+    await settle();
+    expect(services.relayForgetBinding).toHaveBeenCalledWith(SEAN, SEAN_FP);
+    expect(document.querySelector('[data-testid="people-forget-error"]')?.textContent).toBe("relay_error_served_key_differs");
+    expect(document.querySelector('[data-testid="people-bound-fingerprint"]')?.textContent).toBe(SEAN_FP);
+    expect(services.relayInspectLink).toHaveBeenCalledTimes(1);
   });
 });

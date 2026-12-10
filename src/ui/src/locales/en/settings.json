@@ -1280,5 +1280,7 @@
   "relay_error_proposal_expired": "That invite expired. Invite them again.",
   "relay_error_proposal_wrong_person": "That invite was for someone else, so nothing was granted.",
   "relay_error_proposal_not_in_team": "This person isn't in the invite's team, so nothing was granted.",
-  "relay_error_proposal_existing_member": "This person was already in the team when you created the link, so they can't be the one who used it. Nothing was granted."
+  "relay_error_proposal_existing_member": "This person was already in the team when you created the link, so they can't be the one who used it. Nothing was granted.",
+  "relay_error_served_key_differs": "That's the fingerprint in the link, but the relay serves a different key for this person, so nothing was changed. Don't trust this account until you find out why.",
+  "relay_error_fingerprint_not_served": "That fingerprint isn't the one the relay serves for this person, so nothing was changed. Check it with them again."
 }

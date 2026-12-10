@@ -1280,5 +1280,7 @@
   "relay_error_proposal_expired": "Cette invitation a expiré. Invitez cette personne à nouveau.",
   "relay_error_proposal_wrong_person": "Cette invitation était destinée à quelqu'un d'autre : rien n'a été accordé.",
   "relay_error_proposal_not_in_team": "Cette personne n'est pas dans l'équipe de l'invitation : rien n'a été accordé.",
-  "relay_error_proposal_existing_member": "Cette personne était déjà dans l'équipe quand vous avez créé le lien : ce ne peut pas être elle qui l'a utilisé. Rien n'a été accordé."
+  "relay_error_proposal_existing_member": "Cette personne était déjà dans l'équipe quand vous avez créé le lien : ce ne peut pas être elle qui l'a utilisé. Rien n'a été accordé.",
+  "relay_error_served_key_differs": "C'est l'empreinte du lien, mais le relais fournit une autre clé pour cette personne : rien n'a été modifié. Ne faites pas confiance à ce compte avant d'en connaître la raison.",
+  "relay_error_fingerprint_not_served": "Cette empreinte n'est pas celle que le relais fournit pour cette personne : rien n'a été modifié. Vérifiez-la à nouveau avec elle."
 }

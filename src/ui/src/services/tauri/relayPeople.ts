@@ -25,9 +25,11 @@ export function relayRedeemLink(link: string): Promise<RelayJoinedTeam> {
   return invoke("relay_team_redeem_link", { link });
 }
 
-/** Forget, on this device only, the fingerprint a link bound to an account. */
-export function relayForgetBinding(accountId: string): Promise<boolean> {
-  return invoke("relay_contact_forget_binding", { accountId });
+/** "Forget the link's fingerprint" (D74): `fingerprint` is the one the
+ *  person read out. Core acts only when it is the fingerprint the relay
+ *  serves for them now, and then trusts it on this device as compared. */
+export function relayForgetBinding(accountId: string, fingerprint: string): Promise<boolean> {
+  return invoke("relay_contact_forget_binding", { accountId, fingerprint });
 }
 
 export function relayAcceptInvite(inviteId: string): Promise<RelayJoinedTeam> {

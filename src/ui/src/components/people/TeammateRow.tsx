@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import type { RelayTeamDevice } from "../../types/relay";
@@ -20,6 +20,7 @@ export function TeammateRow({ mate }: { mate: TeammateView }) {
   const { t } = useTranslation("sidebar");
   const { t: tSettings } = useTranslation("settings");
   const [open, setOpen] = useState(false);
+  const hintId = useId();
   const activeRemoteIds = useAppStore((s) => s.activeRemoteIds);
   const connectingIds = useAppStore((s) => s.relayConnectingIds);
   const addToast = useAppStore((s) => s.addToast);
@@ -64,13 +65,19 @@ export function TeammateRow({ mate }: { mate: TeammateView }) {
           {mate.displayName}
         </button>
         {contact?.verified_by && (
-          <span
-            className={styles.badge}
-            title={t(verifiedByHintKey(contact.verified_by))}
-            data-testid="people-verified-by"
-          >
-            {t(verifiedByKey(contact.verified_by))}
-          </span>
+          <>
+            <span
+              className={styles.badge}
+              title={t(verifiedByHintKey(contact.verified_by))}
+              aria-describedby={hintId}
+              data-testid="people-verified-by"
+            >
+              {t(verifiedByKey(contact.verified_by))}
+            </span>
+            <span id={hintId} className={styles.visuallyHidden}>
+              {t(verifiedByHintKey(contact.verified_by))}
+            </span>
+          </>
         )}
         {block === "identity_changed" && (
           <span className={styles.badge}>{t("people_identity_changed_badge")}</span>
