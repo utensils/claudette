@@ -600,7 +600,7 @@ impl RelayState {
     /// not enrolled, no way to renew tokens) marks the enrolment removed;
     /// a stop this state caused itself (turn off, remove, switching relay)
     /// or any other stop does not.
-    async fn wait_ready(&self, client: &Arc<RelayClient>) -> Result<(), String> {
+    pub(crate) async fn wait_ready(&self, client: &Arc<RelayClient>) -> Result<(), String> {
         let state = client.connection_state().await;
         let stopped = async move {
             let Some(mut rx) = state else {
