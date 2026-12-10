@@ -1326,9 +1326,15 @@ async fn a_host_wakes_its_own_offline_phone_with_a_content_free_push() {
 
     let env = env();
     let account = Account::new(&env, "E2E Push Owner").await;
-    // `RELAY_FEATURE_PUSH=false make relay-e2e` (or an older relay) has no
-    // push: there is nothing to test here then.
+    // `RELAY_FEATURE_PUSH=false make relay-e2e` (or an older relay under
+    // RELAY_DIR) has no push: there is nothing to test here then. With this
+    // checkout's relay and push on, the script sets RELAY_E2E_EXPECT_PUSH=1
+    // and a relay without push is a failure, not a skip.
     if !account.relay_host.client().push_enabled() {
+        assert!(
+            std::env::var("RELAY_E2E_EXPECT_PUSH").as_deref() != Ok("1"),
+            "RELAY_E2E_EXPECT_PUSH=1 but the relay does not offer push"
+        );
         eprintln!("push is off at this relay: skipped");
         account.stop().await;
         return;
