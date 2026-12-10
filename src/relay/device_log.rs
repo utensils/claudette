@@ -829,6 +829,18 @@ pub fn fingerprint_digits(fp: &str) -> String {
     fp.chars().filter(|c| c.is_ascii_digit()).collect()
 }
 
+/// A fingerprint written as six groups of five digits (§4.3), from its
+/// digits with or without spaces.
+pub fn format_fingerprint(fp: &str) -> String {
+    let digits = fingerprint_digits(fp);
+    digits
+        .as_bytes()
+        .chunks(5)
+        .map(|c| String::from_utf8_lossy(c).into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Compare a fingerprint the user supplied (spaces optional, as in
 /// `--account-fingerprint` or an invite's `fp=`) with the actual one.
 pub fn check_fingerprint(expected: &str, actual: &str) -> Result<(), TrustError> {

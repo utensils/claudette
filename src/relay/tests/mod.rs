@@ -21,6 +21,7 @@ mod pins;
 mod push;
 mod signaling;
 mod teams;
+mod teams_invites;
 mod tokens;
 mod vectors;
 

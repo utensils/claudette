@@ -558,6 +558,12 @@ impl TeamsState {
         self.request_sync();
     }
 
+    /// The teams of the cached list (the last `team_list` this client
+    /// read, with pushes applied; quarantined teams are not in it).
+    fn cached_team_ids(&self) -> HashSet<Uuid> {
+        self.lock().list.teams.iter().map(|t| t.team_id).collect()
+    }
+
     /// A redeem joined `team_id`: a pending baseline must not quarantine it.
     pub(super) fn joined_by_redeem(&self, team_id: Uuid) {
         if let Some(b) = self.lock().quarantine_baseline.as_mut() {
@@ -1108,13 +1114,9 @@ async fn check_contact(
                 _ => Contact::Refused(e),
             }
         }
-        Err(
-            e @ (RelayError::Network(_)
-            | RelayError::Timeout
-            | RelayError::NotConnected
-            | RelayError::Closed
-            | RelayError::Db(_)),
-        ) => Contact::Unavailable(e.to_string()),
+        Err(e) if e.is_transport() || matches!(e, RelayError::Db(_)) => {
+            Contact::Unavailable(e.to_string())
+        }
         Err(e) => {
             tracing::warn!(target: "claudette::relay", %account, error = %e, "refused a teammate's device log");
             Contact::Refused(e)

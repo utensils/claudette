@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::device_log::{Advance, LogEntry, Pin, TrustError, VerifiedLog};
 use super::encoding::{RelayOrigin, b64};
 use super::error::RelayError;
-use crate::db::{Database, RelayPinEntryRow, RelayPinRow, RelayTrustRow};
+use crate::db::{BindOutcome, Database, RelayPinEntryRow, RelayPinRow, RelayTrustRow};
 
 /// How another account's pin was confirmed (§12.3): an invite link's
 /// fingerprint matched its log, the user compared the fingerprint out of
@@ -293,24 +293,52 @@ impl PinStore {
             .unwrap_or_default())
     }
 
-    /// Remember the account fingerprint an invite link named for
-    /// `account_id`: a later first-use pin of it must have it. A
-    /// fingerprint already bound to the account is never replaced: another
-    /// one is refused (D72).
+    /// Bind the account fingerprint an invite link named for `account_id`:
+    /// a later first-use pin of it must have it. The binding is tentative
+    /// until [`Self::confirm_fingerprint`] (a redeem whose checks passed):
+    /// a later link may replace a tentative one, so a made-up link cannot
+    /// lock out the genuine one (#1256). A confirmed binding to another
+    /// fingerprint is never replaced: [`RelayError::FingerprintBound`].
     pub fn expect_fingerprint(
         &self,
         account_id: Uuid,
         fingerprint: &str,
     ) -> Result<(), RelayError> {
-        let bound = self.db(|db| {
+        let outcome = self.db(|db| {
             db.relay_trust_set_expected(self.origin.as_str(), &account_id.to_string(), fingerprint)
         })?;
-        if !bound {
-            return Err(RelayError::Mismatch(
-                "another fingerprint is already bound to this account",
-            ));
+        match outcome {
+            BindOutcome::Bound => Ok(()),
+            BindOutcome::Conflict { bound } => Err(RelayError::FingerprintBound {
+                bound: super::device_log::format_fingerprint(&bound),
+                link: super::device_log::format_fingerprint(fingerprint),
+            }),
         }
-        Ok(())
+    }
+
+    /// A redeem whose checks passed confirmed `fingerprint` for
+    /// `account_id`: the binding is no longer replaceable.
+    pub fn confirm_fingerprint(
+        &self,
+        account_id: Uuid,
+        fingerprint: &str,
+    ) -> Result<(), RelayError> {
+        self.db(|db| {
+            db.relay_trust_confirm_expected(
+                self.origin.as_str(),
+                &account_id.to_string(),
+                fingerprint,
+            )
+        })
+        .map(|_| ())
+    }
+
+    /// The user's local "forget this binding" (#1256): drop the fingerprint
+    /// bound to `account_id`, so a link with another one can be redeemed.
+    /// The pin, if any, is kept and still checks every redeem. Returns
+    /// whether one was bound.
+    pub fn forget_binding(&self, account_id: Uuid) -> Result<bool, RelayError> {
+        self.db(|db| db.relay_trust_forget_expected(self.origin.as_str(), &account_id.to_string()))
     }
 
     /// Never pin `account_id` on first use, until a link whose fingerprint

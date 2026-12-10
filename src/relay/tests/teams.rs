@@ -20,7 +20,7 @@ use crate::relay::signaling::RelayEvent;
 use crate::relay::teams::{ContactStatus, InviteLink, TeamEvent, TeamPresence, TeamsSnapshot};
 use crate::remote_access::Role;
 
-fn enable_teams(phoenix: &FakePhoenix) {
+pub(super) fn enable_teams(phoenix: &FakePhoenix) {
     phoenix.relay.lock().discovery["features"]["teams"] = json!(true);
 }
 
@@ -62,7 +62,7 @@ async fn member(
 }
 
 /// Sean on test device A.
-async fn sean(phoenix: &FakePhoenix) -> (Device, Uuid) {
+pub(super) async fn sean(phoenix: &FakePhoenix) -> (Device, Uuid) {
     let store = store_for(seq(0x00), seq(0x20), "aaaaaaaaaaaaaaaa");
     let (d, a) = member(phoenix, "aaaaaaaaaaaaaaaa", store, "KQMX2345", "Sean").await;
     assert_eq!(
@@ -73,7 +73,7 @@ async fn sean(phoenix: &FakePhoenix) -> (Device, Uuid) {
 }
 
 /// Kim on test device B.
-async fn kim(phoenix: &FakePhoenix) -> (Device, Uuid) {
+pub(super) async fn kim(phoenix: &FakePhoenix) -> (Device, Uuid) {
     let store = store_for(seq(0x40), seq(0x60), "bbbbbbbbbbbbbbbb");
     let (d, a) = member(phoenix, "bbbbbbbbbbbbbbbb", store, "KQMX2346", "Kim").await;
     assert_eq!(
@@ -83,7 +83,7 @@ async fn kim(phoenix: &FakePhoenix) -> (Device, Uuid) {
     (d, a)
 }
 
-async fn wait_teams(
+pub(super) async fn wait_teams(
     d: &Device,
     what: &str,
     pred: impl Fn(&TeamsSnapshot) -> bool,
@@ -113,7 +113,7 @@ async fn wait_teams(
 }
 
 /// `url` with the fragment parameter `key` set to `value`.
-fn with_param(url: &str, key: &str, value: &str) -> String {
+pub(super) fn with_param(url: &str, key: &str, value: &str) -> String {
     let (head, frag) = url.split_once('#').unwrap();
     let mut found = false;
     let mut parts: Vec<String> = frag
@@ -132,13 +132,20 @@ fn with_param(url: &str, key: &str, value: &str) -> String {
     format!("{head}#{}", parts.join("&"))
 }
 
-fn contact(s: &TeamsSnapshot, account: Uuid) -> Option<&crate::relay::teams::ContactView> {
+pub(super) fn contact(
+    s: &TeamsSnapshot,
+    account: Uuid,
+) -> Option<&crate::relay::teams::ContactView> {
     s.contacts.iter().find(|c| c.account_id == account)
 }
 
 /// Make the relay report `entry` as `account`'s head in `team_list`, as a
 /// relay consistent with the log it serves would.
-fn report_head(phoenix: &FakePhoenix, account: Uuid, entry: &crate::relay::device_log::LogEntry) {
+pub(super) fn report_head(
+    phoenix: &FakePhoenix,
+    account: Uuid,
+    entry: &crate::relay::device_log::LogEntry,
+) {
     let head = json!({"seq": entry.seq, "hash": b64(&entry.hash())});
     let acct = account.to_string();
     phoenix.relay.lock().teams_fake.tamper_list = Some(Box::new(move |r| {
@@ -375,27 +382,33 @@ async fn invite_link_fingerprint_mismatch_is_refused() {
             .refused_reason
             .is_some()
     );
-    // A link with another fingerprint for Sean never replaces the bound
-    // one (D72): it is refused before anything is sent.
+    // The failed redeem left its fingerprint bound only tentatively
+    // (#1256): Sean's genuine link replaces it, its checks pass, and that
+    // lifts the refusal and pins him through the link.
+    assert!(
+        !b.client
+            .inner
+            .pins
+            .trust(sean_id)
+            .unwrap()
+            .expected_confirmed
+    );
     let team2 = a.client.create_team("Infra").await.unwrap();
     let invite = a.client.create_link_invite(team2, None).await.unwrap();
     let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
-    let redeems = |p: &FakePhoenix| {
-        p.relay
-            .lock()
-            .pushes
-            .iter()
-            .filter(|(_, e, _)| e == "team_invite_redeem")
-            .count()
-    };
-    let sent = redeems(&phoenix);
-    let err = b.client.redeem_invite_link(&link).await.unwrap_err();
+    let joined = b.client.redeem_invite_link(&link).await.unwrap();
+    assert!(joined.inviter_verified);
+    let trust = b.client.inner.pins.trust(sean_id).unwrap();
     assert_eq!(
-        err,
-        RelayError::Mismatch("another fingerprint is already bound to this account")
+        trust.expected_fingerprint.as_deref(),
+        Some(link.inviter_fingerprint.as_str())
     );
-    assert_eq!(redeems(&phoenix), sent, "nothing sent");
-    assert!(b.client.pin(sean_id).unwrap().is_none());
+    assert!(trust.expected_confirmed, "a passing redeem confirms it");
+    assert_eq!(trust.refused_reason, None, "the refusal is lifted");
+    assert_eq!(
+        b.client.pin(sean_id).unwrap().map(|p| p.root()),
+        Some(device_a().public_identity().ed25519_public)
+    );
     a.client.shutdown().await;
     b.client.shutdown().await;
 }
@@ -484,7 +497,7 @@ async fn restart_kim(phoenix: &FakePhoenix, b: Device) -> Device {
 
 /// Drop what this device persisted about `account` (test only), as if no
 /// link had ever named it.
-fn unbind(d: &Device, account: Uuid) {
+pub(super) fn unbind(d: &Device, account: Uuid) {
     rusqlite::Connection::open(d.client.inner.pins.db_path())
         .unwrap()
         .execute(
@@ -494,7 +507,7 @@ fn unbind(d: &Device, account: Uuid) {
         .unwrap();
 }
 
-fn add_member(phoenix: &FakePhoenix, team: Uuid, account: Uuid) {
+pub(super) fn add_member(phoenix: &FakePhoenix, team: Uuid, account: Uuid) {
     phoenix
         .relay
         .lock()
@@ -1101,11 +1114,12 @@ async fn a_wrong_link_fingerprint_is_refused_for_a_pinned_inviter() {
     let url = invite.url.as_ref().unwrap().expose().to_string();
     let wrong = fingerprint_digits(&device_mallory().public_identity().fingerprint);
     let link = InviteLink::parse(&with_param(&url, "fp", &wrong)).unwrap();
-    // The fingerprint Sean's first link bound stands.
+    // The fingerprint Sean's first link bound, and its passing redeem
+    // confirmed, stands (#1256).
     let err = b.client.redeem_invite_link(&link).await.unwrap_err();
-    assert_eq!(
-        err,
-        RelayError::Mismatch("another fingerprint is already bound to this account")
+    assert!(
+        matches!(err, RelayError::FingerprintBound { .. }),
+        "{err:?}"
     );
     // Without that binding, the log itself refuses the link.
     unbind(&b, sean_id);

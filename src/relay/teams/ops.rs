@@ -238,7 +238,7 @@ impl RelayClient {
             .pins
             .expect_fingerprint(link.inviter_account_id, &link.inviter_fingerprint)?;
         let _hold = self.inner.teams.begin_redeem();
-        let before = self.listed_team_ids().await?;
+        let before = self.teams_before_redeem().await?;
         let r = self
             .team_push(
                 "team_invite_redeem",
@@ -260,6 +260,11 @@ impl RelayClient {
         match checked {
             Ok(j) => {
                 self.inner.pins.lift_refusal(j.inviter_account_id)?;
+                // The checks passed: the link's binding is no longer
+                // tentative (#1256).
+                self.inner
+                    .pins
+                    .confirm_fingerprint(link.inviter_account_id, &link.inviter_fingerprint)?;
                 self.after_redeem(j)
             }
             Err(e) => {
@@ -279,13 +284,18 @@ impl RelayClient {
     /// `invites`). The record must target this account, must not have
     /// expired, and must be signed by a device active in the inviter's log.
     /// An inviter seen for the first time is pinned on first use (§6.7). If
-    /// anything fails, the teams that appeared since the redeem began are
+    /// a check fails, the teams that appeared since the redeem began are
     /// quarantined and left ([`Self::after_failed_redeem`]); nothing the
     /// relay named is refused, since no link vouches for the inviter.
+    ///
+    /// A transport error (a dropped reply, a network blip) is not a failed
+    /// check: the membership is kept and the next sync pins the inviter on
+    /// first use as for any teammate (#1256). A targeted invite carries no
+    /// fingerprint (D66), so leaving would protect nothing.
     pub async fn accept_team_invite(&self, invite_id: Uuid) -> Result<JoinedTeam, RelayError> {
         let own = self.teams_account().await?;
         let _hold = self.inner.teams.begin_redeem();
-        let before = self.listed_team_ids().await?;
+        let before = self.teams_before_redeem().await?;
         let r = self
             .team_push(
                 "team_invite_redeem",
@@ -301,6 +311,10 @@ impl RelayClient {
         };
         match checked {
             Ok(j) => self.after_redeem(j),
+            Err(e) if e.is_transport() => {
+                tracing::warn!(target: "claudette::relay", error = %e, "could not finish accepting a team invite; keeping the membership");
+                Err(e)
+            }
             Err(e) => {
                 self.after_failed_redeem(before, None, None, &e).await;
                 Err(e)
@@ -314,6 +328,16 @@ impl RelayClient {
         self.inner.pins.unquarantine(j.team_id)?;
         self.inner.teams.joined_by_redeem(j.team_id);
         Ok(j)
+    }
+
+    /// The teams this account is in before a redeem: the relay's list now
+    /// and the client's cached list (#1256). A relay that hides one of the
+    /// user's teams from this one read cannot make it look new, and so
+    /// cannot get it quarantined and left after a garbled reply.
+    async fn teams_before_redeem(&self) -> Result<HashSet<Uuid>, RelayError> {
+        let mut before = self.listed_team_ids().await?;
+        before.extend(self.inner.teams.cached_team_ids());
+        Ok(before)
     }
 
     /// The ids of the teams the relay lists now.
@@ -447,6 +471,28 @@ impl RelayClient {
             inviter_fingerprint: fingerprint,
             inviter_verified: verified,
         })
+    }
+
+    /// The fingerprint a link bound to `account_id`, if any, and whether a
+    /// passing redeem confirmed it (#1256).
+    pub fn link_binding(&self, account_id: Uuid) -> Result<Option<(String, bool)>, RelayError> {
+        let trust = self.inner.pins.trust(account_id)?;
+        Ok(trust
+            .expected_fingerprint
+            .map(|fp| (fp, trust.expected_confirmed)))
+    }
+
+    /// The user's local "forget this binding" (#1256): drop the fingerprint
+    /// a link bound to `account_id`, so a link naming another one can be
+    /// redeemed. Nothing is sent; the pin, if any, still checks every
+    /// redeem. Returns whether one was bound.
+    pub fn forget_link_binding(&self, account_id: Uuid) -> Result<bool, RelayError> {
+        let forgotten = self.inner.pins.forget_binding(account_id)?;
+        if forgotten {
+            tracing::info!(target: "claudette::relay", account = %account_id, "forgot an invite link's fingerprint binding");
+            self.inner.teams.request_sync();
+        }
+        Ok(forgotten)
     }
 
     /// Out-of-band comparison: whether `typed` (spaces optional) is the

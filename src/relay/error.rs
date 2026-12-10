@@ -212,6 +212,11 @@ pub enum RelayError {
     /// A signed message does not match what it answers (wrong device,
     /// request, origin, enrolment or ticket).
     Mismatch(&'static str),
+    /// An invite link names another fingerprint for its inviter than the
+    /// one a redeem whose checks passed confirmed (#1256). Nothing was
+    /// sent. Both are public account fingerprints; the user may forget
+    /// the binding locally after comparing them out of band.
+    FingerprintBound { bound: String, link: String },
     /// This client does not do what was asked yet (not a relay's
     /// refusal, and not a failed check).
     Unsupported(&'static str),
@@ -256,8 +261,18 @@ impl RelayError {
             Self::Incompatible { .. } => Some("unsupported_version"),
             Self::Signature(_) => Some("signature_invalid"),
             Self::NotConfirmed => Some("identity_changed"),
+            Self::FingerprintBound { .. } => Some("fingerprint_bound"),
             _ => None,
         }
+    }
+
+    /// The relay could not be reached or did not answer: nothing about the
+    /// request's outcome can be concluded.
+    pub fn is_transport(&self) -> bool {
+        matches!(
+            self,
+            Self::Network(_) | Self::Timeout | Self::NotConnected | Self::Closed
+        )
     }
 
     pub(crate) fn remote_code(&self) -> Option<&ErrorCode> {
@@ -291,6 +306,11 @@ impl fmt::Display for RelayError {
                  more than 120 s; check this computer's clock"
             ),
             Self::Mismatch(what) => write!(f, "signed message does not match: {what}"),
+            Self::FingerprintBound { bound, link } => write!(
+                f,
+                "another fingerprint ({bound}) is already bound to this inviter; the link \
+                 names {link}"
+            ),
             Self::Unsupported(what) => write!(f, "this client cannot {what} yet"),
             Self::Replay => f.write_str("connect request was replayed"),
             Self::SignInRequired => f.write_str("sign in to the relay again"),
