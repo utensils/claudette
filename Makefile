@@ -216,8 +216,8 @@ android-build: ## Debug APK (runs android-init if needed; ANDROID_TARGETS="aarch
 android-run: ## Install and launch the last debug APK on the connected emulator or phone (ANDROID_SERIAL=<device>)
 	$(RUN) scripts/android.sh run
 
-android-smoke: ## android-run, then fail unless the web view loads the app and nothing crashes
-	$(RUN) scripts/android.sh smoke
+android-smoke: ## Install and launch, then fail unless the app shows, its QR scanner opens and nothing crashes (ARGS=release for the release APK)
+	$(RUN) scripts/android.sh smoke $(ARGS)
 
 android-release: ## Signed release APK + AAB (ANDROID_BUILD_NUMBER=<n> and the ANDROID_KEYSTORE_* variables)
 	$(RUN) scripts/android.sh release

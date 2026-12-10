@@ -162,7 +162,7 @@ If a change is intentionally undocumented (a debug-only flag, an internal env va
 
 `.github/workflows/ci.yml` runs on PRs and on pushes to `main`:
 
-- **Rust:** `Format`, `Lint`, `Test` (`cargo llvm-cov`, coverage informational), `Desktop Tauri Check` (compiles `claudette-tauri` tests without running them), `Mobile (macOS)`, `Mobile (Android)` (debug APK, checked against tracked config, then launched on an emulator)
+- **Rust:** `Format`, `Lint`, `Test` (`cargo llvm-cov`, coverage informational), `Desktop Tauri Check` (compiles `claudette-tauri` tests without running them), `Mobile (macOS)`, `Mobile (Android)` (a release APK signed with a throwaway key, checked against tracked config, then launched on an emulator with its QR scanner opened)
 - **Frontend:** `Frontend` (`tsc --noEmit`, `lint:css`, build, vitest), `Frontend Bundle Smoke`
 - **Repo guards:** `Migration guard`, `Cargo Version Sync`, `Updater Manifest`
 
@@ -177,7 +177,7 @@ The relay has its own jobs, `Relay` and `Relay skew`, gated the same way on the 
 - `claudette-tauri` tests are never run, and the crate is not linted
 - ESLint
 - Windows builds
-- iOS targets, and Android release builds (the ARM ABIs and signing; `Mobile (Android)` builds x86_64 debug only)
+- iOS targets, and Android's ARM ABIs and debug build (`Mobile (Android)` builds an x86_64 release only)
 - docs updates
 
 Nightly builds every platform from each push to `main` and stamps all five `Cargo.toml` versions. Releases go through release-please (`.github/workflows/release-please.yml`).

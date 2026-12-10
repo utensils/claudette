@@ -19,8 +19,8 @@ name: Android
 #   environment and no secrets, so it needs no approval and never runs a
 #   ref's scripts with the signing secrets.
 # - release: a release APK (installs directly on a phone) and AAB (for Google
-#   Play), signed with the release keystore, verified and attached to the
-#   run. Runs in the `release` job, in the protected `android-release`
+#   Play), signed with the release keystore, verified, smoke-tested on an
+#   emulator and attached to the run. Runs in the `release` job, in the protected `android-release`
 #   environment: the run waits for a required reviewer's approval, and only
 #   then can the job read the secrets. Nothing is uploaded to Google Play.
 #
@@ -156,8 +156,9 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # Installs and launches the APK, then fails unless the web view loads
-      # the app and nothing crashes (scripts/android.sh smoke).
+      # Installs and launches the APK, then fails unless the app's screen
+      # shows, its QR scanner opens and nothing crashes (scripts/android.sh
+      # smoke).
       - name: Smoke test on an emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -292,6 +293,26 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: make RUN= android-release 2>&1 | tee -a "$RUNNER_TEMP/android-build.log"
+
+      # The signed APK itself, launched before anyone is handed it: R8 has
+      # shrunk a release build, and a release once crashed in the QR scanner
+      # where the debug build did not. No secret is in this step's
+      # environment. See the debug job for KVM.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Smoke test the signed APK on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: make RUN= android-smoke ARGS=release
 
       # A signed APK and AAB hold the signing certificate, which is public,
       # and no secret, so they are attached: the APK is what testers

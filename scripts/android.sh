@@ -10,7 +10,8 @@
 #   scripts/android.sh init           # regenerate src-mobile/gen/android from tracked config
 #   scripts/android.sh build          # debug APK (runs init first if gen/android is missing)
 #   scripts/android.sh run            # install and launch the last debug build on the connected emulator or phone
-#   scripts/android.sh smoke          # run, then fail unless the web view loads the app and nothing crashes
+#   scripts/android.sh smoke [debug|release|APK]  # install and launch, then fail unless the app's
+#                                     # screen shows, its QR scanner opens and nothing crashes
 #   scripts/android.sh release        # signed release APK (to install directly) and AAB (for Google Play)
 #   scripts/android.sh verify [FILE...]  # check .apk / .aab files against tracked config.
 #                                        # Default: what `release` left.
@@ -56,7 +57,7 @@ release_dir="$android/release"
 
 die() { echo "android: $*" >&2; exit 1; }
 note() { echo "android: $*"; }
-usage() { sed -n '2,49p' "$0" >&2; }
+usage() { sed -n '2,50p' "$0" >&2; }
 
 # run_tauri, use_selected_rust, mobile_version, and the branding values
 # app_bg and icon_source: shared with ios-sim.sh.
@@ -365,56 +366,108 @@ cmd_run() {
   note "launched $id; follow its log with: adb logcat --pid=\$(adb shell pidof $id)"
 }
 
-# Installs and launches the debug build, then checks that the app is really
-# up: its web view has loaded the bundled front end (asked over the
-# DevTools socket a debug build's web view opens) and, a few seconds later,
-# the process is the same one and Android has recorded no crash for it.
+# Reads the screen through Android's accessibility dump, which sees the
+# text inside the web view in debug and release builds alike. Prints "x y",
+# the centre of the node labelled $2, when the screen has a web view titled
+# $1 and that node. Exits 1 when the web view is not up (or the screen is
+# still moving), 2 when it is up without that node.
+ui_locate() {
+  local dump="/data/local/tmp/claudette-smoke.xml"
+  adb shell uiautomator dump "$dump" >/dev/null 2>&1 || return 1
+  adb shell cat "$dump" 2>/dev/null | python3 -c '
+import sys
+import xml.etree.ElementTree as ET
+
+title, label = sys.argv[1], sys.argv[2]
+try:
+    nodes = list(ET.fromstring(sys.stdin.read()).iter("node"))
+except ET.ParseError:
+    sys.exit(1)
+if not any(n.get("class") == "android.webkit.WebView" and n.get("text") == title for n in nodes):
+    sys.exit(1)
+for n in nodes:
+    if label in (n.get("text"), n.get("content-desc")):
+        x1, y1, x2, y2 = [int(v) for v in n.get("bounds").replace("][", ",").strip("[]").split(",")]
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        sys.exit(0)
+sys.exit(2)
+' "$1" "$2"
+}
+
+# Installs and launches a build, then checks that the app is really up and
+# that its QR scanner opens, on a debug or a release build alike:
+#
+# 1. the web view shows the bundled front end (the page's title and the
+#    pairing screen's scan button are on screen);
+# 2. tapping that button opens the camera without the app dying. A release
+#    build once crashed here, with R8 having removed classes the scanner's
+#    ML Kit reaches by reflection (android/app/proguard-claudette.pro), and
+#    only a release build shows that;
+# 3. Android's crash log has nothing for the app.
+#
+# Takes `debug` (the default), `release` (what `release` left) or a path.
 cmd_smoke() {
-  local id pid="" now crashes port page="" i expect_title
+  local id pid="" now crashes pos="" rc i expect_title scan_label apk="${1:-debug}" out
   require_device
-  command -v curl >/dev/null 2>&1 || die "smoke needs curl"
   id="$(conf_get identifier)" || exit 1
+  case "$apk" in
+    debug) apk="$debug_apk" ;;
+    release) apk="$(one_file "$release_dir" '*.apk')" ;;
+  esac
+  [ -n "$apk" ] && [ -f "$apk" ] || die "no APK to test; run \`make android-build\` or \`make android-release\` first"
   expect_title="$(sed -nE 's:.*<title>(.*)</title>.*:\1:p' "$repo_root/src/ui-mobile/index.html" | head -1)"
   [ -n "$expect_title" ] || die "no <title> in src/ui-mobile/index.html"
+  # The scan button's label, from the strings the front end ships.
+  scan_label="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["scan"])' \
+    "$repo_root/src/ui-mobile/src/locales/en/pair.json" 2>/dev/null)" \
+    || die "no \"scan\" string in src/ui-mobile/src/locales/en/pair.json"
 
   adb shell am force-stop "$id" >/dev/null 2>&1 || true
   adb logcat -b crash -c >/dev/null 2>&1 || true
-  cmd_run
+  out="$(adb install -r "$apk" 2>&1)" || {
+    echo "$out" >&2
+    case "$out" in
+      *INSTALL_FAILED_UPDATE_INCOMPATIBLE*)
+        die "a build signed with another key is installed; remove it first with: adb uninstall $id (this deletes the app's pairings)" ;;
+    esac
+    die "could not install ${apk#"$repo_root"/}"
+  }
+  # Granted up front so the scanner opens instead of Android's permission
+  # dialog, which this test could not answer.
+  adb shell pm grant "$id" android.permission.CAMERA >/dev/null 2>&1 || true
+  adb shell am start -W -n "$id/.MainActivity" >/dev/null
 
+  rc=1
   for i in $(seq 1 30); do
-    pid="$(adb shell pidof "$id" 2>/dev/null | tr -d '\r' || true)"
-    if [ -n "$pid" ]; then
-      port="$(adb forward tcp:0 "localabstract:webview_devtools_remote_$pid" 2>/dev/null | tr -d '\r' || true)"
-      if [ -n "$port" ]; then
-        page="$(curl -s --max-time 3 "http://127.0.0.1:$port/json" || true)"
-        adb forward --remove "tcp:$port" >/dev/null 2>&1 || true
-        # The page is served from tauri.localhost; a failed load shows a
-        # chrome-error:// URL instead, with the address as its title.
-        if grep -q '"url": *"https\{0,1\}://tauri\.localhost/' <<<"$page" \
-          && grep -qF "\"title\": \"$expect_title\"" <<<"$page"; then
-          break
-        fi
-      fi
-    fi
-    page=""
+    rc=0
+    pos="$(ui_locate "$expect_title" "$scan_label")" || rc=$?
+    if [ "$rc" -eq 0 ]; then break; fi
     if [ "$i" -lt 30 ]; then sleep 2; fi
   done
-  if [ -z "$page" ]; then
+  pid="$(adb shell pidof "$id" 2>/dev/null | tr -d '\r' || true)"
+  if [ "$rc" -ne 0 ] || [ -z "$pid" ]; then
     adb logcat -b crash -d 2>/dev/null | tail -40 >&2 || true
-    die "the web view did not load the app within 60 seconds (expected the page titled \"$expect_title\" at tauri.localhost)"
+    if [ "$rc" -eq 2 ]; then
+      die "the app is up but its screen has no \"$scan_label\" button; this test expects the pairing screen a launch shows"
+    fi
+    die "the web view did not show the app within 60 seconds (expected a page titled \"$expect_title\")"
   fi
-  note "web view loaded \"$expect_title\" from tauri.localhost (pid $pid)"
+  note "web view shows \"$expect_title\" with its \"$scan_label\" button (pid $pid)"
 
-  sleep 5
+  # shellcheck disable=SC2086 # two words on purpose: x and y
+  adb shell input tap $pos
+  sleep 8
   # Captured first: `adb | grep -q` under pipefail can report a match as a
   # failure, which would hide a crash.
   now="$(adb shell pidof "$id" 2>/dev/null | tr -d '\r' || true)"
   crashes="$(adb logcat -b crash -d 2>/dev/null || true)"
+  # Stop the app (and its camera) before reporting.
+  adb shell am force-stop "$id" >/dev/null 2>&1 || true
   if [ "$now" != "$pid" ] || grep -qF -- "$id" <<<"$crashes"; then
     tail -60 <<<"$crashes" >&2
-    die "$id crashed or restarted after launch (its crash log is above)"
+    die "$id crashed or restarted after \"$scan_label\" was tapped (its crash log is above)"
   fi
-  note "smoke test passed: $id is running and Android recorded no crash"
+  note "smoke test passed: the scanner opened, $id kept running and Android recorded no crash"
 }
 
 # --- Signed release -------------------------------------------------------------
@@ -690,7 +743,7 @@ case "${1:-}" in
   init) cmd_init ;;
   build) cmd_build ;;
   run) cmd_run ;;
-  smoke) cmd_smoke ;;
+  smoke) cmd_smoke "${2:-}" ;;
   release) cmd_release ;;
   verify) shift; cmd_verify "$@" ;;
   check-log) cmd_check_log "${2:-}" ;;

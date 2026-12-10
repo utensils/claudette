@@ -203,7 +203,7 @@ make setup            # once: toolchain, including the pinned Tauri CLI
 make android-setup    # once: Android Rust targets and front-end dependencies; checks the JDK, SDK and NDK
 make android-build    # generates the Gradle project if needed and builds a debug APK
 make android-run      # installs and launches it on the connected emulator or phone
-make android-smoke    # the same, then fails unless the app's screen loads and nothing crashes
+make android-smoke    # installs and launches it, then fails unless the app shows, its QR scanner opens and nothing crashes
 ```
 
 `make android-setup` names any Android SDK package that is missing, with the `sdkmanager` command to install it; `scripts/android.sh sdk-packages` prints the exact versions the build is pinned to. An emulator's camera cannot see your screen, so pair with **Enter a code instead**; from an emulator, the computer it runs on is `10.0.2.2`.
@@ -228,11 +228,11 @@ The **Android** workflow (`.github/workflows/android.yml`) builds the app on a L
 - **ref**: the branch, tag or commit to build (default `feat/mobile`). The build uses that ref's scripts and toolchain pins.
 - **mode**:
   - `debug` (the default): a debug APK for phones and emulators, launched once on an emulator to check that it starts, and attached to the run for three days. It uses no secrets and needs no approval. Install it with `adb install -r Claudette-debug.apk`.
-  - `release`: a release APK, which installs directly on a phone, and an AAB, the file Google Play takes. Both are signed with the release keystore, checked, and attached to the run for 30 days.
+  - `release`: a release APK, which installs directly on a phone, and an AAB, the file Google Play takes. Both are signed with the release keystore and checked, the APK is launched once on an emulator with its QR scanner opened, and both are attached to the run for 30 days.
 
 Nothing is uploaded to Google Play. Play accepts a new app's first bundle only through the Play Console, so the AAB from a `release` run is the file to upload there by hand.
 
-Pull requests also build a debug APK and launch it on an emulator (the **Mobile (Android)** check), so a change that breaks the Android build or stops the app from starting fails before it merges.
+Pull requests also build a release APK, signed with a throwaway key, and launch it on an emulator, opening its QR scanner (the **Mobile (Android)** check). A change that breaks the Android build, stops the app from starting, or crashes the scanner fails before it merges.
 
 #### One-time setup (owner)
 
