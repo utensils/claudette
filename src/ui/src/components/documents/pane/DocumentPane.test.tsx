@@ -8,6 +8,7 @@ import type {
   DocumentRecord,
   DocumentVersion,
 } from "../../../types/documents";
+import { DRAFT_LIFECYCLE } from "../lifecycleFixture";
 
 const docs = vi.hoisted(() => ({
   getDocument: vi.fn(),
@@ -86,6 +87,7 @@ function record(current: number, extra: Partial<DocumentRecord> = {}): DocumentR
     },
     created_at: "2026-12-09T00:00:00Z",
     updated_at: "2026-12-09T00:00:00Z",
+    ...DRAFT_LIFECYCLE,
     ...extra,
   };
 }

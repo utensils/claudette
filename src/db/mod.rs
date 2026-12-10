@@ -1162,6 +1162,38 @@ mod tests {
         assert_eq!(default, None, "end_reason must have no default");
     }
 
+    /// Documents written before the lifecycle migration (#1215) read as
+    /// `draft` with empty metadata, through the store's own row reader.
+    #[test]
+    fn test_migrations_document_lifecycle_reads_old_rows_as_draft() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        Database::configure_connection(&mut conn, true).unwrap();
+        let db = Database { conn };
+        let pos = MIGRATIONS
+            .iter()
+            .position(|m| m.id == "20261209231521_document_lifecycle")
+            .expect("document lifecycle migration registered");
+        db.migrate_with(&MIGRATIONS[..pos]).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO documents (id, title, current_version, created_at, updated_at)
+                 VALUES ('d1', 'Old', 1, 't', 't')",
+                [],
+            )
+            .unwrap();
+
+        db.migrate_with(MIGRATIONS).unwrap();
+        let d = crate::documents::rows::load_document(db.conn(), "d1").unwrap();
+        assert_eq!(d.status, crate::model::DocumentStatus::Draft);
+        assert_eq!(d.proposed_status, None);
+        assert!(d.reviewers.is_empty() && d.links.is_empty());
+        assert_eq!(
+            (d.author, d.audience, d.supersedes, d.superseded_by),
+            (None, None, None, None)
+        );
+        assert_eq!((d.accepted_at, d.accepted_version), (None, None));
+    }
+
     #[test]
     fn test_migrations_end_reason_leaves_existing_rows_null() {
         // Build the schema as it stood before this migration, seed open and

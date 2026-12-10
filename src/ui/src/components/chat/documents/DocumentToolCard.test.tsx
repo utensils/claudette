@@ -19,6 +19,7 @@ import {
   wrapResult,
 } from "./docToolShapes.test-util";
 import "../../../i18n";
+import { DRAFT_LIFECYCLE } from "../../documents/lifecycleFixture";
 
 const mocks = vi.hoisted(() => ({
   getDocument: vi.fn(),
@@ -66,6 +67,7 @@ function record(overrides: Partial<DocumentRecord> = {}): DocumentRecord {
     },
     created_at: "2026-12-09T00:00:00Z",
     updated_at: "2026-12-09T00:00:00Z",
+    ...DRAFT_LIFECYCLE,
     ...overrides,
   };
 }

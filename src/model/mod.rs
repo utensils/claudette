@@ -45,6 +45,7 @@ pub use document::{
     DocumentWriteResult, DocumentsUnavailableReason, GuideBundle, MatchRange, NewDocument,
     SearchScope, SearchSnippet, WarningCode, WriteOrigin, WriteSource,
 };
+pub use document::{DocumentAcceptResult, DocumentLink, DocumentLinkKind, DocumentStatus};
 pub use end_reason::EndReason;
 pub use factory::{
     BlockingFinding, DeliveryMode, Factory, FactoryEvent, FactoryEventKind, FactoryLease,

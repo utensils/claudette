@@ -6,6 +6,7 @@ pub mod export;
 pub mod facets;
 pub mod guide;
 pub mod html;
+pub mod lifecycle;
 pub mod protocol;
 pub mod read;
 pub mod rows;

@@ -24,14 +24,14 @@ use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
 use crate::db::Database;
 use crate::model::{
     DiffStats, Document, DocumentAuthor, DocumentEdit, DocumentMetaResult, DocumentMetaUpdate,
-    DocumentSource, DocumentVersion, DocumentWarning, DocumentWriteResult, NewDocument,
-    WriteOrigin,
+    DocumentSource, DocumentStatus, DocumentVersion, DocumentWarning, DocumentWriteResult,
+    NewDocument, WriteOrigin,
 };
 
 use super::blob::BlobDir;
 use super::error::DocumentError;
 use super::rows::{self, load_document, load_version, now, resolve_provenance};
-use super::{diff, html, rules, scan, settings};
+use super::{diff, html, lifecycle, rules, scan, settings};
 
 /// URL scheme the app serves documents on.
 pub const URL_SCHEME: &str = "claudette-doc";
@@ -164,7 +164,7 @@ impl<'a> DocumentStore<'a> {
         self.db.documents_conn()
     }
 
-    fn begin(&self) -> Result<Transaction<'_>, DocumentError> {
+    pub(crate) fn begin(&self) -> Result<Transaction<'_>, DocumentError> {
         Ok(Transaction::new_unchecked(
             self.conn(),
             TransactionBehavior::Immediate,
@@ -374,7 +374,8 @@ impl<'a> DocumentStore<'a> {
 
         // Phase 2, under the lock.
         let tx = self.begin()?;
-        let current = load_document(&tx, id)?.current_version;
+        let before = load_document(&tx, id)?;
+        let current = before.current_version;
         let base_version = match base {
             Base::Current => current,
             Base::Exact(_) => base_version,
@@ -395,8 +396,12 @@ impl<'a> DocumentStore<'a> {
             }
             other => other?,
         };
+        // New content on an accepted document needs review again (D5); a
+        // superseded one keeps its status.
         tx.execute(
-            "UPDATE documents SET current_version = ?2, updated_at = ?3 WHERE id = ?1",
+            "UPDATE documents SET current_version = ?2, updated_at = ?3,
+                 status = CASE status WHEN 'accepted' THEN 'in-review' ELSE status END
+             WHERE id = ?1",
             params![id, number, at],
         )?;
         reindex(&tx, id)?;
@@ -411,7 +416,9 @@ impl<'a> DocumentStore<'a> {
             None => self.version_html(id, base_version).ok(),
         };
         let stats = base_html.map(|b| diff::stats(&b, &prepared.html));
-        Ok(write_result(document, version, stats))
+        let mut result = write_result(document, version, stats);
+        result.returned_to_review = before.status == DocumentStatus::Accepted;
+        Ok(result)
     }
 
     /// Insert a version row, then stage and rename its HTML into place.
@@ -449,7 +456,7 @@ impl<'a> DocumentStore<'a> {
 
     /// Build the conflict for a stale base, reading after the write
     /// transaction ended so it shows what the caller missed.
-    fn conflict(&self, id: &str, base_version: u32) -> DocumentError {
+    pub(crate) fn conflict(&self, id: &str, base_version: u32) -> DocumentError {
         match self.build_conflict(id, base_version) {
             Ok(c) => DocumentError::Conflict(Box::new(c)),
             Err(e) => e,
@@ -489,8 +496,10 @@ impl<'a> DocumentStore<'a> {
         self.blobs.read(id, number, v.byte_size, &sha)
     }
 
-    /// Change title, description or tags (`tags` replaces the list). Takes no
-    /// base version and creates no version (D17).
+    /// Change title, description, tags, status or the lifecycle metadata
+    /// (lists replace the whole list). Status follows the agent rules
+    /// whoever calls ([`super::lifecycle`]). Takes no base version and
+    /// creates no version (D17).
     pub fn update_meta(
         &self,
         id: &str,
@@ -503,8 +512,10 @@ impl<'a> DocumentStore<'a> {
             .map(rules::description)
             .transpose()?;
         let tags = update.tags.as_deref().map(rules::tags).transpose()?;
+        let lifecycle = lifecycle::MetaFields::check(update)?;
         let tx = self.begin()?;
-        load_document(&tx, id)?;
+        let before = load_document(&tx, id)?;
+        let notice = lifecycle.apply(&tx, &before)?;
         tx.execute(
             "UPDATE documents SET title = COALESCE(?2, title),
                  description = COALESCE(?3, description), updated_at = ?4
@@ -517,7 +528,10 @@ impl<'a> DocumentStore<'a> {
         reindex(&tx, id)?;
         let document = load_document(&tx, id)?;
         tx.commit()?;
-        Ok(meta_result(document))
+        Ok(DocumentMetaResult {
+            notice,
+            ..meta_result(document)
+        })
     }
 
     /// Pin or unpin. Does not change `updated_at`.
@@ -573,6 +587,7 @@ fn write_result(
         document,
         version,
         diff_from_previous,
+        returned_to_review: false,
     }
 }
 
@@ -580,6 +595,7 @@ fn meta_result(document: Document) -> DocumentMetaResult {
     DocumentMetaResult {
         document,
         warnings: Vec::new(),
+        notice: None,
     }
 }
 

@@ -1545,6 +1545,7 @@ fn main() {
             commands::documents::documents_set_pinned,
             commands::documents::documents_set_archived,
             commands::documents::documents_update_meta,
+            commands::documents::documents_accept,
             commands::documents::documents_export_file_name,
             commands::documents::documents_export_html,
             commands::documents::documents_open_in_browser,

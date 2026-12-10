@@ -1,5 +1,7 @@
-//! IPC methods `doc.publish` and `doc.search` (#1092): the CLI's way into
-//! the document store, under the same rules as the agent tools.
+//! IPC methods `doc.publish`, `doc.search` (#1092) and `doc.meta` (#1215):
+//! the CLI's way into the document store, under the same rules as the agent
+//! tools. There is deliberately no method that accepts a document: only the
+//! user does that, from the GUI (D5).
 //!
 //! Thin on purpose. Limits, warnings, conflicts and the disabled/unavailable
 //! gate are the store's (`claudette::documents`); this module parses params,
@@ -17,8 +19,8 @@ use claudette::documents::error::DocumentError;
 use claudette::documents::settings;
 use claudette::documents::store::DocumentStore;
 use claudette::model::{
-    DocumentAuthor, DocumentSearch, DocumentWriteResult, NewDocument, SearchScope, WriteOrigin,
-    WriteSource,
+    DocumentAuthor, DocumentLink, DocumentMetaUpdate, DocumentSearch, DocumentStatus,
+    DocumentWriteResult, NewDocument, SearchScope, WriteOrigin, WriteSource,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,6 +30,7 @@ use crate::document_events::{DocumentChangedPayload, emit_document_changed};
 
 pub(crate) const PUBLISH: &str = "doc.publish";
 pub(crate) const SEARCH: &str = "doc.search";
+pub(crate) const META: &str = "doc.meta";
 /// Harness label stored on versions the CLI publishes (issue: "CLI").
 const CLI_HARNESS: &str = "CLI";
 
@@ -74,13 +77,7 @@ pub(crate) async fn handle(app: &AppHandle, method: &str, params: Value) -> Resu
     let root = claudette::path::documents_dir();
     let (value, announce) = tokio::task::spawn_blocking(move || {
         let db = Database::open(&db_path).map_err(|e| e.to_string())?;
-        match method.as_str() {
-            PUBLISH => {
-                publish(&db, root, params).map(|p| (p.value, Some((p.change, p.workspace_id))))
-            }
-            SEARCH => search(&db, root, params).map(|v| (v, None)),
-            other => Err(format!("Unknown method: {other}")),
-        }
+        route(&db, root, &method, params)
     })
     .await
     .map_err(|e| format!("The document call failed: {e}"))??;
@@ -88,6 +85,26 @@ pub(crate) async fn handle(app: &AppHandle, method: &str, params: Value) -> Resu
         emit_document_changed(app, &DocumentChangedPayload::from_cli(change, workspace_id));
     }
     Ok(value)
+}
+
+/// A change to announce after a write, and the workspace it came from.
+type Announce = Option<(DocumentChange, Option<String>)>;
+
+/// Run one `doc.*` method on `db`. Every `doc.` method the dispatcher gets
+/// lands here, so a method that is not listed (an accept, say) is refused
+/// as unknown for every caller.
+pub(crate) fn route(
+    db: &Database,
+    root: PathBuf,
+    method: &str,
+    params: Value,
+) -> Result<(Value, Announce), String> {
+    match method {
+        PUBLISH => publish(db, root, params).map(|p| (p.value, Some((p.change, p.workspace_id)))),
+        SEARCH => search(db, root, params).map(|v| (v, None)),
+        META => meta(db, root, params).map(|(v, change)| (v, Some((change, None)))),
+        other => Err(format!("Unknown method: {other}")),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,6 +129,21 @@ struct SearchParams {
     query: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
+}
+
+/// `doc.meta`: the lifecycle metadata `claudette doc meta` sets. Status
+/// follows the agent rules in the core (an agent can shell out to the CLI).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MetaParams {
+    id: String,
+    status: Option<DocumentStatus>,
+    author: Option<String>,
+    #[serde(rename = "for")]
+    audience: Option<String>,
+    reviewers: Option<Vec<String>>,
+    links: Option<Vec<DocumentLink>>,
+    supersedes: Option<String>,
 }
 
 /// Error text for the CLI: the store's JSON body, so a conflict keeps its
@@ -196,9 +228,64 @@ fn write_json(r: &DocumentWriteResult) -> Value {
         "version": r.version.number,
         "url": r.url,
         "title": r.document.title,
+        "status": r.document.status,
         "warnings": r.warnings,
         "diff_from_previous": r.diff_from_previous,
+        "returned_to_review": r.returned_to_review,
     })
+}
+
+/// Set status and lifecycle metadata. Refused while documents are switched
+/// off or unavailable, like publish.
+pub(crate) fn meta(
+    db: &Database,
+    root: PathBuf,
+    params: Value,
+) -> Result<(Value, DocumentChange), String> {
+    let p: MetaParams = serde_json::from_value(params).map_err(bad_params)?;
+    if !settings::documents_enabled(db) {
+        return Err(body(&DocumentError::Disabled {
+            reason: settings::unavailable_reason(),
+        }));
+    }
+    let update = DocumentMetaUpdate {
+        status: p.status,
+        author: p.author,
+        audience: p.audience,
+        reviewers: p.reviewers,
+        links: p.links,
+        supersedes: p.supersedes,
+        ..Default::default()
+    };
+    if update.is_empty() {
+        return Err(body(&DocumentError::Invalid {
+            field: "params",
+            message: "nothing to change: pass status, author, for, reviewers, links or \
+                      supersedes"
+                .into(),
+        }));
+    }
+    let r = DocumentStore::new(db, root)
+        .update_meta(&p.id, &update)
+        .map_err(|e| body(&e))?;
+    let d = &r.document;
+    let mut value = json!({
+        "id": d.id,
+        "version": d.current_version,
+        "url": claudette::documents::store::document_url(&d.id, d.current_version),
+        "title": d.title,
+        "warnings": r.warnings,
+        "notice": r.notice,
+    });
+    if let Some(o) = value.as_object_mut() {
+        o.extend(claudette::documents::lifecycle::meta_json(d));
+    }
+    let change = DocumentChange {
+        document_id: d.id.clone(),
+        version: d.current_version,
+        kind: DocumentChangeKind::Meta,
+    };
+    Ok((value, change))
 }
 
 /// Search every document. Works while publishing is switched off; refused

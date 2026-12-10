@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::agent_mcp::protocol::BridgePayload;
 use crate::documents::error::DocumentError;
 use crate::documents::rules;
-use crate::model::DocumentEdit;
+use crate::model::{DocumentEdit, DocumentLink, DocumentMetaUpdate, DocumentStatus};
 
 pub const DOC_SEARCH: &str = "doc_search";
 pub const DOC_GUIDE: &str = "doc_guide";
@@ -149,7 +149,7 @@ pub struct DocVersionsArgs {
     pub id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocUpdateMetaArgs {
     pub id: String,
@@ -160,6 +160,41 @@ pub struct DocUpdateMetaArgs {
     /// Replaces the whole list.
     #[serde(default)]
     pub tags: Option<Vec<String>>,
+    /// `draft` or `in-review`; `accepted` is recorded as a proposal.
+    #[serde(default)]
+    pub status: Option<DocumentStatus>,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default, rename = "for")]
+    pub audience: Option<String>,
+    /// Replaces the whole list.
+    #[serde(default)]
+    pub reviewers: Option<Vec<String>>,
+    /// Replaces the whole list.
+    #[serde(default)]
+    pub links: Option<Vec<DocumentLink>>,
+    #[serde(default)]
+    pub supersedes: Option<String>,
+}
+
+impl DocUpdateMetaArgs {
+    /// The store's update: every field but `id`.
+    pub fn into_update(self) -> (String, DocumentMetaUpdate) {
+        (
+            self.id,
+            DocumentMetaUpdate {
+                title: self.title,
+                description: self.description,
+                tags: self.tags,
+                status: self.status,
+                author: self.author,
+                audience: self.audience,
+                reviewers: self.reviewers,
+                links: self.links,
+                supersedes: self.supersedes,
+            },
+        )
+    }
 }
 
 /// `doc_guide` takes no arguments; anything passed is refused.
@@ -380,15 +415,41 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": DOC_UPDATE_META,
             "annotations": changes_metadata(),
-            "description": "Change a document's title, description or tags without creating a \
-                version. `tags` replaces the whole list. Needs no base_version.",
+            "description": "Change a document's title, description, tags, status or metadata \
+                without creating a version. Lists replace the whole list; an empty string clears \
+                author, for or supersedes. Status: you may set draft or in-review. Asking for \
+                accepted records proposed_status = accepted and leaves the status alone, because \
+                only the user accepts. superseded is never settable, and an accepted or superseded \
+                document's status cannot change. Needs no base_version.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": doc_id(),
                     "title": string("New title (at most 200 characters)."),
                     "description": string("New description (at most 2000 characters)."),
-                    "tags": tags("The new full list of tags.")
+                    "tags": tags("The new full list of tags."),
+                    "status": {
+                        "type": "string",
+                        "enum": ["draft", "in-review", "accepted"],
+                        "description": "draft or in-review; accepted only proposes acceptance to the user."
+                    },
+                    "author": string("Who wrote it, if not the agent (at most 80 characters)."),
+                    "for": string("Who it is for (at most 200 characters)."),
+                    "reviewers": tags("The new full list of reviewers (at most 10)."),
+                    "links": {
+                        "type": "array",
+                        "description": "The new full list of related links (at most 10).",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "kind": { "type": "string", "enum": ["document", "workspace", "url"] },
+                                "target": string("A document id, a path relative to the workspace, or an https:// URL."),
+                                "label": string("Optional text to show.")
+                            },
+                            "required": ["kind", "target"]
+                        }
+                    },
+                    "supersedes": string("Id of the document this one replaces once the user accepts it.")
                 },
                 "required": ["id"]
             }

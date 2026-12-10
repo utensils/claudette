@@ -1,4 +1,5 @@
-//! `claudette doc …` — publish and search HTML documents.
+//! `claudette doc …` — publish and search HTML documents, and set their
+//! status and metadata.
 //!
 //! A CLI for anything that can run a shell, writing to the same store under
 //! the same rules as an agent's `doc_*` tools. Limits, warnings and version
@@ -77,6 +78,62 @@ pub enum Action {
         #[arg(long = "tag")]
         tags: Vec<String>,
     },
+    /// Set a document's status and metadata without a new version.
+    #[command(
+        long_about = "Set a document's status and metadata. Creates no new version.\n\n\
+        --status takes draft or in-review. Asking for accepted records it as \
+        proposed (proposed_status = accepted) and leaves the status alone: \
+        only the user accepts a document, from the viewer in the app. \
+        superseded is never settable, and an accepted or superseded \
+        document's status cannot be changed.\n\n\
+        --reviewer and --link replace the whole list; repeat them for \
+        several (at most 10 each). A link is kind:target[:label], where kind \
+        is document (a document id), workspace (a path relative to the \
+        workspace) or url (an https:// address). The label is whatever \
+        follows the last colon, unless that looks like a port or the \
+        :// of a URL. An empty --author, --for or --supersedes clears it; \
+        --clear-reviewers and --clear-links empty those lists.\n\n\
+        Examples:\n  \
+        claudette doc meta <id> --status in-review --reviewer Sam\n  \
+        claudette doc meta <id> --link url:https://example.com/spec:Spec --supersedes <old-id>"
+    )]
+    Meta(MetaArgs),
+}
+
+/// `claudette doc meta` flags.
+#[derive(clap::Args)]
+pub struct MetaArgs {
+    /// The document's id.
+    pub id: String,
+    /// draft or in-review; accepted only proposes acceptance.
+    #[arg(long, value_parser = ["draft", "in-review", "accepted", "superseded"])]
+    pub status: Option<String>,
+    /// Who wrote it, if not the harness (up to 80 characters).
+    #[arg(long)]
+    pub author: Option<String>,
+    /// Who it is for (up to 200 characters).
+    #[arg(long = "for", value_name = "AUDIENCE")]
+    pub audience: Option<String>,
+    /// Reviewer; repeat for several. Replaces the list.
+    #[arg(long = "reviewer", conflicts_with = "clear_reviewers")]
+    pub reviewers: Vec<String>,
+    /// Remove every reviewer.
+    #[arg(long)]
+    pub clear_reviewers: bool,
+    /// kind:target[:label]; repeat for several. Replaces the list.
+    #[arg(
+        long = "link",
+        value_name = "KIND:TARGET[:LABEL]",
+        value_parser = parse_link,
+        conflicts_with = "clear_links"
+    )]
+    pub links: Vec<Value>,
+    /// Remove every link.
+    #[arg(long)]
+    pub clear_links: bool,
+    /// Id of the document this one replaces once the user accepts it.
+    #[arg(long, value_name = "ID")]
+    pub supersedes: Option<String>,
 }
 
 pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
@@ -125,8 +182,99 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                 print!("{}", render_hits(&value));
             }
         }
+        Action::Meta(args) => {
+            let params = meta_params(&args);
+            let info = discovery::read_app_info()?;
+            let value = ipc::call(&info, "doc.meta", params)
+                .await
+                .map_err(|e| render_error(e, json))?;
+            if json {
+                output::print_json(&value)?;
+            } else {
+                print!("{}", render_meta(&value));
+            }
+        }
     }
     Ok(())
+}
+
+/// The `doc.meta` params. Fields not given are left out, so they stay as
+/// they are; a repeated flag given at least once replaces its list, and a
+/// `--clear-*` flag sends an empty one.
+fn meta_params(a: &MetaArgs) -> Value {
+    let mut p = serde_json::Map::new();
+    p.insert("id".into(), json!(a.id));
+    let mut put = |k: &str, v: Option<Value>| {
+        if let Some(v) = v {
+            p.insert(k.into(), v);
+        }
+    };
+    let list = |items: Value, given: bool, clear: bool| (given || clear).then_some(items);
+    put("status", a.status.clone().map(Value::from));
+    put("author", a.author.clone().map(Value::from));
+    put("for", a.audience.clone().map(Value::from));
+    put(
+        "reviewers",
+        list(
+            json!(a.reviewers),
+            !a.reviewers.is_empty(),
+            a.clear_reviewers,
+        ),
+    );
+    put(
+        "links",
+        list(json!(a.links), !a.links.is_empty(), a.clear_links),
+    );
+    put("supersedes", a.supersedes.clone().map(Value::from));
+    Value::Object(p)
+}
+
+/// `kind:target[:label]`. The label is what follows the last colon, unless
+/// that is the `//` of a URL or a port (`:8080`, `:8080/path`), which stay
+/// in the target.
+fn parse_link(s: &str) -> Result<Value, String> {
+    let (kind, rest) = s
+        .split_once(':')
+        .ok_or_else(|| format!("{s:?}: expected kind:target[:label]"))?;
+    if !matches!(kind, "document" | "workspace" | "url") {
+        return Err(format!(
+            "{kind:?}: the link kind must be document, workspace or url"
+        ));
+    }
+    let (target, label) = match rest.rsplit_once(':') {
+        Some((t, l)) if !t.is_empty() && !l.starts_with("//") && !is_port(l) => (t, Some(l)),
+        _ => (rest, None),
+    };
+    if target.is_empty() {
+        return Err(format!("{s:?}: the link needs a target"));
+    }
+    let mut v = json!({ "kind": kind, "target": target });
+    if let Some(l) = label.filter(|l| !l.is_empty()) {
+        v["label"] = json!(l);
+    }
+    Ok(v)
+}
+
+fn is_port(s: &str) -> bool {
+    let digits = s.split('/').next().unwrap_or("");
+    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+/// `updated <id> · <status>`, then the notice and the proposal, if any.
+fn render_meta(value: &Value) -> String {
+    let s = |k: &str| value.get(k).and_then(Value::as_str);
+    let mut out = format!(
+        "updated {} \u{b7} {}\n",
+        s("id").unwrap_or("?"),
+        s("status").unwrap_or("?")
+    );
+    if let Some(p) = s("proposed_status") {
+        out.push_str(&format!("proposed: {p}\n"));
+    }
+    if let Some(n) = s("notice") {
+        out.push_str(&format!("note: {n}\n"));
+    }
+    out
 }
 
 /// Read `path` as UTF-8 text within the size limit; every failure is one
@@ -170,6 +318,12 @@ fn render_published(value: &Value) -> String {
     let s = |k: &str| value.get(k).and_then(Value::as_str).unwrap_or("?");
     let version = value.get("version").and_then(Value::as_u64).unwrap_or(0);
     let mut out = format!("published {} v{version} \u{b7} {}\n", s("id"), s("url"));
+    if value.get("returned_to_review").and_then(Value::as_bool) == Some(true) {
+        out.push_str(
+            "note: the document was accepted; this version returned it to in-review, and the \
+             user must accept it again\n",
+        );
+    }
     for w in value
         .get("warnings")
         .and_then(Value::as_array)

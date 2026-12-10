@@ -14,8 +14,8 @@ use claudette::documents::error::DocumentError;
 use claudette::documents::export::{ExportedDocument, clear_temp_dir, export_dir};
 use claudette::documents::store::DocumentStore;
 use claudette::model::{
-    DiffKind, Document, DocumentDiff, DocumentFacets, DocumentMetaResult, DocumentMetaUpdate,
-    DocumentSearch, DocumentSearchHit, DocumentVersion, DocumentVersionContent,
+    DiffKind, Document, DocumentAcceptResult, DocumentDiff, DocumentFacets, DocumentMetaResult,
+    DocumentMetaUpdate, DocumentSearch, DocumentSearchHit, DocumentVersion, DocumentVersionContent,
     DocumentWriteResult,
 };
 
@@ -200,6 +200,44 @@ pub async fn documents_update_meta(
     Ok(r)
 }
 
+/// Accept, then announce the accepted document and the one it superseded
+/// (if any) through `emit`; nothing when the accept fails.
+fn accept_and_notify(
+    store: &DocumentStore<'_>,
+    id: &str,
+    expected_version: u32,
+    mut emit: impl FnMut(DocumentChangedPayload),
+) -> Result<DocumentAcceptResult, DocumentError> {
+    let r = store.accept(id, expected_version)?;
+    for d in std::iter::once(&r.document).chain(r.superseded.as_ref()) {
+        emit(DocumentChangedPayload::from_user(DocumentChange {
+            document_id: d.id.clone(),
+            version: d.current_version,
+            kind: DocumentChangeKind::Meta,
+        }));
+    }
+    Ok(r)
+}
+
+/// The user accepts a document (D5). `expected_version` is the version the
+/// user is viewing; a newer current version fails with a version conflict.
+/// GUI only: there is no agent tool, IPC method or remote route for this, so
+/// an agent can only propose it.
+#[tauri::command]
+pub async fn documents_accept(
+    id: String,
+    expected_version: u32,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<DocumentAcceptResult, String> {
+    with_store(&state, move |s| {
+        accept_and_notify(s, &id, expected_version, |p| {
+            emit_document_changed(&app, &p)
+        })
+    })
+    .await
+}
+
 /// The file name the export dialog should offer, e.g. `weekly-report-v3.html`.
 #[tauri::command]
 pub async fn documents_export_file_name(
@@ -343,6 +381,51 @@ mod tests {
         // A stale base is refused and emits nothing.
         let mut refused = Vec::new();
         assert!(restore_and_notify(&store, &id, 1, 2, |p| refused.push(p)).is_err());
+        assert!(refused.is_empty());
+    }
+
+    /// Accepting a document that supersedes another announces both, once
+    /// each; a refused accept announces nothing.
+    #[test]
+    fn accept_announces_both_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("claudette.db")).unwrap();
+        let store = DocumentStore::new(&db, dir.path().join("documents"));
+        let create = |title: &str| {
+            store
+                .create(
+                    &NewDocument {
+                        title: Some(title.into()),
+                        html: "<p>x</p>".into(),
+                        ..Default::default()
+                    },
+                    &agent(),
+                )
+                .unwrap()
+                .document
+                .id
+        };
+        let old = create("Old");
+        let new = create("New");
+        store
+            .update_meta(
+                &new,
+                &DocumentMetaUpdate {
+                    supersedes: Some(old.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let mut emitted = Vec::new();
+        let r = accept_and_notify(&store, &new, 1, |p| emitted.push(p)).unwrap();
+        assert_eq!(r.superseded.unwrap().id, old);
+        let ids: Vec<&str> = emitted.iter().map(|p| p.document_id.as_str()).collect();
+        assert_eq!(ids, vec![new.as_str(), old.as_str()]);
+        assert!(emitted.iter().all(|p| p.kind == DocumentChangeKind::Meta));
+
+        let mut refused = Vec::new();
+        assert!(accept_and_notify(&store, &new, 1, |p| refused.push(p)).is_err());
         assert!(refused.is_empty());
     }
 }
