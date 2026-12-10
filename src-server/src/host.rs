@@ -243,17 +243,21 @@ pub struct StandaloneHost {
 impl RpcHost for StandaloneHost {
     async fn dispatch(&self, call: AuthorizedCall) -> Result<serde_json::Value, String> {
         let (caller, method, params) = call.into_parts();
-        if claudette::presence::is_presence_method(&method) {
-            let db = Database::open(&self.state.db_path).ok();
-            return claudette::presence::serve_remote_call(
-                &self.state.presence,
-                db.as_ref(),
-                &caller,
-                &method,
-                &params,
-            );
+        // Methods served here rather than by `handler::dispatch`
+        // (`tests/remote_method_coverage.rs` reads these arms too).
+        match method.as_str() {
+            "presence.update" | "presence.leave" => {
+                let db = Database::open(&self.state.db_path).ok();
+                claudette::presence::serve_remote_call(
+                    &self.state.presence,
+                    db.as_ref(),
+                    &caller,
+                    &method,
+                    &params,
+                )
+            }
+            _ => crate::handler::dispatch(&self.state, &method, params).await,
         }
-        crate::handler::dispatch(&self.state, &method, params).await
     }
 
     fn subscribe(&self) -> broadcast::Receiver<serde_json::Value> {

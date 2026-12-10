@@ -315,16 +315,20 @@ impl World {
 
     /// The host's own user reports presence in `ws`.
     fn local_in(&self, ws: &str, typing: bool) {
-        self.state.presence.report(
-            LOCAL_PARTICIPANT,
-            None,
-            PresenceReport {
-                workspace_id: ws.into(),
-                chat_session_id: None,
-                typing,
-                in_terminal: false,
-            },
-        );
+        self.state
+            .presence
+            .report(
+                LOCAL_PARTICIPANT,
+                None,
+                PresenceReport {
+                    workspace_id: ws.into(),
+                    chat_session_id: None,
+                    typing,
+                    in_terminal: false,
+                },
+                &Database::open(&self.db_path).unwrap(),
+            )
+            .expect("local presence");
     }
 
     fn history(&self, chat: &str) -> Vec<ChatMessage> {

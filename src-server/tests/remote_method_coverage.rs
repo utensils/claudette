@@ -85,6 +85,22 @@ fn every_standalone_server_method_has_a_role() {
 }
 
 #[test]
+fn every_standalone_host_method_has_a_role() {
+    // What the standalone host serves itself, before `handler::dispatch`.
+    let arms = match_arms(
+        include_str!("../src/host.rs"),
+        "impl RpcHost for StandaloneHost",
+        "fn subscribe(",
+    );
+    assert_all_listed(
+        "src-server host.rs StandaloneHost",
+        &arms,
+        "presence.update",
+        2,
+    );
+}
+
+#[test]
 fn every_desktop_host_method_has_a_role() {
     let arms = match_arms(
         include_str!("../../src-tauri/src/remote_host.rs"),
