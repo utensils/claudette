@@ -43,6 +43,12 @@ defmodule ClaudetteRelayWeb.Endpoint do
     json_decoder: Phoenix.json_library()
 
   plug Plug.MethodOverride
+  # Plug.Head turns HEAD into GET; keep the method the client sent, so the
+  # mailbox fetch can refuse HEAD instead of counting it as a fetch (21.6).
+  plug :keep_request_method
   plug Plug.Head
   plug ClaudetteRelayWeb.Router
+
+  defp keep_request_method(conn, _opts),
+    do: Plug.Conn.put_private(conn, :claudette_request_method, conn.method)
 end

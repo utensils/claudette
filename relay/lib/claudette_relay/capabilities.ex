@@ -11,19 +11,24 @@ defmodule ClaudetteRelay.Capabilities do
   @protocol "claudette-relay"
   @versions [1]
 
-  @features [:pipe, :direct_wss, :iroh, :push, :teams, :oidc, :invite_codes]
+  @features [:pipe, :direct_wss, :iroh, :push, :teams, :oidc, :invite_codes, :mailbox]
 
   # Features this build implements. Add a feature here in the same change
   # that implements it. `direct_wss` is advisory (PROTOCOL.md 3.2): the relay
   # never sees candidates, so implementing it means only reporting the
   # operator's choice.
-  @implemented MapSet.new([:pipe, :direct_wss, :push, :teams, :oidc, :invite_codes])
+  @implemented MapSet.new([:pipe, :direct_wss, :push, :teams, :oidc, :invite_codes, :mailbox])
 
   @limit_keys [
     :pipe_max_bytes,
     :pipe_max_seconds,
     :pipe_frame_max_bytes,
-    :account_daily_pipe_bytes
+    :account_daily_pipe_bytes,
+    :mailbox_item_max_bytes,
+    :mailbox_max_recipients,
+    :mailbox_max_expiry_seconds,
+    :mailbox_account_stored_bytes,
+    :mailbox_pending_per_device
   ]
 
   @doc "Every feature name the protocol defines, in document order."

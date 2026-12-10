@@ -653,6 +653,8 @@ When the relay accepts a revoke, it revokes all tokens bound to the subject, sen
 - **(phase 3)** that account sent an item with a pending delivery to this device (21.6), so a recipient can always check the sender;
 - **(phase 3)** this device's account may address that account under the relay's rule of 21.8. That rule is evaluated **per account**: an accepted connect between any device of either account counts for every device of both, not only for the two devices that took part. A sender can therefore always fetch the logs of the recipients it may address.
 
+The two phase 3 rules apply only while `mailbox` is on (3.2). With it off, log reads follow the earlier rules alone. Posting an item never gives the sender read access to a recipient's log; only the recipient gains access to the sender's, through its pending delivery.
+
 A client keeps a **pin** for its own account and for every account it has accepted, stored in its local database:
 
 ```
@@ -1680,6 +1682,7 @@ HTTP errors use the status code shown and this body:
 | `mailbox_full` | HTTP 409 | One or more recipient devices have too many pending deliveries (21.10); `device_ids` lists every one. |
 | `item_too_large`, `page_too_large` | HTTP 413 | 21.5, 21.10, 22.5 |
 | `revision_conflict`, `too_many_pages` | HTTP 409 | 22.5, 22.7 |
+| `invalid_request` | HTTP 405 on `HEAD /api/v1/mailbox/items/<item_id>` | A fetch is counted (21.6), so `HEAD` is refused, with `Allow: GET`, and not counted. |
 | `page_taken_down` | HTTP 410 | 22.5, 22.6. The content host answers `410` with an HTML page, not this JSON body. |
 
 ## 17. Threat model
@@ -1739,7 +1742,7 @@ HTTP errors use the status code shown and this body:
 
 ### 17.4 DoS considerations
 
-The relay limits every unauthenticated endpoint per IP, and every authenticated action per device and account (15). Pipes are capped per pipe, per account and per day. The relay caps pending offers per host device (20, 15). A host verifies at most 16 offers at once, drops the rest unanswered, and drops offers from unpinned accounts unanswered and never prompts for them (8.2, D66). The relay meters every pipe frame with a 64-byte overhead (9.2), so floods of tiny frames are charged too. Signature verification happens only after cheap checks (lengths, rate limits, socket identity). Mailbox and page uploads are refused by length before they are read, and are capped per item, per recipient device, per sender account and per account's pages (21.10, 22.7). Mailbox egress is bounded by at most 3 fetches of each item per recipient device (21.6); page reports are capped per IP and per page (15).
+The relay limits every unauthenticated endpoint per IP, and every authenticated action per device and account (15). Pipes are capped per pipe, per account and per day. The relay caps pending offers per host device (20, 15). A host verifies at most 16 offers at once, drops the rest unanswered, and drops offers from unpinned accounts unanswered and never prompts for them (8.2, D66). The relay meters every pipe frame with a 64-byte overhead (9.2), so floods of tiny frames are charged too. Signature verification happens only after cheap checks (lengths, rate limits, socket identity). Mailbox and page uploads are refused by length before they are read, and are capped per item, per recipient device, per sender account and per account's pages (21.10, 22.7). Mailbox egress is bounded by at most 3 fetches of each item per recipient device (21.6); mailbox fetches do not count against `account_daily_pipe_bytes`, which meters pipes only, so the per-item fetch cap and the per-device fetch rate are their only bound; page reports are capped per IP and per page (15).
 
 ## 18. Libraries
 
@@ -2067,6 +2070,9 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | Push wake, after review: a token held by another account's active device is refused (`unauthorized`), not moved; at most 10 devices per account hold a registration (`too_many_push_registrations`); registrations of one token and of one account are serialised | 13.1, 15, 16 | #1132 (review of #1269) |
 | Phase 3, additive: the mailbox (21) with its signed header (`share_id` and `doc_version` in the encrypted body, D86), desktop-only recipients (D85), padded body, Noise `K` key wraps, endpoints, `mailbox_item` event, addressing rule and caps (D76 to D78, D81); pages (22) with the content host, public pages, private links, signed page operations, reports and takedown, `pages` off by default (D83); the `mailbox` and `pages` flags and limits; `u32` notation and five labels; the X25519 key's second use in `K` wraps; threat rows; libraries; phase 3 vectors with device C | 1, 2.1, 2.2, 3.1, 3.2, 4.1, 7.4, 15, 16, 17, 18, 19, 21, 22 | #1278, ahead of the code (#1279 to #1283); vectors from `relay/test/vectors/phase3_vectors.py` |
 | Phase 3, after review of #1293: log reads for mailbox senders and addressable accounts, per account (6.6); a recipient that cannot read the sender's log drops the item unless its pin suffices (21.9); `device_ids` in `not_reachable` and `mailbox_full`, and the one-reseal retry rule; the relay refuses non-desktop recipients (D85); the 4.1 check before `read_message`, with a negative vector; idempotent re-posts and publish retries; a sent-items list; fetch and ack limits; the link version in its AAD; strict fragment parsing; report counts with first and newest reports kept; taken-down pages keep their slot; private links are republished in place only when the old link is pasted back (D85) | 6.6, 15, 16, 17, 18, 19, 21, 22 | review of #1293 |
+| Mailbox, as built: feature checked before the token on every mailbox endpoint (D88); `device_revoked` for an inactive calling device; check order of a post written out, with the codes for a wrong origin, a sender mismatch and a `body_hash` mismatch (`invalid_request`) and an inactive sender (`device_revoked`); the stored-header idempotency check moved before the time and addressing checks; re-posts count against the post limit; addressing re-checked under locks; `retry_after` on the fetch cap is not a backoff; `HEAD` on a fetch refused; a lost body deletes its item; `next` is `null` when `more` is `false`; `405` on `HEAD` in 16 | 16, 21.6 | #1280 (review of #1296) |
+| The phase 3 log-read rules apply only while `mailbox` is on, and posting gives the sender no read access to a recipient's log | 6.6 | #1280 (review of #1296) |
+| Mailbox fetches do not count against `account_daily_pipe_bytes` | 17.4 | #1280 (review of #1296) |
 | A link's fingerprint binding is tentative until a passing redeem confirms it, and a later link replaces a tentative one; the local "forget this binding"; the pre-redeem team snapshot includes the cached list; a targeted accept keeps its membership on transport errors | 12.3 | #1256 |
 | An accepted identity change rebinds; the pre-redeem snapshot adds every team a settled sync listed; a proposed grant is confirmed only for its target, or for a link only for someone who joined after it was created | 12.3 | #1268 |
 | No relay answer drops or weakens a link's fingerprint binding; forgetting a binding takes the fingerprint the person reads out and acts only when it is the one the relay serves now, then lifts a refusal and binds that fingerprint confirmed, verified by comparison (a refusal is otherwise lifted only by a passing redeem whose link fingerprint matches the served log); typing the link's fingerprint while the relay serves another key changes nothing (`served_key_differs`) | 12.3 | D74, #1268 |
@@ -2222,7 +2228,7 @@ Both are parsed exactly: a short or long body, or a `header_len` that disagrees 
 
 ### 21.6 Endpoints
 
-Every mailbox endpoint is on the relay origin, needs a **device-bound** access token (`403 pre_enrolment_only` otherwise, 5.1), and returns `404 feature_disabled` when `mailbox` is off (3.2).
+Every mailbox endpoint is on the relay origin. The relay checks the feature first: with `mailbox` off (3.2) every mailbox endpoint returns `404 feature_disabled`, whether or not the request carries a token, valid or not (D88). Then it checks the token: a missing or bad one is `401` (5.1), a pre-enrolment one `403 pre_enrolment_only`, and a token whose device is no longer active in its account's current log epoch `403 device_revoked`. For a post, that device check is step 5 of the order below; on every other endpoint it comes right after the token.
 
 **Post an item.**
 
@@ -2239,7 +2245,23 @@ Content-Type: application/vnd.claudette.mailbox-item
 → 429 rate_limited
 ```
 
-The relay checks, in this order: the body length; the framing and header parse exactly (21.2, 21.5); `relay_origin` is its own; `sender_account_id` and `sender_device_id` are the token's, and that device is active; `created_at` within ±120 s of its clock (2.5), read when the request's headers arrived, so upload time does not count; `expires_at` is after `created_at` and at most `mailbox_max_expiry_seconds` after it; `padded_size` is a bucket not above `mailbox_item_max_bytes` and equals the ciphertext's length; `SHA-256(ciphertext) == body_hash`; the signature verifies under `sender_device_id` (2.3); every recipient is addressable (21.8), else `not_reachable`; no item with this `item_id` is currently stored, except that a re-post of the identical header (same `header_hash`) of an item still stored returns the same `201` and changes nothing, so a client can retry a post whose answer it lost, while any other reuse is `invalid_request`; the caps of 21.10 (`quota_exceeded`, `mailbox_full`). For `not_reachable` and `mailbox_full` the relay checks **every** recipient and lists each failing one in the error's `device_ids` (21.6). It then stores the item, creates one delivery per recipient, and pushes `mailbox_item` (21.7). The relay never opens a wrap or the ciphertext; its signature check only keeps junk out, and recipients verify everything again (21.9).
+The relay checks, in this order:
+
+1. The body length (`413 item_too_large`), before the content type and before reading the body.
+2. The content type and the post rate limit (15). The limit counts every post, an identical re-post included.
+3. The framing and header parse exactly (21.2, 21.5) (`invalid_request`).
+4. `relay_origin` is its own (`invalid_request`).
+5. `sender_account_id` and `sender_device_id` are the token's (`invalid_request`), and that device is active (`403 device_revoked`).
+6. No item with this `item_id` is currently stored. A re-post of the identical header (same `header_hash`) of an item still stored returns the same `201` and changes nothing, so a client can retry a post whose answer it lost even after its clock skew allowance has passed or a recipient has stopped being addressable. Any other reuse is `invalid_request`. An expired item no longer counts as stored.
+7. `created_at` within ±120 s of its clock (2.5), read when the request's headers arrived, so upload time does not count (`clock_skew`).
+8. `expires_at` is after `created_at` and at most `mailbox_max_expiry_seconds` after it (`invalid_request`).
+9. `padded_size` is a bucket (`invalid_request`) not above `mailbox_item_max_bytes` (`413 item_too_large`) and equals the ciphertext's length.
+10. `SHA-256(ciphertext) == body_hash` (`invalid_request`).
+11. The signature verifies under `sender_device_id` (2.3) (`403 signature_invalid`).
+12. Every recipient is addressable (21.8), else `not_reachable`.
+13. The caps of 21.10, `quota_exceeded` before `mailbox_full`.
+
+The relay checks addressing again, and the stored-id rule, under locks that serialise the post with a revocation or recovery of the sender's or any recipient's account, so a post never leaves a delivery to a device revoked before it committed. For `not_reachable` and `mailbox_full` the relay checks **every** recipient and lists each failing one in the error's `device_ids` (21.6). It then stores the item, creates one delivery per recipient, and pushes `mailbox_item` (21.7). The relay never opens a wrap or the ciphertext; its signature check only keeps junk out, and recipients verify everything again (21.9).
 
 `not_reachable` and `mailbox_full` carry the failing devices in the error object (16):
 
@@ -2260,7 +2282,7 @@ GET /api/v1/mailbox/sent?before=<cursor>
        "more": true, "next": "1765300200000.0190f5a8-0000-7000-8000-000000000001"}
 ```
 
-Items are ordered by (`created_at`, `item_id`) descending, the `item_id` compared as its 16 bytes. At most 1000 items per reply. `more` says whether older items remain; when it is `true`, `next` is an opaque cursor (currently `<created_at>.<item_id>`) to pass as `before`, which returns the items strictly after that position in this order, so items with the same `created_at` are neither skipped nor repeated. Without `before` the list starts at the newest item. `pending_device_ids` are the recipients that have not acknowledged. The list holds no `share_id` or title, which only the sender's own records know (D86).
+Items are ordered by (`created_at`, `item_id`) descending, the `item_id` compared as its 16 bytes. At most 1000 items per reply. `more` says whether older items remain; when it is `false`, `next` is `null`. When it is `true`, `next` is an opaque cursor (currently `<created_at>.<item_id>`) to pass as `before`, which returns the items strictly after that position in this order, so items with the same `created_at` are neither skipped nor repeated. Without `before` the list starts at the newest item. `pending_device_ids` are the recipients that have not acknowledged. The list holds no `share_id` or title, which only the sender's own records know (D86).
 
 **List pending items** for the calling device, oldest first:
 
@@ -2282,7 +2304,7 @@ GET /api/v1/mailbox/items/<item_id>
 → 404 not_found
 ```
 
-`not_found` covers an unknown, expired, withdrawn or acknowledged item and one not addressed to this device, so ids cannot be probed. Fetching does not acknowledge. Each device may fetch each item at most **3** times; a further fetch gets `429 rate_limited`, so re-fetching an 8 MiB item cannot be used for unlimited egress (the relay, #1280, MUST enforce this). A client that has fetched an item keeps it until it has acknowledged it.
+`not_found` covers an unknown, expired, withdrawn or acknowledged item and one not addressed to this device, so ids cannot be probed. Fetching does not acknowledge. Each device may fetch each item at most **3** times; a further fetch gets `429 rate_limited`, so re-fetching an 8 MiB item cannot be used for unlimited egress (the relay, #1280, MUST enforce this). Its `retry_after` is the time until the item expires, not a backoff: the count never resets, and a client does not retry the fetch. `HEAD` on this path is refused (`405`) and not counted. If the relay has lost an item's body, it deletes the item and answers `not_found`. A client that has fetched an item keeps it until it has acknowledged it.
 
 **Acknowledge** after the item is stored locally or deliberately dropped (21.9):
 

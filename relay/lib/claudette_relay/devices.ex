@@ -288,7 +288,24 @@ defmodule ClaudetteRelay.Devices do
     # A revoked device is never woken again (13.1).
     ClaudetteRelay.Push.delete_for_devices(device_ids)
 
+    # Its mailbox deliveries and the items it sent go, and any item left
+    # with no delivery (21.10). Recovery passes every device of the account.
+    mailbox_clean_up(device_ids)
+
     :ok
+  end
+
+  # The revoke has committed: a clean-up failure is logged, not raised, and
+  # the sweeper deletes what is left (21.10).
+  defp mailbox_clean_up(device_ids) do
+    ClaudetteRelay.Mailbox.delete_for_devices(device_ids)
+  rescue
+    e ->
+      require Logger
+
+      Logger.warning(
+        "mailbox clean-up after a revocation failed: #{Exception.format_banner(:error, e)}"
+      )
   end
 
   @doc "Sends `device_log_updated` on `user:<account>` and to recent peers (6.6)."
@@ -324,7 +341,9 @@ defmodule ClaudetteRelay.Devices do
   Whether `reader` (an active device of `reader_account`) may read the log of
   `account_id` (6.6): its own account, a team shared with that account, or a
   recent connect offer from that account to the reader, or an accepted request
-  from the reader to it.
+  from the reader to it. With the mailbox on (phase 3), also: that account
+  sent an item with a pending delivery to the reader, or the reader's account
+  may address that account under 21.8, evaluated per account.
   """
   def can_read_log?(reader_account, _reader_device, reader_account), do: true
 
@@ -339,7 +358,15 @@ defmodule ClaudetteRelay.Devices do
                r.offered_at >= ^since) or
               (r.guest_device_id == ^reader_device and r.host_account_id == ^account_id and
                  r.accepted_at >= ^since)
-      )
+      ) or mailbox_can_read_log?(reader_account, reader_device, account_id)
+  end
+
+  # 6.6, phase 3. A sender gets no access to a recipient's log from posting:
+  # the pending-delivery rule lets only the recipient read the sender's.
+  defp mailbox_can_read_log?(reader_account, reader_device, account_id) do
+    ClaudetteRelay.Mailbox.enabled?() and
+      (ClaudetteRelay.Mailbox.pending_from?(account_id, reader_device) or
+         ClaudetteRelay.Mailbox.may_address_account?(reader_account, account_id))
   end
 
   @doc "Ids of the account's active devices."

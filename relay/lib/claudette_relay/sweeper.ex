@@ -20,6 +20,11 @@ defmodule ClaudetteRelay.Sweeper do
       are older than the `recent_connect_s` window (6.6).
     * Push registrations of devices that are no longer active go at once
       (13.1). Revocation already deletes them; this catches any left over.
+    * Mailbox items go at `expires_at` (21.10), with their bodies. Every
+      mailbox read already treats an expired item as gone. Deliveries to
+      devices that are no longer active, items whose sender is no longer
+      active, and items left with no delivery go too; revocation already
+      deletes them, and this catches any left over.
   """
   use GenServer
 
@@ -77,7 +82,8 @@ defmodule ClaudetteRelay.Sweeper do
 
     Map.new([
       {"recent_connects", connects},
-      {"push_registrations", ClaudetteRelay.Push.sweep_inactive()} | expired
+      {"push_registrations", ClaudetteRelay.Push.sweep_inactive()},
+      {"mailbox_items", ClaudetteRelay.Mailbox.sweep(now)} | expired
     ])
   end
 
