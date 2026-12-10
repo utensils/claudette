@@ -27,7 +27,9 @@ import {
 import { ResizeHandle } from "../../layout/ResizeHandle";
 import { DocumentFrame, type DocumentSelection } from "../DocumentFrame";
 import { LoadingLabel } from "../../ui";
+import { DocumentMetaRow } from "./DocumentMetaRow";
 import { DocumentPaneHeader } from "./DocumentPaneHeader";
+import { useAcceptDocument } from "./useAcceptDocument";
 import { DocumentSourceView } from "./DocumentSourceView";
 import { computePaneLayout, DOCUMENT_PANE_MIN_WIDTH } from "./paneLayout";
 import { useDocumentPaneData } from "./useDocumentPaneData";
@@ -129,6 +131,7 @@ function DocumentPaneView({
   const sidebarVisible = useAppStore((s) => s.sidebarVisible);
 
   const { record, latest, shown, error, reload } = useDocumentPaneData(pane, workspaceId);
+  const { accept, accepting } = useAcceptDocument(documentId, shown, reload);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [selection, setSelection] = useState<DocumentSelection | null>(null);
   const titleId = useId();
@@ -349,7 +352,10 @@ function DocumentPaneView({
             );
           }}
           onClose={close}
+          onAccept={accept}
+          accepting={accepting}
         />
+        {record && <DocumentMetaRow record={record} />}
         <div className={styles.body}>
           {body}
           {selection !== null && renderSelectionActions && (

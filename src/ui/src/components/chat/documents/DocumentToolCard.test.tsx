@@ -355,6 +355,53 @@ describe("blocked host card", () => {
     expect(container.textContent).toContain("Host allowed.");
   });
 
+  it("shows the publish checks as a quiet count, not the blocked state (D28)", async () => {
+    const codes = ["block_schema", "raw_colour", "stray_style", "missing_source", "code_unpinned", "missing_alt"];
+    const activity = docActivity(
+      "claude_code",
+      "doc_create",
+      createInput(),
+      wrapResult("claude_code", [
+        createdBody({ warnings: codes.map((code) => ({ code, message: `check says ${code}` })) }),
+      ]),
+    );
+    const { container } = await renderUi(<ToolActivityRow activity={activity} searchQuery="" />);
+    await flush();
+    expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Open anyway")).toBe(false);
+    expect(button(container, "Open")).toBeTruthy();
+    expect(container.textContent).not.toContain("check says block_schema");
+    const toggle = container.querySelector<HTMLButtonElement>('[data-testid="document-card-notes"]')!;
+    expect(toggle.textContent).toBe("6 publish notes");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(container.textContent).toContain("check says block_schema");
+    expect(container.textContent).toContain("check says code_unpinned");
+    expect(container.textContent).toContain("and 1 more warning");
+  });
+
+  it("keeps the blocked state for a host warning that arrives with check notes", async () => {
+    const activity = docActivity(
+      "claude_code",
+      "doc_create",
+      createInput(),
+      wrapResult("claude_code", [
+        createdBody({
+          warnings: [
+            { code: "missing_alt", message: "an image has no alt text" },
+            { code: "blocked_script_host", message: "cdn.plot.ly is not on the allowlist", host: "cdn.plot.ly" },
+          ],
+        }),
+      ]),
+    );
+    const { container } = await renderUi(<ToolActivityRow activity={activity} searchQuery="" />);
+    await flush();
+    expect(button(container, "Open anyway")).toBeTruthy();
+    expect(container.textContent).toContain("cdn.plot.ly is not on the allowlist");
+    expect(container.textContent).not.toContain("an image has no alt text");
+    expect(container.querySelector('[data-testid="document-card-notes"]')?.textContent).toBe("1 publish note");
+  });
+
   it("caps the warnings and hosts shown on one card", async () => {
     const warnings = Array.from({ length: 8 }, (_, i) => ({
       code: "blocked_script_host",

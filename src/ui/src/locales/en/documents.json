@@ -232,5 +232,29 @@
     "held_for_command_mixed": "Documents and choices aren't sent with commands. They stay here for your next message.",
     "refs_count_mixed_one": "{{count}} reference",
     "refs_count_mixed_other": "{{count}} references"
+  },
+  "lifecycle": {
+    "status_draft": "Draft",
+    "status_in_review": "In review",
+    "status_accepted": "Accepted",
+    "status_superseded": "Superseded",
+    "filter_status": "Status",
+    "any_status": "Any status",
+    "accept": "Mark accepted",
+    "accepting": "Accepting…",
+    "accept_newer": "A newer version exists. Showing it now; review it before accepting.",
+    "accept_failed": "Couldn't mark this document accepted.",
+    "written_by": "Written by {{name}}",
+    "for": "for {{name}}",
+    "reviewed_by": "reviewed by {{names}}",
+    "reviewed_by_more": "reviewed by {{names}} and {{count}} more",
+    "links": "links",
+    "replaces": "Replaces",
+    "replaced_by": "Replaced by",
+    "document_unavailable": "a document that is no longer available",
+    "accepted_at_version": "Accepted at v{{version}}",
+    "acceptance_requested": "Acceptance requested",
+    "notes_one": "{{count}} publish note",
+    "notes_other": "{{count}} publish notes"
   }
 }

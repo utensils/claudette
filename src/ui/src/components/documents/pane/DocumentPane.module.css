@@ -251,3 +251,8 @@
 .selectionSlot > * {
   pointer-events: auto;
 }
+
+.statusChip {
+  /* The title takes the room; the chip keeps its word. */
+  flex: none;
+}

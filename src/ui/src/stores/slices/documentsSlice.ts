@@ -9,6 +9,7 @@ import type {
   DocumentFacets,
   DocumentSearch,
   DocumentSearchHit,
+  DocumentStatus,
   DocumentsAvailability,
 } from "../../types/documents";
 import type { AppState } from "../useAppStore";
@@ -23,6 +24,8 @@ export interface DocumentsFilters {
   workspaceId: string | null;
   harness: string | null;
   tag: string | null;
+  /** Only documents in this lifecycle status. */
+  status: DocumentStatus | null;
   updated: DocumentsUpdatedFilter;
   /** Show only archived documents. */
   archived: boolean;
@@ -44,6 +47,7 @@ export const DEFAULT_DOCUMENTS_FILTERS: DocumentsFilters = {
   workspaceId: null,
   harness: null,
   tag: null,
+  status: null,
   updated: "any",
   archived: false,
   pinned: false,
@@ -90,6 +94,7 @@ export function documentsFiltersToSearch(
   if (filters.workspaceId) search.workspace_id = filters.workspaceId;
   if (filters.harness) search.harness = filters.harness;
   if (filters.tag) search.tags = [filters.tag];
+  if (filters.status) search.status = filters.status;
   if (filters.updated !== "any") {
     search.updated_after = new Date(now - UPDATED_WINDOW_MS[filters.updated]).toISOString();
   }

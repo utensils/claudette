@@ -66,6 +66,7 @@ export type WarningCode =
   | "blocked_stylesheet_host"
   | "blocked_font_host"
   | "blocked_image_host"
+  /** The publish checks (D28): advice, not a blocked state. */
   | "block_schema"
   | "raw_colour"
   | "stray_style"
@@ -178,6 +179,8 @@ export interface DocumentSearch {
   pinned?: boolean | null;
   /** Unset or false excludes archived documents; true returns only them. */
   archived?: boolean | null;
+  /** Only documents in this lifecycle status. */
+  status?: DocumentStatus | null;
   /** Default 20, at most 200. */
   limit?: number | null;
   offset?: number | null;

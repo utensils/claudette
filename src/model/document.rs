@@ -440,6 +440,8 @@ pub struct DocumentSearch {
     /// `None` and `Some(false)` exclude archived documents; `Some(true)`
     /// returns only archived ones.
     pub archived: Option<bool>,
+    /// Only documents in this lifecycle status; `None` matches every status.
+    pub status: Option<DocumentStatus>,
     /// Default 20, at most 200.
     pub limit: Option<u32>,
     pub offset: Option<u32>,

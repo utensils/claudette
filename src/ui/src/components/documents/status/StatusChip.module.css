@@ -1,0 +1,47 @@
+.chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  white-space: nowrap;
+}
+
+/* Every status has its word. The dot differs in fill and lightness as well as
+   hue: Draft is a hollow ring, In review the amber warning colour, Accepted
+   the green done colour, Superseded the dimmest grey. */
+.dot {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.chip[data-status="draft"] .dot {
+  background: transparent;
+  border: 1.5px solid var(--text-dim);
+}
+
+.chip[data-status="in-review"] .dot {
+  background: var(--accent-warning);
+}
+
+.chip[data-status="accepted"] .dot {
+  background: var(--accent-success);
+}
+
+.chip[data-status="superseded"] {
+  color: var(--text-dim);
+}
+
+.chip[data-status="superseded"] .dot {
+  background: var(--text-faint);
+}

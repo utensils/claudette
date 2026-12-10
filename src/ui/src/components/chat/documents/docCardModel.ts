@@ -35,6 +35,8 @@ export type DocCardModel =
       byteSize: number | null;
       libraries: string[];
       warnings: DocWarning[];
+      /** Publish-check notes: shown quietly, never the blocked state. */
+      notes: DocWarning[];
     }
   | {
       kind: "revision";
@@ -46,6 +48,7 @@ export type DocCardModel =
       removed: number | null;
       changeSummary: string | null;
       warnings: DocWarning[];
+      notes: DocWarning[];
     }
   | {
       kind: "conflict";
@@ -61,6 +64,27 @@ export type DocCardModel =
       /** The tool's documented error message. */
       message: string;
     };
+
+/** The publish checks that only advise (D28). Any other warning, the
+ *  `blocked_*_host` ones included, keeps the card's blocked state; an unknown
+ *  or empty code stays blocking, as before these checks existed. */
+const NOTE_CODES: ReadonlySet<string> = new Set([
+  "block_schema",
+  "raw_colour",
+  "stray_style",
+  "missing_source",
+  "code_unpinned",
+  "missing_alt",
+]);
+
+/** Split a result's warnings into the ones that block (shown as a warning
+ *  with "Open anyway") and the check notes (a quiet count). */
+export function splitWarnings(all: DocWarning[]): { warnings: DocWarning[]; notes: DocWarning[] } {
+  return {
+    warnings: all.filter((w) => !NOTE_CODES.has(w.code)),
+    notes: all.filter((w) => NOTE_CODES.has(w.code)),
+  };
+}
 
 type ActivityShape = Pick<ToolActivity, "toolName" | "inputJson" | "resultText">;
 
@@ -109,7 +133,7 @@ export function docCardModel(activity: ActivityShape, live: boolean): DocCardMod
   const documentId = idOrNull(stringField(body, "id")) ?? inputId;
   const version = versionOrNull(intField(body, "version"));
   const title = stringField(body, "title") ?? inputTitle;
-  const warnings = warningsField(body);
+  const { warnings, notes } = splitWarnings(warningsField(body));
 
   if (tool === "doc_create") {
     const html = stringField(input, "html");
@@ -122,6 +146,7 @@ export function docCardModel(activity: ActivityShape, live: boolean): DocCardMod
       byteSize: html === null ? null : utf8Length(html),
       libraries: html === null ? [] : librariesFromHtml(html),
       warnings,
+      notes,
     };
   }
 
@@ -137,6 +162,7 @@ export function docCardModel(activity: ActivityShape, live: boolean): DocCardMod
     removed: intField(diff, "removed"),
     changeSummary: stringField(input, "change_summary"),
     warnings,
+    notes,
   };
 }
 

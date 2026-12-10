@@ -19,6 +19,7 @@ const docs = vi.hoisted(() => ({
   openDocumentInBrowser: vi.fn(),
   setDocumentPinned: vi.fn(),
   setDocumentArchived: vi.fn(),
+  acceptDocument: vi.fn(),
 }));
 vi.mock("../../../services/tauri/documents", () => ({
   DOCUMENT_CHANGED_EVENT: "document-changed",
@@ -36,6 +37,9 @@ vi.mock("@tauri-apps/api/event", () => ({
     });
   },
 }));
+
+const core = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => core);
 
 const dialog = vi.hoisted(() => ({ save: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
@@ -191,6 +195,9 @@ beforeEach(() => {
   events.handlers = [];
   for (const fn of Object.values(docs)) fn.mockReset();
   dialog.save.mockReset();
+  core.invoke.mockReset();
+  core.invoke.mockResolvedValue(undefined);
+  useAppStore.setState({ toasts: [], workspaces: [] });
   docs.getDocument.mockImplementation(() => Promise.resolve(record(current)));
   docs.listDocumentVersions.mockImplementation(() =>
     Promise.resolve(Array.from({ length: current }, (_, i) => version(current - i))),
@@ -653,5 +660,139 @@ describe("DocumentPane layout", () => {
       document.dispatchEvent(new MouseEvent("mouseup", { clientX: 100, bubbles: true }));
     });
     expect(useAppStore.getState().documentPaneWidth).toBe(720);
+  });
+});
+
+const OTHER = "7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
+
+/** The pane's `getDocument` answers by id: ID is `main`, OTHER is another. */
+function serveDocuments(main: Partial<DocumentRecord>) {
+  docs.getDocument.mockImplementation((id: string) =>
+    Promise.resolve(
+      id === ID
+        ? record(current, main)
+        : { ...record(1), id, title: "Scheduler timing" },
+    ),
+  );
+}
+
+const acceptButton = () => document.querySelector<HTMLButtonElement>('[data-testid="document-accept"]');
+
+describe("DocumentPane status and Mark accepted", () => {
+  it("shows the status word and offers Mark accepted for the current version of a draft", async () => {
+    serveDocuments({ status: "draft" });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    expect(document.querySelector('[data-testid="document-status"]')?.textContent).toBe("Draft");
+    expect(acceptButton()?.textContent).toBe("Mark accepted");
+  });
+
+  it("sends the version on screen and refreshes after accepting", async () => {
+    serveDocuments({ status: "in-review" });
+    docs.acceptDocument.mockResolvedValue({ document: record(2), superseded: null, warnings: [] });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    const before = docs.getDocument.mock.calls.length;
+    await actUi(() => acceptButton()!.click());
+    await flush();
+    expect(docs.acceptDocument).toHaveBeenCalledWith(ID, 2);
+    expect(docs.getDocument.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it.each(["accepted", "superseded"] as const)("offers no Mark accepted for a %s document", async (status) => {
+    serveDocuments({ status });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    expect(document.querySelector('[data-testid="document-status"]')).not.toBeNull();
+    expect(acceptButton()).toBeNull();
+  });
+
+  it("offers no Mark accepted while an older version is shown", async () => {
+    serveDocuments({ status: "in-review" });
+    const container = await renderPane();
+    await openFromTrigger(container, 1);
+    expect(acceptButton()).toBeNull();
+  });
+
+  it("on a version conflict tells the user, moves to the newer version, and accepts nothing", async () => {
+    serveDocuments({ status: "in-review" });
+    const container = await renderPane();
+    await openFromTrigger(container, 2);
+    current = 3;
+    docs.acceptDocument.mockRejectedValue("The document moved on from version 2 to 3; nothing was saved.");
+    // The pane still shows v2 as current until it reloads, so the button is there.
+    await actUi(() => acceptButton()!.click());
+    await flush();
+    expect(docs.acceptDocument).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().toasts.map((t) => t.message)).toEqual([
+      "A newer version exists. Showing it now; review it before accepting.",
+    ]);
+    expect(useAppStore.getState().documentPane?.version).toBe(3);
+  });
+});
+
+describe("DocumentPane metadata row", () => {
+  it("shows author, audience, reviewers and links as clipped text", async () => {
+    const long = "x".repeat(300);
+    serveDocuments({
+      author: "<b>Claude Code</b>",
+      for: long,
+      reviewers: ["Codex", "<img src=x onerror=alert(1)>"],
+      links: [{ kind: "workspace", target: "docs/a.md", label: "scheduler" }],
+    });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    const row = document.querySelector('[data-testid="document-meta-row"]')!;
+    expect(row.textContent).toContain("Written by <b>Claude Code</b>");
+    expect(row.textContent).toContain("reviewed by Codex, <img src=x onerror=alert(1)>");
+    expect(row.textContent).not.toContain(long);
+    expect(row.querySelector("b, img")).toBeNull();
+  });
+
+  it("opens a document link in the viewer, by title", async () => {
+    serveDocuments({ links: [{ kind: "document", target: OTHER }] });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    const link = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="document-meta-row"] button')].find(
+      (b) => b.textContent === "Scheduler timing",
+    )!;
+    await actUi(() => link.click());
+    expect(useAppStore.getState().documentPane?.documentId).toBe(OTHER);
+  });
+
+  it("shows the supersede links by title and the accepted note", async () => {
+    serveDocuments({ status: "superseded", superseded_by: OTHER, supersedes: null });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    const text = document.querySelector('[data-testid="document-superseded-by"]')?.textContent;
+    expect(text).toBe("Replaced by Scheduler timing");
+  });
+
+  it("makes a workspace link inert when the workspace is gone", async () => {
+    serveDocuments({ links: [{ kind: "workspace", target: "docs/a.md", label: "scheduler" }] });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    const row = document.querySelector('[data-testid="document-meta-row"]')!;
+    expect(row.textContent).toContain("scheduler");
+    expect(row.querySelector("button")).toBeNull();
+  });
+
+  it("goes through the open-link confirmation for a url, never straight to the browser", async () => {
+    serveDocuments({ links: [{ kind: "url", target: "https://example.com/spec", label: "Spec" }] });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    const link = document.querySelector<HTMLButtonElement>('[data-testid="document-meta-row"] button')!;
+    await actUi(() => link.click());
+    expect(core.invoke).not.toHaveBeenCalledWith("open_url", expect.anything());
+    expect(document.querySelector('[data-testid="document-open-link-url"]')?.textContent).toBe(
+      "https://example.com/spec",
+    );
+  });
+
+  it("does not make a non-https url clickable", async () => {
+    serveDocuments({ links: [{ kind: "url", target: "javascript:alert(1)", label: "Go" }] });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    expect(document.querySelector('[data-testid="document-meta-row"] button')).toBeNull();
   });
 });

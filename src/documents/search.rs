@@ -136,6 +136,9 @@ fn build_filters(q: &DocumentSearch) -> Result<Filters, DocumentError> {
     if let Some(p) = q.pinned {
         f.push("d.pinned = ?", i64::from(p));
     }
+    if let Some(status) = q.status {
+        f.push("d.status = ?", status.as_str().to_string());
+    }
     f.push("d.archived = ?", i64::from(q.archived.unwrap_or(false)));
     Ok(f)
 }
