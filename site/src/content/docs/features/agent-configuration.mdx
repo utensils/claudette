@@ -167,7 +167,9 @@ The transcript also draws blocks that help an agent hand you a decision: `callou
 - **Code.** A `code` block shows the pinned lines, says whether they have changed at `HEAD`, offers **show current** to swap to the lines at `HEAD`, and **Open in editor** opens the file in a tab at the first cited line. It reads the selected workspace only.
 - **Not a block.** A `code` or `plan` fence whose content isn't a JSON object with `path` or `steps` stays an ordinary code block, so existing transcripts look as they did.
 
-To turn data blocks off, switch off `Settings > Appearance > Draw data blocks`. The transcript then shows these blocks as raw JSON, and new agent sessions are no longer told about them. A session that is already running keeps its system prompt until it restarts.
+Agents learn these blocks the same way as the data blocks. The system prompt asks an agent that needs you to decide to open with a `callout` of kind `ask`, then a `choice` with the options on the same criteria, and to say in prose which one it recommends. It also asks it to cite code with a `code` block pinned to a commit instead of pasting it. One block per answer is the default; a decision answer may carry a callout, a choice and one supporting block; four is the most in any answer. The prompt gives one-line shapes for `callout`, `choice`, `code` and `plan`. The full shapes of all eleven blocks, with limits and an example of each, are in the resource `claudette://rich-blocks` on Claudette's MCP server, for harnesses that read MCP resources.
+
+To turn data blocks off, switch off `Settings > Appearance > Draw data blocks`. The transcript then shows these blocks as raw JSON, and new agent sessions are no longer told about them or offered the `claudette://rich-blocks` resource. A session that is already running keeps its system prompt until it restarts.
 
 For a whole page the user will want to reopen, search and ask the agent to revise, agents publish a document instead. See [Documents](/claudette/features/documents/).
 

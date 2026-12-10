@@ -108,7 +108,13 @@ pub(crate) async fn start_bridge_and_inject_mcp(
         interaction: interaction_enabled,
         documents,
     };
-    let merged = inject_claudette_mcp_entry(base_mcp_config, bridge.handle(), features)?;
+    // The `claudette://rich-blocks` resource follows the same setting as the
+    // rich blocks nudge.
+    let rich_blocks = Database::open(db_path)
+        .map(|db| claudette::agent_mcp::rich_blocks_enabled(&db))
+        .unwrap_or(false);
+    let merged =
+        inject_claudette_mcp_entry(base_mcp_config, bridge.handle(), features, rich_blocks)?;
     Ok((bridge, merged, generation))
 }
 
@@ -197,12 +203,14 @@ fn inject_claudette_mcp_entry(
     base: Option<String>,
     handle: &BridgeHandle,
     features: ServerFeatures,
+    rich_blocks: bool,
 ) -> Result<Option<String>, String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("current_exe: {e}"))?
         .to_string_lossy()
         .to_string();
-    let entry = launch::server_entry(&exe, handle, features);
+    let mut entry = launch::server_entry(&exe, handle, features);
+    launch::set_rich_blocks(&mut entry, rich_blocks);
     launch::merge_into_mcp_config(base.as_deref(), entry).map(Some)
 }
 
@@ -301,7 +309,7 @@ mod mcp_inject_tests {
         let handle = session.handle();
         assert_ne!(handle.token, handle.hook_token);
 
-        let config = inject_claudette_mcp_entry(None, handle, features(true))
+        let config = inject_claudette_mcp_entry(None, handle, features(true), true)
             .unwrap()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&config).unwrap();
@@ -344,7 +352,7 @@ mod mcp_inject_tests {
 
     #[test]
     fn inject_into_empty_config_creates_wrapper() {
-        let merged = inject_claudette_mcp_entry(None, &handle(), features(true))
+        let merged = inject_claudette_mcp_entry(None, &handle(), features(true), true)
             .unwrap()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
@@ -366,7 +374,7 @@ mod mcp_inject_tests {
             interaction: true,
             documents: false,
         };
-        let merged = inject_claudette_mcp_entry(None, &handle(), off)
+        let merged = inject_claudette_mcp_entry(None, &handle(), off, true)
             .unwrap()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
@@ -377,10 +385,24 @@ mod mcp_inject_tests {
     }
 
     #[test]
+    fn inject_marks_rich_blocks_on_and_off() {
+        // The grandchild serves `claudette://rich-blocks` only on "true".
+        let env = |on: bool| {
+            let merged = inject_claudette_mcp_entry(None, &handle(), features(true), on)
+                .unwrap()
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
+            v["mcpServers"]["claudette"]["env"]["CLAUDETTE_MCP_RICH_BLOCKS"].clone()
+        };
+        assert_eq!(env(true), "true");
+        assert_eq!(env(false), "false");
+    }
+
+    #[test]
     fn inject_marks_interaction_disabled_when_off() {
         // The experimental flag flows to the grandchild via env. Off => "false",
         // which the server reads to hide the interaction tools.
-        let merged = inject_claudette_mcp_entry(None, &handle(), features(false))
+        let merged = inject_claudette_mcp_entry(None, &handle(), features(false), true)
             .unwrap()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
@@ -398,7 +420,7 @@ mod mcp_inject_tests {
             }
         })
         .to_string();
-        let merged = inject_claudette_mcp_entry(Some(base), &handle(), features(true))
+        let merged = inject_claudette_mcp_entry(Some(base), &handle(), features(true), true)
             .unwrap()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
@@ -420,7 +442,7 @@ mod mcp_inject_tests {
             }
         })
         .to_string();
-        let merged = inject_claudette_mcp_entry(Some(base), &handle(), features(true))
+        let merged = inject_claudette_mcp_entry(Some(base), &handle(), features(true), true)
             .unwrap()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
@@ -430,7 +452,8 @@ mod mcp_inject_tests {
 
     #[test]
     fn inject_rejects_malformed_base_json() {
-        let res = inject_claudette_mcp_entry(Some("not-json".into()), &handle(), features(true));
+        let res =
+            inject_claudette_mcp_entry(Some("not-json".into()), &handle(), features(true), true);
         assert!(res.is_err());
     }
 

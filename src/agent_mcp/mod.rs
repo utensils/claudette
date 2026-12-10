@@ -14,6 +14,7 @@ pub mod documents;
 pub mod hook;
 pub mod launch;
 pub mod protocol;
+pub mod resources;
 pub mod server;
 pub mod tools;
 
@@ -80,11 +81,11 @@ pub fn is_builtin_plugin_enabled(db: &crate::db::Database, name: &str) -> bool {
     }
 }
 
-/// App setting that gates rich data blocks in chat: the transcript drawing
-/// ```` ```metrics ````, ```` ```chart ````, ```` ```table ```` and
-/// ```` ```status ```` fences as data UI, and [`RICH_BLOCKS_NUDGE`] telling
-/// agents they may write them. Absent = on; only the literal `"false"` turns
-/// it off.
+/// App setting that gates rich blocks in chat: the transcript drawing the
+/// block fences (```` ```metrics ````, ```` ```choice ````, ...) as UI,
+/// [`RICH_BLOCKS_NUDGE`] telling agents they may write them, and the
+/// [`resources::RICH_BLOCKS_URI`] resource. Absent = on; only the literal
+/// `"false"` turns it off.
 pub const RICH_BLOCKS_SETTING: &str = "rich_blocks_enabled";
 
 /// Whether rich data blocks are enabled. **On by default**: absent, any value
@@ -158,15 +159,25 @@ shown to the user as a conclusion card. \
 `ask_user` and `request_review` block on the user, so only call them when you \
 genuinely need input — do not call them to narrate progress.";
 
-/// System-prompt line telling agents they may draw numeric answers as rich
-/// data blocks. Plain Markdown the chat renderer understands, so unlike the
-/// sections above it does **not** depend on the Claudette MCP server and has no
-/// resource to fetch: the schemas are inline. Gated on [`rich_blocks_enabled`].
-pub const RICH_BLOCKS_NUDGE: &str = r#"Data blocks: when an answer centres on numbers you MAY draw them in a fenced block tagged `metrics`, `chart`, `table` or `status` holding JSON; chat renders it as UI. Prose stays the answer: put a sentence before each block saying what it shows. At most one block unless the user asked for a report; never for non-data content. `series` and `values` hold JSON numbers, not formatted strings.
-- metrics: array of 1-4 {"label","value","delta"?,"tone"?:"better"|"worse"|"neutral","series"?:[numbers]}
-- chart: {"type":"bar"|"line","title"?,"x":[...],"series":[{"name","values":[numbers],"unit"?}] (max 3),"highlight"?:{"x","label"?}}; the title states the finding.
-- table: {"caption"?,"columns":[{"key","label","unit"?,"mono"?,"tone"?:"higher-is-better"|"lower-is-better" (delta cols only)}],"rows":[{...}] or "source":"workspace-relative .csv/.json path (never a URL)","sort"?:{"key","dir":"asc"|"desc"},"limit"?}; prefer "source" past ~30 rows.
-- status: {"items":[{"name","state":"done"|"failed"|"running"|"queued","meta"?}]}"#;
+/// System-prompt section telling agents they may answer with rich blocks:
+/// plain Markdown fences the chat renderer draws, so it works in any harness.
+/// The four data blocks and the four most-used decision blocks have one-line
+/// schemas inline; the full schemas for all eleven are the MCP resource
+/// [`resources::RICH_BLOCKS_URI`], which the inline schemas do not depend on
+/// (not every harness reads MCP resources). Paid for on every turn, so keep it
+/// tight; `rich_blocks_nudge_text_is_pinned` fails on any edit. Gated on
+/// [`rich_blocks_enabled`], like the resource.
+pub const RICH_BLOCKS_NUDGE: &str = r#"Rich blocks: you MAY draw part of an answer as a fenced block tagged with a block name below, holding JSON; chat renders it as UI. Prose stays the answer: put a sentence before each block saying what it shows. One block per answer is the default; a decision answer may carry a callout, a choice and one supporting block; four is the ceiling, reports included. Never use a block for what one sentence says. `series` and `values` hold JSON numbers, not formatted strings. "source" is a label for where numbers come from, never a URL.
+When you need the user to decide, open with one ```callout (kind ask), then a ```choice with the options on the same criteria, and say which you recommend in prose. Cite code with ```code and a commit instead of pasting it. Schema: claudette://rich-blocks
+- metrics: array of 1-4 {"label","value","delta"?,"tone"?:"better"|"worse"|"neutral","series"?:[numbers]}, or {"tiles":[...],"source"?,"as_of"?}
+- chart: {"type":"bar"|"line","title"?,"x":[...],"series":[{"name","values":[numbers],"unit"?}] (max 3),"highlight"?:{"x","label"?},"source"?}; the title states the finding.
+- table: {"caption"?,"columns":[{"key","label","unit"?,"mono"?,"tone"?:"higher-is-better"|"lower-is-better" (delta cols only)}],"rows":[{...}] or "source":"workspace-relative .csv/.json path (never a URL)","sort"?:{"key","dir":"asc"|"desc"},"limit"?}; prefer "source" past ~30 rows; with inline rows cite as "source":{"label"}.
+- status: {"items":[{"name","state":"done"|"failed"|"running"|"queued","meta"?}]}
+- callout: {"kind":"ask"|"risk"|"note"|"caveat","text" (max 400 chars),"by"?}
+- choice: {"caption","criteria":[1-8],"options":[2-4 {"id" (max 8 chars),"name","cells":[one per criterion],"recommended"?:true}]}; at most one recommended.
+- code: {"path","commit"?:"7-40 hex","lines":[from,to] (max 200 lines),"highlight"?:[from,to]}
+- plan: {"caption","unit":"day"|"week","steps":[1-12 {"name","start":0|"Mon".."Sun","days" or "weeks" (match unit),"visible"?:true}]}
+- decision, compare, annotate: see claudette://rich-blocks."#;
 
 /// System-prompt nudge for Claudette documents: what they are for, how they
 /// differ from a rich block and from `send_to_user`, and the search, guide and
@@ -322,10 +333,10 @@ pub fn claude_code_factory_subagent_rules() -> String {
 /// unconditionally so scheduling stays discoverable regardless of toggles.
 /// The attachment section is gated on the `send_to_user` builtin toggle and
 /// the interaction section on the experimental `claudette_mcp_enabled` flag,
-/// so each is steered only when actually available. [`RICH_BLOCKS_NUDGE`] is not
-/// an MCP feature (it is plain Markdown in the reply) but rides along here so
-/// every harness that receives the composed nudge gets it; it is gated on
-/// [`rich_blocks_enabled`]. [`DOCS_NUDGE`] follows it when documents are
+/// so each is steered only when actually available. [`RICH_BLOCKS_NUDGE`] is
+/// plain Markdown in the reply, not an MCP tool, but rides along here so every
+/// harness that receives the composed nudge gets it; it is gated on
+/// [`rich_blocks_enabled`], as is the MCP resource it points at. [`DOCS_NUDGE`] follows it when documents are
 /// enabled and available.
 #[must_use]
 pub fn compose_mcp_nudge(opts: McpNudgeOptions) -> String {
@@ -661,24 +672,158 @@ mod builtin_tests {
         )
         .unwrap();
         assert!(!off.contains(RICH_BLOCKS_NUDGE));
-        assert!(!off.contains("Data blocks:"));
+        assert!(!off.contains("Rich blocks:"));
+        assert!(!off.contains("claudette://rich-blocks"));
     }
 
     #[test]
     fn rich_blocks_nudge_names_every_kind_and_stays_compact() {
-        for kind in ["metrics", "chart", "table", "status"] {
+        // One-line inline schemas: the four data blocks and the four
+        // decision blocks agents use most.
+        for kind in [
+            "metrics", "chart", "table", "status", "callout", "choice", "code", "plan",
+        ] {
             assert!(
-                RICH_BLOCKS_NUDGE.contains(&format!("- {kind}:")),
+                RICH_BLOCKS_NUDGE.contains(&format!("\n- {kind}: ")),
                 "missing schema line for {kind}"
             );
         }
-        // Not an MCP feature: must not point the agent at any MCP tool.
-        assert!(!RICH_BLOCKS_NUDGE.contains("mcp__"));
-        // Rough budget (~4 chars per token): keep it well under ~300 tokens.
+        // The rest are named with a pointer to the resource.
         assert!(
-            RICH_BLOCKS_NUDGE.len() < 1200,
+            RICH_BLOCKS_NUDGE
+                .contains("\n- decision, compare, annotate: see claudette://rich-blocks.")
+        );
+        // Every block kind is named, so none is only discoverable by resource.
+        for kind in crate::documents::blocks::BlockKind::ALL {
+            assert!(RICH_BLOCKS_NUDGE.contains(kind.name()), "{}", kind.name());
+        }
+        // Plain Markdown: must not point the agent at any MCP tool, so the
+        // Antigravity rewrite leaves it alone.
+        assert!(!RICH_BLOCKS_NUDGE.contains("mcp__"));
+        // Paid for on every turn. Rough budget (~4 chars per token): about
+        // 500 tokens, up from ~250 before the decision blocks.
+        assert!(
+            RICH_BLOCKS_NUDGE.len() < 2100,
             "nudge grew to {} chars",
             RICH_BLOCKS_NUDGE.len()
+        );
+    }
+
+    /// The exact text every agent receives. An edit to [`RICH_BLOCKS_NUDGE`]
+    /// must be deliberate: update this copy in the same change.
+    #[test]
+    fn rich_blocks_nudge_text_is_pinned() {
+        const PINNED: &str = concat!(
+            "Rich blocks: you MAY draw part of an answer as a fenced block tagged with a block name below, holding JSON; chat renders it as UI. ",
+            "Prose stays the answer: put a sentence before each block saying what it shows. ",
+            "One block per answer is the default; a decision answer may carry a callout, a choice and one supporting block; four is the ceiling, reports included. ",
+            "Never use a block for what one sentence says. ",
+            "`series` and `values` hold JSON numbers, not formatted strings. ",
+            "\"source\" is a label for where numbers come from, never a URL.\n",
+            "When you need the user to decide, open with one ```callout (kind ask), then a ```choice with the options on the same criteria, and say which you recommend in prose. Cite code with ```code and a commit instead of pasting it. Schema: claudette://rich-blocks\n",
+            "- metrics: array of 1-4 {\"label\",\"value\",\"delta\"?,\"tone\"?:\"better\"|\"worse\"|\"neutral\",\"series\"?:[numbers]}, or {\"tiles\":[...],\"source\"?,\"as_of\"?}\n",
+            "- chart: {\"type\":\"bar\"|\"line\",\"title\"?,\"x\":[...],\"series\":[{\"name\",\"values\":[numbers],\"unit\"?}] (max 3),\"highlight\"?:{\"x\",\"label\"?},\"source\"?}; the title states the finding.\n",
+            "- table: {\"caption\"?,\"columns\":[{\"key\",\"label\",\"unit\"?,\"mono\"?,\"tone\"?:\"higher-is-better\"|\"lower-is-better\" (delta cols only)}],\"rows\":[{...}] or \"source\":\"workspace-relative .csv/.json path (never a URL)\",\"sort\"?:{\"key\",\"dir\":\"asc\"|\"desc\"},\"limit\"?}; prefer \"source\" past ~30 rows; with inline rows cite as \"source\":{\"label\"}.\n",
+            "- status: {\"items\":[{\"name\",\"state\":\"done\"|\"failed\"|\"running\"|\"queued\",\"meta\"?}]}\n",
+            "- callout: {\"kind\":\"ask\"|\"risk\"|\"note\"|\"caveat\",\"text\" (max 400 chars),\"by\"?}\n",
+            "- choice: {\"caption\",\"criteria\":[1-8],\"options\":[2-4 {\"id\" (max 8 chars),\"name\",\"cells\":[one per criterion],\"recommended\"?:true}]}; at most one recommended.\n",
+            "- code: {\"path\",\"commit\"?:\"7-40 hex\",\"lines\":[from,to] (max 200 lines),\"highlight\"?:[from,to]}\n",
+            "- plan: {\"caption\",\"unit\":\"day\"|\"week\",\"steps\":[1-12 {\"name\",\"start\":0|\"Mon\"..\"Sun\",\"days\" or \"weeks\" (match unit),\"visible\"?:true}]}\n",
+            "- decision, compare, annotate: see claudette://rich-blocks.",
+        );
+        assert_eq!(RICH_BLOCKS_NUDGE, PINNED);
+    }
+
+    #[test]
+    fn rich_blocks_nudge_carries_the_decision_sentence_and_limit_verbatim() {
+        assert!(RICH_BLOCKS_NUDGE.contains(
+            "When you need the user to decide, open with one ```callout (kind ask), then a ```choice \
+             with the options on the same criteria, and say which you recommend in prose. Cite code \
+             with ```code and a commit instead of pasting it. Schema: claudette://rich-blocks"
+        ));
+        assert!(RICH_BLOCKS_NUDGE.contains(
+            "One block per answer is the default; a decision answer may carry a callout, a choice \
+             and one supporting block; four is the ceiling"
+        ));
+        // The old "at most one block unless the user asked for a report" rule
+        // is replaced, not left to contradict the ceiling.
+        assert!(!RICH_BLOCKS_NUDGE.contains("At most one block"));
+        // metrics, chart and table each mention `source`.
+        for kind in ["metrics", "chart", "table"] {
+            let line = RICH_BLOCKS_NUDGE
+                .lines()
+                .find(|l| l.starts_with(&format!("- {kind}:")))
+                .unwrap();
+            assert!(line.contains("\"source\""), "{kind} line has no source");
+        }
+    }
+
+    /// Every harness that receives the composed nudge (Claude Code's system
+    /// prompt, Codex `developerInstructions`, Antigravity and generic ACP)
+    /// gets the rich blocks section byte for byte when on, and none of it
+    /// when off; factory subagents likewise.
+    #[test]
+    fn rich_blocks_nudge_reaches_every_harness_only_when_enabled() {
+        use crate::agent_backend::AgentBackendRuntimeHarness as H;
+        for harness in [H::ClaudeCode, H::CodexAppServer, H::AntigravityAcp, H::Acp] {
+            for on in [true, false] {
+                let nudge = compose_mcp_nudge_for_harness(
+                    harness,
+                    McpNudgeOptions {
+                        send_to_user: true,
+                        interaction: true,
+                        rich_blocks: on,
+                        documents: DocumentsNudge::On,
+                    },
+                );
+                let factory = compose_factory_subagent_mcp_nudge_for_harness(harness, true, on);
+                for text in [&nudge, &factory] {
+                    assert_eq!(text.contains(RICH_BLOCKS_NUDGE), on, "{harness:?} on={on}");
+                    assert_eq!(
+                        text.contains("claudette://rich-blocks"),
+                        on,
+                        "{harness:?} on={on}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Codex receives the composed system prompt as `developerInstructions`
+    /// on thread start.
+    #[test]
+    fn codex_developer_instructions_carry_the_rich_blocks_nudge() {
+        use crate::agent::codex_app_server::{
+            CodexPermissionLevel, CodexThreadRequestParams, build_thread_start_request,
+        };
+        use crate::agent_backend::AgentBackendRuntimeHarness as H;
+        let nudge = compose_mcp_nudge_for_harness(
+            H::CodexAppServer,
+            McpNudgeOptions {
+                rich_blocks: true,
+                ..Default::default()
+            },
+        );
+        let prompt = crate::global_prompt::compose_system_prompt(None, Some(&nudge), None).unwrap();
+        let request = build_thread_start_request(
+            1,
+            CodexThreadRequestParams {
+                model: None,
+                cwd: std::path::Path::new("/tmp/work"),
+                permission_level: CodexPermissionLevel::Readonly,
+                fast_mode: false,
+                reasoning_effort: None,
+                custom_instructions: Some(&prompt),
+                mcp_config: None,
+                agent_identity: None,
+            },
+        );
+        let value = serde_json::to_value(request).unwrap();
+        assert!(
+            value["params"]["developerInstructions"]
+                .as_str()
+                .unwrap()
+                .contains(RICH_BLOCKS_NUDGE)
         );
     }
 
