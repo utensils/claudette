@@ -26,9 +26,12 @@ CREATE TABLE IF NOT EXISTS relay_identity_schemes (
 INSERT OR IGNORE INTO relay_identity_schemes (relay_origin, scheme)
 SELECT DISTINCT relay_origin, 'legacy' FROM relay_pins WHERE is_own = 1;
 
+-- `rtrim(trim(value), '/')` here and in the parking insert below: one
+-- spelling of the configured relay for both. Anything else non-canonical is
+-- re-keyed in Rust on first use (`relay::identities::canonicalize_schemes`).
 INSERT OR IGNORE INTO relay_identity_schemes (relay_origin, scheme)
-SELECT value, 'legacy' FROM app_settings
- WHERE key = 'relay_url' AND trim(value) <> ''
+SELECT rtrim(trim(value), '/'), 'legacy' FROM app_settings
+ WHERE key = 'relay_url' AND rtrim(trim(value), '/') <> ''
    AND NOT EXISTS (SELECT 1 FROM relay_pins WHERE is_own = 1);
 
 -- relay_origin_settings: the per-relay settings (`relay_direct_connections`,

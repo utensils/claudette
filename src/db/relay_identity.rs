@@ -311,10 +311,23 @@ mod tests {
         assert_eq!(db.get_app_setting(K2).unwrap().as_deref(), Some("true"));
     }
 
+    /// The configured relay's row uses the same spelling as the parking
+    /// comparison: surrounding spaces and a trailing slash are dropped.
+    #[test]
+    fn the_migration_stores_the_configured_relay_trimmed() {
+        let db = before("20261210172517_relay_identity_per_origin");
+        db.set_app_setting(URL, &format!(" {A}/ ")).unwrap();
+        db.migrate_with(MIGRATIONS).unwrap();
+        assert_eq!(
+            db.relay_identity_legacy_origins().unwrap(),
+            vec![A.to_string()]
+        );
+    }
+
     #[test]
     fn the_migration_marks_nothing_on_a_fresh_install() {
         let db = before("20261210172517_relay_identity_per_origin");
-        db.set_app_setting(URL, "  ").unwrap();
+        db.set_app_setting(URL, " / ").unwrap();
         db.migrate_with(MIGRATIONS).unwrap();
         assert!(db.relay_identity_legacy_origins().unwrap().is_empty());
     }

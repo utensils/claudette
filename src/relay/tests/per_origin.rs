@@ -249,8 +249,9 @@ fn schema(conn: &Connection) -> Vec<(String, Option<String>)> {
         .unwrap()
 }
 
-/// Put the database at `path` back to feat/relay's schema before #1176,
-/// keeping its rows, and check that it matches that schema exactly.
+/// Put the database at `path` back to the schema it had before this
+/// migration (#1176), keeping its rows, and check that it matches the
+/// schema of every other migration exactly.
 fn rewind_to_before_per_origin(path: &Path) {
     let conn = Connection::open(path).unwrap();
     conn.execute_batch(
@@ -263,7 +264,9 @@ fn rewind_to_before_per_origin(path: &Path) {
         params![MIGRATION],
     )
     .unwrap();
-    let reference = crate::db::test_support::migrated_before(MIGRATION);
+    // Every migration but this one, so a migration registered later (on
+    // feat/relay or main) is in both schemas.
+    let reference = crate::db::test_support::migrated_without(MIGRATION);
     assert_eq!(
         schema(&conn),
         schema(reference.conn()),
