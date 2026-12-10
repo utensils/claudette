@@ -148,25 +148,40 @@ describe("range", () => {
 });
 
 describe("cost by model", () => {
-  it("is absent on a host that does not advertise it", async () => {
-    const { renderUi } = await setup();
+  const withoutByModel = DESKTOP_FEATURES.filter((f) => f !== USAGE_BY_MODEL_FEATURE);
+
+  it("is hidden on a host that does not advertise it, even if the reply carries rows", async () => {
+    const { renderUi } = await setup({ features: withoutByModel });
     renderUi(ui());
     await screen.findByText("$41.20");
     expect(screen.queryByText("By model")).not.toBeInTheDocument();
+    expect(screen.queryByText("Opus 5.5")).not.toBeInTheDocument();
   });
 
-  it("appears when the host advertises it, with a share bar per model", async () => {
-    const { renderUi } = await setup({ features: [...DESKTOP_FEATURES, USAGE_BY_MODEL_FEATURE] });
+  it("shows a chip, cost and share bar per model the host advertises, and the cost with no model", async () => {
+    const { renderUi } = await setup();
     renderUi(ui());
     expect(await screen.findByText("By model")).toBeInTheDocument();
     expect(screen.getByText("Opus 5.5")).toBeInTheDocument();
     expect(screen.getByText("$26.10")).toBeInTheDocument();
     expect(screen.getByRole("meter", { name: "Share of cost for claude-opus-5-5" })).toHaveAttribute("aria-valuenow", "63");
+    expect(screen.getByText("No model recorded")).toBeInTheDocument();
+    expect(screen.getByText("$5.30")).toBeInTheDocument();
+    // Codex's $0 (its estimate is not in the figure) is not shown as free.
+    expect(screen.queryByText("gpt-6.2-sol")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("radio", { name: "30 days" }));
+    expect(screen.getByText("$502.00")).toBeInTheDocument();
+  });
+
+  it("shows a model id it has never seen as the id", async () => {
+    const today = { ...USAGE_SUMMARY.today, cost_usd: 1, by_model: [{ model: "acme-reasoner-9", cost_usd: 1, tier: "x" }] };
+    const { renderUi } = await setup({ configure: (h) => h.reply("get_usage_summary", () => ({ ...USAGE_SUMMARY, today })) });
+    renderUi(ui());
+    expect(await screen.findByText("acme-reasoner-9")).toBeInTheDocument();
   });
 
   it("says there is no breakdown when the host advertises it but sends none", async () => {
     const { renderUi } = await setup({
-      features: [...DESKTOP_FEATURES, USAGE_BY_MODEL_FEATURE],
       configure: (h) => h.reply("get_usage_summary", () => ({ today: { ...USAGE_SUMMARY.today, by_model: undefined }, "30d": USAGE_SUMMARY["30d"] })),
     });
     renderUi(ui());

@@ -28,9 +28,9 @@ pub const PLAN_LIMITS: &str = "plan_limits";
 pub const MODEL_LIST: &str = "model_list";
 /// `send_chat_photos`: a prompt with photo attachments.
 pub const PHOTO_ATTACHMENTS: &str = "photo_attachments";
-/// Reserved: cost by model in `get_usage_summary`. Not in [`AREA`]'s
-/// features: its source (`turn_usage`) is not on this branch yet, so no
-/// host advertises it.
+/// `get_usage_summary`'s `by_model`: each window's cost split by model.
+/// A field on the summary rather than a method, so the split and the
+/// total come from one reply (one read of the database) and always agree.
 pub const USAGE_BY_MODEL: &str = "usage_by_model";
 
 /// This area's declarations, collected through [`super::AREAS`].
@@ -65,6 +65,10 @@ pub const AREA: Area = Area {
     features: &[
         AreaFeature {
             name: USAGE_SUMMARY,
+            hosts: Hosts::Both,
+        },
+        AreaFeature {
+            name: USAGE_BY_MODEL,
             hosts: Hosts::Both,
         },
         AreaFeature {
@@ -148,16 +152,18 @@ mod tests {
         );
     }
 
-    /// The headless server advertises only what it serves (D4).
+    /// The headless server advertises only what it serves (D4). Cost by
+    /// model is pure database, so both hosts serve it.
     #[test]
     fn the_server_leaves_out_desktop_only_features() {
         let server = host_features(HostKind::Server);
         assert!(server.contains(&USAGE_SUMMARY));
-        for f in [PLAN_LIMITS, MODEL_LIST, PHOTO_ATTACHMENTS, USAGE_BY_MODEL] {
+        assert!(server.contains(&USAGE_BY_MODEL));
+        for f in [PLAN_LIMITS, MODEL_LIST, PHOTO_ATTACHMENTS] {
             assert!(!server.contains(&f), "{f}");
         }
         let desktop = host_features(HostKind::Desktop);
         assert!(desktop.contains(&PHOTO_ATTACHMENTS));
-        assert!(!desktop.contains(&USAGE_BY_MODEL));
+        assert!(desktop.contains(&USAGE_BY_MODEL));
     }
 }

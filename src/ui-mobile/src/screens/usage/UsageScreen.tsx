@@ -144,23 +144,27 @@ function Kpis({ data }: { data: ShownRange }) {
 
 function ByModel({ data, range }: { data: ShownRange; range: UsageRangeKey }) {
   const { t } = useTranslation("usage");
-  const rows = (data.by_model ?? []).filter((r) => r.cost !== null && r.cost > 0);
-  const total = rows.reduce((sum, r) => sum + (r.cost ?? 0), 0);
+  // A model with no cost is left out: the host's figure is reported cost only, so $0 would misstate estimated spend.
+  const rows = (data.by_model ?? []).filter((r) => r.cost_usd > 0);
+  const total = rows.reduce((sum, r) => sum + r.cost_usd, 0);
   return (
     <Card as="section">
       <SectionHeader title={t("by_model")} trailing={t(`range_${range}`)} />
       {rows.length === 0 ? (
         <p className={styles.note}>{t("by_model_empty")}</p>
       ) : (
-        rows.map((r) => (
-          <div key={r.model} className={styles.row}>
-            <div className={styles.rowHead}>
-              <ModelChip model={r.model} />
-              <span className={styles.amount}>{money(r.cost ?? 0)}</span>
+        rows.map((r) => {
+          const model = r.model ?? t("no_model");
+          return (
+            <div key={r.model ?? ""} className={styles.row}>
+              <div className={styles.rowHead}>
+                <ModelChip model={model} />
+                <span className={styles.amount}>{money(r.cost_usd)}</span>
+              </div>
+              <Meter value={total > 0 ? (r.cost_usd / total) * 100 : 0} label={t("share_of_cost", { model })} />
             </div>
-            <Meter value={total > 0 ? ((r.cost ?? 0) / total) * 100 : 0} label={t("share_of_cost", { model: r.model })} />
-          </div>
-        ))
+          );
+        })
       )}
     </Card>
   );

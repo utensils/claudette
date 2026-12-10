@@ -10,10 +10,12 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+mod cost;
 mod detail;
 mod range;
 mod usage;
 
+pub use cost::dashboard_metrics_with_cost_by_model;
 pub use detail::{LIST_LIMIT, MAX_ALL_SERIES_DAYS, MetricDetailError, metric_detail};
 pub use range::MetricsRange;
 pub use usage::{WorkspaceUsageTotals, workspace_usage_totals};
@@ -272,17 +274,16 @@ fn dashboard_metrics_with(
 
     let live_cost_30d: f64 = conn.query_row(
         &format!(
-            "SELECT COALESCE(SUM(cost_usd), 0) FROM chat_messages
-         WHERE created_at >= {month_start}"
+            "SELECT COALESCE(SUM(cm.cost_usd), 0) FROM {}",
+            cost::live_cost_source(&month_start)
         ),
         [],
         |row| row.get(0),
     )?;
     let deleted_cost_30d: f64 = conn.query_row(
         &format!(
-            "SELECT COALESCE(SUM(total_cost_usd), 0) FROM deleted_workspace_summaries
-         WHERE last_message_at IS NOT NULL
-           AND last_message_at >= {month_start}"
+            "SELECT COALESCE(SUM(total_cost_usd), 0) FROM {}",
+            cost::deleted_cost_source(&month_start)
         ),
         [],
         |row| row.get(0),

@@ -16,6 +16,7 @@
   "kpi_tokens": "Tokens",
   "by_model": "By model",
   "by_model_empty": "No model breakdown for this range.",
+  "no_model": "No model recorded",
   "share_of_cost": "Share of cost for {{model}}",
   "plan_limits": "Plan limits",
   "limits_failed": "Plan limits did not load",

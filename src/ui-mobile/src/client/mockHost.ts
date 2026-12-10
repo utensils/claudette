@@ -95,6 +95,7 @@ const SERVER_FEATURES = [
   CHANGES_FEATURE.commits,
   CHANGES_FEATURE.churn,
   USAGE_FEATURE.usageSummary,
+  USAGE_FEATURE.usageByModel,
 ].sort();
 
 function emptyRange(): Json {
@@ -105,6 +106,7 @@ function emptyRange(): Json {
     input_tokens: 0,
     output_tokens: 0,
     cache_hit_rate: 0,
+    by_model: [],
   };
 }
 
