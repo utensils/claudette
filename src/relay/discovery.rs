@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::encoding::RelayOrigin;
 use super::error::RelayError;
-use super::mailbox::PHASE3_MAX_ORIGIN_LEN;
+use super::mailbox::{MAX_EXPIRY_MS, MAX_RECIPIENTS, PHASE3_MAX_ORIGIN_LEN};
 
 /// Protocol versions this client speaks, ascending.
 pub const SUPPORTED_VERSIONS: &[u32] = &[1];
@@ -30,6 +30,9 @@ pub struct Features {
     /// Public pages and private links (§22). Off by default; see
     /// [`Discovery::pages_content_origin`] for when it counts as on.
     pub pages: bool,
+    /// Sharing documents through the mailbox (§21). See
+    /// [`Discovery::mailbox_usable`] for when it counts as on.
+    pub mailbox: bool,
 }
 
 /// Limits (§3.1, §15). Missing keys take the documented defaults.
@@ -48,12 +51,25 @@ pub struct Limits {
     pub page_max_expiry_seconds: u64,
     pub account_live_pages: u64,
     pub account_page_bytes: u64,
+    /// Largest body ciphertext, a bucket (§21.10). Never above 8 MiB.
+    pub mailbox_item_max_bytes: u64,
+    /// Recipient devices per item (§21.10). 1 to 256.
+    pub mailbox_max_recipients: u64,
+    /// Longest expiry after `created_at` (§21.10). Never above 30 days.
+    pub mailbox_max_expiry_seconds: u64,
+    pub mailbox_account_stored_bytes: u64,
+    pub mailbox_pending_per_device: u64,
 }
 
 /// The protocol's `page_max_bytes` (§22.7).
 pub const PAGE_MAX_BYTES: u64 = 8_388_608;
 /// The protocol's `page_max_expiry_seconds`: 30 days (§22.7).
 pub const PAGE_MAX_EXPIRY_SECONDS: u64 = 2_592_000;
+
+/// The protocol's largest mailbox bucket (§21.2).
+pub const MAILBOX_ITEM_MAX_BYTES: u64 = 8_388_608;
+/// The protocol's `mailbox_max_expiry_seconds`: 30 days (§21.10).
+pub const MAILBOX_MAX_EXPIRY_SECONDS: u64 = MAX_EXPIRY_MS / 1000;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -66,6 +82,11 @@ impl Default for Limits {
             page_max_expiry_seconds: PAGE_MAX_EXPIRY_SECONDS,
             account_live_pages: 100,
             account_page_bytes: 268_435_456,
+            mailbox_item_max_bytes: MAILBOX_ITEM_MAX_BYTES,
+            mailbox_max_recipients: MAX_RECIPIENTS as u64,
+            mailbox_max_expiry_seconds: MAILBOX_MAX_EXPIRY_SECONDS,
+            mailbox_account_stored_bytes: 268_435_456,
+            mailbox_pending_per_device: 500,
         }
     }
 }
@@ -139,6 +160,7 @@ impl Discovery {
             oidc: flag("oidc"),
             invite_codes: flag("invite_codes"),
             pages: flag("pages"),
+            mailbox: flag("mailbox"),
         };
         let defaults = Limits::default();
         let limit = |k: &str, d: u64| wire.limits.get(k).and_then(|v| v.as_u64()).unwrap_or(d);
@@ -159,6 +181,24 @@ impl Discovery {
             .min(PAGE_MAX_EXPIRY_SECONDS),
             account_live_pages: limit("account_live_pages", defaults.account_live_pages),
             account_page_bytes: limit("account_page_bytes", defaults.account_page_bytes),
+            // An operator may lower these, never raise them (§21.10).
+            mailbox_item_max_bytes: limit("mailbox_item_max_bytes", MAILBOX_ITEM_MAX_BYTES)
+                .min(MAILBOX_ITEM_MAX_BYTES),
+            mailbox_max_recipients: limit("mailbox_max_recipients", MAX_RECIPIENTS as u64)
+                .clamp(1, MAX_RECIPIENTS as u64),
+            mailbox_max_expiry_seconds: limit(
+                "mailbox_max_expiry_seconds",
+                MAILBOX_MAX_EXPIRY_SECONDS,
+            )
+            .min(MAILBOX_MAX_EXPIRY_SECONDS),
+            mailbox_account_stored_bytes: limit(
+                "mailbox_account_stored_bytes",
+                defaults.mailbox_account_stored_bytes,
+            ),
+            mailbox_pending_per_device: limit(
+                "mailbox_pending_per_device",
+                defaults.mailbox_pending_per_device,
+            ),
         };
         Ok(Self {
             version,
@@ -179,6 +219,13 @@ impl Discovery {
                 .and_then(|v| v.as_str())
                 .map(str::to_string),
         })
+    }
+
+    /// Whether the app offers sharing through this relay's mailbox (§3.2,
+    /// §21): the flag is on, and `relay`'s origin fits a phase 3 layout
+    /// (255 bytes, §2.2).
+    pub fn mailbox_usable(&self, relay: &RelayOrigin) -> bool {
+        self.features.mailbox && relay.as_str().len() <= PHASE3_MAX_ORIGIN_LEN
     }
 
     /// The content host's origin when pages are on and usable from
@@ -389,5 +436,30 @@ mod tests {
         assert_eq!(d.version, 1);
         assert_eq!(d.features, Features::default());
         assert_eq!(d.limits.pipe_frame_max_bytes, 65_535);
+    }
+
+    #[test]
+    fn mailbox_limits_are_clamped_to_the_protocol() {
+        let doc = r#"{"protocol":"claudette-relay","versions":[1],
+                      "features":{"mailbox":true},
+                      "limits":{"mailbox_item_max_bytes":99999999999,"mailbox_max_recipients":9999,
+                                "mailbox_max_expiry_seconds":99999999,"mailbox_pending_per_device":7}}"#;
+        let d = Discovery::parse(doc.as_bytes()).unwrap();
+        assert!(d.features.mailbox);
+        assert_eq!(d.limits.mailbox_item_max_bytes, MAILBOX_ITEM_MAX_BYTES);
+        assert_eq!(d.limits.mailbox_max_recipients, 256);
+        assert_eq!(d.limits.mailbox_max_expiry_seconds, 2_592_000);
+        assert_eq!(d.limits.mailbox_pending_per_device, 7);
+        let relay = RelayOrigin::parse("https://relay.example.com").unwrap();
+        assert!(d.mailbox_usable(&relay));
+        let long = RelayOrigin::parse(&format!("https://{}.example.com", "r".repeat(250))).unwrap();
+        assert!(
+            !d.mailbox_usable(&long),
+            "an origin over 255 bytes offers no mailbox"
+        );
+        let zero = r#"{"protocol":"claudette-relay","versions":[1],"limits":{"mailbox_max_recipients":0}}"#;
+        let d = Discovery::parse(zero.as_bytes()).unwrap();
+        assert_eq!(d.limits.mailbox_max_recipients, 1);
+        assert!(!d.mailbox_usable(&relay), "the flag is off unless sent");
     }
 }

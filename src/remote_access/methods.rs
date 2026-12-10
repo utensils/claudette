@@ -228,6 +228,15 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_page_republish",
     "relay_page_unpublish",
     "relay_pages",
+    // Sharing documents through the relay mailbox, and documents received
+    // that way (#1282, D79, D82): only the person at the machine shares or
+    // reads them.
+    "relay_doc_share",
+    "relay_doc_withdraw",
+    "relay_doc_shares",
+    "relay_received_docs",
+    "relay_received_doc_get",
+    "relay_received_doc_delete",
 ];
 
 /// Local-socket IPC methods only the `claudette` CLI on this machine may

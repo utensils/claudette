@@ -114,6 +114,8 @@ pub struct FakeState {
     pub teams_fake: super::fake_teams::TeamsFake,
     /// Pages and the content host (`fake_pages`).
     pub pages_fake: super::fake_pages::PagesFake,
+    /// The mailbox (`fake_mailbox`).
+    pub mailbox_fake: super::fake_mailbox::MailboxFake,
 }
 
 impl FakeState {
@@ -261,7 +263,9 @@ impl FakeRelay {
         let bearer = req.bearer.as_ref().map(|b| b.expose().to_string());
         let mut st = self.lock();
         if let Some(resp) =
-            super::fake_pages::route(&self.origin, &mut st, req, &path, bearer.as_deref())
+            super::fake_pages::route(&self.origin, &mut st, req, &path, bearer.as_deref()).or_else(
+                || super::fake_mailbox::route(&self.origin, &mut st, req, &path, bearer.as_deref()),
+            )
         {
             return resp;
         }

@@ -130,6 +130,8 @@ mod relay;
 pub use relay::{RelayPinEntryRow, RelayPinRow};
 
 mod relay_trust;
+// Shared and received documents through the relay mailbox (#1282).
+mod relay_shares;
 pub use relay_trust::{BindOutcome, RelayTrustRow};
 
 // Per-relay device identity and settings (#1176).

@@ -37,6 +37,7 @@ pub mod relay;
 pub mod relay_contacts;
 pub mod relay_pages;
 pub mod relay_people;
+pub mod relay_shares;
 pub mod relay_stats;
 pub mod relay_teams;
 pub mod remote;

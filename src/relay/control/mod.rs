@@ -17,6 +17,7 @@ mod error;
 mod origin;
 mod pages;
 mod requests;
+mod share;
 mod status;
 mod teams;
 
@@ -31,6 +32,7 @@ use uuid::Uuid;
 pub use contacts::LinkPreview;
 pub use error::{RelayUiError, code};
 pub use pages::CONFIRMATION_REQUIRED;
+pub use share::{INVALID_TARGET, parse_target};
 pub use status::{
     AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, SignInView, StopView,
     TicketView,
@@ -70,6 +72,9 @@ pub trait RelayControlHooks: Send + Sync + 'static {
     async fn stop_host(&self);
     /// The status changed.
     fn status_changed(&self, status: &RelayStatus);
+    /// A shared document arrived (#1282). The notice carries a local id
+    /// only.
+    fn document_received(&self, _notice: &crate::relay::share::DocumentReceived) {}
 }
 
 /// Builds the client's dependencies (keychain, HTTP). Called only when
@@ -1295,6 +1300,7 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
     let mut teams = client.teams();
     let mut ready = client.ready();
     let mut events = client.events();
+    let mut received = client.received_documents();
     let Some(mut conn) = client.connection_state().await else {
         return;
     };
@@ -1361,6 +1367,14 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                     st.stop_reason = stop_view(&state);
                 }
                 this.publish();
+            }
+            notice = received.recv() => {
+                let Some(this) = current(&me) else { return };
+                match notice {
+                    Ok(n) => this.hooks.document_received(&n),
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
             }
             event = events.recv() => {
                 let Some(this) = current(&me) else { return };

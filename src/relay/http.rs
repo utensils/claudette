@@ -55,6 +55,8 @@ impl<'de> Deserialize<'de> for Secret {
 pub enum Method {
     Get,
     Post,
+    /// Withdrawing a mailbox item (§21.6).
+    Delete,
 }
 
 /// One request to the relay.
@@ -154,6 +156,7 @@ impl HttpBackend for ReqwestBackend {
         let mut builder = match request.method {
             Method::Get => self.client.get(&request.url),
             Method::Post => self.client.post(&request.url),
+            Method::Delete => self.client.delete(&request.url),
         };
         if let Some(token) = &request.bearer {
             builder = builder.bearer_auth(token.expose());

@@ -269,6 +269,8 @@ pub(super) struct Inner {
     pub(super) clock: Clock,
     /// Teams, team presence and teammates (`super::teams`, §12).
     pub(super) teams: Arc<TeamsState>,
+    /// Receiving shared documents (`super::share`, §21).
+    pub(super) mailbox: Arc<super::share::MailboxState>,
 }
 
 /// A client for one relay.
@@ -376,6 +378,7 @@ impl RelayClient {
             channels_config: deps.channels,
             clock,
             teams: Arc::new(TeamsState::new()),
+            mailbox: Arc::new(super::share::MailboxState::new()),
         });
         inner.restore_own_account().await?;
         if inner.discovery.read().expect("lock").is_none() {
@@ -696,6 +699,9 @@ impl RelayClient {
         let rx = channels.subscribe();
         self.inner
             .teams
+            .start_worker(Arc::clone(&self.inner), &channels);
+        self.inner
+            .mailbox
             .start_worker(Arc::clone(&self.inner), &channels);
         let pump = tokio::spawn(pump_events(
             Arc::clone(&self.inner),
@@ -1140,6 +1146,7 @@ impl RelayClient {
     /// [`Self::connect`].
     pub async fn close(&self) {
         self.inner.teams.stop_worker();
+        self.inner.mailbox.stop_worker();
         if let Some(ch) = self.channels.lock().await.take() {
             match Arc::try_unwrap(ch) {
                 Ok(ch) => ch.shutdown().await,
@@ -1421,6 +1428,10 @@ async fn pump_events(
         let Some(ch) = channels.upgrade() else { return };
         // Team topics and `team_*` pushes (§12); the rest falls through.
         if inner.teams.observe(&ev, &device_topic, account_id) {
+            continue;
+        }
+        // `mailbox_item` pushes (§21.7); a device join asks for a listing.
+        if inner.mailbox.observe(&ev, &device_topic) {
             continue;
         }
         match ev {
