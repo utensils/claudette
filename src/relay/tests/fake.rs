@@ -820,6 +820,14 @@ fn handle_push(
     }
     match event {
         "presence_update" => Ok(json!({})),
+        // §13: the fake records the push (above) and checks only the flag.
+        "push_register" | "push_wake" => {
+            if st.discovery["features"]["push"] == json!(true) {
+                Ok(json!({}))
+            } else {
+                Err("feature_disabled")
+            }
+        }
         "enrol_ticket_create" => {
             use sha2::{Digest, Sha256};
             let ticket_id = Uuid::new_v4().to_string();

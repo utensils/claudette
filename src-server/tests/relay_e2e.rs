@@ -1283,3 +1283,168 @@ async fn a_teammate_connects_to_a_scoped_grant() {
     kim.shutdown().await;
     account.stop().await;
 }
+
+// ---- Push wake (#1132) ----
+
+/// What the relay's push test sender recorded (`RELAY_PUSH_ADAPTER=test`,
+/// a development-only route), filtered to one token.
+async fn push_deliveries(env: &Env, token: &str) -> Vec<Value> {
+    use claudette::relay::http::{HttpBackend, HttpRequest, Method};
+    let response = ReqwestBackend::new()
+        .unwrap()
+        .send(HttpRequest {
+            method: Method::Get,
+            url: format!("{}/dev/push/deliveries", env.origin.as_str()),
+            bearer: None,
+            body: None,
+        })
+        .await
+        .expect("deliveries");
+    assert_eq!(
+        response.status, 200,
+        "the relay must run with RELAY_PUSH_ADAPTER=test"
+    );
+    let body: Value = serde_json::from_slice(&response.body).unwrap();
+    body["deliveries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["token"] == token)
+        .cloned()
+        .collect()
+}
+
+/// A phone of the account registers its push token and goes offline; an
+/// agent on the host asks a question; the relay sends the phone one
+/// content-free wake (through the test sender: nothing leaves the
+/// machine). A phone of another account is not woken. Revoking the phone
+/// deletes its token on the relay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a running relay: make relay-e2e"]
+async fn a_host_wakes_its_own_offline_phone_with_a_content_free_push() {
+    use claudette::relay::push::PushRegistration;
+
+    let env = env();
+    let account = Account::new(&env, "E2E Push Owner").await;
+    // `RELAY_FEATURE_PUSH=false make relay-e2e` (or an older relay under
+    // RELAY_DIR) has no push: there is nothing to test here then. With this
+    // checkout's relay and push on, the script sets RELAY_E2E_EXPECT_PUSH=1
+    // and a relay without push is a failure, not a skip.
+    if !account.relay_host.client().push_enabled() {
+        assert!(
+            std::env::var("RELAY_E2E_EXPECT_PUSH").as_deref() != Ok("1"),
+            "RELAY_E2E_EXPECT_PUSH=1 but the relay does not offer push"
+        );
+        eprintln!("push is off at this relay: skipped");
+        account.stop().await;
+        return;
+    }
+
+    // The phone enrols by QR, registers for push, then goes offline.
+    let phone_device = Device::new("phone", &env.origin);
+    let phone = phone_device.client().await;
+    enrol(
+        &account.desktop,
+        &phone,
+        DeviceKind::Mobile,
+        "e2e-phone",
+        true,
+    )
+    .await;
+    phone.connect().await.unwrap();
+    phone
+        .wait_ready(WAIT)
+        .await
+        .expect("phone joins its topics");
+    let token = hex::encode(Uuid::new_v4().as_bytes()).repeat(2);
+    phone
+        .register_push(&PushRegistration::parse("apns", &token, Some("sandbox")).unwrap())
+        .await
+        .expect("push_register");
+    let phone_id = phone.device_id();
+    let rows = psql(
+        &env,
+        &format!(
+            "SELECT count(*) FROM push_registrations WHERE device_id = '\\x{}'",
+            hex::encode(device_id_bytes(&phone_id))
+        ),
+    )
+    .await;
+    assert_eq!(rows, "1", "the relay stored the phone's token");
+    phone.shutdown().await;
+
+    // A stranger's phone registers too; it must never be woken by this host.
+    let stranger_device = Device::new("stranger-phone", &env.origin);
+    let stranger = sign_in_root(&env, &stranger_device, "E2E Push Stranger").await;
+    let stranger_token = hex::encode(Uuid::new_v4().as_bytes()).repeat(2);
+    stranger
+        .register_push(&PushRegistration::parse("fcm", &stranger_token, None).unwrap())
+        .await
+        .expect("stranger push_register");
+    stranger.shutdown().await;
+
+    let mut presence = account.desktop.presence();
+    wait_watch(&mut presence, "the phone offline", |devices| {
+        devices
+            .iter()
+            .any(|d| d.device_id == phone_id && d.online.is_none())
+    })
+    .await;
+
+    // An agent on the host asks a question.
+    account.host.inner.state.emit(json!({
+        "event": "agent-permission-prompt",
+        "payload": {"workspace_id": "w-secret", "chat_session_id": "c-secret",
+                    "tool_use_id": "t", "tool_name": "AskUserQuestion",
+                    "input": {"question": "Ship the secret project?"}}
+    }));
+
+    let deadline = Instant::now() + WAIT;
+    let delivery = loop {
+        if let Some(d) = push_deliveries(&env, &token).await.into_iter().next() {
+            break d;
+        }
+        assert!(Instant::now() < deadline, "the phone was never woken");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(delivery["platform"], "apns");
+    assert_eq!(delivery["environment"], "sandbox");
+    assert_eq!(delivery["body"], r#"{"aps":{"content-available":1}}"#);
+    assert_eq!(delivery["headers"]["apns-push-type"], "background");
+    let wire = delivery.to_string();
+    for secret in [
+        "w-secret",
+        "c-secret",
+        "Ship the secret project",
+        "E2E Push Owner",
+        "e2e-phone",
+        phone_id.as_str(),
+    ] {
+        assert!(!wire.contains(secret), "the push carries {secret}");
+    }
+    assert!(
+        push_deliveries(&env, &stranger_token).await.is_empty(),
+        "another account's phone was woken"
+    );
+    println!("[relay-e2e] content-free wake delivered to the test sender");
+
+    // Revoking the phone deletes its token.
+    account
+        .desktop
+        .revoke_device(device_id_bytes(&phone_id), RevokeReason::Lost)
+        .await
+        .expect("revoke the phone");
+    let rows = psql(
+        &env,
+        &format!(
+            "SELECT count(*) FROM push_registrations WHERE device_id = '\\x{}'",
+            hex::encode(device_id_bytes(&phone_id))
+        ),
+    )
+    .await;
+    assert_eq!(rows, "0", "a revoked phone's token is deleted");
+
+    drop(stranger_device);
+    drop(phone_device);
+    account.stop().await;
+}

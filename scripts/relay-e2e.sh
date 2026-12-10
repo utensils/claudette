@@ -19,6 +19,12 @@
 #   RELAY_FEATURE_TEAMS
 #                 Whether the relay offers teams (default: true). Set it to
 #                 false to check the client against a relay without them.
+#   RELAY_FEATURE_PUSH
+#                 Whether the relay offers push wakes (default: true), always
+#                 on the in-memory test adapter: no push leaves the machine.
+#                 When this checkout's relay runs with push on, the script
+#                 sets RELAY_E2E_EXPECT_PUSH=1, so the push test fails rather
+#                 than skips if the relay does not offer it.
 #
 # Needs: Postgres on localhost:5432, user and password postgres (as
 # relay/config/dev.exs), mix (Elixir from relay/mise.toml), cargo, curl,
@@ -29,6 +35,12 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 relay_dir="$(cd "${RELAY_DIR:-$root/relay}" && pwd)"
+# This checkout's relay supports push, so with push on the push test must run
+# (an older relay under RELAY_DIR may not have it).
+case "${RELAY_FEATURE_PUSH:-true}" in
+  false|0) ;;
+  *) if [ -z "${RELAY_DIR:-}" ]; then export RELAY_E2E_EXPECT_PUSH=1; fi ;;
+esac
 # Fixed by relay/config/dev.exs.
 pg_url_base="postgres://postgres:postgres@localhost:5432"
 
@@ -145,6 +157,7 @@ for attempt in 1 2 3; do
   log "starting relay on $url (attempt $attempt)"
   relay_env PORT="$port" RELAY_ORIGIN="$url" \
     RELAY_FEATURE_PIPE=true RELAY_FEATURE_DIRECT_WSS=true RELAY_FEATURE_INVITE_CODES=true RELAY_FEATURE_TEAMS="${RELAY_FEATURE_TEAMS:-true}" \
+    RELAY_FEATURE_PUSH="${RELAY_FEATURE_PUSH:-true}" RELAY_PUSH_ADAPTER=test \
     mix phx.server </dev/null >>"$relay_log" 2>&1 &
   relay_pid=$!
   healthy=false

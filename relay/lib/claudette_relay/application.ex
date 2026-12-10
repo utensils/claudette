@@ -7,6 +7,10 @@ defmodule ClaudetteRelay.Application do
 
   @impl true
   def start(_type, _args) do
+    # Before anything that could log the push credentials starts.
+    ClaudetteRelay.Push.LogRedaction.install(ClaudetteRelay.Push.Config.secret_fragments())
+    ClaudetteRelay.Push.warn_if_unconfigured()
+
     children =
       [
         ClaudetteRelayWeb.Telemetry,
@@ -20,6 +24,7 @@ defmodule ClaudetteRelay.Application do
         [ClaudetteRelay.Realtime.Signaling] ++
         ClaudetteRelay.Oidc.child_specs() ++
         ClaudetteRelay.Sweeper.child_specs() ++
+        ClaudetteRelay.Push.child_specs() ++
         [
           # Start to serve requests, typically the last entry
           ClaudetteRelayWeb.Endpoint

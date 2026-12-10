@@ -42,7 +42,9 @@ defmodule ClaudetteRelayWeb.CapabilityControllerTest do
     assert map_size(features) == length(Capabilities.features())
 
     # Phases 1 and 2 implement pipe, direct_wss, teams and invite_codes (oidc
-    # also needs an issuer, below). The rest stay off whatever the switch says.
+    # also needs an issuer, below). iroh is not implemented, and push needs
+    # credentials (none here; see push_test.exs): both stay off whatever the
+    # switch says.
     for name <- ~w(iroh push) do
       assert features[name] == false, name
     end

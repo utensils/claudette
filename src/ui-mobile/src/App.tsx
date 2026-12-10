@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChatListScreen } from "./screens/ChatListScreen";
 import { ChatScreen } from "./screens/ChatScreen";
 import { ConnectScreen } from "./screens/ConnectScreen";
 import { RelayScreen } from "./screens/RelayScreen";
 import { WorkspacesScreen } from "./screens/WorkspacesScreen";
+import { onRelayWoken } from "./services/push";
 import { disconnect } from "./services/rpc";
 import type { ActiveConnection, ChatSession, Workspace } from "./types";
 
@@ -33,6 +34,22 @@ const isRelayed = (c: ActiveConnection) => c.id.startsWith("relay:");
 
 export function App() {
   const [view, setView] = useState<View>({ kind: "connect" });
+
+  // A push wake reopened a machine (#1132): from the start screens, show it.
+  // Deeper screens keep what the user was looking at; their sessions get
+  // the same events either way.
+  useEffect(() => {
+    const unlisten = onRelayWoken((connection) =>
+      setView((current) =>
+        current.kind === "connect" || current.kind === "relay"
+          ? { kind: "workspaces", connection }
+          : current,
+      ),
+    );
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   switch (view.kind) {
     case "connect":

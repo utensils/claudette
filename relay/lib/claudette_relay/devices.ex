@@ -285,6 +285,9 @@ defmodule ClaudetteRelay.Devices do
       Pipe.close_device(device_id, 4010)
     end
 
+    # A revoked device is never woken again (13.1).
+    ClaudetteRelay.Push.delete_for_devices(device_ids)
+
     :ok
   end
 

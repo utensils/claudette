@@ -112,7 +112,12 @@ config :claudette_relay, :rate_limits,
   team_invite_create_account: {30, 3_600},
   team_invite_redeem_device: {30, 3_600},
   # Every other team_* event (list, share, leave, rename, remove, decline).
-  team_action_device: {60, 60}
+  team_action_device: {60, 60},
+  # Push (13): registrations per device, wake requests per waking account,
+  # and wakes delivered per target device.
+  push_register_device: {30, 3_600},
+  push_wake_account: {30, 3_600},
+  push_wake_device: {1, 60}
 
 # Seconds an IP stays blocked after too many failed invite or enrolment codes.
 config :claudette_relay, :failed_code_block_s, 3_600
@@ -125,6 +130,18 @@ config :claudette_relay, :trusted_proxies, []
 # reads RELAY_OIDC_*. Keys: issuer, client_id, client_secret, display_name,
 # allow_insecure_http (dev and tests only).
 config :claudette_relay, :oidc, nil
+
+# Push wake (PROTOCOL.md 13). nil until configured; runtime.exs reads
+# RELAY_APNS_* and RELAY_FCM_* (see relay/README.md and ClaudetteRelay.Push.Config).
+config :claudette_relay, :push, nil
+
+# Whether the in-memory test sender (ClaudetteRelay.Push.TestSender) runs.
+# Dev and test only; production never starts it.
+config :claudette_relay, :push_test_sender, false
+
+# How many devices of one account may hold a push registration (PROTOCOL.md
+# 13.1). Also bounds how many pushes one wake sends.
+config :claudette_relay, :push_max_registrations_per_account, 10
 
 # Configure the endpoint
 config :claudette_relay, ClaudetteRelayWeb.Endpoint,

@@ -31,6 +31,13 @@ config :phoenix, :plug_init_mode, :runtime
 config :phoenix,
   sort_verified_routes_query_params: true
 
+# The in-memory push sender (ClaudetteRelay.Push.TestSender); push itself
+# stays unconfigured until a test configures it.
+config :claudette_relay, :push_test_sender, true
+
+# Compiles the dev-only routes so their tests run (DevPushController).
+config :claudette_relay, dev_routes: true
+
 # Signed structures in tests use the origin of the protocol test vectors.
 config :claudette_relay, :relay_origin, "https://relay.example.com"
 

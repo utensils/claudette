@@ -77,7 +77,8 @@ defmodule ClaudetteRelayWeb.Errors do
     already_member: "Already a member of this team",
     too_many_teams: "Too many teams for this account",
     team_full: "The team has too many members",
-    too_many_invites: "Too many open invites for this team"
+    too_many_invites: "Too many open invites for this team",
+    too_many_push_registrations: "Too many devices in this account have wake-ups on"
   }
 
   @doc "A human-readable message for a code."

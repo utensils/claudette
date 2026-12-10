@@ -7,7 +7,7 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
 
   use ClaudetteRelayWeb, :channel
 
-  alias ClaudetteRelay.{Devices, Enrolments, Realtime, Teams}
+  alias ClaudetteRelay.{Devices, Enrolments, Push, Realtime, Teams}
   alias ClaudetteRelay.Protocol.Encoding
   alias ClaudetteRelay.Realtime.DeviceRegistry
   alias ClaudetteRelayWeb.Errors
@@ -78,6 +78,10 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
     notify_connectable(ctx.device_id)
     {:ok, %{}}
   end
+
+  # 13: push registration (own device only) and host wakes (own account only).
+  defp dispatch(ctx, "push_register", p), do: Push.register(ctx, p)
+  defp dispatch(ctx, "push_wake", p), do: Push.wake(ctx, p)
 
   # 12.2: teams, sharing and invites.
   defp dispatch(ctx, "team_" <> _ = event, p), do: Teams.dispatch(event, ctx, p)

@@ -137,8 +137,18 @@ When other devices or people work in your chats, Claudette keeps track of who di
 
 Not yet: the mobile app doesn't show authors or presence, and there is no shared list of queued prompts with their authors. Queued prompts are still held by the window that queued them.
 
+## Waking your phone
+
+When the relay offers push and your phone has turned wake-ups on, this machine asks the relay to wake your phone whenever one of its agents asks a question, wants a plan approved or needs a tool approved. There is nothing to set up on the desktop: it happens while the relay is on and this machine is in your account, and never with the relay off.
+
+- The wake carries no content: no workspace, chat, question, machine or name, and the request this machine sends the relay is empty. The phone learns what is waiting by connecting.
+- Only devices in your own relay account are woken, never a teammate's or a person you granted access to, so a wake never reveals a workspace to anyone outside your account.
+- A phone is woken at most once a minute, and only while it is not already connected.
+
+See [Wake-ups when an agent needs you](/claudette/features/mobile-app/#wake-ups-when-an-agent-needs-you) for the phone's side, which is not built yet. Real delivery through Apple's and Google's push services is untested.
+
 ## Self-host a relay
 
-The relay is a small Phoenix service backed by Postgres, shipped as one Docker image. Build it, configure it and create invite codes as described in [`relay/README.md`](https://github.com/utensils/claudette/blob/main/relay/README.md) in the Claudette repository. Run it behind a TLS-terminating reverse proxy, run one node, and switch on the features you want (`RELAY_FEATURE_PIPE` for relayed sessions, `RELAY_FEATURE_INVITE_CODES` or `RELAY_FEATURE_OIDC` for sign-in).
+The relay is a small Phoenix service backed by Postgres, shipped as one Docker image. Build it, configure it and create invite codes as described in [`relay/README.md`](https://github.com/utensils/claudette/blob/main/relay/README.md) in the Claudette repository. Run it behind a TLS-terminating reverse proxy, run one node, and switch on the features you want (`RELAY_FEATURE_PIPE` for relayed sessions, `RELAY_FEATURE_INVITE_CODES` or `RELAY_FEATURE_OIDC` for sign-in, `RELAY_FEATURE_PUSH` with your own APNs or FCM credentials for phone wake-ups).
 
 The wire protocol is documented in [`relay/PROTOCOL.md`](https://github.com/utensils/claudette/blob/main/relay/PROTOCOL.md).

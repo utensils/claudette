@@ -61,8 +61,11 @@ config :claudette_relay, ClaudetteRelayWeb.Endpoint,
 # configured to run both http and https servers on
 # different ports.
 
-# Enable dev routes for dashboard and mailbox
+# Enable dev routes (the push test sender's deliveries, for scripts/relay-e2e.sh)
 config :claudette_relay, dev_routes: true
+
+# The in-memory push sender, used when RELAY_PUSH_ADAPTER=test.
+config :claudette_relay, :push_test_sender, true
 
 # Do not include metadata nor timestamps in development logs
 config :logger, :default_formatter, format: "[$level] $message\n"
