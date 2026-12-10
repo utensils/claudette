@@ -99,7 +99,7 @@ Checks the IPA again and uploads it with `xcrun altool --upload-app --p8-file-pa
 For a simulator build and launch, use `make ios-sim-build ios-sim-run` (above). For live reload, run the dev server from `src-mobile/` (`bun run tauri` with mise; `cargo tauri` in the Nix devshell):
 
 ```bash
-# iOS simulator (camera-less; use the Advanced/paste fallback for pair tests):
+# iOS simulator (camera-less; pair with **Enter a code instead**):
 cargo tauri ios dev
 
 # Physical device (requires Apple Developer signing identity):
@@ -110,6 +110,10 @@ cargo tauri dev --bin claudette-mobile
 ```
 
 The desktop fallback boots the same webview in a 390×844 window so you can iterate on the mobile UI without an Xcode round-trip. It's not a substitute for on-device testing (camera, Keychain, safe-area insets all behave differently) but it's much faster for layout work.
+
+## Manual test script
+
+[`QA.md`](QA.md) is the hands-on script for a simulator or TestFlight build: one section per flow (pair, inbox, chat, questions, plans, permissions, changes, new task, factories, usage, network loss, roles, version skew), with steps, expected results and what to check on the desktop, plus the checks only a phone can answer.
 
 ## Workspace layout
 
