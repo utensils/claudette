@@ -19,6 +19,26 @@ export async function createDevClient(params: URLSearchParams): Promise<MobileCl
     features: extra.length > 0 ? [...DESKTOP_FEATURES, ...extra] : undefined,
   });
   if (params.get("ask") === "optional") host.reply("get_chat_snapshot", () => optionalQuestionSnapshot());
+  if (params.get("long") === "factory") {
+    // A long factory name, a long ask and a big amount: for checking nothing clips.
+    const name = "Checkout revamp for the international storefront launch (EU, UK and APAC)";
+    host.reply("factory_portfolio", () => {
+      const p = host.factories.portfolio();
+      return { ...p, rows: p.rows.map((r, i) => (i === 0 ? { ...r, name, spent_usd: 12345.67, budget_usd: 20000 } : r)) };
+    });
+    host.reply("factory_get_overview", (q) => {
+      const o = host.factories.overview(q);
+      if (o.name !== "Checkout revamp") return o;
+      o.name = name;
+      o.spend = { ...o.spend, spent_usd: 12345.67, budget_usd: 20000 };
+      o.needs_you = o.needs_you.map((n) =>
+        n.kind === "action" && n.task_id === null
+          ? { ...n, summary: "Order history pagination failed review twice and the reviewers disagree about the cursor design; move it to implement-risky with a stronger model for the next attempt (+$1,050.25)? Reply with anything the lead should weigh, such as deadlines, owners or constraints." }
+          : n,
+      );
+      return o;
+    });
+  }
   const fs = params.get("fs");
   if (fs) document.documentElement.style.fontSize = `${Number(fs)}px`;
   const hold = params.get("hold");

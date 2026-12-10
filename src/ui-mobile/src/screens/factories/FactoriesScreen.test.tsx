@@ -94,7 +94,7 @@ describe("a factory", () => {
   it("shows the task counts, the budget, the decisions and the runs with role and model", async () => {
     await openCheckout();
     const stages = screen.getByLabelText("Tasks by stage");
-    expect(within(stages).getByText("Backlog").nextSibling).toHaveTextContent("5");
+    expect(within(stages).getByText("Queued").nextSibling).toHaveTextContent("5");
     expect(within(stages).getByText("In flight").nextSibling).toHaveTextContent("4");
     expect(within(stages).getByText("Approval").nextSibling).toHaveTextContent("1");
     expect(screen.getByRole("meter", { name: "Budget spent" })).toHaveAttribute("aria-valuetext", "$28.52 of $60.00");
@@ -195,7 +195,7 @@ describe("deciding", () => {
     host.factories.complete({ factory_id: CHECKOUT_ID, action_id: APPROVAL_ACTION_ID }, "other-phone");
     const before = host.rpcCalls(OVERVIEW).length;
     await userEvent.click(within(card(/Approve a merge/)).getByRole("button", { name: "Approve merge" }));
-    expect(await screen.findByText(/already decided somewhere else/)).toBeInTheDocument();
+    expect(await screen.findByText(/already decided, so the desktop refused it/)).toBeInTheDocument();
     expect(screen.queryByText("Not sent")).not.toBeInTheDocument();
     await waitFor(() => expect(host.rpcCalls(OVERVIEW).length).toBeGreaterThan(before));
     await waitFor(() => expect(screen.queryByText("Approve: Saved payment methods")).not.toBeInTheDocument());
@@ -207,7 +207,7 @@ describe("deciding", () => {
       throw `the review loop of task ${LOOP_TASK_ID} is not waiting on you: that round was answered already`;
     });
     await userEvent.click(within(card(/Review loop/)).getByRole("button", { name: "Run another round" }));
-    expect(await screen.findByText(/already decided somewhere else/)).toBeInTheDocument();
+    expect(await screen.findByText(/already decided, so the desktop refused it/)).toBeInTheDocument();
   });
 
   it("shows a real failure as a failure: the card stays, nothing is marked done, and it can be tried again", async () => {
@@ -254,9 +254,89 @@ describe("deciding", () => {
       throw "timed out";
     });
     await userEvent.click(open);
-    expect(await screen.findByText("Could not check what this asks. Refresh to try again.")).toBeInTheDocument();
-    expect(within(card(/Review loop: 2 rounds done/)).queryByRole("button")).not.toBeInTheDocument();
+    expect(await screen.findByText("Could not check what this asks. Try again to check.")).toBeInTheDocument();
+    expect(within(card(/Review loop: 2 rounds done/)).getAllByRole("button").map((b) => b.textContent)).toEqual(["Try again"]);
     expect(host.rpcCalls(COMPLETE)).toHaveLength(0);
+  });
+});
+
+describe("review rounds and retry", () => {
+  it("shows what the review rounds cost so far on the loop's card", async () => {
+    await openCheckout();
+    // The fixture's rounds cost 0.62 and 0.55.
+    expect(within(card(/Review loop: 2 rounds done/)).getByText("Review rounds so far: $1.17")).toBeInTheDocument();
+    expect(within(card(/Approve a merge/)).queryByText(/Review rounds so far/)).not.toBeInTheDocument();
+  });
+
+  it("leaves the cost line out when the host reports none", async () => {
+    const { renderUi, host } = await setup();
+    renderUi(ui());
+    const open = await screen.findByRole("button", { name: "Open factory: Checkout revamp" });
+    const rounds = host.factories.reviewRounds({ task_id: LOOP_TASK_ID }).map(({ round_cost_usd: _drop, ...r }) => r);
+    host.reply(FACTORY_METHOD.reviewRounds, () => rounds);
+    await userEvent.click(open);
+    await screen.findByText(/Review loop: 2 rounds done/);
+    expect(screen.queryByText(/Review rounds so far/)).not.toBeInTheDocument();
+  });
+
+  it("retries reading the rounds from the card, then offers the answers", async () => {
+    const { renderUi, host } = await setup();
+    renderUi(ui());
+    const open = await screen.findByRole("button", { name: "Open factory: Checkout revamp" });
+    let fail = true;
+    host.reply(FACTORY_METHOD.reviewRounds, (p) => {
+      if (fail) throw "timed out";
+      return host.factories.reviewRounds(p);
+    });
+    await userEvent.click(open);
+    await screen.findByText("Could not check what this asks. Try again to check.");
+    fail = false;
+    await userEvent.click(within(card(/Review loop: 2 rounds done/)).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Accept as is" })).toBeInTheDocument();
+  });
+
+  it("retries a failed refresh while the last data stays", async () => {
+    const { host } = await openCheckout();
+    let fail = true;
+    host.reply(OVERVIEW, (p) => {
+      if (fail) throw "The desktop is busy";
+      return host.factories.overview(p);
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(await screen.findByText("The desktop is busy")).toBeInTheDocument();
+    expect(screen.getByText("Approve: Saved payment methods")).toBeInTheDocument();
+    fail = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText("The desktop is busy")).not.toBeInTheDocument());
+  });
+});
+
+describe("in flight", () => {
+  it("sends once for two taps before React re-renders (the in-flight guard alone)", async () => {
+    const { host } = await openCheckout();
+    const held = host.hold(COMPLETE);
+    const approve = within(card(/Approve a merge/)).getByRole("button", { name: "Approve merge" });
+    act(() => {
+      approve.click();
+      approve.click();
+    });
+    await settle(50);
+    expect(host.rpcCalls(COMPLETE)).toHaveLength(1);
+    held.forEach((h) => h.resolve({}));
+    host.release(COMPLETE);
+  });
+
+  it("keeps the other cards enabled while one decision is in flight", async () => {
+    const { host } = await openCheckout();
+    const held = host.hold(COMPLETE);
+    await userEvent.click(within(card(/The lead asks/)).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(within(card(/The lead asks/)).getByRole("button", { name: "Done" })).toBeDisabled());
+    expect(within(card(/Approve a merge/)).getByRole("button", { name: "Approve merge" })).toBeEnabled();
+    expect(within(card(/Review loop: 2 rounds done/)).getByRole("button", { name: "Run another round" })).toBeEnabled();
+    held.forEach((h) => h.resolve({}));
+    host.release(COMPLETE);
   });
 });
 

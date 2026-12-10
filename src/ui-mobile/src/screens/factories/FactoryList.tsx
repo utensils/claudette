@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { localMidnight, useConnectionStatus, type PortfolioRow } from "../../client";
-import { Card, Chip, SectionHeader } from "../../design";
+import { Card, Chip, PillButton, PillRow, SectionHeader } from "../../design";
 import { ConnectionBanner } from "../../shell/ConnectionBanner";
 import { Notice } from "../../shell/Notice";
 import { PhaseNotice } from "../../shell/PhaseNotice";
@@ -46,7 +46,7 @@ export function FactoryList({ machine, onPairAgain, onOpen }: FactoryListProps) 
         <Notice glyph="idle" title={t("empty_title")} body={t("empty_body", { name: machine.name })} />
       ) : (
         <>
-          {data.error ? <RefreshFailed message={data.error} /> : null}
+          {data.error ? <RefreshFailed message={data.error} onRetry={() => void data.refresh()} /> : null}
           <SectionHeader title={t("factories")} trailing={waiting > 0 ? t("waiting_total", { count: waiting }) : undefined} />
           <ul className={styles.rows} aria-label={t("factories")}>
             {rows.map((row) => (
@@ -79,14 +79,18 @@ export function FactoryList({ machine, onPairAgain, onOpen }: FactoryListProps) 
   );
 }
 
-export function RefreshFailed({ message }: { message: string }) {
+export function RefreshFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
   const { t } = useTranslation("factories");
+  const { t: tShell } = useTranslation("shell");
   return (
     <div role="alert" className={styles.feedback}>
       <Chip variant="bad" icon="warning">
         {t("refresh_failed")}
       </Chip>
       <span className={styles.meta}>{message}</span>
+      <PillRow>
+        <PillButton variant="ghost" label={tShell("retry")} onPress={onRetry} />
+      </PillRow>
     </div>
   );
 }

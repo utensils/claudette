@@ -4,9 +4,15 @@ import { documentForeground, FACTORY_UPDATED_EVENT, parseFactoryUpdated, useMobi
 /**
  * The host emits `factory-updated` unthrottled (about 70 call sites: every
  * run status change, event and decision), so the refetch waits for a quiet
- * moment: trailing, 500 ms.
+ * moment: trailing, 500 ms, but never more than 3 s after the first event of a burst.
  */
 export const FACTORY_REFRESH_DEBOUNCE_MS = 500;
+
+/**
+ * The longest a steady stream of events can postpone the refetch. Without
+ * it, an event every few hundred ms would reset the debounce for ever.
+ */
+export const FACTORY_REFRESH_MAX_WAIT_MS = 3000;
 
 /** Which factories to refetch: the ones events named, or all of them (foreground). */
 export type Touched = ReadonlySet<string> | "all";
@@ -24,9 +30,11 @@ export function useFactoryUpdates(connectionId: string, onTouched: (touched: Tou
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let firstAt: number | null = null;
     const pending = new Set<string>();
     const flush = () => {
       timer = null;
+      firstAt = null;
       const touched = new Set(pending);
       pending.clear();
       if (touched.size > 0) handler.current(touched);
@@ -38,7 +46,9 @@ export function useFactoryUpdates(connectionId: string, onTouched: (touched: Tou
         if (!update || update.connectionId !== connectionId) return;
         pending.add(update.factoryId);
         if (timer !== null) clearTimeout(timer);
-        timer = setTimeout(flush, FACTORY_REFRESH_DEBOUNCE_MS);
+        const now = Date.now();
+        firstAt ??= now;
+        timer = setTimeout(flush, Math.min(FACTORY_REFRESH_DEBOUNCE_MS, Math.max(0, firstAt + FACTORY_REFRESH_MAX_WAIT_MS - now)));
       })
       .then((u) => (live ? unlisten.push(u) : u()))
       .catch(() => undefined);
@@ -46,6 +56,7 @@ export function useFactoryUpdates(connectionId: string, onTouched: (touched: Tou
       documentForeground.onForeground(() => {
         if (timer !== null) clearTimeout(timer);
         timer = null;
+        firstAt = null;
         pending.clear();
         handler.current("all");
       }),

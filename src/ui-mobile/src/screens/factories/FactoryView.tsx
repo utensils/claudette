@@ -126,7 +126,7 @@ export function FactoryView({ machine, factoryId, onBack, onPairAgain }: Factory
     const { overview, rounds } = data.data;
     body = (
       <>
-        {data.error ? <RefreshFailed message={data.error} /> : null}
+        {data.error ? <RefreshFailed message={data.error} onRetry={() => void data.refresh()} /> : null}
         {alreadyDecided ? (
           <div role="status" className={styles.feedback}>
             <Chip variant="neutral">{t("already_decided")}</Chip>
@@ -156,6 +156,7 @@ export function FactoryView({ machine, factoryId, onBack, onPairAgain }: Factory
                   setNote("");
                   setReplying(item);
                 }}
+                onRetry={() => void data.refresh()}
                 onAnswer={(choice) => {
                   if (decision.type === "loopAsk") void answer(decision.taskId, decision.askActionId, eventId, choice);
                 }}

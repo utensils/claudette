@@ -30,7 +30,12 @@ describe("decisionFor", () => {
 
   it("answers the ask of a waiting review round with that round's id and options", () => {
     const rounds = [round({ round: 1, waiting: false, ask_action_id: 3 }), round({ round: 2, ask_action_id: 7, options: ["accept", "take_over"] })];
-    expect(decisionFor(item({ task_id: "t1" }), rounds)).toEqual({ type: "loopAsk", eventId: 7, taskId: "t1", askActionId: 7, options: ["accept", "take_over"] });
+    expect(decisionFor(item({ task_id: "t1" }), rounds)).toEqual({ type: "loopAsk", eventId: 7, taskId: "t1", askActionId: 7, options: ["accept", "take_over"], costUsd: null });
+  });
+
+  it("adds up the rounds' cost when the host reports it", () => {
+    const rounds = [round({ round: 1, waiting: false, round_cost_usd: 0.5 }), round({ round: 2, ask_action_id: 7, options: ["accept"], round_cost_usd: 0.25 })];
+    expect(decisionFor(item({ task_id: "t1" }), rounds)).toMatchObject({ type: "loopAsk", costUsd: 0.75 });
   });
 
   it("never completes a task's action as plain when its rounds could not be read", () => {

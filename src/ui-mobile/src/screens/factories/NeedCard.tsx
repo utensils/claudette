@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { NeedItem, ReviewLoopAnswer } from "../../client";
 import { Card, Chip, PillButton, PillRow } from "../../design";
+import { money } from "./format";
 import { shortDuration, type Decision } from "./model";
 import styles from "./Factories.module.css";
 
@@ -24,6 +25,8 @@ export interface NeedCardProps {
   onDone: () => void;
   onReply: () => void;
   onAnswer: (answer: ReviewLoopAnswer) => void;
+  /** Read the item's rounds again, for an ask that could not be checked. */
+  onRetry: () => void;
 }
 
 const ANSWER_KEY = {
@@ -38,7 +41,7 @@ const ANSWER_KEY = {
  * the one primary action: Approve, or a review loop's first answer. A lead's
  * ask has none (the desktop offers Done and Reply side by side).
  */
-export function NeedCard({ item, decision, canDecide, outcome, onApprove, onDone, onReply, onAnswer }: NeedCardProps) {
+export function NeedCard({ item, decision, canDecide, outcome, onApprove, onDone, onReply, onAnswer, onRetry }: NeedCardProps) {
   const { t } = useTranslation("factories");
   const { t: tShell } = useTranslation("shell");
   const busy = outcome?.kind === "busy";
@@ -68,7 +71,13 @@ export function NeedCard({ item, decision, canDecide, outcome, onApprove, onDone
         <h3 className={styles.needTitle}>{heading}</h3>
         <p className={styles.needBody}>{item.summary}</p>
         {context.length > 0 ? <p className={styles.meta}>{context.join(" · ")}</p> : null}
+        {decision.type === "loopAsk" && decision.costUsd !== null ? <p className={styles.meta}>{t("rounds_cost", { cost: money(decision.costUsd) })}</p> : null}
         {decision.type === "readOnly" ? <p className={styles.meta}>{t(`readonly_${decision.reason}`)}</p> : null}
+        {decision.type === "readOnly" && decision.reason === "unchecked" ? (
+          <PillRow>
+            <PillButton variant="ghost" label={tShell("retry")} onPress={onRetry} />
+          </PillRow>
+        ) : null}
         {decision.type !== "readOnly" && !canDecide ? <p className={styles.meta}>{tShell("view_only", { action: t("action_decide") })}</p> : null}
         {actionable ? (
           <PillRow>

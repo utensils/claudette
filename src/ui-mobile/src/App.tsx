@@ -1,7 +1,7 @@
-import { useReducer } from "react";
+import { useEffect, useReducer } from "react";
 import { useTranslation } from "react-i18next";
 import { NavBar, TabBar, type TabBarItem } from "./design";
-import { FACTORIES_FEATURE, useCan, useInbox, useMobileClient } from "./client";
+import { FACTORIES_FEATURE, useFeatureGate, useInbox, useMobileClient } from "./client";
 import type { ActiveConnection } from "./types";
 import { ChatScreen } from "./screens/ChatScreen";
 import { InboxScreen } from "./screens/InboxScreen";
@@ -69,7 +69,12 @@ function Main({ route, dispatch, onSwitchMachine }: MainProps) {
   const { machine, tab, stack } = route;
   const needsYou = useInbox(machine.id).needsYou.length;
   // The Factories tab exists only on a host that advertises `factories` (a desktop; not the headless server or an older one).
-  const hasFactories = useCan(machine.id, FACTORIES_FEATURE);
+  const factoriesGate = useFeatureGate(machine.id, FACTORIES_FEATURE);
+  const hasFactories = factoriesGate === "supported";
+  // The host stopped advertising it while the tab was open: leave for the Inbox, so the tab coming back later does not pull the user into it.
+  useEffect(() => {
+    if (route.tab === "factories" && factoriesGate === "unsupported") dispatch({ type: "tab", tab: "inbox" });
+  }, [route.tab, factoriesGate, dispatch]);
   const top = stack[stack.length - 1];
 
   if (top?.kind === "chat") {
@@ -139,7 +144,7 @@ function Main({ route, dispatch, onSwitchMachine }: MainProps) {
     { id: "usage", label: t("tab_usage"), icon: "usage" },
   ];
 
-  // A hidden tab shows the Inbox, without changing the route: it returns if the host advertises factories again.
+  // While the host's features are not known yet, a route that starts on Factories shows the Inbox.
   const shown: Tab = tab === "factories" && !hasFactories ? "inbox" : tab;
 
   return (

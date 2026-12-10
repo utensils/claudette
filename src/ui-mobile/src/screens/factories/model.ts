@@ -23,7 +23,15 @@ export type Decision =
   /** A lead's ask: Done, or Reply with a note. */
   | { type: "leadAsk"; eventId: number }
   /** A review loop's ask: answer with one of the round's options and its ask id. */
-  | { type: "loopAsk"; eventId: number; taskId: string; askActionId: number; options: ReviewLoopAnswer[] }
+  | {
+      type: "loopAsk";
+      eventId: number;
+      taskId: string;
+      askActionId: number;
+      options: ReviewLoopAnswer[];
+      /** What the task's review rounds cost so far, when the host says (as the desktop's ask card); null when it does not. */
+      costUsd: number | null;
+    }
   | { type: "readOnly"; reason: ReadOnlyReason };
 
 /**
@@ -48,7 +56,9 @@ export function decisionFor(item: NeedItem, rounds: readonly ReviewRoundDetail[]
   if (!round) return { type: "leadAsk", eventId };
   const options = (round.options ?? []).filter((o) => LOOP_ANSWERS.includes(o));
   if (round.ask_action_id === undefined || options.length === 0) return { type: "readOnly", reason: "other" };
-  return { type: "loopAsk", eventId, taskId: item.task_id, askActionId: round.ask_action_id, options };
+  const costs = rounds.flatMap((r) => (typeof r.round_cost_usd === "number" ? [r.round_cost_usd] : []));
+  const costUsd = costs.length > 0 ? costs.reduce((sum, c) => sum + c, 0) : null;
+  return { type: "loopAsk", eventId, taskId: item.task_id, askActionId: round.ask_action_id, options, costUsd };
 }
 
 /** Whether a need's task has rounds worth reading: only a task's `action` can be a loop's ask. */
