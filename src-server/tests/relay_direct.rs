@@ -21,6 +21,7 @@ use claudette::relay::device_log::{
 };
 use claudette::relay::encoding::RelayOrigin;
 use claudette::relay::enrol::{revoke_entry, root_entry};
+use claudette::relay::path_stats::PathStatsRecorder;
 use claudette::relay::session::acceptor::AcceptorConfig;
 use claudette::relay::session::direct::{DirectContext, UpgradeToken};
 use claudette::relay::session::loopback::{LoopbackDevice, LoopbackRelay};
@@ -229,6 +230,8 @@ struct World {
     b: Arc<LoopbackDevice>,
     c: Arc<LoopbackDevice>,
     _tls: tempfile::TempDir,
+    /// The host's path counters (#1130), queued, never written.
+    stats: PathStatsRecorder,
 }
 
 impl World {
@@ -273,6 +276,8 @@ impl World {
                 access: None,
             },
         );
+        let stats = PathStatsRecorder::unstarted(&tls.path().join("claudette.db"));
+        acceptor.registry().record_paths(stats.clone());
         Self {
             relay,
             account,
@@ -285,6 +290,7 @@ impl World {
             b,
             c,
             _tls: tls,
+            stats,
         }
     }
 
@@ -1534,3 +1540,6 @@ async fn an_offer_racing_the_idle_stop_gets_a_listener_that_answers() {
     .await;
     assert!(conn.is_ok(), "the offered listener answers");
 }
+
+#[path = "relay_direct/path_stats.rs"]
+mod path_stats;

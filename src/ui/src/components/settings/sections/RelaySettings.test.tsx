@@ -28,13 +28,14 @@ const services = vi.hoisted(() => ({
   openUrl: vi.fn(() => Promise.resolve()),
   getAppSetting: vi.fn((): Promise<string | null> => Promise.resolve(null)),
   setAppSetting: vi.fn(() => Promise.resolve()),
+  getRelayPathStats: vi.fn(() => Promise.reject(new Error("not in this test"))),
 }));
 vi.mock("../../../services/tauri", () => services);
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => undefined)) }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 vi.mock("qrcode", () => ({ default: { toCanvas: vi.fn(() => Promise.resolve()) } }));
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
 
 import { RelaySettings } from "./RelaySettings";

@@ -20,6 +20,7 @@ pub mod factory_status;
 mod metric_detail;
 mod metrics;
 mod pinned_prompt;
+mod relay_path_stats;
 mod remote_connection;
 mod repository;
 mod repository_input;
@@ -75,6 +76,10 @@ pub use metrics::{
     HeatmapCell, RepoLeaderRow, SessionDot, WorkspaceMetrics,
 };
 pub use pinned_prompt::{PinnedPrompt, PinnedPromptLaunch};
+pub use relay_path_stats::{
+    RelayPathKind, RelayPathStats, RelayPathTotals, RelaySessionSide, RelayStatsRetention,
+    RelayUpgradeTotals,
+};
 pub use remote_connection::RemoteConnection;
 pub use repository::Repository;
 pub use repository_input::{

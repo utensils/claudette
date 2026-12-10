@@ -11,6 +11,7 @@ mod doc_protocol;
 mod document_events;
 mod ipc;
 mod ipc_documents;
+mod ipc_local_cli;
 mod mdns;
 mod missing_cli;
 #[cfg(target_os = "macos")]
@@ -1495,6 +1496,7 @@ fn main() {
             commands::relay::relay_sign_out,
             commands::relay::relay_remove_here,
             commands::relay::relay_connect_device,
+            commands::relay_stats::relay_path_stats,
             commands::relay_people::relay_list_people,
             commands::relay_people::relay_person_fingerprint,
             commands::relay_people::relay_grant_person,

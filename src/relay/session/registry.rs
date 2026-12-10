@@ -17,7 +17,7 @@
 //! terminals to the registry's cleanup channel, whose owner closes them.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -27,6 +27,7 @@ use uuid::Uuid;
 use super::SessionTimings;
 use super::direct::{TransportPath, UpgradeTokens};
 use crate::relay::encoding::b64;
+use crate::relay::path_stats::{PathMeter, PathStatsRecorder, RelaySessionSide};
 use crate::remote_access::scope::Scope;
 use crate::remote_access::{CallerContext, Role};
 
@@ -184,6 +185,9 @@ pub struct LogicalSession {
     handoff: Mutex<Option<oneshot::Sender<EventHandoff>>>,
     /// The registry's timings, for the transports serving this session.
     timings: SessionTimings,
+    /// Which path the session runs on, for how long, and its bytes
+    /// (#1130). Kept on this machine only.
+    meter: Arc<PathMeter>,
 }
 
 /// A live session as a host UI lists it (§11.5).
@@ -406,6 +410,12 @@ impl LogicalSession {
         self.timings
     }
 
+    /// The session's path counters (#1130): its transports count their
+    /// bytes here, and the registry records its path changes.
+    pub fn path_meter(&self) -> &Arc<PathMeter> {
+        &self.meter
+    }
+
     pub fn is_ended(&self) -> bool {
         matches!(lock(&self.inner).state, State::Ended(_))
     }
@@ -476,6 +486,8 @@ pub struct SessionRegistry {
     timings: SessionTimings,
     cleanup: mpsc::UnboundedSender<Cleanup>,
     tokens: UpgradeTokens,
+    /// Where sessions' path counters go (#1130); unset, nothing is kept.
+    recorder: OnceLock<PathStatsRecorder>,
 }
 
 impl SessionRegistry {
@@ -489,6 +501,7 @@ impl SessionRegistry {
                 timings,
                 cleanup,
                 tokens: UpgradeTokens::default(),
+                recorder: OnceLock::new(),
             }),
             rx,
         )
@@ -503,6 +516,17 @@ impl SessionRegistry {
         &self.tokens
     }
 
+    /// Record the path counters of sessions created from now on through
+    /// `recorder` (#1130). Only the first call counts.
+    pub fn record_paths(&self, recorder: PathStatsRecorder) {
+        let _ = self.recorder.set(recorder);
+    }
+
+    /// Where sessions' path counters go, once set.
+    pub fn path_recorder(&self) -> Option<&PathStatsRecorder> {
+        self.recorder.get()
+    }
+
     /// A new session, detached until its first transport attaches; it
     /// ends if none does within the grace period.
     pub fn create(
@@ -511,8 +535,13 @@ impl SessionRegistry {
         role: Role,
         scope: Scope,
     ) -> Arc<LogicalSession> {
+        let id = Uuid::new_v4();
+        let meter = PathMeter::new(RelaySessionSide::Host);
+        if let Some(recorder) = self.recorder.get() {
+            meter.record_to(recorder);
+        }
         let session = Arc::new(LogicalSession {
-            id: Uuid::new_v4(),
+            id,
             guest,
             started_at_ms: crate::relay::encoding::now_ms(),
             role: watch::channel(role).0,
@@ -528,6 +557,7 @@ impl SessionRegistry {
             ended: watch::channel(None).0,
             handoff: Mutex::new(None),
             timings: self.timings,
+            meter,
         });
         lock(&self.sessions).insert(session.id, Arc::clone(&session));
         self.start_grace(&session, 0);
@@ -608,7 +638,11 @@ impl SessionRegistry {
         if matches!(inner.state, State::Ended(_)) {
             return None;
         }
-        Some(Self::attach_locked(&mut inner, TransportPath::Pipe))
+        Some(Self::attach_locked(
+            session,
+            &mut inner,
+            TransportPath::Pipe,
+        ))
     }
 
     /// Attach a direct transport after an upgrade (§11.3). The transport
@@ -634,11 +668,19 @@ impl SessionRegistry {
             }
             _ => None,
         };
-        let attachment = Self::attach_locked(&mut inner, TransportPath::Direct);
+        let attachment = Self::attach_locked(session, &mut inner, TransportPath::Direct);
         Some((attachment, handoff))
     }
 
-    fn attach_locked(inner: &mut Inner, path: TransportPath) -> Attachment {
+    fn attach_locked(
+        session: &LogicalSession,
+        inner: &mut Inner,
+        path: TransportPath,
+    ) -> Attachment {
+        match path {
+            TransportPath::Pipe => session.meter.enter(path.into()),
+            TransportPath::Direct => session.meter.upgrade_succeeded(path.into()),
+        }
         let generation = inner.next_generation;
         inner.next_generation += 1;
         let (signal, rx) = watch::channel(AttachSignal::Live);
@@ -660,6 +702,7 @@ impl SessionRegistry {
             match inner.state {
                 State::Attached { generation: g, .. } if g == generation => {
                     inner.state = State::Detached { generation };
+                    session.meter.leave();
                 }
                 _ => return,
             }
@@ -724,6 +767,7 @@ impl SessionRegistry {
     }
 
     fn finish(&self, session: &Arc<LogicalSession>) {
+        session.meter.close();
         lock(&self.sessions).remove(&session.id);
         // An ended session cannot be upgraded.
         self.tokens.revoke_session(&session.id);

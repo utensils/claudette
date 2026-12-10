@@ -340,6 +340,25 @@ fn factory_methods_sit_at_their_roles() {
     assert_eq!(events::required_role("factory-updated"), Role::Viewer);
 }
 
+/// The relay's path counters (#1130) are this machine's own: the CLI's
+/// `relay.stats` and the panel's `relay_path_stats` reach no remote
+/// caller, not even an Owner of the whole machine.
+#[test]
+fn relay_path_counters_are_never_remote_callable() {
+    assert!(methods::LOCAL_CLI_ONLY_METHODS.contains(&"relay.stats"));
+    assert!(methods::LOCAL_ONLY_METHODS.contains(&"relay_path_stats"));
+    for method in ["relay.stats", "relay_path_stats"] {
+        assert!(methods::required_role(method).is_none(), "{method}");
+        assert!(
+            matches!(
+                denied(Role::Owner, method, json!({})),
+                AccessDenied::UnknownMethod { .. }
+            ),
+            "{method} reached an Owner"
+        );
+    }
+}
+
 /// Documents are the local CLI's only (D14): no role reaches them over a
 /// pairing or the relay, not even an Owner of the whole machine.
 #[test]

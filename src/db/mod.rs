@@ -135,6 +135,12 @@ pub use relay_trust::RelayTrustRow;
 mod relay_grants;
 pub use relay_grants::{GrantTargetKind, InviteProposalRow, PersonGrantRow, ScopedWorkspaceRow};
 
+// Relay path counters (#1130).
+mod relay_path_stats;
+pub use relay_path_stats::{
+    RELAY_STATS_MAX_SESSIONS, RELAY_STATS_RETENTION_DAYS, RelayPathDelta, RelayPathUsage,
+};
+
 mod attribution;
 mod documents;
 pub use attribution::{AttributionRow, ClaimMessageError};

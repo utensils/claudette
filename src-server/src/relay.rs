@@ -611,6 +611,10 @@ pub fn start_acceptor(
             access,
         },
     );
+    // Which path each session ran on, kept in this database only (#1130).
+    acceptor
+        .registry()
+        .record_paths(claudette::relay::path_stats::PathStatsRecorder::for_database(db_path));
     (acceptor, direct)
 }
 
@@ -666,6 +670,13 @@ impl RelayHost {
         self.acceptor.stop().await;
         if let Some(direct) = &self.direct {
             direct.stop().await;
+        }
+        // The ended sessions' path counters, before a quit can drop them.
+        if let Some(recorder) = self.sessions().path_recorder().cloned() {
+            let written = tokio::task::spawn_blocking(move || recorder.write_pending()).await;
+            if let Ok(Err(e)) = written {
+                tracing::warn!(target: "claudette::relay", error = %e, "could not save relay path counters");
+            }
         }
         let _ =
             tokio::time::timeout(std::time::Duration::from_millis(300), self.client.close()).await;

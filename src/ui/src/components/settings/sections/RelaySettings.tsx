@@ -8,6 +8,7 @@ import type { RelayUiError } from "../../../types/relay";
 import { SettingGroup } from "../SettingRow";
 import { RelayAccount } from "./relay/RelayAccount";
 import { RelayAttributionGroup } from "./relay/RelayAttributionGroup";
+import { RelayPathStatsGroup } from "./relay/RelayPathStatsGroup";
 import { RelayRemoveHere } from "./relay/RelayRemoveHere";
 import { RelayConnectionGroup } from "./relay/RelayConnectionGroup";
 import { RelaySignIn } from "./relay/RelaySignIn";
@@ -84,6 +85,7 @@ export function RelaySettings() {
         </SettingGroup>
       )}
       <RelayAttributionGroup />
+      <RelayPathStatsGroup />
     </div>
   );
 }

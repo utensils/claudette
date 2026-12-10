@@ -22,6 +22,7 @@ use super::transport::{GuestDirect, RelayTransport};
 use super::{SessionError, SessionTimings, exchange_hello, hello_head, verify_peer_head};
 use crate::relay::device_log::ActiveDevice;
 use crate::relay::encoding::{RelayOrigin, now_ms, parse_uuid};
+use crate::relay::path_stats::{PathMeter, RelayPathKind, RelaySessionSide};
 use crate::relay::signaling::{
     ConnectAnswer, ConnectOutcome, PendingConnect, PipeReady, RelayEvent, verify_connect_answer,
 };
@@ -209,7 +210,11 @@ async fn connect_impl(
         timings.handshake,
     )
     .await?;
-    let (channel, mut inbound) = SecureChannel::start(pipe, transport, timings);
+    // Counted from the first frame; recorded once the caller asks
+    // (`RelayTransport::record_paths`, #1130).
+    let meter = PathMeter::new(RelaySessionSide::Guest);
+    let (channel, mut inbound) =
+        SecureChannel::start_counted(pipe, transport, timings, meter.bytes(RelayPathKind::Pipe));
     let hello = json!({
         "type": "hello",
         "v": 1,
@@ -270,6 +275,7 @@ async fn connect_impl(
         session_id,
         timings,
         direct,
+        meter,
     ))
 }
 
